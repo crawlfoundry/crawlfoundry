@@ -123,7 +123,8 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
       })
     },
   )
-  server.maxConnections = 8
+  // Up to eight audit jobs with four connections each, plus probes and renders.
+  server.maxConnections = 40
   server.listen(socket)
   await once(server, 'listening')
   if (unix) await chmod(socket, 0o600)

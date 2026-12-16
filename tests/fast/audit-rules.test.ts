@@ -2,7 +2,15 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { ruleSeverity, type Rule } from '@crawlfoundry/contracts/evidence'
+import {
+  Rule as Rules,
+  largeHtmlBytes,
+  ruleCategory,
+  ruleLevel,
+  ruleSeverity,
+  type Observations,
+  type Rule,
+} from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import { collect } from '@crawlfoundry/core/worker'
 import { check } from '../../packages/core/src/rules.ts'
@@ -214,4 +222,143 @@ await test('the recheck uses the same thresholds as the parser', async () => {
   assert.match(sql, new RegExp("\\{content,words\\}'\\)::integer>=" + contentWordMinimum + '\\b'))
   assert.match(sql, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
   assert.match(sql, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,4,/)
+  const depth = await readFile(
+    new URL('../../packages/database/migrations/audit_rule_depth.sql', import.meta.url),
+    'utf8',
+  )
+  assert.match(depth, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,5,/)
+  // Every rule has a stored proof count and the same severity in SQL.
+  for (const rule of Rules.options) assert.ok(depth.includes("'" + rule + "'"), rule)
+  const errors = /'severity',CASE WHEN rule IN \(([^)]*)\)/.exec(depth)?.[1]?.match(/[a-z_]+/g)
+  assert.deepEqual(
+    errors?.toSorted(),
+    Rules.options.filter((rule) => ruleSeverity(rule) === 'error').toSorted(),
+  )
+})
+
+await test('rule set 5 links, anchors and security come from the fetched pages only', async () => {
+  const link = (path: string, text: string, extra = '') =>
+    '<a href="' + path + '"' + extra + '>' + text + '</a>'
+  const body = (inner: string) =>
+    '<main><p>' + 'Garten '.repeat(contentWordMinimum) + inner + '</p></main>'
+  const read = await audit({
+    '/':
+      head(
+        'Gartenstudio Start',
+        '<nav>' + link('/gone', 'Archiv') + link('/old', 'Alt') + link('/hidden', 'Intern') + '</nav>',
+      ) +
+      body(
+        link('/a', 'Fahrräder') +
+          link('/b', 'Fahrräder') +
+          link('/copy', 'Kopie') +
+          link('/a', 'Mehr') +
+          link('/a', '', ' rel="nofollow"') +
+          link('javascript:void(0)', 'Menü') +
+          '<img src="http://cdn.example/a.png" alt="Bild" width="2" height="2">' +
+          '<form action="http://forms.example/send"></form>',
+      ),
+    '/a': head('Fahrräder im Überblick') + body(link('/', 'Startseite')),
+    '/b': head('Zubehör und Ersatzteile') + body(''),
+    '/gone': 404,
+    '/old': { redirect: '/a', hops: 1 },
+    '/hidden': head('Intern', '<meta name="robots" content="noindex">'),
+    '/copy': head('Kopie', '<link rel="canonical" href="/a">'),
+    '/orphan': head('Nicht verlinkt') + body(link('/', 'Startseite')),
+    '/large': head('Große Seite') + '<p>' + link('/a', 'Räder') + 'a'.repeat(largeHtmlBytes) + '</p>',
+  })
+  const home = read('/').rules
+  for (const rule of [
+    'link_broken',
+    'link_redirect',
+    'link_noindex',
+    'link_canonical',
+    'link_nofollow',
+    'anchor_empty',
+    'anchor_generic',
+    'anchor_conflict',
+    'mixed_content',
+    'form_insecure',
+    'link_script',
+    'title_heading_same',
+    'canonical_missing',
+  ] as const)
+    assert.ok(has(home, rule), rule)
+  // The start page has no incoming count. Each other page counts distinct sources.
+  assert.ok(!has(home, 'links_orphan'))
+  assert.ok(has(read('/orphan').rules, 'links_orphan'))
+  assert.ok(has(read('/b').rules, 'links_weak'))
+  assert.ok(!has(read('/a').rules, 'links_weak'))
+  // A content link exists on every page except /b, which has enough text to expect one.
+  assert.ok(has(read('/b').rules, 'link_body_missing'))
+  assert.ok(!has(read('/a').rules, 'link_body_missing'))
+  assert.ok(has(read('/large').rules, 'html_large'))
+  assert.ok(!has(read('/hidden').rules, 'links_orphan'))
+  assert.equal(ruleSeverity('link_broken'), 'error')
+  assert.equal(ruleLevel('anchor_generic'), 'info')
+  assert.equal(ruleSeverity('anchor_generic'), 'warning')
+  assert.equal(ruleCategory('mixed_content'), 'security')
+})
+
+await test('rule set 5 metadata, sitemap and markup checks use stored observations', () => {
+  const base: Observations = {
+    titles: 1,
+    title: 'Kurz',
+    headings: 1,
+    descriptions: 1,
+    description: 'Kurz',
+    language: true,
+    missingAlt: 0,
+    noindex: true,
+    canonicals: 1,
+    fromSitemap: true,
+    technical: {
+      canonical: 'internal',
+      canonicalPath: '/main',
+      lang: 'de',
+      alternates: 2,
+      invalidAlternates: 1,
+      defaultAlternate: false,
+      nofollow: true,
+      viewport: true,
+      images: 1,
+      emptyAlt: 0,
+      unsizedImages: 1,
+      lazyImages: 0,
+      scripts: 0,
+      stylesheets: 0,
+      titleChars: 4,
+      descriptionChars: 4,
+      bytes: 1000,
+      encoding: true,
+    },
+    structured: {
+      blocks: 1,
+      malformed: 0,
+      untyped: 1,
+      skipped: 0,
+      entities: 1,
+      unknown: 0,
+      types: ['Product'],
+      profiles: { version: 1, checked: 1, limited: 0, affected: 1, hints: { 'Product.offers': 1 } },
+    },
+  }
+  const rules = (facts: Observations, version?: number) => check(facts, version).map((i) => i.rule)
+  assert.deepEqual(rules(base), [
+    'noindex',
+    'title_short',
+    'description_short',
+    'text_encoding',
+    'robots_nofollow',
+    'hreflang_invalid',
+    'hreflang_self',
+    'sitemap_noindex',
+    'sitemap_canonical',
+    'image_unsized',
+    'structured_fields',
+    'structured_untyped',
+  ])
+  const long = { ...base, technical: { ...base.technical!, titleChars: 61, descriptionChars: 161 } }
+  assert.ok(rules(long).includes('title_long') && rules(long).includes('description_long'))
+  // Older captures never report a rule of set 5.
+  assert.deepEqual(rules(base, 4), ['noindex'])
 })

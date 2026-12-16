@@ -349,7 +349,11 @@ await test('technical HTML observations keep bounded counts without external, se
     stylesheets: 1,
     titleChars: [...title].length,
     descriptionChars: 8,
+    // Rule set 5: the delivered size and the language link back to the page itself.
+    bytes: facts.technical?.bytes,
+    selfAlternate: true,
   })
+  assert.ok((facts.technical?.bytes ?? 0) > [...title].length)
   assert.equal(facts.noindex, true)
   assert.equal(facts.missingAlt, 1)
   assert.ok(facts.title && facts.title.length <= 160 && facts.title.length > 155)

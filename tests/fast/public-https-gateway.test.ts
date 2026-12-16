@@ -113,11 +113,14 @@ await test('only one canonical public HTTPS name and the matching operator netwo
   assert.throws(() => publicHttpsGateway(profile, network, { ...noTraffic, isolated: never }))
 })
 
-await test('stricter site crawl rates require a different schedule', () => {
+await test('a site crawl rate spaces requests and an ambiguous one stops the crawl', () => {
   const wildcard = 'User-agent: *\n'
-  assert.ok(robots(wildcard + 'Crawl-delay: 1', true)('/'))
-  assert.ok(robots('User-agent: Other\nCrawl-delay: 2\n' + wildcard + 'Allow: /', true)('/'))
-  for (const directive of ['Crawl-delay: 2', 'Crawl-delay: unknown', 'Request-rate: 1/5s'])
+  assert.equal(robots(wildcard + 'Crawl-delay: 1', true).delay, 1000)
+  assert.equal(robots('User-agent: Other\nCrawl-delay: 2\n' + wildcard + 'Allow: /', true).delay, 0)
+  assert.equal(robots(wildcard + 'Crawl-delay: 2.5', true).delay, 2500)
+  assert.equal(robots(wildcard + 'Request-rate: 1/5s', true).delay, 5000)
+  assert.equal(robots(wildcard + 'Request-rate: 6/1m\nCrawl-delay: 3', true).delay, 10000)
+  for (const directive of ['Crawl-delay: unknown', 'Request-rate: 0/5s', 'Crawl-delay: 90000'])
     assert.throws(() => robots(wildcard + directive, true))
 })
 
@@ -285,7 +288,6 @@ await test('the worker checks the same approval before DNS and every GET, and ke
 await test('an unsafe DNS set or redirect cannot reach another endpoint or release its body', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
-  const signal = AbortSignal.timeout(3000)
   const cases: [string, string[]][] = [
     ['http://' + domain + '/', [ip]],
     ['https://other.auditfixture/', [ip]],
@@ -302,6 +304,8 @@ await test('an unsafe DNS set or redirect cannot reach another endpoint or relea
     ['/next', Array<string>(17).fill(ip)],
   ]
   for (const [location, changed] of cases) {
+    // Each case is its own run with its own deadline. Its host pool paces requests.
+    const signal = AbortSignal.timeout(3000)
     let queries = 0
     const calls: string[] = []
     const service = publicHttpsGateway(profile, network, {
@@ -368,9 +372,12 @@ await test('withdrawal before DNS or GET stops contact and lost isolation discar
       reason:
         stop === 'robots'
           ? 'robots'
-          : stop === 'cancel' || stop === 'overload'
+          : stop === 'cancel'
             ? 'unreachable'
-            : 'denied',
+            : stop === 'overload'
+              ? 'throttled'
+              : 'denied',
+      ...(stop === 'overload' && { retryAfter: 2000 }),
     })
     assert.equal(queries, stop === 'beforeDNS' ? 0 : ['beforeGET', 'robots'].includes(stop) ? 1 : 2)
     assert.deepEqual(

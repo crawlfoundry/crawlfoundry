@@ -15,6 +15,7 @@ import {
   PagePath,
   PublicCadence,
   PublicHttpsOrigin,
+  verificationPath,
 } from './fetch.ts'
 import {
   AuditId,
@@ -45,6 +46,25 @@ export const StartInput = z.strictObject({
   pageLimit: z.int().min(1).max(unverifiedPageLimit),
 })
 export type StartInput = z.infer<typeof StartInput>
+// How a single public HTML run chooses its pages. Without a choice it follows
+// internal links from the homepage. 'sitemap' checks the homepage and the URLs of
+// its sitemaps without following links. 'list' checks exactly the pasted paths of
+// the approved origin, at most one per page of the limit.
+export const CrawlChoice = z.enum(['sitemap', 'list'])
+export type CrawlChoice = z.infer<typeof CrawlChoice>
+// The mode a run finished in. A links run that kept hitting rate limits falls back to 'sitemap'.
+export const CrawlMode = z.enum(['links', 'sitemap', 'list'])
+export type CrawlMode = z.infer<typeof CrawlMode>
+// The first reason a run left discovered pages unchecked: the page limit, its time
+// budget, a host that kept rate limiting after every pause and the sitemap fallback,
+// an unreachable host, or pages skipped by robots.txt, scope, size or trap rules.
+export const CrawlStop = z.enum(['limit', 'time', 'throttled', 'unreachable', 'skipped'])
+export type CrawlStop = z.infer<typeof CrawlStop>
+export const CrawlList = z
+  .array(PagePath.refine((path) => decodeURIComponent(path).toLowerCase() !== verificationPath))
+  .min(1)
+  .max(auditPageLimit)
+  .refine((paths) => new Set(paths).size === paths.length)
 const publicOptions = {
   scope: CrawlScope.optional(),
   render: z.literal(true).optional(),
@@ -52,6 +72,8 @@ const publicOptions = {
   // Opt-in resource status for one confirmed public HTML run. Never part of
   // StartInput, a series, a profile, rendering or a recheck.
   assets: z.literal(true).optional(),
+  crawl: CrawlChoice.optional(),
+  urls: CrawlList.optional(),
 }
 function withinScope(input: {
   pageLimit: number
@@ -60,16 +82,24 @@ function withinScope(input: {
   scope?: CrawlScope | undefined
   packageId?: string | undefined
   assets?: true | undefined
+  crawl?: CrawlChoice | undefined
+  urls?: string[] | undefined
 }) {
   return (
     (!input.render || input.pageLimit <= renderPageLimit) &&
     (!(input.sitemap || input.scope) || (!input.packageId && input.pageLimit > 1)) &&
-    (!input.assets || (!input.render && !input.packageId))
+    (!input.assets || (!input.render && !input.packageId)) &&
+    // A crawl choice belongs to a single HTML run. Sitemap mode always reads sitemaps
+    // and a list never follows links, so neither combines with the sitemap option.
+    (!input.crawl || (!input.render && !input.packageId && !input.sitemap)) &&
+    (input.crawl === 'list') === !!input.urls &&
+    (!input.urls || (!input.scope && input.urls.length <= input.pageLimit))
   )
 }
 export const AuditJobInput = StartInput.extend({ pageLimit: PageLimit, ...publicOptions }).refine(
   (input) =>
-    (!(input.render || input.sitemap || input.scope || input.assets) || input.mode === 'http') &&
+    (!(input.render || input.sitemap || input.scope || input.assets || input.crawl) ||
+      input.mode === 'http') &&
     withinScope(input),
 )
 export type AuditJobInput = z.infer<typeof AuditJobInput>

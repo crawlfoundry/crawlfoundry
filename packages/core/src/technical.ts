@@ -124,9 +124,32 @@ export function technicalFacts(
     titleChars: characters(title),
     descriptionChars: characters(description),
   }
-  let refresh = false
+  let refresh = false,
+    selfAlternate = false,
+    mixed = 0,
+    forms = 0,
+    scriptLinks = 0
+  const secure = origin.startsWith('https:')
+  const insecure = (value: string | undefined) => secure && !!value && /^http:\/\//i.test(value)
   for (const node of nodes) {
+    if (
+      ['iframe', 'source', 'video', 'audio', 'embed', 'track'].includes(node.tagName) &&
+      insecure(attr(node, 'src'))
+    )
+      mixed++
     switch (node.tagName) {
+      case 'a':
+        if (
+          /^(?:javascript|vbscript|data):/i.test(attr(node, 'href')?.replace(/[\s\p{Cc}]+/gu, '') ?? '')
+        )
+          scriptLinks++
+        break
+      case 'form':
+        if (insecure(attr(node, 'action'))) forms++
+        break
+      case 'object':
+        if (insecure(attr(node, 'data'))) mixed++
+        break
       case 'html': {
         const code = attr(node, 'lang')
         languageSet = !!code
@@ -140,6 +163,11 @@ export function technicalFacts(
           values.stylesheets++
           asset(node, 'style')
         }
+        if (
+          ['stylesheet', 'icon', 'preload', 'modulepreload'].some((r) => rel.has(r)) &&
+          insecure(attr(node, 'href'))
+        )
+          mixed++
         const code = attr(node, 'hreflang')
         if (!rel.has('alternate') || code === undefined) break
         const href = attr(node, 'href')
@@ -154,8 +182,9 @@ export function technicalFacts(
             values.invalidAlternates++
             break
           }
+          const target = localLink(url.href, origin, path)
+          if (target === path) selfAlternate = true
           if (signals) {
-            const target = localLink(url.href, origin, path)
             // Another origin or an excluded path is never fetched for this page.
             if (!target || !withinCrawl(scope, target)) signals.outside = true
             // Bound transient addresses. An incomplete list cannot prove a missing return link.
@@ -188,6 +217,7 @@ export function technicalFacts(
         break
       }
       case 'img': {
+        if (insecure(attr(node, 'src'))) mixed++
         values.images++
         asset(node, 'image')
         const alt = attr(node, 'alt')
@@ -199,6 +229,7 @@ export function technicalFacts(
         break
       }
       case 'script':
+        if (insecure(attr(node, 'src'))) mixed++
         if (attr(node, 'src')) {
           values.scripts++
           asset(node, 'script')
@@ -211,6 +242,10 @@ export function technicalFacts(
     ...canonical(canonicals, origin, path, base, scope),
     alternates: alternates.size,
     ...(refresh ? { refresh: true as const } : {}),
+    ...(selfAlternate ? { selfAlternate: true as const } : {}),
+    ...(mixed ? { mixed } : {}),
+    ...(forms ? { forms } : {}),
+    ...(scriptLinks ? { scriptLinks } : {}),
   }
   return { technical, language: languageSet, missingAlt, noindex, canonicals: canonicals.length }
 }

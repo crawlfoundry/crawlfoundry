@@ -41,6 +41,7 @@ import { overviewMessages } from './overview-messages.ts'
 import { dashboardMessages } from './dashboard-messages.ts'
 import { auditProofMessages } from './audit-proof-messages.ts'
 import { auditMessages } from './audit-messages.ts'
+import { auditStatisticsMessages } from './audit-statistics-messages.ts'
 import { auditAlertMessages } from './audit-alert-messages.ts'
 import { auditPerformanceMessages } from './audit-performance-messages.ts'
 import { marketSeriesMessages } from './market-series-messages.ts'
@@ -57,6 +58,7 @@ export const messages = {
   ...overviewMessages,
   ...dashboardMessages,
   ...auditMessages,
+  ...auditStatisticsMessages,
   ...auditAlertMessages,
   ...auditPerformanceMessages,
   ...auditProofMessages,

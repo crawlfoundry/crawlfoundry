@@ -7,7 +7,13 @@ import {
   RunSelection,
   UrlSelection,
 } from '@crawlfoundry/contracts/audit-insights'
-import { auditQueries, auditInsights, type Principal, type Database } from '@crawlfoundry/database'
+import {
+  auditQueries,
+  auditInsights,
+  auditTree,
+  type Principal,
+  type Database,
+} from '@crawlfoundry/database'
 import { workspaceQuery, Fault } from './access.ts'
 import { internalAuthority } from './internal-authority.ts'
 
@@ -275,6 +281,12 @@ export async function getAuditInsights(
       case 'directories': {
         const window = await auditInsights.directories(tx, s, auditId, query)
         if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
+        return { ...base, part: query.part, ...window }
+      }
+      case 'tree': {
+        const folder = query.folder ?? '/'
+        const window = await auditTree.tree(tx, s, auditId, folder, run.summary.source !== 'export')
+        if (!window || (folder !== '/' && !window.pages)) return undefined
         return { ...base, part: query.part, ...window }
       }
       case 'links': {

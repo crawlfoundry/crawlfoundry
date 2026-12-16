@@ -44,10 +44,11 @@ export function getAuditDetails(db: Database, actor: Principal, target: AuditInp
   return workspaceQuery(db, actor, workspaceId, AuditDetails, async (tx, s) => {
     const summary = await auditQueries.summary(tx, s, auditId)
     if (!summary) return undefined
-    const report = await evidence.detail(tx, s, auditId)
-    if (!report) throw new Fault('detail_expired')
     // Large runs return their first pages in crawl order. pagesChecked tells the reader.
-    return { summary, ...report, pages: report.pages.slice(0, auditDetailPages) }
+    // The database pages the window itself, so no further rows or findings are read.
+    const report = await evidence.detail(tx, s, auditId, undefined, auditDetailPages)
+    if (!report) throw new Fault('detail_expired')
+    return { summary, ...report }
   })
 }
 export function workList(db: Database, actor: Principal, workspace: WorkspaceId) {

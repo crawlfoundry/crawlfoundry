@@ -194,4 +194,461 @@ export const auditProofMessages = {
     'Ergänze hilfreichen Inhalt im Hauptbereich, fasse die Seite mit einer passenden zusammen oder setze sie auf noindex, wenn sie nicht gefunden werden soll.',
     'Add helpful content to the main area, merge the page with a related one or set it to noindex if it should not be found.',
   ],
+  // Rule set 5: titles, reasons, observations and next steps.
+  title_long: ['Titel ist lang', 'Title is long'],
+  title_short: ['Titel ist kurz', 'Title is short'],
+  description_long: ['Meta-Beschreibung ist lang', 'Meta description is long'],
+  description_short: ['Meta-Beschreibung ist kurz', 'Meta description is short'],
+  title_heading_same: ['Titel und H1 sind identisch', 'Title and H1 are identical'],
+  text_encoding: [
+    'Fehlerhafte Zeichen in Titel oder Beschreibung',
+    'Garbled characters in title or description',
+  ],
+  robots_nofollow: ['Seite verbietet das Folgen ihrer Links', 'Page blocks following its links'],
+  canonical_missing: ['Canonical-Selbstverweis fehlt', 'Self-referencing canonical missing'],
+  hreflang_invalid: ['Ungültige hreflang-Angaben', 'Invalid hreflang annotations'],
+  hreflang_self: ['hreflang-Selbstverweis fehlt', 'hreflang self-reference missing'],
+  sitemap_noindex: ['Sitemap-URL mit noindex', 'Sitemap URL with noindex'],
+  sitemap_canonical: ['Nicht kanonische URL in der Sitemap', 'Non-canonical URL in the sitemap'],
+  html_large: ['Großes HTML-Dokument', 'Large HTML document'],
+  link_broken: ['Interne Links auf Fehlerseiten', 'Internal links to error pages'],
+  link_redirect: ['Interne Links auf Weiterleitungen', 'Internal links to redirects'],
+  link_noindex: ['Interne Links auf noindex-Seiten', 'Internal links to noindex pages'],
+  link_canonical: ['Interne Links auf nicht kanonische URLs', 'Internal links to non-canonical URLs'],
+  link_nofollow: ['Interne Links mit nofollow', 'Internal links with nofollow'],
+  anchor_empty: ['Interne Links ohne Ankertext', 'Internal links without anchor text'],
+  anchor_generic: ['Nichtssagender Ankertext', 'Generic anchor text'],
+  anchor_conflict: [
+    'Gleicher Ankertext für verschiedene Ziele',
+    'Same anchor text for different targets',
+  ],
+  link_body_missing: ['Keine internen Links im Fließtext', 'No internal links in the body text'],
+  links_orphan: ['Seite ohne eingehende interne Links', 'Page without incoming internal links'],
+  links_weak: ['Schwach verlinkte Seite', 'Weakly linked page'],
+  image_unsized: ['Bilder ohne feste Maße', 'Images without fixed dimensions'],
+  mixed_content: ['Gemischte Inhalte über HTTP', 'Mixed content over HTTP'],
+  form_insecure: ['Formular sendet über HTTP', 'Form submits over HTTP'],
+  link_script: ['Links mit Skript-Adresse', 'Links with a script address'],
+  structured_fields: [
+    'Pflichtfelder strukturierter Daten fehlen',
+    'Required structured data fields missing',
+  ],
+  structured_untyped: ['Strukturierte Daten ohne Typ', 'Structured data without type'],
+  auWhy_title_long: [
+    'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
+    'Long titles are often cut in search results. Important terms at the end are then lost.',
+  ],
+  auWhy_title_short: [
+    'Ein sehr kurzer Titel beschreibt die Seite kaum und nutzt den Platz im Suchergebnis nicht.',
+    'A very short title barely describes the page and wastes space in search results.',
+  ],
+  auWhy_description_long: [
+    'Lange Beschreibungen werden meist gekürzt. Die Kernaussage sollte vorne stehen.',
+    'Long descriptions are usually cut. The key message should come first.',
+  ],
+  auWhy_description_short: [
+    'Eine sehr kurze Beschreibung gibt Suchenden wenig Anlass zum Klick. Suchmaschinen ersetzen sie oft.',
+    'A very short description gives searchers little reason to click. Search engines often replace it.',
+  ],
+  auWhy_title_heading_same: [
+    'Das ist zulässig. Ein eigener Titel kann im Suchergebnis aber zusätzlichen Kontext bieten.',
+    'This is valid. A distinct title can still add context in search results.',
+  ],
+  auWhy_text_encoding: [
+    'Fehlerhafte Zeichen erscheinen so im Suchergebnis und wirken unseriös.',
+    'Garbled characters appear as such in search results and look untrustworthy.',
+  ],
+  auWhy_robots_nofollow: [
+    'Suchmaschinen folgen den Links dieser Seite nicht. Verlinkte Seiten werden schlechter gefunden.',
+    'Search engines do not follow the links on this page. Linked pages are found less easily.',
+  ],
+  auWhy_canonical_missing: [
+    'Ohne Canonical wählt die Suchmaschine bei Varianten mit Parametern oder Schreibweisen selbst die Haupt-URL.',
+    'Without a canonical, the search engine picks the main URL itself when variants with parameters or spellings exist.',
+  ],
+  auWhy_hreflang_invalid: [
+    'Ungültige Sprach- oder Ländercodes und fehlerhafte Adressen werden ignoriert.',
+    'Invalid language or region codes and broken addresses are ignored.',
+  ],
+  auWhy_hreflang_self: [
+    'Jede Sprachversion sollte sich selbst in ihren hreflang-Angaben nennen. Sonst kann die Zuordnung scheitern.',
+    'Each language version should list itself in its hreflang annotations. Otherwise the pairing can fail.',
+  ],
+  auWhy_sitemap_noindex: [
+    'Die Sitemap meldet die Seite zur Indexierung, die Seite selbst verbietet sie. Das widersprüchliche Signal kostet Crawl-Budget.',
+    'The sitemap submits the page for indexing while the page forbids it. The conflicting signal wastes crawl budget.',
+  ],
+  auWhy_sitemap_canonical: [
+    'Eine Sitemap sollte nur kanonische URLs enthalten. Andere Einträge senden widersprüchliche Signale.',
+    'A sitemap should list canonical URLs only. Other entries send conflicting signals.',
+  ],
+  auWhy_html_large: [
+    'Großes HTML verlängert Ladezeit und Verarbeitung. Suchmaschinen lesen sehr große Dokumente nur teilweise.',
+    'Large HTML increases load and processing time. Search engines read very large documents only partly.',
+  ],
+  auWhy_link_broken: [
+    'Links auf Fehlerseiten führen Besucher ins Leere und verschwenden Crawl-Budget.',
+    'Links to error pages lead visitors nowhere and waste crawl budget.',
+  ],
+  auWhy_link_redirect: [
+    'Jeder Umweg über eine Weiterleitung verzögert den Aufruf und schwächt das interne Signal.',
+    'Each detour through a redirect delays the request and weakens the internal signal.',
+  ],
+  auWhy_link_noindex: [
+    'Interne Links auf noindex-Seiten lenken Besucher und Crawler auf Seiten, die nicht gefunden werden sollen.',
+    'Internal links to noindex pages send visitors and crawlers to pages that should not be found.',
+  ],
+  auWhy_link_canonical: [
+    'Links auf Varianten statt auf die kanonische URL senden widersprüchliche Signale.',
+    'Links to variants instead of the canonical URL send conflicting signals.',
+  ],
+  auWhy_link_nofollow: [
+    'Mit nofollow geben interne Links kein Signal an die verlinkte Seite weiter.',
+    'With nofollow, internal links pass no signal to the linked page.',
+  ],
+  auWhy_anchor_empty: [
+    'Ohne Text oder Bezeichnung wissen weder Besucher noch Suchmaschinen, wohin der Link führt.',
+    'Without text or a label, neither visitors nor search engines know where the link leads.',
+  ],
+  auWhy_anchor_generic: [
+    'Texte wie „mehr“ oder „hier“ beschreiben das Ziel nicht. Ein sprechender Ankertext hilft Besuchern und Suchmaschinen.',
+    'Text such as "more" or "here" does not describe the target. Descriptive anchor text helps visitors and search engines.',
+  ],
+  auWhy_anchor_conflict: [
+    'Derselbe Ankertext für verschiedene Ziele macht unklar, welche Seite zum Thema gehört.',
+    'The same anchor text for different targets makes it unclear which page covers the topic.',
+  ],
+  auWhy_link_body_missing: [
+    'Links aus dem Fließtext zeigen thematische Zusammenhänge und werden stärker gewichtet als Menülinks.',
+    'Links from body text show topical relations and carry more weight than menu links.',
+  ],
+  auWhy_links_orphan: [
+    'Eine Seite ohne interne Links wird kaum gefunden und erhält kein internes Signal.',
+    'A page without internal links is hardly found and receives no internal signal.',
+  ],
+  auWhy_links_weak: [
+    'Mit nur einer verlinkenden Seite hängt die Auffindbarkeit an einem einzigen Link.',
+    'With only one linking page, discoverability depends on a single link.',
+  ],
+  auWhy_image_unsized: [
+    'Ohne Breite und Höhe verschiebt sich das Layout beim Laden. Das verschlechtert den CLS-Wert.',
+    'Without width and height the layout shifts while loading. This worsens CLS.',
+  ],
+  auWhy_mixed_content: [
+    'Browser blockieren oder warnen bei HTTP-Dateien auf HTTPS-Seiten. Inhalte fehlen oder die Seite gilt als unsicher.',
+    'Browsers block or warn about HTTP files on HTTPS pages. Content goes missing or the page is marked insecure.',
+  ],
+  auWhy_form_insecure: [
+    'Eingaben werden unverschlüsselt übertragen. Browser warnen vor dem Absenden.',
+    'Input is sent unencrypted. Browsers warn before submitting.',
+  ],
+  auWhy_link_script: [
+    'Solche Links sind für Suchmaschinen keine Links und funktionieren ohne Skript nicht.',
+    'Such links are not links for search engines and do not work without scripts.',
+  ],
+  auWhy_structured_fields: [
+    'Ohne Pflichtfelder kommt die Seite für erweiterte Suchergebnisse nicht in Frage.',
+    'Without required fields the page is not eligible for rich results.',
+  ],
+  auWhy_structured_untyped: [
+    'Ein Block ohne @type wird von Suchmaschinen nicht zugeordnet und bleibt wirkungslos.',
+    'A block without @type cannot be assigned by search engines and has no effect.',
+  ],
+  auWhat_title_long: [
+    'Der Seitentitel hat mehr als {titleMax, number} Zeichen. Die Zeichenzahl allein beweist keine Kürzung.',
+    'The page title has more than {titleMax, number} characters. Character count alone does not prove truncation.',
+  ],
+  auWhat_title_short: [
+    'Der Seitentitel hat weniger als {titleMin, number} Zeichen.',
+    'The page title has fewer than {titleMin, number} characters.',
+  ],
+  auWhat_description_long: [
+    'Die Meta-Beschreibung hat mehr als {descriptionMax, number} Zeichen.',
+    'The meta description has more than {descriptionMax, number} characters.',
+  ],
+  auWhat_description_short: [
+    'Die Meta-Beschreibung hat weniger als {descriptionMin, number} Zeichen.',
+    'The meta description has fewer than {descriptionMin, number} characters.',
+  ],
+  auWhat_title_heading_same: [
+    'Titel und einzige H1 stimmen nach Vereinheitlichung von Groß- und Kleinschreibung und Leerraum überein.',
+    'Title and the only H1 match after folding case and whitespace.',
+  ],
+  auWhat_text_encoding: [
+    'Titel oder Meta-Beschreibung enthalten ein Ersatzzeichen oder typische Zeichenfolgen falsch gelesener UTF-8-Texte.',
+    'Title or meta description contain a replacement character or typical sequences of misread UTF-8 text.',
+  ],
+  auWhat_robots_nofollow: [
+    'Das Meta-Robots-Element oder der X-Robots-Tag-Header enthält nofollow oder none.',
+    'The robots meta element or the X-Robots-Tag header contains nofollow or none.',
+  ],
+  auWhat_canonical_missing: [
+    'Die indexierbare Seite enthält keinen Canonical-Verweis.',
+    'The indexable page contains no canonical link.',
+  ],
+  auWhat_hreflang_invalid: [
+    'Mindestens eine hreflang-Angabe hat einen ungültigen Sprachcode oder keine gültige Adresse.',
+    'At least one hreflang annotation has an invalid language code or no valid address.',
+  ],
+  auWhat_hreflang_self: [
+    'Die Seite nennt Sprachversionen, aber keinen hreflang-Verweis auf sich selbst.',
+    'The page lists language versions but no hreflang link to itself.',
+  ],
+  auWhat_sitemap_noindex: [
+    'Die Seite wurde über die Sitemap gefunden und trägt noindex. Seiten, die auch verlinkt waren, werden hier nicht erkannt.',
+    'The page was found through the sitemap and carries noindex. Pages that were also linked are not detected here.',
+  ],
+  auWhat_sitemap_canonical: [
+    'Die Seite wurde über die Sitemap gefunden und verweist per Canonical auf eine andere URL.',
+    'The page was found through the sitemap and points to another URL with its canonical.',
+  ],
+  auWhat_html_large: [
+    'Das ausgelieferte HTML ist mindestens {bytes, number} Bytes groß.',
+    'The delivered HTML is at least {bytes, number} bytes.',
+  ],
+  auWhat_link_broken: [
+    'Die Seite verlinkt Adressen dieser Prüfung, die mit einem HTTP-Fehler antworteten.',
+    'The page links to addresses in this run that returned an HTTP error.',
+  ],
+  auWhat_link_redirect: [
+    'Die Seite verlinkt Adressen dieser Prüfung, die weiterleiten.',
+    'The page links to addresses in this run that redirect.',
+  ],
+  auWhat_link_noindex: [
+    'Die Seite verlinkt geprüfte Seiten mit noindex.',
+    'The page links to checked pages with noindex.',
+  ],
+  auWhat_link_canonical: [
+    'Die Seite verlinkt geprüfte Seiten, deren Canonical auf eine andere URL zeigt.',
+    'The page links to checked pages whose canonical points to another URL.',
+  ],
+  auWhat_link_nofollow: [
+    'Mindestens ein interner Link trägt rel="nofollow".',
+    'At least one internal link carries rel="nofollow".',
+  ],
+  auWhat_anchor_empty: [
+    'Mindestens ein interner Link hat weder Text noch Bildtext, aria-label oder title.',
+    'At least one internal link has no text, image text, aria-label or title.',
+  ],
+  auWhat_anchor_generic: [
+    'Mindestens ein interner Link lautet nur „mehr“, „hier“, „weiter“ oder ähnlich.',
+    'At least one internal link reads only "more", "here", "continue" or similar.',
+  ],
+  auWhat_anchor_conflict: [
+    'Im Inhaltsbereich führt derselbe Ankertext zu mindestens zwei verschiedenen Zielen dieser Seite.',
+    'In the content area, the same anchor text leads to at least two different targets on this page.',
+  ],
+  auWhat_link_body_missing: [
+    'Die indexierbare Seite mit mindestens {minimum, number} Wörtern hat keinen internen Link außerhalb von Navigation, Kopf- und Fußzeile.',
+    'The indexable page with at least {minimum, number} words has no internal link outside navigation, header and footer.',
+  ],
+  auWhat_links_orphan: [
+    'Keine andere geprüfte Seite verlinkt diese indexierbare Seite. Gilt nur, wenn alle Linklisten vollständig erfasst wurden.',
+    'No other checked page links to this indexable page. Applies only when every link list was captured completely.',
+  ],
+  auWhat_links_weak: [
+    'Nur eine andere geprüfte Seite verlinkt diese indexierbare Seite.',
+    'Only one other checked page links to this indexable page.',
+  ],
+  auWhat_image_unsized: [
+    'Mindestens ein Bild hat keine gültige Breite und Höhe im HTML.',
+    'At least one image has no valid width and height in the HTML.',
+  ],
+  auWhat_mixed_content: [
+    'Die HTTPS-Seite bindet Bilder, Skripte, Stylesheets oder Medien über http:// ein.',
+    'The HTTPS page embeds images, scripts, stylesheets or media over http://.',
+  ],
+  auWhat_form_insecure: [
+    'Die HTTPS-Seite enthält ein Formular mit einer http://-Zieladresse.',
+    'The HTTPS page contains a form with an http:// target.',
+  ],
+  auWhat_link_script: [
+    'Mindestens ein Link nutzt eine javascript:-, vbscript:- oder data:-Adresse.',
+    'At least one link uses a javascript:, vbscript: or data: address.',
+  ],
+  auWhat_structured_fields: [
+    'Ein unterstütztes Profil (etwa Produkt, Brotkrumen oder Veranstaltung) nennt nicht alle Pflichtfelder.',
+    'A supported profile (such as product, breadcrumb or event) lacks required fields.',
+  ],
+  auWhat_structured_untyped: [
+    'Mindestens ein JSON-LD-Block hat keinen @type.',
+    'At least one JSON-LD block has no @type.',
+  ],
+  fix_title_long: [
+    'Kürze den Titel und stelle die wichtigsten Begriffe an den Anfang.',
+    'Shorten the title and put the most important terms first.',
+  ],
+  fix_title_short: [
+    'Ergänze den Titel um Thema und Nutzen der Seite.',
+    'Extend the title with the topic and benefit of the page.',
+  ],
+  fix_description_long: [
+    'Kürze die Beschreibung und stelle die Kernaussage nach vorne.',
+    'Shorten the description and lead with the key message.',
+  ],
+  fix_description_short: [
+    'Beschreibe Inhalt und Nutzen der Seite in ein bis zwei Sätzen.',
+    'Describe the content and benefit of the page in one or two sentences.',
+  ],
+  fix_title_heading_same: [
+    'Behalte die Formulierung, wenn sie passt. Sonst formuliere den Titel als prägnante Suchergebnis-Variante.',
+    'Keep the wording if it fits. Otherwise write the title as a concise search result variant.',
+  ],
+  fix_text_encoding: [
+    'Speichere Titel und Beschreibung als UTF-8 und prüfe die Zeichensatzangabe des Servers.',
+    'Save title and description as UTF-8 and check the server charset declaration.',
+  ],
+  fix_robots_nofollow: [
+    'Entferne nofollow aus Meta-Robots und X-Robots-Tag, wenn die Links gefunden werden sollen.',
+    'Remove nofollow from robots meta and X-Robots-Tag if the links should be found.',
+  ],
+  fix_canonical_missing: [
+    'Ergänze einen Canonical-Verweis auf die Seite selbst.',
+    'Add a canonical link to the page itself.',
+  ],
+  fix_hreflang_invalid: [
+    'Nutze gültige Codes wie de, de-AT oder x-default und vollständige Adressen.',
+    'Use valid codes such as de, de-AT or x-default and complete addresses.',
+  ],
+  fix_hreflang_self: [
+    'Ergänze in den hreflang-Angaben einen Verweis auf diese Seite in ihrer eigenen Sprache.',
+    'Add a link to this page in its own language to the hreflang annotations.',
+  ],
+  fix_sitemap_noindex: [
+    'Entferne die URL aus der Sitemap oder hebe noindex auf.',
+    'Remove the URL from the sitemap or lift noindex.',
+  ],
+  fix_sitemap_canonical: [
+    'Trage in der Sitemap die kanonische URL ein.',
+    'List the canonical URL in the sitemap.',
+  ],
+  fix_html_large: [
+    'Entferne eingebettete Daten, Inline-Skripte und überflüssiges Markup oder teile die Seite auf.',
+    'Remove embedded data, inline scripts and needless markup or split the page.',
+  ],
+  fix_link_broken: [
+    'Verlinke ein erreichbares Ziel oder stelle die Seite wieder her.',
+    'Link to a reachable target or restore the page.',
+  ],
+  fix_link_redirect: [
+    'Verlinke direkt das endgültige Ziel der Weiterleitung.',
+    'Link directly to the final target of the redirect.',
+  ],
+  fix_link_noindex: [
+    'Entferne den Link oder verlinke eine indexierbare Seite, falls noindex beabsichtigt ist.',
+    'Remove the link or link an indexable page if noindex is intended.',
+  ],
+  fix_link_canonical: [
+    'Verlinke die kanonische URL der Zielseite.',
+    'Link the canonical URL of the target page.',
+  ],
+  fix_link_nofollow: [
+    'Entferne nofollow von internen Links, deren Ziel gefunden werden soll.',
+    'Remove nofollow from internal links whose target should be found.',
+  ],
+  fix_anchor_empty: [
+    'Gib dem Link einen sichtbaren Text oder einen Bildtext, der das Ziel nennt.',
+    'Give the link visible text or image text that names the target.',
+  ],
+  fix_anchor_generic: [
+    'Ersetze den Text durch eine Beschreibung des Ziels.',
+    'Replace the text with a description of the target.',
+  ],
+  fix_anchor_conflict: [
+    'Formuliere für jedes Ziel einen eigenen Ankertext.',
+    'Write a distinct anchor text for each target.',
+  ],
+  fix_link_body_missing: [
+    'Verlinke im Fließtext passende Seiten zum Thema.',
+    'Link related pages from the body text.',
+  ],
+  fix_links_orphan: [
+    'Verlinke die Seite aus passenden Inhalten oder Menüs, oder entferne sie, falls sie nicht mehr gebraucht wird.',
+    'Link the page from related content or menus, or remove it if it is no longer needed.',
+  ],
+  fix_links_weak: [
+    'Verlinke die Seite aus weiteren thematisch passenden Seiten.',
+    'Link the page from more related pages.',
+  ],
+  fix_image_unsized: [
+    'Gib jedem Bild width und height im HTML an.',
+    'Set width and height for each image in the HTML.',
+  ],
+  fix_mixed_content: ['Binde alle Dateien über https:// ein.', 'Load all files over https://.'],
+  fix_form_insecure: ['Stelle das Formularziel auf https:// um.', 'Change the form target to https://.'],
+  fix_link_script: [
+    'Nutze für Navigation echte Adressen und für Aktionen Schaltflächen.',
+    'Use real addresses for navigation and buttons for actions.',
+  ],
+  fix_structured_fields: [
+    'Ergänze die fehlenden Pflichtfelder im JSON-LD.',
+    'Add the missing required fields to the JSON-LD.',
+  ],
+  fix_structured_untyped: [
+    'Gib jedem JSON-LD-Block einen passenden @type.',
+    'Give each JSON-LD block a suitable @type.',
+  ],
+  auObsTitleChars: ['Zeichen im Titel', 'Characters in title'],
+  auObsDescriptionChars: ['Zeichen in der Beschreibung', 'Characters in description'],
+  auObsTitleHeading: ['Titel gleich H1', 'Title equals H1'],
+  auObsEncoding: ['Fehlerhafte Zeichen gefunden', 'Garbled characters found'],
+  auObsNofollow: ['nofollow gesetzt', 'nofollow present'],
+  auObsCanonicalMissing: ['Canonical fehlt', 'Canonical missing'],
+  auObsInvalidCodes: ['Ungültige hreflang-Angaben', 'Invalid hreflang annotations'],
+  auObsLanguages: ['Angegebene Sprachen', 'Declared languages'],
+  auObsCanonicalOther: ['Canonical auf andere URL', 'Canonical to another URL'],
+  auObsBytes: ['Bytes HTML', 'Bytes of HTML'],
+  auObsLinkBroken: ['Links auf Fehlerseiten', 'Links to error pages'],
+  auObsLinkRedirect: ['Links auf Weiterleitungen', 'Links to redirects'],
+  auObsLinkNoindex: ['Links auf noindex-Seiten', 'Links to noindex pages'],
+  auObsLinkCanonical: ['Links auf nicht kanonische URLs', 'Links to non-canonical URLs'],
+  auObsLinkNofollow: ['Interne nofollow-Links', 'Internal nofollow links'],
+  auObsAnchorEmpty: ['Links ohne Ankertext', 'Links without anchor text'],
+  auObsAnchorGeneric: ['Links mit nichtssagendem Text', 'Links with generic text'],
+  auObsAnchorConflict: ['Mehrdeutige Ankertexte', 'Ambiguous anchor texts'],
+  auObsBodyLinks: ['Interne Links im Inhalt', 'Internal links in content'],
+  auObsIncoming: ['Verlinkende Seiten', 'Linking pages'],
+  auObsUnsized: ['Bilder ohne Maße', 'Images without dimensions'],
+  auObsMixed: ['Dateien über HTTP', 'Files over HTTP'],
+  auObsForms: ['Formulare mit HTTP-Ziel', 'Forms with HTTP target'],
+  auObsScriptLinks: ['Links mit Skript-Adresse', 'Links with script address'],
+  auObsProfileFields: ['Profile mit fehlenden Pflichtfeldern', 'Profiles with missing required fields'],
+  auObsUntyped: ['Blöcke ohne @type', 'Blocks without @type'],
+  // The problem list.
+  auCat_reach: ['Erreichbarkeit', 'Availability'],
+  auCat_index: ['Indexierbarkeit', 'Indexability'],
+  auCat_meta: ['Meta-Angaben', 'Metadata'],
+  auCat_content: ['Inhalt', 'Content'],
+  auCat_links: ['Interne Links', 'Internal links'],
+  auCat_images: ['Bilder', 'Images'],
+  auCat_structured: ['Strukturierte Daten', 'Structured data'],
+  auCat_security: ['Sicherheit', 'Security'],
+  auIssueSearch: ['Problem, Regel oder Kategorie suchen', 'Search issue, rule or category'],
+  auIssueLevels: ['Alle Schweregrade', 'All severities'],
+  auIssueCategories: ['Alle Kategorien', 'All categories'],
+  auIssueMoves: ['Alle Veränderungen', 'All changes'],
+  auIssueMove_new: ['Neu', 'New'],
+  auIssueMove_up: ['Mehr URLs', 'More URLs'],
+  auIssueMove_down: ['Weniger URLs', 'Fewer URLs'],
+  auIssueMove_same: ['Unverändert', 'Unchanged'],
+  auIssueMove_gone: ['Nicht mehr gefunden', 'No longer found'],
+  auIssueView: ['Darstellung', 'View'],
+  auIssueGrouped: ['Gruppiert', 'Grouped'],
+  auIssueTable: ['Tabelle', 'Table'],
+  auIssueGone: ['Nicht mehr gefunden', 'No longer found'],
+  auIssueEmpty: ['Keine Probleme für diese Auswahl', 'No issues match this selection'],
+  auIssueUrls: [
+    '{count, plural, one {# URL} other {# URLs}}',
+    '{count, plural, one {# URL} other {# URLs}}',
+  ],
+  auIssueShown: [
+    '{shown, number} von {total, plural, one {# Problem} other {# Problemen}}',
+    '{shown, number} of {total, plural, one {# issue} other {# issues}}',
+  ],
+  auAgentCopy: ['Für Agent kopieren', 'Copy for agent'],
+  auAgentCopied: ['Kopiert', 'Copied'],
+  auAgentPrompt: [
+    'Site Audit {domain}: offene Probleme. Jede Zeile nennt Schweregrad, Kategorie, Regel, betroffene URLs und den nächsten Schritt. Lies die betroffenen URLs je Regel aus dem Audit, behebe die Ursache in der gemeinsamen Vorlage und prüfe danach erneut.',
+    'Site audit {domain}: open issues. Each line names severity, category, rule, affected URLs and the next step. Read the affected URLs per rule from the audit, fix the cause in the shared template and check again.',
+  ],
 } as const

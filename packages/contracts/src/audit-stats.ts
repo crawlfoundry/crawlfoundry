@@ -1,0 +1,183 @@
+import { z } from 'zod'
+import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
+import { AuditSummary } from './audit.ts'
+import { PagePath } from './fetch.ts'
+import { Rule, ruleSeverity } from './evidence.ts'
+
+const amount = z.int().nonnegative()
+const share = z.int().min(0).max(100)
+// A newer rule set may store keys this build does not know yet. Readers keep
+// them in the response and only label known rules.
+const RuleKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
+
+// Compact counts stored with every published run. Details stay only for the
+// last three complete runs, these numbers stay with the summary. Null groups
+// were not measurable for that run, for example without a link graph.
+export const RunStats = z.strictObject({
+  version: z.literal(1),
+  checked: amount,
+  http: z.strictObject({
+    ok: amount,
+    redirect: amount,
+    clientError: amount,
+    serverError: amount,
+    unknown: amount,
+  }),
+  // Pages with at least one error rule and pages with any finding.
+  errors: amount,
+  affected: amount,
+  rules: z.record(RuleKey, z.int().positive()),
+  indexable: amount,
+  noindex: amount,
+  canonical: z.strictObject({
+    self: amount,
+    other: amount,
+    none: amount,
+    problem: amount,
+    unmeasured: amount,
+  }),
+  hreflang: z.strictObject({ with: amount, problems: amount, without: amount }),
+  markup: z.strictObject({ measured: amount, with: amount, attention: amount }),
+  // Only when the run evaluated a sitemap. outside counts measured HTML pages
+  // that were found by crawling but are not listed in the sitemap.
+  // HTML size in UTF-8 bytes from parsers that record it. Absent before rule set 5.
+  size: z
+    .strictObject({
+      measured: amount,
+      under50: amount,
+      under100: amount,
+      under250: amount,
+      under500: amount,
+      large: amount,
+      median: amount.nullable(),
+    })
+    .nullable()
+    .optional(),
+  sitemap: z.strictObject({ listed: amount, outside: amount }).nullable(),
+  // Distinct other referring pages per checked page, never the entry page.
+  links: z
+    .strictObject({ noSources: amount, oneSource: amount, noContent: amount, weak: amount })
+    .nullable(),
+  depth: z
+    .strictObject({
+      zero: amount,
+      one: amount,
+      two: amount,
+      three: amount,
+      fourFive: amount,
+      sixPlus: amount,
+      unreachable: amount,
+      median: amount,
+      p90: amount,
+      max: amount,
+    })
+    .nullable(),
+  // Shares from 0 to 100: reachable within three clicks, linked from at
+  // least two other pages and linked from the content of another page.
+  structure: z.strictObject({ hierarchy: share, distribution: share, density: share }).nullable(),
+})
+export type RunStats = z.infer<typeof RunStats>
+export const errorRules = Rule.options.filter((rule) => ruleSeverity(rule) === 'error')
+
+// Share of checked pages without an error rule. 100 only without any error.
+export function runHealth(stats: Pick<RunStats, 'checked' | 'errors'> | null | undefined) {
+  if (!stats?.checked) return null
+  const value = Math.round((100 * (stats.checked - stats.errors)) / stats.checked)
+  return Math.min(stats.errors ? 99 : 100, value)
+}
+// The rule-free part of the stored counts is enough for every trend.
+export const TrendStats = RunStats.omit({ rules: true })
+export type TrendStats = z.infer<typeof TrendStats>
+
+export const RunPoint = AuditSummary.pick({
+  auditId: true,
+  checkedAt: true,
+  pagesChecked: true,
+  pageLimit: true,
+  findingCount: true,
+  warningCount: true,
+  coverage: true,
+  source: true,
+}).extend({
+  // Page details are still stored for this run.
+  details: z.boolean(),
+  stats: TrendStats.nullable(),
+})
+export type RunPoint = z.infer<typeof RunPoint>
+export const seriesLimit = 60
+export const AuditSeries = z.strictObject({
+  workspaceId: WorkspaceId,
+  runs: z.array(RunPoint).max(seriesLimit),
+})
+export type AuditSeries = z.infer<typeof AuditSeries>
+
+export const ChangeState = z.enum(['new', 'fixed', 'unchanged'])
+export type ChangeState = z.infer<typeof ChangeState>
+const ruleChange = z.strictObject({ new: amount, fixed: amount, unchanged: amount })
+export const RunDetail = RunPoint.extend({ stats: RunStats.nullable() })
+export type RunDetail = z.infer<typeof RunDetail>
+export const AuditCompare = z.strictObject({
+  workspaceId: WorkspaceId,
+  before: RunDetail,
+  after: RunDetail,
+  // Page level changes per rule. Null unless both runs keep details and
+  // identify pages the same way.
+  pages: z.record(RuleKey, ruleChange).nullable(),
+})
+export type AuditCompare = z.infer<typeof AuditCompare>
+export const ruleChangeLimit = 20
+export const AuditRuleChanges = z.strictObject({
+  workspaceId: WorkspaceId,
+  total: amount,
+  rows: z.array(z.strictObject({ urlId: UrlId, path: PagePath })).max(ruleChangeLimit),
+})
+export type AuditRuleChanges = z.infer<typeof AuditRuleChanges>
+
+export const AuditStatsQuery = z.discriminatedUnion('part', [
+  z.strictObject({ part: z.literal('series') }),
+  z.strictObject({ part: z.literal('run'), auditId: AuditId }),
+  z.strictObject({ part: z.literal('compare'), before: AuditId, after: AuditId }),
+  z.strictObject({
+    part: z.literal('changes'),
+    before: AuditId,
+    after: AuditId,
+    rule: RuleKey,
+    state: ChangeState,
+    page: z
+      .string()
+      .regex(/^(?:[1-9][0-9]?|[1-4][0-9]{2}|500)$/)
+      .optional(),
+  }),
+])
+export type AuditStatsQuery = z.infer<typeof AuditStatsQuery>
+export const AuditStats = z.discriminatedUnion('part', [
+  AuditSeries.extend({ part: z.literal('series') }),
+  z.strictObject({ part: z.literal('run'), workspaceId: WorkspaceId, run: RunDetail }),
+  AuditCompare.extend({ part: z.literal('compare') }),
+  AuditRuleChanges.extend({ part: z.literal('changes') }),
+])
+export type AuditStats = z.infer<typeof AuditStats>
+
+const runState = z.strictObject({
+  auditId: AuditId,
+  checkedAt: z.int().positive(),
+  pagesChecked: amount,
+  errors: amount,
+  warnings: amount,
+  coverage: AuditSummary.shape.coverage,
+  health: share.nullable(),
+})
+export const OrganizationAudits = z.strictObject({
+  organizationId: OrganizationId,
+  rows: z
+    .array(
+      z.strictObject({
+        workspaceId: WorkspaceId,
+        domain: AuditSummary.shape.domain,
+        latest: runState.nullable(),
+        previous: runState.nullable(),
+      }),
+    )
+    .max(5000),
+})
+export type OrganizationAudits = z.infer<typeof OrganizationAudits>

@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Cents, type OperationId } from '@crawlfoundry/contracts/access'
-import { AuditSummary, auditRunBudget, type AuditJobInput } from '@crawlfoundry/contracts/audit'
+import {
+  AuditSummary,
+  CrawlMode,
+  CrawlStop,
+  auditPageLimit,
+  auditRunBudget,
+  type AuditJobInput,
+} from '@crawlfoundry/contracts/audit'
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
 import { CrawlData } from '@crawlfoundry/contracts/evidence'
@@ -10,13 +17,17 @@ import {
   assetKey,
   assetRequestLimit,
   FetchFailure,
+  PagePath,
   withinCrawl,
 } from '@crawlfoundry/contracts/fetch'
 import { check } from './rules.ts'
-import { journalAbove, summarize, type Journal, type JournalEntry } from './crawl.ts'
+import { blockedExamples, journalAbove, summarize, type Journal, type JournalEntry } from './crawl.ts'
 export {
   collect,
   summarize,
+  throttleBudget,
+  type CrawlOutcome,
+  type FetchLog,
   normalization,
   ruleVersion,
   type Discovery,
@@ -26,11 +37,36 @@ export {
 } from './crawl.ts'
 export { inspectHtml, scriptPaths } from './rules.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
+// How the crawl went: its final mode, the first reason for unchecked pages, the
+// time spent waiting for a rate limited host and one request entry per report page.
+const CrawlReport = z.strictObject({
+  mode: CrawlMode,
+  stop: CrawlStop.optional(),
+  paused: z.int().min(0).max(86_400_000),
+  throttled: z.int().min(0).max(1_000_000),
+  log: z
+    .array(
+      z
+        .tuple([
+          z.int().min(0),
+          z.int().min(0).max(86_400_000),
+          z.int().min(0).max(5),
+          z.int().min(1).max(10_000),
+        ])
+        .nullable(),
+    )
+    .max(auditPageLimit),
+  blocked: z.int().min(0).max(1_000_000),
+  blockedPaths: z.array(PagePath).max(blockedExamples),
+  sitemapUnchecked: z.int().min(0).max(1_000_000).optional(),
+})
+export type CrawlReport = z.infer<typeof CrawlReport>
 const Receipt = z.strictObject({
   id: z.uuid(),
   effectId: z.uuid(),
   charge: Cents,
   details: CrawlData.optional(),
+  crawl: CrawlReport.optional(),
   metrics: AuditSummary.pick({
     pagesChecked: true,
     coverage: true,
@@ -58,9 +94,10 @@ export type AuditSource = {
     canFetch?: () => Promise<boolean>,
     // Present only for a confirmed free public HTML audit. Keeps a verified interim report.
     save?: (details: CrawlData) => Promise<boolean>,
-    // Present only for a confirmed free public HTML audit. Continues an earlier attempt
-    // and stops fetching at stopAt so the run can still publish a partial report.
-    crawl?: { journal: Journal; stopAt: number },
+    // Present only for a confirmed free public HTML audit. Stops fetching at stopAt so
+    // the run can still publish a partial report. Runs above 25 pages also keep a
+    // journal and continue an earlier attempt of the same effect.
+    crawl?: { journal?: Journal | undefined; stopAt: number },
   ) => Promise<Receipt | z.infer<typeof FailedFetch> | null>
   lookup: (effectId: string, signal: AbortSignal) => Promise<Receipt | null>
 }
@@ -121,10 +158,21 @@ export function forgedAssets(input: AuditJobInput, details: CrawlData | undefine
     }
   return false
 }
-// A report must match its job, the stored rules and its own totals.
-function rejected(input: AuditJobInput, metrics: Metrics, details: CrawlData | undefined) {
+// A report must match its job, the stored rules and its own totals. Sitemap URLs
+// appear only when the job read sitemaps or a links run fell back to them.
+function rejected(
+  input: AuditJobInput,
+  metrics: Metrics,
+  details: CrawlData | undefined,
+  crawl?: CrawlReport,
+) {
   const computed = details ? summarize(details, metrics.coverage) : null
+  const listed = input.sitemap || input.crawl === 'sitemap' || (!input.crawl && crawl?.mode === 'sitemap')
   return (
+    (crawl && (input.crawl ? crawl.mode !== input.crawl : crawl.mode === 'list')) ||
+    (crawl && details && crawl.log.length !== details.pages.length) ||
+    (input.urls &&
+      (metrics.coverage !== 'partial' || (details?.pages.length ?? 0) > input.urls.length)) ||
     forgedAssets(input, details) ||
     !!input.render !== !!details?.rendering ||
     (input.scope &&
@@ -132,7 +180,10 @@ function rejected(input: AuditJobInput, metrics: Metrics, details: CrawlData | u
         details?.pages.some((p) => !withinCrawl(input.scope, p.path)))) ||
     (details?.rendering === 'fallback' && metrics.coverage !== 'partial') ||
     (details?.rendering === 'rendered' && !details.pages.some((page) => page.facts)) ||
-    (!input.sitemap && details?.pages.some((page) => page.facts?.fromSitemap || page.facts?.sitemap)) ||
+    (!listed &&
+      details?.pages.some(
+        (page) => page.facts?.fromSitemap || page.facts?.sitemap || page.facts?.inSitemap,
+      )) ||
     (details?.pages.some((page) => page.facts?.renderFailure) && details.rendering !== 'fallback') ||
     ((input.mode !== 'sample' || input.packageId) && !details) ||
     (computed &&
@@ -329,7 +380,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       await work.defer(tx, lease, now, schedule.next, schedule.alert && !intent.alerted)
       return
     }
-    const { metrics, charge, id, details } = parsed.data
+    const { metrics, charge, id, details, crawl } = parsed.data
     if (job.cancelRequested) {
       await work.stop(tx, lease, now, 'cancelled', null, id, charge)
       return
@@ -344,17 +395,35 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
     }
     // Resource checks additionally need the confirmed public approval of this job.
     if (
-      rejected(job.input, metrics, details) ||
+      rejected(job.input, metrics, details, crawl) ||
       (job.input.assets &&
         (job.publicApprovalId == null || job.approvalId != null || job.price !== 0 || charge !== 0))
     ) {
       await work.stop(tx, lease, now, 'failed', 'check_failed', id, charge)
       return
     }
-    await work.publish(tx, lease, job, now, metrics, id, charge, details)
+    await work.publish(tx, lease, job, now, metrics, id, charge, details, false, crawlLog(details, crawl))
   })
 }
 
+// The stored request log: mode, stop reason and pauses of the run and per page
+// [fetched at, duration, redirects, tries, rendered]. Only for a report with pages.
+function crawlLog(details: CrawlData | undefined, crawl: CrawlReport | undefined) {
+  if (!details || !crawl) return undefined
+  const rendered = details.rendering === 'rendered'
+  return {
+    mode: crawl.mode,
+    stop: crawl.stop ?? null,
+    paused: crawl.paused,
+    throttled: crawl.throttled,
+    blocked: crawl.blocked,
+    blockedPaths: crawl.blockedPaths,
+    sitemapUnchecked: crawl.sitemapUnchecked ?? null,
+    pages: crawl.log.map((entry, index) =>
+      entry ? [...entry, rendered && !details.pages[index]?.facts?.renderFailure ? 1 : 0] : null,
+    ),
+  }
+}
 export async function processAudit(
   db: Database,
   source: AuditSource,
@@ -390,12 +459,13 @@ export async function processAudit(
   // The validated copy of the last checkpoint the database confirmed for this generation.
   let confirmed: CrawlData | undefined
   const run = step.action === 'run' && step.resumable ? step : undefined
-  // Each fetched path is written before the next one starts. A lost process
-  // repeats at most the one request in flight.
-  const crawl =
-    run && run.input.pageLimit > journalAbove
-      ? {
-          journal: {
+  // Each fetched path is written in queue order. A lost process repeats at most
+  // the requests in flight, one per parallel connection.
+  const crawl = run
+    ? {
+        journal:
+          run.input.pageLimit > journalAbove
+            ? {
             replay: run.replay,
             record: (seq: number, entry: JournalEntry) =>
               work
@@ -406,11 +476,12 @@ export async function processAudit(
                     cancel.abort()
                   return kept
                 }),
-          },
-          // Leave time for the last request, the analysis and the publication.
-          stopAt: clock() + Math.max(0, remaining - 30_000),
-        }
-      : undefined
+              }
+            : undefined,
+        // Leave time for the last request, the analysis and the publication.
+        stopAt: clock() + Math.max(0, remaining - 30_000),
+      }
+    : undefined
   // A failed save continues within the existing limits. A lost lease or permission stops the run.
   const save = run
     ? (value: CrawlData) => {
@@ -485,7 +556,7 @@ export async function processAudit(
   }
   // A controlled shutdown leaves a confirmed public HTML audit to the next worker,
   // which continues the journal of the same effect without fetching it again.
-  if (crawl && shutdown?.aborted && !cancel.signal.aborted && !timeout.aborted) return
+  if (crawl?.journal && shutdown?.aborted && !cancel.signal.aborted && !timeout.aborted) return
   // Without a confirmed checkpoint, or after a lost lease or permission, a stopped run ends as before.
   await finish(db, lease, clock(), receipt, stopped && !cancel.signal.aborted ? confirmed : undefined)
 }

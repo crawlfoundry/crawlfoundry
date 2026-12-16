@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseXml, XmlElement } from '@rgrove/parse-xml'
 import { localLink, withinCrawl, type CrawlScope, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import type { Discovery } from '@crawlfoundry/core/worker'
@@ -70,7 +71,14 @@ export function sitemapDiscovery(
         limited = true
         break
       }
-      const result = await fetch({ origin, run, path, resource: 'sitemap' }, budget)
+      let result = await fetch({ origin, run, path, resource: 'sitemap' }, budget)
+      // A rate limited host gets its pause, at most three times per file within the budget.
+      for (let retry = 0; retry < 3 && !result.ok && result.reason === 'throttled'; retry++) {
+        const ready = await delay(result.retryAfter ?? 1000, true, { signal: budget }).catch(() => false)
+        signal.throwIfAborted()
+        if (!ready) break
+        result = await fetch({ origin, run, path, resource: 'sitemap' }, budget)
+      }
       signal.throwIfAborted()
       if (!result.ok && (result.reason === 'denied' || result.reason === 'interrupted'))
         return { denied: true } as const
@@ -84,7 +92,11 @@ export function sitemapDiscovery(
       }
       if (!map) {
         limited = true
-        if (!result.ok && (result.reason === 'unreachable' || result.reason === 'busy')) break
+        if (
+          !result.ok &&
+          (result.reason === 'unreachable' || result.reason === 'busy' || result.reason === 'throttled')
+        )
+          break
         continue
       }
       limited ||= map.limited

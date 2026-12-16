@@ -6,6 +6,26 @@ import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { auditGroups, Delta, IssueTable, PriorGroups, sampleGroups } from './audit-issues.tsx'
 import { sampleIssues } from './audit-sample.ts'
 import { auditTime } from './audit-runs.tsx'
+import { Badge, Trend } from '@crawlfoundry/ui'
+import {
+  runHealth,
+  type RunDetail,
+  type RunPoint,
+  type RunStats,
+} from '@crawlfoundry/contracts/audit-stats'
+import type { IssueRow } from './audit-issues.tsx'
+import { coverageLabel } from './audit-source.ts'
+import { Breakdown, Change, Meter, StackedRuns, percent } from './audit-statistics-charts.tsx'
+import {
+  categories,
+  gradeTone,
+  healthParts,
+  httpErrors,
+  measuredRuns,
+  ruleRows,
+  useAuditStats,
+} from './audit-statistics-data.tsx'
+import { DepthRows } from './audit-statistics.tsx'
 
 function Ring({ value, sample }: { value: number; sample: boolean }) {
   const { t } = usePage()
@@ -312,10 +332,440 @@ function AuditGrid({ snapshot }: { snapshot?: Snapshot }) {
   )
 }
 export function AuditOverview({ result }: { result?: AuditSummary }) {
-  return result ? <CurrentGrid result={result} /> : <AuditGrid />
+  return result ? <StoredGrid result={result} /> : <AuditGrid />
 }
 
+// Runs from before stored counts fall back to the page detail overview.
 function CurrentGrid({ result }: { result: AuditSummary }) {
   const query = useInsights(result.auditId, { part: 'overview' })
   return query.data ? <AuditGrid snapshot={{ result, summary: query.data }} /> : query.status
+}
+
+function StoredGrid({ result }: { result: AuditSummary }) {
+  const series = useAuditStats({ part: 'series' })
+  const selected = useAuditStats({ part: 'run', auditId: result.auditId })
+  if (!series.data) return series.status
+  if (!selected.data) return selected.status
+  const { run } = selected.data
+  if (!run.stats) return <CurrentGrid result={result} />
+  const earlier = series.data.runs.filter((r) => r.checkedAt < run.checkedAt)
+  return (
+    <LiveOverview
+      result={result}
+      run={{ ...run, stats: run.stats }}
+      runs={series.data.runs.filter((r) => r.checkedAt <= run.checkedAt)}
+      previous={earlier.find((r) => r.stats)}
+    />
+  )
+}
+
+type Live = RunDetail & { stats: RunStats }
+function healthLevel(value: number) {
+  return value >= 90 ? 'good' : value >= 70 ? 'fair' : 'weak'
+}
+
+function HealthCard({ run, runs, next }: { run: Live; runs: RunPoint[]; next: IssueRow | undefined }) {
+  const { t, locale, site, openSite } = usePage()
+  const health = runHealth(run.stats) ?? 0
+  const level = healthLevel(health)
+  const history = measuredRuns(runs).flatMap((r) => runHealth(r.stats) ?? [])
+  const open = (patch: Search) => openSite(site, '/audit', { report: run.auditId, ...patch })
+  const { checked } = run.stats
+  return (
+    <Panel
+      className="as-card"
+      title={t('asHealth')}
+      tools={
+        <Badge tone={gradeTone[level]}>
+          {t(level === 'good' ? 'asGood' : level === 'fair' ? 'asFair' : 'asWeakLevel')}
+        </Badge>
+      }
+    >
+      <div className="as-health">
+        <div className="as-score">
+          <strong>{health}</strong>
+          <small>/ 100</small>
+          <Meter value={health} total={100} tone={gradeTone[level]} />
+        </div>
+        <dl className="as-facts">
+          <div>
+            <dt>{t('asCrawled')}</dt>
+            <dd>{checked.toLocaleString(locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('asBroken')}</dt>
+            <dd>{httpErrors(run.stats).toLocaleString(locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('asErrorPages')}</dt>
+            <dd>{run.stats.errors.toLocaleString(locale)}</dd>
+          </div>
+        </dl>
+      </div>
+      <ul className="as-parts">
+        {healthParts(run.stats).map((part) => (
+          <li key={part.key}>
+            <span>{t(part.key)}</span>
+            <Meter value={part.value} total={checked} tone="teal" />
+            <span className="as-share">{percent(part.value, checked, locale)}</span>
+          </li>
+        ))}
+        <li>
+          <span>{t('asHealthTrend')}</span>
+          <span className="as-spark">
+            <Trend label={t('asTrendLabel', { metric: t('asHealth') })} values={history} />
+          </span>
+          <span className="as-share">{history.length}</span>
+        </li>
+      </ul>
+      {next?.rule && run.details && (
+        <p className="as-foot">
+          <Button variant="link" onClick={() => open({ ansicht: 'findings', rule: next.rule })}>
+            {t('asNextStep', { issue: t(next.title) })}
+          </Button>
+        </p>
+      )}
+    </Panel>
+  )
+}
+
+function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
+  const { t, locale, site, openSite } = usePage()
+  const { http, checked } = run.stats
+  const scope = coverageLabel(result)
+  const action = run.details
+    ? () => openSite(site, '/audit', { report: run.auditId, ansicht: 'urls' })
+    : undefined
+  const crit = (auditCriterion: 'http_4xx' | 'http_5xx') =>
+    run.details
+      ? () =>
+          openSite(site, '/audit', {
+            report: run.auditId,
+            ansicht: 'urls',
+            auditLens: 'issues',
+            auditCriterion,
+          })
+      : undefined
+  return (
+    <Panel
+      className="as-card"
+      title={t('asCrawled')}
+      tools={<Badge tone={scope ? 'amber' : 'teal'}>{t(scope ?? 'full')}</Badge>}
+    >
+      <div className="as-big">
+        {action ? (
+          <Button variant="link" className="as-figure-link" onClick={action}>
+            {checked.toLocaleString(locale)}
+          </Button>
+        ) : (
+          <strong>{checked.toLocaleString(locale)}</strong>
+        )}
+        <span className="sub">{t('asOfLimit', { limit: run.pageLimit })}</span>
+      </div>
+      <Meter value={checked} total={run.pageLimit} tone="teal" />
+      <h3 className="as-label-head">{t('auHttpMix')}</h3>
+      <Breakdown
+        bars={false}
+        total={checked}
+        rows={[
+          { key: 'ok', label: t('auHttpOk'), value: http.ok, tone: 'teal' },
+          { key: 'redirect', label: t('auHttpRedirect'), value: http.redirect, tone: 'blue' },
+          {
+            key: 'client',
+            label: t('auHttpClient'),
+            value: http.clientError,
+            tone: 'amber',
+            open: crit('http_4xx'),
+          },
+          {
+            key: 'server',
+            label: t('auHttpServer'),
+            value: http.serverError,
+            tone: 'red',
+            open: crit('http_5xx'),
+          },
+          ...(http.unknown
+            ? [
+                {
+                  key: 'unknown',
+                  label: t('auHttpUnknown'),
+                  value: http.unknown,
+                  tone: 'neutral' as const,
+                },
+              ]
+            : []),
+        ]}
+      />
+      <p className="as-foot sub">{t('asLastRun', { date: auditTime(run.checkedAt, locale) })}</p>
+    </Panel>
+  )
+}
+
+function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefined }) {
+  const { t, locale, site, openSite } = usePage()
+  const errors = run.findingCount - run.warningCount
+  const open = (patch: Search) =>
+    run.details ? () => openSite(site, '/audit', { report: run.auditId, ...patch }) : undefined
+  const figures = [
+    {
+      key: 'errors',
+      label: t('errors'),
+      value: errors,
+      before: previous && previous.findingCount - previous.warningCount,
+      tone: 'red' as const,
+      open: open({ ansicht: 'findings', auditSeverity: 'error' }),
+    },
+    {
+      key: 'warnings',
+      label: t('warnings'),
+      value: run.warningCount,
+      before: previous?.warningCount,
+      tone: 'amber' as const,
+      open: open({ ansicht: 'findings', auditSeverity: 'warning' }),
+    },
+    {
+      key: 'affected',
+      label: t('auWithFindings'),
+      value: run.stats.affected,
+      before: previous?.stats?.affected,
+      tone: 'blue' as const,
+      open: open({ ansicht: 'urls', kind: 'issues' }),
+    },
+  ]
+  return (
+    <Panel className="as-card" title={t('asOpenIssues')}>
+      <div className="as-figures">
+        {figures.map((f) => (
+          <div key={f.key}>
+            {f.open ? (
+              <Button variant="link" className="as-figure-link" onClick={f.open}>
+                {f.value.toLocaleString(locale)}
+              </Button>
+            ) : (
+              <strong>{f.value.toLocaleString(locale)}</strong>
+            )}
+            <span className="sub">{f.label}</span>
+            {f.before !== undefined && <Change value={f.value - f.before} />}
+          </div>
+        ))}
+      </div>
+      <Breakdown
+        total={run.stats.checked}
+        rows={[
+          {
+            key: 'errors',
+            label: t('asErrorPages'),
+            value: run.stats.errors,
+            tone: 'red',
+            open: open({ ansicht: 'urls', kind: 'errors' }),
+          },
+          {
+            key: 'affected',
+            label: t('auWithFindings'),
+            value: run.stats.affected,
+            tone: 'amber',
+            open: open({ ansicht: 'urls', kind: 'issues' }),
+          },
+          {
+            key: 'clean',
+            label: t('auNoFinding'),
+            value: run.stats.checked - run.stats.affected,
+            tone: 'teal',
+            open: open({ ansicht: 'urls', kind: 'clean' }),
+          },
+        ]}
+      />
+    </Panel>
+  )
+}
+
+function DepthCard({ run, previous }: { run: Live; previous: RunPoint | undefined }) {
+  const { t, locale } = usePage()
+  const depth = run.stats.depth
+  const before = previous?.stats?.depth
+  const tiles = depth
+    ? ([
+        ['asMedian', depth.median, before?.median],
+        ['asP90', depth.p90, before?.p90],
+        ['asMax', depth.max, before?.max],
+      ] as const)
+    : []
+  return (
+    <Panel className="as-card" title={t('asDepth')}>
+      {depth ? (
+        <>
+          <div className="as-tiles">
+            {tiles.map(([key, value, was]) => (
+              <div key={key}>
+                <span className="sub">{t(key)}</span>
+                <strong>{value.toLocaleString(locale)}</strong>
+                {was !== undefined && <Change value={value - was} />}
+              </div>
+            ))}
+          </div>
+          <DepthRows run={run} />
+        </>
+      ) : (
+        <p className="as-empty sub">{t('asNoGraph')}</p>
+      )}
+    </Panel>
+  )
+}
+
+function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
+  const { t, locale, site, openSite } = usePage()
+  const shown = [...runs].sort((a, b) => a.checkedAt - b.checkedAt).slice(-12)
+  const errors = run.findingCount - run.warningCount
+  return (
+    <Panel className="as-card" title={t('asErrorsWarnings')}>
+      <div className="as-legend">
+        <span>
+          <span className="as-dot red" aria-hidden="true" />
+          <strong>{errors.toLocaleString(locale)}</strong> {t('errors')}
+        </span>
+        <span>
+          <span className="as-dot amber" aria-hidden="true" />
+          <strong>{run.warningCount.toLocaleString(locale)}</strong> {t('warnings')}
+        </span>
+      </div>
+      <StackedRuns
+        label={t('asErrorsWarnings')}
+        runs={shown.map((r) => ({
+          id: r.auditId,
+          time: r.checkedAt,
+          first: r.findingCount - r.warningCount,
+          second: r.warningCount,
+        }))}
+        open={(id) => openSite(site, '/audit', { report: id })}
+      />
+    </Panel>
+  )
+}
+
+function FixFirst({
+  run,
+  rows,
+  previous,
+}: {
+  run: Live
+  rows: IssueRow[]
+  previous: RunPoint | undefined
+}) {
+  const { t, locale, site, openSite } = usePage()
+  const earlier = useAuditStats({ part: 'run', auditId: previous?.auditId ?? run.auditId }, !!previous)
+  const before = previous && earlier.data?.run.stats?.rules
+  return (
+    <Panel
+      className="as-card as-fix"
+      title={t('asFixFirst')}
+      tools={
+        <Button
+          variant="ghost"
+          onClick={() => openSite(site, '/audit', { ansicht: 'findings', report: run.auditId })}
+        >
+          {t('auAllIssues', { count: rows.length })}
+        </Button>
+      }
+    >
+      {rows.length ? (
+        <ul className="as-fix-list">
+          {rows.slice(0, 6).map((row) => (
+            <li key={row.key}>
+              <Button
+                variant="row"
+                disabled={!run.details}
+                onClick={() =>
+                  openSite(site, '/audit', { ansicht: 'findings', report: run.auditId, rule: row.rule })
+                }
+              >
+                <span
+                  className={'as-dot ' + (row.severity === 'error' ? 'red' : 'amber')}
+                  aria-hidden="true"
+                />
+                <span className="as-severity">
+                  {t(row.severity === 'error' ? 'issueError' : 'issueWarning')}
+                </span>
+                <span className="as-label">{t(row.title)}</span>
+                <span className="as-count">
+                  {t('asAffected', { count: row.count.toLocaleString(locale) })}
+                </span>
+                {before && row.rule && <Change value={row.count - (before[row.rule] ?? 0)} />}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="as-empty sub">{t('asNoIssues')}</p>
+      )}
+    </Panel>
+  )
+}
+
+function CategoryGrid({ run, rows }: { run: Live; rows: IssueRow[] }) {
+  const { t, locale, site, openSite } = usePage()
+  const groups = categories(rows)
+  if (!groups.length) return null
+  return (
+    <Panel className="as-card" title={t('asCategories')}>
+      <ul className="as-categories">
+        {groups.map((group) => (
+          <li key={group.kind}>
+            <Button
+              variant="row"
+              disabled={!run.details}
+              onClick={() =>
+                openSite(site, '/audit', {
+                  ansicht: 'findings',
+                  report: run.auditId,
+                  rule: group.rules[0]?.rule,
+                })
+              }
+            >
+              <strong>{percent(group.top, run.stats.checked, locale)}</strong>
+              <span className="as-label">
+                {t(group.kind)}
+                <small className="sub">
+                  {t('asCategoryMeta', { findings: group.findings, types: group.rules.length })}
+                </small>
+              </span>
+              <Meter
+                value={group.top}
+                total={run.stats.checked}
+                tone={group.rules.some((r) => r.severity === 'error') ? 'red' : 'amber'}
+              />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+function LiveOverview({
+  result,
+  run,
+  runs,
+  previous,
+}: {
+  result: AuditSummary
+  run: Live
+  runs: RunPoint[]
+  previous: RunPoint | undefined
+}) {
+  const rows = ruleRows(run.stats)
+  return (
+    <div className="stack as-root">
+      <div className="as-grid four">
+        <HealthCard run={run} runs={runs} next={rows[0]} />
+        <PagesCard result={result} run={run} />
+        <IssuesCard run={run} previous={previous} />
+        <DepthCard run={run} previous={previous} />
+      </div>
+      <div className="as-grid split">
+        <RunsCard run={run} runs={runs} />
+        <FixFirst run={run} rows={rows} previous={previous} />
+      </div>
+      <CategoryGrid run={run} rows={rows} />
+    </div>
+  )
 }

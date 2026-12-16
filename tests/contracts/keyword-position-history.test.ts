@@ -17,6 +17,18 @@ import { rankings } from '../keyword-supplier.ts'
 
 const day = 86_400_000
 
+function serpValue(depth: number, hitRank: number, url: string) {
+  return JSON.stringify({
+    depth,
+    results: Array.from({ length: depth }, (_, i) => ({
+      organic: i + 1,
+      absolute: i + 1,
+      url: i + 1 === hitRank ? url : `https://other.example/${i + 1}`,
+      title: null,
+    })),
+  })
+}
+
 function message({ id, workspaceId, organizationId }: KeywordQuote) {
   return { v: 1 as const, id, workspaceId, organizationId }
 }
@@ -36,12 +48,12 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
     `INSERT INTO data.keyword_reading(
        workspace_id,keyword_id,kind,observed_at,source,value,depth,position,absolute,landing
      )
-     SELECT $1,$2,'serp',$3::bigint + n * $4::bigint,'manual','{}'::jsonb,100,
-       CASE WHEN n = 2 THEN NULL ELSE 1 + (n % 20) END,
-       CASE WHEN n = 2 THEN NULL ELSE 1 + (n % 20) END,
-       CASE WHEN n = 2 THEN '' ELSE 'https://garten.example/rosen/' || n END
+     SELECT $1,$2,'serp',$3::bigint + n * $4::bigint,'manual',$5::jsonb,20,
+       CASE WHEN n = 2 THEN NULL ELSE 3 END,
+       CASE WHEN n = 2 THEN NULL ELSE 3 END,
+       CASE WHEN n = 2 THEN '' ELSE 'https://garten.example/rosen' END
      FROM generate_series(1, 370) n`,
-    [a, kwLong.id, now - 371 * day, day],
+    [a, kwLong.id, now - 371 * day, day, serpValue(20, 3, 'https://garten.example/rosen')],
   )
   const counts = await db.query<{ full: number; compact: number }>(
     `SELECT
@@ -89,9 +101,16 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
     `INSERT INTO data.keyword_reading(
        workspace_id,keyword_id,kind,observed_at,source,value,depth,position,absolute,landing
      ) VALUES
-       ($1,$2,'serp',$3,'manual','{}'::jsonb,20,6,7,'https://garten.example/tulpen-alt'),
-       ($1,$2,'serp',$4,'manual','{}'::jsonb,10,2,2,'https://garten.example/tulpen-neu')`,
-    [a, kwOnlyCompact.id, oldManualAt, recentManualAt],
+       ($1,$2,'serp',$3,'manual',$5::jsonb,20,6,7,'https://garten.example/tulpen-alt'),
+       ($1,$2,'serp',$4,'manual',$6::jsonb,10,2,2,'https://garten.example/tulpen-neu')`,
+    [
+      a,
+      kwOnlyCompact.id,
+      oldManualAt,
+      recentManualAt,
+      serpValue(20, 6, 'https://garten.example/tulpen-alt'),
+      serpValue(10, 2, 'https://garten.example/tulpen-neu'),
+    ],
   )
 
   await suite.test('detail appends compact rows seamlessly without full SERPs and preserves misses', async () => {
@@ -108,7 +127,7 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
     assert.deepEqual(detail.history[368], {
       organic: null,
       observedAt: now - 369 * day,
-      depth: 100,
+      depth: 20,
       absolute: null,
       source: 'manual',
       url: null,
@@ -182,8 +201,8 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
       [compactItem, providerItem].map((item) => rankingRow(item, '480', now + 5000, 20)),
     )
     const series = rankSeries(trends, 'rnMean')
-    assert.equal(series[0]?.value, 9)
-    assert.equal(series.at(-1)?.value, 6)
+    assert.equal(series[0]?.value, 6)
+    assert.equal(series.at(-1)?.value, 9)
     assert.ok(series.slice(1, -1).every((point) => point.value === null))
   })
 
@@ -194,7 +213,7 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
         await ok(
           await reader.call(
             'keywords/search',
-            { page: 1, tracked: true, daily: true, since: now - 480 * day },
+            { page: 1, tracked: true, daily: true, since: now - 480 * day, order: 'volume', desc: true },
             b,
           ),
         ),
@@ -247,15 +266,17 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
       assert.deepEqual(hiddenProvider.history, [])
       const visibleManual = await keyword(alt.db, owner, a, kwLong.id)
       assert.equal(visibleManual.history.length, 370)
-      const switchedLibrary = await library(alt.db, owner, a, {
-        page: 1,
-        tracked: true,
-        daily: true,
-        since: now - 480 * day,
-        rankDepth: 20,
-        order: 'phrase',
-        desc: false,
-      })
+      const switchedLibrary = Library.parse(
+        await library(alt.db, owner, a, {
+          page: 1,
+          tracked: true,
+          daily: true,
+          since: now - 480 * day,
+          rankDepth: 20,
+          order: 'phrase',
+          desc: false,
+        }),
+      )
       const providerRow = switchedLibrary.items.find((item) => item.id === kwProvider.id)
       const manualRow = switchedLibrary.items.find((item) => item.id === kwOnlyCompact.id)
       assert.equal(providerRow?.position, null)

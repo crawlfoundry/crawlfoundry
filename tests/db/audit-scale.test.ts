@@ -5,7 +5,7 @@ import { cancelAudit, getOperation, policy, startAudit } from '@crawlfoundry/cor
 import { processAudit } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { auditRunBudget } from '@crawlfoundry/contracts/audit'
-import { PublicHttpsProfile, type FetchPage } from '@crawlfoundry/contracts/fetch'
+import { PublicHttpsProfile, crawlConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { installation, type Database } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -140,7 +140,8 @@ await test('a restarted worker continues a large public audit without checking a
     assert.deepEqual(await status(t, id), { status: 'completed', reason: null })
     const again = pages.requested.slice(before)
     const repeated = again.filter((path) => pages.requested.slice(0, before).includes(path))
-    assert.ok(repeated.length <= 1, repeated.join(','))
+    // Only requests in flight at the stop repeat, at most one per host connection.
+    assert.ok(repeated.length <= crawlConnections.maximum, repeated.join(','))
     const audit = (
       await t.admin.query<{ pages_checked: number; coverage: string; interrupted: boolean }>(
         'SELECT a.pages_checked,a.coverage,a.interrupted FROM data.audit a JOIN jobs.operation j ON j.result_id=a.id WHERE j.id=$1',

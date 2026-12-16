@@ -16,6 +16,7 @@ import { admitMarketSeries, admitRankings, digest, Fault, needsSetup } from '@cr
 import { bearer, readerGuard, type Sessions } from './auth.ts'
 import { problem } from './transport.ts'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
+import { auditStatsRoutes } from './routes/audit-stats.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { sessionRoutes, type DemoLogin } from './routes/session.ts'
 import type { Services } from './services.ts'
@@ -197,6 +198,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', accountRoutes(services, Boolean(demo)))
   app.route('/', auditRoutes(services))
   app.route('/', auditInsightsRoutes(services))
+  app.route('/', auditStatsRoutes(services))
   app.route('/', settingsRoutes(services, origin))
   app.route(
     '/',

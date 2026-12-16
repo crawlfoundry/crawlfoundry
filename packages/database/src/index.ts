@@ -3,6 +3,8 @@ export { openDatabase, StorageError, type Database, type Principal, type Tx } fr
 export { listScopes, sessionScope, bind, site, type Scope } from './access.ts'
 export * as evidence from './evidence.ts'
 export * as auditInsights from './audit-insights.ts'
+export * as auditStats from './audit-stats.ts'
+export * as auditTree from './audit-tree.ts'
 export * as auditQueries from './audit.ts'
 export * as admissions from './admission.ts'
 export * as publicSchedules from './public-schedules.ts'

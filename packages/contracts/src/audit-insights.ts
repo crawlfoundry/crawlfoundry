@@ -28,6 +28,8 @@ export const AuditCriterion = z.enum([
   'http_5xx',
 ])
 export const AuditFolder = PagePath.refine((path) => /^\/(?:[^/]+\/)?$/.test(path))
+// One branch of the URL tree at any depth. Always ends with a slash. The root is "/".
+export const TreeFolder = PagePath.refine((path) => /^\/(?:[^/]+\/)*$/.test(path))
 export const LinkChangeState = z.enum(['added', 'removed', 'changed', 'uncertain'])
 export const StructureFilter = z.enum(['all', 'with', 'attention', 'fields', 'without', 'unmeasured'])
 export const LinkFilter = z.enum([
@@ -110,6 +112,7 @@ export const AuditInsightQuery = z.discriminatedUnion('part', [
     graph: z.literal('yes').optional(),
   }),
   z.strictObject({ part: z.literal('directories'), ...conditions, ...listing }),
+  z.strictObject({ part: z.literal('tree'), folder: TreeFolder.optional() }),
   z.strictObject({
     part: z.literal('linkChanges'),
     before: AuditId,
@@ -246,6 +249,17 @@ export const DirectoryWindow = z.strictObject({
   stats: InventoryStats,
   rows: z.array(z.strictObject({ folder: AuditFolder, stats: InventoryStats })).max(20),
 })
+// Pages below one folder, grouped by the next path segment. folder null holds
+// the pages directly inside it. errors is null for a static export without HTTP.
+// At most 200 branches with the most pages, more marks the remainder.
+const treeCounts = { pages: amount, affected: amount, issues: amount, errors: amount.nullable() }
+export const TreeWindow = z.strictObject({
+  folder: TreeFolder,
+  ...treeCounts,
+  rows: z.array(z.strictObject({ folder: TreeFolder.nullable(), ...treeCounts })).max(200),
+  more: z.boolean(),
+})
+export type TreeWindow = z.infer<typeof TreeWindow>
 export const Route = z.array(endpoint).max(24)
 export const LinkInsight = Occurrence.extend({
   targetNoindex: z.boolean().nullable().optional(),
@@ -344,6 +358,7 @@ export const AuditInsights = z.discriminatedUnion('part', [
     rows: z.array(PageInsight).max(20),
   }),
   target.extend({ part: z.literal('directories'), ...DirectoryWindow.shape }),
+  target.extend({ part: z.literal('tree'), ...TreeWindow.shape }),
   target.extend({
     part: z.literal('linkChanges'),
     before: AuditSummary,

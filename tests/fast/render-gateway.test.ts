@@ -137,7 +137,8 @@ await test('the public route pins every script GET, shares its rate limit and re
     calls.map((row) => row.path),
     ['/robots.txt', job.path],
   )
-  assert.ok(calls[0] && calls[1] && calls[1].at - calls[0].at >= 990)
+  // The host bucket allows three requests per second after the first.
+  assert.ok(calls[0] && calls[1] && calls[1].at - calls[0].at >= 320)
   assert.equal(permits, 4)
   assert.deepEqual(await fetchPage({ ...job, path: '/closed/main.js' }, signal, authorize), {
     ok: false,
@@ -222,7 +223,10 @@ await test('HTML forwards every enforcing CSP and only global robots restriction
     AbortSignal.timeout(3000),
     allow,
   )
-  assert.deepEqual(Fetched.parse(result), {
+  // The response time varies. The security bit mask has CSP only.
+  assert.ok(result.ok && result.elapsed !== undefined && result.headers === 2)
+  const { elapsed: _elapsed, headers: _headers, ...fields } = Fetched.parse(result) as typeof result & { elapsed?: number; headers?: number }
+  assert.deepEqual(fields, {
     ok: true,
     path: '/',
     status: 200,

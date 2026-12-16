@@ -8,6 +8,7 @@ import {
   PublicHttpsBinding,
   PublicHttpsOrigin,
   type FetchPage,
+  hostConnections,
   includeExempt,
   withinCrawl,
 } from '@crawlfoundry/contracts/fetch'
@@ -119,6 +120,9 @@ export function samples(
           input.pageLimit > (approved ? auditPageLimit : unverifiedPageLimit) ||
           (input.render && (!approved || input.pageLimit > renderPageLimit)) ||
           ((input.sitemap || input.scope) && (!approved || input.pageLimit < 2 || !!input.packageId)) ||
+          // Sitemap mode and path lists belong only to a confirmed single HTML run.
+          (input.crawl && (!approved || input.render || !!input.packageId || input.sitemap)) ||
+          (input.crawl === 'list') !== !!input.urls ||
           // Resource checks belong only to an explicitly chosen public HTML audit.
           (input.assets && (!approved || input.render || !!input.packageId)) ||
           (approved && approvalId != null) ||
@@ -145,11 +149,14 @@ export function samples(
             stopRequests = true
           return response
         }
+        // One sitemap read per run serves the sitemap option, sitemap mode and the
+        // fallback of a rate limited links run. Only a confirmed public run reads it.
+        const sitemaps = approved
+          ? sitemapDiscovery(origin, effectId, input.pageLimit, permitted, signal, input.scope)
+          : undefined
         const discovery = {
           scope: input.scope,
-          sitemap: input.sitemap
-            ? sitemapDiscovery(origin, effectId, input.pageLimit, permitted, signal, input.scope)
-            : undefined,
+          sitemap: input.sitemap || input.crawl === 'sitemap' ? sitemaps : undefined,
         }
         const result = input.render
           ? await collectRendered(
@@ -168,6 +175,13 @@ export function samples(
               ...(approved &&
                 approvalId == null &&
                 !input.packageId && { progress: save, journal: crawl?.journal, stopAt: crawl?.stopAt }),
+              // A confirmed public host gets parallel requests within the gateway pool.
+              ...(approved && {
+                parallel: hostConnections(process.env.CF_CRAWL_CONNECTIONS),
+                mode: input.crawl,
+                urls: input.urls,
+                fallback: input.crawl ? undefined : sitemaps,
+              }),
             })
         if (!result.ok) return { id, effectId, failure: result.reason }
         let details = result.details
@@ -184,6 +198,7 @@ export function samples(
           charge: 0,
           metrics: summarize(details, result.coverage),
           details,
+          ...('crawl' in result && result.crawl && { crawl: result.crawl }),
         }
       }
       signal.throwIfAborted()

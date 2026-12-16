@@ -30,6 +30,12 @@ function site(size = 30) {
   return { fetch, requests }
 }
 
+// The request log records times. Compare everything else, redirects and tries included.
+function stable<T>(result: T) {
+  if (!result || typeof result !== 'object' || !('crawl' in result)) return result
+  const crawl = result.crawl as { log: (number[] | null)[] }
+  return { ...result, crawl: { ...crawl, log: crawl.log.map((entry) => entry?.slice(2) ?? null) } }
+}
 await test('interim reports are bounded, verified copies and never change the final report', async () => {
   const run = randomUUID()
   const plain = site()
@@ -57,7 +63,7 @@ await test('interim reports are bounded, verified copies and never change the fi
     },
   )
   assert.ok(expected.ok && result.ok)
-  assert.deepEqual(result, expected)
+  assert.deepEqual(stable(result), stable(expected))
   assert.deepEqual(tracked.requests, plain.requests)
   assert.deepEqual(
     saved.map((details) => details.pages.length),
@@ -161,7 +167,7 @@ await test('a run without further targets saves its due final state once and kee
       last.pages.length = 0
       last.links.length = 0
     }
-    assert.deepEqual(result, expected)
+    assert.deepEqual(stable(result), stable(expected))
   }
 })
 

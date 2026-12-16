@@ -1,5 +1,14 @@
 type Rule = { path: string; allow: boolean; exact: boolean }
-type Group = { agents: string[]; rules: Rule[]; stop?: boolean }
+type Group = { agents: string[]; rules: Rule[]; stop?: boolean; delay?: number }
+const units: Record<string, number> = { s: 1, m: 60, h: 3600 }
+// Seconds between two requests, or undefined for an ambiguous value.
+function spacing(key: string, value: string) {
+  if (key === 'crawl-delay')
+    return /^\d{1,5}(?:\.\d{1,3})?$/.test(value) ? Number(value) : undefined
+  const rate = /^(\d{1,5})\s*\/\s*(\d{1,5})\s*([smh]?)$/i.exec(value)
+  const count = Number(rate?.[1])
+  return rate && count > 0 ? (Number(rate[2]) * (units[rate[3]?.toLowerCase() || 's'] ?? 1)) / count : undefined
+}
 function matches(rule: Rule, path: string) {
   let i = 0,
     j = 0,
@@ -49,13 +58,14 @@ export function robots(text: string, external = false) {
       current.agents.push(value.toLowerCase())
       continue
     }
-    // The public gateway sends at most one request per second. A stricter
-    // or ambiguous request rate requires a different crawl schedule.
+    // The public gateway spaces its requests by the strictest applicable rate.
+    // An ambiguous rate stops the crawl instead of guessing.
     if (external && (key === 'crawl-delay' || key === 'request-rate')) {
       if (!current) throw new Error('robots')
       hasDirective = true
-      if (key === 'request-rate' || !/^\d+(?:\.\d+)?$/.test(value) || Number(value) > 1)
-        current.stop = true
+      const seconds = spacing(key, value)
+      if (seconds === undefined || seconds > 86_400) current.stop = true
+      else current.delay = Math.max(current.delay ?? 0, seconds)
       continue
     }
     if (key !== 'disallow' && key !== 'allow') continue
@@ -74,7 +84,9 @@ export function robots(text: string, external = false) {
   if (selected.some((group) => group.stop)) throw new Error('robots')
   const applicable = selected.flatMap((g) => g.rules)
   if (applicable.length > 1024) throw new Error('robots')
-  return (input: string) => {
+  // Milliseconds the gateway keeps between two requests to this host.
+  const delay = Math.round(Math.max(0, ...selected.map((g) => g.delay ?? 0)) * 1000)
+  return Object.assign((input: string) => {
     const path = decodeURIComponent(input)
     let winner: Rule | undefined
     for (const rule of applicable) {
@@ -87,5 +99,5 @@ export function robots(text: string, external = false) {
         winner = rule
     }
     return winner?.allow ?? true
-  }
+  }, { delay })
 }

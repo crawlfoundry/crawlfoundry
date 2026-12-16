@@ -9,7 +9,8 @@ import {
   type BrowserStatus,
 } from '@crawlfoundry/contracts/fetch'
 import { localFetch } from './fetch-client.ts'
-import { processAudit, reconcile, type AuditSource, type KeywordSource } from '@crawlfoundry/core/worker'
+import { processAudit, type AuditSource, type KeywordSource } from '@crawlfoundry/core/worker'
+import type { OperationId } from '@crawlfoundry/contracts/access'
 import { sharedReports } from '@crawlfoundry/core'
 import { queueName, type Database, installation, work, suggestions, daily } from '@crawlfoundry/database'
 
@@ -97,6 +98,56 @@ export async function checkOwnershipFile(
       : 'unavailable'
   await installation.finishFile(db, profile, request.lease, outcome)
 }
+// Audit jobs one worker processes at the same time, 1 to 8 with CF_AUDIT_JOBS.
+// A long run no longer delays a short one or an owner check window. The database
+// admits one public run per origin, and the gateway keeps its per-host pool.
+export const auditJobLimit = 8
+export function auditJobs(value?: string) {
+  const chosen = Number(value)
+  return Number.isInteger(chosen) && chosen >= 1 && chosen <= auditJobLimit ? chosen : 2
+}
+// A counting gate shared by queue deliveries and recovered jobs. Each operation
+// runs at most once per worker. A recovered job starts only into a free slot.
+export function auditSlots(capacity: number) {
+  const running = new Map<OperationId, Promise<void>>()
+  const waiting: (() => void)[] = []
+  let used = 0
+  // A finished job hands its slot to the next waiting delivery.
+  const release = () => {
+    const next = waiting.shift()
+    if (next) next()
+    else used--
+  }
+  async function run(id: OperationId, task: () => Promise<void>, wait: boolean) {
+    const current = running.get(id)
+    if (current) return wait ? current : undefined
+    if (used < capacity) used++
+    else if (!wait) return undefined
+    else {
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      // Another delivery may have started it meanwhile. Pass the slot on.
+      const started = running.get(id)
+      if (started) {
+        release()
+        return started
+      }
+    }
+    const pending = task().finally(() => {
+      running.delete(id)
+      release()
+    })
+    running.set(id, pending)
+    return pending
+  }
+  return {
+    run,
+    get busy() {
+      return used
+    },
+    ids: () => [...running.keys()],
+    idle: () => Promise.allSettled([...running.values()]),
+  }
+}
 export async function runWorker(
   db: Database,
   source: AuditSource,
@@ -117,7 +168,17 @@ export async function runWorker(
   }
   const shutdown = new AbortController()
   let pending: Promise<void> | undefined
-  await reconcile(db, source)
+  const slots = auditSlots(auditJobs(process.env.CF_AUDIT_JOBS))
+  const audit = (id: OperationId) => () => processAudit(db, source, id, Date.now, shutdown.signal)
+  // Due, expired or lost runs start beside queue deliveries, each into a free slot.
+  // A run with a journal continues where its lost process stopped.
+  async function reconcile() {
+    for (const id of await work.due(db, Date.now(), slots.ids())) {
+      if (shutdown.signal.aborted) return
+      void slots.run(id, audit(id), false)?.catch(onError)
+    }
+  }
+  await reconcile()
   await daily.consume(db, shutdown.signal)
   await sharedReports.consumeEditions(db, shutdown.signal)
   // Only a worker with its own source may claim or reconcile keyword purchases.
@@ -129,15 +190,20 @@ export async function runWorker(
     await sharedReports.issueEditions(db)
   }
   await cleanup()
-  // Keep one active job. Only wait between polls once the backlog is empty.
+  // One delivery per slot. Only wait between polls once the backlog is empty.
   await db.queue.work(
     queueName,
-    { batchSize: 1, pollingIntervalSeconds: 0.5, burstWhenBatchFull: true },
+    {
+      batchSize: 1,
+      pollingIntervalSeconds: 0.5,
+      burstWhenBatchFull: true,
+      localConcurrency: auditJobs(process.env.CF_AUDIT_JOBS),
+    },
     async (jobs) => {
       for (const job of jobs) {
         const message = JobMessage.parse(job.data)
         if (job.id !== message.operationId) throw new Error('Inconsistent job identity')
-        await processAudit(db, source, message.operationId, Date.now, shutdown.signal)
+        await slots.run(message.operationId, audit(message.operationId), true)
       }
     },
   )
@@ -153,7 +219,7 @@ export async function runWorker(
         .finally(() => {
           verifying = undefined
         })
-    pending ??= reconcile(db, source)
+    pending ??= reconcile()
       .catch(onError)
       .finally(() => {
         pending = undefined
@@ -163,6 +229,7 @@ export async function runWorker(
     shutdown.abort()
     clearInterval(timer)
     await Promise.all([stopKeywords?.(), stopHeartbeat(), stopCleanup(), pending, verifying])
+    await slots.idle()
     await db.close()
   }
 }

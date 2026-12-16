@@ -216,6 +216,11 @@ export const files = [
   'keyword_position_history.sql',
   'search_rows.sql',
   'mail_removal.sql',
+  'order_agents.sql',
+  'keyword_organization.sql',
+  'audit_run_stats.sql',
+  'audit_rule_depth.sql',
+  'audit_crawl_log.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

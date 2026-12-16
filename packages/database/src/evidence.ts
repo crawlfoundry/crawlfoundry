@@ -84,8 +84,12 @@ export async function urlWindow(tx: Tx, s: Scope, id: AuditId, query: UrlQuery) 
   }
 }
 
-export async function detail(tx: Tx, s: Scope, id: AuditId, selectedUrl?: UrlId) {
-  const collected = await tx
+// A limit returns the first pages in crawl order. The primary key on
+// (workspace, audit, ordinal) serves the bounded read, and findings are read
+// per selected URL through the unique (workspace, audit, url) key, so a large
+// run never loads or projects pages beyond the window.
+export async function detail(tx: Tx, s: Scope, id: AuditId, selectedUrl?: UrlId, limit?: number) {
+  const window = tx
     .select({
       urlId: pages.urlId,
       path: urls.path,
@@ -109,13 +113,21 @@ export async function detail(tx: Tx, s: Scope, id: AuditId, selectedUrl?: UrlId)
       ),
     )
     .orderBy(pages.ordinal)
+    .$dynamic()
+  const collected = await (limit === undefined || selectedUrl ? window : window.limit(limit))
   const first = collected[0]
   if (!first || !first.normalization || !first.ruleVersion) return undefined
   const findings = new Map<string, Finding[]>()
   const observed = await tx.execute(
     selectedUrl
       ? sql`SELECT item FROM data.url_findings(${s.site},${id},${selectedUrl})`
-      : sql`SELECT item FROM data.findings(${s.site},${id})`,
+      : limit !== undefined
+        ? sql`SELECT f.item FROM unnest(ARRAY[${sql.join(
+            collected.map((row) => sql`${row.urlId}`),
+            sql`,`,
+          )}]::uuid[]) WITH ORDINALITY AS u(id,n)
+          CROSS JOIN LATERAL data.url_findings(${s.site},${id},u.id) f ORDER BY u.n,f.item->>'rule'`
+        : sql`SELECT item FROM data.findings(${s.site},${id})`,
   )
   for (const row of observed.rows) {
     const {

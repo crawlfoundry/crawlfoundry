@@ -1,13 +1,14 @@
-import { useState } from 'react'
-import { Badge, Button, DataTable, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { Button, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { UrlId, type AuditId } from '@crawlfoundry/contracts/access'
+import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { Placement } from '@crawlfoundry/contracts/evidence'
-import { LinkFilter, type LinkInsight } from '@crawlfoundry/contracts/audit-insights'
-import { usePage } from './context.ts'
+import { LinkFilter } from '@crawlfoundry/contracts/audit-insights'
+import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
-import { LinkGraph } from './audit-graph.tsx'
 import { AuditDepth } from './audit-depth.tsx'
-import { AuditAnchors } from './audit-anchors.tsx'
+import { LinkTable } from './audit-link-table.tsx'
+import { LinkOverview } from './audit-link-overview.tsx'
+import { LinkExplorer } from './audit-link-explorer.tsx'
 import {
   type Insight,
   AuditPages,
@@ -49,6 +50,18 @@ const counts = [
   'empty',
   'weak',
 ] as const
+const tones = {
+  all: 'neutral',
+  broken: 'red',
+  redirect: 'amber',
+  nofollow: 'blue',
+  noindex: 'amber',
+  canonical: 'blue',
+  empty: 'amber',
+  weak: 'amber',
+} as const
+
+// Every filter shows its share of all link occurrences and narrows the table.
 function LinkStats({ result, rel }: { result: Insight<'links'>; rel: LinkFilter }) {
   const { t, locale } = usePage()
   const update = useAuditSearch()
@@ -62,22 +75,25 @@ function LinkStats({ result, rel }: { result: Insight<'links'>; rel: LinkFilter 
   return (
     <>
       {totals && (
-        <div className="audit-stat-row audit-link-stats">
+        <div className="ax-figures">
           {counts.map((key) => {
             const count = totals[key]
+            const share = count !== null && totals.all ? (100 * count) / totals.all : 0
             return (
               <Button
                 variant="ghost"
                 key={key}
+                className={'ax-figure ' + tones[key]}
                 active={key === rel}
                 aria-pressed={key === rel}
                 disabled={count === null}
-                onClick={() => update({ filter: key === rel ? 'all' : key })}
+                onClick={() => update({ filter: key === rel ? undefined : key })}
               >
+                <strong>{count?.toLocaleString(locale) ?? '–'}</strong>
                 <span>
                   {t(
                     key === 'all'
-                      ? 'auOccurrences'
+                      ? 'axInternalLinks'
                       : key === 'broken'
                         ? 'auBroken'
                         : key === 'redirect'
@@ -85,7 +101,15 @@ function LinkStats({ result, rel }: { result: Insight<'links'>; rel: LinkFilter 
                           : relations[key],
                   )}
                 </span>
-                <strong>{count?.toLocaleString(locale) ?? '–'}</strong>
+                <svg
+                  className="ax-share"
+                  viewBox="0 0 100 4"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <rect width="100" height="4" rx="2" className="ax-share-track" />
+                  <rect width={Math.max(share, count ? 2 : 0)} height="4" rx="2" />
+                </svg>
               </Button>
             )
           })}
@@ -96,280 +120,171 @@ function LinkStats({ result, rel }: { result: Insight<'links'>; rel: LinkFilter 
   )
 }
 
-const identity = (row: LinkInsight) =>
-  JSON.stringify([
-    row.source.urlId,
-    row.target.urlId,
-    row.placement,
-    row.requested,
-    row.flags,
-    row.anchor,
-    row.emptyAnchor,
-  ])
-function Flags({ row }: { row: LinkInsight }) {
-  const { t } = usePage()
-  const attributes = ['nofollow', 'sponsored', 'ugc'].filter((_, index) => row.flags & (1 << index))
+type View = 'overview' | 'explorer' | 'all' | 'depth'
+// The view is kept in existing URL keys: a page side opens the explorer,
+// auditMap "graph" lists all links and "depth" the click depth.
+function linkView(search: Search): View {
+  if (search.auditSide) return 'explorer'
+  if (search.auditMap === 'graph') return 'all'
+  if (search.auditMap === 'depth') return 'depth'
+  return 'overview'
+}
+
+function LinkViews({ auditId, view }: { auditId: AuditId; view: View }) {
+  const { t, site, openSite } = usePage()
+  const targets: Record<View, Search> = {
+    overview: { ansicht: 'links', report: auditId },
+    explorer: { ansicht: 'links', report: auditId, auditSide: 'in' },
+    all: { ansicht: 'links', report: auditId, auditMap: 'graph' },
+    depth: { ansicht: 'links', report: auditId, auditMap: 'depth' },
+  }
   return (
-    <div className="audit-flags">
-      <span className="audit-tag">{t(`place_${row.placement}`)}</span>
-      {row.targetNoindex && <span className="audit-tag">noindex</span>}
-      {row.weak && <span className="audit-tag">{t('auTargetWeak')}</span>}
-      {attributes.map((key) => (
-        <span className="audit-tag" key={key}>
-          {key}
-        </span>
-      ))}
-    </div>
+    <Segments<View>
+      label={t('axLinkViews')}
+      value={view}
+      options={[
+        { value: 'overview', label: t('overview') },
+        { value: 'explorer', label: t('axExplorer') },
+        { value: 'all', label: t('axAllLinks') },
+        { value: 'depth', label: t('auDepth') },
+      ]}
+      change={(next) => openSite(site, '/audit', targets[next])}
+    />
   )
 }
 
-function LinkAddress({ row, side }: { row: LinkInsight; side: 'in' | 'out' }) {
-  const { t } = usePage()
-  const update = useAuditSearch()
-  const page = side === 'out' ? row.source : row.target
-  return (
-    <div className="audit-address">
-      <Button
-        variant="link"
-        className="audit-url"
-        aria-label={t(side === 'in' ? 'auSideIn' : 'auSideOut', { path: page.path })}
-        onClick={() => update({ auditSide: side, url: page.urlId })}
-      >
-        <bdi>{page.path}</bdi>
-      </Button>
-      {side === 'in' && row.canonical && (
-        <div className="sub">
-          {t('auCanonical')} · <bdi>{row.canonicalPath ?? t('auCanonical_external')}</bdi>
-        </div>
-      )}
-      {side === 'in' && row.requested && (
-        <div className="sub">
-          {t('auOriginal')} <bdi>{row.requested}</bdi>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function LinkModes({ auditId }: { auditId: AuditId }) {
-  const { t, site, openSite, search } = usePage()
+function Filters({
+  rel,
+  distribution,
+}: {
+  rel: LinkFilter
+  distribution: Insight<'links'>['distribution']
+}) {
+  const { t, search } = usePage()
   const update = useAuditSearch()
   return (
-    <div className="toolbar audit-controls audit-link-modes">
-      <Segments
-        label={t('auLinkDisplay')}
-        value={search.auditMap ?? 'table'}
+    <div className="toolbar ax-filters">
+      <Select
+        label={t('auPlacement')}
+        value={search.auditArea ?? ''}
         options={[
-          { value: 'table', label: t('auTable') },
-          { value: 'graph', label: t('auGraphView') },
-          { value: 'depth', label: t('auDepth') },
+          { value: '', label: t('auAllAreas') },
+          ...Placement.options.map((value) => ({ value, label: t(`place_${value}`) })),
         ]}
-        change={(mode) => {
-          const auditMap = mode === 'graph' || mode === 'depth' ? mode : undefined
-          if (mode === 'depth' || search.auditMap === 'depth')
-            openSite(site, '/audit', { ansicht: 'links', report: auditId, auditMap })
-          else update({ auditMap, page: search.page })
-        }}
+        change={(area) => update({ auditArea: area ? Placement.parse(area) : undefined })}
       />
-      {search.auditMap !== 'depth' && (
-        <Button
-          variant="link"
-          onClick={() =>
-            openSite(site, '/audit', {
-              ansicht: 'urls',
-              report: auditId,
-              auditLens: 'links',
-              auditCriterion: 'no_sources',
-            })
-          }
-        >
-          {t('auNoSourcesAction')}
-        </Button>
-      )}
+      <Select
+        label={t('auLinkFilter')}
+        value={rel}
+        options={LinkFilter.options
+          .filter(
+            (value) =>
+              value === rel ||
+              value === 'sponsored' ||
+              value === 'ugc' ||
+              distribution?.[value] !== null,
+          )
+          .map((value) => ({ value, label: t(relations[value]) }))}
+        change={(filter) => update({ filter: filter === 'all' ? undefined : filter })}
+      />
+      <AuditSearch key={search.term ?? ''} label={t('auSearchLinks')} />
     </div>
   )
 }
 
-export function AuditLinks({ auditId, sampled }: { auditId: AuditId; sampled: boolean }) {
+export function AuditLinks({
+  auditId,
+  sampled,
+  run,
+}: {
+  auditId: AuditId
+  sampled: boolean
+  run: AuditSummary
+}) {
   const { search } = usePage()
-  if (search.auditMap === 'depth')
-    return (
-      <Panel className="audit-table audit-depth-panel">
-        <LinkModes auditId={auditId} />
-        <AuditDepth auditId={auditId} sampled={sampled} />
-      </Panel>
-    )
+  const view = linkView(search)
   const focus = UrlId.optional().safeParse(search.url)
-  if (!focus.success || (!focus.data && search.auditSide)) return <AuditUnavailable />
-  return <Links auditId={auditId} focus={focus.data} />
+  if (!focus.success) return <AuditUnavailable />
+  const filters = linkFilters(search, focus.data)
+  return (
+    <div className="stack ax-links">
+      <div className="toolbar ax-toolbar">
+        <LinkViews auditId={auditId} view={view} />
+      </div>
+      {view === 'overview' && <LinkOverview auditId={auditId} run={run} />}
+      {view === 'depth' && (
+        <Panel className="audit-table audit-depth-panel">
+          <AuditDepth auditId={auditId} sampled={sampled} />
+        </Panel>
+      )}
+      {view === 'explorer' && (
+        <>
+          {focus.data && <Filters rel={filters.rel} distribution={undefined} />}
+          <LinkExplorer
+            auditId={auditId}
+            focus={focus.data}
+            filters={{
+              area: filters.area,
+              rel: filters.rel,
+              term: focus.data ? filters.term : undefined,
+            }}
+          />
+        </>
+      )}
+      {view === 'all' && <AllLinks auditId={auditId} />}
+    </div>
+  )
 }
 
-function Links({ auditId, focus }: { auditId: AuditId; focus: UrlId | undefined }) {
-  const { site, t, openSite, search, locale } = usePage()
+// Every stored internal link of the run. Search, filters and paging run on the
+// server over the complete set, never only over the rows already loaded.
+function AllLinks({ auditId }: { auditId: AuditId }) {
+  const { site, t, openSite, search } = usePage()
   const update = useAuditSearch()
   const page = search.page ?? 1
-  const filters = linkFilters(search, focus)
-  const { area: auditArea, term, side, rel } = filters
+  const { area, term, rel } = linkFilters(search, undefined)
   const query = useInsights(auditId, {
     part: 'links',
     page: String(page),
-    ...filters,
+    ...(term ? { term } : {}),
+    ...(area ? { area } : {}),
+    ...(rel !== 'all' ? { rel } : {}),
   })
   const result = query.data
-  const [anchorsOpen, setAnchorsOpen] = useState(false)
   return (
-    <>
-      {focus && (
-        <Panel
-          className="audit-focus"
-          title={<bdi>{result?.focus?.path ?? t('auFocused')}</bdi>}
-          tools={
-            <div className="actions">
-              <Button
-                variant="link"
-                onClick={() =>
-                  openSite(site, '/audit', { ansicht: 'urls', report: auditId, url: focus })
+    <Panel className="audit-table ax-all-links">
+      <Filters rel={rel} distribution={result?.distribution} />
+      {result ? (
+        <>
+          <LinkStats result={result} rel={rel} />
+          <LinkTable
+            auditId={auditId}
+            rows={result.rows}
+            mode="all"
+            explore={(url, side) =>
+              openSite(site, '/audit', { ansicht: 'links', report: auditId, url, auditSide: side })
+            }
+            empty={
+              <Notice
+                title={t('auNoLinks')}
+                action={
+                  <Button
+                    onClick={() => update({ filter: undefined, term: undefined, auditArea: undefined })}
+                  >
+                    {t('auClearFilter')}
+                  </Button>
                 }
-              >
-                {t('pageDetails')}
-              </Button>
-              <Button
-                variant="ghost"
-                icon="close"
-                onClick={() => update({ url: undefined, auditSide: undefined })}
-              >
-                {t('auResetFocus')}
-              </Button>
-            </div>
-          }
-        >
-          <div className="toolbar">
-            <Segments
-              label={t('auDirection')}
-              value={side ?? 'in'}
-              options={[
-                { value: 'in', label: t('incoming') },
-                { value: 'out', label: t('outgoing') },
-              ]}
-              change={(auditSide) => update({ auditSide })}
-            />
-          </div>
-        </Panel>
+              />
+            }
+          />
+          <AuditPages total={result.total} links />
+        </>
+      ) : (
+        <>
+          {query.status}
+          {page > 1 && <Button onClick={() => update({ page: 1 })}>{t('firstPage')}</Button>}
+        </>
       )}
-      <Panel className="audit-table audit-links">
-        <LinkModes auditId={auditId} />
-        <div className="toolbar audit-controls">
-          <Select
-            label={t('auPlacement')}
-            value={auditArea ?? ''}
-            options={[
-              { value: '', label: t('auAllAreas') },
-              ...Placement.options.map((value) => ({ value, label: t(`place_${value}`) })),
-            ]}
-            change={(area) => update({ auditArea: area ? Placement.parse(area) : undefined })}
-          />
-          <Select
-            label={t('auLinkFilter')}
-            value={rel}
-            options={LinkFilter.options
-              .filter(
-                (value) =>
-                  value === rel ||
-                  value === 'sponsored' ||
-                  value === 'ugc' ||
-                  result?.distribution?.[value] !== null,
-              )
-              .map((value) => ({ value, label: t(relations[value]) }))}
-            change={(filter) => update({ filter })}
-          />
-          <AuditSearch key={term ?? ''} label={t('auSearchLinks')} />
-        </div>
-        {result ? (
-          <>
-            <LinkStats result={result} rel={rel} />
-            <AuditAnchors anchors={result.anchors} open={anchorsOpen} toggle={setAnchorsOpen} />
-            {search.auditMap === 'graph' && result.rows.length > 0 && (
-              <LinkGraph key={[page, term, auditArea, side, focus, rel].join(':')} rows={result.rows} />
-            )}
-            <DataTable
-              caption={t('auGraph')}
-              rows={result.rows}
-              identify={identity}
-              empty={
-                <Notice
-                  title={t('auNoLinks')}
-                  description={t('auLinkNote')}
-                  action={
-                    <Button
-                      onClick={() => openSite(site, '/audit', { ansicht: 'links', report: auditId })}
-                    >
-                      {t('auClearFilter')}
-                    </Button>
-                  }
-                />
-              }
-              columns={[
-                {
-                  id: 'connection',
-                  title: t('auSourcePage') + ' → ' + t('auTargetPage'),
-                  mobile: true,
-                  display: (row) => (
-                    <div className="audit-connection">
-                      <LinkAddress row={row} side="out" />
-                      <Icon name="right" />
-                      <LinkAddress row={row} side="in" />
-                      <div className="audit-narrow sub">
-                        {row.emptyAnchor ? t('auEmptyAnchor') : row.anchor && <bdi>{row.anchor}</bdi>}{' '}
-                        <Flags row={row} />
-                        {row.status !== null && 'HTTP ' + row.status}
-                      </div>
-                    </div>
-                  ),
-                },
-                {
-                  id: 'anchor',
-                  title: t('auAnchor'),
-                  display: (r) => <bdi>{r.emptyAnchor ? t('auEmptyAnchor') : (r.anchor ?? '–')}</bdi>,
-                },
-                {
-                  id: 'placement',
-                  title: t('auPlacement') + ' · rel',
-                  display: (row) => <Flags row={row} />,
-                },
-                {
-                  id: 'status',
-                  title: t('httpShort'),
-                  numeric: true,
-                  display: (r) =>
-                    r.status === null ? (
-                      t('notMeasured')
-                    ) : r.status >= 400 ? (
-                      <Badge tone="red">{r.status}</Badge>
-                    ) : (
-                      r.status
-                    ),
-                },
-                {
-                  id: 'count',
-                  title: t('auOccurrences'),
-                  numeric: true,
-                  mobile: true,
-                  display: (r) => r.count.toLocaleString(locale),
-                },
-              ]}
-            />
-            <AuditPages total={result.total} links />
-            <p className="audit-foot sub">
-              {t('auLinkNote')} {result.distribution && t('auLinkScope')}
-            </p>
-          </>
-        ) : (
-          <>
-            {query.status}
-            {page > 1 && <Button onClick={() => update({ page: 1 })}>{t('firstPage')}</Button>}
-          </>
-        )}
-      </Panel>
-    </>
+    </Panel>
   )
 }

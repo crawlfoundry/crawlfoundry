@@ -318,7 +318,7 @@ export async function startPublicAudit(
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const request = RequestKey.parse(key)
-  const { pageLimit, packageId, confirmed, render, sitemap, scope, assets, ...approval } =
+  const { pageLimit, packageId, confirmed, render, sitemap, scope, assets, crawl, urls, ...approval } =
     PublicAudit.parse(body)
   // Unchanged requests keep their earlier input and request fingerprint.
   const input = AuditJobInput.parse({
@@ -329,6 +329,8 @@ export async function startPublicAudit(
     ...(sitemap && { sitemap }),
     ...(scope && { scope }),
     ...(assets && { assets }),
+    ...(crawl && { crawl }),
+    ...(urls && { urls }),
   })
   const consent = { maximum: 0, priceVersion: 1 }
   const hash = digest(JSON.stringify({ approval, confirmed }))

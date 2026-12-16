@@ -109,6 +109,12 @@ import {
 import type { z } from 'zod'
 import { AuditInsights, type AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditInsightsApi } from '@crawlfoundry/server/audit-insights'
+import type { AuditStatsApi } from '@crawlfoundry/server/audit-stats'
+import {
+  AuditStats,
+  OrganizationAudits,
+  type AuditStatsQuery,
+} from '@crawlfoundry/contracts/audit-stats'
 import type { AuditApi } from '@crawlfoundry/server/audit'
 import {
   Settings,
@@ -315,6 +321,14 @@ export const api = {
       OrderPage,
     ),
   dashboard: (signal: AbortSignal) => read(audit.dashboard.$get({}, { init: { signal } }), Dashboard),
+  organizationAudits: (session: string, organizationId: string, signal: AbortSignal) =>
+    read(
+      hc<AuditStatsApi>('/').api.v1.organizations[':organizationId'].audits.$get(
+        { param: { organizationId } },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      OrganizationAudits,
+    ),
 }
 
 // Bind both reads and retries to the identity that opened the view.
@@ -617,6 +631,14 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
           { init: { signal } },
         ),
         Operation,
+      ),
+    auditStats: (query: AuditStatsQuery, signal: AbortSignal) =>
+      read(
+        hc<AuditStatsApi>('/', { headers }).api.v1.workspaces[':workspaceId']['audit-stats'].$get(
+          { param: { workspaceId }, query },
+          { init: { signal } },
+        ),
+        AuditStats,
       ),
     insights: (auditId: AuditId, query: AuditInsightQuery, signal: AbortSignal) =>
       read(

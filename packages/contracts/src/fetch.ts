@@ -231,6 +231,19 @@ export const ContentSecurityPolicies = z
   .min(1)
   .max(1024)
   .refine((fields) => fields.join('').length <= 16384)
+// Polite parallel requests to one approved public host. The gateway enforces the
+// pool and a token bucket of the same number of requests per second. Operators
+// choose 2 to 4 with CF_CRAWL_CONNECTIONS. Rate limits halve it at runtime.
+export const crawlConnections = { minimum: 2, standard: 3, maximum: 4 } as const
+export function hostConnections(value?: string) {
+  const chosen = Number(value)
+  return Number.isInteger(chosen) && chosen >= crawlConnections.minimum && chosen <= crawlConnections.maximum
+    ? chosen
+    : crawlConnections.standard
+}
+// A rate-limited public host asks the crawl to wait at least this long before
+// the same request. Never a final failure of a run.
+export const throttlePauseLimit = 120_000
 export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({
@@ -243,15 +256,33 @@ export const Fetched = z.discriminatedUnion('ok', [
       robots: z.strictObject({ noindex: z.boolean(), nofollow: z.boolean() }).optional(),
       // Only the received status of an asset GET. No body, headers or redirect target.
       asset: z.literal(true).optional(),
+      // Milliseconds of the final request. Security headers of a page as a bit mask:
+      // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
+      elapsed: z.int().min(0).max(86_400_000).optional(),
+      headers: z.int().min(0).max(31).optional(),
     })
     .refine((v) =>
-      v.asset
+      (v.headers === undefined || (v.status === 200 && !v.asset)) &&
+      (v.asset
         ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
         : v.status === 200
           ? new TextEncoder().encode(v.html).byteLength <= 524288
-          : v.status >= 400 && v.html === '' && !v.csp && !v.robots,
+          : v.status >= 400 && v.html === '' && !v.csp && !v.robots),
     ),
-  z.strictObject({ ok: z.literal(false), reason: FetchFailure }),
+  // 'throttled' carries the pause the gateway keeps for the host after a 429 or
+  // 503, or the wait for a free slot or token under a strict crawl delay. The
+  // crawl waits and asks again, or switches to its next fallback.
+  z
+    .strictObject({
+      ok: z.literal(false),
+      reason: z.union([FetchFailure, z.literal('throttled')]),
+      retryAfter: z.int().min(0).max(throttlePauseLimit).optional(),
+      // The wait comes from the host's pace, not from a rate limit answer.
+      paced: z.literal(true).optional(),
+    })
+    .refine(
+      (v) => (v.reason === 'throttled') === (v.retryAfter !== undefined) && (!v.paced || !!v.retryAfter),
+    ),
 ])
 export type Fetched = z.infer<typeof Fetched>
 export type Permit = () => Promise<boolean>

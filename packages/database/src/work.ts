@@ -176,6 +176,17 @@ export async function readCrawl(tx: Tx, lease: Lease, effectId: string) {
     .catch([])
     .parse(stored.rows[0]?.entries ?? [])
 }
+export type CrawlLog = {
+  mode: 'links' | 'sitemap' | 'list'
+  stop: 'limit' | 'time' | 'throttled' | 'unreachable' | 'skipped' | null
+  paused: number
+  throttled: number
+  blocked: number
+  blockedPaths: string[]
+  sitemapUnchecked: number | null
+  // [fetched at (UTC ms), duration (ms), redirects, tries, rendered 0 or 1] per page.
+  pages: (number[] | null)[]
+}
 type Metrics = Pick<AuditSummary, 'coverage' | 'findingCount' | 'warningCount' | 'pagesChecked'>
 export async function publish(
   tx: Tx,
@@ -187,6 +198,8 @@ export async function publish(
   capture: number,
   details?: CrawlData,
   interrupted = false,
+  // Request log of the published pages in report order. See data.store_crawl.
+  crawl?: CrawlLog,
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
@@ -212,6 +225,13 @@ export async function publish(
   })
   if (details)
     await tx.execute(sql`SELECT data.store_pages(${lease.id},${JSON.stringify(details)}::jsonb)`)
+  // The log is secondary. A rejected log never blocks the report it describes.
+  if (details && crawl && !interrupted)
+    await tx
+      .transaction((inner) =>
+        inner.execute(sql`SELECT data.store_crawl(${lease.id},${JSON.stringify(crawl)}::jsonb)`),
+      )
+      .catch(() => undefined)
   await tx.execute(
     sql`SELECT jobs.finish(${lease.id},${lease.generation},'completed',NULL,${now},${receipt},${capture})`,
   )

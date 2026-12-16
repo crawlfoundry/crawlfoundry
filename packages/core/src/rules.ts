@@ -4,12 +4,16 @@ import {
   ruleVersion,
   pageLinkLimit,
   safeExcerpt,
+  titleRange,
+  descriptionRange,
+  largeHtmlBytes,
   type Issue,
   type Rule,
   type Placement,
   type Observations,
+  type LinkFacts,
 } from '@crawlfoundry/contracts/evidence'
-import { thinContentWords } from '@crawlfoundry/contracts/page-relations'
+import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import { localLink, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
 import { scriptLimit } from '@crawlfoundry/contracts/render'
 import { pageSignals } from './page-relations.ts'
@@ -66,6 +70,80 @@ function placement(element: Tree.Element): Placement {
   return area
 }
 export { ruleVersion }
+function utf8Bytes(text: string) {
+  let total = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) total += 1
+    else if (code < 0x800) total += 2
+    // A valid surrogate pair encodes one four-byte character.
+    else if (code >= 0xd800 && code < 0xdc00 && i + 1 < text.length) {
+      total += 4
+      i++
+    } else total += 3
+  }
+  return total
+}
+const comparable = (text: string | undefined) =>
+  text?.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+// A replacement character or UTF-8 read as Latin-1 or Windows-1252.
+const garbled = /�|Ã[\u0080-¿]|â€[\u0080-¿‘-„†-•…‰€™]/u
+// Labels that do not describe a destination, after case and whitespace folding.
+const genericAnchors = new Set([
+  'click here',
+  'continue',
+  'details',
+  'here',
+  'learn more',
+  'more',
+  'read more',
+  'view',
+  'weiter',
+  'weiterlesen',
+  'mehr',
+  'mehr erfahren',
+  'hier',
+  'anzeigen',
+  'lesen',
+])
+type CapturedLink = {
+  path: string
+  placement: Placement
+  flags: number
+  anchor: string | null
+  emptyAnchor?: true
+}
+// Counts per page. Only a complete list can show that no content link exists.
+function linkFacts(links: readonly CapturedLink[], limited: boolean): LinkFacts {
+  let empty = 0,
+    generic = 0,
+    nofollow = 0,
+    body = 0
+  const targets = new Map<string, Set<string>>()
+  for (const link of links) {
+    if (link.emptyAnchor) empty++
+    if (link.flags & 1) nofollow++
+    if (link.placement === 'content') body++
+    const label = comparable(link.anchor ?? undefined)?.replace(/[\s.:!?»›→>…-]+$/u, '')
+    if (!label) continue
+    if (genericAnchors.has(label)) {
+      generic++
+      continue
+    }
+    if (link.placement !== 'content') continue
+    const paths = targets.get(label) ?? new Set<string>()
+    paths.add(link.path)
+    targets.set(label, paths)
+  }
+  const conflicts = [...targets.values()].filter((paths) => paths.size > 1).length
+  return {
+    ...(limited ? {} : { body }),
+    ...(empty ? { empty } : {}),
+    ...(generic ? { generic } : {}),
+    ...(nofollow ? { nofollow } : {}),
+    ...(conflicts ? { conflicts } : {}),
+  }
+}
 // An empty or thin page needs a declared main area that was measured as an
 // indexable, self-canonical document. An empty area that a script may fill is
 // not evidence of missing content.
@@ -80,6 +158,53 @@ function thin(f: Observations) {
     content.words < thinContentWords &&
     (content.words > 0 || !technical.scripts)
   )
+}
+// A page meant for the index: no noindex and no canonical link to another URL.
+function indexable(f: Observations) {
+  const canonical = f.technical?.canonical
+  return !f.noindex && (!canonical || canonical === 'none' || canonical === 'self')
+}
+function lengths(f: Observations, add: (rule: Rule) => void) {
+  const t = f.technical
+  if (!t) return
+  if (f.titles === 1 && t.titleChars > titleRange.max) add('title_long')
+  if (f.titles === 1 && t.titleChars < titleRange.min) add('title_short')
+  if (f.descriptions === 1 && t.descriptionChars > descriptionRange.max) add('description_long')
+  if (f.descriptions === 1 && t.descriptionChars < descriptionRange.min) add('description_short')
+}
+// Rule set 5. Every input is part of the stored observations.
+function depth(f: Observations, add: (rule: Rule) => void) {
+  const t = f.technical
+  const l = f.links
+  const listed = indexable(f)
+  lengths(f, add)
+  if (t?.titleHeading) add('title_heading_same')
+  if (t?.encoding) add('text_encoding')
+  if (t?.nofollow) add('robots_nofollow')
+  if (t?.canonical === 'none' && !f.noindex) add('canonical_missing')
+  if (t?.invalidAlternates) add('hreflang_invalid')
+  if (t && (t.alternates || t.defaultAlternate) && !t.selfAlternate) add('hreflang_self')
+  if (f.fromSitemap && f.noindex) add('sitemap_noindex')
+  if (f.fromSitemap && (t?.canonical === 'internal' || t?.canonical === 'external'))
+    add('sitemap_canonical')
+  if ((t?.bytes ?? 0) >= largeHtmlBytes) add('html_large')
+  if (l?.broken) add('link_broken')
+  if (l?.redirected) add('link_redirect')
+  if (l?.noindex) add('link_noindex')
+  if (l?.canonical) add('link_canonical')
+  if (l?.nofollow) add('link_nofollow')
+  if (l?.empty) add('anchor_empty')
+  if (l?.generic) add('anchor_generic')
+  if (l?.conflicts) add('anchor_conflict')
+  if (l?.body === 0 && listed && (f.content?.words ?? 0) >= contentWordMinimum) add('link_body_missing')
+  if (listed && l?.incoming === 0) add('links_orphan')
+  if (listed && l?.incoming === 1) add('links_weak')
+  if (t?.unsizedImages) add('image_unsized')
+  if (t?.mixed) add('mixed_content')
+  if (t?.forms) add('form_insecure')
+  if (t?.scriptLinks) add('link_script')
+  if (f.structured?.profiles?.affected) add('structured_fields')
+  if (f.structured?.untyped) add('structured_untyped')
 }
 export function check(f: Observations, version = ruleVersion): Issue[] {
   const issues: Issue[] = []
@@ -109,6 +234,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
     if (f.technical?.refresh) add('meta_refresh')
     if (thin(f)) add('content_thin')
   }
+  if (version >= 5) depth(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
@@ -184,6 +310,13 @@ export function analyze(
   }
   if (headers?.noindex) facts.noindex = true
   if (headers?.nofollow && facts.technical) facts.technical.nofollow = true
+  if (facts.technical) {
+    const t = facts.technical
+    t.bytes = Math.min(utf8Bytes(html), 524288)
+    if (title.length === 1 && headings.length === 1 && comparable(title[0]) === comparable(headings[0]))
+      t.titleHeading = true
+    if ([title[0], descriptions[0]].some((text) => text && garbled.test(text))) t.encoding = true
+  }
   const links: {
     path: string
     placement: Placement
@@ -226,6 +359,9 @@ export function analyze(
       ...(empty ? { emptyAnchor: true as const } : {}),
     }
   }
+  facts.links = linkFacts(links, limited)
+  // A cut list cannot prove a missing link to another page.
+  signals.links = limited ? null : [...new Set(links.map((link) => link.path))]
   return { facts, issues: check(facts), links, limited, signals }
 }
 export const inspectHtml = (html: string) => analyze(html, 'https://audit.example', '/').issues

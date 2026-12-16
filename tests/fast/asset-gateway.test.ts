@@ -251,8 +251,8 @@ await test('the gateway reports one status per file, never follows a redirect or
     html: '',
     asset: true,
   })
-  // Rate limiting stays unmeasured, never a success or a missing file.
-  assert.deepEqual(await at('/static/app.js'), { ok: false, reason: 'unreachable' })
+  // Rate limiting stays unmeasured, never a success or a missing file. The host pauses.
+  assert.deepEqual(await at('/static/app.js'), { ok: false, reason: 'throttled', retryAfter: 2000 })
   assert.deepEqual(calls, [
     { path: '/robots.txt' },
     { path: '/static/logo.png', resource: 'asset' },
@@ -277,16 +277,16 @@ await test('each run admits at most eight distinct asset files', async () => {
   const at = (path: string, scope?: { include: string[] }) =>
     fetchPage({ ...job, run, path, ...(scope && { scope }) }, signal, allow)
   const robotsRefusal = { ok: false, reason: 'robots' }
-  // A parallel attempt is busy and an invalid or out-of-scope job is denied. Neither
-  // uses one of the eight files, so both paths are still admitted afterwards.
+  // Parallel files share the host pool and each uses one of the eight. An invalid
+  // or out-of-scope job is denied without using one.
   assert.deepEqual(await Promise.all([at('/closed/0.png'), at('/closed/1.png')]), [
     robotsRefusal,
-    { ok: false, reason: 'busy' },
+    robotsRefusal,
   ])
   assert.deepEqual(await at('/closed/2.png', { include: ['/blog'] }), denied)
   assert.deepEqual(await at('/closed/3.png?v=1'), denied)
   // Disallowed files still count, so no request reaches the site after robots.txt.
-  for (let index = 1; index < assetRequestLimit; index++)
+  for (let index = 2; index < assetRequestLimit; index++)
     assert.deepEqual(await at(`/closed/${index}.png`), robotsRefusal)
   assert.deepEqual(await at('/static/next.png'), denied)
   assert.deepEqual(await at('/closed/1.png'), denied)

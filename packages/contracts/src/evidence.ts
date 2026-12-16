@@ -34,10 +34,134 @@ export const Rule = z.enum([
   'redirect_chain',
   'meta_refresh',
   'content_thin',
+  // Rule set 5. Derived from the fetched page, its robots header and the
+  // measured pages of the same run. No additional request.
+  'title_long',
+  'title_short',
+  'description_long',
+  'description_short',
+  'title_heading_same',
+  'text_encoding',
+  'robots_nofollow',
+  'canonical_missing',
+  'hreflang_invalid',
+  'hreflang_self',
+  'sitemap_noindex',
+  'sitemap_canonical',
+  'html_large',
+  'link_broken',
+  'link_redirect',
+  'link_noindex',
+  'link_canonical',
+  'link_nofollow',
+  'anchor_empty',
+  'anchor_generic',
+  'anchor_conflict',
+  'link_body_missing',
+  'links_orphan',
+  'links_weak',
+  'image_unsized',
+  'mixed_content',
+  'form_insecure',
+  'link_script',
+  'structured_fields',
+  'structured_untyped',
 ])
 export type Rule = z.infer<typeof Rule>
-// Versions 2 and 3 remain comparable for unchanged rules. See audit_rules.sql.
-export const ruleVersion = 4
+// Earlier versions remain comparable for unchanged rules. See audit_rule_depth.sql.
+export const ruleVersion = 5
+// Review thresholds in Unicode code points and UTF-8 bytes. Character counts
+// alone do not prove a truncated search result.
+export const titleRange = { min: 10, max: 60 } as const
+export const descriptionRange = { min: 50, max: 160 } as const
+export const largeHtmlBytes = 500_000
+// A notice is stored and counted as a warning. It only groups review hints.
+export const RuleLevel = z.enum(['error', 'warning', 'info'])
+export type RuleLevel = z.infer<typeof RuleLevel>
+const notices = new Set<Rule>([
+  'title_long',
+  'title_short',
+  'description_long',
+  'description_short',
+  'title_heading_same',
+  'robots_nofollow',
+  'canonical_missing',
+  'hreflang_invalid',
+  'hreflang_self',
+  'link_nofollow',
+  'anchor_generic',
+  'anchor_conflict',
+  'link_body_missing',
+  'links_weak',
+  'image_unsized',
+  'link_script',
+])
+export const RuleCategory = z.enum([
+  'reach',
+  'index',
+  'meta',
+  'content',
+  'links',
+  'images',
+  'structured',
+  'security',
+])
+export type RuleCategory = z.infer<typeof RuleCategory>
+const categories: Record<Rule, RuleCategory> = {
+  http_error: 'reach',
+  redirect_chain: 'reach',
+  meta_refresh: 'reach',
+  html_large: 'reach',
+  noindex: 'index',
+  robots_nofollow: 'index',
+  canonical_multiple: 'index',
+  canonical_target: 'index',
+  canonical_missing: 'index',
+  hreflang_target: 'index',
+  hreflang_return: 'index',
+  hreflang_invalid: 'index',
+  hreflang_self: 'index',
+  sitemap_noindex: 'index',
+  sitemap_canonical: 'index',
+  title_missing: 'meta',
+  title_multiple: 'meta',
+  title_duplicate: 'meta',
+  title_long: 'meta',
+  title_short: 'meta',
+  title_heading_same: 'meta',
+  description_missing: 'meta',
+  description_multiple: 'meta',
+  description_duplicate: 'meta',
+  description_long: 'meta',
+  description_short: 'meta',
+  language_missing: 'meta',
+  text_encoding: 'meta',
+  heading_missing: 'content',
+  heading_multiple: 'content',
+  heading_duplicate: 'content',
+  content_duplicate: 'content',
+  content_thin: 'content',
+  link_broken: 'links',
+  link_redirect: 'links',
+  link_noindex: 'links',
+  link_canonical: 'links',
+  link_nofollow: 'links',
+  anchor_empty: 'links',
+  anchor_generic: 'links',
+  anchor_conflict: 'links',
+  link_body_missing: 'links',
+  links_orphan: 'links',
+  links_weak: 'links',
+  alt_missing: 'images',
+  image_unsized: 'images',
+  jsonld_malformed: 'structured',
+  structured_fields: 'structured',
+  structured_untyped: 'structured',
+  mixed_content: 'security',
+  form_insecure: 'security',
+  link_script: 'security',
+}
+export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
 export type Placement = z.infer<typeof Placement>
 // Excerpts are untrusted public text. Omit links, credentials, query strings and long identifiers.
@@ -70,9 +194,12 @@ export const ruleSeverity = (rule: Rule) =>
   rule === 'title_missing' ||
   rule === 'canonical_multiple' ||
   rule === 'http_error' ||
-  rule === 'canonical_target'
+  rule === 'canonical_target' ||
+  rule === 'link_broken' ||
+  rule === 'form_insecure'
     ? ('error' as const)
     : ('warning' as const)
+export const ruleLevel = (rule: Rule): RuleLevel => (notices.has(rule) ? 'info' : ruleSeverity(rule))
 const issueData = z.strictObject({ rule: Rule, severity: Severity })
 export const Issue = issueData.refine((v) => v.severity === ruleSeverity(v.rule))
 export type Issue = z.infer<typeof Issue>
@@ -241,6 +368,22 @@ export const TechnicalFacts = z
     descriptionChars: z.int().nonnegative(),
     // Rule set 4 records a meta refresh. Older parsers never set it.
     refresh: z.literal(true).optional(),
+    // Rule set 5. Absent counters and flags mean zero or false for that parser
+    // and unknown for an older one. The byte size is always recorded.
+    bytes: z.int().min(0).max(524288).optional(),
+    titleHeading: z.literal(true).optional(),
+    encoding: z.literal(true).optional(),
+    selfAlternate: z.literal(true).optional(),
+    // On an HTTPS page: subresources requested over HTTP and forms posting to HTTP.
+    mixed: count.positive().optional(),
+    forms: count.positive().optional(),
+    // Links with a javascript:, vbscript: or data: address.
+    scriptLinks: count.positive().optional(),
+    // Crawl log. Milliseconds from the page request to its complete answer, and the
+    // security headers present: 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options,
+    // 16 Referrer-Policy. Absent for older runs and non-HTTP sources.
+    elapsed: z.int().min(0).max(86_400_000).optional(),
+    headers: z.int().min(0).max(31).optional(),
   })
   .refine(
     (f) =>
@@ -249,6 +392,25 @@ export const TechnicalFacts = z
   )
 export type TechnicalFacts = z.infer<typeof TechnicalFacts>
 export const pageLinkLimit = 1_000
+const linkCount = z.int().positive().max(pageLinkLimit)
+// Rule set 5. Internal link counts of one page. `body` exists only when every
+// in-scope link of the page was captured, so a zero is conclusive. Target
+// counts compare distinct link addresses with the measured pages of the run.
+// `incoming` counts distinct measured source pages and exists only when every
+// measured page kept its complete link list. The start page has none.
+export const LinkFacts = z.strictObject({
+  body: z.int().min(0).max(pageLinkLimit).optional(),
+  empty: linkCount.optional(),
+  generic: linkCount.optional(),
+  nofollow: linkCount.optional(),
+  conflicts: linkCount.optional(),
+  broken: linkCount.optional(),
+  redirected: linkCount.optional(),
+  noindex: linkCount.optional(),
+  canonical: linkCount.optional(),
+  incoming: z.int().min(0).max(auditPageLimit).optional(),
+})
+export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.
 // Shared menu and footer blocks are stored once per batch, so this bounds memory
 // and the publication document rather than the logical graph.
@@ -259,8 +421,11 @@ export const Observations = z.strictObject({
   renderFailure: RenderFailure.optional(),
   sitemap: z.enum(['added', 'unchanged', 'limited', 'unavailable']).optional(),
   fromSitemap: z.literal(true).optional(),
+  // The page or a path redirecting to it is listed in a sitemap the run read.
+  inSitemap: z.literal(true).optional(),
   structured: StructuredFacts.optional(),
   technical: TechnicalFacts.optional(),
+  links: LinkFacts.optional(),
   content: z
     .strictObject({
       words: z.int().nonnegative(),

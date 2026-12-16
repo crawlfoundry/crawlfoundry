@@ -3,8 +3,27 @@ import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { DetailHeading } from './audit-detail-layout.tsx'
 import { AuditGuide } from './audit-guide.tsx'
 import { RuleVisibility, useAuditPreferences } from './audit-preferences.tsx'
-import { Badge, Button, Check, DataTable, Icon, Notice, Panel, type Column } from '@crawlfoundry/ui'
-import { Rule, ruleSeverity } from '@crawlfoundry/contracts/evidence'
+import {
+  Badge,
+  Button,
+  Check,
+  DataTable,
+  Field,
+  Icon,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+  type Column,
+} from '@crawlfoundry/ui'
+import {
+  Rule,
+  descriptionRange,
+  largeHtmlBytes,
+  ruleCategory,
+  ruleLevel,
+  titleRange,
+} from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { Label } from './messages.ts'
@@ -53,32 +72,52 @@ const why = {
   redirect_chain: 'auWhy_redirect_chain',
   meta_refresh: 'auWhy_meta_refresh',
   content_thin: 'auWhy_content_thin',
+  title_long: 'auWhy_title_long',
+  title_short: 'auWhy_title_short',
+  description_long: 'auWhy_description_long',
+  description_short: 'auWhy_description_short',
+  title_heading_same: 'auWhy_title_heading_same',
+  text_encoding: 'auWhy_text_encoding',
+  robots_nofollow: 'auWhy_robots_nofollow',
+  canonical_missing: 'auWhy_canonical_missing',
+  hreflang_invalid: 'auWhy_hreflang_invalid',
+  hreflang_self: 'auWhy_hreflang_self',
+  sitemap_noindex: 'auWhy_sitemap_noindex',
+  sitemap_canonical: 'auWhy_sitemap_canonical',
+  html_large: 'auWhy_html_large',
+  link_broken: 'auWhy_link_broken',
+  link_redirect: 'auWhy_link_redirect',
+  link_noindex: 'auWhy_link_noindex',
+  link_canonical: 'auWhy_link_canonical',
+  link_nofollow: 'auWhy_link_nofollow',
+  anchor_empty: 'auWhy_anchor_empty',
+  anchor_generic: 'auWhy_anchor_generic',
+  anchor_conflict: 'auWhy_anchor_conflict',
+  link_body_missing: 'auWhy_link_body_missing',
+  links_orphan: 'auWhy_links_orphan',
+  links_weak: 'auWhy_links_weak',
+  image_unsized: 'auWhy_image_unsized',
+  mixed_content: 'auWhy_mixed_content',
+  form_insecure: 'auWhy_form_insecure',
+  link_script: 'auWhy_link_script',
+  structured_fields: 'auWhy_structured_fields',
+  structured_untyped: 'auWhy_structured_untyped',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
 const tones = { error: 'red', warning: 'amber', info: 'blue' } as const
-const kinds: Partial<Record<Rule, Label>> = {
-  http_error: 'auReach',
-  redirect_chain: 'auReach',
-  meta_refresh: 'auReach',
-  noindex: 'auIndex',
-  canonical_multiple: 'auIndex',
-  canonical_target: 'auIndex',
-  hreflang_target: 'auIndex',
-  hreflang_return: 'auIndex',
-  jsonld_malformed: 'auStructured',
-}
+const order: Level[] = ['error', 'warning', 'info']
 export function auditRule(rule: Rule, count: number): IssueRow {
-  const kind = kinds[rule] ?? 'auContent'
   return {
     key: rule,
     title: rule,
     why: why[rule],
     fix: advice(rule),
-    severity: ruleSeverity(rule),
+    // Notices are stored as warnings. The list groups them as review hints.
+    severity: ruleLevel(rule),
     count,
     rule,
-    kind,
+    kind: `auCat_${ruleCategory(rule)}`,
   }
 }
 export function auditGroups(totals: Insight<'overview'>['totals']) {
@@ -87,7 +126,11 @@ export function auditGroups(totals: Insight<'overview'>['totals']) {
       const count = totals.rules[rule]
       return count ? [auditRule(rule, count)] : []
     })
-    .sort((a, b) => (a.severity === b.severity ? b.count - a.count : a.severity === 'error' ? -1 : 1))
+    .sort((a, b) =>
+      a.severity === b.severity
+        ? b.count - a.count
+        : order.indexOf(a.severity) - order.indexOf(b.severity),
+    )
   return groups.map((row) => ({
     ...row,
     rank: groups.findIndex((other) => row.severity === other.severity && row.count === other.count) + 1,
@@ -295,56 +338,235 @@ export function PriorGroups({
   const compared = rows.map((row) =>
     rules && row.rule ? { ...row, delta: row.count - (rules[row.rule] ?? 0) } : row,
   )
+  // Rules of the previous run without a current finding.
+  const gone = overview
+    ? []
+    : Rule.options.flatMap((rule) => {
+        const before = rules?.[rule]
+        return before && !rows.some((row) => row.rule === rule)
+          ? [{ ...auditRule(rule, 0), delta: -before }]
+          : []
+      })
   return overview ? (
     <IssueTable rows={compared} report={report} overview />
   ) : (
-    <IssueGroups rows={compared} report={report} />
+    <IssueGroups rows={[...compared, ...gone]} report={report} />
   )
 }
 
+type Move = 'new' | 'up' | 'down' | 'same' | 'gone'
+const moves: Move[] = ['new', 'up', 'down', 'same', 'gone']
+function movement(row: IssueRow): Move | undefined {
+  if (row.delta === undefined) return undefined
+  if (!row.count) return 'gone'
+  if (row.delta === row.count) return 'new'
+  return row.delta > 0 ? 'up' : row.delta < 0 ? 'down' : 'same'
+}
+
 function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
-  const { t, site, search, openSite } = usePage()
+  const { t, site, search, openSite, locale } = usePage()
   const selected = search.auditSeverity
   const { hidden } = useAuditPreferences()
   const [reveal, setReveal] = useState(false)
-  const available = rows.filter((row) => !selected || row.severity === selected)
+  const [term, setTerm] = useState('')
+  const [kind, setKind] = useState('')
+  const [change, setChange] = useState<Move | ''>('')
+  const [view, setView] = useState<'grouped' | 'table'>('grouped')
+  const [copied, setCopied] = useState(false)
+  const needle = term.trim().toLowerCase()
+  const open = rows.filter((row) => row.count > 0)
+  const gone = rows.filter((row) => !row.count)
+  const matches = (row: IssueRow) =>
+    (!selected || row.severity === selected) &&
+    (!kind || row.kind === kind) &&
+    (!change || movement(row) === change) &&
+    (!needle ||
+      [t(row.title), t(row.kind), t(row.fix), row.rule ?? row.key].some((text) =>
+        text.toLowerCase().includes(needle),
+      ))
+  const available = open.filter(matches)
   const muted = available.filter((row) => row.rule && hidden.includes(row.rule))
   const shown = available.flatMap((row) =>
     !muted.includes(row) ? [row] : reveal ? [{ ...row, hidden: true }] : [],
   )
-  const list: Level[] = report ? ['error', 'warning'] : ['error', 'warning', 'info']
+  const resolved = gone.filter(matches)
+  const list: Level[] = report ? order : ['error', 'warning', 'info']
   const count = (severity?: Level) =>
     report
-      ? rows.filter((row) => !severity || row.severity === severity).length
+      ? open.filter((row) => !severity || row.severity === severity).length
       : severity
         ? sampleGroups[severity]
         : 23
+  const categories = [...new Set(rows.map((row) => row.kind))]
+  const compared = rows.some((row) => row.delta !== undefined)
+  const urls = (row: IssueRow) =>
+    openSite(site, '/audit', {
+      ansicht: 'urls',
+      report,
+      rule: row.rule,
+      filter: row.rule ? undefined : row.key,
+    })
+  const detail = (row: IssueRow) =>
+    openSite(site, '/audit', {
+      ansicht: 'findings',
+      report,
+      rule: row.rule,
+      auditExample: row.rule ? undefined : row.key,
+    })
+  const brief = () =>
+    [
+      t('auAgentPrompt', { domain: site.domain }),
+      ...shown.map(
+        (row) =>
+          [
+            '- ' + t(row.title),
+            t(level[row.severity]),
+            t(row.kind),
+            row.rule ?? row.key,
+            t('auIssueUrls', { count: row.count }),
+            ...(row.delta ? [row.delta.toLocaleString(locale, { signDisplay: 'always' })] : []),
+          ].join(' · ') +
+          '\n  ' +
+          t(row.fix),
+      ),
+    ].join('\n')
+  const copy = () => {
+    if (!navigator.clipboard) return
+    navigator.clipboard.writeText(brief()).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    )
+  }
+  const line = (row: IssueRow) => (
+    <div key={row.key} className="toolbar audit-url-issue">
+      <span aria-hidden="true" className={'audit-dot ' + tones[row.severity]} />
+      <Button variant="link" className="audit-issue-title" onClick={() => detail(row)}>
+        <span className="sr">{t(level[row.severity])} · </span>
+        {t(row.title)}
+        <small>{t(row.fix)}</small>
+      </Button>
+      {row.hidden && <Badge>{t('auLocalHidden')}</Badge>}
+      {row.delta !== undefined && <Delta value={row.delta} />}
+      <Button
+        variant="link"
+        aria-label={
+          t('auAffectedUrls') + ' · ' + t(row.title) + ' · ' + row.count.toLocaleString(locale)
+        }
+        onClick={() => urls(row)}
+      >
+        {t('auIssueUrls', { count: row.count })}
+      </Button>
+      <span className="audit-tag">{t(row.kind)}</span>
+      <Icon name="next" />
+    </div>
+  )
   return (
-    <Panel className="audit-table audit-groups">
-      <div className="toolbar audit-chips" role="group" aria-label={t('auSeverity')}>
-        {[undefined, ...list].map((severity) => (
-          <Button
-            variant="ghost"
-            key={severity ?? 'all'}
-            active={selected === severity}
-            aria-pressed={selected === severity}
-            onClick={() =>
-              openSite(site, '/audit', { ansicht: 'findings', report, auditSeverity: severity })
-            }
-          >
-            {severity ? t(levels[severity]) : t('auAll')} <span>{count(severity)}</span>
+    <Panel
+      className="audit-table audit-groups audit-url-issues"
+      title={t('findings')}
+      tools={
+        <div className="toolbar">
+          <Button icon="copy" onClick={copy} disabled={!shown.length}>
+            {t(copied ? 'auAgentCopied' : 'auAgentCopy')}
           </Button>
-        ))}
-        {report && muted.length > 0 && (
+          <Segments
+            label={t('auIssueView')}
+            value={view}
+            options={[
+              { value: 'grouped', label: t('auIssueGrouped') },
+              { value: 'table', label: t('auIssueTable') },
+            ]}
+            change={setView}
+          />
+        </div>
+      }
+    >
+      <div className="toolbar audit-controls">
+        <div className="audit-search">
+          <Field label={t('auIssueSearch')} value={term} change={setTerm} />
+        </div>
+        <Select
+          label={t('auSeverity')}
+          value={selected ?? ''}
+          options={[
+            { value: '', label: t('auIssueLevels') },
+            ...list.map((severity) => ({
+              value: severity,
+              label: t(levels[severity]) + ' · ' + count(severity),
+            })),
+          ]}
+          change={(value) =>
+            openSite(site, '/audit', {
+              ansicht: 'findings',
+              report,
+              auditSeverity: value || undefined,
+            })
+          }
+        />
+        {compared && (
+          <Select
+            label={t('auRunDelta')}
+            value={change}
+            options={[
+              { value: '', label: t('auIssueMoves') },
+              ...moves.map((value) => ({ value, label: t(`auIssueMove_${value}`) })),
+            ]}
+            change={setChange}
+          />
+        )}
+        <Select
+          label={t('auKind')}
+          value={kind}
+          options={[
+            { value: '', label: t('auIssueCategories') },
+            ...categories.map((value) => ({ value, label: t(value) })),
+          ]}
+          change={setKind}
+        />
+      </div>
+      {report && muted.length > 0 && (
+        <div className="toolbar audit-chips">
           <Button variant="link" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>
             {t(reveal ? 'auHideHidden' : 'auShowHidden', { count: muted.length })}
           </Button>
-        )}
-      </div>
-      <IssueTable key={selected ?? 'all'} rows={shown} report={report} />
+        </div>
+      )}
+      {view === 'table' ? (
+        <IssueTable
+          key={selected ?? 'all'}
+          rows={change === 'gone' ? resolved : shown}
+          report={report}
+        />
+      ) : (
+        <>
+          {list.map((severity) => {
+            const group = shown.filter((row) => row.severity === severity)
+            return group.length ? (
+              <section key={severity} aria-label={t(levels[severity])}>
+                <h3 className="toolbar audit-chips">
+                  <span aria-hidden="true" className={'audit-dot ' + tones[severity]} />
+                  {t(levels[severity])} <span>{group.length}</span>
+                </h3>
+                {group.map(line)}
+              </section>
+            ) : null
+          })}
+          {!shown.length && !resolved.length && (
+            <Notice title={t(rows.length ? 'auIssueEmpty' : 'noIssues')} icon="done" tone="teal" />
+          )}
+          {resolved.length > 0 && (
+            <details open={change === 'gone'}>
+              <summary className="toolbar audit-chips">
+                {t('auIssueGone')} <span>{resolved.length}</span>
+              </summary>
+              {resolved.map(line)}
+            </details>
+          )}
+        </>
+      )}
       <div className="audit-foot sub">
         {report
-          ? t('auRuleSummary')
+          ? t('auIssueShown', { shown: shown.length, total: open.length }) + ' · ' + t('auRuleSummary')
           : t('auSampleCount', { shown: shown.length, total: count(selected) })}
       </div>
     </Panel>
@@ -553,7 +775,15 @@ export function IssueExplanation({
         <h3>{t('auWhat')}</h3>
         <p>
           {row.rule
-            ? t(`auWhat_${row.rule}`, { count: thinContentWords, minimum: contentWordMinimum })
+            ? t(`auWhat_${row.rule}`, {
+                count: thinContentWords,
+                minimum: contentWordMinimum,
+                titleMin: titleRange.min,
+                titleMax: titleRange.max,
+                descriptionMin: descriptionRange.min,
+                descriptionMax: descriptionRange.max,
+                bytes: largeHtmlBytes,
+              })
             : row.key === 'Meta'
               ? t('auExampleMetaWhat')
               : t(row.title) + ' · ' + t('auUrlAffected', { count: row.count })}

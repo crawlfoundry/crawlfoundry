@@ -756,4 +756,174 @@ await test('long Search Console ranges stop at the current Pacific history bound
       assert.equal(q.rowLimit, 1 + (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86400000)
     if (!q.dimensions.length) assert.equal(q.rowLimit, 1)
     assert.equal(q.dimensionFilterGroups[0]?.filters[0]?.dimension, 'page')
-    assert.ok(q.dimensionFilterGroups[0]?.f
+    assert.ok(q.dimensionFilterGroups[0]?.filters[0]?.expression.includes('shop\\.garden\\.example'))
+  }
+  const before = calls.length
+  await assert.rejects(provider.history(grant, domain, '2023-08-28', 365, now), { issue: 'empty' })
+  assert.equal(calls.length, before)
+})
+
+await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 50000 in bounded batches', async () => {
+  const windows = searchRowWindows(30, now)
+  assert.deepEqual(windows.period, { from: '2026-02-13', to: '2026-03-12' })
+  assert.deepEqual(windows.previous, { from: '2026-01-13', to: '2026-02-12' })
+  assert.equal(windows.clipped, false)
+
+  const horizon = searchRowWindows(480, now)
+  assert.equal(horizon.clipped, true)
+  assert.equal(horizon.previous, null)
+  assert.equal(horizon.period.to, '2026-03-12')
+
+  const seenCurrent = { query: 0, page: 0, queryPage: 0 }
+  const seenPrev = { query: 0, page: 0, queryPage: 0 }
+  const chunkSizes: number[] = []
+
+  const { calls, provider } = stub((item) => {
+    if (item.url === sites) return catalog(grant)
+    const q = queryOf(item)
+    if (!q.dimensions.length) return { rows: [values(999, 50_000, 4.2)] }
+    const isCurrent = q.endDate === windows.period.to
+    const offset = q.startRow ?? 0
+    assert.equal(q.rowLimit, SEARCH_ROW_PAGE_LIMIT)
+    assert.ok(offset < 50_000)
+    if (!isCurrent) {
+      if (offset > 0) return {}
+      return {
+        rows: Array.from({ length: 120 }, (_, i) => ({
+          keys:
+            q.dimensions.length === 2
+              ? [`q-${i}`, `${prefix}p-${i}`]
+              : [q.dimensions[0] === 'page' ? `${prefix}p-${i}` : `q-${i}`],
+          clicks: 3,
+          impressions: 20,
+          position: 5.5,
+        })),
+      }
+    }
+    const dim = q.dimensions.length === 2 ? 'queryPage' : q.dimensions[0]
+    const count = dim === 'page' && offset === 25_000 ? 1_200 : 25_000
+    return {
+      rows: Array.from({ length: count }, (_, idx) => {
+        const i = offset + idx
+        return {
+          keys:
+            dim === 'queryPage'
+              ? [`query ${i}`, `${prefix}p-${i}`]
+              : [dim === 'page' ? `${prefix}p-${i}` : `query ${i}`],
+          clicks: (i % 17) + 1,
+          impressions: (i % 90) + 20,
+          position: 1 + (i % 25),
+        }
+      }),
+    }
+  })
+
+  const summary = await provider.streamRows(grant, domain, windows, {
+    onCurrentBatch: (dim, rows: StreamedSearchRow[]) => {
+      assert.ok(rows.length > 0 && rows.length <= SEARCH_ROW_BATCH_SIZE)
+      chunkSizes.push(rows.length)
+      seenCurrent[dim] += rows.length
+      return Promise.resolve()
+    },
+    onPreviousBatch: (dim, rows: StreamedSearchRow[]) => {
+      seenPrev[dim] += rows.length
+      return Promise.resolve()
+    },
+  })
+
+  assert.deepEqual(seenCurrent, { query: 50_000, page: 26_200, queryPage: 50_000 })
+  assert.deepEqual(seenPrev, { query: 120, page: 120, queryPage: 120 })
+  assert.ok(chunkSizes.every((size) => size <= 2_500))
+  assert.deepEqual([...summary.limited].sort(), ['query', 'queryPage'])
+  assert.deepEqual(summary.unavailable, [])
+  assert.equal(summary.hasPrevious, true)
+
+  const analyticsCalls = calls.filter((c) => c.url !== sites).map(queryOf)
+  const queryStartRows = analyticsCalls
+    .filter((q) => q.endDate === windows.period.to && q.dimensions.length === 1 && q.dimensions[0] === 'query')
+    .map((q) => q.startRow ?? 0)
+  assert.deepEqual(queryStartRows, [0, 25_000])
+})
+
+await test('GSC streamRows sanitizes PII, marks partial limits and unavailable sections, and preserves fatal failures', async () => {
+  const windows = searchRowWindows(30, now)
+  const overlongPage = prefix + 'x'.repeat(1030)
+  const { provider } = stub((item) => {
+    if (item.url === sites) return catalog(grant)
+    const q = queryOf(item)
+    if (!q.dimensions.length) {
+      return q.endDate === windows.period.to
+        ? { rows: [values(10, 100, 3.1)] }
+        : (() => {
+            throw new ProviderResponse(503)
+          })()
+    }
+    if (q.dimensions.length === 2) throw new ProviderResponse(400)
+    if (q.dimensions[0] === 'query') {
+      if ((q.startRow ?? 0) > 0) throw new ProviderResponse(400)
+      return {
+        rows: [
+          { keys: ['valid term'], ...values(4, 40, 2) },
+          { keys: [token], ...values(9, 90, 1) },
+          { keys: ['person@example.com'], ...values(1, 10, 4) },
+          ...Array.from({ length: 24_997 }, (_, i) => ({ keys: [`extra-${i}`], ...values(1, 5, 8) })),
+        ],
+      }
+    }
+    return {
+      rows: [
+        { keys: [prefix + 'plants'], ...values(4, 40, 2) },
+        { keys: [overlongPage], ...values(3, 30, 3) },
+        ...privateUrls.map((u) => ({ keys: [u], ...values(1, 5, 9) })),
+      ],
+    }
+  })
+
+  const batches: Record<string, StreamedSearchRow[]> = { query: [], page: [], queryPage: [] }
+  const summary = await provider.streamRows(grant, domain, windows, {
+    onCurrentBatch: (dim, rows) => {
+      batches[dim]?.push(...rows)
+      return Promise.resolve()
+    },
+    onPreviousBatch: () => Promise.resolve(),
+  })
+
+  assert.equal(batches.query?.length, 24_999)
+  assert.equal(batches.query?.[0]?.key, 'valid term')
+  assert.deepEqual(
+    batches.page?.map((r) => r.key),
+    [prefix + 'plants'],
+  )
+  assert.deepEqual(batches.queryPage, [])
+  assert.deepEqual(summary.limited, ['query'])
+  assert.deepEqual([...summary.unavailable].sort(), ['previous', 'queryPage'])
+  assert.equal(summary.hasPrevious, false)
+
+  for (const [status, issue] of [
+    [401, 'access'],
+    [403, 'access'],
+    [429, 'quota'],
+  ] as const) {
+    const { provider: blocked } = stub((item) => {
+      if (item.url === sites) return catalog(grant)
+      const q = queryOf(item)
+      if (q.dimensions[0] === 'page') throw new ProviderResponse(status)
+      return q.dimensions.length ? { rows: [{ keys: ['ok'], ...values(1, 10, 2) }] } : { rows: [values(1)] }
+    })
+    await assert.rejects(
+      blocked.streamRows(grant, domain, windows, { onCurrentBatch: () => Promise.resolve() }),
+      { issue },
+    )
+  }
+
+  assert.throws(() => SearchRowQuery.parse({ dimension: 'query', pivot: { field: 'query', value: 'x' } }))
+  assert.throws(() => SearchRowQuery.parse({ dimension: 'query', pageSize: 1001 }))
+  assert.throws(() => SearchRowQuery.parse({ dimension: 'query', search: 'x'.repeat(201) }))
+  assert.doesNotThrow(() =>
+    SearchRowQuery.parse({
+      dimension: 'queryPage',
+      pivot: { field: 'page', value: prefix + 'plants' },
+      pageSize: 1000,
+    }),
+  )
+})

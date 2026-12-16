@@ -6,6 +6,7 @@ import {
   includeLimit,
   pageLimitChoices,
 } from '@crawlfoundry/contracts/fetch'
+import { CrawlList } from '@crawlfoundry/contracts/audit'
 import { usePage } from './context.ts'
 
 export const unrestricted = { depth: '', include: '', exclude: '' }
@@ -111,6 +112,88 @@ export function ScopeFields({
           title={t('faScopeInvalid', { include: includeLimit, exclude: excludeLimit })}
         />
       )}
+    </>
+  )
+}
+
+export type CrawlChoice = 'links' | 'sitemap' | 'list'
+export const linksOnly = { mode: 'links' as CrawlChoice, urls: '' }
+type Crawl = typeof linksOnly
+
+// One URL or path per line. Full URLs must use the approved origin. Duplicates count once.
+export function readCrawl({ mode, urls }: Crawl, origin: string, pageLimit: number) {
+  if (mode === 'links') return { ok: true as const }
+  if (mode === 'sitemap') return { ok: true as const, crawl: 'sitemap' as const }
+  const paths = new Set<string>()
+  for (const line of urls.split(/\r?\n/)) {
+    const entry = line.trim()
+    if (!entry) continue
+    let url: URL
+    try {
+      url = new URL(entry, origin)
+    } catch {
+      return { ok: false as const }
+    }
+    if (url.origin !== origin || url.hash) return { ok: false as const }
+    paths.add(url.pathname + url.search)
+  }
+  const list = CrawlList.safeParse([...paths])
+  return list.success && list.data.length <= pageLimit
+    ? { ok: true as const, crawl: 'list' as const, urls: list.data }
+    : { ok: false as const }
+}
+
+export function CrawlFields({
+  value,
+  change,
+  disabled,
+  invalid,
+  pageLimit,
+}: {
+  value: Crawl
+  change: (next: Crawl) => void
+  disabled: boolean
+  invalid: boolean
+  pageLimit: number
+}) {
+  const { t } = usePage()
+  return (
+    <>
+      <div className="field">
+        <span>{t('faCrawlMode')}</span>
+        <Select
+          label={t('faCrawlMode')}
+          value={value.mode}
+          disabled={disabled}
+          change={(mode) => change({ ...value, mode })}
+          options={[
+            { value: 'links', label: t('faCrawlLinks') },
+            { value: 'sitemap', label: t('faCrawlSitemap') },
+            { value: 'list', label: t('faCrawlList') },
+          ]}
+        />
+      </div>
+      <p className="sub">
+        {t(
+          value.mode === 'sitemap'
+            ? 'faCrawlSitemapHint'
+            : value.mode === 'list'
+              ? 'faCrawlListHint'
+              : 'faCrawlLinksHint',
+          { limit: pageLimit },
+        )}
+      </p>
+      {value.mode === 'list' && (
+        <TextArea
+          label={t('faCrawlUrls')}
+          rows={5}
+          placeholder={'/\n/leistungen\n/kontakt'}
+          disabled={disabled}
+          value={value.urls}
+          change={(urls) => change({ ...value, urls })}
+        />
+      )}
+      {invalid && <Notice tone="red" alert title={t('faCrawlInvalid', { limit: pageLimit })} />}
     </>
   )
 }

@@ -7,7 +7,7 @@ import { MailMessage, MailSettingsInput, RemoveMailSettings } from '@crawlfoundr
 import { connectionKey } from '@crawlfoundry/core'
 import { composeMail, MailError, mailKey, sendSmtp, type SmtpConfig } from '@crawlfoundry/core/mail'
 import { mountedMailKey } from '@crawlfoundry/worker/mail'
-import { derivedMailKey } from '../../deploy/config.ts'
+import { derivedMailKey } from '../../deploy/mail.ts'
 import { fakeSmtp } from '../smtp.ts'
 
 const message = {

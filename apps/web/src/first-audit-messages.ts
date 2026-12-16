@@ -159,6 +159,27 @@ export const firstAuditMessages = {
     'Wenn die Startseite zu wenige interne Links enthält, lesen wir die Sitemap und bis zu zwei darin genannte XML-Dateien derselben Website. Das Seitenlimit bleibt gleich.',
     'If the homepage has too few internal links, we read the sitemap and up to two XML files it lists on this site. The page limit stays the same.',
   ],
+  faCrawlMode: ['Seiten finden über', 'Find pages through'],
+  faCrawlLinks: ['Interne Links', 'Internal links'],
+  faCrawlSitemap: ['Nur die Sitemap', 'Sitemap only'],
+  faCrawlList: ['Eigene URL-Liste', 'Your own URL list'],
+  faCrawlLinksHint: [
+    'Wir folgen internen Links ab der Startseite. Bremst die Website stark, prüfen wir langsamer, dann nur noch Sitemap-Seiten, und nennen den Grund für fehlende Seiten.',
+    'We follow internal links from the homepage. If the site slows us down, we check more slowly, then only sitemap pages, and name the reason for any missing pages.',
+  ],
+  faCrawlSitemapHint: [
+    'Wir prüfen nur Seiten aus /sitemap.xml und bis zu zwei darin genannten XML-Dateien dieser Website, ohne Links zu folgen. Gut für Websites, die schnelle Abrufe begrenzen.',
+    'We check only pages from /sitemap.xml and up to two XML files it lists on this site, without following links. Useful for sites that limit fast requests.',
+  ],
+  faCrawlListHint: [
+    'Eine URL oder ein Pfad pro Zeile, höchstens {limit}. Nur Adressen dieser Website. Wir prüfen genau diese Seiten und folgen keinen Links.',
+    'One URL or path per line, up to {limit}. Only addresses on this site. We check exactly these pages and follow no links.',
+  ],
+  faCrawlUrls: ['URLs oder Pfade', 'URLs or paths'],
+  faCrawlInvalid: [
+    'Prüfe die Liste. Erlaubt sind bis zu {limit} verschiedene Adressen dieser Website ohne Anker, als volle URL oder als Pfad wie /kontakt.',
+    'Check the list. Use up to {limit} different addresses on this site without anchors, as a full URL or a path such as /contact.',
+  ],
   faPublicRenderOn: ['HTML und JavaScript', 'HTML and JavaScript'],
   faPublicRenderInfo: [
     'Pro Seite führen wir bis zu vier JavaScript-Dateien derselben Website isoliert und ohne zusätzliche Gebühren aus. Bei einem Ausfall erhältst du ein HTML-Teilergebnis mit einem Hinweis auf die unvollständige Abdeckung.',

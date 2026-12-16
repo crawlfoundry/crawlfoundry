@@ -1,4 +1,4 @@
-import { hkdfSync, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
   mkdirSync,
   lstatSync,
@@ -20,6 +20,7 @@ import { ProviderSet, providerTemplates } from './providers.ts'
 import { Tracking, trackingFiles } from './tracking.ts'
 import { RendererImage, rendererFiles, rendererReady, startRenderer } from './renderer.ts'
 import { proxyDefinition } from './proxy.ts'
+import { derivedMailKey } from './mail.ts'
 const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
 export const Mode = z.enum(['caddy', 'nginx'])
 export const Instance = z.strictObject({
@@ -137,14 +138,6 @@ export function checkProviderFiles(i: Installation, prepare = false) {
       throw new Error('Review the generated proxy configuration before enabling Google callbacks')
   }
 }
-// Matches connectionKey + mailKey without importing the database runtime into the installer bundle.
-export function derivedMailKey(signing: string, epoch: string) {
-  const connection = Buffer.from(
-    hkdfSync('sha256', signing, epoch, 'crawl-foundry/website-connections/v1', 32),
-  )
-  return Buffer.from(hkdfSync('sha256', connection, '', 'crawl-foundry/mail/v1', 32)).toString('hex')
-}
-
 export function prepare(
   home: string,
   origin: string,

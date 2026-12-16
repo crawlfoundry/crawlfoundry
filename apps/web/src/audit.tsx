@@ -20,6 +20,8 @@ import { sampleIssues, sampleRows } from './audit-sample.ts'
 import { auditTime } from './audit-runs.tsx'
 import { SampleInventory, SampleStructure } from './audit-examples.tsx'
 import { AuditHistory } from './audit-history.tsx'
+import { AuditStatistics, StatisticsSample } from './audit-statistics.tsx'
+import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
 import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditExport } from './audit-export.tsx'
@@ -195,7 +197,17 @@ export function Summary({ result, audit = false }: { result: AuditSummary; audit
     </div>
   )
 }
-const sections = ['findings', 'urls', 'leistung', 'daten', 'links', 'index', 'history'] as const
+const sections = [
+  'findings',
+  'urls',
+  'statistik',
+  'leistung',
+  'daten',
+  'links',
+  'index',
+  'vergleich',
+  'history',
+] as const
 type Section = (typeof sections)[number] | 'summary'
 function Example({ selected }: { selected: Section }) {
   const { search } = usePage()
@@ -221,6 +233,9 @@ function Example({ selected }: { selected: Section }) {
       return null
     case 'history':
       return <AuditHistory sample />
+    case 'statistik':
+    case 'vergleich':
+      return <StatisticsSample />
     case 'leistung':
       return search.auditExample !== undefined ? (
         <SampleInventory mode="performance" />
@@ -242,6 +257,7 @@ function Report({ selected, result }: { selected: Section; result: AuditSummary 
       return (
         <AuditLinks
           auditId={result.auditId}
+          run={result}
           sampled={
             result.coverage === 'partial' || result.crawlLimits !== undefined || !!result.interrupted
           }
@@ -249,6 +265,10 @@ function Report({ selected, result }: { selected: Section; result: AuditSummary 
       )
     case 'history':
       return <AuditHistory sample={false} />
+    case 'statistik':
+      return <AuditStatistics result={result} />
+    case 'vergleich':
+      return <AuditCompare />
     case 'index':
     case 'leistung':
       return null
@@ -318,7 +338,7 @@ export function AuditPage() {
     openSite(site, '/audit', {
       ansicht: id === 'summary' ? undefined : id,
       report:
-        id === 'history' || id === 'index'
+        id === 'history' || id === 'index' || id === 'vergleich'
           ? undefined
           : pinned
             ? requested.data
@@ -448,10 +468,12 @@ export function AuditPage() {
               { id: 'summary', label: t('overview') },
               { id: 'findings', label: t('findings'), ...count(sample ? 23 : result?.findingCount) },
               { id: 'urls', label: t('auditPages'), ...count(sample ? 1284 : result?.pagesChecked) },
+              { id: 'statistik', label: t('asTabStatistics') },
               { id: 'leistung', label: t('auPerformance') },
               { id: 'daten', label: t('auStructured') },
               { id: 'links', label: t('auLinks') },
               ...(canInspect ? [{ id: 'index' as const, label: t('giTitle') }] : []),
+              { id: 'vergleich', label: t('asTabCompare') },
               { id: 'history', label: t('auCrawls') },
             ]}
             change={change}

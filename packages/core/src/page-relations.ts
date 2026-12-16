@@ -1,4 +1,4 @@
-import type { PageRecord } from '@crawlfoundry/contracts/evidence'
+import type { LinkFacts, PageRecord } from '@crawlfoundry/contracts/evidence'
 import {
   ProofPath,
   proofLimit,
@@ -25,6 +25,8 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     // A language alternate on another origin or outside the crawl scope.
     outside: false,
     assets: [] as AssetProof[],
+    // Distinct in-scope link addresses of the page. Null when the list was cut.
+    links: null as string[] | null,
   }
 }
 export type PageSignals = ReturnType<typeof pageSignals>
@@ -189,5 +191,66 @@ export function applyPageRelations(
     if (input.assets.length) result.assets = input.assets
     redirection(redirects.get(path), result)
     if (Object.keys(result).length) facts.relations = result
+  }
+  linkGraph(pages, signals, visited, resolve)
+}
+
+const graphFields = ['broken', 'redirected', 'noindex', 'canonical', 'incoming'] as const
+// Rule set 5. Compares each distinct link address with the measured page it
+// reached. Assigns a new object, so a checkpoint copy never changes the page.
+function linkGraph(
+  pages: PageRecord[],
+  signals: ReadonlyMap<string, PageSignals>,
+  visited: ReadonlyMap<string, number>,
+  resolve: (path: string) => string,
+) {
+  const incoming = new Uint32Array(pages.length)
+  let complete = true
+  const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
+  for (const [source, page] of pages.entries()) {
+    const links = page.facts && signals.get(page.path)?.links
+    if (!page.facts) continue
+    if (!links) {
+      complete = false
+      continue
+    }
+    const reached = new Set<number>()
+    let broken = 0,
+      redirected = 0,
+      noindex = 0,
+      canonical = 0
+    for (const link of links) {
+      const requested = resolve(link)
+      const ordinal = visited.get(requested)
+      const target = ordinal === undefined ? undefined : pages[ordinal]
+      if (ordinal === undefined || ordinal === source || !target) continue
+      reached.add(ordinal)
+      if (target.status >= 400) {
+        broken++
+        continue
+      }
+      if (target.path !== requested) redirected++
+      if (target.facts?.noindex) noindex++
+      const declared = target.facts?.technical?.canonical
+      if (declared === 'internal' || declared === 'external') canonical++
+    }
+    for (const ordinal of reached) incoming[ordinal] = (incoming[ordinal] ?? 0) + 1
+    counts.set(source, {
+      ...(broken ? { broken } : {}),
+      ...(redirected ? { redirected } : {}),
+      ...(noindex ? { noindex } : {}),
+      ...(canonical ? { canonical } : {}),
+    })
+  }
+  for (const [ordinal, page] of pages.entries()) {
+    if (!page.facts) continue
+    const base: LinkFacts = { ...page.facts.links }
+    for (const field of graphFields) delete base[field]
+    const links: LinkFacts = {
+      ...base,
+      ...counts.get(ordinal),
+      ...(complete && ordinal > 0 ? { incoming: incoming[ordinal] ?? 0 } : {}),
+    }
+    if (page.facts.links || Object.keys(links).length) page.facts.links = links
   }
 }

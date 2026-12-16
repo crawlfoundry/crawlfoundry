@@ -29,9 +29,50 @@ export const observation = {
   redirect_chain: 'observedRedirectHops',
   meta_refresh: 'observedRefresh',
   content_thin: 'observedMainWords',
+  title_long: 'auObsTitleChars',
+  title_short: 'auObsTitleChars',
+  description_long: 'auObsDescriptionChars',
+  description_short: 'auObsDescriptionChars',
+  title_heading_same: 'auObsTitleHeading',
+  text_encoding: 'auObsEncoding',
+  robots_nofollow: 'auObsNofollow',
+  canonical_missing: 'auObsCanonicalMissing',
+  hreflang_invalid: 'auObsInvalidCodes',
+  hreflang_self: 'auObsLanguages',
+  sitemap_noindex: 'observedNoindex',
+  sitemap_canonical: 'auObsCanonicalOther',
+  html_large: 'auObsBytes',
+  link_broken: 'auObsLinkBroken',
+  link_redirect: 'auObsLinkRedirect',
+  link_noindex: 'auObsLinkNoindex',
+  link_canonical: 'auObsLinkCanonical',
+  link_nofollow: 'auObsLinkNofollow',
+  anchor_empty: 'auObsAnchorEmpty',
+  anchor_generic: 'auObsAnchorGeneric',
+  anchor_conflict: 'auObsAnchorConflict',
+  link_body_missing: 'auObsBodyLinks',
+  links_orphan: 'auObsIncoming',
+  links_weak: 'auObsIncoming',
+  image_unsized: 'auObsUnsized',
+  mixed_content: 'auObsMixed',
+  form_insecure: 'auObsForms',
+  link_script: 'auObsScriptLinks',
+  structured_fields: 'auObsProfileFields',
+  structured_untyped: 'auObsUntyped',
 } as const satisfies Record<Rule, Label>
 export const advice = (rule: Rule) => `fix_${rule}` as const
-const yesNo = new Set<Rule>(['noindex', 'language_missing', 'canonical_target', 'meta_refresh'])
+const yesNo = new Set<Rule>([
+  'noindex',
+  'language_missing',
+  'canonical_target',
+  'meta_refresh',
+  'title_heading_same',
+  'text_encoding',
+  'robots_nofollow',
+  'canonical_missing',
+  'sitemap_noindex',
+  'sitemap_canonical',
+])
 export function measured({ rule, status, count }: Finding, t: Translate) {
   if (rule !== 'http_error' && status !== null && status !== 200) return '–'
   return yesNo.has(rule) ? t(count ? 'yes' : 'no') : String(count)
@@ -47,6 +88,7 @@ const peerLabel: Partial<Record<Rule, Label>> = {
 const targetLabel: Partial<Record<Rule, Label>> = {
   http_error: 'requestedPath',
   canonical_target: 'auCanonicalTarget',
+  sitemap_canonical: 'auCanonicalTarget',
   hreflang_target: 'auProofAlternate',
   redirect_chain: 'auProofRedirectStart',
 }

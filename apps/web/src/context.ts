@@ -81,6 +81,8 @@ export const searchSchema = z.object({
       'chancen',
       'seiten',
       'links',
+      'statistik',
+      'vergleich',
     ])
     .optional()
     .catch(undefined),

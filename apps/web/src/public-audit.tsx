@@ -9,7 +9,15 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import { assetRequestLimit, verificationPath } from '@crawlfoundry/contracts/fetch'
 import { useExpired } from './evidence.tsx'
-import { unrestricted, pageLimitOptions, readScope, ScopeFields } from './audit-scope.tsx'
+import {
+  CrawlFields,
+  linksOnly,
+  unrestricted,
+  pageLimitOptions,
+  readCrawl,
+  readScope,
+  ScopeFields,
+} from './audit-scope.tsx'
 import { PublicPlan, usePublicPlan } from './public-plan.tsx'
 import { displayDate, usePage } from './context.ts'
 import { useAuditOptions, useAuditRules } from './audit-alert-state.ts'
@@ -123,6 +131,7 @@ function PublicDialog({
   const [selected, select] = useState(false)
   const [filters, setFilters] = useState(unrestricted)
   const [sitemap, setSitemap] = useState(false)
+  const [crawlFields, setCrawl] = useState(linksOnly)
   const [assetsChosen, chooseAssets] = useState(false)
   const [confirmed, confirm] = useState(false)
   const [revoking, revoke] = useState(false)
@@ -149,20 +158,29 @@ function PublicDialog({
   const canAssets = single && !render
   const assets = canAssets && assetsChosen
   const canStart = ready && !approval?.schedule && !(scheduling && packageId) && !renderUnavailable
+  // Sitemap mode and a URL list are single HTML runs. A list replaces the scope.
+  const crawlable = single && !render && pageLimit > 1
+  const crawling = crawlable && crawlFields.mode !== 'links'
+  const crawl = crawling ? readCrawl(crawlFields, 'https://' + site.domain, pageLimit) : undefined
+  const listing = crawling && crawlFields.mode === 'list'
   const selectable = (single || planning) && pageLimit > 1
-  const selection = selectable ? readScope(filters) : undefined
+  const sitemapChoice = selectable && !crawling
+  const selection = selectable && !listing ? readScope(filters) : undefined
   const scope = selection?.data
   const saved = approval?.schedule
   const shownScope = saved ? saved.scope : scope
-  const minimum = selection || sitemap ? 2 : 1
+  const minimum = selection || sitemap || crawling ? 2 : 1
   const maximum = render ? renderPageLimit : planning ? seriesPageLimit : auditPageLimit
   const options = {
     pageLimit,
     ...(render && { render: true as const }),
-    ...(selectable && sitemap && { sitemap: true as const }),
+    ...(sitemapChoice && sitemap && { sitemap: true as const }),
     ...(scope && { scope }),
+    ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
+    ...(crawl?.ok && crawl.urls && { urls: crawl.urls }),
   }
-  const invalid = disabled || selection?.success === false || (scheduling && !plan.valid)
+  const invalid =
+    disabled || selection?.success === false || crawl?.ok === false || (scheduling && !plan.valid)
   function resetApproval() {
     confirm(false)
     setKey(crypto.randomUUID())
@@ -342,7 +360,19 @@ function PublicDialog({
                     }}
                   />
                 )}
-                {selectable && (
+                {crawlable && (
+                  <CrawlFields
+                    value={crawlFields}
+                    pageLimit={pageLimit}
+                    disabled={busy || disabled}
+                    invalid={crawl?.ok === false && crawlFields.urls.trim() !== ''}
+                    change={(next) => {
+                      setCrawl(next)
+                      resetApproval()
+                    }}
+                  />
+                )}
+                {sitemapChoice && (
                   <Check
                     label={t('faSitemap')}
                     checked={sitemap}
@@ -353,8 +383,8 @@ function PublicDialog({
                     }}
                   />
                 )}
-                {selectable && sitemap && <p>{t('faSitemapInfo')}</p>}
-                {selectable && (
+                {sitemapChoice && sitemap && <p>{t('faSitemapInfo')}</p>}
+                {selectable && !listing && (
                   <ScopeFields
                     series={planning}
                     value={filters}
@@ -406,7 +436,7 @@ function PublicDialog({
                       <dt>{t('faPlanSitemap')}</dt>
                       <dd>
                         {t(
-                          (saved ? saved.sitemap : selectable && sitemap)
+                          (saved ? saved.sitemap : sitemapChoice && sitemap)
                             ? 'faPlanSitemapOn'
                             : 'faPlanSitemapOff',
                         )}

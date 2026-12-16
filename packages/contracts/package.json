@@ -40,6 +40,7 @@
     "./fetch": "./src/fetch.ts",
     "./evidence": "./src/evidence.ts",
     "./audit-insights": "./src/audit-insights.ts",
+    "./audit-stats": "./src/audit-stats.ts",
     "./orders": "./src/orders.ts",
     "./audit": "./src/audit.ts",
     "./access": "./src/access.ts",

@@ -1,8 +1,13 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import type { z } from 'zod'
+import type { CrawlChoice, CrawlMode, CrawlStop } from '@crawlfoundry/contracts/audit'
 import { CrawlData, runLinkLimit, type Edge, type PageRecord } from '@crawlfoundry/contracts/evidence'
 import {
   depthLimit,
+  throttlePauseLimit,
   withinCrawl,
   type CrawlScope,
+  type FetchFailure,
   type FetchPage,
   type Fetched,
 } from '@crawlfoundry/contracts/fetch'
@@ -43,24 +48,31 @@ function balanceLinks(rows: Link[][]) {
 }
 
 type Analysis = ReturnType<typeof analyze>
+type Failure = z.infer<typeof FetchFailure>
 // One fetch outcome per requested path. Fetching yields facts, the crawl decides
 // only from them. An analysis exists for an in-scope 200 page seen for the first
-// time, 'oversize' when its markup exceeded the parser budget.
+// time, 'oversize' when its markup exceeded the parser budget. `at` (UTC ms), `ms`
+// and `tries` describe the final request and feed the per-page request log.
 export type Observation =
-  | { ok: false; reason: Extract<Fetched, { ok: false }>['reason'] }
+  | { ok: false; reason: Failure }
   | {
       ok: true
       path: string
       status: number
       redirects: number
       analysis?: Analysis | 'oversize' | undefined
+      at?: number
+      ms?: number
+      tries?: number
     }
 type SitemapResult = { paths: ReadonlySet<string>; limited: boolean } | { denied: true }
+type StoredSitemap = { paths: string[]; limited: boolean } | { denied: true }
 // A journal entry is plain JSON. `checked` and `planned` describe the bounded
-// queue when the entry was written and feed the progress display.
+// queue when the entry was written and feed the progress display. A fallback entry
+// marks the switch of a rate-limited links run to its sitemap URLs.
 export type JournalEntry =
   | { v: number; path: string; observation: unknown; checked: number; planned: number }
-  | { v: number; sitemap: { paths: string[]; limited: boolean } | { denied: true } }
+  | { v: number; sitemap: StoredSitemap; fallback?: true }
 export type Journal = {
   // Entries of an earlier attempt of the same effect, in fetch order. Checked on use.
   replay: readonly unknown[]
@@ -78,11 +90,50 @@ export type Discovery = {
   journal?: Journal | undefined
   // After this time no new path is fetched and the run ends as partial.
   stopAt?: number | undefined
+  // Requests kept in flight ahead of the page being processed. Results are still
+  // processed in queue order, so the report, journal and order stay the same.
+  parallel?: number | undefined
+  // 'sitemap' checks the homepage and its sitemap URLs without following links.
+  // 'list' checks exactly `urls` in the given order.
+  mode?: CrawlChoice | undefined
+  urls?: readonly string[] | undefined
+  // Sitemap URLs for a links run whose host kept rate limiting after every pause.
+  fallback?: (() => Promise<SitemapResult>) | undefined
+  // Total pause per mode for rate limits. Defaults to throttleBudget.
+  pauseBudget?: number | undefined
 }
-// Small runs save after the first page, every fifth page and at the page limit.
-// A larger run saves only its first page. It continues from the journal after a
-// lost process and ends with a partial report at its own time limit instead.
-// Larger runs keep a per-page journal instead of repeated full checkpoints.
+// [fetched at (UTC ms), duration (ms), redirects, tries] of each report page in order.
+// Null for a page replayed from a journal written before the log existed.
+export type FetchLog = [number, number, number, number] | null
+export type CrawlOutcome = {
+  mode: CrawlMode
+  stop?: CrawlStop | undefined
+  // Total waiting for rate limited answers and how many answers asked for it.
+  paused: number
+  throttled: number
+  log: FetchLog[]
+  // Paths robots.txt refused, counted per run with up to four examples.
+  blocked: number
+  blockedPaths: string[]
+  // Sitemap entries the run read but did not check. Absent when it read no sitemap.
+  sitemapUnchecked?: number | undefined
+}
+export const blockedExamples = 4
+// A rate limited host pauses the crawl for its Retry-After or a doubling backoff.
+// The pauses of one mode stop at this total: a links run then checks only its
+// sitemap URLs at one request at a time, a sitemap or list run ends as partial.
+export const throttleBudget = 300_000
+// Rate limited answers for one path before its mode counts as exhausted.
+const throttleTries = 8
+// Answers in a row before the crawl dares one more parallel request again.
+const recoverAfter = 25
+const stopRank: Record<CrawlStop, number> = {
+  skipped: 1,
+  limit: 2,
+  time: 3,
+  unreachable: 3,
+  throttled: 3,
+}
 export const journalAbove = 25
 export function checkpointDue(pages: number, saved: number, limit: number) {
   if (pages <= saved) return false
@@ -192,7 +243,14 @@ function finalize(
   signals: ReadonlyMap<string, PageSignals>,
   redirects: ReadonlyMap<string, readonly Redirect[]>,
   resolve: (path: string) => string,
+  sitemaps?: ReadonlySet<string>,
 ) {
+  // A page is in a sitemap if its final path or a path redirecting to it is listed.
+  if (sitemaps?.size)
+    for (const [path, index] of visited) {
+      const facts = pages[index]?.facts
+      if (facts && sitemaps.has(path)) facts.inSitemap = true
+    }
   const unique = new Map<string, Edge>()
   for (const edge of edges.flat()) {
     const to = visited.get(resolve(edge.path))
@@ -233,26 +291,62 @@ export async function collect(
   included: Iterable<string> | Discovery = [],
   resolve: (path: string) => string = (path) => path,
 ) {
+  const discovery: Discovery = Symbol.iterator in included ? {} : included
+  const { scope, sitemap, progress, journal, stopAt, fallback } = discovery
+  const list = discovery.mode === 'list' ? (discovery.urls ?? []) : undefined
   // A sitemap entry is one step from the homepage. Redirects do not add a click.
-  // The page limit also caps the queue. Explicit export seeds stay as given.
-  const paths = new Map<string, number>([['/', 0]])
-  const { scope, sitemap, progress, journal, stopAt }: Discovery =
-    Symbol.iterator in included ? {} : included
-  if (Symbol.iterator in included) for (const entry of included) paths.set(entry, 0)
+  // The page limit also caps the queue. Explicit export seeds stay as given. A
+  // list starts with its first path instead of the homepage.
+  const queue: string[] = []
+  const paths = new Map<string, number>()
+  const enqueue = (path: string, depth: number) => {
+    paths.set(path, depth)
+    queue.push(path)
+  }
+  if (list) {
+    for (const entry of list.slice(0, limit)) if (!paths.has(entry)) enqueue(entry, 0)
+  } else {
+    enqueue('/', 0)
+    if (Symbol.iterator in included) for (const entry of included) if (!paths.has(entry)) enqueue(entry, 0)
+  }
+  const first = queue[0] ?? '/'
+  let mode: CrawlMode = list ? 'list' : discovery.mode === 'sitemap' ? 'sitemap' : 'links'
   const maxDepth = scope?.maxDepth ?? defaultClickDepth
   const variants = new Map<string, number>()
   const budget = variantBudget(limit)
   const listed = new Set<string>()
+  // Every sitemap path the run read, admitted or not, and robots.txt refusals.
+  let sitemaps: Set<string> | undefined
+  let blocked = 0
+  const blockedPaths: string[] = []
+  const dropped = new Set<string>()
   const visited = new Map<string, number>()
   const pages: PageRecord[] = []
+  const log: FetchLog[] = []
   const signals = new Map<string, PageSignals>()
   const redirects = new Map<string, Redirect[]>()
   const edges: Link[][] = []
   let captured = 0
-  let limited = !!scope
+  let limited = !!scope || !!list
+  let stop: CrawlStop | undefined
+  const note = (reason: CrawlStop) => {
+    limited = true
+    if (!stop || stopRank[reason] > stopRank[stop]) stop = reason
+  }
   let count = 0
   let saved = 0
   let checked = 0
+  // Rate limits: the current number of parallel requests, the pauses of this mode
+  // and of the run, the doubling backoff and the answers since the last limit.
+  const parallel = Math.max(1, Math.floor(discovery.parallel ?? 1))
+  const pauseBudget = discovery.pauseBudget ?? throttleBudget
+  let window = parallel
+  let phasePaused = 0
+  let paused = 0
+  let throttled = 0
+  let streak = 0
+  let resumeAt = 0
+  let fellBack = false
   // Replay continues an earlier attempt of the same effect in identical order.
   // The first mismatch ends replay. Later positions are fetched and recorded.
   let seq = 0
@@ -273,188 +367,334 @@ export async function collect(
   }
   const admit = (next: string, depth: number) => {
     if (paths.size >= limit) {
-      limited = true
+      note('limit')
       return false
     }
     if (trapPath(next)) {
-      limited = true
+      note('skipped')
       return false
     }
     const key = variantKey(next)
     if (key !== undefined) {
       const used = variants.get(key) ?? 0
       if (used >= budget) {
-        limited = true
+        note('skipped')
         return false
       }
       variants.set(key, used + 1)
     }
-    paths.set(next, depth)
+    enqueue(next, depth)
     return true
   }
-  for (const [path, depth] of paths) {
-    signal.throwIfAborted()
-    // A small continued run saves its replayed state once, then follows the usual rule.
-    const resumed = limit <= 25 && !replaying && replayedPages > 0 && saved < replayedPages
-    if (progress && (resumed || checkpointDue(pages.length, saved, limit))) {
-      saved = pages.length
-      if (!replaying) {
-        // Derive relations and issues on shallow copies. The measured pages stay untouched.
-        const copies = pages.map((page) => (page.facts ? { ...page, facts: { ...page.facts } } : page))
-        await progress(finalize(copies, edges, visited, signals, redirects, resolve))
-        signal.throwIfAborted()
-      }
-    }
-    if (visited.has(path)) continue
-    if (count++ >= limit) {
-      limited = true
-      break
-    }
-    const prior = replayed()
-    if (!prior && stopAt !== undefined && Date.now() >= stopAt && pages.length > 0) {
-      limited = true
-      break
-    }
-    let observed =
-      prior && 'path' in prior && prior.path === path ? decode(prior.observation) : undefined
-    if (!observed) stopReplay()
-    if (!observed) {
-      const reply = await fetch({ origin, run, path }, signal)
-      signal.throwIfAborted()
-      if (!reply.ok) observed = { ok: false, reason: reply.reason }
-      else {
-        let analysis: Analysis | 'oversize' | undefined
-        if (reply.status === 200 && withinCrawl(scope, reply.path) && !visited.has(reply.path)) {
-          try {
-            analysis = analyze(reply.html, origin, reply.path, reply.robots, scope)
-          } catch (error) {
-            if (!(error instanceof PageBudgetExceeded)) throw error
-            analysis = 'oversize'
-          }
-        }
-        const { path: final, status, redirects: hops } = reply
-        observed = { ok: true, path: final, status, redirects: hops, ...(analysis && { analysis }) }
-      }
-    }
-    checked++
-    await record({
-      v: ruleVersion,
-      path,
-      observation: encode(observed),
-      checked,
-      planned: Math.min(paths.size, limit),
-    })
-    signal.throwIfAborted()
-    const reply = observed
-    if (!reply.ok) {
-      // Keep verified pages if a later document is unavailable. A failed
-      // start, cancellation or loss of permission still stops publication.
-      if (path !== '/' && (reply.reason === 'unreachable' || reply.reason === 'busy')) {
-        limited = true
-        break
-      }
-      if (
-        path !== '/' &&
-        (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
-      ) {
-        limited = true
+  // Admits sitemap paths after the homepage or for the fallback. Returns how many.
+  const admitListed = (extra: { paths: ReadonlySet<string> | readonly string[] }) => {
+    sitemaps ??= new Set()
+    for (const candidate of extra.paths) sitemaps.add(candidate)
+    let added = 0
+    for (const candidate of extra.paths) {
+      if (visited.has(candidate) || !withinCrawl(scope, candidate)) continue
+      if (paths.has(candidate)) {
+        if (dropped.delete(candidate)) listed.add(candidate)
         continue
       }
-      return { ok: false, reason: reply.reason } as const
+      if (!admit(candidate, 1)) break
+      listed.add(candidate)
+      added++
     }
-    if (!withinCrawl(scope, reply.path)) return { ok: false, reason: 'denied' } as const
-    if (reply.redirects && reply.path !== path) {
-      const list = redirects.get(reply.path) ?? []
-      list.push({ path, hops: reply.redirects })
-      redirects.set(reply.path, list)
-    }
-    const known = visited.get(reply.path)
-    if (known !== undefined) {
-      visited.set(path, known)
-      continue
-    }
-    const from = pages.length
-    visited.set(path, from)
-    visited.set(reply.path, from)
-    if (reply.status !== 200) {
-      pages.push({
-        path: reply.path,
-        status: reply.status,
-        facts: null,
-        outgoing: 0,
-        issues: [{ rule: 'http_error', severity: 'error' }],
-      })
-      continue
-    }
-    const data = reply.analysis
-    if (!data || data === 'oversize') {
-      if (path === '/') return { ok: false, reason: 'oversize' } as const
-      visited.delete(path)
-      visited.delete(reply.path)
-      limited = true
-      continue
-    }
-    signals.set(reply.path, data.signals)
-    const { facts, issues, links, limited: trimmed } = data
-    if (listed.has(path)) facts.fromSitemap = true
-    limited ||= trimmed
-    pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
-    for (const link of links) {
-      // Bound the frontier separately from evidence. Repeated links must never
-      // consume all discovery slots.
-      const next = resolve(link.path)
-      if (!paths.has(next) && !visited.has(next)) {
-        if (depth >= maxDepth) {
-          if (scope?.maxDepth === undefined) limited = true
-          continue
-        }
-        admit(next, depth + 1)
-      }
-    }
-    edges.push(links.map((link) => ({ from, ...link })))
-    captured += links.length
-    if (captured > runLinkLimit) {
-      limited = true
-      balanceLinks(edges)
-      captured = runLinkLimit
-    }
-    // Direct homepage links take precedence. Discovery can fill the unused
-    // budget but never allocates a page slot or an edge of its own.
-    if (path === '/' && sitemap && paths.size < limit) {
-      const prior = replayed()
-      let extra: SitemapResult
-      if (prior && 'sitemap' in prior) {
-        extra =
-          'denied' in prior.sitemap
-            ? prior.sitemap
-            : { ...prior.sitemap, paths: new Set(prior.sitemap.paths) }
-        seq++
-      } else {
-        stopReplay()
-        extra = await sitemap()
-        signal.throwIfAborted()
-        await record({
-          v: ruleVersion,
-          sitemap: 'denied' in extra ? extra : { paths: [...extra.paths], limited: extra.limited },
-        })
-      }
-      if ('denied' in extra) return { ok: false, reason: 'denied' } as const
-      for (const candidate of extra.paths) {
-        if (visited.has(candidate) || paths.has(candidate) || !withinCrawl(scope, candidate)) continue
-        if (!admit(candidate, 1)) break
-        listed.add(candidate)
-      }
-      limited ||= extra.limited
-      facts.sitemap = !extra.paths.size
-        ? 'unavailable'
-        : extra.limited
-          ? 'limited'
-          : listed.size
-            ? 'added'
-            : 'unchanged'
+    return added
+  }
+  // The fallback keeps the checked pages, drops every queued path outside the
+  // sitemaps and continues with one request at a time.
+  const fallBack = (extra: StoredSitemap) => {
+    mode = 'sitemap'
+    fellBack = true
+    phasePaused = 0
+    window = 1
+    note('throttled')
+    if ('denied' in extra) return
+    const keep = new Set(extra.paths)
+    for (const path of queue) if (!visited.has(path) && !keep.has(path)) dropped.add(path)
+    admitListed(extra)
+  }
+  // Requests ahead of the current page share the run signal and end with the crawl.
+  const ahead = new AbortController()
+  const requestSignal = AbortSignal.any([signal, ahead.signal])
+  type Attempt = { reply: Fetched; at: number; ms: number }
+  const inflight = new Map<string, Promise<Attempt>>()
+  const request = (path: string) => {
+    const at = Date.now()
+    const started = performance.now()
+    const pending = fetch({ origin, run, path }, requestSignal).then((reply) => ({
+      reply,
+      at,
+      ms: Math.round(performance.now() - started),
+    }))
+    pending.catch(() => undefined)
+    return pending
+  }
+  const prefetch = (from: number) => {
+    if (replaying || window < 2 || Date.now() < resumeAt) return
+    if (stopAt !== undefined && Date.now() >= stopAt) return
+    for (let at = from; at < queue.length && inflight.size < window - 1; at++) {
+      const next = queue[at]
+      if (next === undefined || dropped.has(next) || visited.has(next) || inflight.has(next)) continue
+      if (count + inflight.size >= limit) return
+      inflight.set(next, request(next))
     }
   }
-  const details = finalize(pages, edges, visited, signals, redirects, resolve)
+  try {
+    for (let index = 0; index < queue.length; index++) {
+      const path = queue[index] ?? '/'
+      const depth = paths.get(path) ?? 0
+      signal.throwIfAborted()
+      // A small continued run saves its replayed state once, then follows the usual rule.
+      const resumed = limit <= 25 && !replaying && replayedPages > 0 && saved < replayedPages
+      if (progress && (resumed || checkpointDue(pages.length, saved, limit))) {
+        saved = pages.length
+        if (!replaying) {
+          // Derive relations and issues on shallow copies. The measured pages stay untouched.
+          const copies = pages.map((page) => (page.facts ? { ...page, facts: { ...page.facts } } : page))
+          await progress(finalize(copies, edges, visited, signals, redirects, resolve, sitemaps))
+          signal.throwIfAborted()
+        }
+      }
+      // A recorded fallback replays at the position where the first attempt took it.
+      let prior = replayed()
+      if (prior && 'fallback' in prior) {
+        fallBack(prior.sitemap)
+        seq++
+        if ('denied' in prior.sitemap) return { ok: false, reason: 'denied' } as const
+        prior = replayed()
+      }
+      if (dropped.has(path) || visited.has(path)) {
+        inflight.delete(path)
+        continue
+      }
+      if (count++ >= limit) {
+        note('limit')
+        break
+      }
+      if (!prior && stopAt !== undefined && Date.now() >= stopAt && pages.length > 0) {
+        note('time')
+        break
+      }
+      let observed =
+        prior && 'path' in prior && prior.path === path ? decode(prior.observation) : undefined
+      if (!observed) stopReplay()
+      let tries = 0
+      while (!observed) {
+        const pending = inflight.get(path) ?? request(path)
+        inflight.delete(path)
+        prefetch(index + 1)
+        const { reply, at, ms } = await pending
+        signal.throwIfAborted()
+        tries++
+        if (!reply.ok && reply.reason === 'throttled') {
+          // Fewer parallel requests, then a pause. A strict crawl delay only paces.
+          streak = 0
+          window = reply.paced ? 1 : Math.max(1, Math.floor(window / 2))
+          const now = Date.now()
+          // The gateway already chose Retry-After or its doubling backoff.
+          const wait = Math.min(throttlePauseLimit, reply.retryAfter ?? 1000)
+          if (!reply.paced) throttled++
+          const late = stopAt !== undefined && now + wait >= stopAt
+          const spent =
+            !reply.paced && (phasePaused + wait > pauseBudget || tries >= throttleTries)
+          if (late || spent) {
+            if (!late && mode === 'links' && fallback) {
+              // Rate limited links run: continue with the sitemap URLs only.
+              const extra = await fallback()
+              signal.throwIfAborted()
+              const stored: StoredSitemap =
+                'denied' in extra ? extra : { paths: [...extra.paths], limited: extra.limited }
+              await record({ v: ruleVersion, sitemap: stored, fallback: true })
+              signal.throwIfAborted()
+              fallBack(stored)
+              if ('denied' in stored) return { ok: false, reason: 'denied' } as const
+              if (dropped.has(path)) break
+              continue
+            }
+            if (pages.length === 0) return { ok: false, reason: 'unreachable' } as const
+            note(late ? 'time' : 'throttled')
+            break
+          }
+          if (!reply.paced) {
+            phasePaused += wait
+            paused += wait
+          }
+          resumeAt = now + wait
+          await delay(wait, undefined, { signal })
+          continue
+        }
+        if (++streak >= recoverAfter && window < (fellBack ? 1 : parallel)) {
+          window++
+          streak = 0
+        }
+        if (!reply.ok)
+          observed = { ok: false, reason: reply.reason === 'throttled' ? 'unreachable' : reply.reason }
+        else {
+          let analysis: Analysis | 'oversize' | undefined
+          if (reply.status === 200 && withinCrawl(scope, reply.path) && !visited.has(reply.path)) {
+            try {
+              analysis = analyze(reply.html, origin, reply.path, reply.robots, scope)
+              // Response time and security headers belong to the measured page.
+              const technical = analysis.facts.technical
+              if (technical) {
+                technical.elapsed = Math.min(86_400_000, reply.elapsed ?? ms)
+                if (reply.headers !== undefined) technical.headers = reply.headers
+              }
+            } catch (error) {
+              if (!(error instanceof PageBudgetExceeded)) throw error
+              analysis = 'oversize'
+            }
+          }
+          const { path: final, status, redirects: hops } = reply
+          observed = {
+            ok: true,
+            path: final,
+            status,
+            redirects: hops,
+            ...(analysis && { analysis }),
+            at,
+            ms,
+            tries,
+          }
+        }
+      }
+      if (!observed) {
+        // Throttled until the end of the run or this path left the fallback selection.
+        if (!dropped.has(path)) break
+        count--
+        continue
+      }
+      checked++
+      await record({
+        v: ruleVersion,
+        path,
+        observation: encode(observed),
+        checked,
+        planned: Math.min(paths.size - dropped.size, limit),
+      })
+      signal.throwIfAborted()
+      const reply = observed
+      if (!reply.ok) {
+        // Keep verified pages if a later document is unavailable. A failed
+        // start, cancellation or loss of permission still stops publication.
+        if (path !== first && (reply.reason === 'unreachable' || reply.reason === 'busy')) {
+          note('unreachable')
+          break
+        }
+        if (
+          path !== first &&
+          (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
+        ) {
+          if (reply.reason === 'robots' && ++blocked <= blockedExamples) blockedPaths.push(path)
+          note('skipped')
+          continue
+        }
+        return { ok: false, reason: reply.reason } as const
+      }
+      if (!withinCrawl(scope, reply.path)) return { ok: false, reason: 'denied' } as const
+      if (reply.redirects && reply.path !== path) {
+        const known = redirects.get(reply.path) ?? []
+        known.push({ path, hops: reply.redirects })
+        redirects.set(reply.path, known)
+      }
+      const known = visited.get(reply.path)
+      if (known !== undefined) {
+        visited.set(path, known)
+        continue
+      }
+      const from = pages.length
+      visited.set(path, from)
+      visited.set(reply.path, from)
+      const entry: FetchLog =
+        reply.at !== undefined && reply.ms !== undefined
+          ? [reply.at, reply.ms, reply.redirects, reply.tries ?? 1]
+          : null
+      if (reply.status !== 200) {
+        pages.push({
+          path: reply.path,
+          status: reply.status,
+          facts: null,
+          outgoing: 0,
+          issues: [{ rule: 'http_error', severity: 'error' }],
+        })
+        log.push(entry)
+        continue
+      }
+      const data = reply.analysis
+      if (!data || data === 'oversize') {
+        if (path === first) return { ok: false, reason: 'oversize' } as const
+        visited.delete(path)
+        visited.delete(reply.path)
+        note('skipped')
+        continue
+      }
+      signals.set(reply.path, data.signals)
+      const { facts, issues, links, limited: trimmed } = data
+      if (listed.has(path)) facts.fromSitemap = true
+      if (trimmed) note('skipped')
+      pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
+      log.push(entry)
+      // Only a links run follows links. Sitemap and list runs keep them as evidence.
+      if (mode === 'links')
+        for (const link of links) {
+          // Bound the frontier separately from evidence. Repeated links must never
+          // consume all discovery slots.
+          const next = resolve(link.path)
+          if (!paths.has(next) && !visited.has(next)) {
+            if (depth >= maxDepth) {
+              if (scope?.maxDepth === undefined) note('skipped')
+              continue
+            }
+            admit(next, depth + 1)
+          }
+        }
+      edges.push(links.map((link) => ({ from, ...link })))
+      captured += links.length
+      if (captured > runLinkLimit) {
+        note('skipped')
+        balanceLinks(edges)
+        captured = runLinkLimit
+      }
+      // Direct homepage links take precedence. Discovery can fill the unused
+      // budget but never allocates a page slot or an edge of its own.
+      if (path === '/' && !list && sitemap && paths.size < limit) {
+        const prior = replayed()
+        let extra: SitemapResult
+        if (prior && 'sitemap' in prior && !('fallback' in prior)) {
+          extra =
+            'denied' in prior.sitemap
+              ? prior.sitemap
+              : { ...prior.sitemap, paths: new Set(prior.sitemap.paths) }
+          seq++
+        } else {
+          stopReplay()
+          extra = await sitemap()
+          signal.throwIfAborted()
+          await record({
+            v: ruleVersion,
+            sitemap: 'denied' in extra ? extra : { paths: [...extra.paths], limited: extra.limited },
+          })
+        }
+        if ('denied' in extra) return { ok: false, reason: 'denied' } as const
+        const before = listed.size
+        admitListed(extra)
+        if (extra.limited) note(extra.paths.size ? 'limit' : 'skipped')
+        facts.sitemap = !extra.paths.size
+          ? 'unavailable'
+          : extra.limited
+            ? 'limited'
+            : listed.size > before
+              ? 'added'
+              : 'unchanged'
+      }
+    }
+  } finally {
+    ahead.abort()
+  }
+  const details = finalize(pages, edges, visited, signals, redirects, resolve, sitemaps)
   // Without a further candidate the loop ends before its next checkpoint.
   // Save the finished report once if the rule is due. A copy keeps the result intact.
   if (progress && checkpointDue(pages.length, saved, limit)) {
@@ -462,7 +702,18 @@ export async function collect(
     await progress(structuredClone(details))
     signal.throwIfAborted()
   }
-  return { ok: true, details, coverage: limited ? 'partial' : 'complete' } as const
+  const unchecked = sitemaps && [...sitemaps].filter((path) => !visited.has(path)).length
+  const crawl: CrawlOutcome = {
+    mode,
+    ...(stop && { stop }),
+    paused,
+    throttled,
+    log,
+    blocked,
+    blockedPaths,
+    ...(unchecked !== undefined && { sitemapUnchecked: unchecked }),
+  }
+  return { ok: true, details, coverage: limited ? 'partial' : 'complete', crawl } as const
 }
 export function summarize(details: CrawlData, coverage: 'complete' | 'partial') {
   const issues = details.pages.flatMap((p) => p.issues)

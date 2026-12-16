@@ -2,10 +2,23 @@ import { request as http, type IncomingMessage } from 'node:http'
 import { request as https } from 'node:https'
 import { isIP } from 'node:net'
 import { checkServerIdentity, rootCertificates } from 'node:tls'
-import { verificationPath, type Fetched, type FetchJob } from '@crawlfoundry/contracts/fetch'
+import {
+  throttlePauseLimit,
+  verificationPath,
+  type Fetched,
+  type FetchJob,
+} from '@crawlfoundry/contracts/fetch'
 
 type PageHeaders = Pick<Extract<Fetched, { ok: true }>, 'csp' | 'robots'>
-export type Reply = { status: number; location?: string; body: string } & PageHeaders
+// retryAfter: the pause a 429 or 503 response asked for, in milliseconds.
+// security: the bit mask of present security headers of a page (see Fetched.headers).
+export type Reply = {
+  status: number
+  location?: string
+  body: string
+  retryAfter?: number
+  security?: number
+} & PageHeaders
 export type Send = (
   target: URL,
   address: string,
@@ -35,6 +48,29 @@ export async function boundedText(stream: IncomingMessage, max: number) {
   } catch {
     throw new Refused('unsupported')
   }
+}
+// Seconds or an HTTP date, bounded by the longest single pause of a crawl.
+export function retryAfter(value: string | undefined, now = Date.now()) {
+  if (!value) return undefined
+  const text = value.trim()
+  const wait = /^\d{1,9}$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now
+  return Number.isFinite(wait) ? Math.min(throttlePauseLimit, Math.max(0, Math.round(wait))) : undefined
+}
+// Presence only, never the values: HSTS, CSP, nosniff, X-Frame-Options, Referrer-Policy.
+export function securityHeaders(fields: IncomingMessage['headersDistinct']): number | undefined {
+  const present = (name: string) => !!fields[name]?.some((value) => value.trim())
+  const mask =
+    (present('strict-transport-security') ? 1 : 0) |
+    (present('content-security-policy') ? 2 : 0) |
+    (fields['x-content-type-options']?.some((value) => value.trim().toLowerCase() === 'nosniff') ? 4 : 0) |
+    (present('x-frame-options') ? 8 : 0) |
+    (present('referrer-policy') ? 16 : 0)
+  // Absent means none present, so a reply without security headers stays unchanged.
+  return mask || undefined
+}
+function security(fields: IncomingMessage['headersDistinct']) {
+  const mask = securityHeaders(fields)
+  return mask ? { security: mask } : {}
 }
 function pageHeaders(fields: IncomingMessage['headersDistinct']): PageHeaders {
   const csp = fields['content-security-policy']
@@ -83,7 +119,13 @@ export async function readResponse(
       if (!location || message.headersDistinct.location?.length !== 1) throw new Refused('denied')
       return { status, location, body: '' }
     }
-    if (status >= 400 && status <= 599) return { status, body: '' }
+    if (status >= 400 && status <= 599) {
+      const wait =
+        status === 429 || status === 503
+          ? retryAfter(message.headersDistinct['retry-after']?.[0])
+          : undefined
+      return { status, body: '', ...(wait !== undefined && { retryAfter: wait }) }
+    }
     if (status !== 200) throw new Refused('unsupported')
     const type = message.headers['content-type']?.toLowerCase() ?? ''
     const mime = type.split(';')[0]?.trim()
@@ -104,6 +146,7 @@ export async function readResponse(
       status,
       body: await boundedText(message, maximum),
       ...(!policy && !resource && !verification && pageHeaders(message.headersDistinct)),
+      ...(!policy && !resource && !verification && security(message.headersDistinct)),
     }
   } finally {
     message.destroy()

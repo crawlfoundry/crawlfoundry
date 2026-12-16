@@ -13,6 +13,7 @@
     "./documents": "./src/routes/documents.ts",
     "./keywords": "./src/routes/keywords.ts",
     "./audit-insights": "./src/routes/audit-insights.ts",
+    "./audit-stats": "./src/routes/audit-stats.ts",
     "./audit": "./src/routes/audit.ts",
     "./settings": "./src/routes/settings.ts",
     "./session": "./src/routes/session.ts",

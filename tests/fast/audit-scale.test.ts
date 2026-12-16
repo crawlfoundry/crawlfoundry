@@ -199,7 +199,7 @@ await test('a run ends as partial at its stop time instead of failing', async ()
   }
 })
 
-await test('the public gateway sends at most one request per second to the host', async () => {
+await test('the public gateway keeps a pool and a token bucket per host', async () => {
   const binding = PublicHttpsBinding.parse({
     kind: 'public',
     organizationId: randomUUID(),
@@ -208,7 +208,9 @@ await test('the public gateway sends at most one request per second to the host'
   })
   const profile = PublicHttpsProfile.parse({ ...binding, origin, expiresAt: Date.now() + 3_600_000 })
   const ip = '93.184.216.10'
-  const sent: { path: string; at: number }[] = []
+  const sent: number[] = []
+  let open = 0
+  let peak = 0
   const service = publicHttpsGateway(
     profile,
     {
@@ -221,29 +223,29 @@ await test('the public gateway sends at most one request per second to the host'
     {
       isolated: () => undefined,
       resolve: () => Promise.resolve([ip]),
-      send: (url) => {
-        sent.push({ path: url.pathname, at: performance.now() })
-        return Promise.resolve(
-          url.pathname === '/robots.txt'
-            ? { status: 200, body: 'User-agent: *\nDisallow:' }
-            : { status: 200, body: '<title>Garten</title>' },
-        )
+      send: async (url) => {
+        sent.push(performance.now())
+        peak = Math.max(peak, ++open)
+        await new Promise((resolve) => setTimeout(resolve, 900))
+        open--
+        return url.pathname === '/robots.txt'
+          ? { status: 200, body: 'User-agent: *\nDisallow:' }
+          : { status: 200, body: '<title>Garten</title>' }
       },
     },
   )
   const run = randomUUID()
   const allow = () => Promise.resolve(true)
-  for (const path of ['/', '/a', '/b'])
-    assert.equal(
-      (await service.fetchPage({ run, origin, path, binding }, AbortSignal.timeout(10_000), allow)).ok,
-      true,
-    )
-  assert.deepEqual(
-    sent.map((item) => item.path),
-    ['/robots.txt', '/', '/a', '/b'],
+  const replies = await Promise.all(
+    Array.from({ length: 9 }, (_, i) =>
+      service.fetchPage({ run, origin, path: '/a/' + i, binding }, AbortSignal.timeout(10_000), allow),
+    ),
   )
-  for (let i = 1; i < sent.length; i++) {
-    const gap = (sent[i]?.at ?? 0) - (sent[i - 1]?.at ?? 0)
-    assert.ok(gap >= 990, 'gap ' + gap.toFixed(0) + ' ms')
-  }
+  assert.ok(replies.every((reply) => reply.ok))
+  // robots.txt once, then nine pages with at most three connections at a time.
+  assert.equal(sent.length, 10)
+  assert.ok(peak > 1 && peak <= 3, 'peak ' + peak)
+  // Three requests per second on average, never a burst above the pool.
+  const span = (sent.at(-1) ?? 0) - (sent[0] ?? 0)
+  assert.ok(span >= ((sent.length - 3) / 3) * 1000 - 20, 'span ' + span.toFixed(0))
 })

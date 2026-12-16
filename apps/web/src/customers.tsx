@@ -1,4 +1,5 @@
 import { PeriodHeader } from './period-header.tsx'
+import { OrganizationAudits } from './organization-audits.tsx'
 import { useState } from 'react'
 import { Button, Field, Heading, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { canWork } from '@crawlfoundry/contracts/organization'
@@ -294,6 +295,7 @@ export function OrganizationSites(page: OrganizationPage) {
           />
         </Panel>
       )}
+      {shown.length > 0 && <OrganizationAudits page={page} />}
       {editor.dialog}
     </div>
   )
