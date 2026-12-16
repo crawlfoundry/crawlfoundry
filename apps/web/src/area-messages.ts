@@ -1,0 +1,107 @@
+export const areaMessages = {
+  arTitle: ['Local Tracking', 'Local tracking'],
+  arIntro: [
+    'Vergleiche lokale Suchergebnisse an den Messpunkten eines Gebiets.',
+    'Compare local search results at the measured locations in an area.',
+  ],
+  arEmpty: ['Keine Gebietsmessung in diesem Zeitraum', 'No area measurements in this period'],
+  arStart: [
+    'Wähle einen längeren Zeitraum oder importiere die Ergebnisse einer Gebietsmessung. Ein Local Pack in einer einzelnen Suche sagt nichts über das übrige Gebiet aus.',
+    'Choose a longer period or import results from an area measurement. A local pack in one search gives no evidence about the rest of the area.',
+  ],
+  arReadOnly: [
+    'Wähle einen längeren Zeitraum oder bitte dein Team um einen Import.',
+    'Choose a longer period or ask your team to import measurements.',
+  ],
+  arImport: ['Gebietsmessung importieren', 'Import area measurement'],
+  arFile: ['JSON-Datei', 'JSON file'],
+  arFormat: [
+    'Pro Datei ein Keyword und ein Gerät. Übernimm alle geplanten Koordinaten. Gib unter urls die öffentlichen Treffer ab Platz 1 an. Bei einem Ausfall trägst du null ein.',
+    'Use one keyword and one device per file. Include all planned coordinates. Under urls, list public results from rank 1 onwards. Enter null for failed points.',
+  ],
+  arTemplate: ['JSON-Vorlage anzeigen', 'Show JSON template'],
+  arTemplateHelp: [
+    'Ersetze die Platzhalter. observedAt ist die Messzeit in UTC als Unix-Millisekunden.',
+    'Replace the placeholders. observedAt is the observation time in UTC Unix milliseconds.',
+  ],
+  arInvalid: [
+    'Prüfe das JSON, die eindeutigen Koordinaten im Radius und die Trefferlisten. Erlaubt sind 1 bis 225 Punkte und bis zu 100 verschiedene öffentliche URLs pro Punkt.',
+    'Check the JSON, unique coordinates within the radius and result lists. Use 1 to 225 points and up to 100 distinct public URLs per point.',
+  ],
+  arField: ['Prüfe das Feld {field}.', 'Check the field {field}.'],
+  arWrongSite: [
+    'Die Messung muss zu {site} gehören und in der Vergangenheit liegen.',
+    'The measurement must belong to {site} and have been taken in the past.',
+  ],
+  arSize: [
+    'Für den Import sind höchstens 1.000.000 UTF-8-Bytes möglich.',
+    'The import size limit is 1,000,000 UTF-8 bytes.',
+  ],
+  arCoverage: ['Abdeckung', 'Coverage'],
+  arStatus: [
+    '{done} abgeschlossen{partial, plural, =0 {} other { · # teilweise geprüft}} · {missing, plural, one {1 fehlt} other {# fehlen}}',
+    '{done} complete{partial, plural, =0 {} other { · # partial}} · {missing} missing',
+  ],
+  arPlanned: [
+    '{n, plural, one {1 Punkt geplant} other {# Punkte geplant}}',
+    '{n, plural, one {1 planned point} other {# planned points}}',
+  ],
+  arExplanation: [
+    'Für die Top 3 und Top 10 zählen nur Punkte, die mindestens bis Platz 3 bzw. 10 geprüft wurden. Ein Strich zeigt fehlende Daten.',
+    'Top 3 and top 10 shares only use points checked through rank 3 or 10 respectively. A dash means no data.',
+  ],
+  arArea: ['Gebiet', 'Area'],
+  arObservation: ['Messzeitpunkt', 'Observation time'],
+  arCatalog: [
+    'Die Filter zeigen die Messungen auf dieser Seite. Der Verlauf berücksichtigt alle passenden Messzeitpunkte.',
+    'Filters show measurements on this page. History includes all matching observation times.',
+  ],
+  arCenter: ['Mittelpunkt', 'Centre'],
+  arRadius: ['Radius', 'Radius'],
+  arBand: ['Entfernung vom Mittelpunkt', 'Distance from centre'],
+  arEntire: ['Alle Punkte', 'All points'],
+  arInner: ['Bis {n} m', 'Within {n} m'],
+  arOuter: ['Über {n} m', 'Beyond {n} m'],
+  arNoPoints: [
+    'In diesem Teil des Gebiets sind keine Messpunkte geplant.',
+    'No measurements are planned in this part of the area.',
+  ],
+  arDomain: ['Domain', 'Domain'],
+  arMap: ['Messpunkte', 'Measurement points'],
+  arProjection: [
+    'Nordausrichtung · Abstände vom Mittelpunkt · Ohne externe Kartendaten',
+    'North up · Distances from centre · No external map data',
+  ],
+  arPoint: ['Messpunkt {n}', 'Point {n}'],
+  arLocation: ['Messpunkt auswählen', 'Select a point'],
+  arCoordinates: ['Breite und Länge', 'Latitude and longitude'],
+  arMissing: ['Messung fehlt', 'No measurement'],
+  arPartial: ['Teilweise geprüft', 'Partly checked'],
+  arOutside: ['Kein Treffer bis Platz {depth}', 'No result through rank {depth}'],
+  arOther: ['Weitere Ergebnisse', 'Other results'],
+  arRank: ['Platz {rank}', 'Rank {rank}'],
+  arDepth: ['Prüftiefe {n}', 'Target depth {n}'],
+  arEvidence: ['Trefferliste am Messpunkt', 'Results at this point'],
+  arCompare: ['Domainvergleich', 'Domain comparison'],
+  arShow: ['{domain} auf der Karte anzeigen', 'Show {domain} on the map'],
+  arHistory: ['Verlauf', 'History'],
+  arHistoryNote: [
+    'Gleiches Gebiet, Keyword, Gerät, Markt, Sprache, Quelle und Prüftiefe. Die Spalte zum Messpunkt folgt der gewählten Koordinate.',
+    'Same area, keyword, device, market, language, source and target depth. The point column follows the selected coordinates.',
+  ],
+  arPrevious: ['Vergleich mit {date}', 'Comparison with {date}'],
+  arPaired: [
+    'Nur an beiden Terminen ausreichend geprüfte Standorte',
+    'Only locations checked to the required depth on both dates',
+  ],
+  arNoSeries: [
+    'Für einen Vergleich fehlt eine zweite passende Messung.',
+    'A second matching measurement is needed for comparison.',
+  ],
+  arNone: [
+    'Keine gemeinsamen Messpunkte mit ausreichender Tiefe.',
+    'No shared locations with sufficient depth.',
+  ],
+  arAbsent: ['Domain nicht erfasst', 'Domain not included'],
+  arLatest: ['Neueste Messung öffnen', 'Open latest measurement'],
+} as const

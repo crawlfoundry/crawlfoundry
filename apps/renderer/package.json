@@ -1,0 +1,15 @@
+{
+  "name": "@crawlfoundry/renderer",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    "./service": "./src/service.ts",
+    "./browser": "./src/browser.ts"
+  },
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "playwright-core": "1.66.0"
+  }
+}

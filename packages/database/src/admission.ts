@@ -1,0 +1,130 @@
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
+import type { PgBoss } from 'pg-boss'
+import { AuditId, Cents, OperationId, type PackageId } from '@crawlfoundry/contracts/access'
+import type { ExportAnalysis } from '@crawlfoundry/contracts/evidence'
+import { PublicStatus, type PublicApproval, type AuditJobInput } from '@crawlfoundry/contracts/audit'
+import { operations } from './schema.ts'
+import { changed, type Scope } from './access.ts'
+import type { Tx } from './connection.ts'
+import { enqueue } from './queue.ts'
+import { randomUUID } from 'node:crypto'
+
+const RequestState = z.strictObject({
+  conflict: z.boolean(),
+  operationId: OperationId.nullable(),
+  rejected: z.boolean(),
+})
+export async function lockRequest(tx: Tx, s: Scope, key: string, hash: string) {
+  const result = await tx.execute(sql`SELECT jobs.lock_request(${s.site},${key},${hash}) AS decision`)
+  return RequestState.parse(result.rows[0]?.decision)
+}
+export async function replayImport(tx: Tx, s: Scope, key: string, hash: string) {
+  const result = await tx.execute(sql`SELECT jobs.replay_import(${s.site},${key},${hash}) AS decision`)
+  return RequestState.nullable().parse(result.rows[0]?.decision)
+}
+export async function publicStatus(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.public_https_status(${s.site}) AS value`)
+  return PublicStatus.parse(result.rows[0]?.value)
+}
+export async function publicRecheckMatches(tx: Tx, s: Scope, task: PackageId, rendered: boolean) {
+  const result = await tx.execute(
+    sql`SELECT data.public_recheck_matches(${s.site},${task},${rendered}) AS ok`,
+  )
+  return z.boolean().parse(result.rows[0]?.ok)
+}
+export async function revokePublic(tx: Tx, s: Scope, p: PublicApproval) {
+  const result = await tx.execute(
+    sql`SELECT app.revoke_public_https(${s.site},${p.approvalId},${p.version},${p.origin}) AS ok`,
+  )
+  return z.boolean().parse(result.rows[0]?.ok)
+}
+export async function claimPublic(tx: Tx, s: Scope, p: PublicApproval, key: string) {
+  const result = await tx.execute(
+    sql`SELECT app.claim_public_https(${s.site},${p.approvalId},${p.version},${p.origin},${key}) AS value`,
+  )
+  return z
+    .union([z.literal('limit'), z.strictObject({ lease: z.uuid(), sourceId: z.uuid().nullable() })])
+    .nullable()
+    .parse(result.rows[0]?.value)
+}
+export async function fileResult(tx: Tx, s: Scope, lease: string) {
+  const result = await tx.execute(sql`SELECT app.file_result(${s.site},${lease}) AS state`)
+  return z
+    .enum(['pending', 'checking', 'verified', 'unavailable'])
+    .nullable()
+    .parse(result.rows[0]?.state)
+}
+export async function pendingPublic(tx: Tx, s: Scope, lease: string) {
+  const result = await tx.execute(sql`SELECT app.pending_public_https(${s.site},${lease}) AS ok`)
+  return z.boolean().parse(result.rows[0]?.ok)
+}
+export async function releasePublic(tx: Tx, s: Scope, lease: string) {
+  await tx.execute(sql`SELECT app.release_public_https(${s.site},${lease})`)
+}
+export async function pinPublic(tx: Tx, lease: string) {
+  await tx.execute(sql`SELECT set_config('cf.public_lease',${lease},true)`)
+}
+const BudgetState = z.strictObject({
+  price: Cents,
+  priceVersion: z.int().positive(),
+  available: Cents,
+  limits: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      window: z.string(),
+      unit: z.enum(['jobs', 'pages', 'cents']),
+      remaining: z.int(),
+    }),
+  ),
+})
+export async function lockResources(tx: Tx, s: Scope, clock: () => number) {
+  // Waiting for the wallet or a shared limit can cross UTC midnight.
+  // The second pass holds all parent locks and selects the new counters.
+  let now = clock()
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const day = Math.floor(now / 86400000)
+    const result = await tx.execute(
+      sql`SELECT billing.admission_state(${s.site},${s.org},${s.customer},${now}) AS state`,
+    )
+    now = clock()
+    if (day === Math.floor(now / 86400000)) return { ...BudgetState.parse(result.rows[0]?.state), day }
+  }
+  throw new Error('Unstable admission clock')
+}
+export async function decline(tx: Tx, s: Scope, key: string) {
+  await tx.execute(sql`SELECT jobs.decide(${s.site},${key},NULL)`)
+}
+export async function stage(tx: Tx, s: Scope, id: OperationId, result: ExportAnalysis) {
+  await tx.execute(sql`SELECT data.stage_export(${s.site},${id},${JSON.stringify(result)}::jsonb)`)
+}
+export async function record(
+  tx: Tx,
+  queue: PgBoss,
+  s: Scope,
+  key: string,
+  input: AuditJobInput,
+  now: number,
+  state: z.infer<typeof BudgetState>,
+) {
+  const id = OperationId.parse(randomUUID())
+  await tx.insert(operations).values({
+    id,
+    organizationId: s.org,
+    workspaceId: s.site,
+    customerId: s.customer,
+    actor: s.actor,
+    input,
+    createdAt: now,
+    status: 'queued',
+    resultId: AuditId.parse(randomUUID()),
+    price: state.price,
+    priceVersion: state.priceVersion,
+    accessRevision: s.stamp,
+  })
+  await tx.execute(sql`SELECT billing.reserve(${id})`)
+  await tx.execute(sql`SELECT jobs.decide(${s.site},${key},${id})`)
+  await changed(tx, s.site)
+  await enqueue(tx, queue, id, input.mode === 'http')
+  return id
+}

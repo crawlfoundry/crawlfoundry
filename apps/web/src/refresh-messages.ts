@@ -1,0 +1,72 @@
+export const refreshMessages = {
+  drTitle: ['Tagesabruf', 'Daily report'],
+  drEnable: ['Tagesabruf aktivieren', 'Enable daily report'],
+  drPause: ['Tagesabruf anhalten', 'Pause daily report'],
+  drTime: ['Täglich · {time}', 'Daily · {time}'],
+  drNeeds: ['Tagesabruf prüfen', 'Review daily report'],
+  drConnection: ['Verbindung', 'Connection'],
+  drDue: ['Uhrzeit', 'Time'],
+  drNext: ['Nächster Termin', 'Next run'],
+  drRecent: ['Letzter Tagesabruf', 'Last daily report'],
+  drNever: ['Noch kein Tagesabruf', 'No daily reports yet'],
+  drApplied: ['Erfolgreich · {date}', 'Updated · {date}'],
+  drRunning: ['Abruf läuft', 'Fetching report'],
+  drInterrupted: [
+    'Abruf unterbrochen. Der nächste automatische Versuch erfolgt am Folgetag.',
+    'The report was interrupted. The next automatic attempt is tomorrow.',
+  ],
+  drBlocked: [
+    'Die bisherige Freigabe ist abgelaufen. Prüfe die Verbindung, bevor du den Tagesabruf wieder aktivierst.',
+    'The previous permission expired. Check the connection before enabling daily reports again.',
+  ],
+  drConsent: [
+    'Die Installation ruft den Bericht täglich ab, auch wenn dein Browser geschlossen ist. Server und Hintergrunddienst müssen laufen.',
+    'This installation fetches the latest report through the selected connection each day, even with the browser closed. Both the server and worker must be running.',
+  ],
+  drPolicy: [
+    'War der Server aus, wird nur der neueste fällige Bericht nachgeholt. Bei einem Fehler bleiben die letzten gültigen Werte erhalten.',
+    'After downtime, the installation fetches only the most recent report due. A failed request keeps the last successful measurement.',
+  ],
+  drAccess: [
+    'Für diese Verbindung fehlt dir die Freigabe. Du kannst einen laufenden Tagesabruf weiterhin anhalten.',
+    'You do not have permission to use this connection. You can still stop an existing schedule.',
+  ],
+  drOff: ['Ausgeschaltet', 'Off'],
+  drOn: ['Eingeschaltet', 'On'],
+  drAwaiting: ['Fällig seit {date}', 'Due since {date}'],
+
+  ruOpen: ['Messwerte abrufen', 'Fetch measurements'],
+  ruIntro: [
+    'Wähle aus, welche Dienste aktuelle Berichte liefern sollen. Längere Vergleichszeiträume rufst du separat ab.',
+    'Choose which services to fetch current reports from. Longer comparison periods are fetched separately.',
+  ],
+  ruMax: ['Bis zu 20 Verbindungen pro Abruf.', 'Up to 20 connections per run.'],
+  ruFirst: ['Erste 20 auswählen', 'Select first 20'],
+  ruAll: ['Alle auswählen', 'Select all'],
+  ruDeselect: ['Auswahl aufheben', 'Clear selection'],
+  ruStart: [
+    '{count, plural, one {# Bericht abrufen} other {# Berichte abrufen}}',
+    '{count, plural, one {Fetch # report} other {Fetch # reports}}',
+  ],
+  ruCurrent: ['{done} von {count} bearbeitet', '{done} of {count} processed'],
+  ruStop: ['Nach diesem Bericht anhalten', 'Stop after this report'],
+  ruStopInfo: [
+    'Beim Schließen kann der laufende Abruf noch fertig werden. Weitere Abrufe entfallen.',
+    'Closing stops further requests. The current report may still finish.',
+  ],
+  ruWorking: ['Wird abgerufen …', 'Fetching…'],
+  ruNext: ['Ausstehend', 'Waiting'],
+  ruSkipped: ['Ausgelassen', 'Skipped'],
+  ruSaved: ['Aktualisiert', 'Updated'],
+  ruDeferred: ['Bereits in Arbeit oder gerade abgerufen', 'Already in progress or recently fetched'],
+  ruDone: [
+    '{count} aktualisiert · {deferred} zurückgestellt · {failed} fehlgeschlagen',
+    '{count} updated · {deferred} deferred · {failed} failed',
+  ],
+  ruMissing: [
+    'Die Auswahl hat sich geändert. Öffne die Liste erneut.',
+    'The selection has changed. Reopen the list.',
+  ],
+  scGscEvery: ['Bei sichtbarem Reiter stündlich', 'Hourly while this tab is visible'],
+  scAttempt: ['Letzter Versuch · {time}', 'Last attempt · {time}'],
+} as const

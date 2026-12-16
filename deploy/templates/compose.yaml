@@ -1,0 +1,141 @@
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: '10m'
+      max-file: '3'
+x-locked: &locked
+  <<: *service
+  init: true
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  pids_limit: 96
+  tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777']
+
+services:
+  postgres:
+    <<: *service
+    image: ${CF_POSTGRES_IMAGE:?}
+    pull_policy: never
+    environment:
+      POSTGRES_DB: crawl
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale=C
+    command: [postgres, -c, timezone=UTC, -c, log_min_error_statement=panic, -c, max_connections=96]
+    volumes: [database:/var/lib/postgresql]
+    secrets: [postgres]
+    networks: [state]
+    mem_limit: 2g
+    shm_size: 128m
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', 'crawl', '-h', '127.0.0.1']
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  valkey:
+    <<: *locked
+    image: ${CF_VALKEY_IMAGE:?}
+    pull_policy: never
+    user: '999:1000'
+    command: [valkey-server, /run/secrets/valkeyconf]
+    secrets: [valkeyconf]
+    mem_limit: 192m
+    networks: [cache]
+    healthcheck:
+      test: ['CMD-SHELL', 'valkey-cli ping 2>&1 | grep -q NOAUTH']
+      interval: 15s
+      timeout: 5s
+      retries: 6
+  browser:
+    <<: *locked
+    image: ${CF_BROWSER_IMAGE:?}
+    pull_policy: never
+    network_mode: none
+    mem_limit: 256m
+    volumes: [bridge:/srv/crawl/bridge]
+    healthcheck:
+      test: ['CMD-SHELL', 'test -S /srv/crawl/bridge/fetch.sock']
+      interval: 15s
+      retries: 6
+  worker:
+    <<: *locked
+    image: ${CF_WORKER_IMAGE:?}
+    pull_policy: never
+    environment:
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_DB_HOST: postgres
+      CF_CACHE_HOST: valkey
+    networks: [state, cache]
+    secrets: [worker, valkey]
+    volumes: [bridge:/srv/crawl/bridge:ro]
+    mem_limit: 768m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/cf-ready']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    stop_grace_period: 30s
+  mail:
+    <<: *locked
+    image: ${CF_WORKER_IMAGE:?}
+    pull_policy: never
+    environment:
+      CF_TASK: mail
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_DB_HOST: postgres
+    networks: [state, mail-outbound]
+    secrets: [worker, mail]
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/cf-ready']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    stop_grace_period: 30s
+  app:
+    <<: *locked
+    image: ${CF_APP_IMAGE:?}
+    pull_policy: never
+    environment:
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_DB_HOST: postgres
+      CF_ORIGIN: ${CF_ORIGIN:?}
+    networks: [frontend, state]
+    secrets: [app, auth, signing]
+    volumes: ['./web:/srv/crawl/published:ro']
+    mem_limit: 768m
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'node', 'src/probe.mjs']
+      interval: 30s
+      start_period: 90s
+      start_interval: 10s
+      timeout: 15s
+      retries: 5
+    stop_grace_period: 35s
+
+secrets:
+  app: { file: ./secrets/app }
+  worker: { file: ./secrets/worker }
+  mail: { file: ./secrets/mail }
+  auth: { file: ./secrets/auth }
+  signing: { file: ./secrets/signing }
+  postgres: { file: ./secrets/postgres }
+  valkey: { file: ./secrets/valkey }
+  valkeyconf: { file: ./secrets/valkeyconf }
+networks:
+  frontend: { internal: true }
+  state: { internal: true }
+  cache: { internal: true }
+  mail-outbound:
+    driver: bridge
+volumes:
+  database:
+  bridge:

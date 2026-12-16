@@ -1,0 +1,43 @@
+# Isolated task processor. No app, Google, Valkey or browser credentials.
+services:
+  app:
+    environment:
+      CF_SUGGESTIONS_ENABLED: '1'
+      CF_SUGGESTION_SOURCE: ${CF_SUGGESTION_SOURCE:-gateway}
+      CF_SUGGESTION_SET: ${CF_PROVIDER_SET:?}
+    depends_on:
+      suggestions: { condition: service_healthy }
+  suggestions:
+    image: ${CF_WORKER_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 96
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777']
+    mem_limit: 384m
+    environment:
+      CF_TASK: suggestions
+      CF_SUGGESTION_SET: ${CF_PROVIDER_SET:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_DB_HOST: postgres
+    secrets: [worker, suggestions]
+    networks: [state, suggestions-outbound]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/cf-ready']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    stop_grace_period: 30s
+    logging:
+      driver: local
+      options: { max-size: '10m', max-file: '3' }
+secrets:
+  suggestions: { file: './secrets/suggestions-${CF_PROVIDER_SET:?}' }
+networks:
+  suggestions-outbound:
+    driver: bridge

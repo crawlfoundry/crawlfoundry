@@ -1,0 +1,171 @@
+.brand-check {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-top: var(--space);
+}
+.brand-check .vis-explorer .actions > .sub {
+  font-size: 13px;
+}
+.brand-check .bc-examples.data-columns {
+  align-items: stretch;
+}
+.brand-check .bc-examples .panel-title,
+.brand-check .bc-report .panel-title {
+  padding-inline: 20px;
+  min-height: 53px;
+  padding-block: 12px;
+}
+.brand-check .bc-examples .feature-list .btn.row {
+  line-height: 1.35;
+  min-height: 61px;
+}
+.brand-check .bc-examples .feature-list .btn.row:last-child {
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+.bc-examples.data-columns > .panel {
+  justify-content: flex-start;
+}
+.bc-preview {
+  padding: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.bc-preview > div {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  line-height: 1.45;
+}
+.bc-preview strong {
+  font-weight: 700;
+}
+.bc-preview .sub {
+  font-size: 14px;
+  margin: 8px 4px 0;
+}
+.brand-check meter {
+  appearance: none;
+  width: 25%;
+  height: 8px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.brand-check meter::-webkit-meter-bar {
+  height: 4px;
+  background: var(--inset);
+  border: none;
+  border-radius: 4px;
+}
+.brand-check meter::-webkit-meter-optimum-value {
+  background: var(--primary);
+  border-radius: 4px;
+}
+.brand-check meter::-moz-meter-bar {
+  background: var(--primary);
+  border-radius: 4px;
+}
+.brand-check .bc-selection {
+  padding: 24px;
+  min-width: 0;
+  display: grid;
+  gap: 18px;
+}
+.bc-selection .bc-preview {
+  padding: 0;
+}
+.bc-selection .select {
+  max-width: min(100%, 520px);
+}
+.bc-selection h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bc-options {
+  gap: 12px;
+}
+.bc-report > details,
+.bc-answer,
+.bc-note {
+  border-top: 1px solid var(--line);
+}
+.bc-report > details:first-of-type {
+  border-top: 0;
+}
+.bc-report > details > summary {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 22% minmax(90px, auto) 76px;
+  min-height: 50px;
+  gap: 12px;
+  padding: 12px var(--pad);
+  font-variant-numeric: tabular-nums;
+}
+.bc-report > details > summary meter {
+  width: 100%;
+  height: 6px;
+}
+.bc-report > details > summary :is(span, strong) {
+  text-align: right;
+}
+.bc-report > details > summary span {
+  font-weight: 420;
+  color: var(--sub);
+}
+.bc-report > details[open] summary {
+  background: var(--inset);
+}
+.bc-answer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px var(--pad);
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bc-answer > .stack {
+  flex: 1 1 270px;
+}
+.bc-answer .btn.link {
+  font-size: 13px;
+}
+.bc-note {
+  padding: var(--pad);
+}
+@container (min-width:700px) {
+  .brand-check {
+    margin-top: calc(var(--space) + 8px);
+  }
+}
+@container (max-width:640px) {
+  .bc-preview,
+  .brand-check .bc-selection {
+    padding: 17px;
+  }
+  .bc-selection .bc-preview {
+    padding: 0;
+  }
+  .bc-selection .select,
+  .bc-options .btn:not(.link) {
+    width: 100%;
+  }
+  .bc-report > details > summary {
+    grid-template-columns: 9px minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .bc-report > details > summary meter {
+    display: none;
+  }
+  .bc-preview > div {
+    gap: 8px;
+  }
+}
+@container (max-width:430px) {
+  .brand-check .bc-examples .panel-title,
+  .brand-check .bc-report .panel-title {
+    padding-inline: 18px;
+  }
+  .brand-check .vis-explorer .actions.end > .sub {
+    font-size: 14px;
+  }
+}

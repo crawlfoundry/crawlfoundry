@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.build/
+.agent-work/
+.local/
+coverage/
+*.tsbuildinfo
+*.log
+*.cfb
+*.key
+.env*
+dataforseo.json
+market-supplier.json
+!.env.example
+playwright-report/
+test-results/
+docs/ui-preview.html

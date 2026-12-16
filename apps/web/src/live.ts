@@ -1,0 +1,248 @@
+import type { QueryClient } from '@tanstack/react-query'
+import type { Dashboard } from '@crawlfoundry/contracts/audit'
+import { Signal, type Version } from '@crawlfoundry/contracts/access'
+import { api, RequestError } from './api.ts'
+import { keepAuthorizedDrafts } from './draft.ts'
+
+type LiveState =
+  | { phase: 'loading' | 'login' | 'error'; error?: unknown; generation: number }
+  | { phase: 'ready'; data: Dashboard; generation: number; connected: boolean }
+
+function scopeKey(session: string, versions: Version[], orgAccess?: string) {
+  return JSON.stringify([session, orgAccess, versions.map((v) => [v.workspaceId, v.accessRevision])])
+}
+
+export function liveDashboard(queries: QueryClient) {
+  let state: LiveState = { phase: 'loading', generation: 0 }
+  let stream: EventSource | undefined
+  let fallback: number | undefined
+  let timeout: number | undefined
+  let scheduled: number | undefined
+  let reading = false
+  let sequence = 0
+  let generation = 0
+  let active = false
+  let connected = false
+  let authorization: string | undefined
+  let requiredOrgRevision: string | undefined
+  const latest = new Map<string, number>()
+  const listeners = new Set<() => void>()
+  const emit = (next: LiveState) => {
+    if (next.phase === 'ready') keepAuthorizedDrafts(next.data)
+    if (next.phase === 'login') keepAuthorizedDrafts()
+    state = next
+    for (const listener of listeners) listener()
+  }
+  function disconnect() {
+    stream?.close()
+    stream = undefined
+    connected = false
+    window.clearInterval(fallback)
+    window.clearTimeout(timeout)
+    window.clearTimeout(scheduled)
+    scheduled = undefined
+    reading = false
+    fallback = undefined
+  }
+  function clear(phase: 'loading' | 'login' | 'error', error?: unknown) {
+    disconnect()
+    sequence++
+    generation++
+    authorization = undefined
+    requiredOrgRevision = undefined
+    latest.clear()
+    queries.clear()
+    emit({ phase, generation, error })
+  }
+  function confirm() {
+    window.clearTimeout(timeout)
+    timeout = window.setTimeout(() => {
+      clear('error', new RequestError('network'))
+      startFallback()
+    }, 45000)
+  }
+  function startFallback() {
+    if (fallback === undefined && active)
+      fallback = window.setInterval(
+        () => {
+          if (!document.hidden) refresh()
+        },
+        3000 + Math.floor(Math.random() * 2000),
+      )
+  }
+  function fail(error: unknown) {
+    if (error instanceof RequestError && error.code === 'unauthorized') {
+      clear('login')
+      return
+    }
+    clear('error', error)
+    if (!(error instanceof RequestError && error.code === 'update')) startFallback()
+  }
+  // Spread ordinary data refreshes across tabs. Access changes, writes and
+  // focus checks always bypass the timer. A second hint never resets it.
+  function schedule() {
+    if (scheduled === undefined)
+      scheduled = window.setTimeout(refresh, 25 + Math.floor(Math.random() * 225))
+  }
+  function refresh() {
+    window.clearTimeout(scheduled)
+    scheduled = undefined
+    if (!active || document.hidden) return
+    reading = true
+    const serial = ++sequence
+    const expected = generation
+    queries
+      .fetchQuery({
+        queryKey: ['dashboard', generation, serial],
+        queryFn: ({ signal }) => api.dashboard(signal),
+        retry: false,
+        gcTime: 0,
+      })
+      .then((data) => {
+        if (!active || serial !== sequence || expected !== generation || document.hidden) return
+        reading = false
+        const signature = scopeKey(data.identity.session, data.sites, data.orgAccess)
+        if (authorization && signature !== authorization) {
+          restart()
+          return
+        }
+        const orgChanged = requiredOrgRevision !== undefined && requiredOrgRevision !== data.orgRevision
+        requiredOrgRevision = undefined
+        if (orgChanged || data.sites.some((v) => v.revision < (latest.get(v.workspaceId) ?? 0))) {
+          refresh()
+          return
+        }
+        authorization = signature
+        for (const v of data.sites) latest.set(v.workspaceId, v.revision)
+        confirm()
+        emit({ phase: 'ready', generation, data, connected })
+        if (!stream) connect()
+      })
+      .catch((error: unknown) => {
+        if (serial === sequence && active) fail(error)
+      })
+  }
+  function connect() {
+    if (stream || !active || document.hidden) return
+    const source = new EventSource('/api/v1/events')
+    stream = source
+    let opening = true
+    source.onopen = () => {
+      if (stream !== source) return
+      connected = true
+      window.clearInterval(fallback)
+      fallback = undefined
+      if (!opening) refresh()
+      opening = false
+    }
+    source.onmessage = (event) => {
+      if (stream !== source) return
+      let data: unknown
+      try {
+        data = JSON.parse(String(event.data))
+      } catch {
+        fail(new RequestError('proxy'))
+        return
+      }
+      const eventData = Signal.safeParse(data)
+      if (!eventData.success) {
+        fail(new RequestError('proxy'))
+        return
+      }
+      const notice = eventData.data
+      if (notice.type === 'revoked') {
+        clear('loading')
+        refresh()
+        return
+      }
+      const fingerprint = scopeKey(notice.session, notice.versions, notice.orgAccess)
+      if (authorization && fingerprint !== authorization) {
+        restart()
+        return
+      }
+      authorization = fingerprint
+      confirm()
+      // A lost worker cannot publish its expiry. Even a delayed positive
+      // response must be superseded on the next authorized heartbeat.
+      const recheckWorker = state.phase === 'ready' && state.data.sites.some((site) => site.httpReady)
+      if (
+        notice.versions.some((v) => v.revision > (latest.get(v.workspaceId) ?? -1)) ||
+        state.phase !== 'ready' ||
+        state.data.orgRevision !== notice.orgRevision ||
+        recheckWorker
+      ) {
+        // Stop delayed reads before refreshing the dashboard. A module may
+        // have been disabled without changing membership or session.
+        queries
+          .cancelQueries({
+            predicate: ({ queryKey: key }) =>
+              key[0] === 'feature' &&
+              notice.versions.some(
+                (v) => v.workspaceId === key[2] && typeof key[4] === 'number' && key[4] < v.revision,
+              ),
+          })
+          .catch(() => undefined)
+        for (const v of notice.versions)
+          latest.set(v.workspaceId, Math.max(v.revision, latest.get(v.workspaceId) ?? -1))
+        // An in-flight read may already include the new result. Validate
+        // all advertised revisions before committing it to the screen.
+        if (reading && recheckWorker) refresh()
+        else if (reading) requiredOrgRevision = notice.orgRevision
+        else schedule()
+      } else if (!state.connected) emit({ ...state, connected: true })
+    }
+    source.onerror = () => {
+      if (stream !== source) return
+      connected = false
+      if (source.readyState === EventSource.CLOSED) {
+        source.close()
+        stream = undefined
+      }
+      if (state.phase === 'ready') emit({ ...state, connected: false })
+      startFallback()
+      schedule()
+    }
+  }
+  function restart() {
+    clear('loading')
+    if (!active || document.hidden) return
+    connect()
+    refresh()
+  }
+  function hidden() {
+    document.documentElement.dataset.hidden = 'true'
+    clear('loading')
+  }
+  function resume() {
+    delete document.documentElement.dataset.hidden
+    restart()
+  }
+  const visibility = () => (document.hidden ? hidden() : resume())
+  const focus = () => {
+    if (state.phase === 'ready') refresh()
+  }
+  function subscribe(listener: () => void) {
+    listeners.add(listener)
+    if (!active) {
+      active = true
+      document.addEventListener('visibilitychange', visibility)
+      window.addEventListener('pagehide', hidden)
+      window.addEventListener('pageshow', resume)
+      window.addEventListener('focus', focus)
+      restart()
+    }
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0) {
+        active = false
+        clear('loading')
+        document.removeEventListener('visibilitychange', visibility)
+        window.removeEventListener('pagehide', hidden)
+        window.removeEventListener('pageshow', resume)
+        window.removeEventListener('focus', focus)
+      }
+    }
+  }
+  return { getSnapshot: () => state, subscribe, refresh, restart, fail }
+}
+export type Feed = ReturnType<typeof liveDashboard>

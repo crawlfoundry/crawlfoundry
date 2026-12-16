@@ -1,0 +1,169 @@
+import { z } from 'zod'
+import { OrganizationId, WorkspaceId, Identity, Site, Revision } from './access.ts'
+import { Setup } from './session.ts'
+import { WebsiteDomain } from './settings.ts'
+
+const Name = Setup.shape.organization
+const Access = Site.shape.accessRevision
+const Person = Identity.shape.subject
+const Role = z.enum(['owner', 'admin', 'member'])
+const Level = z.enum(['manage', 'edit', 'read', 'customer'])
+const Scope = z.enum(['all', 'customer', 'site', 'none'])
+const Time = z.int().positive()
+const Token = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+export const Organization = z.strictObject({
+  organizationId: OrganizationId,
+  name: Name,
+  accessRevision: Access,
+  revision: Revision,
+  role: Role,
+  scope: Scope,
+  level: Level,
+  billing: z.boolean(),
+  solo: z.boolean(),
+})
+export type Organization = z.infer<typeof Organization>
+export const Directory = z.strictObject({
+  organizations: z.array(Organization),
+  operator: z.boolean(),
+  canCreate: z.boolean(),
+  moduleStamp: Access.optional(),
+  tools: z.array(z.enum(['visibility', 'backlinks'])).optional(),
+})
+export type Directory = z.infer<typeof Directory>
+export const canAdminister = (o: Organization) => o.role !== 'member'
+export const canInvite = (o: Organization) =>
+  canAdminister(o) || (o.level === 'manage' && o.scope !== 'none')
+export const canWork = (o: Organization) =>
+  canAdminister(o) || (o.level !== 'customer' && o.scope !== 'none')
+
+const Customer = z.strictObject({ id: z.uuid().toLowerCase(), name: Name })
+const OrgSite = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: Site.shape.domain,
+  customerId: z.uuid().toLowerCase().nullable(),
+})
+export const OrgView = z.strictObject({
+  organization: Organization,
+  customers: z.array(Customer),
+  sites: z.array(OrgSite),
+})
+export type OrgView = z.infer<typeof OrgView>
+const PermissionFields = z.strictObject({
+  role: z.enum(['admin', 'member']),
+  level: Level,
+  scope: Scope,
+  targets: z.array(z.uuid().toLowerCase()).max(100),
+  billing: z.boolean(),
+})
+export const Permission = PermissionFields.refine((p) => {
+  if (p.role === 'admin')
+    return p.scope === 'all' && p.level === 'manage' && p.billing && p.targets.length === 0
+  if (p.scope === 'none') return p.billing && p.level === 'read' && p.targets.length === 0
+  if (p.level === 'customer' && p.billing) return false
+  return p.scope === 'all'
+    ? p.targets.length === 0
+    : p.targets.length > 0 && new Set(p.targets).size === p.targets.length
+})
+export type Permission = z.infer<typeof Permission>
+export const Member = z.strictObject({
+  id: Person,
+  name: Identity.shape.name,
+  email: z.email().max(254),
+  role: Role,
+  level: Level,
+  scope: Scope,
+  targets: z.array(z.uuid().toLowerCase()),
+  billing: z.boolean(),
+  lastActiveAt: Time.nullable(),
+})
+export type Member = z.infer<typeof Member>
+export const Invitation = z.strictObject({
+  id: z.uuid().toLowerCase(),
+  email: Setup.shape.email,
+  permission: Permission,
+  createdAt: Time,
+  expiresAt: Time,
+})
+export const TeamView = OrgView.extend({
+  members: z.array(Member),
+  invitations: z.array(Invitation),
+})
+export type TeamView = z.infer<typeof TeamView>
+export const OrganizationChange = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('dailyLimit'), maximumCents: z.int().min(0).max(2147483647) }),
+  z.strictObject({ action: z.literal('rename'), name: Name }),
+  z.strictObject({ action: z.literal('addSite'), domain: WebsiteDomain, confirmed: z.literal(true) }),
+  z.strictObject({ action: z.literal('addCustomer'), name: Name }),
+  z.strictObject({
+    action: z.literal('renameCustomer'),
+    customerId: z.uuid().toLowerCase(),
+    name: Name,
+  }),
+  z.strictObject({
+    action: z.literal('assign'),
+    workspaceId: WorkspaceId,
+    customerId: z.uuid().toLowerCase().nullable(),
+  }),
+  z.strictObject({ action: z.literal('invite'), email: Setup.shape.email, permission: Permission }),
+  z.strictObject({ action: z.literal('renew'), invitationId: z.uuid().toLowerCase() }),
+  z.strictObject({ action: z.literal('revoke'), invitationId: z.uuid().toLowerCase() }),
+  z.strictObject({ action: z.literal('permissions'), userId: Person, permission: Permission }),
+  z.strictObject({ action: z.literal('remove'), userId: Person }),
+  z.strictObject({ action: z.literal('leave') }),
+  z.strictObject({ action: z.literal('transferOwner'), userId: Person, confirmed: z.literal(true) }),
+])
+export type OrganizationChange = z.infer<typeof OrganizationChange>
+export const OrganizationCommand = z.strictObject({ revision: Revision, change: OrganizationChange })
+export const OrganizationResult = z.strictObject({
+  organizationId: OrganizationId,
+  workspaceId: WorkspaceId.optional(),
+  customerId: z.uuid().toLowerCase().optional(),
+  invitation: z.strictObject({ token: Token, expiresAt: Time }).optional(),
+})
+export type OrganizationResult = z.infer<typeof OrganizationResult>
+export const OrganizationAvailability = z.strictObject({ enabled: z.boolean() })
+export const CreateOrganization = z.strictObject({ name: Name, domain: WebsiteDomain })
+export const InvitationTicket = z.strictObject({ token: Token })
+export const InvitationPreview = z.strictObject({
+  email: Setup.shape.email,
+  organization: Name,
+  expiresAt: Time,
+  mode: z.enum(['register', 'login', 'switch', 'accept', 'member']),
+  permission: PermissionFields.omit({ targets: true }),
+})
+export const InvitationSignup = InvitationTicket.extend({ name: Name, password: Setup.shape.password })
+export const activityKinds = [
+  'dailyLimit',
+  'created',
+  'rename',
+  'addSite',
+  'addCustomer',
+  'renameCustomer',
+  'assign',
+  'invite',
+  'renew',
+  'revoke',
+  'join',
+  'permissions',
+  'remove',
+  'leave',
+  'transferOwner',
+  'offerSite',
+  'withdrawSite',
+  'transferSite',
+  'receiveSite',
+  'releaseReport',
+  'withdrawReport',
+] as const
+export const Activity = z.strictObject({
+  id: z.uuid().toLowerCase(),
+  action: z.enum(activityKinds),
+  at: Time,
+  actor: Identity.shape.name,
+  target: z.string().max(254).nullable(),
+  before: z.string().max(8192).nullable(),
+  after: z.string().max(8192).nullable(),
+})
+export const ActivityPage = z.strictObject({ events: z.array(Activity).max(100), more: z.boolean() })
+export type ActivityPage = z.infer<typeof ActivityPage>

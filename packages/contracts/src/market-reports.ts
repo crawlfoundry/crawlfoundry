@@ -1,0 +1,118 @@
+import { z } from 'zod'
+import { Day } from './analytics.ts'
+import { DomainReport } from './domain-report.ts'
+import { Description, Market } from './keywords.ts'
+import { LinkReport, linkReportScope } from './link-report.ts'
+import { belongsTo } from './market-snapshots.ts'
+import { WebsiteDomain } from './settings.ts'
+
+// Each module is a separate purchase with its own consent, reuse and receipt.
+// Paid search keywords stay a domain snapshot with paid hits and their own source.
+export const DomainReportType = z.enum(['totals', 'history', 'pages', 'rivals', 'gap'])
+export const LinkReportType = z.enum(['linkTotals', 'anchors', 'referrers', 'linkPages', 'linkHistory'])
+export const DocumentReportType = z.enum([...DomainReportType.options, ...LinkReportType.options])
+export type DocumentReportType = z.infer<typeof DocumentReportType>
+export const MarketReportType = z.enum([...DomainReportType.options, 'paid', ...LinkReportType.options])
+export type MarketReportType = z.infer<typeof MarketReportType>
+
+export const MarketReport = z
+  .strictObject({ type: MarketReportType, rival: WebsiteDomain.optional() })
+  .refine((report) => (report.type === 'gap') === (report.rival !== undefined))
+export type MarketReport = z.infer<typeof MarketReport>
+
+export function isLinkReport(type: string): type is LinkReport['type'] {
+  return (LinkReportType.options as readonly string[]).includes(type)
+}
+export function isDomainReport(type: string): type is DomainReport['type'] {
+  return (DomainReportType.options as readonly string[]).includes(type)
+}
+export function reportKind(type: MarketReportType) {
+  return isLinkReport(type) ? ('marketLinks' as const) : ('domainSnapshot' as const)
+}
+export function reportFits(kind: 'domainSnapshot' | 'marketLinks', report?: MarketReport) {
+  return !report || reportKind(report.type) === kind
+}
+
+// Neutral customer labels. The paid label also separates reuse of paid snapshots.
+export const reportSource = {
+  totals: 'Domain overview',
+  history: 'Domain history',
+  pages: 'Top pages',
+  rivals: 'Competitors',
+  gap: 'Keyword gap',
+  paid: 'Paid keywords',
+  linkTotals: 'Link overview',
+  anchors: 'Anchors',
+  referrers: 'Referring domains',
+  linkPages: 'Linked pages',
+  linkHistory: 'Link history',
+} as const satisfies Record<MarketReportType, string>
+
+// Completed calendar months up to the month before `day`.
+export function completedMonths(type: 'history' | 'linkHistory', day: string) {
+  const [year, month] = Day.parse(day).split('-').map(Number) as [number, number]
+  const start = type === 'history' ? 2020 * 12 + 10 : 2019 * 12 + 1
+  return Math.max(0, Math.min(120, year * 12 + month - start))
+}
+
+// Upper bound for one purchase. Every module, including both histories, stays
+// within the operator's approved row limit. A history is also bounded by the
+// completed months, so the smaller limit always wins.
+export function reportRowLimit(type: MarketReportType, operatorRows: number, day: string) {
+  const approved = Number.isInteger(operatorRows) ? Math.max(0, Math.min(1000, operatorRows)) : 0
+  if (type === 'totals' || type === 'linkTotals') return Math.min(1, approved)
+  if (type === 'history' || type === 'linkHistory') return Math.min(completedMonths(type, day), approved)
+  return approved
+}
+
+export function domainReportScope(report: DomainReport, domain: string, day: string) {
+  switch (report.type) {
+    case 'history':
+      return report.rows.every((row) => row.month.slice(0, 7) < day.slice(0, 7))
+    case 'pages':
+      return report.rows.every((row) => belongsTo(new URL(row.url).hostname, domain))
+    case 'rivals':
+      return report.rows.every((row) => row.domain !== domain)
+    case 'gap':
+      return (
+        !belongsTo(report.rival, domain) &&
+        !belongsTo(domain, report.rival) &&
+        report.rows.every((row) => !row.stats?.trend.some(({ month }) => month > day))
+      )
+    case 'totals':
+      return true
+  }
+}
+
+const info = {
+  domain: WebsiteDomain,
+  date: Day,
+  market: Market,
+  partial: z.boolean(),
+  source: Description,
+  total: z.int().nonnegative().optional(),
+}
+const domainFields = { kind: z.literal('domainReport'), ...info, report: DomainReport }
+const linkFields = { kind: z.literal('linkReport'), ...info, report: LinkReport }
+const delivery = { delivery: z.literal('purchase') }
+type Info = { domain: string; date: string; total?: number | undefined }
+const counted = (row: Info, rows: readonly unknown[]) =>
+  row.total === undefined || row.total >= rows.length
+const domainValid = (row: Info & { report: DomainReport }) =>
+  counted(row, row.report.rows) && domainReportScope(row.report, row.domain, row.date)
+const linkValid = (row: Info & { report: LinkReport }) =>
+  counted(row, row.report.rows) && linkReportScope(row.report, row.domain, row.date)
+
+// A supplier delivery before publication. Only a purchase can add the marker.
+export const DomainReportDelivery = z.strictObject(domainFields).refine(domainValid)
+export const LinkReportDelivery = z.strictObject(linkFields).refine(linkValid)
+export const MarketReportDelivery = z.discriminatedUnion('kind', [
+  DomainReportDelivery,
+  LinkReportDelivery,
+])
+export type MarketReportDelivery = z.infer<typeof MarketReportDelivery>
+
+export const DomainReportDocument = z.strictObject({ ...domainFields, ...delivery }).refine(domainValid)
+export type DomainReportDocument = z.infer<typeof DomainReportDocument>
+export const LinkReportDocument = z.strictObject({ ...linkFields, ...delivery }).refine(linkValid)
+export type LinkReportDocument = z.infer<typeof LinkReportDocument>

@@ -1,0 +1,199 @@
+import { searchSummary, type Window } from '@crawlfoundry/contracts/analytics'
+import {
+  calendarDay,
+  dailyReadings,
+  dashboardStart,
+  measurementTime,
+  shiftDay,
+  trafficTotals,
+  windowDays,
+} from '@crawlfoundry/contracts/monitoring'
+import {
+  ActivityInput,
+  ContentSummary,
+  DailyInput,
+  SearchDays,
+  VisibilitySummary,
+  VisitorDays,
+} from '@crawlfoundry/contracts/reader'
+import { measurementReader, type Database, type Principal, type Scope } from '@crawlfoundry/database'
+import { digest, Fault } from './access.ts'
+import { readerQuery } from './reader-query.ts'
+
+type Stored = Awaited<ReturnType<typeof measurementReader.series>>
+const pageSize = 31
+
+// Keep the report's own last date. Never silently replace a missing month
+// with the default report or add unique visitors across daily buckets.
+function dailyPage<T extends { date: string }, V>(
+  s: Scope,
+  { span, cursor }: DailyInput,
+  record: Stored,
+  current: { period: Window; availableFrom?: string | undefined; days: T[] },
+  direct: V,
+  oneDay: (day: T) => V | null,
+  summarize: (days: T[]) => V | undefined,
+) {
+  const { to } = current.period
+  const period = { from: calendarDay(dashboardStart(Date.parse(to), span)), to }
+  const expectedDays = windowDays(period)
+  const availableFrom =
+    current.availableFrom && current.availableFrom > current.period.from
+      ? current.availableFrom
+      : current.period.from
+  const included = current.days.filter((d) => d.date >= availableFrom && d.date <= to)
+  const sequence = dailyReadings(included, period.from, expectedDays)
+  const rows = sequence.map((entry, i) => ({
+    date: shiftDay(period.from, i),
+    values: entry ? oneDay(entry) : null,
+  }))
+  const observedDays = rows.filter((row) => row.values !== null).length
+  const exact = period.from === current.period.from && availableFrom === period.from
+  const totals = exact
+    ? direct
+    : observedDays === expectedDays && sequence.every((d) => d !== undefined)
+      ? (summarize(sequence) ?? null)
+      : null
+  const partial = record.partial || observedDays < expectedDays || !!measurementTime(record.series)
+  // Pin continuations to this client, website, calendar range and saved values.
+  const token = (at: number) => at + '.' + digest(JSON.stringify([s.site, s.binding, span, record, at]))
+  const offset = cursor ? Number.parseInt(cursor, 10) : 0
+  if (cursor && (offset >= expectedDays || offset % pageSize !== 0 || cursor !== token(offset)))
+    throw new Fault('invalid_request')
+  const end = offset + pageSize
+  return {
+    workspaceId: s.site,
+    domain: s.domain,
+    span,
+    period,
+    availableFrom,
+    expectedDays,
+    observedDays,
+    partial,
+    fetchedAt: record.fetchedAt,
+    stale: record.stale,
+    source: record.saved ? 'saved_period' : 'snapshot',
+    maximumCents: 0,
+    totals,
+    totalsBasis: exact ? 'report' : totals ? 'complete_days' : 'unavailable',
+    days: rows.reverse().slice(offset, end),
+    nextCursor: end < expectedDays ? token(end) : null,
+    nextAction: record.stale
+      ? 'refresh_source'
+      : period.from < availableFrom
+        ? 'save_period'
+        : partial
+          ? 'review_coverage'
+          : 'review_days',
+  } as const
+}
+
+export function searchDays(db: Database, actor: Principal, raw: DailyInput) {
+  const input = DailyInput.parse(raw)
+  const feature = 'googleSearch' as const
+  return readerQuery(db, actor, { ...input, feature }, SearchDays, async (tx, s) => {
+    const report = await measurementReader.series(tx, s, feature, input.span)
+    if (report.series.kind !== 'search') throw new Fault('internal_error')
+    const { current } = report.series
+    return {
+      feature,
+      calendar: 'America/Los_Angeles' as const,
+      ...dailyPage(
+        s,
+        input,
+        report,
+        current,
+        searchSummary([current.values]),
+        (day) => searchSummary([day]),
+        searchSummary,
+      ),
+    }
+  })
+}
+
+export function visitorDays(db: Database, actor: Principal, raw: DailyInput) {
+  const input = DailyInput.parse(raw)
+  const feature = 'monitoring' as const
+  return readerQuery(db, actor, { ...input, feature }, VisitorDays, async (tx, s) => {
+    const report = await measurementReader.series(tx, s, feature, input.span)
+    if (report.series.kind !== 'traffic') throw new Fault('internal_error')
+    const { current, measuredThrough } = report.series
+    return {
+      feature,
+      calendar: 'source' as const,
+      measuredThrough: measuredThrough ?? null,
+      partialFinalDay: !!measurementTime(report.series),
+      ...dailyPage(
+        s,
+        input,
+        report,
+        current,
+        current.values,
+        ({ visitors, visits, views, bounce, duration }) => {
+          const values = { visitors, visits, views, bounce, duration }
+          return Object.values(values).some((value) => value !== null) ? values : null
+        },
+        trafficTotals,
+      ),
+    }
+  })
+}
+
+function activityWindow(s: Scope, { span }: ActivityInput) {
+  const asOf = Date.now()
+  return {
+    workspaceId: s.site,
+    domain: s.domain,
+    span,
+    asOf,
+    calendar: 'UTC',
+    source: 'stored_documents',
+    period: { from: calendarDay(dashboardStart(asOf, span)), to: calendarDay(asOf) },
+    maximumCents: 0,
+  } as const
+}
+
+export function visibilitySummary(db: Database, actor: Principal, raw: ActivityInput) {
+  const input = ActivityInput.parse(raw)
+  const feature = 'visibility' as const
+  return readerQuery(db, actor, { ...input, feature }, VisibilitySummary, async (tx, s) => {
+    const context = activityWindow(s, input)
+    const counts = await measurementReader.activity(
+      tx,
+      s,
+      feature,
+      Date.parse(context.period.from),
+      context.asOf,
+    )
+    if (!('answers' in counts)) throw new Fault('internal_error')
+    return {
+      ...context,
+      feature,
+      ...counts,
+      citationMatch: 'stored_host' as const,
+      nextAction: counts.answers ? ('review_records' as const) : ('no_saved_records' as const),
+    }
+  })
+}
+
+export function contentSummary(db: Database, actor: Principal, raw: ActivityInput) {
+  const input = ActivityInput.parse(raw)
+  const feature = 'content' as const
+  return readerQuery(db, actor, { ...input, feature }, ContentSummary, async (tx, s) => {
+    const context = activityWindow(s, input)
+    const counts = await measurementReader.activity(
+      tx,
+      s,
+      feature,
+      Date.parse(context.period.from),
+      context.asOf,
+    )
+    if (!('reviews' in counts)) throw new Fault('internal_error')
+    return {
+      ...context,
+      feature,
+      ...counts,
+      nextAction: counts.reviews ? ('review_records' as const) : ('no_saved_records' as const),
+    }
+  })
+}

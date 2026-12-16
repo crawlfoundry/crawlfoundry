@@ -1,0 +1,191 @@
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { files } from './history.ts'
+import { results, operations, pages, urls } from './schema.ts'
+import { captureInfo, withOrigin } from './audit.ts'
+import { z } from 'zod'
+import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
+import {
+  AuditTotals,
+  DirectoryWindow,
+  InventoryStats,
+  LinkChangeWindow,
+  Route,
+  LinkWindow,
+  PageInsight,
+  PageTitles,
+  type AuditInsightQuery,
+  type RunSnapshot,
+} from '@crawlfoundry/contracts/audit-insights'
+import { Rule, ruleSeverity } from '@crawlfoundry/contracts/evidence'
+import type { Tx } from './connection.ts'
+import type { Scope } from './access.ts'
+
+const errors = Rule.options.filter((rule) => ruleSeverity(rule) === 'error')
+// The session projection only compares two bounded local exports. URL and
+// page policies independently enforce the active workspace and expiry.
+export function selection(tx: Tx, s: Scope, before: AuditId, after: AuditId) {
+  return tx
+    .select({ auditId: pages.auditId, urlId: pages.urlId, path: urls.path })
+    .from(pages)
+    .innerJoin(urls, and(eq(urls.workspaceId, pages.workspaceId), eq(urls.id, pages.urlId)))
+    .where(and(eq(pages.workspaceId, s.site), inArray(pages.auditId, [before, after])))
+    .orderBy(urls.path)
+    .limit(51)
+}
+
+export async function overview(tx: Tx, s: Scope, id: AuditId) {
+  const result = await tx.execute(
+    sql`SELECT data.insight_overview(${s.site},${id},ARRAY[${sql.join(
+      errors.map((rule) => sql`${rule}`),
+      sql`,`,
+    )}]::text[]) AS value`,
+  )
+  const value = result.rows[0]?.value
+  return value == null ? undefined : AuditTotals.parse(value)
+}
+
+// Read the same public fields as an individual run. No raw job inputs or
+// evidence excerpts are returned while browsing the history table.
+export async function runs(tx: Tx, s: Scope, ids: AuditId[]): Promise<RunSnapshot[]> {
+  const rows = await tx
+    .select({
+      auditId: results.id,
+      operationId: operations.id,
+      source: results.source,
+      captureInfo,
+      checkedAt: results.checkedAt,
+      pagesChecked: results.pagesChecked,
+      pageLimit: results.pageLimit,
+      findingCount: results.findingCount,
+      warningCount: results.warningCount,
+      coverage: results.coverage,
+      available: sql<boolean>`exists(select from ${pages} p where p.workspace_id=${results.workspaceId} and p.audit_id=${results.id})`,
+    })
+    .from(results)
+    .innerJoin(
+      operations,
+      and(eq(operations.workspaceId, results.workspaceId), eq(operations.resultId, results.id)),
+    )
+    .where(and(eq(results.workspaceId, s.site), inArray(results.id, ids)))
+  return rows.map(withOrigin)
+}
+
+const ordinal = z.int().nonnegative()
+const windowSchema = z.strictObject({
+  total: z.int().nonnegative(),
+  stats: InventoryStats,
+  rows: z.array(PageInsight.omit({ graph: true }).extend({ ordinal })).max(20),
+})
+export async function inventory(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  query: Extract<AuditInsightQuery, { part: 'inventory' | 'page' }>,
+) {
+  const focus = query.part === 'page' ? query.focus : null
+  const filter = query.part === 'inventory' ? query : { part: 'inventory' as const }
+  if (filter.structure === 'fields' && !files.includes('structured_profiles.sql')) return undefined
+  const result =
+    await tx.execute(sql`SELECT data.insight_inventory(${s.site},${id},${focus},${filter.kind ?? 'all'},${filter.order ?? 'path'},
+    ${filter.direction === 'desc'},${Number(filter.page ?? 1)},${filter.structure ?? 'all'},${filter.term ?? null},
+    ${filter.criterion ?? null},${filter.folder ?? null},false) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : windowSchema.parse(value)
+}
+
+export async function directories(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  query: Extract<AuditInsightQuery, { part: 'directories' }>,
+) {
+  if (query.structure === 'fields' && !files.includes('structured_profiles.sql')) return undefined
+  const result =
+    await tx.execute(sql`SELECT data.insight_inventory(${s.site},${id},NULL,${query.kind ?? 'all'},'path',true,
+    ${Number(query.page ?? 1)},${query.structure ?? 'all'},${query.term ?? null},${query.criterion ?? null},NULL,true) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : DirectoryWindow.parse(value)
+}
+
+export async function linkChanges(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  query: Extract<AuditInsightQuery, { part: 'linkChanges' }>,
+) {
+  const result =
+    await tx.execute(sql`SELECT data.insight_link_changes(${s.site},${id},${query.before},${query.state ?? null},
+    ${Number(query.page ?? 1)},${query.term ?? null}) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : LinkChangeWindow.parse(value)
+}
+
+export async function titles(tx: Tx, s: Scope, id: AuditId, urls: UrlId[]) {
+  const result = await tx.execute(
+    sql`SELECT data.insight_titles(${s.site},${id},ARRAY[${sql.join(
+      urls.map((url) => sql`${url}`),
+      sql`,`,
+    )}]::uuid[]) AS value`,
+  )
+  const value = result.rows[0]?.value
+  return value == null ? undefined : PageTitles.parse(value)
+}
+
+export async function route(tx: Tx, s: Scope, id: AuditId, ordinals: number[]) {
+  if (!ordinals.length || ordinals.length > 24) return null
+  const result = await tx.execute(
+    sql`SELECT data.insight_route(${s.site},${id},ARRAY[${sql.join(
+      ordinals.map((i) => sql`${i}`),
+      sql`,`,
+    )}]::int[]) AS value`,
+  )
+  const value = result.rows[0]?.value
+  if (value == null) return null
+  const paths = Route.parse(value)
+  return paths.length === ordinals.length ? paths : null
+}
+
+// Distinct other targets per source page, sorted, the content subset and one
+// direct link weight per target. Eligible pages may receive relative authority.
+// Never more than 500000 logical links or 10000 pages. Overflow means unknown.
+const reachSchema = z.union([
+  z.strictObject({ overflow: z.literal(true) }),
+  z.strictObject({
+    overflow: z.literal(false),
+    links: z
+      .array(
+        z
+          .tuple([
+            ordinal,
+            z.array(ordinal),
+            z.array(ordinal),
+            z.array(z.number().nonnegative().max(10)),
+          ])
+          .refine(([, targets, , weights]) => weights.length === targets.length),
+      )
+      .max(10000),
+    listed: z.array(ordinal).max(10000),
+    eligible: z.array(ordinal).max(10000),
+    sitemap: z.boolean(),
+  }),
+])
+export async function reach(tx: Tx, s: Scope, id: AuditId) {
+  const result = await tx.execute(sql`SELECT data.insight_reach(${s.site},${id}) AS value`)
+  const value = result.rows[0]?.value
+  if (value == null) return undefined
+  const parsed = reachSchema.parse(value)
+  return parsed.overflow ? null : parsed
+}
+
+export async function links(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  query: Extract<AuditInsightQuery, { part: 'links' }>,
+) {
+  const result =
+    await tx.execute(sql`SELECT data.insight_links(${s.site},${id},${query.focus ?? null},${query.side ?? null},
+    ${query.area ?? null},${query.rel ?? 'all'},${Number(query.page ?? 1)},${query.term ?? null}) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : LinkWindow.parse(value)
+}

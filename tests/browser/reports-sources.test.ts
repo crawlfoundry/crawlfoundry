@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { Stored } from '@crawlfoundry/contracts/documents'
+import { MutationResult } from '@crawlfoundry/contracts/keywords'
+import { featureClient, ok } from '../features.ts'
+import { product } from './product.ts'
+
+await test('rankings, competitor and backlink sections include aggregates only and respect source dates', async () => {
+  await using p = await product()
+  const { site, page, click, screens } = p
+  const owner = await featureClient(site, 'owner')
+  const observedAt = Date.now() - 10 * 86400000
+  const date = new Date().toISOString().slice(0, 10)
+  const first = new Date(observedAt).toISOString().slice(0, 10)
+  const terms = MutationResult.parse(
+    await ok(
+      await owner.call('keywords/import', {
+        market: 'DE',
+        language: 'de',
+        device: 'desktop',
+        engine: 'google',
+        location: null,
+        source: 'manual',
+        list: null,
+        tracked: true,
+        maximumCents: 0,
+        entries: [{ phrase: 'private query', topic: null }],
+      }),
+    ),
+  )
+  await ok(
+    await owner.call('keywords/readings', {
+      id: terms.ids[0],
+      reading: {
+        kind: 'serp',
+        costCents: 0,
+        source: 'manual',
+        observedAt,
+        value: {
+          depth: 2,
+          results: ['laden.example', 'garten.example'].map((domain, i) => ({
+            absolute: i + 1,
+            organic: i + 1,
+            url: 'https://' + domain + '/private',
+            title: null,
+          })),
+        },
+      },
+    }),
+  )
+  const save = (body: unknown, title: string) =>
+    owner.call('documents/save', { id: randomUUID(), title, body, version: null, maximumCents: 0 })
+  await ok(
+    await save(
+      { kind: 'competitor', domain: 'laden.example', market: 'DE', note: 'private note' },
+      'Laden',
+    ),
+  )
+  await ok(
+    await save(
+      {
+        kind: 'links',
+        domain: 'garten.example',
+        partial: true,
+        date,
+        links: [
+          {
+            from: 'https://private.example/from',
+            to: 'https://garten.example/private',
+            anchor: 'private anchor',
+            follow: true,
+            first,
+            lost: null,
+          },
+        ],
+      },
+      'private links',
+    ),
+  )
+  // The most recent import is deliberately the older observation.
+  await ok(
+    await save(
+      {
+        kind: 'links',
+        domain: 'garten.example',
+        partial: false,
+        date: '2020-01-31',
+        links: [
+          {
+            from: 'https://old.example/',
+            to: 'https://garten.example/',
+            anchor: null,
+            follow: true,
+            first: '2020-01-01',
+            lost: null,
+          },
+        ],
+      },
+      'Older inventory',
+    ),
+  )
+  await page.goto(site.origin + '/#/berichte?site=' + site.fixture.a + '&entry=new')
+  const main = page.getByRole('main')
+  const article = main.getByRole('article')
+  await article.getByText('Gemeinsame Keywords', { exact: true }).waitFor()
+  await article.getByText('Verweisende Domains', { exact: true }).waitFor()
+  await article.getByRole('heading', { name: 'Rankings' }).waitFor()
+  assert.match(await article.innerText(), /laden\.example/)
+  assert.doesNotMatch(await article.innerText(), /private|alpenrad|https?:|€/i)
+  const period = page.locator('#period-header select')
+  const recent = article.locator('dl div').filter({ has: page.getByText('Neu', { exact: true }) })
+  await recent.getByText('1', { exact: true }).waitFor()
+  await period.selectOption('7')
+  await recent.getByText('0', { exact: true }).waitFor()
+  assert.doesNotMatch(await article.innerText(), /Rankings|laden\.example/)
+  assert.match(await article.innerText(), /nur einen Teil der Backlinks/)
+  await period.selectOption('30')
+  await article.getByText('Gemeinsame Keywords', { exact: true }).waitFor()
+  await screens('reports-sources')
+  await click('Bericht speichern')
+  await main.getByRole('button', { name: 'Für Kunden freigeben' }).waitFor()
+  const id = new URLSearchParams(page.url().split('?').at(-1)).get('entry')
+  assert.ok(id)
+  const saved = Stored.parse(await ok(await owner.call('documents/report/' + id)))
+  assert.equal(saved.body.kind, 'report')
+  assert.equal(saved.body.sections.length, 3)
+  assert.equal(saved.body.sections[0]?.date, first)
+  assert.equal(saved.body.sections[2]?.date, date)
+  assert.doesNotMatch(JSON.stringify(saved.body), /private|alpenrad|https?:|€/i)
+  assert.equal(saved.body.sections[1]?.metrics?.find((r) => r.label === 'Wettbewerber vorn')?.value, '1')
+  assert.equal(
+    saved.body.sections[2]?.metrics?.find((r) => r.label === 'Verweisende Domains')?.value,
+    '1',
+  )
+  p.clean()
+})

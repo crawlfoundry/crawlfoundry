@@ -1,0 +1,1 @@
+ALTER TABLE "data"."evidence" ADD COLUMN "selection_digest" text;

@@ -1,0 +1,2 @@
+ALTER TABLE "app"."membership" ADD COLUMN "incarnation" uuid DEFAULT gen_random_uuid() NOT NULL;--> statement-breakpoint
+CREATE INDEX "audits_by_time" ON "data"."audit" USING btree ("workspace_id","checked_at" DESC NULLS LAST,"revision" DESC NULLS LAST);

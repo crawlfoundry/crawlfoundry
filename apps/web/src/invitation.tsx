@@ -1,0 +1,182 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { Brand, Button, Field, Heading, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { api, errorLabel, RequestError } from './api.ts'
+import { displayDate, type Shell } from './context.ts'
+import { Appearance } from './login.tsx'
+import type { Feed } from './live.ts'
+import type { Label } from './messages.ts'
+import { invitationLink } from './invitation-link.ts'
+import { directoryApi } from './organization-api.ts'
+import { accessText } from './organization-activity.ts'
+
+export function InvitationPage({
+  shell,
+  token,
+  feed,
+  session,
+  generation,
+  version,
+}: {
+  shell: Shell
+  token: string
+  feed: Feed
+  session: string | undefined
+  generation: number
+  version: number
+}) {
+  const { t, locale } = shell
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<Label>()
+  const query = useQuery({
+    queryKey: ['invite', generation, version],
+    queryFn: ({ signal }) => directoryApi.preview(token, signal, session),
+    enabled: !!token,
+    gcTime: 0,
+    retry: false,
+  })
+  const preview = query.data
+  const back = () => {
+    navigate({ to: '/dashboard', replace: true }).catch(feed.fail)
+  }
+  async function submit(form: HTMLFormElement) {
+    if (!preview || busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const value = new FormData(form).get('password')
+      const password = typeof value === 'string' ? value : ''
+      form.reset()
+      const { mode, permission } = preview
+      if (mode === 'switch' && session) await api.logout(session)
+      else if (mode === 'login') await api.login(preview.email, password)
+      else if (mode === 'register' || (mode === 'accept' && session)) {
+        const result =
+          mode === 'register'
+            ? await directoryApi.register(token, name.trim(), password)
+            : await directoryApi.accept(token, session!)
+        const to =
+          permission.level === 'customer'
+            ? '/org/berichte'
+            : permission.scope === 'none'
+              ? '/org/guthaben'
+              : '/org'
+        if (
+          invitationLink.getVersion() === version &&
+          invitationLink.read() === token &&
+          location.hash === '#/einladung'
+        )
+          await navigate({ to, search: { org: result.organizationId }, replace: true })
+      }
+      feed.restart()
+    } catch (e) {
+      setError(e instanceof RequestError && e.code === 'not_found' ? 'orgInviteError' : errorLabel(e))
+      setBusy(false)
+    }
+  }
+  const failure =
+    query.error instanceof RequestError && ['network', 'unavailable', 'proxy'].includes(query.error.code)
+  const mode = preview?.mode
+  return (
+    <div className="entry">
+      <div className="entry-controls">
+        <Appearance {...shell} />
+      </div>
+      <div className="entry-wrap">
+        <Brand home={back} />
+        <Panel className="login">
+          {!token || query.isError ? (
+            <Notice
+              alert
+              title={t(failure ? 'networkError' : 'orgInviteError')}
+              action={
+                failure && (
+                  <Button
+                    onClick={() => {
+                      query.refetch().catch(feed.fail)
+                    }}
+                  >
+                    {t('retry')}
+                  </Button>
+                )
+              }
+            />
+          ) : !preview ? (
+            <Loading label={t('loading')} />
+          ) : (
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault()
+                submit(e.currentTarget).catch(feed.fail)
+              }}
+            >
+              <Heading title={t('orgInvitationFor', { name: preview.organization })} />
+              <p>
+                {t('orgInvitationMail', {
+                  email: preview.email,
+                  expiry: displayDate(preview.expiresAt, locale),
+                })}
+              </p>
+              <p className="sub">
+                {accessText(
+                  t,
+                  preview.permission.role,
+                  preview.permission.scope,
+                  preview.permission.level,
+                  preview.permission.billing,
+                )}
+              </p>
+              {mode === 'switch' && <p>{t('orgInviteSwitch')}</p>}
+              {mode === 'register' && (
+                <Field
+                  type="text"
+                  label={t('orgInviteName')}
+                  change={setName}
+                  value={name}
+                  maxLength={120}
+                  autoComplete="name"
+                />
+              )}
+              {(mode === 'login' || mode === 'register') && (
+                <Field
+                  type="password"
+                  name="password"
+                  label={t(mode === 'login' ? 'password' : 'orgInvitePassword')}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  minLength={mode === 'register' ? 12 : 1}
+                />
+              )}
+              {error && <Notice alert title={t(error)} />}
+              {mode === 'member' ? (
+                <p>{t('orgInviteMember')}</p>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={busy || (mode === 'register' && !name.trim())}
+                >
+                  {t(
+                    mode === 'register'
+                      ? 'orgInviteRegister'
+                      : mode === 'login'
+                        ? 'orgInviteLogin'
+                        : mode === 'switch'
+                          ? 'orgInviteSwitchButton'
+                          : 'orgInviteAccept',
+                  )}
+                </Button>
+              )}
+            </form>
+          )}
+          <Button variant="link" onClick={back}>
+            {t(session ? 'dashboard' : 'orgInviteBack')}
+          </Button>
+        </Panel>
+      </div>
+    </div>
+  )
+}

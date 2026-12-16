@@ -1,0 +1,127 @@
+import { sql, type SQL } from 'drizzle-orm'
+import { z } from 'zod'
+import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import { Timeline, type TimelineRequest } from '@crawlfoundry/contracts/activity'
+import { Provider } from '@crawlfoundry/contracts/sources'
+import {
+  ActivityPage,
+  Directory,
+  Organization,
+  OrgView,
+  TeamView,
+  InvitationPreview,
+  OrganizationResult,
+  type OrganizationChange,
+  type CreateOrganization,
+} from '@crawlfoundry/contracts/organization'
+import { StorageError, type Tx } from './connection.ts'
+
+async function read<S extends z.ZodType>(tx: Tx, schema: S, statement: SQL): Promise<z.output<S>> {
+  const value = (await tx.execute(statement)).rows[0]?.value
+  return schema.parse(value)
+}
+export const directory = (tx: Tx) => read(tx, Directory, sql`SELECT app.directory() AS value`)
+export const info = (tx: Tx, id: OrganizationId) =>
+  read(tx, Organization.nullable(), sql`SELECT app.org_info(${id}) AS value`)
+export const view = (tx: Tx, id: OrganizationId) =>
+  read(tx, OrgView, sql`SELECT app.org_view(${id}) AS value`)
+export const members = (tx: Tx, id: OrganizationId) =>
+  read(tx, TeamView, sql`SELECT app.org_team(${id}) AS value`)
+export const log = (tx: Tx, id: OrganizationId, page: number) =>
+  read(tx, ActivityPage, sql`SELECT app.org_history(${id},${page}) AS value`)
+export const timelineStamp = (tx: Tx, id: OrganizationId) =>
+  read(tx, z.string().nullable(), sql`SELECT app.org_timeline_stamp(${id}) AS value`)
+export function timeline(
+  tx: Tx,
+  id: OrganizationId,
+  { category, workspaceId, term, before }: TimelineRequest,
+) {
+  return read(
+    tx,
+    Timeline,
+    sql`SELECT app.org_timeline(${id},${category},${workspaceId ?? null},${term ?? null},${before?.at ?? null},${before?.kind ?? null},${before?.id ?? null},${before?.workspaceId ?? null}) AS value`,
+  )
+}
+export const invitation = (tx: Tx, hash: string) =>
+  read(tx, InvitationPreview.nullable(), sql`SELECT app.invitation_info(${hash}) AS value`)
+export const join = (tx: Tx, hash: string, signup?: { name: string; passwordHash: string }) =>
+  read(
+    tx,
+    OrganizationResult.nullable(),
+    sql`SELECT app.join_organization(${hash},${signup?.name ?? null},${signup?.passwordHash ?? null}) AS value`,
+  )
+
+const Denied = z.strictObject({ error: z.enum(['not_found', 'conflict', 'limit_reached']) })
+const Result = z.union([
+  Denied,
+  OrganizationResult.omit({ invitation: true }).extend({ expiresAt: z.int().positive().optional() }),
+])
+const Secrets = z.strictObject({
+  customer: z.uuid(),
+  domain: z.string(),
+  sources: z
+    .array(z.strictObject({ id: z.uuid(), provider: Provider, target: z.string(), sealed: z.string() }))
+    .max(2),
+})
+export type CredentialsForMove = z.infer<typeof Secrets>
+export const create = (tx: Tx, input: z.infer<typeof CreateOrganization>) =>
+  read(tx, Result, sql`SELECT app.create_org(${input.name},${input.domain}) AS value`)
+export async function creation(tx: Tx, enabled: boolean) {
+  const value = await read(tx, z.boolean(), sql`SELECT app.organization_creation(${enabled}) AS value`)
+  if (value !== enabled) throw new StorageError('forbidden')
+  return { enabled }
+}
+export async function change(
+  tx: Tx,
+  org: Organization,
+  cmd: OrganizationChange,
+  ticket: string | null,
+  rebind: (bundle: CredentialsForMove, destination: string) => Record<string, string>,
+  fallback: string,
+) {
+  const { organizationId: id, accessRevision: stamp, revision } = org
+  const args = sql`${id},${stamp},${revision}`
+  switch (cmd.action) {
+    case 'dailyLimit':
+      return read(tx, Result, sql`SELECT billing.daily_limit(${args},${cmd.maximumCents}) AS value`)
+    case 'assign': {
+      const parameters = sql`${args},${cmd.workspaceId},${cmd.customerId}`
+      const current = await read(
+        tx,
+        z.union([Denied, z.strictObject({ unchanged: z.literal(true) }), Secrets]),
+        sql`SELECT app.customer_context(${parameters}) AS value`,
+      )
+      if ('error' in current) return current
+      if ('unchanged' in current)
+        return Result.parse({ organizationId: id, workspaceId: cmd.workspaceId })
+      const destination = cmd.customerId?.toLowerCase() ?? fallback
+      const bindings = rebind(current, destination)
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.move_customer(${parameters},${destination},${JSON.stringify(bindings)}::jsonb) AS value`,
+      )
+    }
+    case 'addSite':
+    case 'addCustomer':
+    case 'rename':
+    case 'renameCustomer':
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.organization_command(${args},${JSON.stringify(cmd)}::jsonb) AS value`,
+      )
+    case 'invite':
+    case 'leave':
+    case 'permissions':
+    case 'remove':
+    case 'renew':
+    case 'revoke':
+    case 'transferOwner':
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.membership_command(${args},${JSON.stringify(cmd)}::jsonb,${ticket}) AS value`,
+      )
+  }
+}

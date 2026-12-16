@@ -1,0 +1,233 @@
+import { and, asc, desc, eq, sql, type SQLWrapper } from 'drizzle-orm'
+import type { AuditId, OperationId, PackageId } from '@crawlfoundry/contracts/access'
+import {
+  SiteIndicators,
+  jobsPerPage,
+  type JobQuery,
+  type AuditSummary,
+  type Operation,
+} from '@crawlfoundry/contracts/audit'
+import { results as a, operations as j, pages, workspaces } from './schema.ts'
+import type { Tx } from './connection.ts'
+import { site, type Scope } from './access.ts'
+import { Modules } from '@crawlfoundry/contracts/modules'
+import { StorageError } from './connection.ts'
+
+// Project only counts and depth from manual selection rules. Never return the
+// operator's excluded paths or raw job inputs on a dashboard or in a report.
+type CaptureInfo = Pick<AuditSummary, 'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted'>
+// A saved interim result exists only for a confirmed free public HTML audit.
+// Report it only as partial and never derive it from an unapproved job.
+// Summaries, overviews and the run history all read this one projection.
+export const captureInfo = sql<CaptureInfo | null>`case when ${a.source} in ('http','rendered') then (
+  select jsonb_strip_nulls(jsonb_build_object(
+    'publicHttps',true,
+    'renderFallback',case when ${a.source}='http' and jobs.input ? 'render' then true end,
+    'crawlLimits',case when jobs.input ? 'scope' then jsonb_build_object(
+      'maxDepth',jobs.input#>'{scope,maxDepth}',
+      'included',coalesce(jsonb_array_length(jobs.input#>'{scope,include}'),0),
+      'excluded',coalesce(jsonb_array_length(jobs.input#>'{scope,exclude}'),0)
+    ) end,
+    'interrupted',case when ${a.source}='http' and ${a.coverage}='partial' and ${a.interrupted}
+      and jobs.input->>'mode'='http' and jobs.https_approval_id is null and jobs.price=0
+      and not jobs.input ?| array['render','packageId'] then true end
+  )) from ${j} jobs where jobs.workspace_id=${a}.workspace_id and jobs.result_id=${a}.id
+    and jobs.public_https_approval_id is not null
+) end`
+export function withOrigin<T extends { captureInfo: CaptureInfo | null }>({ captureInfo, ...row }: T) {
+  const flags: CaptureInfo = captureInfo ?? {}
+  return { ...row, ...flags }
+}
+const summaryColumns = {
+  auditId: a.id,
+  workspaceId: a.workspaceId,
+  domain: a.domain,
+  revision: a.revision,
+  source: a.source,
+  captureInfo,
+  checkedAt: a.checkedAt,
+  pageLimit: a.pageLimit,
+  pagesChecked: a.pagesChecked,
+  findingCount: a.findingCount,
+  warningCount: a.warningCount,
+  coverage: a.coverage,
+  nextAction: a.nextAction,
+}
+export async function summary(tx: Tx, s: Scope, auditId?: AuditId) {
+  const [row] = await tx
+    .select(summaryColumns)
+    .from(a)
+    .where(and(eq(a.workspaceId, s.site), auditId ? eq(a.id, auditId) : undefined))
+    .orderBy(sql`${desc(a.checkedAt)} NULLS LAST`, sql`${desc(a.revision)} NULLS LAST`)
+    .limit(1)
+  return row && (withOrigin(row) satisfies AuditSummary)
+}
+export async function runIndex(
+  tx: Tx,
+  s: Scope,
+  auditId?: AuditId,
+  coverage?: AuditSummary['coverage'],
+) {
+  const rows = await tx
+    .select({
+      summary: summaryColumns,
+      // A received export is readable without its original payer's job.
+      operationId: sql<OperationId | null>`(select jobs.id from ${j} jobs
+        where jobs.workspace_id=${a}.workspace_id and jobs.result_id=${a}.id and jobs.status='completed')`,
+      ruleVersion: a.ruleVersion,
+      normalization: a.normalization,
+      expiresAt: sql<number>`data.expiry(${a.checkedAt})`.mapWith(Number),
+      // Only a scoped digest is needed for filtered audit trends. Do not
+      // return it in RunInfo or expose the underlying selection.
+      selection: sql<string | null>`case when ${a.source}='export' and ${a.coverage}='partial'
+         then data.export_selection(${a.workspaceId},${a.id}) end`,
+      available: sql<boolean>`exists(select from ${pages} p where p.workspace_id=${a.workspaceId} and p.audit_id=${a.id})`,
+    })
+    .from(a)
+    .where(
+      and(
+        eq(a.workspaceId, s.site),
+        auditId ? eq(a.id, auditId) : undefined,
+        coverage ? eq(a.coverage, coverage) : undefined,
+      ),
+    )
+    .orderBy(sql`${desc(a.checkedAt)} NULLS LAST`, sql`${desc(a.revision)} NULLS LAST`)
+    .limit(auditId ? 1 : 4)
+  return rows.map(({ summary, ...row }) => ({ ...row, summary: withOrigin(summary) }))
+}
+const jobColumns = {
+  operationId: j.id,
+  packageId: sql<PackageId | null>`${j.input}->>'packageId'`,
+  workspaceId: j.workspaceId,
+  status: j.status,
+  canCancel: sql<boolean>`${j.status} in ('queued','running','acceptance_unknown')
+    and ${j.cancelRequestedAt} is null and ${j.actor}=app.config('actor')
+    and ${j.accessRevision}=app.config('stamp') and app.config('credential')::jsonb->>'kind'='session'`,
+  cancelRequested: sql<boolean>`${j.cancelRequestedAt} is not null`,
+  createdAt: j.createdAt,
+  // Counts of a running confirmed public crawl. Null for every other job.
+  progress: sql<
+    Operation['progress']
+  >`case when ${j.status}='running' and ${j.publicHttpsApprovalId} is not null
+    then jobs.crawl_progress(${j.workspaceId},${j.id}) end`,
+  reason: j.reason,
+  auditId: sql<AuditId | null>`case when ${j.status}='completed' then ${j.resultId} end`,
+}
+export async function cancelAudit(tx: Tx, s: Scope, operationId: OperationId) {
+  const result = await tx.execute(sql`SELECT jobs.cancel_audit(${s.site},${operationId}) AS accepted`)
+  return result.rows[0]?.accepted === true
+}
+export async function recent(tx: Tx, s: Scope, operationId?: OperationId) {
+  const rows = await tx
+    .select(jobColumns)
+    .from(j)
+    .where(and(eq(j.workspaceId, s.site), operationId ? eq(j.id, operationId) : undefined))
+    .orderBy(desc(j.createdAt), desc(j.id))
+    .limit(operationId ? 1 : 50)
+  return rows satisfies Operation[]
+}
+// Project only the same public fields used by summary() and recent().
+// Both subqueries execute under the current site's RLS binding.
+function named(columns: Record<string, SQLWrapper>) {
+  return sql.join(
+    Object.entries(columns).map(([field, column]) => sql`${column} AS ${sql.identifier(field)}`),
+    sql`, `,
+  )
+}
+const summaryFields = named(summaryColumns)
+const jobFields = named(jobColumns)
+const siteId = sql.placeholder('site')
+const overviewQuery = sql`(WITH recent AS MATERIALIZED (
+    SELECT ${jobFields} FROM ${j} WHERE ${j.workspaceId}=${siteId}
+    ORDER BY ${j.createdAt} DESC,${j.id} DESC LIMIT 50
+  ), totals AS MATERIALIZED (
+    SELECT ${j.status} AS state,count(*) AS n FROM ${j}
+    WHERE ${j.workspaceId}=${siteId} AND (SELECT count(*)=50 FROM recent) GROUP BY ${j.status}
+  ), receipt AS MATERIALIZED (
+    SELECT data.received_audits(${siteId}) AS ids
+  ), latest AS (
+    -- The singleton array favors the ordered index even before ANALYZE.
+    -- A bitmap scan would recheck publication rights for the entire history.
+    SELECT ${summaryFields} FROM ${a} WHERE ${a.workspaceId}=ANY(ARRAY[${siteId}::uuid])
+    ORDER BY ${a.checkedAt} DESC NULLS LAST,${a.revision} DESC NULLS LAST LIMIT 1
+  )
+  SELECT ${workspaces.origin},${workspaces.offline},${workspaces.displayName} AS "displayName",
+    ${workspaces.pageLimit} AS "pageLimit",
+    CASE WHEN ${workspaces.origin} IS NULL THEN false ELSE app.http_ready(${siteId}) END AS "httpReady",
+    app.module_settings(${siteId}) AS features,data.site_indicators(${siteId}) AS indicators,
+    NULLIF((SELECT ids FROM receipt),'{}'::uuid[]) AS "receivedAudits",
+    -- Most new customers cannot see a single earlier audit. Skip the
+    -- historical RLS scan unless a visible operation was published.
+    CASE WHEN EXISTS(SELECT FROM recent WHERE status='completed')
+           OR EXISTS(SELECT FROM totals WHERE state='completed')
+           OR (SELECT cardinality(ids)>0 FROM receipt)
+      THEN (SELECT (to_jsonb(latest)-'captureInfo') || coalesce(latest."captureInfo",'{}'::jsonb) FROM latest) END AS latest,
+    coalesce((SELECT json_agg(r ORDER BY r."createdAt" DESC,r."operationId" DESC) FROM recent r),'[]'::json) AS operations,
+    (SELECT json_object_agg(state,n) FROM totals) AS counts
+  FROM ${workspaces} WHERE ${workspaces.id}=${siteId}) AS overview`
+
+export async function overview(tx: Tx, s: Scope) {
+  // PostgreSQL may reuse the plan, never the bound identity or a result.
+  const [record] = await tx
+    .select({ value: sql<Record<string, unknown>>`row_to_json(overview)` })
+    .from(overviewQuery)
+    .prepare('cf_dashboard_site')
+    .execute({ site: s.site })
+  const row = record?.value
+  if (!row?.features) throw new StorageError('forbidden')
+  const features = Modules.parse(row.features)
+  if (features.workspaceId !== s.site) throw new StorageError('forbidden')
+  return {
+    ...site(s),
+    modules: features.installation.filter((f) => features.organization.includes(f)),
+    ...(features.owner ? { canAddSite: true as const } : {}),
+    ...(row.indicators ? { indicators: SiteIndicators.parse(row.indicators) } : {}),
+    ...(row.receivedAudits ? { receivedAudits: row.receivedAudits } : {}),
+    origin: row.origin,
+    httpReady: row.httpReady,
+    ...(row.offline ? { offline: true as const } : {}),
+    ...(row.displayName ? { displayName: row.displayName } : {}),
+    ...(row.pageLimit !== 25 ? { pageLimit: row.pageLimit } : {}),
+    latest: row.latest,
+    operations: row.operations,
+    ...(row.counts ? { counts: row.counts } : {}),
+  }
+}
+
+// Merge at most one page per authorized workspace. Each statement still
+// runs under that workspace's ordinary RLS policy, including customer changes.
+export async function operationWindow(tx: Tx, s: Scope, query: JobQuery) {
+  const term = query.term?.toLowerCase()
+  const filters = and(
+    eq(j.workspaceId, s.site),
+    query.status ? eq(j.status, query.status) : undefined,
+    term
+      ? sql`strpos(lower(concat_ws(' ',${j.id}::text,${s.organization}::text,${s.domain}::text,${workspaces.displayName},'Site Audit')),${term})>0`
+      : undefined,
+  )
+  const priority = query.history
+    ? sql`0::integer`
+    : sql`case when ${j.status} in ('blocked','unresolved','failed','acceptance_unknown') then 1 else 0 end`
+  const [direction, rank, created, id] = query.cursor?.split('.') ?? []
+  const preceding = direction === 'before'
+  const order = preceding ? asc : desc
+  const tuple = sql`(${priority},${j.createdAt},${j.id})`
+  const edge = sql`(${Number(rank)}::integer,${Number(created)}::bigint,${id}::uuid)`
+  const inside = query.cursor ? (preceding ? sql`${tuple}>${edge}` : sql`${tuple}<${edge}`) : undefined
+  const joined = eq(workspaces.id, j.workspaceId)
+  const [result] = await tx
+    .select({ total: sql<number>`count(*)::int` })
+    .from(j)
+    .innerJoin(workspaces, joined)
+    .where(filters)
+  const rows = result?.total
+    ? await tx
+        .select({ operation: jobColumns, priority: sql<number>`${priority}` })
+        .from(j)
+        .innerJoin(workspaces, joined)
+        .where(and(filters, inside))
+        .orderBy(order(priority), order(j.createdAt), order(j.id))
+        .limit(jobsPerPage + 1)
+    : []
+  return { total: result?.total ?? 0, rows }
+}

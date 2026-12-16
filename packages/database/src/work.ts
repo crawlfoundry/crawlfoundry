@@ -1,0 +1,226 @@
+import { eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { ExportAnalysis, CrawlData } from '@crawlfoundry/contracts/evidence'
+import { OperationId } from '@crawlfoundry/contracts/access'
+import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
+import type { Database, Tx } from './connection.ts'
+import { operations, intents, workspaces, results } from './schema.ts'
+import { changed } from './access.ts'
+
+export type Lease = { id: OperationId; generation: number }
+export async function due(db: Database, now: number, skip: OperationId[] = []) {
+  return db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT id FROM jobs.due(${now},${JSON.stringify(skip)}::jsonb)`)
+    return result.rows.map((row) => OperationId.parse(row.id))
+  })
+}
+export async function claim(db: Database, id: OperationId, now: number) {
+  return db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT jobs.claim(${id},${now}) AS generation`)
+    const generation = z.int().positive().nullable().parse(result.rows[0]?.generation)
+    return generation === null ? null : { id, generation }
+  })
+}
+export async function cleanup(db: Database) {
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT data.sweep()`)
+  })
+  // Release workspace locks before taking a payer and its beneficiary locks.
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT billing.expire_due_gifts()`)
+  })
+}
+export async function canCompare(tx: Tx, lease: Lease) {
+  const query = await tx.execute(sql`SELECT jobs.can_compare(${lease.id}) AS permitted`)
+  return query.rows[0]?.permitted === true
+}
+export async function renew(db: Database, lease: Lease) {
+  return db.process(async (tx) =>
+    z
+      .boolean()
+      .parse(
+        (await tx.execute(sql`SELECT jobs.extend_http(${lease.id},${lease.generation}) AS extended`))
+          .rows[0]?.extended,
+      ),
+  )
+}
+async function inspect(tx: Tx, lease: Lease) {
+  const bound = await tx.execute(sql`SELECT jobs.bind(${lease.id},${lease.generation}) AS allowed`)
+  const allowed = z.boolean().parse(bound.rows[0]?.allowed)
+  const [job] = await tx
+    .select({
+      workspaceId: operations.workspaceId,
+      domain: workspaces.domain,
+      origin: sql<
+        string | null
+      >`case when ${operations.publicHttpsApprovalId} is not null then 'https://' || ${workspaces.domain} else ${workspaces.origin} end`,
+      approvalId: operations.httpsApprovalId,
+      publicApprovalId: operations.publicHttpsApprovalId,
+      sampleTitle: workspaces.sampleTitle,
+      sampleDescription: workspaces.sampleDescription,
+      organizationId: operations.organizationId,
+      accessRevision: operations.accessRevision,
+      resultId: operations.resultId,
+      input: operations.input,
+      price: operations.price,
+      started: operations.startedAt,
+      cancelRequested: sql<boolean>`${operations.cancelRequestedAt} is not null`,
+      dispatch: {
+        effectId: intents.effectId,
+        since: intents.createdAt,
+        attempts: intents.attempts,
+        alerted: intents.alerted,
+      },
+    })
+    .from(operations)
+    .innerJoin(workspaces, eq(workspaces.id, operations.workspaceId))
+    .leftJoin(intents, eq(intents.operationId, operations.id))
+    .where(eq(operations.id, lease.id))
+  if (!job || job.started === null) throw new Error('Missing leased operation')
+  const input = AuditJobInput.parse(job.input)
+  const permitted =
+    allowed &&
+    (!(input.render || input.sitemap || input.scope || input.assets) ||
+      (job.publicApprovalId !== null && job.approvalId === null)) &&
+    // Resource status runs only for a free, owner-confirmed single public run.
+    (!input.assets || job.price === 0)
+  return { ...job, allowed: permitted, started: job.started, input }
+}
+export type LeasedJob = Awaited<ReturnType<typeof inspect>>
+export async function locked<T>(
+  db: Database,
+  lease: Lease,
+  run: (tx: Tx, job: LeasedJob) => Promise<T>,
+) {
+  return db.process(async (tx) => run(tx, await inspect(tx, lease)))
+}
+export async function readExport(tx: Tx, lease: Lease) {
+  const result = await tx.execute(sql`SELECT data.read_export(${lease.id},${lease.generation}) AS value`)
+  return ExportAnalysis.nullable().parse(result.rows[0]?.value)
+}
+export async function dispatch(tx: Tx, lease: Lease, now: number, effectId: string) {
+  await tx.execute(sql`SELECT jobs.dispatch(${lease.id},${lease.generation},${now},${effectId})`)
+}
+export async function interruptLocal(tx: Tx, lease: Lease, now: number) {
+  await tx.execute(sql`SELECT jobs.interrupt_local(${lease.id},${lease.generation},${now})`)
+}
+export async function defer(tx: Tx, lease: Lease, now: number, next: number, alert: boolean) {
+  await tx.execute(sql`SELECT jobs.defer(${lease.id},${lease.generation},${now},${next},${alert})`)
+}
+export async function stop(
+  tx: Tx,
+  lease: Lease,
+  now: number,
+  status: 'blocked' | 'failed' | 'unresolved' | 'cancelled',
+  reason: Operation['reason'],
+  receipt: string | null = null,
+  actual = 0,
+) {
+  await tx.execute(
+    sql`SELECT jobs.finish(${lease.id},${lease.generation},${status},${reason},${now},${receipt},${actual})`,
+  )
+}
+// Keeps the single checkpoint of a confirmed free public HTML audit. Any other
+// job, effect, generation or lost authorization stores nothing and returns false.
+export async function saveProgress(db: Database, lease: Lease, effectId: string, details: CrawlData) {
+  const report = CrawlData.safeParse(details)
+  if (!report.success || !z.uuid().safeParse(effectId).success) return false
+  return db.process(async (tx) => {
+    const saved = await tx.execute(
+      sql`SELECT jobs.save_progress(${lease.id},${lease.generation},${effectId},${JSON.stringify(report.data)}::jsonb) AS saved`,
+    )
+    return saved.rows[0]?.saved === true
+  })
+}
+// Only a later generation of the same operation and active effect gets the checkpoint.
+export async function readProgress(tx: Tx, lease: Lease, effectId: string) {
+  if (!z.uuid().safeParse(effectId).success) return null
+  const stored = await tx.execute(
+    sql`SELECT jobs.read_progress(${lease.id},${lease.generation},${effectId}) AS details`,
+  )
+  return CrawlData.safeParse(stored.rows[0]?.details).data ?? null
+}
+// One crawl journal entry per fetched path of a confirmed free public HTML audit.
+// Idempotent per position. Any other job, effect or lost authorization stores nothing.
+export async function saveCrawl(
+  db: Database,
+  lease: Lease,
+  effectId: string,
+  position: number,
+  entry: object,
+) {
+  if (!z.uuid().safeParse(effectId).success || !Number.isInteger(position)) return false
+  return db.process(async (tx) => {
+    const saved = await tx.execute(
+      sql`SELECT jobs.save_crawl(${lease.id},${lease.generation},${effectId},${position},${JSON.stringify(entry)}::jsonb) AS saved`,
+    )
+    return saved.rows[0]?.saved === true
+  })
+}
+// Returns a reclaimed confirmed public HTML audit to running for the same open effect.
+export async function resumeCrawl(tx: Tx, lease: Lease, effectId: string) {
+  if (!z.uuid().safeParse(effectId).success) return false
+  const result = await tx.execute(
+    sql`SELECT jobs.resume_crawl(${lease.id},${lease.generation},${effectId}) AS resumed`,
+  )
+  return result.rows[0]?.resumed === true
+}
+// The recorded entries of the same open effect in fetch order, for any bound generation.
+export async function readCrawl(tx: Tx, lease: Lease, effectId: string) {
+  if (!z.uuid().safeParse(effectId).success) return []
+  const stored = await tx.execute(
+    sql`SELECT jobs.read_crawl(${lease.id},${lease.generation},${effectId}) AS entries`,
+  )
+  return z
+    .array(z.record(z.string(), z.unknown()))
+    .catch([])
+    .parse(stored.rows[0]?.entries ?? [])
+}
+type Metrics = Pick<AuditSummary, 'coverage' | 'findingCount' | 'warningCount' | 'pagesChecked'>
+export async function publish(
+  tx: Tx,
+  lease: Lease,
+  job: LeasedJob,
+  now: number,
+  metrics: Metrics,
+  receipt: string,
+  capture: number,
+  details?: CrawlData,
+  interrupted = false,
+) {
+  if (!job.dispatch) throw new Error('Missing capture time')
+  if (interrupted && !details) throw new Error('Missing interim report')
+  const revision = await changed(tx, job.workspaceId)
+  await tx.insert(results).values({
+    id: job.resultId,
+    operationId: lease.id,
+    workspaceId: job.workspaceId,
+    domain: job.domain,
+    revision,
+    source: details?.rendering === 'rendered' ? 'rendered' : job.input.mode,
+    checkedAt: job.dispatch.since,
+    pageLimit: job.input.pageLimit,
+    nextAction: metrics.findingCount ? 'review_findings' : 'repeat_audit',
+    pagesChecked: metrics.pagesChecked,
+    coverage: metrics.coverage,
+    findingCount: metrics.findingCount,
+    warningCount: metrics.warningCount,
+    internalTrace: receipt,
+    ruleVersion: details?.ruleVersion ?? null,
+    normalization: details?.normalization ?? null,
+    interrupted,
+  })
+  if (details)
+    await tx.execute(sql`SELECT data.store_pages(${lease.id},${JSON.stringify(details)}::jsonb)`)
+  await tx.execute(
+    sql`SELECT jobs.finish(${lease.id},${lease.generation},'completed',NULL,${now},${receipt},${capture})`,
+  )
+}
+export async function lateReceipt(db: Database, effect: string, receipt: string, cost: number) {
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT jobs.late_receipt(${effect},${receipt},${cost}) AS stored`,
+    )
+    return z.boolean().parse(result.rows[0]?.stored)
+  })
+}

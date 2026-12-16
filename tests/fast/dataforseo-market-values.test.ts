@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readMarketValues } from '@crawlfoundry/core/dataforseo'
+
+const domain = 'shop.example'
+const day = '2025-02-01'
+const market = {
+  market: 'DE',
+  language: 'de',
+  device: 'desktop',
+  engine: 'google',
+  location: null,
+} as const
+const selection = { domain, kind: 'domainSnapshot', from: day, to: day, page: 1, market } as const
+const links = { ...selection, kind: 'marketLinks' } as const
+const scope = { se_type: 'google', location_code: 2276, language_code: 'de' }
+const hit = {
+  se_type: 'google',
+  type: 'organic',
+  rank_group: 3,
+  rank_absolute: 7,
+  domain: 'www.shop.example',
+  url: 'https://www.shop.example/shoes',
+  etv: 12.75,
+}
+const ranking = {
+  se_type: 'google',
+  is_lost: false,
+  serp_item: hit,
+  last_updated_time: '2025-01-30 20:30:45 +00:00',
+}
+const keyword = {
+  ...scope,
+  keyword: 'Sportschuhe',
+  keyword_info: {
+    search_volume: 0,
+    competition: 0.23,
+    cpc: '1.045',
+    monthly_searches: [{ year: 2025, month: 1, search_volume: 20 }],
+  },
+  keyword_properties: { keyword_difficulty: 0 },
+  search_intent_info: { main_intent: 'commercial' },
+}
+const item = { se_type: 'google', keyword_data: keyword, ranked_serp_element: ranking }
+const result = { ...scope, target: domain, items_count: 1, total_count: 1, items: [item] }
+
+await test('ranked keywords preserve observed sparse organic ranks, traffic and optional metrics', () => {
+  assert.deepEqual(readMarketValues(selection, result, day, 1), {
+    kind: 'domainSnapshot',
+    domain,
+    date: day,
+    market,
+    source: 'Ranked keywords',
+    origin: 'snapshot',
+    depth: 100,
+    partial: false,
+    total: 1,
+    rows: [
+      {
+        phrase: 'Sportschuhe',
+        organic: [{ position: 3, absolute: 7, url: hit.url }],
+        traffic: 12.75,
+        stats: {
+          volume: 0,
+          competition: 23,
+          difficulty: 0,
+          cpc: { minor: 105, currency: 'USD' },
+          intent: 'commercial',
+          trend: [{ month: '2025-01-01', volume: 20 }],
+        },
+      },
+    ],
+  })
+  const raw = {
+    ...item,
+    keyword_data: { ...scope, keyword: 'Laufschuhe' },
+    ranked_serp_element: {
+      ...ranking,
+      serp_item: { ...hit, url: hit.url + '?token=secret#frag', etv: null },
+    },
+  }
+  const out = readMarketValues(selection, { ...result, items: [raw] }, day, 1)
+  assert.ok(out.kind === 'domainSnapshot' && out.partial)
+  assert.deepEqual(out.rows, [
+    { phrase: 'Laufschuhe', organic: [{ position: 3, absolute: 7, url: hit.url }] },
+  ])
+  assert.ok(readMarketValues(selection, { ...result, total_count: 60 }, day, 1).partial)
+})
+
+await test('rankings require matching desktop, national and organic scope at each level', () => {
+  for (const change of [{ location: 'Hamburg' }, { device: 'mobile' as const }])
+    assert.throws(() =>
+      readMarketValues({ ...selection, market: { ...market, ...change } }, result, day, 1),
+    )
+  for (const change of [{ location_code: 2040 }, { language_code: 'en' }, { device: 'mobile' }]) {
+    assert.throws(() => readMarketValues(selection, { ...result, ...change }, day, 1))
+    const row = { ...item, keyword_data: { ...keyword, ...change } }
+    assert.throws(() => readMarketValues(selection, { ...result, items: [row] }, day, 1))
+  }
+  for (const change of [
+    { type: 'paid' },
+    { rank_group: 101 },
+    { rank_absolute: 1 },
+    { url: 'http://other.example' },
+    { url: 'https://notshop.example', domain: 'notshop.example' },
+  ]) {
+    const row = { ...item, ranked_serp_element: { ...ranking, serp_item: { ...hit, ...change } } }
+    assert.throws(() => readMarketValues(selection, { ...result, items: [row] }, day, 1))
+  }
+  const lost = { ...item, ranked_serp_element: { ...ranking, is_lost: true } }
+  assert.throws(() => readMarketValues(selection, { ...result, items: [lost] }, day, 1))
+})
+
+const backlink = {
+  type: 'backlink',
+  domain_from: 'ref.example',
+  url_from: 'https://ref.example/home?token=secret',
+  domain_to: domain,
+  url_to: 'https://shop.example/#target',
+  is_lost: false,
+  first_seen: '2024-12-15 09:00:00 +00:00',
+  last_seen: '2025-01-30 09:00:00 +00:00',
+  page_from_rank: 560,
+  domain_from_rank: 930,
+  anchor: null,
+  dofollow: false,
+  page_from_status_code: 200,
+  url_to_status_code: 301,
+}
+const backlinks = {
+  target: domain,
+  mode: 'as_is',
+  custom_mode: null,
+  total_count: 1,
+  items_count: 1,
+  items: [backlink],
+}
+
+await test('backlinks keep global coverage partial and distinguish referring rank and target status', () => {
+  assert.deepEqual(readMarketValues(links, backlinks, day, 10), {
+    kind: 'marketLinks',
+    domain,
+    date: day,
+    market,
+    source: 'Backlinks · global',
+    globalLinks: true,
+    origin: 'snapshot',
+    partial: true,
+    total: 1,
+    links: [
+      {
+        from: 'https://ref.example/home',
+        to: 'https://shop.example/',
+        anchor: null,
+        follow: false,
+        first: '2024-12-15',
+        lost: null,
+        authority: { name: 'Page rank', value: 560, max: 1000 },
+        status: 301,
+      },
+    ],
+  })
+  assert.throws(() => readMarketValues(links, { ...backlinks, mode: 'one_per_domain' }, day, 10))
+  for (const change of [
+    { url_to: 'https://othershop.example', domain_to: 'othershop.example' },
+    { domain_from: domain, url_from: 'https://shop.example/' },
+    { url_from: 'https://user:pass@ref.example/' },
+    { is_lost: true },
+    { first_seen: '2025-02-01 09:00:00 +00:00' },
+    { page_from_rank: 1001 },
+  ])
+    assert.throws(() =>
+      readMarketValues(links, { ...backlinks, items: [{ ...backlink, ...change }] }, day, 10),
+    )
+})
+
+await test('the consented target, day, first page, counts and limit are binding, even for empty data', () => {
+  for (const [request, response] of [
+    [selection, result],
+    [links, backlinks],
+  ] as const) {
+    for (const change of [
+      { target: 'other.example' },
+      { offset: 1 },
+      { total_count: 0 },
+      { items_count: 2 },
+      { items: null },
+      { items_count: 0, items: [] },
+      { total_count: 2, items_count: 2, items: [...response.items, ...response.items] },
+    ])
+      assert.throws(() => readMarketValues(request, { ...response, ...change }, day, 1))
+    assert.throws(() => readMarketValues({ ...request, page: 2 }, response, day, 1))
+    assert.throws(() => readMarketValues(request, response, '2025-02-02', 1))
+    assert.throws(() => readMarketValues(request, response, day, 1001))
+    const out = readMarketValues(
+      request,
+      { ...response, total_count: 0, items_count: 0, items: null },
+      day,
+      1,
+    )
+    assert.deepEqual(out.kind === 'marketLinks' ? out.links : out.rows, [])
+  }
+})

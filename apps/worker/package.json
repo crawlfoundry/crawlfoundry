@@ -1,0 +1,27 @@
+{
+  "name": "@crawlfoundry/worker",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    "./market": "./src/market.ts",
+    "./gateway": "./src/gateway/proxy.ts",
+    "./targets": "./src/gateway/targets.ts",
+    "./bridge": "./src/gateway/bridge.ts",
+    "./render-client": "./src/render-client.ts",
+    "./fetch-client": "./src/fetch-client.ts",
+    "./robots": "./src/gateway/robots.ts",
+    "./sample": "./src/sample.ts",
+    "./run": "./src/run.ts",
+    "./mail": "./src/mail.ts"
+  },
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "@crawlfoundry/core": "workspace:*",
+    "@crawlfoundry/database": "workspace:*",
+    "@redis/client": "6.4.0",
+    "@rgrove/parse-xml": "5.2.0",
+    "zod": "4.6.7"
+  }
+}

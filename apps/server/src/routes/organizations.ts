@@ -1,0 +1,277 @@
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { ApplyGlobalResponse } from 'hono/client'
+import { z } from 'zod'
+import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
+import {
+  ActivityPage,
+  OrganizationResult,
+  OrgView,
+  TeamView,
+  OrganizationAvailability,
+  OrganizationCommand,
+  CreateOrganization,
+  InvitationPreview,
+  InvitationSignup,
+  InvitationTicket,
+} from '@crawlfoundry/contracts/organization'
+import { Timeline, TimelineRequest } from '@crawlfoundry/contracts/activity'
+import {
+  SiteTransferCommand,
+  SiteTransferResult,
+  SiteTransfers,
+} from '@crawlfoundry/contracts/site-transfer'
+import { AvailableBalance, Funds } from '@crawlfoundry/contracts/funds'
+import { BillingReport, BillingRequest } from '@crawlfoundry/contracts/billing-report'
+import {
+  BillingProfile,
+  CheckoutBook,
+  CheckoutCommand,
+  CheckoutResult,
+} from '@crawlfoundry/contracts/checkout'
+import { Fault, organizationService } from '@crawlfoundry/core'
+import { hashPassword, type Sessions } from '../auth.ts'
+import type { Services } from '../services.ts'
+import { input, respond, type FailureStatus } from '../transport.ts'
+
+export function organizationRoutes(
+  { db, actor }: Services,
+  auth: Sessions,
+  key: Buffer,
+  samplePayments?: Buffer,
+) {
+  const org = organizationService(db, key, samplePayments)
+  function check(req: Request) {
+    if (new URL(req.url).search) throw new Fault('invalid_request')
+    if (req.headers.has('authorization')) throw new Fault('forbidden')
+  }
+  function session(req: Request, scoped = true) {
+    check(req)
+    if (!req.headers.get('X-Crawl-Session') || (scoped && !req.headers.get('X-Crawl-Access')))
+      throw new Fault('forbidden')
+    return actor(req)
+  }
+  async function optional(req: Request) {
+    check(req)
+    if (req.headers.has('X-Crawl-Session')) return session(req, false)
+    const existing = await auth.actor(req.headers).catch((e: unknown) => {
+      if (e instanceof Fault && e.code === 'unauthorized') return undefined
+      throw e
+    })
+    if (existing) throw new Fault('forbidden')
+    return undefined
+  }
+  const id = (raw: string) => input(OrganizationId, raw)
+  const site = new Hono()
+    .basePath('/api/v1/organizations/:organizationId')
+    .get('/', async (c) =>
+      respond(
+        c,
+        OrgView,
+        await org.view(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/site-transfers', async (c) =>
+      respond(
+        c,
+        SiteTransfers,
+        await org.transfers(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .post(
+      '/site-transfers',
+      validator('json', (raw) => input(SiteTransferCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          SiteTransferResult,
+          await org.transfer(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/team', async (c) =>
+      respond(
+        c,
+        TeamView,
+        await org.team(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/balance', async (c) =>
+      respond(
+        c,
+        AvailableBalance,
+        await org.balance(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/funds', async (c) =>
+      respond(
+        c,
+        Funds,
+        await org.funds(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .post(
+      '/billing-report',
+      validator('json', (raw) => input(BillingRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          BillingReport,
+          await org.billingReport(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/billing-profile', async (c) =>
+      respond(
+        c,
+        BillingProfile,
+        await org.billingProfile(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/checkouts/:page', async (c) =>
+      respond(
+        c,
+        CheckoutBook,
+        await org.checkoutBook(
+          await session(c.req.raw),
+          id(c.req.param('organizationId')),
+          input(z.coerce.number().int().min(1).max(10000), c.req.param('page')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/checkouts',
+      validator('json', (raw) => input(CheckoutCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          CheckoutResult,
+          await org.checkoutAction(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/timeline',
+      validator('json', (raw) => input(TimelineRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          Timeline,
+          await org.timeline(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/activity/:page', async (c) =>
+      respond(
+        c,
+        ActivityPage,
+        await org.activity(
+          await session(c.req.raw),
+          id(c.req.param('organizationId')),
+          input(z.coerce.number().int().min(1).max(10000), c.req.param('page')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/change',
+      validator('json', (raw) => input(OrganizationCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          OrganizationResult,
+          await org.change(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+  const actions = new Hono()
+    .basePath('/api/v1')
+    .post(
+      '/organizations',
+      validator('json', (raw) => input(CreateOrganization, raw)),
+      async (c) =>
+        respond(
+          c,
+          OrganizationResult,
+          await org.create(await session(c.req.raw, false), c.req.valid('json')),
+          200,
+        ),
+    )
+    .post(
+      '/operator/organizations',
+      validator('json', (raw) => input(OrganizationAvailability, raw)),
+      async (c) =>
+        respond(
+          c,
+          OrganizationAvailability,
+          await org.availability(await session(c.req.raw, false), c.req.valid('json').enabled),
+          200,
+        ),
+    )
+    .post(
+      '/invitations/preview',
+      validator('json', (raw) => input(InvitationTicket, raw)),
+      async (c) =>
+        respond(
+          c,
+          InvitationPreview,
+          await org.preview(await optional(c.req.raw), c.req.valid('json').token),
+          200,
+        ),
+    )
+    .post(
+      '/invitations/accept',
+      validator('json', (raw) => input(InvitationTicket, raw)),
+      async (c) =>
+        respond(
+          c,
+          OrganizationResult,
+          await org.join(await session(c.req.raw, false), c.req.valid('json').token),
+          200,
+        ),
+    )
+    .post(
+      '/invitations/register',
+      validator('json', (raw) => input(InvitationSignup, raw)),
+      async (c) => {
+        if (await optional(c.req.raw)) throw new Fault('forbidden')
+        const body = c.req.valid('json')
+        const { email, result } = await org.register(body, hashPassword)
+        const cookies = await auth.login({ email, password: body.password }, c.req.raw.headers)
+        for (const cookie of cookies) c.header('Set-Cookie', cookie, { append: true })
+        return respond(c, OrganizationResult, result, 200)
+      },
+    )
+  return new Hono().route('/', site).route('/', actions)
+}
+export type OrganizationApi = ApplyGlobalResponse<
+  ReturnType<typeof organizationRoutes>,
+  { [K in FailureStatus]: { json: Problem } }
+>

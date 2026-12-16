@@ -1,0 +1,44 @@
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.account-identity > svg {
+  color: var(--blue);
+  background: var(--blue-bg);
+  width: 42px;
+  height: 42px;
+  padding: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.account-identity strong {
+  display: block;
+  font-size: 1rem;
+  font-weight: 580;
+}
+.account-panel .settings-fields {
+  max-width: 100%;
+}
+.account-panel .field {
+  max-width: 480px;
+}
+.account-panel .setting-item:first-of-type {
+  border-top: 0;
+}
+.account-panel [role='alert'] {
+  color: var(--red);
+}
+.account-panel [role='status'] {
+  color: var(--teal);
+}
+.account-panel .btn {
+  white-space: normal;
+}
+@media (max-width: 1030px) {
+  .account-panel :is(input, button) {
+    scroll-margin-block: calc(var(--header) + 12px) calc(90px + env(safe-area-inset-bottom));
+  }
+}

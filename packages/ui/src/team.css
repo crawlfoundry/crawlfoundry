@@ -1,0 +1,299 @@
+.tm-page {
+  container: team / inline-size;
+}
+.tm-page .btn,
+.tm-dialog .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tm-page.stack {
+  gap: 20px;
+}
+.tm-table.panel {
+  border-radius: 14px;
+}
+.tm-table .toolbar {
+  justify-content: space-between;
+  padding: 10px 16px;
+}
+.tm-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  min-height: 28px;
+  font-size: 13px;
+  color: var(--teal);
+  background: var(--teal-bg);
+  border-radius: 99px;
+  font-weight: 520;
+}
+.tm-table .field {
+  flex: 0 1 17rem;
+  min-width: 0;
+}
+.tm-table .field input {
+  width: 100%;
+}
+.tm-table table {
+  table-layout: auto;
+  font-size: 13px;
+}
+.tm-table :is(td, th) {
+  padding: 4px 12px;
+  height: 38px;
+}
+.tm-table :is(td, th):first-child {
+  padding-left: 16px;
+  width: 100%;
+}
+.tm-table th {
+  height: 34px;
+  font-size: 12.5px;
+  padding-block: 0;
+}
+.tm-table :is(td, th):not(:first-child) {
+  white-space: nowrap;
+}
+.tm-table :is(td, th).number {
+  padding-right: 16px;
+}
+.tm-table tr:not(.row-detail) > :last-child {
+  display: none;
+}
+.tm-table .tm-name.btn {
+  font: inherit;
+  text-align: left;
+  justify-content: flex-start;
+  color: inherit;
+  padding: 0;
+  min-height: 29px;
+}
+.tm-name bdi {
+  min-width: 0;
+}
+.tm-name svg {
+  visibility: hidden;
+  color: var(--teal);
+  width: 14px;
+}
+.tm-table tr:hover .tm-name svg,
+.tm-name:focus-visible svg {
+  visibility: visible;
+}
+.tm-table .row-detail td {
+  border-top: 0;
+  background: var(--inset);
+  padding: 6px 16px 12px;
+}
+.tm-expanded {
+  display: grid;
+  gap: 10px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+}
+.tm-expanded dt {
+  color: var(--sub);
+  font-weight: 500;
+  font-size: 12px;
+}
+.tm-expanded dd {
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+@container team (min-width:310px) {
+  .tm-expanded .tm-mail {
+    grid-column: span 2;
+  }
+}
+.tm-count {
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.tm-details,
+.tm-role {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tm-role {
+  font-size: 0.9rem;
+}
+.tm-invitations {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.tm-invitations li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: var(--gap);
+  align-items: center;
+  padding: 14px var(--pad);
+}
+.tm-invitations li + li,
+.tm-admin {
+  border-top: 1px solid var(--line);
+}
+.tm-dialog {
+  overflow-wrap: anywhere;
+}
+dialog[open]:has(form.tm-dialog) {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(form.tm-dialog) .dialog-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+form.tm-dialog.stack {
+  min-height: 0;
+  gap: 0;
+}
+form.tm-dialog > .actions {
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.tm-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding: var(--pad);
+}
+.tm-failure {
+  padding: 8px var(--pad);
+}
+.tm-scroll > fieldset,
+.tm-targets {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+}
+.tm-scroll > fieldset.stack {
+  gap: 14px;
+}
+.tm-dialog :is(.field, .field input, .select) {
+  width: 100%;
+  min-width: 0;
+}
+.tm-targets legend {
+  font-size: 0.94rem;
+  font-weight: 520;
+  margin-bottom: 8px;
+}
+.tm-targets .field {
+  margin-bottom: 6px;
+}
+.tm-checks {
+  display: grid;
+  max-height: min(185px, 24dvh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: var(--control);
+  margin-bottom: 6px;
+}
+.tm-checks .check-control {
+  padding: 4px 6px;
+  border-radius: 4px;
+  min-height: 34px;
+}
+.tm-checks .check-control:hover {
+  background: var(--hover);
+}
+.tm-admin {
+  padding-top: 14px;
+}
+.tm-dialog [role='alert'],
+.tm-dialog .btn.tm-remove,
+.tm-invitations .btn.tm-remove {
+  color: var(--red);
+}
+.tm-dialog .btn.primary.tm-destructive {
+  background: var(--red);
+  color: var(--surface);
+}
+.tm-link {
+  display: block;
+  padding: 12px;
+  border-radius: var(--control);
+  border: 1px solid var(--line);
+  background: var(--inset);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@container team (max-width:56rem) {
+  .tm-table :is(td, th).number {
+    display: none;
+  }
+  .tm-table tr:not(.row-detail) > :last-child {
+    display: table-cell;
+    width: 48px;
+    padding: 0 12px 0 0;
+    font-size: 0;
+  }
+  .tm-table tr .btn.ghost {
+    color: var(--sub);
+    padding: 0;
+    width: 36px;
+    height: 36px;
+  }
+  .tm-table tr .btn.ghost[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+  .tm-table tr:has(.btn[aria-expanded='true']) td {
+    background: var(--hover);
+  }
+}
+@container team (max-width:44rem) {
+  .tm-invitations li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tm-table .field {
+    flex-grow: 1;
+  }
+}
+@container team (max-width:38rem) {
+  .tm-page .page-heading > .actions {
+    width: 100%;
+  }
+  .tm-page .page-heading .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+  .tm-chip {
+    min-height: 34px;
+    font-size: 12px;
+  }
+  .tm-table .wide-cell {
+    display: none;
+  }
+  .tm-table th {
+    height: 44px;
+  }
+  .tm-table td {
+    height: 48px;
+    padding-inline: 8px;
+  }
+  .tm-table :is(th, td):nth-child(2) {
+    min-width: min(124px, 35cqi);
+    white-space: normal;
+  }
+  .tm-table tr:not(.row-detail) > :last-child {
+    width: 56px;
+    padding-right: 16px;
+  }
+  .tm-table tr .btn.ghost {
+    width: 40px;
+    height: 40px;
+  }
+  .tm-table .tm-name.btn {
+    min-height: 38px;
+  }
+  .tm-name svg {
+    display: none;
+  }
+}

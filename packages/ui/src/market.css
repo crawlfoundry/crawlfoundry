@@ -1,0 +1,21 @@
+.mk-picker {
+  padding-block: 4px;
+  min-width: 0;
+}
+.mk-picker .select {
+  max-width: min(100%, 30rem);
+}
+.mk-picker .select select {
+  text-overflow: ellipsis;
+}
+.mk-import .mk-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.mk-import textarea {
+  font:
+    0.875rem/1.5 'IBM Plex Mono',
+    monospace;
+}

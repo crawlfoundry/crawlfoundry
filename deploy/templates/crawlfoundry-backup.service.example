@@ -1,0 +1,12 @@
+[Unit]
+Description=Create and restore-test an encrypted Crawl Foundry snapshot
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/mnt/backup/crawlfoundry
+
+[Service]
+Type=oneshot
+User=crawlfoundry
+UMask=0077
+ExecStart=/usr/bin/node /opt/crawlfoundry/dist/cf.mjs snapshot --home /srv/crawlfoundry/site --directory /mnt/backup/crawlfoundry --key /srv/keys/crawlfoundry.key
+TimeoutStartSec=2h

@@ -1,0 +1,84 @@
+import { verifyPackage } from './release-package.ts'
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { z } from 'zod'
+
+function output(program: string, args: string[]) {
+  const result = spawnSync(program, args, { encoding: 'utf8', windowsHide: true, timeout: 30000 })
+  if (result.status !== 0) return undefined
+  return result.stdout.trim()
+}
+const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
+function tree(root: string) {
+  const checksum = createHash('sha256')
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => {
+      if (!e.isDirectory() && !e.isFile()) throw new Error('Unsupported file in release')
+      return e.isFile()
+    })
+    .map((e) => join(e.parentPath, e.name).replaceAll('\\', '/'))
+    .sort()) {
+    checksum.update(entry + '\0' + hash(entry) + '\n')
+  }
+  return checksum.digest('hex')
+}
+const gaps: string[] = []
+const fail = (reason: string) => gaps.push(reason)
+const commit = output('git', ['rev-parse', '--verify', 'HEAD'])
+if (!commit) fail('No source commit to verify')
+if (output('git', ['status', '--porcelain']) !== '') fail('Working tree differs from the release commit')
+if (commit && output('gitleaks', ['git', '--no-banner', '--redact']) === undefined)
+  fail('History scan unavailable or failed')
+if (output('docker', ['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}']) !== 'linux/amd64')
+  fail('Linux amd64 Docker engine unavailable')
+if (!output('docker', ['compose', 'version', '--short'])) fail('Docker Compose unavailable')
+const keys = process.env.CF_RELEASE_PUBLIC_KEY
+const dir = process.env.CF_RELEASE_EVIDENCE
+try {
+  const { version } = z
+    .object({ version: z.string() })
+    .parse(JSON.parse(readFileSync('package.json', 'utf8')))
+  const index = readFileSync('apps/web/dist/index.html', 'utf8')
+  if (!index.includes('name="cf-release" content="' + version + '"')) fail('Web version mismatch')
+  const expected = {
+    version,
+    commit,
+    web: tree('apps/web/dist'),
+    migrations: tree('packages/database/migrations'),
+    lock: hash('pnpm-lock.yaml'),
+  }
+  if (!dir || !keys) {
+    fail('Provide a signed release record and its independent verification key')
+    fail('Missing installation, upgrade, both proxies, network and restore evidence')
+    fail('Missing tested client, load and seven-day endurance evidence')
+  } else {
+    const data = verifyPackage(dir, keys, (ref, field) =>
+      output('docker', ['image', 'inspect', '--format', field, ref]),
+    )
+    if (
+      data.commit !== expected.commit ||
+      data.version !== expected.version ||
+      data.web !== expected.web ||
+      data.lock !== expected.lock ||
+      data.migrations !== expected.migrations
+    )
+      fail('Release inputs do not match this checkout')
+    if (hash(join(dir, 'measurements.jsonl')) !== data.load.observations)
+      fail('Observation digest mismatch')
+    for (const [name, ref] of Object.entries(data.images)) {
+      if (
+        output('docker', ['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', ref]) !==
+        'linux/amd64'
+      )
+        fail('Missing local image for ' + name)
+    }
+  }
+} catch {
+  fail('Missing, invalid or unsigned release inputs')
+}
+if (gaps.length) {
+  for (const reason of gaps) console.error('BLOCKED · ' + reason)
+  process.exitCode = 1
+} else console.log('Release record, local artifacts and runtime verified')

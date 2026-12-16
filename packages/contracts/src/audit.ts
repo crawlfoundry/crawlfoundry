@@ -1,0 +1,350 @@
+import { z } from 'zod'
+import { Provider, SourceFailure } from './sources.ts'
+import { StoredAppearance } from './account.ts'
+import { Directory } from './organization.ts'
+import { TrafficReport, GoogleReport, SavedPeriods } from './monitoring.ts'
+import {
+  auditPageLimit,
+  unverifiedPageLimit,
+  defaultPageLimit,
+  pageLimitChoices,
+  CrawlScope,
+  depthLimit,
+  includeLimit,
+  excludeLimit,
+  PagePath,
+  PublicCadence,
+  PublicHttpsOrigin,
+} from './fetch.ts'
+import {
+  AuditId,
+  OperationId,
+  WorkspaceId,
+  Identity,
+  Revision,
+  Site,
+  PackageId,
+  OrganizationId,
+} from './access.ts'
+
+export const AuditInput = z.strictObject({ workspaceId: WorkspaceId, auditId: AuditId })
+export type AuditInput = z.infer<typeof AuditInput>
+export { auditPageLimit, unverifiedPageLimit, defaultPageLimit, pageLimitChoices }
+// JavaScript rendering samples templates. Each page may take the full renderer
+// time limit plus its script requests at one per second, so keep it small.
+export const renderPageLimit = 10
+// One public request per second plus robots refreshes and analysis. The owner
+// window of a confirmed run covers this budget. Mirrored in jobs.run_budget().
+export function auditRunBudget(input: { pageLimit: number; render?: true | undefined }) {
+  return input.render ? 30_000 + 30_000 * input.pageLimit : 90_000 + 1_500 * input.pageLimit
+}
+const PageLimit = z.int().min(1).max(auditPageLimit)
+export const StartInput = z.strictObject({
+  mode: z.enum(['sample', 'http', 'export']),
+  packageId: PackageId.optional(),
+  pageLimit: z.int().min(1).max(unverifiedPageLimit),
+})
+export type StartInput = z.infer<typeof StartInput>
+const publicOptions = {
+  scope: CrawlScope.optional(),
+  render: z.literal(true).optional(),
+  sitemap: z.literal(true).optional(),
+  // Opt-in resource status for one confirmed public HTML run. Never part of
+  // StartInput, a series, a profile, rendering or a recheck.
+  assets: z.literal(true).optional(),
+}
+function withinScope(input: {
+  pageLimit: number
+  render?: true | undefined
+  sitemap?: true | undefined
+  scope?: CrawlScope | undefined
+  packageId?: string | undefined
+  assets?: true | undefined
+}) {
+  return (
+    (!input.render || input.pageLimit <= renderPageLimit) &&
+    (!(input.sitemap || input.scope) || (!input.packageId && input.pageLimit > 1)) &&
+    (!input.assets || (!input.render && !input.packageId))
+  )
+}
+export const AuditJobInput = StartInput.extend({ pageLimit: PageLimit, ...publicOptions }).refine(
+  (input) =>
+    (!(input.render || input.sitemap || input.scope || input.assets) || input.mode === 'http') &&
+    withinScope(input),
+)
+export type AuditJobInput = z.infer<typeof AuditJobInput>
+export const PublicApproval = z.strictObject({
+  approvalId: z.uuid(),
+  version: z.int().positive(),
+  origin: PublicHttpsOrigin,
+})
+export type PublicApproval = z.infer<typeof PublicApproval>
+const PublicRequest = PublicApproval.extend({
+  pageLimit: PageLimit,
+  packageId: PackageId.optional(),
+  confirmed: z.literal(true),
+})
+export const PublicAudit = PublicRequest.extend(publicOptions).refine(withinScope)
+export type PublicAudit = z.infer<typeof PublicAudit>
+// A series stores its own selection. Rendering and rechecks stay single-run only.
+// Series keep their earlier page limit until schedules get their own package.
+export const seriesPageLimit = 25
+const seriesOptions = { scope: publicOptions.scope, sitemap: publicOptions.sitemap }
+const PublicPlan = PublicRequest.omit({ packageId: true }).extend({
+  pageLimit: z.int().min(1).max(seriesPageLimit),
+  requestId: z.uuid(),
+  cadence: PublicCadence,
+  firstAt: z.int().positive().multipleOf(60_000),
+  runs: z.int().min(2).max(7),
+  zone: z.literal('UTC'),
+  ...seriesOptions,
+})
+export const PublicSchedule = PublicPlan.refine(withinScope)
+export type PublicSchedule = z.infer<typeof PublicSchedule>
+const PublicSlot = z.strictObject({
+  plannedAt: z.int().positive(),
+  state: z.enum([
+    'scheduled',
+    'checking',
+    'queued',
+    'running',
+    'completed',
+    'missed',
+    'blocked',
+    'stopped',
+    'failed',
+    'cancelled',
+  ]),
+  reason: z
+    .enum(['expired', 'capacity', 'authority', 'offline', 'proof', 'unavailable', 'timeout'])
+    .nullable(),
+})
+export const PublicStatus = z.strictObject({
+  workspaceId: WorkspaceId,
+  rendering: z.literal(true).optional(),
+  approval: PublicApproval.extend({
+    method: z.enum(['google', 'file']),
+    property: z.string().max(512).nullable(),
+    expiresAt: z.int().positive(),
+    cadence: PublicCadence.optional(),
+    schedule: PublicPlan.pick({
+      firstAt: true,
+      pageLimit: true,
+      runs: true,
+      zone: true,
+      scope: true,
+      sitemap: true,
+    })
+      .extend({ slots: z.array(PublicSlot).min(2).max(7) })
+      .optional(),
+    state: z.enum(['ready', 'offline', 'expired', 'revoked', 'blocked']),
+  }).nullable(),
+})
+export type PublicStatus = z.infer<typeof PublicStatus>
+export const exportBytes = 4 * 1024 * 1024
+// A static upload stays within one request body.
+export const exportPageLimit = 25
+export const ExportPath = PagePath.pipe(
+  z.string().refine((path) => {
+    const clean = decodeURIComponent(path)
+    return (
+      !clean.includes('/.') &&
+      !clean.includes('//') &&
+      (clean.endsWith('/') ||
+        (clean.endsWith('.html') &&
+          !clean.endsWith('/index.html') &&
+          PagePath.safeParse(path.slice(0, -5)).success))
+    )
+  }),
+)
+const ExportFile = z.strictObject({
+  path: ExportPath,
+  html: z
+    .string()
+    .min(1)
+    .max(524288)
+    .refine(
+      (v) => new TextEncoder().encode(v).byteLength <= 524288 && v.isWellFormed() && !v.includes('\0'),
+    ),
+})
+export const SiteImport = StartInput.extend({
+  mode: z.literal('export'),
+  subset: z.literal(true).optional(),
+  pageLimit: z.int().min(1).max(exportPageLimit),
+  files: z.array(ExportFile).min(1).max(exportPageLimit),
+})
+  .refine(({ files }) => {
+    const paths = new Set(files.map((item) => item.path))
+    return paths.has('/') && paths.size === files.length
+  })
+  .refine((body) => new TextEncoder().encode(JSON.stringify(body)).length <= exportBytes)
+export type SiteImport = z.infer<typeof SiteImport>
+export const RequestKey = z.uuid()
+export const CancelAudit = z.strictObject({ confirmed: z.literal(true) })
+export type CancelAudit = z.infer<typeof CancelAudit>
+export const JobMessage = z.strictObject({ v: z.literal(1), operationId: OperationId })
+export const Accepted = z.strictObject({
+  operationId: OperationId,
+  statusPath: z.string().regex(/^\/api\/v1\/workspaces\/[a-f0-9-]+\/operations\/[a-f0-9-]+$/),
+})
+export type Accepted = z.infer<typeof Accepted>
+export const OperationState = z.enum([
+  'queued',
+  'running',
+  'acceptance_unknown',
+  'completed',
+  'cancelled',
+  'blocked',
+  'unresolved',
+  'failed',
+])
+export type OperationState = z.infer<typeof OperationState>
+export const Operation = z.strictObject({
+  operationId: OperationId,
+  packageId: PackageId.nullable(),
+  workspaceId: WorkspaceId,
+  status: OperationState,
+  canCancel: z.boolean().optional(),
+  cancelRequested: z.boolean().optional(),
+  createdAt: z.int().positive(),
+  // Running crawl only: pages checked so far and pages known to the bounded queue.
+  progress: z
+    .strictObject({
+      checked: z.int().nonnegative().max(auditPageLimit),
+      planned: z.int().nonnegative().max(auditPageLimit),
+    })
+    .nullable()
+    .optional(),
+  auditId: AuditId.nullable(),
+  reason: z
+    .enum([
+      'reconcile',
+      'access_changed',
+      'timed_out',
+      'check_failed',
+      'fetch_denied',
+      'robots',
+      'unreachable',
+      'oversize',
+      'unsupported',
+      'busy',
+      'interrupted',
+    ])
+    .nullable(),
+})
+export type Operation = z.infer<typeof Operation>
+export const JobCounts = z.partialRecord(OperationState, z.int().nonnegative())
+export type JobCounts = z.infer<typeof JobCounts>
+export const JobCursor = z
+  .string()
+  .regex(
+    /^(?:before|after)\.[01]\.[1-9][0-9]{0,14}\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.[a-f0-9]{64}$/,
+  )
+export const JobQuery = z
+  .strictObject({
+    view: Site.shape.accessRevision,
+    history: z.boolean(),
+    organizationId: OrganizationId.optional(),
+    workspaceId: WorkspaceId.optional(),
+    cursor: JobCursor.optional(),
+    status: OperationState.optional(),
+    term: z
+      .string()
+      .trim()
+      .max(254)
+      .refine((v) => v.isWellFormed() && !v.includes('\0'))
+      .optional(),
+  })
+  .refine((value) => !value.history || !!value.workspaceId)
+export type JobQuery = z.infer<typeof JobQuery>
+export const jobsPerPage = 20
+export const JobPage = z.strictObject({
+  total: z.int().nonnegative(),
+  rows: z.array(Operation).max(jobsPerPage),
+  previous: JobCursor.nullable(),
+  next: JobCursor.nullable(),
+})
+export type JobPage = z.infer<typeof JobPage>
+export const AuditSummary = z.strictObject({
+  auditId: AuditId,
+  workspaceId: WorkspaceId,
+  domain: Site.shape.domain,
+  revision: Revision,
+  source: z.enum(['sample', 'http', 'export', 'rendered']),
+  publicHttps: z.literal(true).optional(),
+  renderFallback: z.literal(true).optional(),
+  crawlLimits: z
+    .strictObject({
+      maxDepth: z.int().min(1).max(depthLimit).optional(),
+      included: z.int().min(0).max(includeLimit),
+      excluded: z.int().min(0).max(excludeLimit),
+    })
+    .optional(),
+  checkedAt: z.int().positive(),
+  pageLimit: PageLimit,
+  pagesChecked: z.int().nonnegative(),
+  findingCount: z.int().nonnegative(),
+  warningCount: z.int().nonnegative(),
+  coverage: z.enum(['complete', 'partial']),
+  // Present only for a partial public HTML audit published from progress
+  // saved before its worker stopped. Readers omit it in every other case.
+  interrupted: z.literal(true).optional(),
+  nextAction: z.enum(['review_findings', 'repeat_audit']),
+})
+export type AuditSummary = z.infer<typeof AuditSummary>
+import { Feature } from './modules.ts'
+const captured = z.strictObject({
+  management: z
+    .strictObject({
+      provider: Provider,
+      permitted: z.boolean(),
+      restored: z.boolean(),
+      failure: SourceFailure.nullable(),
+      receivedAt: z.int().positive().nullable(),
+    })
+    .optional(),
+  history: SavedPeriods.optional(),
+  fetchedAt: z.int().nonnegative().nullable(),
+  stale: z.boolean(),
+})
+export const SiteIndicators = z.strictObject({
+  traffic: captured
+    .extend({
+      current: TrafficReport.shape.current.nullable(),
+      previous: TrafficReport.shape.previous,
+      measuredThrough: TrafficReport.shape.measuredThrough,
+    })
+    .optional(),
+  search: captured
+    .extend({
+      current: GoogleReport.shape.current.nullable(),
+      previous: GoogleReport.shape.previous,
+      partial: z.boolean().optional(),
+    })
+    .optional(),
+})
+export const WorkspaceOverview = Site.extend({
+  indicators: SiteIndicators.optional(),
+  receivedAudits: z.array(AuditId).min(1).optional(),
+  modules: z.array(Feature).optional(),
+  origin: z.url().max(280).nullable(),
+  httpReady: z.boolean(),
+  offline: z.literal(true).optional(),
+  displayName: z.string().min(1).max(100).optional(),
+  pageLimit: PageLimit.optional(),
+  latest: AuditSummary.nullable(),
+  operations: z.array(Operation),
+  counts: JobCounts.optional(),
+  canAddSite: z.literal(true).optional(),
+})
+export type WorkspaceOverview = z.infer<typeof WorkspaceOverview>
+export const Dashboard = z.strictObject({
+  directory: Directory.optional(),
+  appearance: StoredAppearance.optional(),
+  orgAccess: Site.shape.accessRevision.optional(),
+  orgRevision: Site.shape.accessRevision.optional(),
+  identity: Identity,
+  sites: z.array(WorkspaceOverview),
+  view: Site.shape.accessRevision.optional(),
+})
+export type Dashboard = z.infer<typeof Dashboard>

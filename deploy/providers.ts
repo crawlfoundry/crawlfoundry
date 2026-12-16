@@ -1,0 +1,217 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, unlinkSync, openSync, closeSync, constants, fstatSync, readFileSync } from 'node:fs'
+import { BlockList, isIP } from 'node:net'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { GoogleConfig } from '@crawlfoundry/contracts/google'
+import { DirectAutocomplete } from '@crawlfoundry/contracts/keywords'
+import { outboundPolicy } from '@crawlfoundry/contracts/network'
+import { localFile } from './files.ts'
+import { createMarketLibrary, libraryBytes } from '@crawlfoundry/core/market-library'
+import { productionSupplier, supplierSecret } from '@crawlfoundry/core/market-supplier-secret'
+
+const { AllowedOrigin } = outboundPolicy({ BlockList, isIP })
+const Settings = z
+  .strictObject({
+    external: z.boolean().optional(),
+    marketLibrary: z.literal(true).optional(),
+    marketSupplier: z.literal(true).optional(),
+    google: GoogleConfig.optional(),
+    autocomplete: z
+      .union([
+        z.strictObject({
+          address: AllowedOrigin.refine((value) => value.startsWith('https://')),
+          token: z
+            .string()
+            .min(32)
+            .max(4096)
+            .regex(/^[!-~]+$/),
+        }),
+        z.strictObject({ direct: DirectAutocomplete }),
+      ])
+      .optional(),
+  })
+  .refine(
+    (value) =>
+      (value.external || !!value.autocomplete || value.marketLibrary === true) &&
+      ((!value.google && !value.marketSupplier) || value.external),
+  )
+
+export type ProviderSettings = z.infer<typeof Settings>
+
+// Only this non-secret selection is part of the installation and its update journal.
+export const ProviderSet = z
+  .strictObject({
+    id: z.uuid(),
+    external: z.boolean(),
+    google: z.boolean(),
+    suggestions: z.boolean(),
+    marketLibrary: z.literal(true).optional(),
+    marketSupplier: z.literal(true).optional(),
+    direct: DirectAutocomplete.optional(),
+  })
+  .refine(
+    (value) =>
+      (value.external || value.suggestions || value.marketLibrary === true) &&
+      ((!value.google && !value.marketSupplier) || value.external) &&
+      (!value.direct || value.suggestions),
+  )
+export type ProviderSet = z.infer<typeof ProviderSet>
+
+export function providerTemplates(set?: ProviderSet) {
+  return [
+    ...(set?.external ? ['providers.yaml'] : []),
+    ...(set?.marketLibrary ? ['market-library.yaml'] : []),
+    ...(set?.marketSupplier ? ['market-supplier.yaml'] : []),
+    ...(set?.suggestions ? ['suggestions.yaml'] : []),
+  ]
+}
+export function providerServices(set?: ProviderSet) {
+  return [...(set?.marketSupplier ? ['market'] : []), ...(set?.suggestions ? ['suggestions'] : [])]
+}
+
+export async function readProviders(input: AsyncIterable<unknown>) {
+  try {
+    let length = 0
+    const chunks: Buffer[] = []
+    for await (const part of input) {
+      if (!Buffer.isBuffer(part) || (length += part.byteLength) > 16384) throw new Error()
+      chunks.push(part)
+    }
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+    return Settings.parse(JSON.parse(raw))
+  } catch {
+    // Invalid JSON and schema diagnostics may contain credentials.
+    throw new Error(
+      'Invalid provider configuration. Supply a private UTF-8 JSON document of at most 16 KiB.',
+    )
+  }
+}
+
+type Secret = 'providers' | 'suggestions' | 'market-library' | 'market-supplier'
+function path(home: string, name: Secret, id: string) {
+  return join(home, 'secrets', name + '-' + z.uuid().parse(id))
+}
+export function removeProviderFiles(home: string, set?: ProviderSet) {
+  if (!set) return
+  const files = [
+    ...(set.external ? [path(home, 'providers', set.id)] : []),
+    ...(set.marketLibrary ? [path(home, 'market-library', set.id)] : []),
+    ...(set.marketSupplier ? [path(home, 'market-supplier', set.id)] : []),
+    ...(set.suggestions ? [path(home, 'suggestions', set.id)] : []),
+  ]
+  for (const file of files) if (existsSync(file)) unlinkSync(file)
+}
+
+type Target = { home: string; epoch: string; origin: string }
+
+function readPrivateJson(file: string, limit: number, forbidden: number): unknown {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = fstatSync(fd)
+    if (
+      !info.isFile() ||
+      info.size > limit ||
+      (process.platform !== 'win32' && (info.mode & forbidden) !== 0)
+    )
+      throw new Error()
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd)))
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export function prepareProviders(instance: Target, input: ProviderSettings) {
+  return stage(instance, input)
+}
+
+export function prepareAutocomplete(
+  instance: Target & { providers?: ProviderSet | undefined },
+  enabled: boolean,
+): ProviderSet | undefined {
+  const current = instance.providers
+  if (enabled && current?.suggestions && !current.direct)
+    throw new Error('Disable the current autocomplete gateway before selecting direct suggestions.')
+  if (enabled === !!current?.suggestions) return current
+  if (!enabled && !current?.external && !current?.marketLibrary) return undefined
+
+  // Only rotate the active, validated copies. An operator may have edited the original import.
+  const input: ProviderSettings = {
+    external: !!current?.external,
+    marketLibrary: current?.marketLibrary,
+    marketSupplier: current?.marketSupplier,
+    autocomplete: enabled ? { direct: 'google-web' } : undefined,
+  }
+  if (current?.external) {
+    try {
+      const { google } = z
+        .strictObject({
+          ...binding(instance, current),
+          external: z.literal(true),
+          google: GoogleConfig.optional(),
+        })
+        .parse(readPrivateJson(path(instance.home, 'providers', current.id), 16384, 0o022))
+      if (!!google !== current.google) throw new Error()
+      input.google = google
+    } catch {
+      throw new Error('Unable to prepare private provider files')
+    }
+  }
+  return stage(instance, input, current)
+}
+
+function binding(instance: Target, set: ProviderSet) {
+  return {
+    id: z.literal(set.id),
+    epoch: z.literal(instance.epoch),
+    origin: z.literal(instance.origin),
+  }
+}
+
+function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet) {
+  const { home, epoch, origin } = instance
+  const id = randomUUID()
+  const { external, google, autocomplete } = input
+  const set = ProviderSet.parse({
+    id,
+    external: !!external,
+    google: !!google,
+    suggestions: !!autocomplete,
+    ...(input.marketLibrary && { marketLibrary: true }),
+    ...(input.marketSupplier && { marketSupplier: true }),
+    ...(autocomplete && 'direct' in autocomplete ? { direct: autocomplete.direct } : {}),
+  })
+  const staged: string[] = []
+  function save(name: Secret, value: unknown) {
+    const file = path(home, name, id)
+    localFile(file, JSON.stringify(value) + '\n', 0o444)
+    staged.push(file)
+  }
+  try {
+    if (external) save('providers', { id, epoch, origin, external, google })
+    if (autocomplete) save('suggestions', autocomplete)
+    if (input.marketSupplier) {
+      const config = previous
+        ? supplierSecret(previous.id, origin, epoch).parse(
+            readPrivateJson(path(home, 'market-supplier', previous.id), 24576, 0o022),
+          ).config
+        : productionSupplier.parse(readPrivateJson(join(home, 'market-supplier.json'), 16384, 0o077))
+      save('market-supplier', { id, origin, epoch, config })
+    }
+    if (input.marketLibrary) {
+      const entries = previous
+        ? z
+            .strictObject({ ...binding(instance, previous), entries: z.unknown() })
+            .parse(
+              readPrivateJson(path(home, 'market-library', previous.id), libraryBytes + 8192, 0o022),
+            ).entries
+        : readPrivateJson(join(home, 'market-library.json'), libraryBytes, 0o077)
+      createMarketLibrary(entries, { external: !!external })
+      save('market-library', { id, origin, epoch, entries })
+    }
+    return set
+  } catch {
+    for (const file of staged) unlinkSync(file)
+    throw new Error('Unable to prepare private provider files')
+  }
+}

@@ -1,0 +1,177 @@
+import { z } from 'zod'
+import { AuditId, OperationId, PackageId, Site, WorkspaceId } from './access.ts'
+import { JobQuery, Operation, OperationState, jobsPerPage } from './audit.ts'
+import { KeywordId, Phrase } from './keywords.ts'
+import { BudgetUsage } from './order-money.ts'
+import { Measurement, OrderState } from './keyword-orders.ts'
+import { DocumentId, SnapshotInfo } from './documents.ts'
+import { MarketReport } from './market-reports.ts'
+
+export const OrderKind = z.enum([
+  'audit',
+  ...Measurement.options,
+  'domainSnapshot',
+  'marketLinks',
+  'visibility',
+])
+export type OrderKind = z.infer<typeof OrderKind>
+export const OrderOrigin = z.enum(['manual', 'schedule'])
+export type OrderOrigin = z.infer<typeof OrderOrigin>
+export const OrderStatus = z.enum([...OperationState.options, 'partial', 'waiting', 'checking'])
+export type OrderStatus = z.infer<typeof OrderStatus>
+const count = z.int().nonnegative()
+const instant = z.int().nonnegative()
+const cents = count.nullable()
+const usd = z
+  .string()
+  .regex(/^\d+(?:\.\d+)?$/)
+  .nullable()
+const base = {
+  operationId: OperationId,
+  workspaceId: WorkspaceId,
+  createdAt: instant,
+  mine: z.boolean(),
+  origin: OrderOrigin,
+}
+const purchase = {
+  simulated: z.boolean(),
+  priceVersion: count,
+  maximumCents: count,
+  chargedCents: cents,
+  finishedAt: instant.nullable(),
+  sentAt: instant.nullable(),
+  nextCheckAt: instant.nullable(),
+}
+export const Order = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...base,
+    kind: z.literal('audit'),
+    status: OperationState,
+    detail: z.strictObject({
+      channel: z.literal('audit'),
+      auditId: AuditId.nullable(),
+      packageId: PackageId.nullable(),
+      reason: Operation.shape.reason,
+      cancelRequested: z.boolean(),
+      startedAt: instant.nullable(),
+      finishedAt: instant.nullable(),
+      priceVersion: count.nullable(),
+      maximumCents: cents,
+      chargedCents: cents,
+      releasedCents: cents,
+    }),
+  }),
+  z.strictObject({
+    ...base,
+    kind: Measurement,
+    status: OrderState,
+    detail: z.strictObject({
+      ...purchase,
+      targets: z
+        .array(
+          z.strictObject({
+            id: KeywordId,
+            phrase: Phrase,
+            market: z.string().length(2),
+            language: z.string().length(2),
+            device: z.enum(['desktop', 'mobile']),
+          }),
+        )
+        .max(100)
+        .nullable(),
+      channel: z.enum(['cloud', 'selfhost', 'connect']),
+      depth: count.nullable(),
+      requested: count,
+      cached: count,
+      delivered: count,
+      externalUsd: usd,
+      actualUsd: usd,
+      budget: BudgetUsage.optional(),
+      campaignId: z.uuid().nullable(),
+      scheduledAt: instant.nullable(),
+    }),
+  }),
+  z
+    .strictObject({
+      ...base,
+      kind: z.enum(['domainSnapshot', 'marketLinks']),
+      status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved']),
+      detail: z.strictObject({
+        ...purchase,
+        channel: z.literal('market'),
+        externalUsd: usd.unwrap().optional(),
+        actualUsd: usd.optional(),
+        budget: BudgetUsage.optional(),
+        domain: SnapshotInfo.shape.domain,
+        market: SnapshotInfo.shape.market,
+        from: z.iso.date(),
+        to: z.iso.date(),
+        rows: count,
+        refresh: z.boolean(),
+        documentId: DocumentId.nullable(),
+        report: MarketReport.optional(),
+        seriesId: z.uuid().optional(),
+        scheduledAt: instant.optional(),
+      }),
+    })
+    // A scheduled domain query always carries its series and UTC slot as one pair.
+    // A manual order carries neither.
+    .refine(({ origin, detail }) => {
+      const planned = detail.seriesId !== undefined
+      return planned === (detail.scheduledAt !== undefined) && planned === (origin === 'schedule')
+    }),
+  z.strictObject({
+    ...base,
+    kind: z.literal('visibility'),
+    status: z.enum(['running', 'completed', 'failed']),
+    detail: z.strictObject({
+      channel: z.literal('visibility'),
+      answerId: z.uuid().nullable(),
+      promptId: z.uuid().nullable(),
+      model: z.string().max(100),
+      failure: z.enum(['unavailable', 'invalid', 'interrupted', 'revoked']).nullable(),
+      finishedAt: instant.nullable(),
+      maximumCents: z.literal(0),
+      chargedCents: z.literal(0),
+      priceVersion: z.null(),
+    }),
+  }),
+])
+export type Order = z.infer<typeof Order>
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+export const OrderCursor = z
+  .string()
+  .regex(
+    new RegExp(
+      '^(?:before|after)[.][01][.][0-9]{1,15}[.]' +
+        uuid +
+        '[.](?:' +
+        OrderKind.options.join('|') +
+        ')[.]' +
+        uuid +
+        '[.][a-f0-9]{64}$',
+    ),
+  )
+export const OrderQuery = z.strictObject({
+  view: Site.shape.accessRevision,
+  workspaceId: JobQuery.shape.workspaceId,
+  organizationId: JobQuery.shape.organizationId,
+  term: JobQuery.shape.term,
+  receipt: OperationId.optional(),
+  status: OrderStatus.optional(),
+  kind: OrderKind.optional(),
+  origin: OrderOrigin.optional(),
+  mine: z.boolean().optional(),
+  cursor: OrderCursor.optional(),
+})
+export type OrderQuery = z.infer<typeof OrderQuery>
+export const OrderCounts = z.partialRecord(OrderStatus, count)
+export type OrderCounts = z.infer<typeof OrderCounts>
+export const OrderPage = z.strictObject({
+  total: count,
+  counts: OrderCounts,
+  rows: z.array(Order).max(jobsPerPage),
+  previous: OrderCursor.nullable(),
+  next: OrderCursor.nullable(),
+})
+export type OrderPage = z.infer<typeof OrderPage>

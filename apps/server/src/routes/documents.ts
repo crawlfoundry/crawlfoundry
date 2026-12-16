@@ -1,0 +1,305 @@
+import { ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import type { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import {
+  MarketOffers,
+  MarketReceipt,
+  MarketSelection,
+  TakeMarket,
+  QuoteMarket,
+} from '@crawlfoundry/contracts/market-library'
+import {
+  buyMarket,
+  quoteMarket,
+  fetchMarket,
+  marketOffers,
+  takeMarket,
+  marketSeriesService,
+  type MarketLibrary,
+} from '@crawlfoundry/core'
+import {
+  MarketSeries,
+  MarketSeriesCommand,
+  MarketSeriesPage,
+  QuoteMarketSeries,
+} from '@crawlfoundry/contracts/market-series'
+import { z } from 'zod'
+import {
+  SaveCheck,
+  Visibility,
+  VisibilityQuery,
+  VisibilityAction,
+  VisibilityState,
+} from '@crawlfoundry/contracts/visibility'
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { ApplyGlobalResponse } from 'hono/client'
+import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import {
+  Kind,
+  DocumentId,
+  Browse,
+  Index,
+  Stored,
+  Removed,
+  SaveDocument,
+  DeleteDocument,
+} from '@crawlfoundry/contracts/documents'
+import {
+  Fault,
+  type VisibilityService,
+  visibility,
+  browseDocuments,
+  readDocument,
+  storeDocument,
+  deleteDocument,
+} from '@crawlfoundry/core'
+import type { Services } from '../services.ts'
+import { input, respond, type FailureStatus } from '../transport.ts'
+
+const SeriesPage = z.strictObject({ page: z.int().min(1).max(9999) })
+
+export function documentRoutes(
+  { db, actor }: Services,
+  runs: VisibilityService,
+  library?: MarketLibrary,
+  supplier?: MarketSupplier,
+) {
+  const series = marketSeriesService(db, supplier)
+  return new Hono()
+    .basePath('/api/v1/workspaces/:workspaceId/documents')
+    .use('*', async (c, next) => {
+      if (new URL(c.req.url).search) throw new Fault('invalid_request')
+      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+        throw new Fault('forbidden')
+      await next()
+    })
+    .post(
+      '/visibility-runs',
+      validator('json', (raw) => input(VisibilityAction, raw)),
+      async (c) =>
+        respond(
+          c,
+          VisibilityState,
+          await runs.change(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            c.req.raw.signal,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/visibility',
+      validator('json', (raw) => input(VisibilityQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          Visibility,
+          await visibility(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/market-offers',
+      validator('json', (raw) => input(MarketSelection, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketOffers,
+          await marketOffers(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            library,
+            supplier,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/quote-market',
+      validator('json', (raw) => input(QuoteMarket, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketQuote,
+          await quoteMarket(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            supplier,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/market-series',
+      validator('json', (raw) => input(SeriesPage, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketSeriesPage,
+          await series.list(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json').page,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/preview-market-series',
+      validator('json', (raw) => input(QuoteMarketSeries, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketSeries,
+          await series.preview(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/change-market-series',
+      validator('json', (raw) => input(MarketSeriesCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketSeries,
+          await series.change(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/buy-market',
+      validator('json', (raw) => input(ConfirmMarket, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketOrder,
+          await buyMarket(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            supplier,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/take-market',
+      validator('json', (raw) => input(TakeMarket, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketReceipt,
+          await takeMarket(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            library,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/fetch-market',
+      validator('json', (raw) => input(TakeMarket, raw)),
+      async (c) =>
+        respond(
+          c,
+          MarketReceipt,
+          await fetchMarket(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+            library,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/browse',
+      validator('json', (raw) => input(Browse, raw)),
+      async (c) =>
+        respond(
+          c,
+          Index,
+          await browseDocuments(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/:kind/:id', async (c) =>
+      respond(
+        c,
+        Stored,
+        await readDocument(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          input(Kind, c.req.param('kind')),
+          input(DocumentId, c.req.param('id')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/save',
+      validator('json', (raw) => input(SaveDocument.or(SaveCheck), raw)),
+      async (c) =>
+        respond(
+          c,
+          Stored,
+          await storeDocument(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/remove',
+      validator('json', (raw) => input(DeleteDocument, raw)),
+      async (c) =>
+        respond(
+          c,
+          Removed,
+          await deleteDocument(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+}
+export type DocumentApi = ApplyGlobalResponse<
+  ReturnType<typeof documentRoutes>,
+  { [K in FailureStatus]: { json: Problem } }
+>

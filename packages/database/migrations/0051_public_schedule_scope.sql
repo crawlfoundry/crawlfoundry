@@ -1,0 +1,4 @@
+ALTER TABLE "app"."public_https_schedule" ADD COLUMN "scope" jsonb;--> statement-breakpoint
+ALTER TABLE "app"."public_https_schedule" ADD COLUMN "sitemap" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "app"."public_https_schedule" ADD CONSTRAINT "public_schedule_scope" CHECK (("app"."public_https_schedule"."scope" is null or (jsonb_typeof("app"."public_https_schedule"."scope")='object' and "app"."public_https_schedule"."scope"<>'{}'::jsonb))
+        and ("app"."public_https_schedule"."page_limit">1 or ("app"."public_https_schedule"."scope" is null and not "app"."public_https_schedule"."sitemap")));

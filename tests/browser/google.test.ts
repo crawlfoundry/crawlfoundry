@@ -1,0 +1,331 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { Client } from 'pg'
+import { openDatabase } from '@crawlfoundry/database'
+import { authorizedHttps } from '@crawlfoundry/database/testing'
+import { getOperation, policy, startAudit } from '@crawlfoundry/core'
+import { processAudit } from '@crawlfoundry/core/worker'
+import { WorkPackage } from '@crawlfoundry/contracts/evidence'
+import { samples } from '@crawlfoundry/worker/sample'
+import { accessibility } from './checks.ts'
+import { googleFixture } from '../google.ts'
+import { product } from './product.ts'
+
+await test('Google consent returns to the right site, requires explicit property selection, and renders actual data only', async () => {
+  const { providers, calls, property, map, url, scope, state } = googleFixture()
+  const requests: string[] = []
+  await using p = await product(providers, (args) => {
+    const grant = args.get('scope')
+    requests.push(grant ?? '')
+    return grant === scope.gsc ? 'fixture-gsc' : 'fixture-ga4'
+  })
+  const { page, site, visible, screens, click, accept, dialog } = p
+  const website = site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a
+  await page.goto(website)
+  await visible('Beispieldaten · alpenrad.de')
+  await click('Search Console verbinden')
+  await visible('Google-Testmodus')
+  await dialog.getByLabel('Name für diesen Zugang').fill('Meine Agentur')
+  await screens('google-consent')
+  await accept('Mit Google verbinden')
+  await visible('Google-Konto verbunden. Wähle jetzt die passende Property.')
+  assert.equal(new URL(page.url()).origin, site.origin)
+  assert.ok(page.url().includes(site.fixture.a))
+  assert.ok(!page.url().includes('state=') && !page.url().includes('code='))
+  await accept('Properties abrufen')
+  await dialog.getByLabel('Property auswählen').waitFor()
+  assert.equal(await dialog.getByLabel('Property auswählen').inputValue(), property)
+  assert.equal(await dialog.locator('option').count(), 2)
+  await screens('google-property')
+  await accept('Property verbinden')
+  await dialog.waitFor({ state: 'hidden' })
+  await visible('rosen pflegen')
+  await visible('Sitemaps')
+  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
+  assert.equal(await page.getByText('e-bike kaufen').count(), 0)
+  assert.equal(page.url().includes('google='), false)
+  assert.doesNotMatch(await page.locator('body').innerText(), /private-gsc|fixture-access/)
+  await screens('google-report')
+  const beforeMaps = calls.length
+  await click('Sitemaps abrufen')
+  await page
+    .locator('.gi-maps')
+    .getByText(/^Abgerufen am/)
+    .waitFor()
+  assert.ok(calls.length > beforeMaps)
+  await click('Tagesabruf')
+  await dialog.getByText('09:20 UTC').waitFor()
+  await accept('Tagesabruf aktivieren')
+  await click('Täglich · 09:20 UTC')
+  await dialog.getByText('Nächster Termin').waitFor()
+  await screens('google-daily-on')
+  await page.keyboard.press('Escape')
+  const callsBeforeCoverage = calls.length
+  const coveragePage = site.origin + '/#/berichte?entry=messung&site=' + site.fixture.a
+  await page.goto(coveragePage)
+  await visible('1 von 2 Quellen mit Messwerten für die Auswahl')
+  await page.getByText(/^Nächster Termin · /).waitFor()
+  assert.equal(calls.length, callsBeforeCoverage)
+  await page.goto(website)
+  await click(map)
+  await dialog.getByRole('heading', { name: 'Sitemap', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  const keep = page.getByRole('checkbox', { name: 'Im Prüfverlauf dieser Website speichern' })
+  assert.equal(await keep.isChecked(), false)
+  await keep.check()
+  const addresses = page.getByLabel('Öffentliche URLs, eine pro Zeile')
+  await addresses.fill(url)
+  const retry = page.getByRole('button', { name: 'Erneut versuchen', exact: true })
+  await page.route('**/google/inspect', (route) => route.abort(), { times: 1 })
+  await click('Indexstatus abrufen')
+  await retry.waitFor()
+  await keep.uncheck()
+  await retry.waitFor({ state: 'hidden' })
+  await keep.check()
+  await click('Indexstatus abrufen')
+  await page.locator('summary').filter({ hasText: url }).click()
+  await visible('Gecrawlt und indexiert')
+  await visible('Letzter Crawl')
+  await screens('google-inspected')
+  const history = page.locator('.gi-history')
+  await history.getByRole('button', { name: url, exact: true }).waitFor()
+  const before = calls.length
+  await page.goto(site.origin + '/#/audit?ansicht=index&site=' + site.fixture.a)
+  await history.getByRole('button', { name: url, exact: true }).click()
+  await dialog.getByText('Gültig').waitFor()
+  await accept('Zur Prüfung übernehmen')
+  assert.equal(await addresses.inputValue(), url)
+  assert.equal(calls.length, before)
+  await addresses.fill(url + '\n' + url + '/rot')
+  state.inspectionVerdict = 'NEUTRAL'
+  await keep.check()
+  await click('Indexstatus abrufen')
+  await history.getByText('2 von 2 URLs').waitFor()
+  const after = calls.length
+  await history.getByRole('combobox').selectOption('changed')
+  await history.getByText('1 von 2 URLs').waitFor()
+  await history.getByRole('button', { name: url, exact: true }).click()
+  await dialog.getByText('Ausgeschlossen').waitFor()
+  await dialog.getByText('Gültig').waitFor()
+  await screens('google-index-comparison')
+  await page.keyboard.press('Escape')
+  const waiting = Promise.withResolvers<void>()
+  const go = Promise.withResolvers<void>()
+  await page.route(
+    '**/google/history',
+    async (route) => {
+      waiting.resolve()
+      await go.promise
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await click('Verlauf exportieren')
+  await waiting.promise
+  try {
+    assert.ok(await history.getByLabel('URL filtern').isDisabled())
+    assert.ok(await history.getByRole('combobox').isDisabled())
+  } finally {
+    go.resolve()
+  }
+  await retry.waitFor()
+  await history.getByRole('combobox').selectOption('all')
+  await retry.waitFor({ state: 'hidden' })
+  await history.getByLabel('URL filtern').fill('/rot')
+  await page.route('**/google/history', (route) => route.abort(), { times: 1 })
+  await click('Verlauf exportieren')
+  await retry.waitFor()
+  await history.getByLabel('URL filtern').fill('')
+  await retry.waitFor({ state: 'hidden' })
+  await history.getByRole('combobox').selectOption('changed')
+  const file = page.waitForEvent('download')
+  await click('Verlauf exportieren')
+  const rows: Buffer[] = []
+  for await (const chunk of await (await file).createReadStream()) rows.push(chunk as Buffer)
+  const csv = Buffer.concat(rows).toString('utf8')
+  assert.ok(csv.includes(url) && csv.includes('Gültig') && csv.includes('Ausgeschlossen'))
+  assert.doesNotMatch(csv, /\/rot|private|fixture|Gecrawlt/)
+  assert.equal(calls.length, after)
+  await screens('google-index-saved')
+  delete state.inspectionVerdict
+  const { a, owner } = site.fixture
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
+  try {
+    await authorizedHttps(site, admin, worker)
+    const sample = samples(undefined, ({ path }) =>
+      Promise.resolve({
+        ok: true,
+        path,
+        html:
+          path === '/'
+            ? '<a href="/rosen">Rosen</a><a href="/rosen/rot">Rot</a><a href="/rosen/gelb">Gelb</a>'
+            : '<h1>Rosen</h1>',
+        status: 200,
+        redirects: 0,
+      }),
+    )
+    const { operationId } = await startAudit(site.db, owner, a, randomUUID(), {
+      mode: 'http',
+      pageLimit: 25,
+    })
+    await processAudit(worker, sample, operationId)
+    const { auditId } = await getOperation(site.db, owner, a, operationId)
+    assert.ok(auditId)
+    await page.goto(site.origin + '/#/audit?ansicht=urls&site=' + a + '&report=' + auditId)
+    await click('URLs für Google-Index wählen')
+    await dialog.getByText('0 von 3 gewählt').waitFor()
+    const pick = (path: string) => dialog.getByRole('checkbox', { name: path, exact: true })
+    await pick('/rosen').check()
+    await pick('/rosen/rot').check()
+    await pick('/rosen/gelb').check()
+    assert.ok(await pick('/').isDisabled())
+    await pick('/rosen/gelb').uncheck()
+    await dialog.getByText('2 von 3 gewählt').waitFor()
+    await accessibility(page)
+    await screens('google-index-picker')
+    await accept('Zur Prüfung übernehmen')
+    await addresses.waitFor()
+    assert.equal(await addresses.inputValue(), url + '\n' + url + '/rot')
+    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    assert.equal(await keep.isChecked(), false)
+    assert.equal(calls.length, after)
+    await page.goBack()
+    await click('Beleg ansehen · /rosen')
+    await page.locator('.gi-reading').getByText('Ausgeschlossen', { exact: true }).waitFor()
+    await page.locator('.gi-reading').getByText('Gültig', { exact: true }).waitFor()
+    await accessibility(page)
+    await screens('google-index-audit-url')
+    await click('In Google-Index öffnen')
+    await addresses.waitFor()
+    assert.equal(await addresses.inputValue(), url)
+    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    assert.equal(await keep.isChecked(), false)
+    assert.equal(calls.length, after)
+    await accessibility(page)
+    await page.goto(website)
+    const table = page.locator('.measure-table')
+    const select = (name: string) => table.getByRole('button', { name, exact: true }).click()
+    await select('Seiten')
+    await select(url)
+    await accept('Für die Indexprüfung übernehmen')
+    await page.waitForURL(/ansicht=index/)
+    assert.equal(await addresses.inputValue(), url)
+    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    await page.reload()
+    assert.equal(await addresses.inputValue(), '')
+    await page.goBack()
+    await select('rosen pflegen')
+    await accept('Kombination ansehen')
+    await select(url)
+    await accept('Befunde im Audit öffnen')
+    const create = page.getByRole('button', {
+      name: 'Arbeitspaket anlegen · Seitentitel fehlt · /rosen',
+      exact: true,
+    })
+    await create.waitFor()
+    assert.doesNotMatch(page.url(), /rosen|garten|pflegen|term=/)
+    const route = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+    assert.equal(route.get('report'), auditId)
+    assert.equal(route.get('auditDetail'), 'findings')
+    const created = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/work-packages'),
+    )
+    await create.click()
+    const task = WorkPackage.parse(await (await created).json())
+    assert.equal(task.before.state, 'retained')
+    assert.equal(task.before.auditId, auditId)
+    assert.equal(task.before.snapshot?.urlId, route.get('url'))
+    assert.equal(task.before.snapshot?.path, '/rosen')
+    assert.equal(task.before.snapshot?.rule, 'title_missing')
+    await visible('Manuell umgesetzt')
+    assert.ok(page.url().includes(task.packageId))
+    assert.equal(calls.length, after)
+  } finally {
+    await admin.end()
+    await worker.close()
+  }
+  await page.goto(website)
+  await visible('2 von 2 URLs')
+  await click('Google-Zugang wechseln')
+  await accept('Anderes Konto hinzufügen')
+  await dialog.getByLabel('Name für diesen Zugang').fill('Redaktion')
+  await accept('Mit Google verbinden')
+  await visible('Google-Konto verbunden. Wähle jetzt die passende Property.')
+  await accept('Properties abrufen')
+  await dialog.getByLabel('Property auswählen').waitFor()
+  assert.equal(await dialog.locator('option').count(), 1)
+  state.empty = true
+  await accept('Property verbinden')
+  await dialog.waitFor({ state: 'hidden' })
+  await visible('rosen pflegen')
+  await page.reload()
+  await visible('rosen pflegen')
+  await page.locator('.gi-history-empty').waitFor()
+  await page.locator('.measure-table').getByRole('button', { name: 'Seiten', exact: true }).click()
+  await page.locator('.measure-table').getByRole('button', { name: url, exact: true }).click()
+  await dialog.getByText(url, { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('heading', { name: 'Site Audit' }).count(), 0)
+  assert.equal(await dialog.getByRole('button', { name: 'Für die Indexprüfung übernehmen' }).count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(await history.count(), 0)
+  assert.equal(await page.getByText('Täglich · 09:20 UTC').count(), 0)
+  state.empty = false
+  await page.goto(coveragePage)
+  await page.getByText(/^Warte auf den ersten erfolgreichen Abruf des neuen Zugangs/).waitFor()
+  await visible('0 von 2 Quellen mit Messwerten für die Auswahl')
+  const beforeResearch = calls.length
+  await page.goto(site.origin + '/#/keywords?site=' + site.fixture.a)
+  await visible('Erster Abruf mit dem neuen Zugang steht aus.')
+  assert.doesNotMatch(await page.locator('.kwr-area').innerText(), /rosen pflegen|alpenrad.de/i)
+  assert.equal(calls.length, beforeResearch)
+  await page.goto(website)
+  await click('Verbindung trennen')
+  await accept('Verbindung trennen')
+  await visible('Beispieldaten · alpenrad.de')
+  await click('Besucher')
+  await click('Monitoring einrichten')
+  await dialog.getByRole('button', { name: /Google Analytics 4/ }).click()
+  await accept('Weiter')
+  await dialog.getByLabel('Name für diesen Zugang').fill('Statistik')
+  await accept('Mit Google verbinden')
+  await visible('Google-Konto verbunden. Wähle jetzt die passende Property.')
+  await accept('Properties abrufen')
+  await dialog.getByLabel('Property auswählen').waitFor()
+  assert.equal(await dialog.getByLabel('Property auswählen').inputValue(), '42')
+  await accept('Property verbinden')
+  await visible('Google Analytics 4')
+  await visible('16')
+  await screens('analytics-connected')
+  await page.goto(site.origin + '/#/einstellungen?s=connections&site=' + site.fixture.a)
+  await visible('Garten Analytics')
+  await screens('connection-settings')
+  await click('Verbindungen der Organisation')
+  await visible('Meine Agentur')
+  await visible('Redaktion')
+  await visible('Statistik')
+  const matrix = page.locator('.org-sources')
+  await matrix.getByText(/Letzter Abruf/).waitFor()
+  assert.doesNotMatch(await matrix.innerText(), /Garten Analytics|Meine Agentur|Redaktion/)
+  await matrix.getByRole('combobox').selectOption('b')
+  assert.equal(await matrix.getByText('garten.example', { exact: true }).count(), 0)
+  await matrix.getByRole('combobox').selectOption('')
+  await screens('organization-accounts')
+  await click('Zugang entfernen')
+  await accept('Zugang entfernen')
+  await dialog.waitFor({ state: 'hidden' })
+  await page.reload()
+  await visible('Statistik')
+  assert.equal(
+    (await page.getByText('Meine Agentur', { exact: true }).count()) +
+      (await page.getByText('Redaktion', { exact: true }).count()),
+    1,
+  )
+  await matrix.getByRole('button', { name: /Google Analytics 4 · Besucher · garten.example/ }).click()
+  await visible('16')
+  assert.ok(page.url().includes('tab=besucher') && page.url().includes(site.fixture.a))
+  assert.deepEqual(requests, [scope.gsc, scope.gsc, scope.ga4])
+  p.clean()
+})

@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { type WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  type KeywordQuote,
+  QuoteRequest,
+  RateCard,
+  OrderId,
+  ConfirmOrder,
+  KeywordOrders,
+} from '@crawlfoundry/contracts/keyword-orders'
+import {
+  admissions,
+  connect,
+  modules,
+  keywords,
+  keywordOrders as orders,
+  settings,
+  type Database,
+  type Principal,
+  type Scope,
+} from '@crawlfoundry/database'
+import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
+import { rankCampaignService } from './rank-campaigns.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
+import { breakdown, preparePlan, purchaseKey, rateScope, validatePlan } from './keyword-quote.ts'
+
+export function keywordOrderService(base: Database, policy?: RateCard) {
+  const rates = policy ? RateCard.parse(policy) : undefined
+  // An expired tariff blocks purchases. Removing the profile also blocks
+  // delivery of its stored results, without hiding accounting receipts.
+  const enabled =
+    rates &&
+    (rates.simulated
+      ? !rates.direct
+      : rates.direct && rates.channel === 'selfhost' && !rates.connectTest)
+  const db =
+    rates && enabled
+      ? orders.withProfile(
+          base,
+          rateScope(rates),
+          rates.channel,
+          rates.connectTest ? rates.accountId : undefined,
+        )
+      : base
+  function current(s: Scope) {
+    if (!rates || !enabled || rates.validUntil <= Date.now()) return undefined
+    const grant = rates.direct
+    if (
+      grant &&
+      (grant.workspaceId !== s.site || grant.organizationId !== s.org || grant.customerId !== s.customer)
+    )
+      return undefined
+    return rates
+  }
+  function list(actor: Principal, site: WorkspaceId) {
+    return moduleQuery('keywords', db, actor, site, KeywordOrders, async (tx, s) => {
+      const canOrder = s.writable && (await settings.preferences(tx, s)).canManage
+      const active = !rates?.connectTest || (await connect.active(tx, s.org, rates.accountId))
+      return {
+        workspaceId: site,
+        enabled: !!current(s) && active,
+        rateValidUntil: canOrder && active ? current(s)?.validUntil : undefined,
+        canOrder,
+        simulated: rates?.simulated ?? false,
+        orders: canOrder ? await orders.history(tx, s) : [],
+      }
+    })
+  }
+
+  function quote(actor: Principal, site: WorkspaceId, raw: QuoteRequest): Promise<KeywordQuote> {
+    const request = QuoteRequest.parse(raw)
+    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
+      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      const card = current(s)
+      if (!card) throw new Fault('unavailable')
+      if (
+        card.connectTest &&
+        (request.kind !== 'metrics' || !(await connect.active(tx, s.org, card.accountId)))
+      )
+        throw new Fault('unavailable')
+      const ids = request.targets.map((t) => t.id)
+      const rows = await keywords.selected(tx, s, ids)
+      const keys = rows.map((row) => purchaseKey(s.site, request.kind, row))
+      const { measured, pending } = await orders.measured(
+        tx,
+        s,
+        ids,
+        rateScope(card),
+        card.channel,
+        request,
+        keys,
+      )
+      const plan = preparePlan(
+        s,
+        OrderId.parse(randomUUID()),
+        card,
+        request,
+        rows,
+        measured,
+        Date.now(),
+        pending,
+      )
+      if (plan.exposureCents) {
+        // A pending row belongs to another order. Its delivery can change
+        // the row version before this independent purchase is confirmed.
+        const quote = { ...plan.quote, items: plan.quote.items.filter((item) => !item.pending) }
+        if (!(await orders.offer(tx, s, { ...plan, quote }))) throw new Fault('limit_reached')
+        const availability = (await orders.availability(tx, s, [quote.id])).get(quote.id)
+        if (!availability) throw new Fault('conflict')
+        return { ...plan.quote, breakdown: breakdown(card, request), availability }
+      }
+      return plan.quote
+    })
+  }
+
+  async function admit(actor: Principal, site: WorkspaceId, key: string, input: ConfirmOrder) {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+    const consent = ConfirmOrder.parse(input)
+    const idem = z.uuid().parse(key)
+    const hash = digest(JSON.stringify([site, 'keyword.order', consent]))
+    const outcome = await workspaceCommand(db, actor, site, async (tx, s, queue) => {
+      const response = async () => {
+        const [value] = await orders.history(tx, s, consent.id)
+        if (!value) throw new Fault('forbidden')
+        return value
+      }
+      const prior = await orders.lockRequest(tx, s, consent.id, idem, hash)
+      if (!prior) throw new Fault('conflict')
+      if (prior.state === 'denied') return null
+      if (prior.state === 'replay') {
+        await modules.lock(tx, s, 'keywords')
+        return response()
+      }
+      const { plan } = prior
+      const q = plan.quote
+      const card = current(s)
+      if (
+        !card ||
+        q.id !== consent.id ||
+        q.organizationId !== s.org ||
+        q.workspaceId !== s.site ||
+        q.maximumCents !== consent.maximumCents ||
+        q.externalUsd !== consent.externalUsd ||
+        q.priceVersion !== consent.priceVersion
+      )
+        throw new Fault('conflict')
+      const state = await admissions.lockResources(tx, s, Date.now)
+      await modules.lock(tx, s, 'keywords')
+      const verified = await resolveScope(tx, site, 'start')
+      if (
+        verified.stamp !== s.stamp ||
+        verified.org !== s.org ||
+        verified.customer !== s.customer ||
+        verified.binding !== s.binding
+      )
+        throw new Fault('forbidden')
+      const ids = q.items.map((item) => item.id)
+      const rows = await keywords.selected(tx, s, ids)
+      const { measured } = await orders.measured(tx, s, ids, plan.scope, card.channel, q)
+      validatePlan(plan, card, rows, measured, Date.now())
+      const needed = { cents: q.maximumCents, jobs: 1, pages: 0 }
+      const allowed =
+        (card.connectTest
+          ? await connect.active(tx, s.org, card.accountId)
+          : state.available >= q.maximumCents) &&
+        state.limits.every((l) => l.unit === 'pages' || l.remaining >= needed[l.unit])
+      const decision = await orders.decide(tx, s, queue, idem, consent, allowed)
+      if (decision === 'conflict') throw new Fault('conflict')
+      return decision === 'denied' ? null : response()
+    })
+    if (!outcome) throw new Fault('limit_reached')
+    return outcome
+  }
+  return {
+    list,
+    quote,
+    admit,
+    db,
+    campaigns: rankCampaignService(db, rates?.connectTest ? () => undefined : current),
+  }
+}

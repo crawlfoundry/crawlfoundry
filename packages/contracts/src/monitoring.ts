@@ -1,0 +1,229 @@
+import { z } from 'zod'
+import { Day, Window, SearchValue, SearchDimension, VisitorDimension } from './analytics.ts'
+import { shortText } from './documents.ts'
+import { PeriodBinding } from './settings.ts'
+export { PeriodBinding }
+export * from './period-data.ts'
+
+export const AnalyticsProvider = z.enum([
+  'tracking',
+  'ga4',
+  'matomo',
+  'plausible',
+  'cloudflare',
+  'umami',
+])
+export type AnalyticsProvider = z.infer<typeof AnalyticsProvider>
+const quantity = z.int().nonnegative().nullable()
+const ratio = z.number().min(0).max(100).nullable()
+const seconds = z.number().min(0).nullable()
+export const AnalyticsValues = z.strictObject({
+  visitors: quantity,
+  visits: quantity,
+  views: quantity,
+  bounce: ratio,
+  duration: seconds,
+})
+export type AnalyticsValues = z.infer<typeof AnalyticsValues>
+export const AnalyticsDay = AnalyticsValues.extend({ date: Day })
+export type AnalyticsDay = z.infer<typeof AnalyticsDay>
+export const analyticsGroups = VisitorDimension.exclude(['date'])
+const Series = z.strictObject({
+  period: Window,
+  availableFrom: Day.optional(),
+  values: AnalyticsValues,
+  days: z.array(AnalyticsDay).max(550),
+})
+export const Ranked = z.strictObject({
+  name: shortText(500),
+  value: z.int().nonnegative(),
+  before: quantity,
+  share: ratio,
+})
+export type Ranked = z.infer<typeof Ranked>
+export const Rankings = z.partialRecord(analyticsGroups, z.array(Ranked).max(500))
+export type Rankings = z.infer<typeof Rankings>
+export const LatestVisit = z.strictObject({
+  at: z.int().positive(),
+  path: shortText(500),
+  views: quantity,
+  source: shortText(253).nullable(),
+  device: shortText(80).nullable(),
+  browser: shortText(80).nullable(),
+  city: shortText(120).nullable(),
+  os: shortText(80).nullable().optional(),
+  country: shortText(80).nullable().optional(),
+})
+export const RealTime = z.strictObject({
+  active: quantity,
+  today: AnalyticsValues,
+  last30: quantity,
+  visitors30: quantity.optional(),
+  pages: z
+    .array(z.strictObject({ path: shortText(500), views: z.int().nonnegative() }))
+    .max(5)
+    .optional(),
+  topPage: shortText(500).nullable(),
+  latest: z.array(LatestVisit).max(50),
+})
+export type RealTime = z.infer<typeof RealTime>
+export const VitalMetric = z.enum(['lcp', 'inp', 'cls', 'fcp', 'ttfb'])
+export type VitalMetric = z.infer<typeof VitalMetric>
+export const VitalDevice = z.enum([
+  'desktop',
+  'laptop',
+  'mobile',
+  'tablet',
+  'console',
+  'smarttv',
+  'wearable',
+  'embedded',
+  'xr',
+])
+export type VitalDevice = z.infer<typeof VitalDevice>
+// Timings are milliseconds. Layout shift is dimensionless. A missing series
+// is distinct from a successful read with gaps or no measurements.
+const p75 = z.number().nonnegative()
+const VitalDetail = z.strictObject({
+  count: quantity,
+  daily: z
+    .array(z.strictObject({ date: Day, p75: p75.nullable() }))
+    .max(550)
+    .nullable(),
+  devices: z
+    .array(z.strictObject({ device: VitalDevice, p75, count: z.int().positive().nullable() }))
+    .max(VitalDevice.options.length)
+    .nullable(),
+})
+export type VitalDetail = z.infer<typeof VitalDetail>
+export const Vitals = z.strictObject({
+  lcp: p75.nullable(),
+  inp: p75.nullable(),
+  cls: p75.nullable(),
+  fcp: p75.nullable().optional(),
+  ttfb: p75.nullable().optional(),
+  count: quantity,
+  details: z.record(VitalMetric, VitalDetail).optional(),
+})
+export type Vitals = z.infer<typeof Vitals>
+export const TrafficReport = z.strictObject({
+  kind: z.literal('traffic'),
+  measuredThrough: z.int().positive().optional(),
+  current: Series,
+  previous: Series.nullable(),
+  groups: Rankings,
+  events: z.array(Ranked).max(100).optional(),
+  byPage: z
+    .array(AnalyticsValues.extend({ path: shortText(500) }))
+    .max(10)
+    .optional(),
+  live: RealTime.nullable(),
+  vitals: Vitals.nullable(),
+  groupMetric: z.enum(['visitors', 'visits', 'views']),
+})
+export type TrafficReport = z.infer<typeof TrafficReport>
+
+export const SearchGroup = SearchDimension.exclude(['date', 'queryPage']).or(z.literal('type'))
+export type SearchGroup = z.infer<typeof SearchGroup>
+export const SearchResult = SearchValue.safeExtend({
+  name: shortText(1024),
+  previous: SearchValue.nullable(),
+})
+export type SearchResult = z.infer<typeof SearchResult>
+const GoogleSeries = z.strictObject({
+  period: Window,
+  availableFrom: Day.optional(),
+  values: SearchValue,
+  days: z.array(SearchValue.safeExtend({ date: Day })).max(550),
+})
+export const reportSpans = [7, 30, 60, 90, 180, 365, 480] as const
+// Existing requests and saved 28-day reports retain their original meaning.
+export const dashboardSpans = [...reportSpans, 28] as const
+export const DashboardSpan = z.literal(dashboardSpans)
+export type DashboardSpan = z.infer<typeof DashboardSpan>
+
+// Numeric keys are kept stable for stored reports and links. Long windows use calendar months.
+export function calendarMonths(span: DashboardSpan) {
+  return span === 7 || span === 28 ? 0 : span === 365 ? 12 : span / 30
+}
+
+export function dashboardStart(lastDay: number, span: DashboardSpan) {
+  const day = 86400000
+  const end = (Math.floor(lastDay / day) + 1) * day
+  const months = calendarMonths(span)
+  if (!months) return end - span * day
+  const exclusive = new Date(end)
+  const month = exclusive.getUTCMonth() - months
+  const year = exclusive.getUTCFullYear()
+  const max = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
+  return Date.UTC(year, month, Math.min(max, exclusive.getUTCDate()))
+}
+export const SavedPeriod = z.strictObject({ span: DashboardSpan, at: z.int().positive() })
+export type SavedPeriod = z.infer<typeof SavedPeriod>
+export const SavedPeriods = z.strictObject({
+  previousAccount: z.literal(true).optional(),
+  key: PeriodBinding,
+  canRefresh: z.boolean(),
+  saved: z.array(SavedPeriod).max(dashboardSpans.length),
+})
+export type SavedPeriods = z.infer<typeof SavedPeriods>
+export const Sitemap = z.strictObject({
+  path: shortText(1000),
+  submittedAt: z.int().positive().nullable(),
+  downloadedAt: z.int().positive().nullable(),
+  pending: z.boolean().nullable(),
+  errors: z.int().nonnegative().nullable(),
+  warnings: z.int().nonnegative().nullable(),
+  pages: z.int().nonnegative().nullable(),
+})
+export type Sitemap = z.infer<typeof Sitemap>
+export const SearchSection = z.union([SearchGroup, z.enum(['queryPage', 'date', 'previous'])])
+export type SearchSection = z.infer<typeof SearchSection>
+export const GoogleReport = z.strictObject({
+  unavailable: z.array(SearchSection).max(10).optional(),
+  limited: z.array(SearchSection).max(10).optional(),
+  kind: z.literal('search'),
+  current: GoogleSeries,
+  previous: GoogleSeries.nullable(),
+  queryPages: z
+    .array(SearchResult.safeExtend({ page: shortText(1024) }))
+    .max(2500)
+    .optional(),
+  groups: z.partialRecord(SearchGroup, z.array(SearchResult).max(5000)),
+  partial: z.boolean(),
+  // Older snapshots did not distinguish limited breakdowns from aggregate coverage.
+  totals: z.literal('direct').optional(),
+  sitemaps: z.array(Sitemap).max(100).nullable().optional(),
+})
+export type GoogleReport = z.infer<typeof GoogleReport>
+export const ReportData = z.discriminatedUnion('kind', [GoogleReport, TrafficReport])
+export type ReportData = z.infer<typeof ReportData>
+
+export const PeriodSeries = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('traffic'),
+    measuredThrough: TrafficReport.shape.measuredThrough,
+    breakdown: TrafficReport.omit({
+      kind: true,
+      current: true,
+      previous: true,
+      live: true,
+      vitals: true,
+      measuredThrough: true,
+    }).optional(),
+    current: Series,
+    previous: Series.nullable(),
+  }),
+  z.strictObject({
+    kind: z.literal('search'),
+    breakdown: GoogleReport.omit({
+      kind: true,
+      current: true,
+      previous: true,
+      sitemaps: true,
+    }).optional(),
+    current: GoogleSeries,
+    previous: GoogleSeries.nullable(),
+  }),
+])
+export type PeriodSeries = z.infer<typeof PeriodSeries>

@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { Problem } from '@crawlfoundry/contracts/access'
+import type { Local } from '../tools/local.ts'
+export const legacy = '2025-11-25'
+export const modern = '2026-07-28'
+type ReadGrant = { token: string; identity: { client: string } }
+export const readHeaders = (grant: ReadGrant) => ({
+  Authorization: 'Bearer ' + grant.token,
+  'X-Crawl-Client': grant.identity.client,
+})
+export async function expectProblem(response: Response, status: number) {
+  const raw = await response.text()
+  assert.equal(response.status, status, raw.slice(0, 200))
+  assert.doesNotMatch(raw, /internalTrace|internal_trace|password|stack|secret/)
+  assert.ok(Problem.safeParse(JSON.parse(raw)).success)
+}
+
+export async function login(t: Local, profile: string) {
+  const response = await fetch(t.origin + '/api/v1/login', {
+    method: 'POST',
+    headers: { origin: t.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ email: profile + '@demo.example', password: t.password }),
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { authenticated: true })
+  const cookie = response.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ')
+  assert.match(cookie, /cf\.session_token/)
+  return cookie
+}
+
+export async function connect(
+  t: Local,
+  version: typeof legacy | typeof modern,
+  grant: ReadGrant = t.fixture.grant,
+) {
+  const client = new Client(
+    { name: grant.identity.client, version: '1.0.0' },
+    {
+      versionNegotiation: { mode: version === modern ? { pin: modern } : 'legacy' },
+      supportedProtocolVersions: [version],
+    },
+  )
+  const transport = new StreamableHTTPClientTransport(new URL('/mcp', t.origin), {
+    requestInit: { headers: readHeaders(grant) },
+  })
+  await client.connect(transport)
+  assert.equal(client.getProtocolEra(), version === modern ? 'modern' : 'legacy')
+  assert.notEqual(client.getServerCapabilities()?.tools?.listChanged, true)
+  return client
+}

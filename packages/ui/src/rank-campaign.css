@@ -1,0 +1,39 @@
+.rc-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: end;
+}
+.rc-form .datetime-local input {
+  min-width: 0;
+  max-width: 100%;
+}
+.rc-entry {
+  overflow-wrap: anywhere;
+}
+.rc-entry + .rc-entry,
+.rc-history {
+  border-top: 1px solid var(--line);
+}
+.rc-history {
+  padding-top: var(--pad);
+}
+.rc-entry .feature-row {
+  flex-wrap: wrap;
+}
+.rc-terms .btn.link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rc-history summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.rc-history .ko-summary {
+  margin-bottom: var(--gap);
+}
+@media (max-width: 350px) {
+  .rc-inputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

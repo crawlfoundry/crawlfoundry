@@ -1,0 +1,200 @@
+.fa-row {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  align-items: start;
+}
+.cu-card .fa-row {
+  flex: 1 1 180px;
+}
+.fa-row .btn.fa-first {
+  min-height: 28px;
+  padding: 2px 0;
+  gap: 5px;
+  font-size: 0.86rem;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.fa-row .fa-first svg {
+  width: 14px;
+  flex: none;
+}
+.fa-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 7px;
+  min-width: 0;
+}
+.fa-entry .sub {
+  font-size: 0.86rem;
+}
+.audit-screen > .page-heading > .actions:has(> .fa-source) {
+  max-width: min(100%, 25rem);
+  justify-content: flex-end;
+  row-gap: 6px;
+}
+.audit-screen > .page-heading .fa-source {
+  order: 1;
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+.fa-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.88rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fa-source svg {
+  width: 16px;
+  flex: none;
+}
+.fa-confirm.stack {
+  gap: 14px;
+}
+.fa-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.fa-target .site-mark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+.fa-target strong {
+  display: block;
+}
+.fa-scope summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.fa-scope[open] summary {
+  margin-bottom: 12px;
+}
+.fa-scope .field textarea {
+  min-height: 4.5rem;
+}
+.fa-confirm .export-box {
+  padding: 12px;
+}
+.fa-confirm .select,
+.fa-confirm .select select {
+  min-width: 0;
+  width: 100%;
+}
+.fa-confirm .select select {
+  text-overflow: ellipsis;
+}
+.fa-confirm .file-trigger {
+  padding: 10px;
+}
+.fa-confirm .fa-info {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.fa-confirm .fa-error {
+  display: flex;
+  align-items: start;
+  gap: 7px;
+  font-size: 0.91rem;
+  font-weight: 500;
+  color: var(--red);
+}
+.fa-error svg {
+  margin-top: 2px;
+  width: 16px;
+  flex: none;
+}
+.fa-preview summary {
+  overflow-wrap: anywhere;
+  padding-block: 4px;
+}
+.fa-confirm .fa-preview ul {
+  padding: 0;
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.fa-preview li {
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-block: 5px;
+  font-size: 0.93rem;
+  gap: 12px;
+}
+.fa-preview li .sub {
+  white-space: nowrap;
+}
+.fa-confirm .fa-clear.btn {
+  min-height: 28px;
+  padding: 2px 0;
+  font-size: 0.88rem;
+  gap: 5px;
+  align-self: flex-start;
+}
+.fa-clear svg {
+  width: 14px;
+}
+@container (max-width: 480px) {
+  .fa-confirm.stack {
+    gap: 12px;
+  }
+}
+
+.fa-confirm .fa-choice {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 0;
+  margin: 4px 0;
+  border: none;
+}
+.fa-choice legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+.fa-patterns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+.fa-confirm .fa-choice :is(.fa-paths, .pages) {
+  margin: 0;
+  padding: 0;
+}
+.fa-confirm .fa-paths {
+  max-height: 192px;
+  overflow: auto;
+  border-block: 1px solid var(--line);
+}
+.fa-paths li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 7px 4px;
+}
+.fa-paths li + li {
+  border-top: 1px solid var(--line);
+}
+.fa-paths .check-control {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fa-paths .sub {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fa-choice .btn.link {
+  min-height: 28px;
+  padding-block: 0;
+}

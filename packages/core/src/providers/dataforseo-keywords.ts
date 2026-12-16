@@ -1,0 +1,60 @@
+import type { KeywordSource } from '../keyword-worker.ts'
+import { products } from './dataforseo-products.ts'
+import { dataAccount } from './dataforseo-client.ts'
+import { keywordRates } from './dataforseo-config.ts'
+import { findReceipts } from './dataforseo-lookup.ts'
+import type { KeywordDataBatch, prepareKeywordData } from './keyword-data.ts'
+import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { decimal, units } from '../amount.ts'
+import { MarketSupplier } from './market-supplier.ts'
+import type { Transport } from './provider-http.ts'
+
+// Keep credentials out of the serializable tariff and reject copied or fabricated live sources.
+const accounts = new WeakMap<KeywordSource, ReturnType<typeof dataAccount>>()
+
+export function keywordSource(config: MarketSupplier, send?: Transport): KeywordSource | undefined {
+  const supplier = MarketSupplier.parse(config)
+  const rates = keywordRates(supplier)
+  if (!rates?.direct) return undefined
+  Object.freeze(rates.direct)
+  const source = Object.freeze({ rates: Object.freeze(rates) })
+  accounts.set(source, dataAccount(supplier, send))
+  return source
+}
+
+export function keywordAccount(source: KeywordSource) {
+  return accounts.get(source)
+}
+
+export async function recoverKeywords(
+  send: Transport,
+  request: ReturnType<typeof prepareKeywordData>,
+  sentAt: number,
+): Promise<KeywordDataBatch | null> {
+  const { tags: subjects, metrics, matchesReceipt } = request
+  const tags = [...new Set(subjects.map((row) => row.tag))]
+  const path = (metrics ? products.metrics : products.serp).path
+  const receipts = await findReceipts(send, path, tags, sentAt)
+  if (!receipts) return null
+  for (const { status, tag, metadata } of receipts) {
+    if (!matchesReceipt(tag, metadata)) return null
+    const complete = ['20000', '40102', '40106'].includes(status)
+    if (!complete && (metrics || !['20100', '40601', '40602'].includes(status))) return null
+  }
+  const byTag = new Map(receipts.map((row) => [row.tag, row]))
+  // Count each task once, even when one Labs invoice covers the entire keyword list.
+  const total = receipts.reduce((sum, row) => sum + units(row.costUsd), 0n)
+  return {
+    costUsd: DecimalAmount.parse(decimal(total)),
+    items: subjects.map(({ id, tag }) => {
+      const row = byTag.get(tag)
+      if (!row) throw new Error('Missing keyword receipt')
+      return {
+        id,
+        // A Labs Live receipt proves cost, but contains no deliverable observation.
+        state: metrics ? 'failed' : 'pending',
+        ticket: { id, tag, taskId: row.id, costUsd: row.costUsd },
+      }
+    }),
+  }
+}

@@ -1,0 +1,54 @@
+import type { AnalyticsDay, PeriodSeries } from './monitoring.ts'
+
+type Value = number | null
+const day = 86_400_000
+export const calendarDay = (time: number) => new Date(time).toISOString().slice(0, 10)
+export const shiftDay = (date: string, n: number) => calendarDay(Date.parse(date) + n * day)
+export const windowDays = (period: { from: string; to: string }) =>
+  1 + (Date.parse(period.to) - Date.parse(period.from)) / day
+
+// A missing date is a gap. It must not be plotted as a measured zero.
+export function dailyReadings<T extends { date: string }>(days: T[], from: string, size: number) {
+  const values = new Map<string, T | undefined>()
+  for (const entry of days) values.set(entry.date, values.has(entry.date) ? undefined : entry)
+  return Array.from({ length: size }, (_, i) => values.get(shiftDay(from, i)))
+}
+
+export function knownTotal(values: Value[]) {
+  return values.length && values.every((value) => value !== null)
+    ? values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+    : null
+}
+
+function perVisit(days: AnalyticsDay[], field: 'bounce' | 'duration', visits: Value) {
+  if (!visits) return null
+  const weighted = knownTotal(
+    days.map((d) =>
+      d.visits === 0 ? 0 : d.visits !== null && d[field] !== null ? d[field] * d.visits : null,
+    ),
+  )
+  return weighted === null ? null : weighted / visits
+}
+
+export function trafficTotals(days: AnalyticsDay[]) {
+  const visits = knownTotal(days.map((d) => d.visits))
+  const views = knownTotal(days.map((d) => d.views))
+  if (visits === null && views === null) return
+  return {
+    visitors: null,
+    visits,
+    views,
+    bounce: perVisit(days, 'bounce', visits),
+    duration: perVisit(days, 'duration', visits),
+  }
+}
+
+// The traffic adapters may stop the two native periods at the same UTC time.
+// Those paired totals are comparable. Their final buckets are not full days
+// and cannot be stitched into a different calendar period.
+export function measurementTime(data: PeriodSeries) {
+  if (data.kind !== 'traffic' || !data.measuredThrough) return
+  const ends = Date.parse(data.current.period.to)
+  if (data.measuredThrough < ends || data.measuredThrough >= ends + 86400000 - 1) return
+  return new Date(data.measuredThrough).toISOString().slice(11, 16)
+}

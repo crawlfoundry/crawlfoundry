@@ -1,0 +1,13 @@
+# This extension grants public provider access to the application only.
+services:
+  app:
+    environment:
+      CF_PROVIDER_SET: ${CF_PROVIDER_SET:?}
+    networks:
+      provider-outbound: {}
+    secrets: [providers]
+secrets:
+  providers: { file: './secrets/providers-${CF_PROVIDER_SET:?}' }
+networks:
+  provider-outbound:
+    driver: bridge

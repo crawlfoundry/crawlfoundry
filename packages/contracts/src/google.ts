@@ -1,0 +1,171 @@
+import { z } from 'zod'
+import { shortText } from './documents.ts'
+import { WorkspaceId, OrganizationId } from './access.ts'
+import { Sitemap } from './monitoring.ts'
+import { SourceFailure } from './sources.ts'
+import { PagePath } from './fetch.ts'
+import { propertyPage } from './analytics.ts'
+
+export const GoogleProvider = z.enum(['gsc', 'ga4'])
+export type GoogleProvider = z.infer<typeof GoogleProvider>
+export const GoogleRequest = z.strictObject({
+  provider: GoogleProvider,
+  label: shortText(100),
+  shared: z.boolean(),
+})
+export type GoogleRequest = z.infer<typeof GoogleRequest>
+export const OAuthStart = z.strictObject({
+  url: z.url().refine((value) => {
+    const u = new URL(value)
+    return (
+      u.origin === 'https://accounts.google.com' &&
+      u.pathname === '/o/oauth2/v2/auth' &&
+      !u.username &&
+      !u.password &&
+      !u.hash
+    )
+  }),
+})
+export const GoogleAccount = z.strictObject({
+  id: z.uuid(),
+  label: shortText(100),
+  shared: z.boolean(),
+  own: z.boolean(),
+  inUse: z.boolean(),
+  createdAt: z.int().positive(),
+})
+export const AccountList = z.strictObject({
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  provider: GoogleProvider,
+  callback: z.url(),
+  configured: z.boolean(),
+  testing: z.boolean(),
+  operator: z.boolean(),
+  owner: z.boolean(),
+  accounts: z.array(GoogleAccount).max(100),
+})
+export type AccountList = z.infer<typeof AccountList>
+export const Forget = z.strictObject({ provider: GoogleProvider, account: z.uuid() })
+export type Forget = z.infer<typeof Forget>
+export const Inspect = z.strictObject({
+  source: z.uuid(),
+  remember: z.literal(true).optional(),
+  paths: z
+    .array(z.url().max(1100))
+    .min(1)
+    .max(3)
+    .refine((a) => a.length === new Set(a).size),
+  language: z.enum(['de', 'en']),
+})
+export type Inspect = z.infer<typeof Inspect>
+export const Inspection = z.strictObject({
+  url: z.url().max(1100),
+  verdict: shortText(40).nullable(),
+  coverage: shortText(300).nullable(),
+  robots: shortText(120).nullable(),
+  indexing: shortText(120).nullable(),
+  fetch: shortText(120).nullable(),
+  crawledAt: z.int().positive().nullable(),
+  userCanonical: shortText(1100).nullable(),
+  googleCanonical: shortText(1100).nullable(),
+  richResults: shortText(80).nullable(),
+  richIssues: z
+    .array(
+      z.strictObject({
+        category: shortText(100),
+        item: shortText(160).nullable(),
+        severity: z.enum(['WARNING', 'ERROR']),
+        message: shortText(300),
+      }),
+    )
+    .max(30)
+    .optional(),
+  amp: shortText(80).nullable(),
+  referring: z.array(shortText(1100)).max(10),
+  sitemaps: z.array(shortText(1100)).max(10),
+})
+export type Inspection = z.infer<typeof Inspection>
+export const InspectionResult = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), items: z.array(Inspection).max(3), at: z.int().positive() }),
+  z.strictObject({ ok: z.literal(false), issue: SourceFailure }),
+])
+export type InspectionResult = z.infer<typeof InspectionResult>
+
+export const GoogleConfig = z.strictObject({
+  clientId: z.string().regex(/^[A-Za-z0-9._-]{1,200}\.apps\.googleusercontent\.com$/),
+  clientSecret: z
+    .string()
+    .min(1)
+    .max(512)
+    .regex(/^[!-~]+$/),
+  testing: z.boolean(),
+})
+export type GoogleConfig = z.infer<typeof GoogleConfig>
+
+// Check raw input before URL can remove fragments, whitespace or dot segments.
+export function publicInspectionPage(value: string, domain: string, property: string) {
+  if (
+    !/^https?:\/\/[^/]/i.test(value) ||
+    /[?#@\\\s\p{Cc}]/u.test(value) ||
+    /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(value)
+  )
+    return null
+  const url = URL.parse(value)
+  return url &&
+    url.href.length <= 1100 &&
+    url.hostname === domain &&
+    propertyPage(property, url.href) &&
+    PagePath.safeParse(url.pathname).success
+    ? url.href
+    : null
+}
+const code = z
+  .string()
+  .regex(/^[A-Z][A-Z_0-9]{0,119}$/)
+  .nullable()
+const address = z.url().max(1100)
+export const IndexObservation = z.strictObject({
+  verdict: code,
+  robots: code,
+  indexing: code,
+  fetch: code,
+  crawledAt: z.int().positive().nullable(),
+  googleCanonical: address.nullable(),
+  userCanonical: address.nullable(),
+})
+export type IndexObservation = z.infer<typeof IndexObservation>
+const ms = z.int().positive()
+export const SavedInspection = z
+  .strictObject({
+    url: address,
+    checkedAt: ms,
+    current: IndexObservation,
+    previousAt: ms.nullable(),
+    previous: IndexObservation.nullable(),
+    attemptedAt: ms,
+    failure: SourceFailure.nullable(),
+  })
+  .refine(
+    (row) =>
+      (row.previous === null) === (row.previousAt === null) &&
+      (!row.previousAt || row.previousAt < row.checkedAt) &&
+      row.checkedAt <= row.attemptedAt,
+  )
+export type SavedInspection = z.infer<typeof SavedInspection>
+export const HistoryRequest = z.strictObject({ source: z.uuid() })
+export type HistoryRequest = z.infer<typeof HistoryRequest>
+export const SitemapResult = HistoryRequest.extend({
+  workspaceId: WorkspaceId,
+  at: z.int().positive(),
+  result: z.discriminatedUnion('ok', [
+    z.strictObject({ ok: z.literal(true), items: z.array(Sitemap).max(100) }),
+    z.strictObject({ ok: z.literal(false), issue: SourceFailure }),
+  ]),
+})
+export type SitemapResult = z.infer<typeof SitemapResult>
+export const InspectionHistory = HistoryRequest.extend({
+  workspaceId: WorkspaceId,
+  items: z.array(SavedInspection).max(200),
+})
+export type InspectionHistory = z.infer<typeof InspectionHistory>

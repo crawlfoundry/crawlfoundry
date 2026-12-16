@@ -1,0 +1,75 @@
+import { z } from 'zod'
+import { featureKeys, type SerpFeatures } from '@crawlfoundry/contracts/keywords'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+
+const kinds = { ai: 'ai_overview', snippet: 'featured_snippet', local: 'local_pack' } as const
+const inventory = z
+  .array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/))
+  .min(1)
+  .max(250)
+const source = z.object({ domain: z.unknown().optional(), url: z.unknown().optional() })
+const block = z.object({ references: z.unknown().optional() })
+const list = z.array(z.unknown()).max(250)
+
+// Use only the publisher's host. Tracking parameters, text and raw citations
+// must never enter a receipt or a stored observation.
+function host(value: unknown) {
+  const parsed = source.safeParse(value)
+  if (!parsed.success) return
+  const { domain, url } = parsed.data
+  const name = WebsiteDomain.safeParse(domain).data
+  if (domain != null && !name) return
+  if (url == null) return name
+  if (
+    typeof url !== 'string' ||
+    url.length > 8192 ||
+    !/^https?:\/\/[^/]/i.test(url) ||
+    /[\\\s\p{Cc}]/u.test(url)
+  )
+    return
+  const page = URL.parse(url)
+  if (!page || page.username || page.password || page.port || (name && name !== page.hostname)) return
+  return WebsiteDomain.safeParse(page.hostname).data
+}
+
+function entries(raw: unknown) {
+  return raw == null ? [] : (list.safeParse(raw).data ?? [undefined])
+}
+
+function citations(item: { references?: unknown; items?: unknown }) {
+  const refs = entries(item.references)
+  for (const part of entries(item.items)) {
+    const parsed = block.safeParse(part)
+    if (parsed.success) refs.push(...entries(parsed.data.references))
+    else refs.push(undefined)
+  }
+  return refs.length ? refs : [undefined]
+}
+
+type Item = { type: string; references?: unknown; items?: unknown }
+export function readFeatures(items: Item[], types: unknown, domain?: string | null): SerpFeatures {
+  const declared = inventory.safeParse(types).data
+  const seen = new Set(items.map((item) => item.type))
+  const indexed = declared && [...seen].every((type) => declared.includes(type))
+  const features: SerpFeatures = {}
+  for (const key of featureKeys) {
+    const type = kinds[key]
+    const matches = items.filter((item) => item.type === type)
+    if (!matches.length) {
+      if (indexed && declared.includes(type)) features[key] = 'present'
+      // The standard request never loads asynchronous AI answers. A missing
+      // AI block is not proof of absence, even with an explicit type index.
+      else if (indexed && key !== 'ai') features[key] = 'absent'
+      continue
+    }
+    const sources = key === 'ai' ? matches.flatMap(citations) : matches
+    const hosts = sources.map(host)
+    features[key] =
+      domain && hosts.some((name) => name === domain || name?.endsWith('.' + domain))
+        ? 'own'
+        : domain && hosts.every(Boolean)
+          ? 'other'
+          : 'present'
+  }
+  return features
+}

@@ -1,0 +1,248 @@
+import { hkdfSync, randomBytes, randomUUID } from 'node:crypto'
+import {
+  mkdirSync,
+  lstatSync,
+  readFileSync,
+  copyFileSync,
+  renameSync,
+  cpSync,
+  existsSync,
+  statfsSync,
+} from 'node:fs'
+import { join, resolve, dirname } from 'node:path'
+import { z } from 'zod'
+import { atomicFile, localFile } from './files.ts'
+import { PreviewOrigin, Slot, previewNetwork } from '@crawlfoundry/contracts/fetch'
+import { buildImages, templates, release, execute, localTag } from './docker.ts'
+
+import { ImageRef } from './attestation.ts'
+import { ProviderSet, providerTemplates } from './providers.ts'
+import { Tracking, trackingFiles } from './tracking.ts'
+import { RendererImage, rendererFiles, rendererReady, startRenderer } from './renderer.ts'
+import { proxyDefinition } from './proxy.ts'
+const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
+export const Mode = z.enum(['caddy', 'nginx'])
+export const Instance = z.strictObject({
+  id: z.string().regex(/^cf[a-f0-9]{16}$/),
+  origin: z.url(),
+  mode: Mode,
+  port: z.int().min(1).max(65535),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  epoch: z.uuid(),
+  providers: ProviderSet.optional(),
+  tracking: Tracking.optional(),
+  renderer: RendererImage.optional(),
+  preview: z
+    .strictObject({
+      organization: z.uuid(),
+      origin: PreviewOrigin,
+      slot: Slot,
+      directory: z.string().regex(/^\/[a-zA-Z0-9_./-]+$/),
+    })
+    .optional(),
+  images: z.strictObject({
+    CF_APP_IMAGE: image,
+    CF_WORKER_IMAGE: image,
+    CF_BROWSER_IMAGE: image,
+    CF_POSTGRES_IMAGE: image,
+    CF_VALKEY_IMAGE: image,
+    CF_CADDY_IMAGE: image.optional(),
+  }),
+})
+export type Installation = z.infer<typeof Instance> & { home: string }
+export function address(input: string) {
+  const url = new URL(input)
+  if (
+    url.origin !== input ||
+    !url.hostname ||
+    !/^[a-z0-9.-]+$/.test(url.hostname) ||
+    url.hostname.startsWith('.') ||
+    url.hostname.endsWith('.')
+  )
+    throw new Error('Enter a single origin without a path, credentials or trailing slash')
+  const local = ['127.0.0.1', 'localhost'].includes(url.hostname)
+  if (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))
+    throw new Error('Use HTTPS or loopback HTTP')
+  return {
+    local,
+    hostname: url.hostname,
+    port: url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80,
+    secure: url.protocol === 'https:',
+  }
+}
+export function environment(config: z.infer<typeof Instance>) {
+  const { origin, port } = config
+  const { local, port: publicPort } = address(origin)
+  const network = config.preview ? previewNetwork(config.preview.slot) : undefined
+  const env = {
+    ...(network && config.preview
+      ? {
+          CF_PREVIEW_ROOT: config.preview.directory,
+          CF_PREVIEW_SLOT: config.preview.slot,
+          CF_PREVIEW_SUBNET: network.subnet,
+          CF_PREVIEW_SITE: network.site,
+          CF_PREVIEW_BROWSER: network.browser,
+          CF_PREVIEW_DNS: network.dns,
+          CF_PREVIEW_ORIGIN: config.preview.origin,
+        }
+      : {}),
+    ...config.images,
+    ...(config.renderer ? { CF_RENDER_IMAGE: config.renderer } : {}),
+    CF_ORIGIN: origin,
+    CF_EPOCH: config.epoch,
+    ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
+    ...(config.providers?.direct ? { CF_SUGGESTION_SOURCE: config.providers.direct } : {}),
+    ...(config.tracking?.state === 'enabled'
+      ? { CF_TRACKING_ID: config.tracking.id, CF_UMAMI_IMAGE: localTag('umami') }
+      : {}),
+    CF_BIND: local ? '127.0.0.1' : '0.0.0.0',
+    CF_PORT: publicPort,
+    CF_UPSTREAM: port,
+  }
+  return Object.entries(env)
+    .map(([k, v]) => k + '=' + v + '\n')
+    .join('')
+}
+export function configure(home: string, config: z.infer<typeof Instance>) {
+  atomicFile(join(home, '.env'), environment(config))
+  atomicFile(join(home, 'instance.json'), JSON.stringify(config, null, 2) + '\n')
+}
+export function checkProviderFiles(i: Installation, prepare = false) {
+  const active = i.tracking?.state === 'enabled'
+  if (!i.providers && !active && !i.renderer) return
+  const overlays = [
+    ...providerTemplates(i.providers),
+    ...(active ? trackingFiles : []),
+    ...(i.renderer ? rendererFiles : []),
+  ]
+  for (const name of [
+    'compose.yaml',
+    i.mode + '.yaml',
+    ...(i.preview ? ['preview.yaml'] : []),
+    ...overlays,
+  ]) {
+    const file = join(i.home, name)
+    const source = readFileSync(join(templates, name), 'utf8')
+    if (prepare && overlays.includes(name) && !existsSync(file))
+      localFile(file, source, name === 'tracking-runtime.mjs' ? 0o444 : 0o600)
+    if (!lstatSync(file).isFile() || readFileSync(file, 'utf8') !== source)
+      throw new Error('Review changed service definitions before enabling optional services')
+  }
+  if (!prepare && readFileSync(join(i.home, '.env'), 'utf8') !== environment(i))
+    throw new Error('Review the environment for optional services')
+  if (i.providers?.google) {
+    const proxy = proxyDefinition(i.mode, i.origin, i.port)
+    const file = join(i.home, proxy.name)
+    if (!lstatSync(file).isFile() || readFileSync(file, 'utf8') !== proxy.content)
+      throw new Error('Review the generated proxy configuration before enabling Google callbacks')
+  }
+}
+// Matches connectionKey + mailKey without importing the database runtime into the installer bundle.
+export function derivedMailKey(signing: string, epoch: string) {
+  const connection = Buffer.from(
+    hkdfSync('sha256', signing, epoch, 'crawl-foundry/website-connections/v1', 32),
+  )
+  return Buffer.from(hkdfSync('sha256', connection, '', 'crawl-foundry/mail/v1', 32)).toString('hex')
+}
+
+export function prepare(
+  home: string,
+  origin: string,
+  mode: 'caddy' | 'nginx',
+  port: number,
+  offline: boolean,
+  initialize = false,
+): Installation {
+  const { port: publicPort } = address(origin)
+  if (existsSync(home) || resolve(home) === resolve('.') || home.includes(',') || /[\r\n]/.test(home))
+    throw new Error('Use a new empty installation path')
+  if (mode === 'nginx' && port === publicPort) throw new Error('Use a distinct local upstream port')
+  mkdirSync(dirname(home), { recursive: true, mode: 0o700 })
+  const fs = statfsSync(dirname(home))
+  if (fs.bavail * fs.bsize < release.minimumFreeMiB * 1048576)
+    throw new Error('At least 2 GiB free disk space is required')
+  const images = buildImages(offline, mode)
+  const config = Instance.parse({
+    id: 'cf' + randomBytes(8).toString('hex'),
+    version: release.version,
+    origin,
+    mode,
+    port,
+    epoch: randomUUID(),
+    images,
+  })
+  const destination = home
+  home = join(dirname(home), '.provision-' + config.id)
+  mkdirSync(home, { mode: 0o700 })
+  const secrets = join(home, 'secrets')
+  mkdirSync(secrets, { mode: 0o700 })
+  cpSync(join(import.meta.dirname, 'images', 'app', 'web', 'assets'), join(home, 'web', 'assets'), {
+    recursive: true,
+  })
+  configure(home, config)
+  for (const file of ['compose.yaml', 'preview.yaml', mode + '.yaml'])
+    copyFileSync(join(templates, file), join(home, file))
+  for (const name of ['app', 'auth', 'worker', 'signing', 'postgres', 'migrate', 'valkey']) {
+    const value = randomBytes(32).toString('hex')
+    // Individual read-only file mounts are exposed only inside their designated containers.
+    localFile(join(secrets, name), value + '\n', 0o444)
+    if (name === 'signing')
+      localFile(join(secrets, 'mail'), derivedMailKey(value, config.epoch) + '\n', 0o444)
+    if (name === 'valkey')
+      localFile(
+        join(secrets, 'valkeyconf'),
+        'requirepass ' +
+          value +
+          '\nsave ""\nappendonly no\nmaxmemory 64mb\nmaxmemory-policy allkeys-lru\n',
+        0o444,
+      )
+  }
+  const proxy = proxyDefinition(mode, origin, port)
+  localFile(join(home, proxy.name), proxy.content, proxy.mode)
+  if (initialize) localFile(join(home, 'initializing'), config.id)
+  if (existsSync(destination)) throw new Error('Installation directory already exists')
+  renameSync(home, destination)
+  return { home: destination, ...config }
+}
+export function open(home: string): Installation {
+  for (const path of [home, join(home, 'secrets')]) {
+    const stat = lstatSync(path)
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)
+    )
+      throw new Error('Protect the installation and secret directories with mode 0700')
+  }
+  const config = Instance.parse(JSON.parse(readFileSync(join(home, 'instance.json'), 'utf8')))
+  address(config.origin)
+  return { ...config, home }
+}
+export const composeArgs = (i: Installation) => [
+  'compose',
+  '--project-name',
+  i.id,
+  '--env-file',
+  '.env',
+  '-f',
+  'compose.yaml',
+  '-f',
+  i.mode + '.yaml',
+  ...providerTemplates(i.providers).flatMap((name) => ['-f', name]),
+  ...(i.tracking?.state === 'enabled' ? ['-f', 'tracking.yaml'] : []),
+  ...(i.renderer ? ['-f', 'renderer.yaml'] : []),
+  ...(i.preview ? ['-f', 'preview.yaml'] : []),
+]
+export function compose(i: Installation, args: string[], input?: string) {
+  return execute([...composeArgs(i), ...args], {
+    cwd: i.home,
+    ...(input !== undefined ? { input } : {}),
+    wait: 600000,
+  })
+}
+// Drop only the runtime overlay on failure. A later explicit start retries the saved image.
+export function rendererRuntime(i: Installation, start = false): Installation {
+  if (!i.renderer) return i
+  const check = start ? startRenderer : rendererReady
+  return check(i.renderer, (args) => compose(i, args), execute) ? i : { ...i, renderer: undefined }
+}

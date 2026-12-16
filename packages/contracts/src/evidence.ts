@@ -1,0 +1,596 @@
+import { z } from 'zod'
+import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access.ts'
+import { AuditSummary } from './audit.ts'
+import { PageRelations } from './page-relations.ts'
+import { RenderFailure } from './render.ts'
+import { PagePath, auditPageLimit } from './fetch.ts'
+import { SearchValue, Window } from './analytics.ts'
+import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
+import { PeriodSelection } from './sources.ts'
+import { Phrase, PublicPage } from './keywords.ts'
+import { WebsiteDomain } from './settings.ts'
+
+export const Rule = z.enum([
+  'title_missing',
+  'title_multiple',
+  'heading_missing',
+  'heading_multiple',
+  'description_missing',
+  'description_multiple',
+  'language_missing',
+  'alt_missing',
+  'noindex',
+  'canonical_multiple',
+  'jsonld_malformed',
+  'http_error',
+  // Rule set 4. Relations between measured pages of the same run.
+  'canonical_target',
+  'hreflang_target',
+  'hreflang_return',
+  'title_duplicate',
+  'description_duplicate',
+  'heading_duplicate',
+  'content_duplicate',
+  'redirect_chain',
+  'meta_refresh',
+  'content_thin',
+])
+export type Rule = z.infer<typeof Rule>
+// Versions 2 and 3 remain comparable for unchanged rules. See audit_rules.sql.
+export const ruleVersion = 4
+export const Placement = z.enum(['navigation', 'footer', 'content'])
+export type Placement = z.infer<typeof Placement>
+// Excerpts are untrusted public text. Omit links, credentials, query strings and long identifiers.
+export function safeExcerpt(value: string | undefined) {
+  if (!value) return null
+  const text = value
+    .normalize('NFKC')
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
+    .trim()
+  if (
+    !text ||
+    /[@=]|(?:https?|mailto|tel|data):|\?\S|%[0-9a-f]{2}|\b(?:token|secret|password|passwort|api[ _-]?key|bearer|session|signature)\b|[A-Za-z0-9_-]{32}|\d{10}/i.test(
+      text,
+    )
+  )
+    return null
+  return (
+    text
+      .slice(0, 160)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd() || null
+  )
+}
+const snippet = z
+  .string()
+  .max(160)
+  .refine((v) => v === safeExcerpt(v))
+export const Severity = z.enum(['error', 'warning'])
+export const ruleSeverity = (rule: Rule) =>
+  rule === 'title_missing' ||
+  rule === 'canonical_multiple' ||
+  rule === 'http_error' ||
+  rule === 'canonical_target'
+    ? ('error' as const)
+    : ('warning' as const)
+const issueData = z.strictObject({ rule: Rule, severity: Severity })
+export const Issue = issueData.refine((v) => v.severity === ruleSeverity(v.rule))
+export type Issue = z.infer<typeof Issue>
+// Only vocabulary labels from this list may cross the capture boundary.
+// Custom types, property values, identifiers and contexts stay in the document.
+export const StructuredType = z.enum([
+  'Article',
+  'BlogPosting',
+  'NewsArticle',
+  'BreadcrumbList',
+  'ListItem',
+  'ItemList',
+  'WebPage',
+  'WebSite',
+  'CollectionPage',
+  'ContactPage',
+  'AboutPage',
+  'ProfilePage',
+  'Organization',
+  'LocalBusiness',
+  'OnlineStore',
+  'Restaurant',
+  'Hotel',
+  'Store',
+  'Brand',
+  'Person',
+  'PostalAddress',
+  'GeoCoordinates',
+  'Place',
+  'Product',
+  'ProductGroup',
+  'Offer',
+  'AggregateOffer',
+  'MerchantReturnPolicy',
+  'OfferShippingDetails',
+  'Review',
+  'AggregateRating',
+  'Rating',
+  'Service',
+  'FAQPage',
+  'QAPage',
+  'Question',
+  'Answer',
+  'HowTo',
+  'HowToStep',
+  'Recipe',
+  'Event',
+  'Course',
+  'JobPosting',
+  'ImageObject',
+  'VideoObject',
+  'AudioObject',
+  'SoftwareApplication',
+  'MobileApplication',
+  'Book',
+  'Movie',
+  'CreativeWork',
+  'Dataset',
+  'SearchAction',
+  'ContactPoint',
+  'MedicalWebPage',
+  'TouristTrip',
+])
+export type StructuredType = z.infer<typeof StructuredType>
+// A profile check is a local field hint. It cannot change an audit finding
+// or satisfy a recheck. Property values and object references never cross
+// this boundary.
+export const FieldHint = z.enum([
+  'Product.name',
+  'Product.offers',
+  'Product.offers.price',
+  'Product.offers.priceCurrency',
+  'BreadcrumbList.itemListElement',
+  'BreadcrumbList.position',
+  'BreadcrumbList.name',
+  'BreadcrumbList.item',
+  'Event.name',
+  'Event.location',
+  'Event.startDate',
+  'Event.previousStartDate',
+  'Recipe.name',
+  'Recipe.image',
+  'VideoObject.name',
+  'VideoObject.thumbnailUrl',
+  'VideoObject.uploadDate',
+  'LocalBusiness.name',
+  'LocalBusiness.address',
+])
+export type FieldHint = z.infer<typeof FieldHint>
+export const supportedProfiles = [
+  'Product',
+  'BreadcrumbList',
+  'Event',
+  'Recipe',
+  'VideoObject',
+  'LocalBusiness',
+] as const satisfies readonly StructuredType[]
+const profileCount = z
+  .int()
+  .min(0)
+  .max(8192 * supportedProfiles.length)
+export const FieldChecks = z
+  .strictObject({
+    version: z.literal(1),
+    checked: profileCount,
+    limited: profileCount,
+    affected: profileCount,
+    hints: z.partialRecord(FieldHint, profileCount.positive()),
+  })
+  .refine((value) => {
+    const counts = Object.values(value.hints)
+    return (
+      value.affected <= value.checked + value.limited &&
+      counts.every((n) => n <= value.affected) &&
+      counts.reduce((sum, n) => sum + n, 0) >= value.affected
+    )
+  })
+export type FieldChecks = z.infer<typeof FieldChecks>
+export const StructuredFacts = z
+  .strictObject({
+    blocks: z.int().min(0).max(50000),
+    malformed: z.int().min(0).max(64),
+    untyped: z.int().min(0).max(64),
+    skipped: z.int().min(0).max(50000),
+    entities: z.int().min(0).max(8192),
+    unknown: z.int().min(0).max(8192),
+    types: z.array(StructuredType).max(StructuredType.options.length),
+    profiles: FieldChecks.optional(),
+  })
+  .refine(
+    (f) =>
+      f.malformed + f.untyped + f.skipped <= f.blocks &&
+      f.unknown <= f.entities &&
+      (!f.profiles ||
+        (((!f.profiles.checked && !f.profiles.affected) || (!f.malformed && !f.skipped)) &&
+          f.profiles.checked + f.profiles.limited <=
+            (f.entities - f.unknown) *
+              supportedProfiles.filter((type) => f.types.includes(type)).length &&
+          Object.keys(f.profiles.hints).every((key) =>
+            f.types.some((type) => key.startsWith(type + '.')),
+          ))) &&
+      new Set(f.types).size === f.types.length,
+  )
+export type StructuredFacts = z.infer<typeof StructuredFacts>
+const count = z.int().min(0).max(50000)
+export const TechnicalFacts = z
+  .strictObject({
+    canonical: z.enum(['none', 'self', 'internal', 'external', 'multiple', 'unresolved']),
+    canonicalPath: PagePath.nullable(),
+    lang: z
+      .string()
+      .regex(/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/)
+      .nullable(),
+    alternates: count,
+    invalidAlternates: count,
+    defaultAlternate: z.boolean(),
+    nofollow: z.boolean(),
+    viewport: z.boolean(),
+    images: count,
+    emptyAlt: count,
+    unsizedImages: count,
+    lazyImages: count,
+    scripts: count,
+    stylesheets: count,
+    titleChars: z.int().nonnegative(),
+    descriptionChars: z.int().nonnegative(),
+    // Rule set 4 records a meta refresh. Older parsers never set it.
+    refresh: z.literal(true).optional(),
+  })
+  .refine(
+    (f) =>
+      (f.canonical === 'internal') === (f.canonicalPath !== null) &&
+      Math.max(f.emptyAlt, f.unsizedImages, f.lazyImages) <= f.images,
+  )
+export type TechnicalFacts = z.infer<typeof TechnicalFacts>
+export const pageLinkLimit = 1_000
+// Stored link observations per run, about 50 per page at the largest page limit.
+// Shared menu and footer blocks are stored once per batch, so this bounds memory
+// and the publication document rather than the logical graph.
+export const runLinkLimit = 250_000
+export const Observations = z.strictObject({
+  // Absent means captured with an older parser. An empty set is an observation.
+  relations: PageRelations.optional(),
+  renderFailure: RenderFailure.optional(),
+  sitemap: z.enum(['added', 'unchanged', 'limited', 'unavailable']).optional(),
+  fromSitemap: z.literal(true).optional(),
+  structured: StructuredFacts.optional(),
+  technical: TechnicalFacts.optional(),
+  content: z
+    .strictObject({
+      words: z.int().nonnegative(),
+      sentences: z.int().nonnegative(),
+      paragraphs: z.int().nonnegative(),
+      paragraphWords: z.int().nonnegative().optional(),
+      longestParagraph: z.int().nonnegative(),
+      subheadings: z.int().nonnegative(),
+      lists: z.int().nonnegative(),
+      // The counters cover a declared main area only.
+      main: z.literal(true).optional(),
+    })
+    .optional(),
+  titles: z.int().nonnegative(),
+  title: snippet.nullable(),
+  headings: z.int().nonnegative(),
+  descriptions: z.int().nonnegative(),
+  description: snippet.nullable(),
+  language: z.boolean(),
+  missingAlt: z.int().nonnegative(),
+  noindex: z.boolean(),
+  canonicals: z.int().nonnegative(),
+})
+export type Observations = z.infer<typeof Observations>
+export const PageRecord = z
+  .strictObject({
+    path: PagePath,
+    status: z.int().min(200).max(599),
+    facts: Observations.nullable(),
+    outgoing: z.int().min(0).max(pageLinkLimit),
+    issues: z.array(Issue).max(Rule.options.length),
+  })
+  .refine(
+    (p) =>
+      new Set(p.issues.map((i) => i.rule)).size === p.issues.length &&
+      (p.status === 200
+        ? p.facts !== null && !p.issues.some((i) => i.rule === 'http_error')
+        : p.status >= 400 &&
+          p.facts === null &&
+          p.outgoing === 0 &&
+          p.issues.length === 1 &&
+          p.issues[0]?.rule === 'http_error'),
+  )
+export type PageRecord = z.infer<typeof PageRecord>
+export const Occurrence = z.strictObject({
+  flags: z.int().min(0).max(7),
+  anchor: snippet.nullable(),
+  // Older observations conflate hidden and empty labels. Only the parser
+  // can confirm the absence of both text and an alternative label.
+  emptyAnchor: z.boolean().nullable().optional(),
+  requested: PagePath.nullable(),
+})
+export type Occurrence = z.infer<typeof Occurrence>
+export const Edge = z.strictObject({
+  from: z.int().nonnegative(),
+  to: z.int().nonnegative(),
+  placement: Placement,
+  occurrences: z.array(Occurrence).min(1).max(pageLinkLimit),
+})
+export type Edge = z.infer<typeof Edge>
+export const CrawlData = z
+  .strictObject({
+    rendering: z.enum(['rendered', 'fallback']).optional(),
+    ruleVersion: z.int().positive(),
+    normalization: z.int().positive(),
+    pages: z.array(PageRecord).min(1).max(auditPageLimit),
+    links: z.array(Edge).max(runLinkLimit),
+  })
+  .refine(
+    (d) =>
+      new Set(d.pages.map((p) => p.path)).size === d.pages.length &&
+      d.links.reduce((total, e) => total + e.occurrences.length, 0) <= runLinkLimit &&
+      new Set(d.links.map((e) => e.from + '/' + e.to + '/' + e.placement)).size === d.links.length &&
+      d.links.every((e) => e.from < d.pages.length && e.to < d.pages.length),
+  )
+export type CrawlData = z.infer<typeof CrawlData>
+export const ExportAnalysis = z.strictObject({
+  details: CrawlData,
+  coverage: AuditSummary.shape.coverage,
+})
+export type ExportAnalysis = z.infer<typeof ExportAnalysis>
+export const Finding = issueData.extend({
+  urlId: UrlId,
+  path: PagePath,
+  // A static export establishes availability of a file, never a remote HTTP response.
+  status: z.int().min(200).max(599).nullable(),
+  from: PagePath.nullable(),
+  fromUrlId: UrlId.nullable().default(null),
+  requested: PagePath.nullable().default(null),
+  placement: Placement.nullable(),
+  count: z.int().nonnegative(),
+  excerpt: snippet.nullable(),
+})
+export type Finding = z.infer<typeof Finding>
+export const CheckedPage = z.strictObject({
+  urlId: UrlId,
+  path: PagePath,
+  status: Finding.shape.status,
+  incoming: z.int().nonnegative(),
+  outgoing: z.int().nonnegative(),
+  findings: z.array(Finding).max(Rule.options.length),
+})
+export const auditDetailPages = 100
+export const AuditDetails = z.strictObject({
+  summary: AuditSummary,
+  expiresAt: z.int().positive(),
+  ruleVersion: z.int().positive(),
+  normalization: z.int().positive(),
+  // A bounded first page in crawl order. Larger runs use the paginated URL list.
+  pages: z.array(CheckedPage).min(1).max(auditDetailPages),
+})
+export type AuditDetails = z.infer<typeof AuditDetails>
+export const ListTarget = z.strictObject({ workspaceId: WorkspaceId })
+export const PackageTarget = z.strictObject({ workspaceId: WorkspaceId, packageId: PackageId })
+export type PackageTarget = z.infer<typeof PackageTarget>
+export const CreatePackage = z.strictObject({ auditId: AuditId, urlId: UrlId, rule: Rule })
+export type CreatePackage = z.infer<typeof CreatePackage>
+export const Decision = z.enum(['applied', 'declined'])
+export type Decision = z.infer<typeof Decision>
+export const DecidePackage = z.strictObject({ decision: Decision, revision: Revision.optional() })
+export type DecidePackage = z.infer<typeof DecidePackage>
+export const ChangeExample = z.strictObject({
+  field: z.enum(['title', 'description']),
+  value: z
+    .string()
+    .trim()
+    .min(1)
+    .max(150)
+    .regex(/^[^<>\p{Cc}]+$/u),
+})
+export type ChangeExample = z.infer<typeof ChangeExample>
+export const Updated = z.strictObject({ workspaceId: WorkspaceId, revision: Revision })
+export const ProofValue = Finding.extend({
+  domain: Site.shape.domain,
+  source: AuditSummary.shape.source,
+  coverage: AuditSummary.shape.coverage,
+  ruleVersion: z.int().positive(),
+  normalization: z.int().positive(),
+  pageLimit: AuditSummary.shape.pageLimit,
+  criterion: z.enum(['valid_response', 'rule_passes']),
+})
+export type ProofValue = z.infer<typeof ProofValue>
+const proofTime = { evidenceId: z.uuid(), expiresAt: z.int().positive() }
+const Outcome = z.enum(['baseline', 'fixed', 'still_present', 'not_checked', 'not_comparable'])
+export type Outcome = z.infer<typeof Outcome>
+export const Evidence = z.discriminatedUnion('state', [
+  z.strictObject({ ...proofTime, state: z.literal('expired') }),
+  z.strictObject({
+    ...proofTime,
+    state: z.literal('retained'),
+    auditId: AuditId,
+    checkedAt: z.int().positive(),
+    outcome: Outcome,
+    snapshot: ProofValue.nullable(),
+  }),
+])
+export type Evidence = z.infer<typeof Evidence>
+export const WorkPackage = z.strictObject({
+  requiresNewBaseline: z.literal(true).optional(),
+  packageId: PackageId,
+  workspaceId: WorkspaceId,
+  revision: Revision,
+  createdAt: z.int().positive(),
+  decision: Decision.nullable(),
+  decidedAt: z.int().positive().nullable(),
+  before: Evidence,
+  after: Evidence.nullable(),
+  state: z.enum([
+    'open',
+    'declined',
+    'waiting',
+    'fixed',
+    'still_present',
+    'not_checked',
+    'not_comparable',
+    'expired',
+  ]),
+})
+export type WorkPackage = z.infer<typeof WorkPackage>
+// Open work packages per website across audit, Search Console and data work.
+// Applied and declined packages do not count. A list shows every open package
+// first and fills the remainder with the most recent decisions.
+export const openWorkLimit = 200
+export const workListLimit = 300
+export const WorkList = z.strictObject({
+  workspaceId: WorkspaceId,
+  revision: Revision,
+  packages: z.array(WorkPackage).max(workListLimit),
+})
+export type WorkList = z.infer<typeof WorkList>
+
+// Only interactive workspace sessions may see the team and Search Console rows.
+// Audit readers keep the narrower WorkPackage and WorkList contracts above.
+const member = z.strictObject({ id: z.uuid(), name: z.string().min(1).max(150) })
+export const WorkTeam = z.strictObject({
+  workspaceId: WorkspaceId,
+  members: z.array(member),
+})
+export const ManageWork = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('assign'), member: member.shape.id, revision: Revision }),
+  z.strictObject({ action: z.literal('approve'), revision: Revision }),
+  z.strictObject({ action: z.literal('measure'), revision: Revision }),
+])
+export type ManageWork = z.infer<typeof ManageWork>
+export const WorkAssignment = z.strictObject({
+  name: member.shape.name.nullable(),
+  approvedBy: member.shape.name.nullable(),
+  approvedAt: z.int().positive().nullable(),
+  mine: z.boolean(),
+})
+export const CreateSearchWork = z
+  .strictObject({
+    key: PeriodBinding,
+    span: DashboardSpan,
+    period: Window,
+    selection: PeriodSelection.extend({ group: z.enum(['page', 'queryPage']) }),
+  })
+  .refine(({ selection, span }) => !selection.saved || selection.saved.span === span)
+export type CreateSearchWork = z.infer<typeof CreateSearchWork>
+const searchChange = z.enum(['improved', 'unchanged', 'worse'])
+const searchSnapshot = z.strictObject({
+  url: z
+    .string()
+    .max(1024)
+    .refine((value) => {
+      const url = URL.parse(value)
+      return (
+        !!url &&
+        url.href === value &&
+        /^https?:$/.test(url.protocol) &&
+        !url.search &&
+        !url.hash &&
+        !url.port &&
+        !url.username &&
+        !url.password &&
+        PagePath.safeParse(url.pathname).success
+      )
+    }),
+  query: SearchResult.shape.name.nullable(),
+  criterion: z.enum(['clicks', 'position']),
+  span: DashboardSpan,
+  period: Window,
+  values: SearchValue,
+  previous: z.strictObject({ period: Window, values: SearchValue }).nullable(),
+})
+export const SearchEvidence = z.discriminatedUnion('state', [
+  z.strictObject({ ...proofTime, state: z.literal('expired') }),
+  z.strictObject({
+    ...proofTime,
+    state: z.literal('retained'),
+    checkedAt: z.int().positive(),
+    outcome: z.union([z.literal('baseline'), searchChange]),
+    snapshot: searchSnapshot,
+  }),
+])
+export type SearchEvidence = z.infer<typeof SearchEvidence>
+export const SearchWorkPackage = WorkPackage.omit({ requiresNewBaseline: true }).extend({
+  kind: z.literal('search'),
+  assignment: WorkAssignment,
+  before: SearchEvidence,
+  after: SearchEvidence.nullable(),
+  state: z.union([z.enum(['open', 'declined', 'waiting', 'expired']), searchChange]),
+})
+export type SearchWorkPackage = z.infer<typeof SearchWorkPackage>
+export const ActionPackage = z.union([
+  WorkPackage.extend({ kind: z.literal('audit').optional(), assignment: WorkAssignment.optional() }),
+  SearchWorkPackage,
+])
+export type ActionPackage = z.infer<typeof ActionPackage>
+export const ActionList = WorkList.extend({ packages: z.array(ActionPackage).max(workListLimit) })
+export type ActionList = z.infer<typeof ActionList>
+
+// Work derived from data the workspace already stored. Reading it never
+// purchases anything. A follow-up reads a newer stored observation of the
+// same subject. A null position or URL records that the subject was no
+// longer found in that observation.
+export const DataSource = z.enum(['ranking', 'gap', 'link'])
+export type DataSource = z.infer<typeof DataSource>
+const rank = z.int().min(1).max(100)
+export const DataSnapshot = z.discriminatedUnion('source', [
+  z.strictObject({
+    source: z.literal('ranking'),
+    keyword: Phrase,
+    url: PublicPage.nullable(),
+    position: rank.nullable(),
+  }),
+  z.strictObject({
+    source: z.literal('gap'),
+    keyword: Phrase,
+    rival: WebsiteDomain,
+    url: PublicPage.nullable(),
+    position: rank.nullable(),
+    volume: z.int().nonnegative().nullable(),
+  }),
+  z.strictObject({
+    source: z.literal('link'),
+    url: PublicPage,
+    status: z.int().min(100).max(599),
+    links: z.int().nonnegative(),
+  }),
+])
+export type DataSnapshot = z.infer<typeof DataSnapshot>
+const dataChange = z.enum(['improved', 'unchanged', 'worse'])
+export const DataEvidence = z.discriminatedUnion('state', [
+  z.strictObject({ ...proofTime, state: z.literal('expired') }),
+  z.strictObject({
+    ...proofTime,
+    state: z.literal('retained'),
+    checkedAt: z.int().positive(),
+    outcome: z.union([z.literal('baseline'), dataChange]),
+    snapshot: DataSnapshot,
+  }),
+])
+export type DataEvidence = z.infer<typeof DataEvidence>
+export const DataWorkPackage = WorkPackage.omit({ requiresNewBaseline: true }).extend({
+  kind: z.literal('data'),
+  source: DataSource,
+  before: DataEvidence,
+  after: DataEvidence.nullable(),
+  state: z.union([z.enum(['open', 'declined', 'waiting', 'expired']), dataChange]),
+})
+export type DataWorkPackage = z.infer<typeof DataWorkPackage>
+export const DataWorkList = WorkList.extend({
+  packages: z.array(DataWorkPackage).max(workListLimit),
+  created: z.int().nonnegative().max(openWorkLimit).optional(),
+})
+export type DataWorkList = z.infer<typeof DataWorkList>
+export const CreateDataWork = z.strictObject({})
+export const ChangeDataWork = z.strictObject({
+  action: z.enum(['applied', 'declined', 'measure']),
+  revision: Revision,
+})
+export type ChangeDataWork = z.infer<typeof ChangeDataWork>

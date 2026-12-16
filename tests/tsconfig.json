@@ -1,0 +1,33 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "outDir": "../.build/tests"
+  },
+  "references": [
+    {
+      "path": "../packages/contracts"
+    },
+    {
+      "path": "../packages/database"
+    },
+    {
+      "path": "../packages/core"
+    },
+    {
+      "path": "../apps/server"
+    },
+    {
+      "path": "../apps/worker"
+    },
+    {
+      "path": "../apps/renderer"
+    },
+    {
+      "path": "../apps/web"
+    }
+  ],
+  "include": ["**/*.ts", "../tools/**/*.ts", "../deploy/**/*.ts"],
+  "exclude": ["**/invalid/**"]
+}

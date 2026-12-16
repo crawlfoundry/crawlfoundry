@@ -1,0 +1,1 @@
+CREATE INDEX "membership_roster" ON "app"."membership" USING btree ("organization_id","user_id") WHERE "app"."membership"."active";

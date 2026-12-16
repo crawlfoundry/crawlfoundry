@@ -1,0 +1,85 @@
+export const billingReportMessages = {
+  brLimitEvent: ['Tageslimit geändert', 'Daily limit changed'],
+  brLimitEdit: ['Tageslimit ändern', 'Change daily limit'],
+  brLimitCreate: ['Tageslimit festlegen', 'Set daily limit'],
+  brLimitAmount: ['Tageslimit in EUR', 'Daily limit in EUR'],
+  brLimitInfo: [
+    'Gilt für alle Websites der Organisation. Reservierungen zählen sofort. Direkte Einkäufe mit eigenem Schlüssel zählen auch ohne Guthaben. Jeder Tag beginnt um 00:00 UTC.',
+    'Applies to all sites in the organization. Reservations count immediately. Direct purchases with your own key count even without a prepaid balance. Each day starts at 00:00 UTC.',
+  ],
+  brLimitZero: [
+    'Mit 0 EUR sperrst du neue kostenpflichtige Aufträge. Kostenlose Aufträge bleiben möglich.',
+    'Set 0 EUR to stop new paid jobs. Free jobs remain available.',
+  ],
+  brBelow: [
+    'Das Limit kann heute nicht unter die bereits verbrauchte und reservierte Summe sinken.',
+    'The limit cannot be lower than the amount already spent or reserved today.',
+  ],
+  brInvalid: [
+    'Gib eine Zahl ab 0 mit höchstens zwei Nachkommastellen ein. Der Höchstwert ist 21.474.836,47.',
+    'Enter a number from 0 to 21,474,836.47 with up to two decimal places.',
+  ],
+  brRemaining: ['Heute noch {amount} verfügbar', '{amount} left today'],
+  brNear: [
+    'Mindestens 80 % des Tageslimits sind bereits verbraucht oder reserviert.',
+    'At least 80% of the daily limit is spent or reserved.',
+  ],
+  brBlocked: ['Tageslimit erreicht', 'Daily limit reached'],
+  brZeroTitle: ['Kostenpflichtige Aufträge pausiert', 'Paid jobs paused'],
+  brZeroNote: [
+    'Die Organisation hat ein Tageslimit von 0 EUR. Der Inhaber kann es unter Verbrauchsgrenzen ändern.',
+    'This organization has a daily limit of 0 EUR. The owner can change it under Usage limits.',
+  ],
+  brNext: [
+    'Neue kostenpflichtige Aufträge sind gesperrt. Prüfe offene Reservierungen oder warte bis 00:00 UTC.',
+    'New paid jobs are blocked. Check open reservations or wait until 00:00 UTC.',
+  ],
+  brTitle: ['Kundenabrechnung', 'Customer billing'],
+  brCreate: ['Monat auswerten', 'Review month'],
+  brCustomer: ['Kunde', 'Customer'],
+  brChoose: ['Kunden auswählen', 'Select a customer'],
+  brChooseMonth: ['Abrechnungsmonat (UTC)', 'Billing month (UTC)'],
+  brMarkup: ['Aufschlag in %', 'Markup in %'],
+  brPreview: ['Simulation', 'Simulation'],
+  brHint: [
+    'Die Vorschau nutzt alle abgerechneten Aufträge des Monats und den Kunden zum Zeitpunkt des Auftrags. Der Aufschlag gilt nur für diese Auswertung. Es wird nichts abgebucht.',
+    'This preview includes every settled job for the month under its original customer. The markup applies only to this statement. No funds are charged.',
+  ],
+  brNoClients: [
+    'Lege zuerst einen Kunden an und ordne ihm eine Website zu.',
+    'First create a customer and assign a site.',
+  ],
+  brMonthUnavailable: [
+    'Wähle den aktuellen oder einen früheren Monat.',
+    'Choose this month or an earlier month.',
+  ],
+  brNone: ['Keine abgerechneten Aufträge in diesem Monat', 'No settled jobs for this month'],
+  brReport: ['Monatsabrechnung für {name}', 'Monthly statement for {name}'],
+  brSummary: [
+    '{month} · {count, plural, one {# Auftrag} other {# Aufträge}} · {base} vor Aufschlag',
+    '{month} · {count, plural, one {# job} other {# jobs}} · {base} before markup',
+  ],
+  brAfter: ['Mit {markup} % Aufschlag', 'With {markup}% markup'],
+  brRounding: [
+    'Der Gesamtbetrag wird nach dem Aufschlag einmal auf volle Cent aufgerundet.',
+    'The total is rounded up to whole cents once, after markup.',
+  ],
+  brLines: ['Aufschlüsselung nach Tag und Leistung', 'Breakdown by day and service'],
+  brService: ['Leistung', 'Service'],
+  brDay: ['Tag (UTC)', 'Day (UTC)'],
+  brBasis: ['Grundlage', 'Basis'],
+  brPlatform: ['Abgerechnete Leistung', 'Settled service'],
+  brDirect: ['Direkter Einkauf', 'Direct purchase'],
+  brUnpriced: ['Ohne Ansatz', 'Excluded'],
+  brMissing: [
+    'Einkauf unklar bei {count, plural, one {# Auftrag} other {# Aufträgen}}. Die markierten Positionen zählen nicht zum Betrag.',
+    'Purchase costs are unclear for {count, plural, one {# job} other {# jobs}}. The marked entries are excluded from the amount.',
+  ],
+  brCost: ['Kosten in EUR', 'Cost in EUR'],
+  brTotal: ['Gesamt in EUR-Cent', 'Total in EUR cents'],
+  brExport: ['Monatsabrechnung als CSV', 'Export statement as CSV'],
+  brChanged: [
+    'Die Abrechnung hat sich geändert. Prüfe die neuen Beträge vor dem Export.',
+    'The statement changed. Review the new amounts before exporting.',
+  ],
+} as const

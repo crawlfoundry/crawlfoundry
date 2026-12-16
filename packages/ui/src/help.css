@@ -1,0 +1,159 @@
+/* A native dialog keeps the rest of the page inert while the target remains visible. */
+html:has(dialog[open] .hp-tour) {
+  overflow: hidden;
+}
+dialog:has(.hp-tour) {
+  position: fixed;
+  inset: var(--hp-y, 12px) auto auto var(--hp-x, 12px);
+  margin: 0;
+  padding: 0;
+  width: min(368px, var(--hp-width, calc(100vw - 24px)));
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+dialog:has(.hp-tour)::backdrop {
+  background: transparent;
+}
+dialog:has(.hp-tour) .dialog-content {
+  padding: 0;
+}
+dialog:has(.hp-tour) .dialog-heading {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  border: 0;
+  padding: 0;
+  z-index: 2;
+}
+dialog:has(.hp-tour) .dialog-heading h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.hp-spot {
+  position: fixed;
+  top: var(--hp-top, 0px);
+  left: var(--hp-left, 0px);
+  width: var(--hp-w, 0px);
+  height: var(--hp-h, 0px);
+  pointer-events: none;
+  border-radius: 12px;
+  outline: 2px solid var(--primary);
+  box-shadow: 0 0 0 200vmax rgb(20 20 16 / 55%);
+}
+.hp-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 34px;
+  gap: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 18px 62px #11192e24;
+  padding: 16px;
+  max-height: var(--hp-height, 85dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.hp-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--teal);
+  background: var(--teal-bg);
+}
+.hp-card h3 {
+  font-size: 1.14rem;
+  color: var(--fg);
+  margin: 2px 0 6px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.hp-card p {
+  margin: 0;
+  line-height: 1.5;
+}
+.hp-card progress,
+.hp-card .actions {
+  grid-column: 1/-1;
+}
+.hp-card progress {
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  background: var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.hp-card progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.hp-card progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.hp-card progress::-moz-progress-bar {
+  background: var(--primary);
+}
+.hp-card .actions,
+.hp-report .actions {
+  justify-content: flex-end;
+}
+.hp-card .btn.hp-next {
+  flex-direction: row-reverse;
+}
+.hp-card .btn.hp-next,
+.hp-report .btn.hp-next {
+  background: var(--primary);
+  color: var(--primary-text);
+  border-color: transparent;
+  font-weight: 600;
+}
+.hp-card .btn.hp-next:hover:not(:disabled),
+.hp-report .btn.hp-next:hover:not(:disabled) {
+  color: var(--primary-text);
+  background: var(--primary);
+  filter: brightness(0.92);
+}
+.hp-report .segment {
+  align-self: flex-start;
+}
+.hp-report pre {
+  margin: 0;
+  padding: 14px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  font-size: 0.94rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.hp-report .sub {
+  margin: 0;
+}
+@media (max-height: 430px), (max-width: 340px) {
+  .hp-card {
+    grid-template-columns: minmax(0, 1fr) 32px;
+    gap: 8px;
+    padding: 12px;
+  }
+  .hp-icon {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .hp-spot {
+    outline: 3px solid Highlight;
+  }
+}

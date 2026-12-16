@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { MailMessage, MailSettingsInput, RemoveMailSettings } from '@crawlfoundry/contracts/mail'
+import { connectionKey } from '@crawlfoundry/core'
+import { composeMail, MailError, mailKey, sendSmtp, type SmtpConfig } from '@crawlfoundry/core/mail'
+import { mountedMailKey } from '@crawlfoundry/worker/mail'
+import { derivedMailKey } from '../../deploy/config.ts'
+import { fakeSmtp } from '../smtp.ts'
+
+const message = {
+  key: 'report:1',
+  to: 'team@studio.example',
+  subject: 'Wochenbericht für Garten',
+  text: 'Hallo\r\n.\r\nZeile',
+}
+const local = { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true, timeout: 5000 }
+function config(port: number, change: Partial<SmtpConfig> = {}): SmtpConfig {
+  return {
+    host: 'smtp.studio.example',
+    port,
+    security: 'starttls',
+    username: 'relay',
+    password: 'pa55:Secret',
+    sender: 'reports@studio.example',
+    ...change,
+  }
+}
+
+await test('messages reject header injection and unsafe markup', () => {
+  assert.ok(MailMessage.safeParse(message).success)
+  for (const change of [
+    { subject: 'Hello\r\nBcc: victim@example.com' },
+    { subject: 'Hello\nX: 1' },
+    { to: 'team@studio.example\r\nBcc: victim@example.com' },
+    { to: 'team@studio.example>' },
+    { key: 'with space' },
+    { html: '<p onclick="x()">Hi</p>' },
+    { html: '<script>alert(1)</script>' },
+    { html: '<a href="javascript:alert(1)">x</a>' },
+    { html: '<img src=x>' },
+    { html: '<!-- x --><p>a</p>' },
+  ])
+    assert.equal(MailMessage.safeParse({ ...message, ...change }).success, false, JSON.stringify(change))
+  assert.ok(
+    MailMessage.safeParse({ ...message, html: '<p>Hi <a href="https://x.example/a">link</a><br/></p>' })
+      .success,
+  )
+  const settings = { version: 0, host: 'smtp.example', port: 587, security: 'starttls', username: null }
+  assert.equal(
+    MailSettingsInput.safeParse({ ...settings, sender: 'a@b.example\r\nX: y' }).success,
+    false,
+  )
+  assert.equal(
+    MailSettingsInput.safeParse({ ...settings, sender: 'a@b.example', host: 'a b' }).success,
+    false,
+  )
+  assert.throws(
+    () => composeMail('a@b.example', { id: 'x', ...message, to: 'a@b.example\nX: y' }),
+    MailError,
+  )
+  const raw = composeMail('a@b.example', { id: 'x', ...message })
+  assert.match(raw, /^Subject: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/m)
+  assert.equal(raw.split('\r\n\r\n')[0]?.split('\r\n').length, 8)
+})
+
+await test('a loopback relay receives the message with the stored credentials', async () => {
+  await using smtp = await fakeSmtp()
+  await sendSmtp(config(smtp.port), { id: 'm1', ...message }, local)
+  const token = smtp.commands.find((c) => c.startsWith('AUTH PLAIN '))?.slice(11)
+  assert.equal(Buffer.from(token ?? '', 'base64').toString(), '\0relay\0pa55:Secret')
+  assert.deepEqual(
+    smtp.commands.filter((c) => /^(MAIL|RCPT)/.test(c)),
+    ['MAIL FROM:<reports@studio.example>', 'RCPT TO:<team@studio.example>'],
+  )
+  assert.equal(smtp.messages.length, 1)
+  assert.match(smtp.messages[0] ?? '', /^Message-ID: <m1@studio\.example>$/m)
+  await using login = await fakeSmtp({ capabilities: ['AUTH LOGIN'] })
+  await sendSmtp(config(login.port), { id: 'm2', ...message }, local)
+  assert.equal(Buffer.from(login.commands[3] ?? '', 'base64').toString(), 'pa55:Secret')
+})
+
+await test('the password never travels without TLS and private servers are refused', async () => {
+  await using smtp = await fakeSmtp()
+  // The relay does not offer STARTTLS. Delivery stops before any credential is sent.
+  await assert.rejects(
+    sendSmtp(config(smtp.port), { id: 'm1', ...message }, { ...local, plaintext: false }),
+    (e) => e instanceof MailError && e.failure === 'tls',
+  )
+  assert.deepEqual(smtp.commands, ['EHLO localhost'])
+  for (const host of ['127.0.0.1', 'localhost', '10.0.0.5'])
+    await assert.rejects(
+      sendSmtp(config(smtp.port, { host }), { id: 'm1', ...message }),
+      (e) => e instanceof MailError && e.failure === 'setup',
+    )
+  await assert.rejects(
+    sendSmtp(
+      config(smtp.port),
+      { id: 'm1', ...message },
+      { ...local, resolve: () => Promise.resolve('203.0.113.7') },
+    ),
+    (e) => e instanceof MailError && e.failure === 'setup',
+  )
+  await using refusing = await fakeSmtp({
+    reply: (line) => (line.startsWith('RCPT') ? '550 no such user' : undefined),
+  })
+  await assert.rejects(
+    sendSmtp(config(refusing.port), { id: 'm1', ...message }, local),
+    (e) => e instanceof MailError && e.failure === 'rejected',
+  )
+  await using denied = await fakeSmtp({
+    reply: (line) => (line.startsWith('AUTH') ? '535 bad credentials' : undefined),
+  })
+  await assert.rejects(
+    sendSmtp(config(denied.port), { id: 'm1', ...message }, local),
+    (e) => e instanceof MailError && e.failure === 'auth',
+  )
+})
+
+await test('removal contracts require explicit confirmation and compose isolates the mail worker and derived key', async () => {
+  assert.ok(RemoveMailSettings.safeParse({ version: 0, confirmed: true }).success)
+  for (const invalid of [
+    {},
+    { version: 0 },
+    { version: 0, confirmed: false },
+    { version: -1, confirmed: true },
+    { version: 1, confirmed: true, extra: 1 },
+  ])
+    assert.equal(RemoveMailSettings.safeParse(invalid).success, false, JSON.stringify(invalid))
+
+  const compose = await readFile(resolve('deploy/templates/compose.yaml'), 'utf8')
+  const [servicesBlock = '', tail = ''] = compose.split(/\nsecrets:\s*\n/)
+  const blocks = servicesBlock.split(/\n {2}(?=[a-z]+:\s*\n)/)
+  const mailBlock = blocks.find((block) => block.startsWith('mail:\n'))
+  assert.ok(mailBlock)
+  assert.match(mailBlock, /image: \$\{CF_WORKER_IMAGE:\?\}/)
+  assert.match(mailBlock, /CF_TASK: mail/)
+  assert.match(mailBlock, /CF_EPOCH: \$\{CF_EPOCH:\?\}/)
+  assert.match(mailBlock, /CF_DB_HOST: postgres/)
+  assert.match(mailBlock, /networks: \[state, mail-outbound\]/)
+  assert.match(mailBlock, /secrets: \[worker, mail\]/)
+  assert.match(mailBlock, /test -f \/tmp\/cf-ready/)
+  assert.doesNotMatch(
+    mailBlock,
+    /signing|secrets:\s*\[[^\]]*\b(app|auth|postgres|valkey)\b|ports:|volumes:|\/srv\/crawl\/bridge/,
+  )
+  for (const other of blocks.filter((block) => !block.startsWith('mail:\n'))) {
+    assert.doesNotMatch(other, /mail-outbound|\bmail\b/)
+  }
+  assert.match(tail, /mail: \{ file: \.\/secrets\/mail \}/)
+  assert.match(tail, /mail-outbound:\s*\n\s+driver: bridge/)
+
+  const signing = randomBytes(32).toString('hex')
+  const epoch = randomUUID()
+  const expected = mailKey(connectionKey(signing, epoch))
+  const hex = derivedMailKey(signing, epoch)
+  assert.equal(hex, expected.toString('hex'))
+  assert.notEqual(hex, signing)
+
+  const staging = resolve('.agent-work/staging')
+  await mkdir(staging, { recursive: true })
+  const parent = await realpath(staging)
+  const dir = await mkdtemp(join(parent, 'mail-secret-'))
+  try {
+    const file = join(dir, 'mail')
+    await writeFile(file, hex + '\n', { flag: 'wx', mode: 0o444 })
+    assert.deepEqual(await mountedMailKey(file), expected)
+  } finally {
+    assert.equal(dirname(dir), parent)
+    assert.equal(await realpath(dir), dir)
+    await rm(dir, { recursive: true, maxRetries: 3 })
+  }
+})

@@ -1,0 +1,8 @@
+# This read-only catalogue grants no outbound connectivity.
+services:
+  app:
+    environment:
+      CF_MARKET_LIBRARY: ${CF_PROVIDER_SET:?}
+    secrets: [market-library]
+secrets:
+  market-library: { file: './secrets/market-library-${CF_PROVIDER_SET:?}' }

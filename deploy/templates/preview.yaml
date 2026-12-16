@@ -1,0 +1,65 @@
+# Optional static export. No default route, host port, engine socket or app network.
+x-preview: &preview
+  image: ${CF_BROWSER_IMAGE:?}
+  init: true
+  restart: unless-stopped
+  pull_policy: never
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  pids_limit: 48
+  mem_limit: 112m
+  tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=2m,mode=1777']
+  healthcheck:
+    test: ['CMD-SHELL', 'test -f /tmp/serving']
+    interval: 5s
+    timeout: 4s
+    retries: 8
+  logging:
+    driver: local
+    options:
+      max-size: '1m'
+      max-file: '2'
+  environment: &config
+    CF_PREVIEW_ORIGIN: ${CF_PREVIEW_ORIGIN:?}
+    CF_PREVIEW_SLOT: ${CF_PREVIEW_SLOT:?}
+
+services:
+  browser:
+    network_mode: !reset null
+    environment: *config
+    networks:
+      isolated:
+        ipv4_address: ${CF_PREVIEW_BROWSER:?}
+  preview-dns:
+    <<: *preview
+    command: [src/preview.mjs, dns]
+    networks:
+      isolated:
+        ipv4_address: ${CF_PREVIEW_DNS:?}
+  preview-site:
+    <<: *preview
+    command: [src/preview.mjs, site]
+    volumes:
+      - type: bind
+        source: ${CF_PREVIEW_ROOT:?}
+        target: /srv/public
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      isolated:
+        ipv4_address: ${CF_PREVIEW_SITE:?}
+
+networks:
+  isolated:
+    driver: bridge
+    internal: true
+    enable_ipv6: false
+    labels:
+      org.crawlfoundry.slot: ${CF_PREVIEW_SLOT:?}
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config:
+        - subnet: ${CF_PREVIEW_SUBNET:?}

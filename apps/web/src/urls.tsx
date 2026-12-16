@@ -1,0 +1,162 @@
+import { SelectionGuide } from './audit-guide.tsx'
+import { AuditExport } from './audit-export.tsx'
+import { useQuery } from '@tanstack/react-query'
+import { AuditId, UrlId } from '@crawlfoundry/contracts/access'
+import { Rule } from '@crawlfoundry/contracts/evidence'
+import { Cursor } from '@crawlfoundry/contracts/reader'
+import { Button, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
+import { usePage } from './context.ts'
+import { useExpired, LoadProblem } from './evidence.tsx'
+import { FindingCards } from './findings.tsx'
+import { PageObservations } from './audit-page-detail.tsx'
+import { Inventory, inventoryLens } from './audit-pages.tsx'
+import { AffectedUrls } from './audit-affected.tsx'
+import { IssueIndex, IssueExplanation, RuleHeading, auditRule } from './audit-issues.tsx'
+
+export function AuditExplorer({ large = false }: { large?: boolean }) {
+  const { search, site, t } = usePage()
+  const run = AuditId.safeParse(search.report ?? site.latest?.auditId)
+  if (!search.report && !site.latest)
+    return (
+      <Panel>
+        <Notice title={t('emptyIntro')} description={t('emptyText')} />
+      </Panel>
+    )
+  if (!run.success) return <Unavailable />
+  if (search.ansicht === 'findings') return <IssueList auditId={run.data} />
+  if (search.url === undefined) {
+    if (search.ansicht === 'urls' && search.rule !== undefined)
+      return <IssueList auditId={run.data} affected />
+    const structured = search.ansicht === 'daten'
+    return (
+      <Inventory
+        auditId={run.data}
+        lens={structured ? 'structure' : inventoryLens(search.auditLens ?? (large ? 'issues' : 'index'))}
+        structured={structured}
+      />
+    )
+  }
+  const page = UrlId.safeParse(search.url)
+  return page.success ? <PageEvidence auditId={run.data} urlId={page.data} /> : <Unavailable />
+}
+function Unavailable() {
+  const { t } = usePage()
+  return <Notice title={t('notAvailable')} description={t('wrongTarget')} tone="amber" />
+}
+function Expired() {
+  return <LoadProblem error={new RequestError('detail_expired')} />
+}
+
+function PageEvidence({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
+  const { t, site, generation, client } = usePage()
+  const query = useQuery({
+    queryKey: ['url', generation, site.workspaceId, site.accessRevision, auditId, urlId],
+    queryFn: ({ signal }) => client.url(auditId, urlId, signal),
+    gcTime: 0,
+    retry: false,
+  })
+  const expired = useExpired(query.data?.run.expiresAt ?? Infinity)
+  if (expired) return <Expired />
+  if (query.isError)
+    return (
+      <LoadProblem
+        error={query.error}
+        retry={() => {
+          query.refetch().catch(() => undefined)
+        }}
+      />
+    )
+  if (!query.data) return <Loading label={t('loading')} />
+  return <PageObservations page={query.data.page} run={query.data.run} />
+}
+
+function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?: boolean }) {
+  const { client, search, generation, site, t, openSite } = usePage()
+  const { rule, cursor } = search
+  const checked = Rule.optional().safeParse(rule)
+  const filter = {
+    ...(checked.success && checked.data ? { rule: checked.data } : {}),
+    limit: '20',
+    ...(cursor ? { cursor } : {}),
+  }
+  const valid = checked.success && Cursor.optional().safeParse(cursor).success
+  const query = useQuery({
+    queryKey: ['findings', generation, site.workspaceId, site.accessRevision, auditId, filter],
+    queryFn: ({ signal }) => client.findings(auditId, filter, signal),
+    gcTime: 0,
+    retry: false,
+    enabled: valid && (!!rule || !!cursor),
+  })
+  const expired = useExpired(query.data?.run.expiresAt ?? Infinity)
+  const update = (rule?: string, cursor?: string) =>
+    openSite(site, '/audit', { ansicht: 'findings', rule, cursor, report: auditId })
+  const result = query.data
+  if (!valid) return <Unavailable />
+  if (expired) return <Expired />
+  if (checked.data && result && !query.isError) {
+    if (affected) return <AffectedUrls result={result} rule={checked.data} />
+    const row = auditRule(checked.data, result.total)
+    return (
+      <>
+        <RuleHeading
+          run={result.run.summary}
+          rule={checked.data}
+          row={row}
+          actions={<AuditExport key={checked.data} result={result.run.summary} />}
+        />
+        <div className="audit-pair">
+          <IssueExplanation
+            row={row}
+            report={auditId}
+            guide={<SelectionGuide rows={result.findings.map((item) => item.observation)} />}
+          />
+          <AffectedUrls result={result} rule={checked.data} embedded />
+        </div>
+      </>
+    )
+  }
+  return (
+    <>
+      <div className="actions">
+        <Select
+          label={t('selectRule')}
+          value={rule ?? ''}
+          options={[
+            { value: '', label: t('allRules') },
+            ...Rule.options.map((value) => ({ value, label: t(value) })),
+          ]}
+          change={(value) => update(value || undefined)}
+        />
+        {cursor && <Button onClick={() => update(rule)}>{t('firstPage')}</Button>}
+      </div>
+      {!rule && !cursor ? (
+        <IssueIndex report={auditId} />
+      ) : query.isError ? (
+        <LoadProblem
+          error={query.error}
+          retry={() => {
+            query.refetch().catch(() => undefined)
+          }}
+        />
+      ) : !result ? (
+        <Loading label={t('loading')} />
+      ) : (
+        <FindingCards
+          key={cursor ?? rule ?? ''}
+          auditId={auditId}
+          total={result.total}
+          version={result.run.ruleVersion}
+          inspect={(url) =>
+            openSite(site, '/audit', { ansicht: 'urls', report: auditId, rule, url, cursor })
+          }
+          issues={result.findings.map((item) => item.observation)}
+        >
+          {result.nextCursor && (
+            <Button onClick={() => update(rule, result.nextCursor ?? undefined)}>{t('next')}</Button>
+          )}
+        </FindingCards>
+      )}
+    </>
+  )
+}

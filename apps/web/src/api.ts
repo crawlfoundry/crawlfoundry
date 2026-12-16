@@ -1,0 +1,764 @@
+import {
+  SearchRowPage,
+  SearchRowSyncResult,
+  type SearchRowQuery,
+  type SearchRowSyncRequest,
+} from '@crawlfoundry/contracts/analytics'
+import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
+import { type ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import {
+  MarketOffers,
+  MarketReceipt,
+  type MarketSelection,
+  type TakeMarket,
+  type QuoteMarket,
+} from '@crawlfoundry/contracts/market-library'
+import {
+  SourceState,
+  Behavior,
+  Candidates,
+  ConnectResult,
+  type SourceFeature,
+  type Login,
+  type Attach,
+  type Refresh,
+  type UpdateRequest,
+  type DailyChange,
+  DailyState,
+  UpdateReceipt,
+  PeriodResult,
+  type PeriodRequest,
+  type Disconnect,
+  type BehaviorQuery,
+  type CheckQuery,
+  CheckResult,
+  type VisitorQuery,
+  VisitorResult,
+  type VitalPageQuery,
+  VitalPageResult,
+  type RecordedVitalsQuery,
+  RecordedVitals,
+} from '@crawlfoundry/contracts/sources'
+import { AuditPreferences, type SaveAuditPreferences } from '@crawlfoundry/contracts/audit-preferences'
+import {
+  MarketSeries,
+  MarketSeriesPage,
+  type MarketSeriesCommand,
+  type QuoteMarketSeries,
+} from '@crawlfoundry/contracts/market-series'
+import type { GoogleApi } from '@crawlfoundry/server/google'
+import {
+  OAuthStart,
+  AccountList,
+  InspectionResult,
+  InspectionHistory,
+  SitemapResult,
+  type HistoryRequest,
+  type Inspect,
+  type GoogleRequest,
+  type GoogleProvider,
+  type Forget,
+} from '@crawlfoundry/contracts/google'
+import { Connections, type RemoveConnection } from '@crawlfoundry/contracts/connections'
+import type { SourceApi } from '@crawlfoundry/server/sources'
+import {
+  Visibility,
+  type VisibilityQuery,
+  type SaveCheck,
+  type VisibilityAction,
+  VisibilityState,
+} from '@crawlfoundry/contracts/visibility'
+import { hc } from 'hono/client'
+import {
+  Index,
+  Stored,
+  Removed,
+  type Kind,
+  type Browse,
+  type DocumentId,
+  type SaveDocument,
+  type DeleteDocument,
+} from '@crawlfoundry/contracts/documents'
+import type { DocumentApi } from '@crawlfoundry/server/documents'
+import {
+  type FindingQuery,
+  Comparison as AuditComparison,
+  FindingPage,
+  UrlEvidence,
+  UrlWindow,
+  type UrlQuery,
+} from '@crawlfoundry/contracts/reader'
+import {
+  AuditDetails,
+  ActionList,
+  ActionPackage,
+  WorkTeam,
+  SearchWorkPackage,
+  type CreateSearchWork,
+  type ManageWork,
+  WorkPackage,
+  Updated,
+  type CreatePackage,
+  type DecidePackage,
+  type ChangeExample,
+  type PackageTarget,
+  DataWorkList,
+  DataWorkPackage,
+  type ChangeDataWork,
+} from '@crawlfoundry/contracts/evidence'
+import type { z } from 'zod'
+import { AuditInsights, type AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
+import type { AuditInsightsApi } from '@crawlfoundry/server/audit-insights'
+import type { AuditApi } from '@crawlfoundry/server/audit'
+import {
+  Settings,
+  Readers,
+  Issued,
+  Revoked,
+  type Preferences,
+  type RegisterSite,
+  RegisteredSite,
+  type AccessRequest,
+} from '@crawlfoundry/contracts/settings'
+import { Modules, type Toggle } from '@crawlfoundry/contracts/modules'
+import {
+  Comparison,
+  type ComparisonQuery,
+  SuggestionStatus,
+  Suggestions,
+  type SuggestionQuery,
+  Detail,
+  Library,
+  KeywordMatches,
+  KeywordResults,
+  type KeywordResultsQuery,
+  type KeywordLookup,
+  ContentRankings,
+  MutationResult,
+  type KeywordId,
+  type Filter,
+  type ModifyKeywords,
+  type ImportKeywords,
+  type AddReading,
+} from '@crawlfoundry/contracts/keywords'
+import {
+  type OrderId,
+  KeywordQuote,
+  KeywordOrder,
+  KeywordOrders,
+  type ConfirmOrder,
+  type QuoteRequest,
+} from '@crawlfoundry/contracts/keyword-orders'
+import {
+  RankCampaigns,
+  RankCampaign,
+  RankHistory,
+  type CampaignCommand,
+  CampaignMatrix,
+  type CampaignWindow,
+} from '@crawlfoundry/contracts/rank-campaigns'
+import type { KeywordApi } from '@crawlfoundry/server/keywords'
+import type { SettingsApi } from '@crawlfoundry/server/settings'
+import type { SessionApi } from '@crawlfoundry/server/session'
+import {
+  Accepted,
+  AuditSummary,
+  Dashboard,
+  JobPage,
+  type JobQuery,
+  Operation,
+  type StartInput,
+  type SiteImport,
+  PublicStatus,
+  type PublicApproval,
+  type PublicAudit,
+  type PublicSchedule,
+} from '@crawlfoundry/contracts/audit'
+import {
+  Problem,
+  type ErrorCode,
+  type Site,
+  type OperationId,
+  type AuditId,
+  type UrlId,
+} from '@crawlfoundry/contracts/access'
+import {
+  Capabilities,
+  SessionState,
+  type DemoProfile,
+  type SetupInput,
+  OperatorDiagnostics,
+} from '@crawlfoundry/contracts/session'
+import type { Label } from './messages.ts'
+import { buildChanged } from './build-hint.ts'
+
+const audit = hc<AuditApi>('/').api.v1
+const sessions = hc<SessionApi>('/').api.v1
+export class RequestError extends Error {
+  readonly code: ErrorCode | 'network' | 'proxy' | 'update'
+  readonly id: string | undefined
+  constructor(code: RequestError['code'], id?: string) {
+    super(code)
+    this.code = code
+    this.id = id
+  }
+}
+export function errorLabel(e: unknown): Label {
+  if (!(e instanceof RequestError)) return 'unavailable'
+  switch (e.code) {
+    case 'network':
+    case 'unavailable':
+      return 'networkError'
+    case 'proxy':
+      return 'proxy'
+    case 'update':
+      return 'update'
+    case 'unauthorized':
+      return 'loginError'
+    case 'detail_expired':
+      return 'expired'
+    case 'not_found':
+      return 'notAvailable'
+    case 'recovery_required':
+      return 'recovery'
+    case 'forbidden':
+      return 'forbidden'
+    case 'limit_reached':
+      return 'limit'
+    case 'too_large':
+    case 'invalid_request':
+      return 'invalid'
+    case 'conflict':
+      return 'conflict'
+    case 'unsupported_version':
+    case 'internal_error':
+      return 'unavailable'
+  }
+}
+const release =
+  typeof document === 'undefined'
+    ? undefined
+    : document.querySelector<HTMLMetaElement>('meta[name="cf-release"]')?.content
+// Runs only on a would-be proxy fault and never repeats the request.
+const proxy = async (response?: Response): Promise<never> => {
+  throw new RequestError(
+    (await buildChanged(response?.headers.get('X-Crawl-Build'))) ? 'update' : 'proxy',
+  )
+}
+export async function read<S extends z.ZodType>(
+  pending: Promise<Response>,
+  schema: S,
+): Promise<z.output<S>> {
+  const response = await pending.catch(() => {
+    throw new RequestError('network')
+  })
+  if (!response.headers.get('Content-Type')?.includes('application/json')) return proxy(response)
+  const version = response.headers.get('X-Crawl-Release')
+  if (
+    release &&
+    version !== release &&
+    (!version ||
+      !response.headers
+        .get('X-Crawl-Compatible')
+        ?.split(',')
+        .some((v) => v.trim() === release))
+  )
+    throw new RequestError('update')
+  const value: unknown = await response.json().catch(() => proxy(response))
+  if (!response.ok) {
+    const problem = Problem.safeParse(value)
+    if (!problem.success) return proxy(response)
+    throw new RequestError(problem.data.error, problem.data.requestId)
+  }
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) return proxy(response)
+  return parsed.data
+}
+
+import type { AccountApi } from '@crawlfoundry/server/account'
+import { AccountState, AccountResult, type AccountChange } from '@crawlfoundry/contracts/account'
+const account = hc<AccountApi>('/').api.v1.account
+export const api = {
+  account: (session: string, signal: AbortSignal) =>
+    read(account.$get({}, { init: { signal }, headers: { 'X-Crawl-Session': session } }), AccountState),
+  changeAccount: (session: string, json: AccountChange) =>
+    read(account.$post({ json }, { headers: { 'X-Crawl-Session': session } }), AccountResult),
+  setup: (json: SetupInput) => read(sessions.setup.$post({ json }), SessionState),
+  status: (session: string, signal: AbortSignal) =>
+    read(
+      sessions.operator.$get(
+        {},
+        { init: { signal }, headers: { 'X-Crawl-Session': session, 'X-Crawl-Diagnostics': '1' } },
+      ),
+      OperatorDiagnostics,
+    ),
+  capabilities: () => read(sessions.capabilities.$get(), Capabilities),
+  login: (email: string, password: string) =>
+    read(sessions.login.$post({ json: { email, password } }), SessionState),
+  demo: (profile: DemoProfile) => read(sessions.demo.$post({ json: { profile } }), SessionState),
+  logout: (session: string) =>
+    read(sessions.logout.$post({}, { headers: { 'X-Crawl-Session': session } }), SessionState),
+  jobs: (session: string, json: JobQuery, signal: AbortSignal) =>
+    read(
+      audit.dashboard.jobs.$post(
+        { json },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      JobPage,
+    ),
+  orders: (session: string, json: OrderQuery, signal: AbortSignal) =>
+    read(
+      audit.dashboard.orders.$post(
+        { json },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      OrderPage,
+    ),
+  dashboard: (signal: AbortSignal) => read(audit.dashboard.$get({}, { init: { signal } }), Dashboard),
+}
+
+// Bind both reads and retries to the identity that opened the view.
+export function workspaceApi(session: string, { workspaceId, accessRevision }: Site) {
+  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const audit = hc<AuditApi>('/', { headers }).api.v1
+  const insights = hc<AuditInsightsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].audits[
+    ':auditId'
+  ].insights
+  const google = hc<GoogleApi>('/', { headers }).api.v1.workspaces[':workspaceId'].google
+  const sources = hc<SourceApi>('/', { headers }).api.v1.workspaces[':workspaceId'].sources
+  const https = sources['public-https']
+  const records = hc<DocumentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].documents
+  const terms = hc<KeywordApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords
+  const settings = hc<SettingsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].settings
+  const param = { workspaceId }
+  const auditPrefs = audit.workspaces[':workspaceId']['audit-preferences']
+  const readAuditPreferences = async (pending: Promise<Response>) => {
+    const result = await read(pending, AuditPreferences)
+    if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+    return result
+  }
+  const readSeries = async (pending: Promise<Response>, id?: string) => {
+    const result = await read(pending, MarketSeries)
+    if (result.workspaceId !== workspaceId || (id !== undefined && result.id !== id))
+      throw new RequestError('proxy')
+    return result
+  }
+  return {
+    auditPreferences: (signal: AbortSignal) =>
+      readAuditPreferences(auditPrefs.$get({ param }, { init: { signal } })),
+    saveAuditPreferences: (json: SaveAuditPreferences) =>
+      readAuditPreferences(auditPrefs.$post({ param, json })),
+    marketSeries: async (page: number, signal: AbortSignal) => {
+      const result = await read(
+        records['market-series'].$post({ param, json: { page } }, { init: { signal } }),
+        MarketSeriesPage,
+      )
+      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
+    previewMarketSeries: (json: QuoteMarketSeries) =>
+      readSeries(records['preview-market-series'].$post({ param, json })),
+    changeMarketSeries: (json: MarketSeriesCommand) =>
+      readSeries(records['change-market-series'].$post({ param, json }), json.id),
+    googleAccounts: (provider: GoogleProvider, signal: AbortSignal) =>
+      read(
+        google[':provider'].$get({ param: { workspaceId, provider } }, { init: { signal } }),
+        AccountList,
+      ),
+    googleBegin: (json: GoogleRequest) => read(google.begin.$post({ param, json }), OAuthStart),
+    googleForget: (json: Forget) => read(google.forget.$post({ param, json }), AccountList),
+    inspectionHistory: async (json: HistoryRequest, signal: AbortSignal) => {
+      const result = await read(
+        google.history.$post({ param, json }, { init: { signal } }),
+        InspectionHistory,
+      )
+      if (result.workspaceId !== workspaceId || result.source !== json.source)
+        throw new RequestError('proxy')
+      return result
+    },
+    googleSitemaps: async (json: HistoryRequest) => {
+      const data = await read(google.sitemaps.$post({ param, json }), SitemapResult)
+      if (data.workspaceId !== workspaceId || data.source !== json.source)
+        throw new RequestError('proxy')
+      return data
+    },
+    googleInspect: (json: Inspect) => read(google.inspect.$post({ param, json }), InspectionResult),
+    googleSearchRows: async (json: SearchRowQuery, signal?: AbortSignal) => {
+      const data = await read(
+        google['search-rows'].$post({ param, json }, signal ? { init: { signal } } : undefined),
+        SearchRowPage,
+      )
+      if (data.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return data
+    },
+    googleSyncSearchRows: async (json: SearchRowSyncRequest) => {
+      const data = await read(google['search-rows'].sync.$post({ param, json }), SearchRowSyncResult)
+      if (data.ok && data.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return data
+    },
+    source: (feature: SourceFeature, signal: AbortSignal) =>
+      read(
+        sources[':feature'].$get({ param: { workspaceId, feature } }, { init: { signal } }),
+        SourceState,
+      ),
+    publicStatus: async (signal: AbortSignal) => {
+      const result = await read(https.$get({ param }, { init: { signal } }), PublicStatus)
+      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
+    publicStart: (key: string, json: PublicAudit) =>
+      read(https.start.$post({ param, json }, { headers: { 'Idempotency-Key': key } }), Accepted),
+    schedulePublic: async (json: PublicSchedule) => {
+      const result = await read(https.schedule.$post({ param, json }), PublicStatus)
+      if (
+        result.workspaceId !== workspaceId ||
+        result.approval?.approvalId !== json.approvalId ||
+        result.approval.cadence !== json.cadence ||
+        result.approval.schedule?.firstAt !== json.firstAt ||
+        result.approval.schedule.runs !== json.runs ||
+        result.approval.schedule.pageLimit !== json.pageLimit ||
+        result.approval.schedule.sitemap !== json.sitemap ||
+        result.approval.schedule.scope?.maxDepth !== json.scope?.maxDepth ||
+        JSON.stringify(result.approval.schedule.scope?.include) !==
+          JSON.stringify(json.scope?.include) ||
+        JSON.stringify(result.approval.schedule.scope?.exclude) !== JSON.stringify(json.scope?.exclude)
+      )
+        throw new RequestError('proxy')
+      return result
+    },
+    revokePublic: async (json: PublicApproval) => {
+      const result = await read(https.revoke.$post({ param, json }), PublicStatus)
+      if (
+        result.workspaceId !== workspaceId ||
+        result.approval?.approvalId !== json.approvalId ||
+        result.approval.state !== 'revoked'
+      )
+        throw new RequestError('proxy')
+      return result
+    },
+    sourceSites: (json: Login) => read(sources.sites.$post({ param, json }), Candidates),
+    sourceConnect: (json: Attach) => read(sources.connect.$post({ param, json }), ConnectResult),
+    sourceSchedule: async (json: DailyChange, signal?: AbortSignal) => {
+      const result = await read(
+        sources.schedule.$post({ param, json }, signal ? { init: { signal } } : {}),
+        DailyState,
+      )
+      if (result.workspaceId !== workspaceId || result.id !== json.id || result.feature !== json.feature)
+        throw new RequestError('proxy')
+      return result
+    },
+    updateSource: async (json: UpdateRequest, signal: AbortSignal) => {
+      const result = await read(
+        sources.update.$post({ param, json }, { init: { signal } }),
+        UpdateReceipt,
+      )
+      if (
+        result.workspaceId !== workspaceId ||
+        result.key !== json.key ||
+        result.feature !== json.feature
+      )
+        throw new RequestError('proxy')
+      return result
+    },
+    sourcePeriod: async (json: PeriodRequest, signal: AbortSignal) => {
+      const result = await read(
+        sources.period.$post({ param, json }, { init: { signal } }),
+        PeriodResult,
+      )
+      if (
+        result.workspaceId !== workspaceId ||
+        result.key !== json.key ||
+        result.span !== json.span ||
+        result.feature !== json.feature ||
+        result.selection?.snapshotAt !== json.selection?.snapshotAt ||
+        result.selection?.saved?.span !== json.selection?.saved?.span ||
+        result.selection?.saved?.at !== json.selection?.saved?.at ||
+        result.selection?.index !== json.selection?.index ||
+        result.selection?.group !== json.selection?.group
+      )
+        throw new RequestError('proxy')
+      return result
+    },
+    sourceRefresh: (json: Refresh) => read(sources.refresh.$post({ param, json }), SourceState),
+    sourceDisconnect: (json: Disconnect) => read(sources.disconnect.$post({ param, json }), SourceState),
+    liveVisitors: async (json: VisitorQuery, signal: AbortSignal) => {
+      const value = await read(sources.live.$post({ param, json }, { init: { signal } }), VisitorResult)
+      if (
+        value.workspaceId !== workspaceId ||
+        value.id !== json.id ||
+        value.fetchedAt !== json.fetchedAt
+      )
+        throw new RequestError('proxy')
+      return value
+    },
+    verifyVisitors: async (json: CheckQuery, signal: AbortSignal) => {
+      const value = await read(sources.verify.$post({ param, json }, { init: { signal } }), CheckResult)
+      if (value.workspaceId !== workspaceId || value.id !== json.id) throw new RequestError('proxy')
+      return value
+    },
+    pageVitals: (json: VitalPageQuery, signal: AbortSignal) =>
+      read(sources.vitals.$post({ param, json }, { init: { signal } }), VitalPageResult),
+    recordedVitals: async (json: RecordedVitalsQuery, signal: AbortSignal) => {
+      const value = await read(
+        sources['saved-vitals'].$post({ param, json }, { init: { signal } }),
+        RecordedVitals,
+      )
+      if (
+        value.workspaceId !== workspaceId ||
+        value.id !== json.id ||
+        value.fetchedAt !== json.fetchedAt
+      )
+        throw new RequestError('proxy')
+      return value
+    },
+    behavior: (json: BehaviorQuery, signal: AbortSignal) =>
+      read(sources.behavior.$post({ param, json }, { init: { signal } }), Behavior),
+    visibility: (json: VisibilityQuery, signal: AbortSignal) =>
+      read(records.visibility.$post({ param, json }, { init: { signal } }), Visibility),
+    visibilityRuns: (json: VisibilityAction, signal?: AbortSignal) =>
+      read(
+        records['visibility-runs'].$post({ param, json }, signal ? { init: { signal } } : {}),
+        VisibilityState,
+      ),
+    marketOffers: (json: MarketSelection, signal: AbortSignal) =>
+      read(records['market-offers'].$post({ param, json }, { init: { signal } }), MarketOffers),
+    quoteMarket: (json: QuoteMarket) =>
+      read(records['quote-market'].$post({ param, json }), MarketQuote),
+    buyMarket: (json: ConfirmMarket) => read(records['buy-market'].$post({ param, json }), MarketOrder),
+    takeMarket: (json: TakeMarket) => read(records['take-market'].$post({ param, json }), MarketReceipt),
+    fetchMarket: (json: TakeMarket) =>
+      read(records['fetch-market'].$post({ param, json }), MarketReceipt),
+    browse: (json: Browse, signal: AbortSignal) =>
+      read(records.browse.$post({ param, json }, { init: { signal } }), Index),
+    document: (kind: Kind, id: DocumentId, signal: AbortSignal) =>
+      read(
+        records[':kind'][':id'].$get({ param: { workspaceId, kind, id } }, { init: { signal } }),
+        Stored,
+      ),
+    save: (json: SaveDocument | SaveCheck) => read(records.save.$post({ param, json }), Stored),
+    remove: (json: DeleteDocument) => read(records.remove.$post({ param, json }), Removed),
+    connections: (signal: AbortSignal) =>
+      read(settings.connections.$get({ param }, { init: { signal } }), Connections),
+    removeConnection: (json: RemoveConnection) =>
+      read(settings.connections.remove.$post({ param, json }), Connections),
+    modules: (signal: AbortSignal) =>
+      read(settings.modules.$get({ param }, { init: { signal } }), Modules),
+    toggleModule: (json: Toggle) => read(settings.modules.$post({ param, json }), Modules),
+    suggestionStatus: (signal: AbortSignal) =>
+      read(terms.suggestions.$get({ param }, { init: { signal } }), SuggestionStatus),
+    suggest: (json: SuggestionQuery) => read(terms.suggest.$post({ param, json }), Suggestions),
+    suggestQuestions: (json: SuggestionQuery) =>
+      read(terms['suggest-questions'].$post({ param, json }), Suggestions),
+    compare: (json: ComparisonQuery, signal: AbortSignal) =>
+      read(terms.compare.$post({ param, json }, { init: { signal } }), Comparison),
+    contentRankings: (auditId: AuditId, urlId: UrlId, signal: AbortSignal) =>
+      read(
+        terms.content[':auditId'][':urlId'].$get(
+          { param: { workspaceId, auditId, urlId } },
+          { init: { signal } },
+        ),
+        ContentRankings,
+      ),
+    rankCampaigns: (page: number, signal: AbortSignal) =>
+      read(
+        terms.campaigns.page[':page'].$get(
+          { param: { ...param, page: String(page) } },
+          { init: { signal } },
+        ),
+        RankCampaigns,
+      ),
+    rankHistory: (id: OrderId, signal: AbortSignal) =>
+      read(
+        terms.campaigns[':id'].runs.$get({ param: { ...param, id } }, { init: { signal } }),
+        RankHistory,
+      ),
+    campaignMatrix: (id: OrderId, json: CampaignWindow, signal: AbortSignal) =>
+      read(
+        terms.campaigns[':id'].matrix.$post({ param: { ...param, id }, json }, { init: { signal } }),
+        CampaignMatrix,
+      ),
+    changeCampaign: (json: CampaignCommand) =>
+      read(terms.campaigns.$post({ param, json }), RankCampaign),
+    keywordOrders: (signal: AbortSignal) =>
+      read(terms.orders.$get({ param }, { init: { signal } }), KeywordOrders),
+    keywordQuote: (json: QuoteRequest) => read(terms.quotes.$post({ param, json }), KeywordQuote),
+    confirmKeywordOrder: (json: ConfirmOrder, key: string) =>
+      read(terms.orders.$post({ param, json }, { headers: { 'Idempotency-Key': key } }), KeywordOrder),
+    lookupKeywords: (json: KeywordLookup, signal: AbortSignal) =>
+      read(terms.lookup.$post({ param, json }, { init: { signal } }), KeywordMatches),
+    keywordResults: (json: KeywordResultsQuery, signal: AbortSignal) =>
+      read(terms.results.$post({ param, json }, { init: { signal } }), KeywordResults),
+    library: (json: Filter, signal: AbortSignal) =>
+      read(terms.search.$post({ param, json }, { init: { signal } }), Library),
+    keyword: (id: KeywordId, signal: AbortSignal) =>
+      read(terms[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), Detail),
+    importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), MutationResult),
+    modifyKeywords: (json: ModifyKeywords) => read(terms.modify.$post({ param, json }), MutationResult),
+    addReading: (json: AddReading) => read(terms.readings.$post({ param, json }), MutationResult),
+    settings: (signal: AbortSignal) => read(settings.$get({ param }, { init: { signal } }), Settings),
+    register: (json: RegisterSite) => read(settings.sites.$post({ param, json }), RegisteredSite),
+    preferences: (json: Preferences) => read(settings.$post({ param, json }), Settings),
+    readers: (signal: AbortSignal) =>
+      read(settings.readers.$get({ param }, { init: { signal } }), Readers),
+    issueReader: (json: AccessRequest) => read(settings.readers.$post({ param, json }), Issued),
+    revokeReader: (id: string) => read(settings.readers.revoke.$post({ param, json: { id } }), Revoked),
+    cancelAudit: (operationId: OperationId) =>
+      read(
+        audit.workspaces[':workspaceId'].operations[':operationId'].cancel.$post({
+          param: { workspaceId, operationId },
+          json: { confirmed: true },
+        }),
+        Operation,
+      ),
+    operation: (operationId: OperationId, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].operations[':operationId'].$get(
+          { param: { workspaceId, operationId } },
+          { init: { signal } },
+        ),
+        Operation,
+      ),
+    insights: (auditId: AuditId, query: AuditInsightQuery, signal: AbortSignal) =>
+      read(
+        insights.$get({ param: { workspaceId, auditId }, query }, { init: { signal } }),
+        AuditInsights,
+      ),
+    summary: (auditId: AuditId, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':auditId'].$get(
+          { param: { workspaceId, auditId } },
+          { init: { signal } },
+        ),
+        AuditSummary,
+      ),
+    compareAudits: (
+      beforeAuditId: AuditId,
+      afterAuditId: AuditId,
+      query: FindingQuery,
+      signal: AbortSignal,
+    ) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':beforeAuditId'].compare[':afterAuditId'].$get(
+          { param: { workspaceId, beforeAuditId, afterAuditId }, query },
+          { init: { signal } },
+        ),
+        AuditComparison,
+      ),
+    findings: (auditId: AuditId, query: FindingQuery, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':auditId'].findings.$get(
+          { param: { workspaceId, auditId }, query },
+          { init: { signal } },
+        ),
+        FindingPage,
+      ),
+    urls: (auditId: AuditId, query: UrlQuery, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':auditId'].urls.$get(
+          { param: { workspaceId, auditId }, query },
+          { init: { signal } },
+        ),
+        UrlWindow,
+      ),
+    url: (auditId: AuditId, urlId: UrlId, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':auditId'].urls[':urlId'].$get(
+          { param: { workspaceId, auditId, urlId } },
+          { init: { signal } },
+        ),
+        UrlEvidence,
+      ),
+    details: (auditId: AuditId, signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId'].audits[':auditId'].details.$get(
+          { param: { workspaceId, auditId } },
+          { init: { signal } },
+        ),
+        AuditDetails,
+      ),
+    packages: (signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'].$get(
+          { param: { workspaceId } },
+          { init: { signal } },
+        ),
+        ActionList,
+      ),
+    workTeam: (signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId']['work-team'].$get(
+          { param: { workspaceId } },
+          { init: { signal } },
+        ),
+        WorkTeam,
+      ),
+    dataWork: (signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'].data.$get(
+          { param: { workspaceId } },
+          { init: { signal } },
+        ),
+        DataWorkList,
+      ),
+    createDataWork: () =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'].data.$post({
+          param: { workspaceId },
+          json: {},
+        }),
+        DataWorkList,
+      ),
+    changeDataWork: (packageId: PackageTarget['packageId'], json: ChangeDataWork) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'][':packageId'].data.$post({
+          param: { workspaceId, packageId },
+          json,
+        }),
+        DataWorkPackage,
+      ),
+    createSearchWork: (json: CreateSearchWork) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'].search.$post({ param: { workspaceId }, json }),
+        SearchWorkPackage,
+      ),
+    task: (packageId: PackageTarget['packageId'], signal: AbortSignal) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'][':packageId'].$get(
+          { param: { workspaceId, packageId } },
+          { init: { signal } },
+        ),
+        ActionPackage,
+      ),
+    createPackage: (json: CreatePackage) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'].$post({ param: { workspaceId }, json }),
+        WorkPackage,
+      ),
+    decide: (packageId: PackageTarget['packageId'], json: DecidePackage | ManageWork) =>
+      read(
+        audit.workspaces[':workspaceId']['work-packages'][':packageId'].decision.$post({
+          param: { workspaceId, packageId },
+          json,
+        }),
+        ActionPackage,
+      ),
+    edit: (json: ChangeExample) =>
+      read(audit.workspaces[':workspaceId'].sample.$post({ param: { workspaceId }, json }), Updated),
+    importSite: (key: string, json: SiteImport) =>
+      read(
+        audit.workspaces[':workspaceId'].imports.$post(
+          { param, json },
+          { headers: { 'Idempotency-Key': key } },
+        ),
+        Accepted,
+      ),
+    start: (key: string, json: StartInput) =>
+      read(
+        audit.workspaces[':workspaceId'].audits.$post(
+          { param: { workspaceId }, json },
+          { headers: { 'Idempotency-Key': key } },
+        ),
+        Accepted,
+      ),
+  }
+}

@@ -1,0 +1,2 @@
+ALTER TABLE "app"."site_transfer" ADD COLUMN "inventory" jsonb;--> statement-breakpoint
+ALTER TABLE "app"."site_transfer" ADD CONSTRAINT "transfer_inventory" CHECK ("app"."site_transfer"."inventory" is null or ("app"."site_transfer"."token_hash" is null and jsonb_typeof("app"."site_transfer"."inventory")='object' and octet_length("app"."site_transfer"."inventory"::text)<=2048));

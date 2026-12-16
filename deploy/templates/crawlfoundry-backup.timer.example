@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily local Crawl Foundry backup check
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+Unit=crawlfoundry-backup.service
+
+[Install]
+WantedBy=timers.target

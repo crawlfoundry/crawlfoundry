@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import {
+  AuditJobInput,
+  PublicAudit,
+  StartInput,
+  auditPageLimit,
+  auditRunBudget,
+  renderPageLimit,
+} from '@crawlfoundry/contracts/audit'
+import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import {
+  CrawlScope,
+  FetchJob,
+  PublicHttpsBinding,
+  PublicHttpsProfile,
+  excludeLimit,
+  fetchRequestBytes,
+  includeLimit,
+  type FetchPage,
+} from '@crawlfoundry/contracts/fetch'
+import { collect, type JournalEntry } from '@crawlfoundry/core/worker'
+import { publicHttpsGateway } from '@crawlfoundry/worker/gateway'
+
+const origin = 'https://garten.auditfixture'
+const approval = { approvalId: randomUUID(), version: 1, origin, confirmed: true } as const
+
+// A synthetic site with `size` article pages. Each links the next three and home.
+function site(size: number, extra: (path: string) => string = () => '') {
+  const requested: string[] = []
+  const fetch: FetchPage = ({ path }) => {
+    requested.push(path)
+    const n = path === '/' ? 0 : Number(path.split('/')[2])
+    if (path !== '/' && !(n >= 1 && n <= size))
+      return Promise.resolve({ ok: true, path, status: 404, html: '', redirects: 0 })
+    const links = [1, 2, 3]
+      .map((step) => n + step)
+      .filter((next) => next <= size)
+      .map((next) => '<a href="/artikel/' + next + '">Artikel ' + next + '</a>')
+      .join('')
+    return Promise.resolve({
+      ok: true,
+      path,
+      status: 200,
+      redirects: 0,
+      html:
+        '<html lang="de"><title>Seite ' +
+        n +
+        '</title><meta name="description" content="Beschreibung ' +
+        n +
+        '"><h1>Seite ' +
+        n +
+        '</h1><nav><a href="/">Start</a></nav><main>' +
+        links +
+        extra(path) +
+        '</main></html>',
+    })
+  }
+  return { fetch, requested }
+}
+
+await test('owner-checked runs accept 5,000 pages, every other start stays at 100', () => {
+  assert.equal(auditPageLimit, 5000)
+  assert.ok(PublicAudit.safeParse({ ...approval, pageLimit: 5000 }).success)
+  assert.ok(!PublicAudit.safeParse({ ...approval, pageLimit: 5001 }).success)
+  assert.ok(AuditJobInput.safeParse({ mode: 'http', pageLimit: 5000, sitemap: true }).success)
+  assert.ok(StartInput.safeParse({ mode: 'http', pageLimit: 100 }).success)
+  assert.ok(!StartInput.safeParse({ mode: 'http', pageLimit: 101 }).success)
+  assert.ok(!StartInput.safeParse({ mode: 'sample', pageLimit: 5000 }).success)
+  // Rendering samples templates only.
+  assert.equal(renderPageLimit, 10)
+  assert.ok(PublicAudit.safeParse({ ...approval, pageLimit: 10, render: true }).success)
+  assert.ok(!PublicAudit.safeParse({ ...approval, pageLimit: 11, render: true }).success)
+  // The run budget covers one request per second with headroom.
+  assert.ok(auditRunBudget({ pageLimit: 5000 }) >= 5000 * 1000)
+  assert.ok(auditRunBudget({ pageLimit: 10, render: true }) <= 10 * 60_000)
+})
+
+await test('a scope holds 50 included and 100 excluded prefixes and still fits the bridge', () => {
+  const prefixes = (count: number, stem: string) =>
+    Array.from({ length: count }, (_, i) => '/' + stem + '-' + 'ä'.repeat(18) + '-' + i)
+  const largest = { include: prefixes(includeLimit, 'nur'), exclude: prefixes(excludeLimit, 'ohne') }
+  assert.ok(CrawlScope.safeParse(largest).success)
+  assert.ok(!CrawlScope.safeParse({ include: prefixes(includeLimit + 1, 'nur') }).success)
+  assert.ok(!CrawlScope.safeParse({ exclude: prefixes(excludeLimit + 1, 'ohne') }).success)
+  const job = FetchJob.parse({
+    run: randomUUID(),
+    origin,
+    path: '/',
+    scope: largest,
+    binding: PublicHttpsBinding.parse({
+      kind: 'public',
+      organizationId: randomUUID(),
+      workspaceId: randomUUID(),
+      approvalId: randomUUID(),
+    }),
+  })
+  assert.ok(Buffer.byteLength(JSON.stringify(job)) < fetchRequestBytes)
+})
+
+await test('the page limit caps the queue and the run, and every path is fetched once', async () => {
+  const { fetch, requested } = site(400)
+  const result = await collect(origin, randomUUID(), 300, fetch, AbortSignal.timeout(20_000), {})
+  assert.ok(result.ok)
+  assert.equal(result.details.pages.length, 300)
+  assert.equal(result.coverage, 'partial')
+  assert.equal(new Set(requested).size, requested.length)
+  assert.ok(requested.length <= 300)
+  assert.ok(CrawlData.safeParse(result.details).success)
+})
+
+await test('calendar traps, repeated segments and deep paths are bounded', async () => {
+  // Every page links the next calendar days and a self-repeating path, endlessly.
+  const requested: string[] = []
+  const fetch: FetchPage = ({ path }) => {
+    requested.push(path)
+    const n = requested.length
+    const days = [1, 2, 3]
+      .map(
+        (step) =>
+          '<a href="/kalender/2026/' + ((n % 12) + 1) + '/' + ((n + step) % 28) + '/' + n + '">Tag</a>',
+      )
+      .join('')
+    const loop = '<a href="' + (path === '/' ? '' : path) + '/x/x/x">Schleife</a>'
+    return Promise.resolve({
+      ok: true,
+      path,
+      status: 200,
+      redirects: 0,
+      html: '<title>Kalender ' + n + '</title><h1>Kalender</h1>' + days + loop,
+    })
+  }
+  const limit = 2000
+  const result = await collect(origin, randomUUID(), limit, fetch, AbortSignal.timeout(60_000), {})
+  assert.ok(result.ok)
+  assert.equal(result.coverage, 'partial')
+  const calendar = requested.filter((path) => path.startsWith('/kalender/'))
+  assert.ok(calendar.length > 10)
+  // One shared variant budget for paths that differ only in several numbers.
+  assert.ok(calendar.length <= Math.max(50, limit / 20), String(calendar.length))
+  assert.ok(!requested.some((path) => /(?:\/x){3}/.test(path)))
+  assert.ok(requested.length < limit / 10)
+})
+
+await test('a continued run replays its journal and fetches no recorded path again', async () => {
+  const run = randomUUID()
+  const journal: JournalEntry[] = []
+  const record = (seq: number, entry: JournalEntry) => {
+    journal[seq] = structuredClone(entry)
+    return Promise.resolve(true)
+  }
+  const first = site(150)
+  const stop = new AbortController()
+  const interrupting: FetchPage = async (job, signal) => {
+    if (first.requested.length === 60) stop.abort()
+    return first.fetch(job, signal)
+  }
+  await assert.rejects(
+    collect(origin, run, 120, interrupting, stop.signal, { journal: { replay: [], record } }),
+  )
+  assert.equal(journal.length, 60)
+  assert.equal(new Set(first.requested).size, first.requested.length)
+  const second = site(150)
+  const resumed = await collect(origin, run, 120, second.fetch, AbortSignal.timeout(20_000), {
+    journal: { replay: journal.slice(), record },
+  })
+  // The request in flight at the interruption is the only one that may repeat.
+  const repeated = second.requested.filter((path) => first.requested.includes(path))
+  assert.ok(repeated.length <= 1, repeated.join(','))
+  const fresh = site(150)
+  const whole = await collect(origin, randomUUID(), 120, fresh.fetch, AbortSignal.timeout(20_000))
+  assert.ok(resumed.ok && whole.ok)
+  assert.deepEqual(resumed.details, whole.details)
+  assert.equal(resumed.coverage, whole.coverage)
+  const last = journal.at(-1)
+  assert.ok(last && 'checked' in last)
+  assert.equal(last.checked, first.requested.length + second.requested.length - repeated.length)
+})
+
+await test('a run ends as partial at its stop time instead of failing', async () => {
+  const { fetch, requested } = site(200)
+  let now = 0
+  const clock: FetchPage = async (job, signal) => {
+    if (requested.length === 30) now = Date.now() + 60_000
+    return fetch(job, signal)
+  }
+  const real = Date.now
+  Date.now = () => Math.max(real(), now)
+  try {
+    const result = await collect(origin, randomUUID(), 200, clock, AbortSignal.timeout(20_000), {
+      stopAt: real() + 30_000,
+    })
+    assert.ok(result.ok)
+    assert.equal(result.coverage, 'partial')
+    assert.equal(result.details.pages.length, 31)
+  } finally {
+    Date.now = real
+  }
+})
+
+await test('the public gateway sends at most one request per second to the host', async () => {
+  const binding = PublicHttpsBinding.parse({
+    kind: 'public',
+    organizationId: randomUUID(),
+    workspaceId: randomUUID(),
+    approvalId: randomUUID(),
+  })
+  const profile = PublicHttpsProfile.parse({ ...binding, origin, expiresAt: Date.now() + 3_600_000 })
+  const ip = '93.184.216.10'
+  const sent: { path: string; at: number }[] = []
+  const service = publicHttpsGateway(
+    profile,
+    {
+      approvalId: binding.approvalId,
+      contact: 'crawler@garten.auditfixture',
+      destinations: [ip],
+      nameserver: '93.184.216.11',
+      own: ['93.184.216.12'],
+    },
+    {
+      isolated: () => undefined,
+      resolve: () => Promise.resolve([ip]),
+      send: (url) => {
+        sent.push({ path: url.pathname, at: performance.now() })
+        return Promise.resolve(
+          url.pathname === '/robots.txt'
+            ? { status: 200, body: 'User-agent: *\nDisallow:' }
+            : { status: 200, body: '<title>Garten</title>' },
+        )
+      },
+    },
+  )
+  const run = randomUUID()
+  const allow = () => Promise.resolve(true)
+  for (const path of ['/', '/a', '/b'])
+    assert.equal(
+      (await service.fetchPage({ run, origin, path, binding }, AbortSignal.timeout(10_000), allow)).ok,
+      true,
+    )
+  assert.deepEqual(
+    sent.map((item) => item.path),
+    ['/robots.txt', '/', '/a', '/b'],
+  )
+  for (let i = 1; i < sent.length; i++) {
+    const gap = (sent[i]?.at ?? 0) - (sent[i - 1]?.at ?? 0)
+    assert.ok(gap >= 990, 'gap ' + gap.toFixed(0) + ' ms')
+  }
+})

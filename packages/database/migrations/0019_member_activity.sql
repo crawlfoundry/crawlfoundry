@@ -1,0 +1,1 @@
+CREATE INDEX "member_activity" ON "app"."organization_event" USING btree ("organization_id","actor","at" DESC NULLS LAST);

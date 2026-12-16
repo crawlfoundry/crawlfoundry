@@ -1,0 +1,23 @@
+{
+  "name": "@crawlfoundry/core",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    "./dataforseo": "./src/dataforseo.ts",
+    "./market-supplier-secret": "./src/market-supplier-secret.ts",
+    "./market-supplier": "./src/providers/market-supplier.ts",
+    "./market-library": "./src/market-publications.ts",
+    ".": "./src/index.ts",
+    "./providers": "./src/providers/providers.ts",
+    "./worker": "./src/worker.ts",
+    "./mail": "./src/mail.ts"
+  },
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "@crawlfoundry/database": "workspace:*",
+    "parse5": "8.1.1",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@crawlfoundry/web",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {},
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "@crawlfoundry/ui": "workspace:*",
+    "@tanstack/react-query": "5.108.7",
+    "@tanstack/react-router": "1.171.0",
+    "hono": "5.0.3",
+    "intl-messageformat": "12.2.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@crawlfoundry/server": "workspace:*",
+    "vite": "8.4.3",
+    "@vitejs/plugin-react": "6.3.1"
+  }
+}

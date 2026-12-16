@@ -1,0 +1,1 @@
+ALTER TABLE "data"."document" ADD COLUMN "author_incarnation" uuid;

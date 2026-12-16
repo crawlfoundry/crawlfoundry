@@ -1,0 +1,170 @@
+import { Button, Icon } from '@crawlfoundry/ui'
+import { Change, columnLabels, formatValue, periodCaption, Spark } from './dashboard-metrics.tsx'
+import type { Source } from './dashboard-data.ts'
+import { difference, jobFields, line, measurement, metric, type SiteRow } from './customers-data.ts'
+import type { OrganizationPage } from './organization-context.ts'
+
+export type Board = {
+  page: OrganizationPage
+  source: Source
+  visits: boolean
+  example: false | Record<'b' | 'g', ReturnType<typeof measurement>>
+}
+export function fields(source: Source, visits: boolean) {
+  return source === 'a' ? [0, 1, 2] : source === 'b' && !visits ? [0, 4, 1, 2, 3] : [0, 1, 2, 3]
+}
+export function heading(source: Source, visits: boolean, index: number) {
+  if (source === 'a') return (['cuActive', 'cuAttention', 'completed'] as const)[index] ?? 'jobs'
+  return index === 4 ? 'msVisits' : (columnLabels(source, visits)[index] ?? 'noData')
+}
+function Delta({ board, index, value }: { board: Board; index: number; value: number | null }) {
+  if (value === null) return null
+  if (index !== 3) return <Change value={value} />
+  const n = Number(value.toFixed(1))
+  const direction = n === 0 ? 'equal' : n > 0 ? 'up' : 'down'
+  return (
+    <span className={'db-delta ' + direction} title={board.page.t('dbChange')}>
+      {direction !== 'equal' && <Icon name={direction} />}
+      {n.toLocaleString(board.page.locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+        signDisplay: 'exceptZero',
+      })}
+    </span>
+  )
+}
+
+function number(board: Board, source: Source, index: number, value: number | null, limited = false) {
+  if (source !== 'a') return formatValue(source, index, value, board.page.locale)
+  if (value === null || (!value && limited)) return '–'
+  return (limited ? '≥ ' : '') + value.toLocaleString(board.page.locale)
+}
+
+export function Metric({
+  board,
+  row,
+  index,
+  graph = false,
+}: {
+  board: Board
+  row: SiteRow
+  index: number
+  graph?: boolean
+}) {
+  const { source, page } = board
+  const reading = source === 'a' ? null : row[source]
+  const value = metric(row, source, index)
+  const before = reading?.previous?.[index] ?? null
+  const change =
+    index === 0
+      ? (reading?.change ?? null)
+      : source === 'g' && index === 1
+        ? (row.example?.impressions ?? difference(value, before))
+        : source === 'g' && index === 3
+          ? (row.example?.position ?? (before !== null && value !== null ? before - value : null))
+          : null
+  const series = graph && source !== 'a' && value !== null ? line(row, source, index) : []
+  return (
+    <span
+      className="cu-metric"
+      title={reading ? periodCaption(reading, page.locale, page.t) : undefined}
+    >
+      <span>
+        {number(board, source, index, value, row.jobs.limited)}{' '}
+        {value !== null && <Delta board={board} index={index} value={change} />}
+      </span>
+      {series.length > 1 && <Spark values={series} />}
+    </span>
+  )
+}
+
+export function MetricTabs({
+  board,
+  rows,
+  select,
+}: {
+  board: Board
+  rows: SiteRow[]
+  select: (source: Source) => void
+}) {
+  const {
+    page: { t, locale },
+    source,
+    visits,
+    example,
+  } = board
+  const limited = rows.some((row) => row.jobs.limited)
+  const jobs = jobFields.map((key) => rows.reduce((n, row) => n + row.jobs[key], 0))
+  const sources = example || { b: measurement(rows, 'b'), g: measurement(rows, 'g') }
+  const labels = { b: 'msVisitors', g: 'dbSearch', a: example ? 'dbAgents' : 'jobs' } as const
+  const current = source === 'a' ? null : sources[source]
+  const values = (key: Source) => (key === 'a' ? jobs : sources[key].values)
+  return (
+    <>
+      <div className="cu-tabs" role="group" aria-label={t('cuMetrics')}>
+        {(['b', 'g', 'a'] as const).map((key) => {
+          const info = key === 'a' ? null : sources[key]
+          const indices = key === 'g' ? [0, 1, 2, 3] : key === 'a' ? [0, 2] : [0, 1]
+          const count =
+            info?.count ??
+            rows.filter((row) => row.jobs.latest || jobFields.some((key) => row.jobs[key] > 0)).length
+          const title = info?.first && !info.mixed ? periodCaption(info.first, locale, t) : undefined
+          return (
+            <Button
+              key={key}
+              className="cu-tab"
+              aria-pressed={key === source}
+              onClick={() => select(key)}
+              title={title}
+            >
+              <span className="cu-tab-title">
+                <strong>{t(labels[key])}</strong>
+                <span className="sub">{t('dbConnected', { n: count, total: rows.length })}</span>
+              </span>
+              <span className="cu-values">
+                {indices.map((index) => (
+                  <span key={index}>
+                    <span className="sub">{t(heading(key, visits, index))}</span>
+                    <strong>{number(board, key, index, values(key)[index] ?? null, limited)}</strong>
+                    <Delta board={board} index={index} value={info?.changes[index] ?? null} />
+                    {key === 'a' && index === 0 && !!jobs[1] && (
+                      <small className="cu-attention">
+                        {t('cuAttention')} · {number(board, key, 1, jobs[1], limited)}
+                      </small>
+                    )}
+                  </span>
+                ))}
+              </span>
+              {(info?.mixed || info?.partial) && (
+                <small className="cu-attention">{t(info.mixed ? 'dbRangeMismatch' : 'cuPartial')}</small>
+              )}
+            </Button>
+          )
+        })}
+      </div>
+      {!example && (
+        <div className="cu-footnote sub">
+          {source === 'a'
+            ? t(limited ? 'cuLimited' : 'cuDates')
+            : current?.mixed
+              ? t('cuDifferent')
+              : current?.first
+                ? [
+                    periodCaption({ ...current.first, fetchedAt: null }, locale, t),
+                    current.changes.some((v) => v !== null) ? t('dbChange') : null,
+                    source === 'b'
+                      ? visits
+                        ? t('cuVisitsHint')
+                        : current.count > 1
+                          ? t('dbVisitorNote')
+                          : null
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : t('cuNoPeriod')}
+        </div>
+      )}
+    </>
+  )
+}

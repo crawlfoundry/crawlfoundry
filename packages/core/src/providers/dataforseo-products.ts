@@ -1,0 +1,76 @@
+import type { Market } from '@crawlfoundry/contracts/keywords'
+import type { Measurement } from '@crawlfoundry/contracts/keyword-orders'
+import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import type { MarketReportType } from '@crawlfoundry/contracts/market-reports'
+
+export const apiOrigin = 'https://api.dataforseo.com'
+export const apiRoot = apiOrigin + '/v3/'
+export const resultRoot = apiRoot + 'serp/google/organic/task_get/advanced/'
+export const locationCodes = {
+  DE: 2276,
+  AT: 2040,
+  CH: 2756,
+  GB: 2826,
+  US: 2840,
+  CA: 2124,
+  AU: 2036,
+  IE: 2372,
+  FR: 2250,
+  ES: 2724,
+  IT: 2380,
+  NL: 2528,
+  BE: 2056,
+  PT: 2620,
+} satisfies Record<Market['market'], number>
+
+export type PurchaseKind = MarketSelection['kind'] | Measurement
+export type ProductKey = PurchaseKind | MarketReportType
+
+// One catalogue binds each purchase to a price, exact submission endpoint
+// and expected receipt metadata. Tracking uses the same organic task.
+function labs<const T extends string>(operation: T, baseUsd = '0.012', rowUsd = '0.00012') {
+  return {
+    path: `dataforseo_labs/google/${operation}/live`,
+    metadata: { api: 'dataforseo_labs', function: operation, se_type: 'google' },
+    baseUsd,
+    rowUsd,
+  } as const
+}
+function backlinks<const T extends string>(operation: T) {
+  return {
+    path: `backlinks/${operation}/live`,
+    metadata: { api: 'backlinks', function: operation },
+    baseUsd: '0.024',
+    rowUsd: '0.000036',
+  } as const
+}
+const organic = {
+  path: 'serp/google/organic/task_post',
+  metadata: { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic' },
+  baseUsd: '0.0006',
+  rowUsd: null,
+} as const
+export const products = {
+  domainSnapshot: labs('ranked_keywords'),
+  marketLinks: backlinks('backlinks'),
+  metrics: labs('keyword_overview'),
+  serp: organic,
+  tracking: organic,
+  // Each module is billed per request plus each returned row or month.
+  totals: labs('domain_rank_overview'),
+  history: labs('historical_rank_overview', '0.12', '0.0012'),
+  pages: labs('relevant_pages'),
+  rivals: labs('competitors_domain'),
+  gap: labs('domain_intersection'),
+  paid: labs('ranked_keywords'),
+  linkTotals: backlinks('summary'),
+  anchors: backlinks('anchors'),
+  referrers: backlinks('referring_domains'),
+  linkPages: backlinks('domain_pages'),
+  linkHistory: backlinks('timeseries_summary'),
+} as const satisfies Record<ProductKey, unknown>
+
+export type PurchasePath = (typeof products)[ProductKey]['path']
+export function receiptUrl(api: (typeof products)[ProductKey]['metadata']['api']) {
+  return apiRoot + api + '/id_list'
+}

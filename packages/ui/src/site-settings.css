@@ -1,0 +1,209 @@
+.site-settings {
+  --pad: 20px;
+  line-height: 1.45;
+}
+.site-settings h1 {
+  font-size: 27px;
+  line-height: 1.28;
+}
+.site-settings .page-heading .sub {
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.site-settings .settings-layout {
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 32px;
+}
+.site-settings .settings-nav {
+  position: sticky;
+  top: calc(var(--header) + 24px);
+  display: grid;
+  gap: 4px;
+}
+.site-settings .settings-nav hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 8px 0;
+}
+.site-settings .settings-nav .btn.row {
+  font-size: 13.5px;
+  font-weight: 460;
+  letter-spacing: -0.014em;
+  padding: 0 12px;
+  min-height: 34px;
+  gap: 12px;
+  width: 100%;
+}
+.site-settings .settings-nav .btn.active {
+  font-weight: 610;
+}
+.site-settings .settings-nav svg {
+  width: 18px;
+  height: 18px;
+}
+.site-settings .settings-nav .btn:not(.active, :hover) svg {
+  color: var(--sub);
+}
+.site-settings .site-settings-main {
+  gap: 16px;
+  max-width: 760px;
+}
+.site-settings-main > .panel {
+  border-radius: 14px;
+}
+.site-settings-main .panel-title,
+.site-setting-head {
+  padding: 14px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.site-settings-main h2 {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.site-setting-head p,
+.site-setting-field p,
+.site-setting-foot .sub {
+  font-size: 12.5px;
+}
+.site-setting-head p {
+  margin-top: 2px;
+}
+.site-settings .settings-fields {
+  gap: 18px;
+  width: 100%;
+  max-width: calc(440px + 2 * var(--pad));
+}
+.site-setting-field,
+.site-settings .settings-fields .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.site-settings .settings-fields .field {
+  font-size: 13px;
+  font-weight: 500;
+}
+.site-settings .settings-fields :is(input, select) {
+  padding: 0 10px;
+  font-size: 14px;
+  font-weight: 400;
+  box-shadow: none;
+}
+.site-settings .settings-fields .select select {
+  padding-right: 28px;
+}
+.site-settings .settings-fields :is(input, select):disabled {
+  opacity: 1;
+  cursor: not-allowed;
+}
+.site-settings .settings-fields input[readonly] {
+  font:
+    500 13px 'IBM Plex Mono',
+    monospace;
+}
+.site-setting-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px var(--pad);
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--fg) 1.8%, transparent);
+  border-radius: 0 0 14px 14px;
+}
+.site-setting-foot .btn,
+.site-setting .setting-item .btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.site-setting-foot .btn.plain:enabled {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.site-setting .setting-item {
+  padding-block: 16px;
+}
+.site-setting-head + .setting-item {
+  border-top: none;
+}
+.site-setting-note {
+  padding: var(--pad);
+  font-size: 13px;
+}
+.site-setting-selection summary {
+  border-radius: 14px;
+  color: var(--sub);
+}
+@media (min-width: 1024px) and (max-height: 900px) {
+  .site-settings .settings-nav .btn.row {
+    min-height: 31px;
+  }
+}
+@media (max-width: 1023px) {
+  .site-settings .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .site-settings .settings-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .site-settings .settings-nav .btn.row {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    min-height: 36px;
+    font-size: 12px;
+    padding: 0 10px;
+    width: auto;
+  }
+  .site-settings .settings-nav :is(svg, hr) {
+    display: none;
+  }
+}
+@media (min-width: 701px) and (max-width: 800px) {
+  .site-settings .settings-nav .btn.row {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 700px) {
+  .site-settings h1 {
+    font-size: 23px;
+  }
+  .site-settings {
+    --pad: 16px;
+  }
+  .site-settings .settings-fields :is(input, select) {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .site-setting-foot .btn,
+  .site-setting .setting-item .btn {
+    min-height: 40px;
+  }
+}
+@media (max-width: 520px) {
+  .site-setting .setting-item {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.operator-diagnostics > p {
+  margin: 0 var(--pad) var(--pad);
+}
+.operator-diagnostics details {
+  border-top: 1px solid var(--line);
+}
+.operator-diagnostics code {
+  padding: 10px 12px;
+  background: var(--inset);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}

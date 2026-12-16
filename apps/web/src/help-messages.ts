@@ -1,0 +1,285 @@
+export const helpMessages = {
+  hpStep: ['Schritt {step} von {count}', 'Step {step} of {count}'],
+  hpBack: ['Zurück', 'Back'],
+  hpDone: ['Fertig', 'Done'],
+  hpIssueType: ['Art der Meldung', 'Report type'],
+  hpQuestion: ['Frage', 'Question'],
+  hpBug: ['Fehler', 'Bug'],
+  hpWish: ['Wunsch', 'Feature request'],
+  hpSection: ['Bereich', 'Section'],
+  hpLocal: [
+    'Die Vorschau enthält nur den Bereich, die Art der Meldung und die Programmversion. Es wird nichts gesendet.',
+    'The preview contains only the section, report type and app version. Nothing is sent.',
+  ],
+  hpPreview: ['Vorschau', 'Preview'],
+  hpScope: ['Über alle Organisationen', 'Across your organizations'],
+  hpScopeText: [
+    'Wähle eine Organisation oder sieh alle Websites, auf die du Zugriff hast.',
+    'Choose one organization or see all the websites you can access.',
+  ],
+  hpDashTabs: ['Drei Blickwinkel', 'Three views'],
+  hpDashTabsText: [
+    '„Websites“ zeigt die Entwicklung. „Aufträge“ führt zu den einzelnen Läufen. „Dienste“ ordnet die Aufträge nach Website und Werkzeug.',
+    'Websites shows trends. Jobs leads to individual runs. Services groups jobs by website and tool.',
+  ],
+  hpMetrics: ['Datenquelle wechseln', 'Switch data sources'],
+  hpMetricsText: [
+    'Wähle die Überschrift einer Kennzahl. Die Spalten der Website-Liste wechseln zur gewählten Quelle.',
+    'Choose a metric heading to show the corresponding data in the website list.',
+  ],
+  hpStatus: ['Welche Aufträge warten?', 'Which jobs need attention?'],
+  hpStatusText: [
+    'Wähle einen Status, um die Liste einzugrenzen. Ein erneuter Klick hebt den Filter auf.',
+    'Choose a status to narrow down jobs. Select the same status again to clear it.',
+  ],
+  hpMatrix: ['Dienste je Website', 'Services by website'],
+  hpMatrixText: [
+    'Öffne eine Zelle, um die passenden Aufträge oder das zugehörige Werkzeug aufzurufen.',
+    'Open a cell to see the relevant jobs or tool.',
+  ],
+  hpFind: ['Schnell finden', 'Find items quickly'],
+  hpFindText: [
+    'Gib einen Teil des Namens ein. Leere die Suche, um wieder die ganze Auswahl zu sehen.',
+    'Type part of a name. Clear the search to see the full selection again.',
+  ],
+  hpSite: ['Website öffnen', 'Open a website'],
+  hpSiteText: [
+    'Öffne eine Website, um ihre Messwerte, Prüfungen und Aufgaben zu sehen. Damit wechselst du auch zur zugehörigen Organisation.',
+    'Open a website to see its metrics, audits and tasks. This also selects the organization it belongs to.',
+  ],
+  hpOverviewTabs: ['Website im Überblick', 'Website overview'],
+  hpOverviewTabsText: [
+    'Wechsle von der Zusammenfassung zur gewünschten Auswertung. Der Name im Seitenkopf zeigt, für welche Website du arbeitest.',
+    'Switch from the summary to a detailed view. The name in the header shows which website you are working on.',
+  ],
+  hpExample: ['Beispieldaten erkennen', 'Recognize sample data'],
+  hpExampleText: [
+    'Die gekennzeichneten Werte veranschaulichen die Ansicht. Sie sind keine Messungen deiner Website.',
+    'Labelled examples illustrate the view. They are separate from measurements of your website.',
+  ],
+  hpOverviewCards: ['Kennzahlen öffnen', 'Explore metrics'],
+  hpOverviewCardsText: [
+    'Öffne eine Kennzahl für die zugehörige Auswertung. Achte beim Vergleich auf den angegebenen Zeitraum.',
+    'Open a metric to inspect the corresponding report. Check the stated period when comparing values.',
+  ],
+  hpOverviewTools: ['Im Werkzeug weiterarbeiten', 'Continue in a tool'],
+  hpOverviewToolsText: [
+    'Der Link öffnet die vollständige Auswertung oder das Werkzeug für diesen Bereich.',
+    'Follow the link to the full report or the tool for this area.',
+  ],
+  hpVisit: ['Besucher verstehen', 'Understand traffic'],
+  hpVisitText: [
+    'Wähle eine Kennzahl. Der Verlauf darunter zeigt, wie sie sich von Tag zu Tag verändert.',
+    'Select a metric to see how it changes from one day to the next in the chart below.',
+  ],
+  hpGoogle: ['Google-Suche verstehen', 'Understand Google Search'],
+  hpGoogleText: [
+    'Wähle Klicks, Impressionen oder eine andere Kennzahl für den Tagesverlauf. Suchklicks und Websitebesuche werden getrennt gemessen.',
+    'Choose clicks, impressions or another metric for the daily chart. Search clicks and website visits are measured separately.',
+  ],
+  hpConnectGoogle: ['Search Console einrichten', 'Set up Search Console'],
+  hpConnectGoogleText: [
+    'Öffne die Einrichtung, um den Google-Zugang und die passende Website in der Search Console zu wählen.',
+    'Open setup to choose a Google connection and the matching Search Console property.',
+  ],
+  hpConnectVisit: ['Besucher messen', 'Measure traffic'],
+  hpConnectVisitText: [
+    'Wähle die Datenquelle für diese Website. Je nach Quelle kannst du die Verbindung oder den Messcode einrichten.',
+    'Choose a traffic data source for this website. Depending on the source, set up a connection or tracking code.',
+  ],
+  hpDays: ['Einen Tag prüfen', 'Inspect a day'],
+  hpDaysText: [
+    'Bewege den Zeiger über den Verlauf oder nutze die Pfeiltasten im Diagramm, um Tageswerte zu vergleichen.',
+    'Move over the chart or use its arrow keys to compare daily values.',
+  ],
+  hpVisitorRows: ['Details ansehen', 'Inspect a breakdown'],
+  hpVisitorRowsText: [
+    'Öffne eine Zeile, um die Werte des Eintrags und den Vergleichszeitraum zu prüfen.',
+    'Open a row to inspect the item and its comparison period.',
+  ],
+  hpGoogleGroups: ['Suchanfragen oder Seiten', 'Queries or pages'],
+  hpGoogleGroupsText: [
+    'Wechsle zwischen Suchanfragen und Zielseiten. Öffne eine Zeile, um die einzelnen Messwerte zu vergleichen.',
+    'Switch between search queries and landing pages. Open a row to compare individual metrics.',
+  ],
+  hpSettings: ['Einstellungen finden', 'Find settings'],
+  hpSettingsText: [
+    'Wähle einen Bereich. Du siehst hier die Einstellungen, auf die du für diese Website Zugriff hast.',
+    'Choose a section to see the settings you can access for this website.',
+  ],
+  hpWebsiteFields: ['Angaben zur Website', 'Website details'],
+  hpWebsiteFieldsText: [
+    'Hier legst du fest, wie die Website im Arbeitsbereich angezeigt wird. Prüfe vor dem Speichern die aktive Website.',
+    'Choose how this website appears in the workspace. Check the active website before saving.',
+  ],
+  hpCrawler: ['Umfang der Prüfung', 'Audit scope'],
+  hpCrawlerText: [
+    'Begrenze die Anzahl der Seiten für einen Crawl. Kontrolliere die Auswahl, bevor du sie speicherst.',
+    'Set how many pages to crawl. Check your selection before saving.',
+  ],
+  hpConnection: ['Datenquellen verbinden', 'Connect data sources'],
+  hpConnectionText: [
+    'Richte den Zugang für die ausgewählte Website ein. Eine Verbindung der Organisation kannst du anschließend dieser Website zuordnen.',
+    'Set up access for the selected website. An organization connection can then be assigned to this website.',
+  ],
+  hpCurrent: ['Aktive Auswahl prüfen', 'Check the active selection'],
+  hpCurrentText: [
+    'Öffne die Zusammenfassung, um die aktuelle Zuordnung dieser Website zu prüfen.',
+    'Expand the summary to check the current assignment for this website.',
+  ],
+  hpActions: ['Von der Aufgabe zur Wirkung', 'From task to result'],
+  hpActionsText: [
+    'Der Plan zeigt den Stand der Arbeit. Unter „Wirkung“ kannst du die Ergebnisse von Nachprüfungen vergleichen.',
+    'Plan shows the status of the work. Under Impact, compare the outcomes of rechecks.',
+  ],
+  hpWork: ['Aufgabe öffnen', 'Open a task'],
+  hpWorkText: [
+    'Öffne eine Karte. Prüfe den Befund und die nächsten Schritte, bevor du den Status änderst.',
+    'Open a card to review the finding and next steps before changing its status.',
+  ],
+  hpActionAudit: ['Mit einem Befund beginnen', 'Start from a finding'],
+  hpActionAuditText: [
+    'Öffne im Site Audit einen Befund. Dort siehst du die betroffenen Seiten und kannst mit Bearbeitungsrechten ein Arbeitspaket anlegen.',
+    'Open a finding in Site Audit to see the affected pages. With editing access you can create a work package there.',
+  ],
+  hpJobs: ['Aufträge nachverfolgen', 'Track jobs'],
+  hpJobsText: [
+    'Öffne die Auftragsliste, um den Status und die Details eines Laufs zu prüfen.',
+    'Open the jobs list to inspect the status and details of a run.',
+  ],
+  hpAuditTabs: ['Prüfung erkunden', 'Explore an audit'],
+  hpAuditTabsText: [
+    'Wechsle von der Übersicht zu den Befunden oder den geprüften URLs. So kommst du vom Ergebnis zu den einzelnen Seiten.',
+    'Switch from the summary to findings or audited URLs to see the pages behind a result.',
+  ],
+  hpRuns: ['Prüfungen vergleichen', 'Compare crawls'],
+  hpRunsText: [
+    'Öffne die bisherigen Crawls. Wähle einen Lauf aus, um den Stand zu diesem Zeitpunkt zu prüfen.',
+    'Open previous crawls and choose a run to inspect its results at that point in time.',
+  ],
+  hpSeverity: ['Nach Dringlichkeit ordnen', 'Prioritize findings'],
+  hpSeverityText: [
+    'Wähle einen Schweregrad. Beginne mit den Fehlern und prüfe, welche Seiten betroffen sind.',
+    'Choose a severity level. Start with errors and inspect the pages they affect.',
+  ],
+  hpFinding: ['Vom Befund zur Seite', 'From finding to page'],
+  hpFindingText: [
+    'Öffne den Befund, um betroffene URLs und Hinweise zur Korrektur zu sehen.',
+    'Open a finding to see the affected URLs and guidance on how to fix the issue.',
+  ],
+  hpAuditStart: ['Prüfung starten', 'Start an audit'],
+  hpAuditStartText: [
+    'Prüfe zuerst die aktive Website. Mit dieser Schaltfläche startest du den angezeigten Prüfablauf.',
+    'Check the active website first. This button starts the audit shown here.',
+  ],
+  hpKeyword: ['Mit einem Thema beginnen', 'Start with a topic'],
+  hpKeywordText: [
+    'Gib einen Suchbegriff oder ein Thema ein. Prüfe vor einem Abruf den gewählten Modus und die angezeigten Kosten.',
+    'Enter a search term or topic. Check the selected mode and any displayed cost before fetching results.',
+  ],
+  hpModes: ['Art der Recherche', 'Choose a research mode'],
+  hpModesText: [
+    'Wechsle zwischen passenden Keywords, Fragen und Themen. Die Auswahl bestimmt, wie die Ergebnisse aufbereitet werden.',
+    'Switch between related keywords, questions and topics to change how results are presented.',
+  ],
+  hpTry: ['Beispiel ausprobieren', 'Try an example'],
+  hpTryText: [
+    'Öffne einen der vorbereiteten Begriffe, um die Ergebnisansicht kennenzulernen.',
+    'Open one of the prepared terms to explore the results view.',
+  ],
+  hpLists: ['Liste wählen', 'Choose a list'],
+  hpListsText: [
+    'Grenze die Tabelle auf eine Keyword-Liste ein. Die Kennzahlen fassen die Auswahl zusammen.',
+    'Filter the table to one keyword list. The metrics summarize that selection.',
+  ],
+  hpPotential: ['Potenzial vergleichen', 'Compare potential'],
+  hpPotentialText: [
+    'Wechsle die Ansicht, um Suchvolumen und Potenzial getrennt zu betrachten. Das Potenzial ist eine Schätzung.',
+    'Switch views to compare search volume and potential. Potential is an estimate.',
+  ],
+  hpKeywordOpen: ['Ein Keyword untersuchen', 'Inspect a keyword'],
+  hpKeywordOpenText: [
+    'Öffne den Begriff, um seinen Verlauf und die zugehörigen Suchergebnisse zu prüfen.',
+    'Open a term to inspect its trend and related search results.',
+  ],
+  hpReports: ['Bericht lesen', 'Read a report'],
+  hpReportsText: [
+    'Öffne den Titel, um den Bericht zu lesen. Beispiele sind gekennzeichnet und von eigenen Berichten getrennt.',
+    'Open the title to read the report. Labelled examples are kept separate from your own reports.',
+  ],
+  hpNewReport: ['Bericht erstellen', 'Create a report'],
+  hpNewReportText: [
+    'Wähle Zeitraum und Inhalte für einen neuen Bericht. Es stehen die gespeicherten Daten dieser Website zur Verfügung.',
+    'Choose the period and content for a new report using data saved for this website.',
+  ],
+  hpMoreReports: ['Weitere Berichte', 'More reports'],
+  hpMoreReportsText: [
+    'Hier kannst du die Liste erweitern oder wieder verkürzen.',
+    'Expand the list or shorten it again here.',
+  ],
+  hpReportDates: ['Zeitraum festlegen', 'Set the reporting period'],
+  hpReportDatesText: [
+    'Wähle das Zeitfenster, das der Bericht abdecken soll. Prüfe anschließend die verfügbaren Daten.',
+    'Choose the period the report should cover, then check the available data.',
+  ],
+  hpReportSections: ['Inhalte auswählen', 'Select content'],
+  hpReportSectionsText: [
+    'Wähle die Abschnitte aus, für die Messwerte vorliegen. Prüfe die Vorschau vor der Weitergabe.',
+    'Choose sections with available measurements. Review the preview before sharing.',
+  ],
+  hpReportSettings: ['Bericht bearbeiten', 'Edit the report'],
+  hpReportSettingsText: [
+    'Passe Titel und Darstellung an. Prüfe das Ergebnis in der Vorschau, bevor du den Bericht speicherst.',
+    'Adjust the title and presentation. Check the preview before saving the report.',
+  ],
+  hpKnowledge: ['Wissen hinzufügen', 'Add knowledge'],
+  hpKnowledgeText: [
+    'Halte Fakten und Quellen in einem Dokument fest. Wer die Website verwaltet, kann auch das Markenprofil pflegen.',
+    'Save facts and sources in a document. Website managers can also maintain the brand profile.',
+  ],
+  hpKnowledgeTabs: ['Vom Eintrag zum Briefing', 'From entry to brief'],
+  hpKnowledgeTabsText: [
+    'Unter „Quellen“ findest du die zugehörigen Einträge. Unter „Nutzung“ stellst du geprüfte, gültige Inhalte für ein Briefing zusammen.',
+    'Sources groups entries by origin. Under Usage, collect reviewed and valid information for a brief.',
+  ],
+  hpKnowledgeFilter: ['Einträge eingrenzen', 'Filter entries'],
+  hpKnowledgeFilterText: [
+    'Suche nach Kategorie, Bereich oder Prüfstand. Auch Quellen und Schlagwörter helfen dir, einen Eintrag zu finden.',
+    'Filter by category, scope or review status. Sources and tags also help you find an entry.',
+  ],
+  hpKnowledgeReview: ['Gültigkeit und Prüfung', 'Validity and review'],
+  hpKnowledgeReviewText: [
+    'Prüfe den Inhalt und den Zeitraum. Für ein Briefing kannst du nur geprüfte und aktuell gültige Dokumente auswählen.',
+    'Check the text and dates. Only reviewed and currently valid documents can be selected for a brief.',
+  ],
+  hpKnowledgeWrite: ['Angaben hinterlegen', 'Record information'],
+  hpKnowledgeWriteText: [
+    'Gib die Angaben für die aktuelle Website ein. Prüfe den Inhalt, bevor du ihn speicherst.',
+    'Enter information for this website. Check the content before saving.',
+  ],
+  hpKnowledgePreview: ['Auswahl prüfen', 'Review your selection'],
+  hpKnowledgePreviewText: [
+    'Lies die ausgewählten Angaben mit ihren Quellen. Du entscheidest, ob du den Text kopierst.',
+    'Check selected information alongside its sources. You decide whether to copy the text.',
+  ],
+  hpWorkspace: ['Website wechseln', 'Switch websites'],
+  hpWorkspaceText: [
+    'Öffne die Auswahl, um zu einer anderen Website oder Organisation zu wechseln.',
+    'Open the switcher to choose another website or organization.',
+  ],
+  hpTabs: ['Ansicht wechseln', 'Switch views'],
+  hpTabsText: [
+    'Nutze die Reiter, um zwischen den verfügbaren Ansichten zu wechseln.',
+    'Use these tabs to switch between the available views.',
+  ],
+  hpReport: ['Problem melden', 'Report a problem'],
+  hpReportText: [
+    'Hier kannst du eine lokale Meldevorschau prüfen und kopieren. Es wird nichts gesendet.',
+    'Review and copy a local report preview here. Nothing is sent.',
+  ],
+  hpPage: ['Dein Arbeitsbereich', 'Your current view'],
+  hpPageText: [
+    'Die Überschrift zeigt, in welchem Bereich du arbeitest. Über das Menü erreichst du die weiteren verfügbaren Bereiche.',
+    'The heading shows the section you are working in. Use the menu to reach your other available sections.',
+  ],
+} as const

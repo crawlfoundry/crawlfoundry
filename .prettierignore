@@ -1,0 +1,11 @@
+node_modules
+dist
+.build
+.agent-work
+.local
+pnpm-lock.yaml
+docs/ui-preview.html
+packages/database/migrations
+coverage
+test-results
+LICENSE

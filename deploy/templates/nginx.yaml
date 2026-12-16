@@ -1,0 +1,7 @@
+services:
+  app:
+    ports:
+      - '127.0.0.1:${CF_UPSTREAM:?}:3000'
+networks:
+  frontend:
+    internal: false

@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { Timeline } from '@crawlfoundry/contracts/activity'
+import { KeywordOrders, KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
+import { featureClient, ok } from '../features.ts'
+import { expectProblem } from '../client.ts'
+import { orderFixture, confirmation } from '../keyword-orders.ts'
+
+await test('only authorized, confirmed, current keyword quotes reserve a shared wallet and enqueue once', async () => {
+  await using t = await orderFixture()
+  const { site, db, user, offer, order, add } = t
+  const { a, b, c, org } = site.fixture
+  const ask = 'keywords/quotes',
+    buy = 'keywords/orders'
+  const targets = [...(await add(['Rosen', 'Tulpen'])), ...(await add(['rosen'], 'desktop'))]
+  const request = { kind: 'metrics', depth: null, fresh: false, targets }
+  for (const name of ['reader', 'editor']) {
+    const denied = await featureClient(site, name)
+    const status = KeywordOrders.parse(await ok(await denied.call(buy)))
+    assert.equal(status.canOrder, false)
+    assert.deepEqual(status.orders, [])
+    await expectProblem(await denied.call(ask, request), 403)
+  }
+  await expectProblem(await user.call(ask, request, c), 404)
+  await expectProblem(await user.call(ask, request, b), 404)
+  await expectProblem(await user.call(ask, { ...request, depth: 10 }), 400)
+  await expectProblem(
+    await user.call(ask, { ...request, targets: targets.map((v) => ({ ...v, version: 2 })) }),
+    409,
+  )
+  const q = await offer(targets)
+  assert.equal(q.maximumCents, 3)
+  assert.deepEqual(q.breakdown, { request: '0.015', lookup: '0.0075' })
+  assert.equal(q.items[0]?.unit, q.items[2]?.unit)
+  assert.equal(q.externalUsd, null)
+  assert.doesNotMatch(JSON.stringify(q), /eurPerUsd|accountId|Rosen|Tulpen/)
+  assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 0)
+  const consent = confirmation(q)
+  const key = randomUUID(),
+    headers = { 'Idempotency-Key': key }
+  await expectProblem(await user.call(buy, consent), 400)
+  await expectProblem(await user.call(buy, { ...consent, confirmed: false }, a, headers), 400)
+  await expectProblem(await user.call(buy, consent, b, headers), 409)
+  await expectProblem(await user.call(buy, { ...consent, maximumCents: 2 }, a, headers), 409)
+  await expectProblem(await user.call(buy, { ...consent, breakdown: q.breakdown }, a, headers), 400)
+  const otherSession = await featureClient(site, 'owner')
+  await expectProblem(await otherSession.call(buy, consent, a, headers), 409)
+  const other = await offer(targets)
+  const desktop = await offer(targets.slice(2))
+  const phone = await offer(targets.slice(0, 1))
+  const results = await Promise.all(
+    Array.from({ length: 6 }, async () => {
+      const r = await order(q, key)
+      assert.equal(r.status, 202)
+      return KeywordOrder.parse(await r.json())
+    }),
+  )
+  assert.ok(
+    results.every(
+      (row) =>
+        row.id === q.id && row.state === 'queued' && row.requested === 3 && row.chargedCents === null,
+    ),
+  )
+  await expectProblem(await order(q), 409)
+  await expectProblem(await order(other, key), 409)
+  await expectProblem(await order(other), 409)
+  await expectProblem(await order(desktop), 409)
+  await expectProblem(await order(phone), 409)
+  const pending = KeywordOrders.parse(await ok(await user.call(buy)))
+  assert.deepEqual(pending.orders, [results[0]])
+  const timeline = async () => Timeline.parse(await ok(await user.timeline({ category: 'keywords' })))
+  const log = await timeline()
+  assert.equal(log.total, 1)
+  assert.ok(log.rows[0]?.kind === 'keywords' && log.rows[0].simulated)
+  assert.equal(log.rows[0].id, results[0]?.id)
+  assert.equal(log.rows[0].at, results[0]?.createdAt)
+  assert.doesNotMatch(JSON.stringify(log), /Rosen|Tulpen|tags|plan|settled|price|quote|session|receipt/i)
+  await db.query(
+    "UPDATE app.organization SET disabled_modules=array_append(disabled_modules,'keywords') WHERE id=$1",
+    [org],
+  )
+  assert.equal((await timeline()).total, 0)
+  await db.query(
+    "UPDATE app.organization SET disabled_modules=array_remove(disabled_modules,'keywords') WHERE id=$1",
+    [org],
+  )
+  const queued = await db.query<{ data: unknown }>(
+    "SELECT data FROM pgboss.job WHERE name='keyword-data-v1'",
+  )
+  assert.deepEqual(queued.rows, [{ data: { v: 1, id: q.id, workspaceId: a, organizationId: org } }])
+  assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 1)
+  const balance = await db.query(
+    'SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1',
+    [org],
+  )
+  assert.deepEqual(balance.rows, [{ balance: 1000, reserved: 3 }])
+})
+
+await test('concurrent quotes deduplicate a metric across devices without blocking device-specific ranks', async () => {
+  await using t = await orderFixture()
+  const { add, offer, order } = t
+  const mobile = await add(['Pflanzen'])
+  const desktop = await add(['Pflanzen'], 'desktop')
+  const requests = await Promise.all([offer(mobile), offer(desktop)])
+  const reserved = await Promise.all(requests.map((q) => order(q)))
+  assert.deepEqual(reserved.map((r) => r.status).sort(), [202, 409])
+  await expectProblem(
+    await t.user.call('keywords/quotes', { kind: 'tracking', depth: 10, fresh: false, targets: mobile }),
+    400,
+  )
+  const rank = await offer(mobile, { kind: 'tracking', depth: 10, fresh: true })
+  const serp = await offer(desktop, { kind: 'serp', depth: 100 })
+  assert.equal((await order(rank)).status, 202)
+  assert.equal((await order(serp)).status, 202)
+  await expectProblem(await order(await offer(mobile, { kind: 'serp', depth: 100 })), 409)
+})

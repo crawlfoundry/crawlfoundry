@@ -1,0 +1,1 @@
+CREATE INDEX document_answers ON data.document(workspace_id,(body->>'prompt'),updated_at DESC) WHERE kind='answer';

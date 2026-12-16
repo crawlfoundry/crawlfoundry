@@ -1,0 +1,88 @@
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { Settings, Reader, type Preferences, type AccessRequest } from '@crawlfoundry/contracts/settings'
+import { StorageError, type Tx } from './connection.ts'
+import type { Scope } from './access.ts'
+
+export async function preferences(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.preferences(${s.site}) AS value`)
+  const value = result.rows[0]?.value
+  if (!value) throw new StorageError('forbidden')
+  return Settings.parse(value)
+}
+export async function save(tx: Tx, s: Scope, p: Preferences) {
+  const result = await tx.execute(
+    sql`SELECT app.save_preferences(${s.site},${p.revision},${p.name},${p.market},${p.language},${p.pageLimit}) AS saved`,
+  )
+  if (result.rows[0]?.saved !== true) return undefined
+  return preferences(tx, s)
+}
+export async function register(tx: Tx, s: Scope, domain: string) {
+  const result = await tx.execute(
+    sql`SELECT app.add_offline_site(${s.site},${s.org},${domain}) AS value`,
+  )
+  return z
+    .union([
+      z.strictObject({ workspaceId: WorkspaceId }),
+      z.strictObject({ error: z.enum(['conflict', 'limit_reached']) }),
+    ])
+    .parse(result.rows[0]?.value)
+}
+export async function readers(tx: Tx, s: Scope) {
+  const result = await tx.execute(
+    sql`SELECT id,kind,client,resource,expires,market,measurements,used FROM app.reader_connections(${s.site})`,
+  )
+  return {
+    workspaceId: s.site,
+    readers: result.rows.map(({ id, kind, client, resource, expires, market, measurements, used }) =>
+      Reader.parse({
+        workspaceId: s.site,
+        id,
+        kind,
+        client,
+        resource,
+        expires: expires === null ? null : Number(expires),
+        lastUsed: used === null ? null : Number(used),
+        scope: market === true ? 'audit:read market:read' : 'audit:read',
+        ...(measurements !== null && { measurements }),
+        maximumCents: 0,
+      }),
+    ),
+  }
+}
+export const Issuance = z.union([
+  z.strictObject({ id: z.uuid(), expires: z.int().positive().nullable() }),
+  z.strictObject({ error: z.enum(['conflict', 'limit_reached']) }),
+])
+export function resourceFor(origin: string, kind: AccessRequest['kind']) {
+  if (new URL(origin).origin !== origin) throw new Error('Invalid origin')
+  return origin + (kind === 'mcp' ? '/mcp' : '/api/v1')
+}
+export async function issue(tx: Tx, s: Scope, request: AccessRequest, resource: string, hash: string) {
+  const args = sql`${s.actor},${s.site},${request.kind},${request.client},${resource},${hash},${request.requestId}`
+  const market = request.scope === 'audit:read market:read'
+  const result = await tx.execute(
+    request.measurements
+      ? sql`SELECT app.issue_measurement_reader(${args},${request.domain},${market},${JSON.stringify(request.measurements)}::jsonb) AS value`
+      : market
+        ? sql`SELECT app.issue_market_reader(${args},${request.domain}) AS value`
+        : sql`SELECT app.issue_reader(${args}) AS value`,
+  )
+  const issued = Issuance.parse(result.rows[0]?.value)
+  if ('error' in issued || request.lifetimeDays === undefined) return issued
+  const limited = await tx.execute(
+    sql`SELECT app.limit_reader(${s.site},${issued.id},${request.lifetimeDays}) AS expires`,
+  )
+  return { id: issued.id, expires: z.int().positive().parse(Number(limited.rows[0]?.expires)) }
+}
+// Records use of the presented key. The database coarsens writes to one per minute.
+export async function touch(tx: Tx) {
+  await tx.execute(sql`SELECT app.touch_reader()`)
+}
+export async function revoke(tx: Tx, s: Scope, id: string) {
+  return (
+    (await tx.execute(sql`SELECT app.revoke_reader(${s.site},${id}) AS revoked`)).rows[0]?.revoked ===
+    true
+  )
+}

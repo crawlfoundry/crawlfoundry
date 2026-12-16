@@ -1,0 +1,48 @@
+export const auditPerformanceMessages = {
+  apGroups: ['Performance nach URL-Gruppe', 'Performance by URL group'],
+  apGroup: ['URL-Gruppe', 'URL group'],
+  apScope: [
+    'Die Besucherstatistik enthält {total, number} Seiteneinträge. Aus den ersten 100 lassen sich {eligible, number} eindeutige öffentliche Pfade mit Besuchen auswerten. Die Auswahl ist unabhängig vom Crawl.',
+    'The traffic report contains {total, number} page entries. The first 100 provide {eligible, number} distinct public paths with visits. This selection is independent of the crawl.',
+  ],
+  apGrouping: [
+    'Die erste Verzeichnisebene bestimmt die Gruppe. Beispielsweise gehören /blog/news und /blog/tipps zu /blog/. Das Template ist unbekannt. Jede URL zählt einmal mit ihrem eigenen P75.',
+    'The first directory determines the group. For example, /blog/news and /blog/tips belong to /blog/. Page templates are unknown. Each URL counts once with its own P75.',
+  ],
+  apPatterns: [
+    'URL-Muster fassen Pfade mit gleicher Tiefe und gleichen festen Verzeichnissen zusammen. Jahre, Nummern und IDs werden zu Platzhaltern, ebenso der letzte Abschnitt tieferer Pfade. So teilen sich /blog/2024/rueckblick und /blog/2023/tipps ein Muster, /blog/tipps hat ein eigenes. Das Muster stammt nur aus der URL und ist keine Zuordnung zum Template im CMS. Jede URL zählt einmal mit ihrem eigenen P75.',
+    'URL patterns combine paths with the same depth and the same fixed directories. Years, numbers and IDs become placeholders, as does the last segment of deeper paths. For example, /blog/2024/review and /blog/2023/tips share a pattern, while /blog/tips has its own. The pattern comes from the URL only and does not identify a CMS template. Each URL counts once with its own P75.',
+  ],
+  apGroupBy: ['Gruppieren nach', 'Group by'],
+  apByDirectory: ['Verzeichnis', 'Directory'],
+  apByPattern: ['URL-Muster', 'URL pattern'],
+  apTokenYear: ['Jahr', 'year'],
+  apTokenN: ['Nummer', 'number'],
+  apTokenId: ['ID', 'ID'],
+  apTokenSlug: ['Name', 'slug'],
+  apSpread: ['P75 der URLs, niedrigster bis höchster', 'URL P75, lowest to highest'],
+  apSpreadRange: ['{low} bis {high}', '{low} to {high}'],
+  apRoot: ['Seiten ohne Verzeichnis', 'Pages without a directory'],
+  apHome: ['Startseite', 'Homepage'],
+  apMeasured: [
+    'P75 für {measured, number} von {total, number} URLs verfügbar',
+    'P75 available for {measured, number} of {total, number} URLs',
+  ],
+  apCoverage: ['Mit P75 / gesamt', 'With P75 / total'],
+  apUrls: ['{count, plural, one {# URL} other {# URLs}}', '{count, plural, one {# URL} other {# URLs}}'],
+  apAll: ['Alle Bewertungen', 'All ratings'],
+  apReload: ['Gespeicherte Werte neu anzeigen', 'Reload saved measurements'],
+  apMoreGroups: ['Alle {count, number} Gruppen anzeigen', 'Show all {count, number} groups'],
+  apMoreUrls: ['Alle {count, number} URLs anzeigen', 'Show all {count, number} URLs'],
+  apLess: ['Weniger anzeigen', 'Show fewer'],
+  apAffected: ['Verbesserungsbedarf oder schlecht', 'Needs improvement or poor'],
+  apStored: [
+    'Hier siehst du die gespeicherten Messwerte der einzelnen Seiten. URLs ohne P75 bleiben unbewertet.',
+    'These are the saved measurements for individual pages. URLs without a P75 remain unrated.',
+  ],
+  apFetch: [
+    'Für URLs ohne gespeicherte Daten kannst du die Seitenwerte einzeln bei der verbundenen Besucherstatistik abrufen. URLs ohne P75 bleiben unbewertet.',
+    'For URLs without saved data, you can fetch individual page metrics from the connected analytics service. URLs without a P75 remain unrated.',
+  ],
+  apNotSaved: ['Keine Seitenwerte gespeichert', 'No saved page metrics'],
+} as const

@@ -1,0 +1,44 @@
+# Internal only. The controller finishes migrations and replaces the seed login first.
+services:
+  app:
+    environment:
+      CF_TRACKING_ID: ${CF_TRACKING_ID:?}
+    secrets: [tracking]
+  umami:
+    image: ${CF_UMAMI_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: '1001:1001'
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 96
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777']
+    mem_limit: 768m
+    networks: [state]
+    entrypoint: [node, /run/tracking.mjs, serve]
+    environment:
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_TRACKING_ID: ${CF_TRACKING_ID:?}
+      DISABLE_TELEMETRY: '1'
+      DISABLE_UPDATES: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      CHECKPOINT_DISABLE: '1'
+      DO_NOT_TRACK: '1'
+    secrets: [umami]
+    volumes: ['./tracking-runtime.mjs:/run/tracking.mjs:ro']
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'node', '/run/tracking.mjs', 'probe']
+      interval: 30s
+      start_period: 60s
+      start_interval: 5s
+      timeout: 10s
+      retries: 5
+    stop_grace_period: 30s
+    logging: { driver: none }
+secrets:
+  tracking: { file: './secrets/tracking' }
+  umami: { file: './secrets/umami' }

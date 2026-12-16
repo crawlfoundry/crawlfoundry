@@ -1,0 +1,220 @@
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
+import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
+import {
+  DomainReportDelivery,
+  LinkReportDelivery,
+  isDomainReport,
+  isLinkReport,
+  reportSource,
+  type MarketReportDelivery,
+} from '@crawlfoundry/contracts/market-reports'
+import { domainReportParams, readDomainReport } from './dataforseo-domain-report.ts'
+import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
+import { usdCostCents } from '../pricing.ts'
+import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
+import { dataAccount } from './dataforseo-client.ts'
+import { findReceipts } from './dataforseo-lookup.ts'
+import { readMarketValues } from './dataforseo-market-values.ts'
+import { units } from '../amount.ts'
+import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
+import { invoiceJson, taskId } from './dataforseo-protocol.ts'
+import type { MarketSupplier } from './market-supplier.ts'
+import { asJson, type Transport } from './provider-http.ts'
+
+const task = z.object({
+  id: taskId,
+  path: z.array(z.string()),
+  cost,
+  status_code: z.int(),
+  data: z.record(z.string(), z.unknown()),
+  result_count: z.int(),
+  result: z.unknown(),
+})
+const envelope = z.object({
+  status_code: z.literal(20000),
+  tasks_count: z.literal(1),
+  tasks_error: z.int().min(0).max(1),
+  cost,
+  tasks: z.tuple([task]),
+})
+
+type Evidence = { externalUsd: string; chargedCents: number; taskId: string }
+type Outcome =
+  | { state: 'pending' | 'failed' }
+  | ({ state: 'failed' } & Evidence)
+  | ({ state: 'complete'; body: DomainSnapshot | MarketLinks | MarketReportDelivery } & Evidence)
+const pending = { state: 'pending' } as const
+
+type Fields = Record<string, unknown>
+function compare(metadata: Fields, body: Fields, defaults: Fields, optional: Fields) {
+  return (echo: Fields) =>
+    isDeepStrictEqual({ ...optional, ...metadata, ...body }, { ...optional, ...defaults, ...echo })
+}
+
+// Module bodies come from the pure adapters. The selected national market
+// binds keyword modules. Link modules read the global index.
+function moduleRequest(plan: MarketPlan, tag: string, day: string) {
+  const { kind, domain, market } = plan.selection
+  const report = plan.report
+  if (!report || report.type === 'paid') return undefined
+  const { path, metadata } = products[report.type]
+  if (isLinkReport(report.type)) {
+    const { body, defaults, optional } = linkReportParams(report.type, domain, plan.rows, day)
+    const sent = { ...body, tag }
+    return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
+  }
+  if (kind !== 'domainSnapshot' || !isDomainReport(report.type)) throw new Error('Invalid module')
+  const params = domainReportParams(report.type, domain, plan.rows, day, report.rival)
+  const scope = { location_code: locationCodes[market.market], language_code: market.language }
+  const sent = { ...params.body, ...scope, tag }
+  return { path, body: sent, matches: compare(metadata, sent, params.defaults, params.optional) }
+}
+
+function request(plan: MarketPlan, tag: string, day: string) {
+  const module = moduleRequest(plan, tag, day)
+  if (module) return module
+  const { kind, domain, market } = plan.selection
+  const paid = plan.report?.type === 'paid'
+  const { path, metadata } = products[paid ? 'paid' : kind]
+  const common = { target: domain, tag, limit: plan.rows }
+  const defaults =
+    kind === 'marketLinks'
+      ? {
+          offset: 0,
+          mode: 'as_is',
+          backlinks_status_type: 'live',
+          include_subdomains: true,
+          exclude_internal_backlinks: true,
+          rank_scale: 'one_thousand',
+        }
+      : {
+          offset: 0,
+          historical_serp_mode: 'live',
+          include_clickstream_data: false,
+        }
+  const body =
+    kind === 'marketLinks'
+      ? { ...common, ...defaults }
+      : {
+          ...common,
+          ...defaults,
+          location_code: locationCodes[market.market],
+          language_code: market.language,
+          item_types: [paid ? 'paid' : 'organic'],
+          filters: ['ranked_serp_element.serp_item.rank_group', '<=', 100],
+          order_by: ['ranked_serp_element.serp_item.rank_group,asc'],
+        }
+  // Both Live data and id_list metadata must describe the approved query.
+  // Omitted defaults may be restored, never silently override a conflicting echo.
+  const optional =
+    kind === 'marketLinks'
+      ? { custom_mode: null, filters: null, order_by: null, search_after_token: null }
+      : { ignore_synonyms: false, load_rank_absolute: false }
+  return { path, body, matches: compare(metadata, body, defaults, optional) }
+}
+
+function read(
+  plan: MarketPlan,
+  result: unknown,
+  day: string,
+): DomainSnapshot | MarketLinks | MarketReportDelivery {
+  const { selection, rows, report } = plan
+  if (!report) return readMarketValues(selection, result, day, rows)
+  if (report.type === 'paid') return readMarketValues(selection, result, day, rows, 'paid')
+  const { domain, market } = selection
+  const info = { domain, market, date: day, source: reportSource[report.type] }
+  if (isLinkReport(report.type)) {
+    const value = readLinkReport(report.type, selection, result, day, rows)
+    // A history request returns every touched month, never a list total.
+    const total = report.type === 'linkHistory' ? undefined : value.total
+    return LinkReportDelivery.parse({
+      kind: 'linkReport',
+      ...info,
+      partial: value.partial,
+      ...(total !== undefined && { total }),
+      report: value.report,
+    })
+  }
+  if (!isDomainReport(report.type)) throw new Error('Invalid module')
+  const value = readDomainReport(report.type, selection, result, day, rows, report.rival)
+  return DomainReportDelivery.parse({
+    kind: 'domainReport',
+    ...info,
+    partial: value.partial,
+    ...(value.total !== undefined && { total: value.total }),
+    report: value.report,
+  })
+}
+
+function evidence(plan: MarketPlan, taskId: string, externalUsd: string) {
+  if (!plan.pricing || units(externalUsd) > units(plan.pricing.externalUsd)) return null
+  const chargedCents = usdCostCents(externalUsd, plan.pricing.eurPerUsd)
+  return chargedCents <= plan.maximumCents ? { taskId, externalUsd, chargedCents } : null
+}
+
+// A Live task is non-idempotent. Only the generation which recorded the
+// dispatch can issue it. A later receipt can prove cost but cannot restore
+// the lost Live payload. It must not be interpreted as a free retry.
+export async function nativeMarket(
+  config: MarketSupplier,
+  id: string,
+  plan: MarketPlan,
+  sentAt: number | null,
+  lookup: boolean,
+  authorize: () => Promise<boolean>,
+  send?: Transport,
+): Promise<Outcome> {
+  try {
+    if (lookup !== (sentAt !== null)) return pending
+    const day = new Date(sentAt ?? Date.now()).toISOString().slice(0, 10)
+    const { path, body, matches } = request(plan, id, day)
+    const client = dataAccount(config, send)
+    const kind = plan.report?.type ?? plan.selection.kind
+    if (sentAt !== null) {
+      const transport = client.review(kind, authorize)
+      const [row] = (await findReceipts(transport, path, [id], sentAt)) ?? []
+      if (!row || !['20000', '40102', '40106'].includes(row.status) || !matches(row.metadata))
+        return pending
+      const proof = evidence(plan, row.id, row.costUsd)
+      return proof ? { state: 'failed', ...proof } : pending
+    }
+    const current = () => Date.now() < config.validUntil && new Date().toISOString().slice(0, 10) === day
+    const allowed = async () => current() && (await authorize())
+    const submit =
+      plan.pricing &&
+      (await client.prepare(kind, plan.pricing.externalUsd, allowed, () => Promise.resolve(current())))
+    if (!submit) return { state: 'failed' }
+    const raw = await submit({ url: apiRoot + path, method: 'POST', ...asJson([body]) })
+    const data = envelope.parse(invoiceJson(raw))
+    const [item] = data.tasks
+    if (
+      !matches(item.data) ||
+      !isDeepStrictEqual(item.path, ['v3', ...path.split('/')]) ||
+      units(item.cost) !== units(data.cost)
+    )
+      return pending
+    if ([20100, 40601, 40602].includes(item.status_code)) return pending
+    const proof = evidence(plan, item.id, item.cost)
+    if (!proof) return pending
+    if (
+      data.tasks_error !== 0 ||
+      item.status_code !== 20000 ||
+      item.result_count !== 1 ||
+      !Array.isArray(item.result) ||
+      item.result.length !== 1
+    )
+      return { state: 'failed', ...proof }
+    try {
+      const result = read(plan, item.result[0], day)
+      if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
+        return { state: 'failed', ...proof }
+      return { state: 'complete', body: result, ...proof }
+    } catch {
+      return { state: 'failed', ...proof }
+    }
+  } catch {
+    return pending
+  }
+}

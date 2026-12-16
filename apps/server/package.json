@@ -1,0 +1,34 @@
+{
+  "name": "@crawlfoundry/server",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {
+    "./shared-reports": "./src/routes/shared-reports.ts",
+    "./organizations": "./src/routes/organizations.ts",
+    "./account": "./src/routes/account.ts",
+    "./google": "./src/routes/google.ts",
+    "./sources": "./src/routes/sources.ts",
+    "./documents": "./src/routes/documents.ts",
+    "./keywords": "./src/routes/keywords.ts",
+    "./audit-insights": "./src/routes/audit-insights.ts",
+    "./audit": "./src/routes/audit.ts",
+    "./settings": "./src/routes/settings.ts",
+    "./session": "./src/routes/session.ts",
+    "./app": "./src/app.ts",
+    "./auth": "./src/auth.ts",
+    "./mail": "./src/routes/mail.ts"
+  },
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "@crawlfoundry/core": "workspace:*",
+    "@crawlfoundry/database": "workspace:*",
+    "@hono/node-server": "2.1.12",
+    "@modelcontextprotocol/server": "2.5.0",
+    "better-auth": "1.7.30",
+    "hono": "5.0.3",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  }
+}

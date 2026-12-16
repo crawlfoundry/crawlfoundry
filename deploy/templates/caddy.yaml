@@ -1,0 +1,24 @@
+services:
+  proxy:
+    restart: unless-stopped
+    image: ${CF_CADDY_IMAGE:?}
+    pull_policy: never
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    networks: [frontend, ingress]
+    ports:
+      - '${CF_BIND:?}:${CF_PORT:?}:${CF_PORT:?}'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+    depends_on:
+      app: { condition: service_healthy }
+    logging:
+      driver: local
+      options: { max-size: '10m', max-file: '3' }
+networks:
+  ingress:
+volumes:
+  certificates:
+  config:

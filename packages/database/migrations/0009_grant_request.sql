@@ -1,0 +1,2 @@
+ALTER TABLE "app"."access_grant" ADD COLUMN "request_id" uuid;--> statement-breakpoint
+ALTER TABLE "app"."access_grant" ADD CONSTRAINT "access_grant_user_id_workspace_id_request_id_unique" UNIQUE("user_id","workspace_id","request_id");

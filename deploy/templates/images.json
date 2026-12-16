@@ -1,0 +1,32 @@
+{
+  "node": {
+    "image": "node:24.15.0-bookworm-slim",
+    "manifest": "sha256:152aceace5c03e2597988763165ee33e3fd3633636db0fc983cd2e126b02cfde",
+    "id": "sha256:3880cf501a3b54bacc5e53dc327478ba723084863fa252cceb43f75aadcab12b"
+  },
+  "postgres": {
+    "image": "postgres:18.7-alpine",
+    "manifest": "sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272",
+    "id": "sha256:366a0fd48ee26cc98914ec8383ed885a683dfb7e30feed4384036ea7ca3cc72e"
+  },
+  "valkey": {
+    "image": "valkey/valkey:9-alpine",
+    "manifest": "sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb",
+    "id": "sha256:49f05e9f9c266a353089ba55ebf9c199d7eebfbb80f0d2926f70ed59763ed4e3"
+  },
+  "caddy": {
+    "image": "caddy:2-alpine",
+    "manifest": "sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424",
+    "id": "sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c"
+  },
+  "umami": {
+    "image": "ghcr.io/umami-software/umami:3.5.1",
+    "manifest": "sha256:1a925990b31b11674af0236bc8ce3bc7a43606327a756a59208942f2f92f99ad",
+    "id": "sha256:f5394ebf7f0e387403e2bf6724795e3ec8e15894c72060c741da26c5b78c8783"
+  },
+  "nginx": {
+    "image": "nginx:stable-alpine",
+    "manifest": "sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90",
+    "id": "sha256:4e1344beeb5325f610d40944e24a9cdfda2854969343779710cd8bfab9b5b09b"
+  }
+}

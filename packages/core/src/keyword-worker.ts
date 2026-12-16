@@ -1,0 +1,230 @@
+import { isDeepStrictEqual } from 'node:util'
+import { KeywordDelivery, RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { keywordWork as work, type Database } from '@crawlfoundry/database'
+import type { Transport } from './providers/provider-http.ts'
+import type { KeywordDataBatch } from './providers/keyword-data.ts'
+import { units } from './amount.ts'
+import { keywordAccount, recoverKeywords } from './providers/dataforseo-keywords.ts'
+import { batch, rateScope, validatePlan } from './keyword-quote.ts'
+import { resume, update } from './keyword-receipt.ts'
+import { connectOrder } from './connect-worker.ts'
+import type { ConnectClient } from './connect.ts'
+
+type DirectSource = {
+  rates: RateCard
+  connect?: never
+  simulate?: Transport
+  lookup?: (tags: readonly string[], signal: AbortSignal) => Promise<string | null>
+}
+export type KeywordSource = DirectSource | { rates: RateCard; connect: ConnectClient }
+
+export function checkedSource(options: KeywordSource): KeywordSource {
+  const rates = RateCard.parse(options.rates)
+  if (!rates.simulated) {
+    if (!rates.direct || rates.channel !== 'selfhost' || !keywordAccount(options))
+      throw new Error('Live keyword orders are disabled')
+    return options
+  }
+  if (
+    rates.direct ||
+    (!options.connect && !options.simulate) ||
+    !!rates.connectTest !== !!options.connect ||
+    (options.connect &&
+      (!isDeepStrictEqual(rates, options.connect.rates) || rates.channel !== 'connect'))
+  )
+    throw new Error('Missing or inconsistent test pairing')
+  return { ...options, rates }
+}
+
+async function bounded<T>(signal: AbortSignal, run: () => Promise<T>) {
+  signal.throwIfAborted()
+  const expired = Promise.withResolvers<never>()
+  const cancel = () => expired.reject(new Error('Keyword transport interrupted'))
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    return await Promise.race([run(), expired.promise])
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
+async function lookup(
+  claim: work.Claim,
+  provider: DirectSource,
+  send: Transport,
+  signal: AbortSignal,
+  prior: KeywordDataBatch | null,
+) {
+  if (!claim.tags || !claim.sentAt || signal.aborted) return prior
+  const request = batch(claim.plan, claim.targets)
+  if (!isDeepStrictEqual(request.tags, claim.tags)) return prior
+  // A read-only upstream lookup may prove acceptance by the original tags.
+  // Never send the search terms again or replace an already verified ticket.
+  try {
+    const read = provider.lookup
+    let receipt: KeywordDataBatch | null
+    if (read) {
+      const raw = await bounded(signal, () => read([...new Set(request.tags.map((x) => x.tag))], signal))
+      if (!raw) return prior
+      receipt = request.recover(raw)
+    } else {
+      receipt = await recoverKeywords(send, request, claim.sentAt)
+    }
+    if (receipt?.costUsd == null) return prior
+    for (const observed of prior?.items ?? []) {
+      if (!observed.ticket) continue
+      const i = receipt.items.findIndex((item) => item.id === observed.id)
+      const current = receipt.items[i]
+      if (
+        !current?.ticket ||
+        current.ticket.tag !== observed.ticket.tag ||
+        current.ticket.taskId !== observed.ticket.taskId ||
+        units(current.ticket.costUsd) !== units(observed.ticket.costUsd)
+      )
+        return prior
+      current.ticket = observed.ticket
+      if (observed.state !== 'acceptance_unknown') receipt.items[i] = observed
+    }
+    return receipt
+  } catch {
+    return prior
+  }
+}
+
+async function poll(
+  db: Database,
+  job: KeywordDelivery,
+  claim: work.Claim,
+  send: Transport,
+  reply: KeywordDataBatch,
+) {
+  const request = batch(claim.plan, claim.targets)
+  if (!isDeepStrictEqual(request.tags, claim.tags)) throw new Error('Inconsistent keyword dispatch')
+  const pending = reply.items.flatMap((item, i) =>
+    item.state === 'pending' && item.ticket ? [{ i, ticket: item.ticket }] : [],
+  )
+  // Limit concurrent status reads and rotate a large batch through the
+  // available slots. A GET never adds a second copy of the purchase cost.
+  if (!pending.length) return
+  const offset = ((claim.checks - 1) * 5) % pending.length
+  const next = [...pending.slice(offset), ...pending.slice(0, offset)].slice(0, 5)
+  if (!(await work.canPoll(db, job, claim.generation))) return
+  await Promise.all(
+    next.map(async ({ i, ticket }) => {
+      const fetched = await request.poll(send, ticket, claim.domain)
+      const result = fetched.items[0]
+      if (!result || fetched.costUsd === null) return
+      // Zero is also the cost of a free GET. A different amount is not proof of a refund.
+      // Retain the immutable POST invoice and leave conflicting receipts open for review.
+      if (units(fetched.costUsd) !== 0n && units(fetched.costUsd) !== units(ticket.costUsd)) return
+      reply.items[i] = result
+    }),
+  )
+}
+
+export async function processKeywordOrder(
+  db: Database,
+  input: KeywordDelivery,
+  source?: KeywordSource,
+  stop?: AbortSignal,
+) {
+  const job = KeywordDelivery.parse(input)
+  const provider = source ? checkedSource(source) : undefined
+  const claim = await work.claim(db, job, provider?.rates)
+  if (!claim) return null
+  const { generation, plan, targets, now, allowed } = claim
+  const q = plan.quote
+  if (q.id !== job.id || q.organizationId !== job.organizationId || q.workspaceId !== job.workspaceId)
+    throw new Error('Inconsistent keyword order')
+  const signal = stop ? AbortSignal.any([stop, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000)
+  const save = (value: KeywordDataBatch | null, at = claim.sentAt) =>
+    work.save(db, job, generation, update(claim, at, value))
+  if (
+    provider?.connect &&
+    plan.rates.connectTest &&
+    plan.scope === rateScope(provider.rates) &&
+    claim.sentAt !== null
+  )
+    return connectOrder(db, job, claim, provider.connect, signal)
+  if (!allowed) return save(null)
+  if (claim.sentAt !== null && now >= claim.sentAt + 86400000) return save(resume(claim))
+  if (!provider || plan.scope !== rateScope(provider.rates)) return save(null)
+  const { direct } = provider.rates
+  if (
+    direct &&
+    (direct.organizationId !== job.organizationId ||
+      direct.workspaceId !== job.workspaceId ||
+      !isDeepStrictEqual(plan.rates.direct, direct) ||
+      rateScope(plan.rates) !== plan.scope ||
+      plan.rates.channel !== 'selfhost' ||
+      q.channel !== 'selfhost' ||
+      q.simulated)
+  )
+    return save(null)
+  const purchaseWindow = (at: number) =>
+    at < Math.min(q.expiresAt, provider.rates.validUntil) &&
+    Math.floor(at / 86400000) === Math.floor(q.createdAt / 86400000)
+  const account = keywordAccount(provider)
+  const authorize = async () =>
+    !signal.aborted &&
+    (claim.sentAt !== null || purchaseWindow(Date.now())) &&
+    (await work.canPoll(db, job, generation))
+  if (claim.sentAt !== null) {
+    if (provider.connect || plan.rates.connectTest) return save(null)
+    const read = provider.simulate ?? account?.review(q.kind, authorize)
+    if (!read) return save(null)
+    const send: Transport = (input) => bounded(signal, () => read(input))
+    let reply = resume(claim)
+    if (
+      reply?.costUsd == null &&
+      (direct || provider.lookup) &&
+      (await work.canPoll(db, job, generation))
+    ) {
+      reply = await lookup(claim, provider, send, signal, reply)
+    }
+    if (reply && !signal.aborted && now < claim.sentAt + 86400000)
+      await poll(db, job, claim, send, reply)
+    return save(reply)
+  }
+  if (signal.aborted || now >= q.expiresAt || !isDeepStrictEqual(plan.rates, provider.rates))
+    return save(null)
+  const measured = new Map(
+    q.items.flatMap((item) => (item.measuredAt === null ? [] : [[item.id, item.measuredAt] as const])),
+  )
+  // The claim checks current versions and permits only completed, independent
+  // deliveries to advance them. Reconstruct the frozen quote with its original
+  // revisions while checking the live keyword identity and tracking flag.
+  const approved = new Map(q.items.map((item) => [item.id, item.version]))
+  const quoted = targets.map((term) => ({ ...term, version: approved.get(term.id) ?? term.version }))
+  try {
+    validatePlan(plan, provider.rates, quoted, measured, now)
+  } catch {
+    return save(null)
+  }
+  if (provider.connect) return connectOrder(db, job, claim, provider.connect, signal)
+  const request = batch(plan, targets)
+  let submit: Transport | null | undefined = provider.simulate
+  if (direct) {
+    const maximum = q.externalUsd
+    if (!account || !maximum || !purchaseWindow(now) || !purchaseWindow(Date.now())) return save(null)
+    submit = await bounded(signal, () =>
+      account.prepare(q.kind, maximum, authorize, () =>
+        Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
+      ),
+    ).catch(() => null)
+    if (signal.aborted || !purchaseWindow(Date.now())) return save(null)
+  }
+  if (!submit) return save(null)
+  const sentAt = await work.dispatch(db, job, generation, provider.rates, request.tags)
+  if (!sentAt) return save(null)
+  if (direct && !purchaseWindow(sentAt)) return save(null, sentAt)
+  const response = await request.submit((input) => bounded(signal, () => submit(input)))
+  return save(response, sentAt)
+}
+
+export async function resumeKeywordOrders(db: Database, source?: KeywordSource, stop?: AbortSignal) {
+  for (const job of await work.due(db, source?.rates)) {
+    if (stop?.aborted) return
+    await processKeywordOrder(db, job, source, stop)
+  }
+}

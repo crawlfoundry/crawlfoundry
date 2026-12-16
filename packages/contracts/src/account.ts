@@ -1,0 +1,51 @@
+import { z } from 'zod'
+import { Identity } from './access.ts'
+import { Credentials, Setup } from './session.ts'
+
+export const Appearance = z.strictObject({
+  locale: z.enum(['de', 'en']),
+  theme: z.enum(['light', 'dark']),
+})
+export type Appearance = z.infer<typeof Appearance>
+export const StoredAppearance = z.strictObject({ version: z.uuid(), choice: Appearance.optional() })
+export type StoredAppearance = z.infer<typeof StoredAppearance>
+
+// Only the signed-in person is addressed. No user ID or session token is accepted or returned.
+export const AccountState = z.strictObject({
+  name: Identity.shape.name,
+  email: Credentials.shape.email,
+  createdAt: z.int().positive(),
+  expiresAt: z.int().positive(),
+  otherSessions: z.int().nonnegative(),
+  passwordEnabled: z.boolean(),
+  appearance: StoredAppearance.optional(),
+})
+export type AccountState = z.infer<typeof AccountState>
+export const AccountChange = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('profile'),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(150)
+      .regex(/^[^\p{Cc}\p{Cs}]+$/u),
+  }),
+  z.strictObject({ action: z.literal('revoke') }),
+  z.strictObject({
+    action: z.literal('appearance'),
+    appearance: Appearance.nullable(),
+    expected: z.uuid().nullable(),
+  }),
+  z.strictObject({
+    action: z.literal('password'),
+    current: Credentials.shape.password,
+    password: Setup.shape.password,
+  }),
+])
+export type AccountChange = z.infer<typeof AccountChange>
+export const AccountResult = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), account: AccountState }),
+  z.strictObject({ ok: z.literal(false), issue: z.enum(['current', 'same', 'conflict']) }),
+])
+export type AccountResult = z.infer<typeof AccountResult>

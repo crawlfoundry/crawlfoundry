@@ -1,0 +1,367 @@
+import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
+import type { SmtpOptions } from '@crawlfoundry/core/mail'
+import { developerGoogle, LocalGoogleFiles } from './developer-google.ts'
+import { createHmac, randomUUID } from 'node:crypto'
+import { Client } from 'pg'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { readFile } from 'node:fs/promises'
+import {
+  GoogleConfig,
+  AutocompleteConfig,
+  openLinkedUmami,
+  LocalVisibility,
+} from '@crawlfoundry/core/providers'
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { serve } from '@hono/node-server'
+import { testDatabase } from './test-database.ts'
+import { openDatabase } from '@crawlfoundry/database'
+import { seed } from '@crawlfoundry/database/testing'
+import { trackingLogin } from './monitoring.ts'
+import { policy, connectionKey, createMarketLibrary, type MarketLibrary } from '@crawlfoundry/core'
+import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import { keywordRates, readLocalSupplier } from '@crawlfoundry/core/dataforseo'
+import { migrate, type Connections } from '@crawlfoundry/database/migrate'
+import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
+import { sessions, hashPassword } from '@crawlfoundry/server/auth'
+import { developerPostgres, disposablePostgres, freePort, root, secret } from './postgres.ts'
+
+export async function startWorker(
+  url: string,
+  epoch: string,
+  autocomplete?: AutocompleteConfig,
+  suggestionSet?: string,
+  simulatedRates?: RateCard,
+) {
+  const child = fork(new URL('./sample-worker.ts', import.meta.url), [], {
+    execArgv: [],
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  })
+  const exited = once(child, 'exit')
+  try {
+    const ready = once(child, 'message', { signal: AbortSignal.timeout(20000) })
+    child.send({ url, epoch, autocomplete, suggestionSet, simulatedRates })
+    if ((await Promise.race([ready, exited]))[0] !== 'ready')
+      throw new Error('Sample worker did not start')
+  } catch (error) {
+    child.kill()
+    throw error
+  }
+  return async () => {
+    if (child.connected) child.disconnect()
+    const controller = new AbortController()
+    try {
+      await Promise.race([
+        exited,
+        delay(8000, undefined, { signal: controller.signal }).then(() => child.kill()),
+      ])
+      const code: unknown = (await exited)[0]
+      if (code !== 0) throw new Error('Unexpected worker exit')
+    } finally {
+      controller.abort()
+    }
+  }
+}
+
+type LocalOptions = {
+  simulatePayments?: boolean
+  autocomplete?: AutocompleteConfig
+  providers?: ServerOptions['providers']
+  port?: number
+  worker?: boolean
+  web?: boolean
+  events?: ServerOptions['events']
+  mail?: SmtpOptions
+}
+type StartOptions = LocalOptions & {
+  marketLibrary?: MarketLibrary
+  marketDemo?: { config: MarketSupplier; manual: boolean }
+  simulatedRates?: RateCard | undefined
+  connectTest?: ServerOptions['connectTest']
+}
+// A local restart should retain the cache without exposing a hash of the gateway token.
+export function localSuggestionSet(signing: string, epoch: string, config: AutocompleteConfig) {
+  const hash = createHmac('sha256', signing)
+    .update(JSON.stringify(['crawl-foundry/autocomplete/v1', epoch, AutocompleteConfig.parse(config)]))
+    .digest('hex')
+  // UUIDv8 with 120 bits from the installation-specific HMAC.
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    '8' + hash.slice(13, 16),
+    '8' + hash.slice(17, 20),
+    hash.slice(20, 32),
+  ].join('-')
+}
+export function local(
+  options: LocalOptions & {
+    marketLibrary?: readonly (DomainSnapshot | MarketLinks)[]
+    marketGateway?: NonNullable<LocalOptions['providers']>['externalSend']
+    marketPurchases?: true | { manual: true }
+    simulateKeywords?: boolean
+    connectTest?: ServerOptions['connectTest']
+  } = {},
+) {
+  const { simulateKeywords, marketLibrary, marketGateway, marketPurchases, ...config } = options
+  if (
+    config.connectTest &&
+    (simulateKeywords ||
+      marketPurchases ||
+      config.providers ||
+      config.autocomplete ||
+      config.mail ||
+      config.worker !== false)
+  )
+    throw new Error('Connect tests use a separate worker and profile')
+  if (simulateKeywords && (config.providers || config.autocomplete || config.worker === false))
+    throw new Error('The keyword demo requires its own sample worker and no external providers')
+  // Only this disposable, seeded installation creates the simulation profile.
+  const simulatedRates: RateCard | undefined = simulateKeywords
+    ? {
+        accountId: randomUUID(),
+        channel: 'cloud',
+        simulated: true,
+        priceVersion: 1,
+        validUntil: Date.now() + 365 * 86400000,
+        riskLimitCents: 1000,
+        eurPerUsd: '1',
+        metricsBase: '0.02',
+        metricsEach: '0',
+        serp10: '0.01',
+        serp100: '0.01',
+      }
+    : undefined
+  const initial: StartOptions = { ...config, simulatedRates }
+  return environment(initial, true, async (url, epoch, origin, password) => {
+    const user = await seed(url, epoch, { origin, passwordHash: await hashPassword(password) })
+    if (simulatedRates || marketPurchases) {
+      // Fund only the fictional payer. The sample audit remains free.
+      const db = new Client({ connectionString: url })
+      await db.connect()
+      try {
+        await db.query('UPDATE billing.wallet SET balance=1000 WHERE organization_id=$1', [user.org])
+      } finally {
+        await db.end()
+      }
+    }
+    if (marketPurchases)
+      initial.marketDemo = {
+        manual: marketPurchases !== true,
+        config: MarketSupplier.parse({
+          organizationId: user.org,
+          workspaceId: user.a,
+          customerId: user.customerA,
+          grantId: randomUUID(),
+          origin: 'https://supplier.example',
+          bearer: randomUUID(),
+          keepCopy: true,
+          simulated: true,
+          priceVersion: 1,
+          // Covers the longest monthly domain schedule in the disposable simulation.
+          validUntil: Date.now() + 366 * 86400000,
+          dailyBudgetCents: 1000,
+          domainSnapshot: { maximumCents: 17, rows: 2000 },
+          marketLinks: { maximumCents: 9, rows: 2000 },
+        }),
+      }
+    if (marketLibrary?.length || marketGateway)
+      initial.marketLibrary = createMarketLibrary(
+        [
+          {
+            grantId: randomUUID(),
+            organizationId: user.org,
+            workspaceId: user.a,
+            customerId: user.customerA,
+            keepCopy: true,
+            expiresAt: Date.now() + 86400000,
+            ...(marketLibrary?.length ? { bodies: marketLibrary } : {}),
+            ...(marketGateway
+              ? {
+                  gateway: {
+                    origin: 'https://licensed.example',
+                    bearer: 'test'.repeat(10),
+                    kinds: ['domainSnapshot', 'marketLinks'],
+                    maximumCents: 0,
+                  },
+                }
+              : {}),
+          },
+        ],
+        marketGateway ? { external: true, send: marketGateway } : undefined,
+      )
+    return user
+  })
+}
+export function blankInstallation(options: LocalOptions = {}) {
+  return environment(options, false, () => Promise.resolve(null))
+}
+async function environment<T>(
+  options: StartOptions,
+  demo: boolean,
+  prepare: (url: string, epoch: string, origin: string, password: string) => Promise<T>,
+) {
+  return start(options, demo, prepare, async (resources) => {
+    const pg = resources.use(await disposablePostgres())
+    return { ...(await testDatabase(pg)), signing: secret() }
+  })
+}
+
+export async function developer(home: string, port: number) {
+  const tracking = await trackingLogin(join(home, '..', 'monitoring'))
+  async function optionalConfig<T>(name: string, schema: { parse: (v: unknown) => T }) {
+    try {
+      return schema.parse(JSON.parse(await readFile(join(home, '..', name + '.json'), 'utf8')))
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    }
+    // Parsing failures can contain fragments of a credential.
+    throw new Error('Invalid developer ' + name + ' configuration')
+  }
+  const google = await optionalConfig('google', GoogleConfig)
+  const googleFiles = google ? undefined : await optionalConfig('google-local', LocalGoogleFiles)
+  const marketLibrary = await optionalConfig('market-library', {
+    parse: (input) => createMarketLibrary(input, { external: true }),
+  })
+  const marketSupplier = await readLocalSupplier(join(home, '..'))
+  const rates = marketSupplier && keywordRates(marketSupplier)
+  const autocomplete = await optionalConfig('autocomplete', AutocompleteConfig)
+  const visibility = await optionalConfig('visibility', LocalVisibility)
+  const providers: ServerOptions['providers'] = {
+    ...(marketSupplier && { marketSupplier }),
+    ...(rates && { keywordRates: rates }),
+    ...(visibility ? { visibility } : {}),
+    external: true,
+    ...(tracking ? { tracking } : {}),
+    ...(google ? { google } : {}),
+  }
+  return start(
+    {
+      port,
+      web: true,
+      providers,
+      ...(marketLibrary ? { marketLibrary } : {}),
+      ...(autocomplete ? { autocomplete } : {}),
+    },
+    false,
+    () => Promise.resolve(null),
+    async (resources) => {
+      const pg = resources.use(await developerPostgres(home, 'app'))
+      await migrate(pg.urls.migrate, pg.epoch, policy, { requireActive: true })
+      const linked = await readFile(join(home, '..', 'umami.enc'), 'utf8').catch((e: unknown) => {
+        if (e instanceof Error && 'code' in e && e.code === 'ENOENT') return null
+        throw new Error('Cannot read the linked Umami configuration')
+      })
+      if (googleFiles) {
+        const local = await developerGoogle(googleFiles, port, resources).catch(() => {
+          throw new Error('Invalid local Google configuration')
+        })
+        Object.assign(providers, local)
+      }
+      if (linked) providers.linkedUmami = openLinkedUmami(connectionKey(pg.signing, pg.epoch), linked)
+      return pg
+    },
+    'cfdev',
+  )
+}
+
+async function start<T>(
+  options: StartOptions,
+  demo: boolean,
+  prepare: (url: string, epoch: string, origin: string, password: string) => Promise<T>,
+  database: (
+    resources: AsyncDisposableStack,
+  ) => Promise<{ urls: Connections; epoch: string; signing: string }>,
+  prefix: 'cf' | 'cfdev' = 'cf',
+) {
+  const port = options.port ?? (await freePort())
+  const origin = 'http://127.0.0.1:' + port
+  const password = secret()
+  const resources = new AsyncDisposableStack()
+  try {
+    const { urls, epoch, signing } = await database(resources)
+    const fixture = await prepare(urls.migrate, epoch, origin, password)
+    const db = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
+    resources.defer(() => db.close())
+    const auth = await sessions(urls.auth, origin, signing, epoch, prefix)
+    resources.defer(() => auth.close())
+    const config = options.autocomplete
+    const rates = demo ? options.simulatedRates : undefined
+    const marketSupplier = demo ? options.marketDemo?.config : options.providers?.marketSupplier
+    const profile = config
+      ? {
+          suggestionsEnabled: true,
+          suggestionSet: localSuggestionSet(signing, epoch, config),
+          ...('direct' in config ? { suggestionDirect: config.direct } : {}),
+        }
+      : undefined
+    const key = connectionKey(signing, epoch)
+    const service = await createApp({
+      ...(demo && options.simulatePayments && { simulatePayments: true }),
+      ...(demo && options.marketDemo && !options.marketDemo.manual && { simulateMarketSeries: true }),
+      db,
+      auth,
+      origin,
+      ...(demo
+        ? {
+            demo: (profile, headers) =>
+              auth.login({ email: profile + '@demo.example', password }, headers),
+          }
+        : {}),
+      connectionKey: key,
+      ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
+      ...(options.providers || options.autocomplete || options.marketLibrary || marketSupplier || rates
+        ? {
+            providers: {
+              ...options.providers,
+              ...(options.marketLibrary && { marketLibrary: options.marketLibrary }),
+              ...(marketSupplier && { marketSupplier }),
+              ...profile,
+              ...(rates && { keywordRates: rates }),
+            },
+          }
+        : {}),
+      ...(options.events ? { events: options.events } : {}),
+      ...(options.web ? { webRoot: join(root, 'apps/web/dist') } : {}),
+    })
+    resources.defer(() => service.close())
+    if (options.worker !== false) {
+      resources.defer(await startWorker(urls.worker, epoch, config, profile?.suggestionSet, rates))
+      const { mailKey } = await import('@crawlfoundry/core/mail')
+      const { mailWorker } = await import('@crawlfoundry/worker/mail')
+      const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
+      resources.defer(() => worker.close())
+      await mailWorker(worker, mailKey(key), options.mail)
+    }
+    if (marketSupplier && !options.marketDemo?.manual) {
+      const { runSupplierWorker } = await import('@crawlfoundry/worker/run')
+      const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
+      resources.defer(await runSupplierWorker(worker, marketSupplier))
+    }
+    const server = serve({ fetch: service.app.fetch, port, hostname: '127.0.0.1' })
+    await once(server, 'listening')
+    resources.defer(async () => {
+      const finished = once(server, 'close')
+      server.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await finished
+    })
+    const dispose = () => resources.disposeAsync()
+    return {
+      origin,
+      password,
+      fixture,
+      urls,
+      epoch,
+      db,
+      marketSupplier: options.marketDemo?.config,
+      close: dispose,
+      [Symbol.asyncDispose]: dispose,
+    }
+  } catch (error) {
+    await resources.disposeAsync()
+    throw error
+  }
+}
+export type Local = Awaited<ReturnType<typeof local>>

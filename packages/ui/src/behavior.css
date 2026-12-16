@@ -1,0 +1,185 @@
+.bh-pages,
+.bh-detail {
+  container-type: inline-size;
+}
+.bh-pages .panel-title,
+.bh-detail .panel-title {
+  gap: var(--gap);
+  flex-wrap: wrap;
+}
+.bh-period {
+  font-size: 0.88rem;
+  color: var(--sub);
+}
+.bh-guide {
+  padding: 8px var(--pad) 13px;
+  color: var(--sub);
+  font-size: 0.91rem;
+}
+.bh-guide summary {
+  color: var(--teal);
+  font-weight: 550;
+  cursor: pointer;
+}
+.bh-guide p {
+  margin-top: 8px;
+  max-width: 88ch;
+}
+.bh-pages :is(th, td) {
+  padding-inline: 9px;
+}
+.bh-pages :is(th, td):first-child {
+  padding-left: var(--pad);
+}
+.bh-pages :is(th, td):last-child {
+  padding-right: var(--pad);
+}
+.bh-pages th:first-child {
+  width: 25%;
+}
+.bh-pages th:nth-child(3) {
+  width: 14%;
+}
+.bh-pages th:last-child {
+  width: 20%;
+}
+.bh-pages th .btn.ghost {
+  white-space: normal;
+  text-align: inherit;
+}
+.bh-pages td .btn.link {
+  color: var(--teal);
+  justify-content: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+}
+.bh-pages .btn.link > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bh-pages .btn.link:hover > span {
+  text-decoration: underline;
+}
+.bh-pages tr:has(.btn[aria-current='true']) td {
+  background: color-mix(in srgb, var(--teal-bg) 55%, var(--surface));
+}
+.bh-pages .badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bh-pages .toolbar {
+  justify-content: space-between;
+}
+.bh-pages .data-line progress {
+  min-width: 0;
+  width: min(45%, 60px);
+}
+.bh-detail .select {
+  max-width: min(100%, 24rem);
+}
+.bh-detail .select select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.bh-pages-header,
+.bh-focus {
+  scroll-margin-block: calc(var(--header) + 32px);
+  outline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.bh-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--gap);
+  align-items: baseline;
+  padding: 10px var(--pad) 12px;
+}
+.bh-context > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bh-basis {
+  margin: 0 var(--pad) 14px;
+  max-width: 90ch;
+}
+.bh-ratio {
+  display: grid;
+  gap: 4px;
+}
+.bh-detail .behavior-depth .sub {
+  overflow-wrap: anywhere;
+}
+.bh-detail .behavior-depth strong {
+  white-space: nowrap;
+}
+.bh-detail .behavior-heat {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.bh-detail .behavior-heat > span {
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+  height: 24px;
+  font-size: 0.85rem;
+}
+.bh-detail .behavior-heat .weight-1 {
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+}
+.bh-detail .behavior-heat .weight-2 {
+  background: color-mix(in srgb, var(--primary) 27%, var(--surface));
+}
+.bh-detail .behavior-heat .weight-3 {
+  background: color-mix(in srgb, var(--primary) 38%, var(--surface));
+}
+.bh-detail .behavior-heat .weight-4 {
+  color: var(--primary-text);
+}
+.bh-detail .behavior-grid .segment {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  width: fit-content;
+}
+.bh-detail .behavior-grid .segment .btn {
+  padding-inline: 8px;
+  font-size: 0.86rem;
+}
+.bh-mobile {
+  display: none;
+}
+@container (max-width: 865px) {
+  .bh-pages :is(th, td):nth-child(4),
+  .bh-pages :is(th, td):nth-child(6) {
+    display: none;
+  }
+  .bh-pages th:first-child {
+    width: 30%;
+  }
+  .bh-pages th:nth-child(3) {
+    width: 17%;
+  }
+  .bh-pages th:last-child {
+    width: 26%;
+  }
+}
+@container (max-width: 660px) {
+  .bh-pages :is(th, td):nth-child(n + 2):nth-child(-n + 6) {
+    display: none;
+  }
+  .bh-pages th:first-child {
+    width: 55%;
+  }
+  .bh-pages th:last-child {
+    width: 45%;
+  }
+  .bh-mobile {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--sub);
+  }
+  .bh-detail .select {
+    width: 100%;
+  }
+}

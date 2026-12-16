@@ -1,0 +1,335 @@
+.ov-subtitle,
+.ov-label,
+.ov-compare,
+.ov-stat,
+.ov-tile-heading,
+.ov-total,
+.ov-tile li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-subtitle,
+.ov-stat,
+.ov-compare,
+.ov-tile-heading {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.ov-subtitle .badge {
+  font-size: 12px;
+  min-height: 20px;
+  padding: 1px 6px;
+}
+.ov-board {
+  container: overview / inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.ov-metrics,
+.ov-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.ov-metrics:has(> :last-child:nth-child(3)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ov-metrics:has(> :last-child:nth-child(2)),
+.ov-tiles:has(> :last-child:nth-child(2)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ov-metrics > :only-child,
+.ov-tiles > :only-child {
+  grid-column: 1/-1;
+}
+.btn.ov-metric {
+  display: grid;
+  border-radius: var(--radius);
+  font-weight: 400;
+  line-height: 1.5;
+  align-content: space-between;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  padding: 18px 19px;
+  text-align: left;
+  color: var(--fg);
+  position: relative;
+}
+.btn.ov-metric:hover {
+  background: var(--inset);
+  border-color: var(--strong);
+}
+.ov-team {
+  --ov-color: var(--teal);
+  --ov-bg: var(--teal-bg);
+}
+.ov-search {
+  --ov-color: var(--purple);
+  --ov-bg: var(--purple-bg);
+}
+.ov-trend {
+  --ov-color: var(--amber);
+  --ov-bg: var(--amber-bg);
+}
+.ov-audit {
+  --ov-color: var(--blue);
+  --ov-bg: var(--blue-bg);
+}
+.ov-label {
+  font-size: 14px;
+  font-weight: 520;
+  color: var(--fg);
+  gap: 9px;
+}
+.ov-label > span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  color: var(--ov-color);
+  background: var(--ov-bg);
+  border-radius: 8px;
+}
+.ov-total {
+  justify-content: space-between;
+}
+.ov-total strong,
+.ov-stat strong {
+  font-size: 30px;
+  line-height: 1.16;
+  font-weight: 640;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+.ov-total > svg {
+  width: 42%;
+  min-width: 0;
+  flex-shrink: 1;
+  height: 43px;
+  margin-block: -4px;
+  color: var(--ov-color);
+  overflow: visible;
+}
+.ov-compare,
+.ov-tile-heading > span {
+  min-height: 21px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ov-delta {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  line-height: 21px;
+  font-size: 12px;
+  font-weight: 560;
+  padding-inline: 4px 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--sub);
+}
+.ov-delta svg {
+  width: 13px;
+  height: 13px;
+  transform: rotate(45deg);
+}
+.ov-gain {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.ov-drop {
+  background: var(--red-bg);
+  color: var(--red);
+}
+.ov-tile {
+  display: flex;
+  flex-direction: column;
+  min-height: 238px;
+  font-size: 13px;
+}
+.ov-tile:has(> p) {
+  min-height: 150px;
+  background: transparent;
+  box-shadow: none;
+  border-style: dashed;
+}
+.ov-tile-heading {
+  justify-content: space-between;
+  padding: 18px 16px 0;
+}
+.ov-tile-heading h2 {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.ov-stat {
+  padding: 13px 16px 0;
+  gap: 6px;
+  color: var(--sub);
+}
+.ov-stat strong {
+  color: var(--fg);
+  font-size: 23px;
+  line-height: 30px;
+  letter-spacing: -0.035em;
+}
+.ov-tile ul,
+.ov-tile p {
+  margin: auto 0;
+  padding: 12px 16px;
+  list-style: none;
+}
+.ov-tile li {
+  min-height: 28px;
+  line-height: 1.4;
+}
+.ov-tile li + li {
+  border-top: 1px solid var(--line);
+}
+.ov-tile li > :last-child {
+  color: var(--sub);
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
+.ov-caption {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ov-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.ov-teal {
+  background: var(--teal);
+}
+.ov-red {
+  background: var(--red);
+}
+.ov-amber {
+  background: var(--amber);
+}
+.ov-tile .btn.ov-link {
+  min-height: 40px;
+  padding: 7px 16px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ov-tile .btn.ov-link:hover {
+  background: var(--hover);
+}
+.ov-link svg {
+  color: var(--sub);
+  width: 14px;
+  height: 14px;
+}
+@container overview (max-width: 1030px) {
+  .ov-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .btn.ov-metric {
+    padding: 15px;
+  }
+  .ov-metrics {
+    gap: 12px;
+  }
+  .ov-total strong {
+    font-size: 27px;
+  }
+  .ov-label {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .ov-total > svg {
+    height: 35px;
+  }
+}
+@container overview (max-width: 885px) {
+  .ov-compare > span:last-child:not(:only-child) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ov-metric:has(.ov-delta) .ov-total > svg {
+    position: absolute;
+    bottom: 20px;
+    right: 13px;
+    width: 33%;
+  }
+  .btn.ov-metric {
+    padding: 13px;
+  }
+  .ov-label > span {
+    width: 25px;
+    height: 25px;
+  }
+  .ov-total strong {
+    font-size: 25px;
+  }
+}
+@container overview (max-width: 718px) {
+  .ov-board .ov-metrics,
+  .ov-board .ov-metrics:has(> :last-child:nth-child(3)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+@container overview (max-width: 540px) {
+  .ov-board .ov-tiles,
+  .ov-board .ov-tiles:has(> :last-child:nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ov-tile {
+    min-height: 224px;
+  }
+  .btn.ov-metric {
+    padding: 12px;
+    gap: 7px;
+  }
+  .ov-total > svg {
+    height: 28px;
+  }
+  .ov-label {
+    font-size: 12px;
+  }
+  .ov-label > span {
+    width: 23px;
+    height: 23px;
+    border-radius: 6px;
+  }
+  .ov-label svg {
+    width: 15px;
+    height: 15px;
+  }
+  .ov-total strong {
+    font-size: 24px;
+  }
+}
+@container (max-width: 430px) {
+  .page-heading .actions:has(.ov-jobs) {
+    gap: 7px;
+  }
+  .page-heading .actions:has(.ov-jobs) > .btn {
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .page-heading:has(.ov-subtitle) {
+    gap: 9px;
+  }
+}
+@container (max-width: 355px) {
+  .page-heading .ov-jobs svg {
+    display: none;
+  }
+}

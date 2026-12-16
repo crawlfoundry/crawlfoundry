@@ -1,0 +1,4 @@
+ALTER TABLE "jobs"."operation" DROP CONSTRAINT "op_state";--> statement-breakpoint
+ALTER TABLE "jobs"."operation" ADD COLUMN "cancel_requested_at" bigint;--> statement-breakpoint
+ALTER TABLE "jobs"."operation" ADD CONSTRAINT "op_cancellation" CHECK (case when "jobs"."operation"."cancel_requested_at" is null then "jobs"."operation"."status"<>'cancelled' else "jobs"."operation"."status" in ('running','acceptance_unknown','cancelled','unresolved') end);--> statement-breakpoint
+ALTER TABLE "jobs"."operation" ADD CONSTRAINT "op_state" CHECK ("jobs"."operation"."status" in ('queued','running','acceptance_unknown','completed','blocked','unresolved','failed','cancelled'));

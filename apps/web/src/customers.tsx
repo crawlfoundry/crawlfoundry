@@ -1,0 +1,300 @@
+import { PeriodHeader } from './period-header.tsx'
+import { useState } from 'react'
+import { Button, Field, Heading, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { canWork } from '@crawlfoundry/contracts/organization'
+import type { OrganizationPage } from './organization-context.ts'
+import { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
+import type { Search } from './context.ts'
+import { useEditor } from './customers-dialog.tsx'
+import { customerLabels, groups, indicator, matches, siteRows, websites } from './customers-data.ts'
+import { Example } from './customers-example.tsx'
+import { periodName, periodOptions, useDashboardPeriods } from './dashboard-periods.tsx'
+import { openJobs, SiteButton, SiteOverview, Views } from './customers-sites.tsx'
+
+function useSelection(page: OrganizationPage) {
+  const { view, search, t, go, path } = page
+  const { organization, customers } = view
+  const label = customerLabels(customers)
+  const all = websites(view, page.data.sites)
+  const [input, setInput] = useState({ org: organization.organizationId, text: '' })
+  const query = input.org === organization.organizationId ? input.text : ''
+  const write = (text: string) => setInput({ org: organization.organizationId, text })
+  const change = (patch: Search) =>
+    go(path, { ...search, org: organization.organizationId, page: undefined, ...patch })
+  const clear = () => {
+    write('')
+    if (search.filter || search.page || search.status) change({ filter: undefined, status: undefined })
+  }
+  const editor = useEditor(page, all, clear)
+  const filter = search.filter ?? ''
+  const selected = all.filter((row) => !filter || filter === (row.customer?.id ?? 'none'))
+  const controls = (
+    <div className="cu-filters">
+      <Field
+        type="search"
+        label={t('cuSearch')}
+        value={query}
+        change={(value) => {
+          write(value)
+          if (search.page) change({})
+        }}
+        maxLength={254}
+      />
+      {(customers.length > 0 || filter) && (
+        <Select
+          label={t('cuFilter')}
+          value={filter}
+          options={[
+            { value: '', label: t('cuAll') },
+            { value: 'none', label: t('cuUnassigned') },
+            ...customers.map((c) => ({ value: c.id, label: label(c) })),
+          ]}
+          change={(value) => change({ filter: value || undefined })}
+        />
+      )}
+    </div>
+  )
+  const noHits = (
+    <Panel>
+      <Notice
+        title={t('noHits')}
+        icon="search"
+        action={<Button onClick={clear}>{t('clearFilters')}</Button>}
+      />
+    </Panel>
+  )
+  return { all, query, editor, filter, selected, change, controls, noHits, label, clearSearch: clear }
+}
+
+export function Customers(page: OrganizationPage) {
+  const { view, t } = page
+  const { organization, customers } = view
+  const { all, query, editor, filter, selected, controls, noHits, label } = useSelection(page)
+  if (!canWork(organization)) return <Notice icon="shield" title={t('cuNoAccess')} />
+  const cards = groups(
+    customers.filter((c) => !filter || c.id === filter),
+    selected,
+    query,
+  )
+  return (
+    <div className="stack cu-root">
+      <Heading
+        title={t('cuTitle')}
+        subtitle={organization.name}
+        actions={
+          editor.allowed && (
+            <Button
+              icon="plus"
+              variant={editor.active ? 'plain' : 'primary'}
+              onClick={() => editor.open({ action: 'addCustomer' })}
+            >
+              {t('cuAdd')}
+            </Button>
+          )
+        }
+      />
+      {(all.length > 0 || customers.length > 0) && controls}
+      {!customers.length && !query && !filter && (
+        <Panel>
+          <Notice
+            icon="org"
+            title={t('cuNoCustomers')}
+            description={editor.allowed ? t('cuNoCustomersHint') : undefined}
+          />
+        </Panel>
+      )}
+      {!cards.length && (!!filter || !!query) && noHits}
+      {cards.map(({ customer, sites }) => (
+        <Panel
+          key={customer?.id ?? 'none'}
+          className="cu-customer"
+          title={
+            <span className="feature-row">
+              <bdi>{customer ? label(customer) : t('cuUnassigned')}</bdi>
+              <span className="cu-count" title={t('cuGroup', { count: sites.length })}>
+                {sites.length}
+              </span>
+            </span>
+          }
+          tools={
+            customer &&
+            editor.allowed && (
+              <div className="actions">
+                <Button
+                  variant="ghost"
+                  icon="edit"
+                  onClick={() => editor.open({ action: 'renameCustomer', customer })}
+                >
+                  {t('cuRename')}
+                </Button>
+                {all.some((row) => row.customer?.id !== customer.id) && (
+                  <Button icon="plus" onClick={() => editor.open({ action: 'assign', customer })}>
+                    {t('cuAssign')}
+                  </Button>
+                )}
+              </div>
+            )
+          }
+        >
+          {sites.length ? (
+            <ul className="feature-plain feature-list">
+              {sites.map((row) => (
+                <li className="cu-item" key={row.site.workspaceId}>
+                  <SiteButton page={page} site={row.site} />
+                  <div className="actions">
+                    {editor.allowed && customers.length > 0 && (
+                      <Button
+                        variant="ghost"
+                        icon="switch"
+                        onClick={() => editor.open({ action: 'assign', website: row })}
+                      >
+                        {t(row.customer ? 'cuChange' : 'cuAssign')}
+                      </Button>
+                    )}
+                    <Button variant="ghost" onClick={() => openJobs(page, row.site)}>
+                      {t('jobs')} <Icon name="right" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="feature-pad sub">{t('cuEmpty')}</p>
+          )}
+        </Panel>
+      ))}
+      {editor.dialog}
+    </div>
+  )
+}
+
+export function OrganizationSites(page: OrganizationPage) {
+  const { view, t, search } = page
+  const { organization } = view
+  const { all, query, editor, filter, selected, change, controls, noHits, clearSearch } =
+    useSelection(page)
+  const [preview, setPreview] = useState<string>()
+  const [showFilters, setShowFilters] = useState(false)
+  const hasTraffic = all.some((row) => indicator(row, 'b')?.current)
+  const hasSearch = all.some((row) => indicator(row, 'g')?.current)
+  const showExample = !!all.length && !hasTraffic && !hasSearch
+  const source =
+    search.tab === 'besucher'
+      ? 'b'
+      : search.tab === 'google'
+        ? 'g'
+        : search.tab === 'agenten'
+          ? 'a'
+          : hasTraffic
+            ? 'b'
+            : hasSearch
+              ? 'g'
+              : 'a'
+  const jobs = source === 'a'
+  const period = search.zeit ?? '30'
+  const rows = selected.filter(({ site, customer }) =>
+    matches(query, site.domain, site.displayName, customer?.name),
+  )
+  const history = useDashboardPeriods(page, jobs ? [] : rows.map((r) => r.site), period)
+  if (!canWork(organization)) return <Notice icon="shield" title={t('cuNoAccess')} />
+  if (showExample && preview === organization.organizationId)
+    return <Example page={page} leave={() => setPreview(undefined)} />
+  const { sites, visits } = siteRows(rows, period, Date.now(), history.readings)
+  const review = search.status === 'attention'
+  const shown = review ? sites.filter((row) => row.jobs.attention > 0) : sites
+  const cards = search.ansicht === 'karten'
+  const filters = showFilters || !!filter || !!query
+  return (
+    <div className="stack cu-root">
+      <Heading
+        title={organization.name}
+        subtitle={
+          t('cuGroup', { count: shown.length }) +
+          ' · ' +
+          periodName(t, DashboardSpan.parse(Number(period)))
+        }
+        actions={
+          <>
+            {showExample && (
+              <Button variant="ghost" onClick={() => setPreview(organization.organizationId)}>
+                {t('dbShow')}
+              </Button>
+            )}
+            {editor.allowed && (
+              <Button
+                icon="plus"
+                variant={editor.active ? 'plain' : 'primary'}
+                onClick={() => editor.open({ action: 'addSite' })}
+              >
+                {t('addSite')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {all.length > 0 && (
+        <div className="cu-toolbar">
+          <PeriodHeader>
+            {' '}
+            <Select
+              label={t(jobs ? 'cuPeriod' : 'dbRange')}
+              value={period}
+              options={periodOptions(t)}
+              change={(zeit) => change({ zeit })}
+            />
+          </PeriodHeader>{' '}
+          <Segments
+            label={t('status')}
+            value={review ? 'attention' : 'all'}
+            options={[
+              { value: 'all', label: t('cuEvery') },
+              { value: 'attention', label: t('cuAttention') },
+            ]}
+            change={(value) => change({ status: value === 'all' ? undefined : value })}
+          />
+          <Button
+            icon="filter"
+            aria-expanded={filters}
+            onClick={() => {
+              if (filter || query) clearSearch()
+              setShowFilters(!filters)
+            }}
+          >
+            {t(filter || query ? 'clearFilters' : 'cuFilters')}
+          </Button>
+          <Views
+            page={page}
+            cards={cards}
+            choose={(active) => change({ ansicht: active ? 'karten' : 'websites' })}
+          />
+        </div>
+      )}
+      {filters && controls}
+      {history.controls(
+        source,
+        shown.map((row) => row.id),
+      )}
+      {shown.length ? (
+        <SiteOverview
+          board={{ page, source, example: false, visits }}
+          rows={shown}
+          cards={cards}
+          select={(value) =>
+            change({ tab: value === 'b' ? 'besucher' : value === 'g' ? 'google' : 'agenten' })
+          }
+        />
+      ) : query || filter || review ? (
+        noHits
+      ) : (
+        <Panel>
+          <Notice
+            icon="globe"
+            title={t('cuNoVisible')}
+            description={editor.allowed ? t('addInfo') : undefined}
+          />
+        </Panel>
+      )}
+      {editor.dialog}
+    </div>
+  )
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "data"."audit_edge" ADD COLUMN "empty_anchor" boolean;

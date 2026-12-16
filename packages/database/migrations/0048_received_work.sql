@@ -1,0 +1,2 @@
+ALTER TABLE "data"."work_package" ADD COLUMN "received_audit_id" uuid;--> statement-breakpoint
+ALTER TABLE "data"."work_package" ADD CONSTRAINT "work_receipt" FOREIGN KEY ("workspace_id","received_audit_id") REFERENCES "data"."transferred_audit"("workspace_id","audit_id") ON DELETE cascade ON UPDATE no action;

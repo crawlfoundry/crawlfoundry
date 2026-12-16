@@ -1,0 +1,151 @@
+.gp-switch {
+  display: contents;
+}
+.gp-switch > .select {
+  display: none;
+}
+.measure-table .gp-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 0 16px 12px;
+}
+.gp-filters > .feature-row {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.gp-filters .select {
+  max-width: 100%;
+}
+.gp-filters .field.search {
+  flex: 1 1 170px;
+}
+.gp-filters .field input,
+.gp-filters .select select {
+  min-height: 34px;
+  font-size: 13px;
+}
+.gp-filters > .sub {
+  flex-basis: 100%;
+}
+.gp-pin {
+  padding-top: 0;
+}
+.gp-pin > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.gp-note {
+  padding: 0 16px 12px;
+}
+.gp-page {
+  display: block;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 400;
+}
+dialog:has(.gp-history) {
+  width: min(760px, calc(100vw - 28px));
+  scroll-padding-top: 68px;
+}
+dialog:has(.gp-history) > .dialog-heading {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 2;
+}
+.gp-history {
+  container-type: inline-size;
+  min-width: 0;
+  padding-block: 14px;
+  border-block: 1px solid var(--line);
+}
+.gp-history .monitor-plot,
+.gp-history .monitor-metrics {
+  min-width: 0;
+}
+.gp-history h3,
+.gp-native {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.gp-trend-status {
+  font-size: 13px;
+}
+.gp-trend-status .sub {
+  flex: 1 1 190px;
+}
+.gp-native {
+  margin-top: 8px;
+}
+@container (min-width: 641px) {
+  .gp-history .monitor-metrics.measure-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.gp-history .monitor-metrics.measure-grid > .btn.row {
+  padding: 10px;
+}
+.gp-history .monitor-days .toolbar {
+  flex-wrap: wrap;
+}
+.gp-history .monitor-days .segment {
+  flex-wrap: wrap;
+}
+.gp-detail {
+  overflow-wrap: anywhere;
+}
+.gp-pivots {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.gp-related,
+.gp-match {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.gp-related h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.gp-match {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.gp-match .feature-row {
+  gap: 2px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 540px) {
+  .gp-switch > .select {
+    display: inline-flex;
+    max-width: 100%;
+  }
+  .gp-switch > .segment {
+    display: none;
+  }
+  .gp-switch > .select select {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 40px;
+  }
+  .gp-filters > .feature-row {
+    display: contents;
+  }
+  .gp-filters .field.search {
+    flex-basis: 100%;
+  }
+  .gp-filters .select select,
+  .gp-filters .field input {
+    min-height: 40px;
+  }
+}

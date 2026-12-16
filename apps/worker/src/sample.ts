@@ -1,0 +1,236 @@
+import { randomUUID, randomBytes, createHash, createCipheriv, createDecipheriv } from 'node:crypto'
+import { z } from 'zod'
+import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import {
+  HttpsBinding,
+  HttpsOrigin,
+  PreviewOrigin,
+  PublicHttpsBinding,
+  PublicHttpsOrigin,
+  type FetchPage,
+  includeExempt,
+  withinCrawl,
+} from '@crawlfoundry/contracts/fetch'
+import {
+  collect,
+  normalization,
+  ruleVersion,
+  summarize,
+  type AuditSource,
+  type AuditTarget,
+} from '@crawlfoundry/core/worker'
+import { auditPageLimit, renderPageLimit, unverifiedPageLimit } from '@crawlfoundry/contracts/audit'
+import type { Renderer } from '@crawlfoundry/contracts/render'
+import { assetStatus } from './asset-status.ts'
+import { sitemapDiscovery } from './sitemap.ts'
+import { collectRendered } from './render-run.ts'
+import { localRenderer } from './render-client.ts'
+import { localFetch } from './fetch-client.ts'
+
+function escape(value: string) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+}
+function samplePages(target: AuditTarget) {
+  const title = target.sampleTitle ? '<title>' + escape(target.sampleTitle) + '</title>' : ''
+  const description = target.sampleDescription
+    ? '<meta name="description" content="' + escape(target.sampleDescription) + '">'
+    : ''
+  return new Map([
+    [
+      '/',
+      '<html lang="en"><title>Home</title><meta name="description" content="Home"><h1>Home</h1><nav><a href="/garten/">Garden</a></nav><footer><a href="/kontakt/">Contact</a></footer>',
+    ],
+    [
+      '/garten/',
+      '<html lang="en">' +
+        title +
+        '<meta name="description" content="Garden"><h1>Garden</h1><a href="/">Home</a>',
+    ],
+    [
+      '/kontakt/',
+      '<html lang="en"><title>Contact</title>' + description + '<h1>Contact</h1><a href="/">Home</a>',
+    ],
+  ])
+}
+export type Cache = {
+  get: (key: string) => Promise<string | null>
+  put: (key: string, value: string) => Promise<void>
+}
+const Cached = z.strictObject({
+  ok: z.literal(true),
+  details: CrawlData,
+  coverage: z.enum(['complete', 'partial']),
+})
+// A disposable per-worker key keeps cached excerpts private and prevents
+// stale or substituted values from being accepted under another target.
+function protectedCache(cache: Cache): Cache {
+  const secret = randomBytes(32)
+  return {
+    async get(key) {
+      const encoded = await cache.get(key)
+      if (!encoded || encoded.length > 24000) return null
+      const record = Buffer.from(encoded, 'base64')
+      if (record.length <= 28) return null
+      const decipher = createDecipheriv('aes-256-gcm', secret, record.subarray(0, 12))
+      decipher.setAAD(Buffer.from(key))
+      decipher.setAuthTag(record.subarray(12, 28))
+      return Buffer.concat([decipher.update(record.subarray(28)), decipher.final()]).toString('utf8')
+    },
+    async put(key, value) {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', secret, iv)
+      cipher.setAAD(Buffer.from(key))
+      const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()])
+      await cache.put(key, Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64'))
+    },
+  }
+}
+
+export function samples(
+  storage?: Cache,
+  fetch: FetchPage = localFetch(),
+  renderer?: Renderer,
+): AuditSource {
+  const cache = storage ? protectedCache(storage) : undefined
+  return {
+    async run(effectId, input, signal, target, canFetch, save, crawl) {
+      const id = randomUUID()
+      if (input.mode === 'http') {
+        const { origin, organizationId, workspaceId, approvalId, publicApprovalId } = target
+        const approved = publicApprovalId != null
+        const binding = approved
+          ? PublicHttpsBinding.safeParse({
+              kind: 'public',
+              organizationId,
+              workspaceId,
+              approvalId: publicApprovalId,
+            }).data
+          : HttpsBinding.safeParse({ organizationId, workspaceId, approvalId }).data
+        const site = approved ? PublicHttpsOrigin : HttpsOrigin
+        if (
+          !origin ||
+          !canFetch ||
+          !Number.isInteger(input.pageLimit) ||
+          input.pageLimit < 1 ||
+          input.pageLimit > (approved ? auditPageLimit : unverifiedPageLimit) ||
+          (input.render && (!approved || input.pageLimit > renderPageLimit)) ||
+          ((input.sitemap || input.scope) && (!approved || input.pageLimit < 2 || !!input.packageId)) ||
+          // Resource checks belong only to an explicitly chosen public HTML audit.
+          (input.assets && (!approved || input.render || !!input.packageId)) ||
+          (approved && approvalId != null) ||
+          (approved || approvalId != null
+            ? !binding || !site.safeParse(origin).success || origin !== 'https://' + target.domain
+            : !PreviewOrigin.safeParse(origin).success)
+        )
+          return { id, effectId, failure: 'denied' }
+        let stopRequests = false
+        const permitted: FetchPage = async (request, signal) => {
+          if (!(await canFetch())) return { ok: false, reason: 'denied' }
+          signal.throwIfAborted()
+          if (stopRequests) return { ok: false, reason: 'unreachable' }
+          if (!withinCrawl(input.scope, request.path, includeExempt(request.resource)))
+            return { ok: false, reason: 'unsupported' }
+          const response = await fetch(
+            binding ? { ...request, binding, ...(input.scope && { scope: input.scope }) } : request,
+            signal,
+            canFetch,
+          )
+          // A rate limit or unavailable origin also stops optional resources
+          // and any remaining page requests during an HTML fallback.
+          if (!response.ok && (response.reason === 'unreachable' || response.reason === 'busy'))
+            stopRequests = true
+          return response
+        }
+        const discovery = {
+          scope: input.scope,
+          sitemap: input.sitemap
+            ? sitemapDiscovery(origin, effectId, input.pageLimit, permitted, signal, input.scope)
+            : undefined,
+        }
+        const result = input.render
+          ? await collectRendered(
+              origin,
+              effectId,
+              input.pageLimit,
+              permitted,
+              signal,
+              canFetch,
+              renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined),
+              discovery,
+            )
+          : await collect(origin, effectId, input.pageLimit, permitted, signal, {
+              ...discovery,
+              // Interim reports and the crawl journal exist only for confirmed public HTML audits.
+              ...(approved &&
+                approvalId == null &&
+                !input.packageId && { progress: save, journal: crawl?.journal, stopAt: crawl?.stopAt }),
+            })
+        if (!result.ok) return { id, effectId, failure: result.reason }
+        let details = result.details
+        if (input.assets) {
+          // A stop during the optional checks keeps the complete HTML result as a checkpoint.
+          await save?.(details)
+          const checked = await assetStatus(origin, effectId, details, permitted, signal, input.scope)
+          if (!checked) return { id, effectId, failure: 'denied' }
+          details = checked
+        }
+        return {
+          id,
+          effectId,
+          charge: 0,
+          metrics: summarize(details, result.coverage),
+          details,
+        }
+      }
+      signal.throwIfAborted()
+      const pages = samplePages(target)
+      const key =
+        'audit:' +
+        createHash('sha256')
+          .update(JSON.stringify([normalization, ruleVersion, target, input.pageLimit, [...pages]]))
+          .digest('hex')
+      let report: z.infer<typeof Cached> | undefined
+      try {
+        const cached = await cache?.get(key)
+        if (cached && cached.length < 16384) report = Cached.parse(JSON.parse(cached))
+      } catch {
+        /* Recompute from the local example. */
+      }
+      if (!report) {
+        const sample: FetchPage = ({ path }) =>
+          Promise.resolve({
+            ok: true,
+            path,
+            html: pages.get(path) ?? '',
+            status: pages.has(path) ? 200 : 404,
+            redirects: 0,
+          })
+        const result = await collect(
+          'https://' + target.domain,
+          effectId,
+          input.pageLimit,
+          sample,
+          signal,
+        )
+        if (!result.ok) throw new Error('Local sample unavailable')
+        report = result
+        await cache?.put(key, JSON.stringify(report)).catch(() => undefined)
+      }
+      return {
+        id,
+        effectId,
+        charge: 0,
+        metrics: summarize(report.details, report.coverage),
+        details: report.details,
+      }
+    },
+    lookup() {
+      return Promise.resolve(null)
+    },
+  }
+}
+export const sampleSource = samples()

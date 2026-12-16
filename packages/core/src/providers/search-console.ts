@@ -1,0 +1,782 @@
+import { z } from 'zod'
+import {
+  Day,
+  Property,
+  SearchValue,
+  Window,
+  pacificDay,
+  type SearchRowDimension,
+  type SearchRowSpan,
+} from '@crawlfoundry/contracts/analytics'
+import { shortText } from '@crawlfoundry/contracts/documents'
+import { Inspection, Inspect, publicInspectionPage } from '@crawlfoundry/contracts/google'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import type {
+  GoogleReport,
+  DashboardSpan,
+  PeriodSeries,
+  SearchGroup,
+  SearchSection,
+  SearchResult,
+  Sitemap,
+} from '@crawlfoundry/contracts/monitoring'
+import type { Destination } from '@crawlfoundry/contracts/sources'
+import { ProviderError } from '../sources.ts'
+import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
+import { batch, dayName, dayMs, dashboardWindows } from './periods.ts'
+
+export const SEARCH_ROW_PAGE_LIMIT = 25_000
+export const SEARCH_ROW_MAX_ROWS = 50_000
+export const SEARCH_ROW_BATCH_SIZE = 2_500
+
+export type StreamedSearchRow = {
+  key: string
+  page?: string
+  clicks: number
+  impressions: number
+  position: number | null
+}
+
+export type SearchRowSink = {
+  onCurrentBatch: (dimension: SearchRowDimension, rows: StreamedSearchRow[]) => Promise<void>
+  onPreviousBatch?: (dimension: SearchRowDimension, rows: StreamedSearchRow[]) => Promise<void>
+}
+
+const api = 'https://www.googleapis.com/webmasters/v3/sites'
+const inspection = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect'
+const Sites = z.object({
+  error: z.never().optional(),
+  siteEntry: z
+    .array(z.object({ siteUrl: z.string(), permissionLevel: z.string() }))
+    .max(5000)
+    .optional(),
+})
+const Results = z.object({
+  rows: z
+    .array(
+      z.object({
+        keys: z.array(z.string()).max(2).optional(),
+        clicks: z.number(),
+        impressions: z.number(),
+        position: z.number().nonnegative().nullish(),
+      }),
+    )
+    .max(SEARCH_ROW_PAGE_LIMIT)
+    .optional(),
+  responseAggregationType: z.literal('byPage').optional(),
+  error: z.never().optional(),
+})
+// Sitemap counts are int64 strings on the wire. An omitted count is not evidence of zero.
+const count = z
+  .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
+  .pipe(z.int().nonnegative())
+  .nullish()
+const mapIndex = z.object({
+  sitemap: z
+    .array(
+      z.object({
+        path: z.string(),
+        lastSubmitted: z.string().optional(),
+        lastDownloaded: z.string().optional(),
+        isPending: z.boolean().nullish(),
+        errors: count,
+        warnings: count,
+        contents: z.array(z.object({ type: z.string(), submitted: count })).optional(),
+      }),
+    )
+    .optional(),
+  error: z.never().optional(),
+})
+const verdict = z.object({
+  verdict: z.enum(['PASS', 'PARTIAL', 'FAIL', 'NEUTRAL']).optional().catch(undefined),
+})
+const inspected = z.object({
+  error: z.never().optional(),
+  inspectionResult: z.object({
+    indexStatusResult: verdict
+      .extend({
+        coverageState: z.string().optional(),
+        robotsTxtState: z.enum(['ALLOWED', 'DISALLOWED']).optional().catch(undefined),
+        indexingState: z
+          .enum([
+            'INDEXING_ALLOWED',
+            'BLOCKED_BY_META_TAG',
+            'BLOCKED_BY_HTTP_HEADER',
+            'BLOCKED_BY_ROBOTS_TXT',
+          ])
+          .optional()
+          .catch(undefined),
+        pageFetchState: z
+          .enum([
+            'SUCCESSFUL',
+            'SOFT_404',
+            'BLOCKED_ROBOTS_TXT',
+            'NOT_FOUND',
+            'ACCESS_DENIED',
+            'SERVER_ERROR',
+            'REDIRECT_ERROR',
+            'ACCESS_FORBIDDEN',
+            'BLOCKED_4XX',
+            'INTERNAL_CRAWL_ERROR',
+            'INVALID_URL',
+          ])
+          .optional()
+          .catch(undefined),
+        lastCrawlTime: z.string().optional(),
+        userCanonical: z.string().optional(),
+        googleCanonical: z.string().optional(),
+        referringUrls: z.array(z.string()).optional(),
+        sitemap: z.array(z.string()).optional(),
+      })
+      .optional(),
+    richResultsResult: verdict
+      .extend({
+        detectedItems: z
+          .array(
+            z.object({
+              richResultType: z.string(),
+              items: z
+                .array(
+                  z.object({
+                    name: z.string().optional(),
+                    issues: z
+                      .array(z.object({ severity: z.string(), issueMessage: z.string() }))
+                      .optional(),
+                  }),
+                )
+                .optional(),
+            }),
+          )
+          .optional()
+          .catch(undefined),
+      })
+      .optional(),
+    ampResult: verdict.optional(),
+  }),
+})
+const timestamp = z.union([z.iso.datetime({ offset: true }), z.iso.date()])
+function time(v?: string) {
+  const ms = v && timestamp.safeParse(v).success ? Date.parse(v) : null
+  return ms && ms > 0 ? ms : null
+}
+function checkedDomain(raw: string) {
+  const domain = WebsiteDomain.safeParse(raw).data
+  if (!domain) throw new ProviderError('mismatch')
+  return domain
+}
+function match(property: string, domain: string) {
+  if (property.startsWith('sc-domain:')) {
+    const host = property.slice(10)
+    return host === domain || domain.endsWith('.' + host)
+  }
+  return URL.parse(property)?.hostname === domain
+}
+function page(raw: string | undefined, domain: string, target: string, secret: string) {
+  if (!raw || raw.includes(secret)) return null
+  const normalized = publicInspectionPage(raw, domain, target)
+  if (!normalized || normalized.includes(secret)) return null
+  const url = new URL(normalized)
+  if (decodeURIComponent(url.pathname).includes(secret)) return null
+  return url.href
+}
+function safeText(value: string | undefined, secret: string, length: number) {
+  const text = shortText(length).safeParse(value).data
+  if (
+    !text ||
+    text.includes(secret) ||
+    /@|%40|https?:\/\/|[?&][^\s=]+=|(?:\d[ ().-]?){10}|[\da-z_-]{40}|[\p{Cf}]/iu.test(text)
+  )
+    return null
+  return text
+}
+function period(now: number) {
+  const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
+  return dashboardWindows(last, 30)
+}
+export function searchRowWindows(span: SearchRowSpan, now: number) {
+  const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
+  const windows = dashboardWindows(last, span)
+  const earliest = dashboardWindows(pacificDay(now), 480).current.from
+  const clipped = windows.current.from < earliest
+  const current = clipped ? { from: earliest, to: last } : windows.current
+  const previous = span >= 365 || windows.previous.from < earliest ? null : windows.previous
+  return { period: current, previous, clipped }
+}
+function metrics(row: NonNullable<z.infer<typeof Results>['rows']>[number], feed = false) {
+  const measured = SearchValue.safeParse({
+    clicks: row.clicks,
+    impressions: row.impressions,
+    position: row.impressions && !feed ? (row.position ?? null) : null,
+  })
+  if (!measured.success) throw new ProviderError('invalid')
+  return measured.data
+}
+export function searchConsole(accessToken: string, send: Transport) {
+  const request: Transport = async (input) => {
+    if (!/^[a-z0-9._~+/-]+=*$/i.test(accessToken)) throw new ProviderError('access')
+    try {
+      return await send({
+        ...input,
+        headers: { ...input.headers, authorization: 'Bearer ' + accessToken },
+      })
+    } catch (e) {
+      if (e instanceof ProviderError) throw e
+      throw new ProviderError('unavailable')
+    }
+  }
+  async function owner(target: string, domain: string) {
+    const host = checkedDomain(domain)
+    if (
+      !Property.safeParse(target).success ||
+      !match(target, host) ||
+      (!target.startsWith('sc-domain:') && target !== 'https://' + host + '/')
+    )
+      return false
+    const found = await result(request, { url: api, method: 'GET' }, Sites)
+    return (
+      found.siteEntry?.some((row) => row.siteUrl === target && row.permissionLevel === 'siteOwner') ??
+      false
+    )
+  }
+  async function sites(website: string) {
+    const domain = checkedDomain(website)
+    const found = await result(request, { url: api, method: 'GET' }, Sites)
+    const items = new Map<string, Destination>()
+    for (const entry of found.siteEntry ?? []) {
+      if (!['siteOwner', 'siteFullUser', 'siteRestrictedUser'].includes(entry.permissionLevel)) continue
+      const target = Property.safeParse(entry.siteUrl)
+      if (!target.success || !match(target.data, domain) || target.data.includes(accessToken)) continue
+      if (
+        !target.data.startsWith('sc-domain:') &&
+        (!target.data.endsWith('/') || !page(entry.siteUrl, domain, target.data, accessToken))
+      )
+        continue
+      items.set(target.data, { id: target.data, name: target.data, domain })
+      if (items.size > 1000) throw new ProviderError('quota')
+    }
+    return [...items.values()]
+  }
+  async function ensure(target: string, domain: string) {
+    if (
+      !Property.safeParse(target).success ||
+      !match(target, domain) ||
+      !(await sites(domain)).some((d) => d.id === target)
+    )
+      throw new ProviderError('mismatch')
+  }
+  async function readSitemaps(target: string, domain: string) {
+    const response = await result(
+      request,
+      { url: api + '/' + encodeURIComponent(target) + '/sitemaps', method: 'GET' },
+      mapIndex,
+    )
+    const items = new Map<string, Sitemap>()
+    for (const m of response.sitemap ?? []) {
+      const path = page(m.path, domain, target, accessToken)
+      if (!path || items.has(path)) continue
+      items.set(path, {
+        path,
+        submittedAt: time(m.lastSubmitted),
+        downloadedAt: time(m.lastDownloaded),
+        pending: m.isPending ?? null,
+        errors: m.errors ?? null,
+        warnings: m.warnings ?? null,
+        pages: m.contents?.find((c) => c.type === 'web')?.submitted ?? null,
+      })
+      if (items.size === 100) break
+    }
+    return [...items.values()]
+  }
+  async function maps(target: string, website: string) {
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    return readSitemaps(target, domain)
+  }
+  async function inspect(target: string, website: string, input: Inspect) {
+    const domain = checkedDomain(website)
+    const checked = Inspect.safeParse(input)
+    if (!checked.success || !Property.safeParse(target).success) throw new ProviderError('invalid')
+    const scoped = (raw?: string) => page(raw, domain, target, accessToken)
+    const urls = checked.data.paths.map((raw) => {
+      const url = scoped(raw)
+      if (!url) throw new ProviderError('mismatch')
+      return url
+    })
+    if (new Set(urls).size !== urls.length) throw new ProviderError('invalid')
+    await ensure(target, domain)
+    return batch(urls, 2, async (url) => {
+      const body = asJson({
+        inspectionUrl: url,
+        siteUrl: target,
+        languageCode: checked.data.language === 'de' ? 'de-DE' : 'en-US',
+      })
+      const { inspectionResult: r } = await result(
+        request,
+        { url: inspection, method: 'POST', ...body },
+        inspected,
+      )
+      const status = r.indexStatusResult ?? {}
+      const list = (items: string[] | undefined) =>
+        [...new Set((items ?? []).flatMap((value) => scoped(value) ?? []))].slice(0, 10)
+      const richIssues: NonNullable<Inspection['richIssues']> = []
+      for (const group of r.richResultsResult?.detectedItems ?? []) {
+        const category = safeText(group.richResultType, accessToken, 100)
+        if (!category) continue
+        for (const item of group.items ?? []) {
+          for (const issue of item.issues ?? []) {
+            const message = safeText(issue.issueMessage, accessToken, 300)
+            if (
+              richIssues.length < 30 &&
+              message &&
+              (issue.severity === 'ERROR' || issue.severity === 'WARNING')
+            ) {
+              richIssues.push({
+                category,
+                item: safeText(item.name, accessToken, 160),
+                severity: issue.severity,
+                message,
+              })
+            }
+          }
+        }
+      }
+      return Inspection.parse({
+        ...(richIssues.length ? { richIssues } : {}),
+        url,
+        verdict: status.verdict ?? null,
+        coverage: safeText(status.coverageState, accessToken, 300),
+        robots: status.robotsTxtState ?? null,
+        indexing: status.indexingState ?? null,
+        fetch: status.pageFetchState ?? null,
+        crawledAt: time(status.lastCrawlTime),
+        googleCanonical: scoped(status.googleCanonical),
+        userCanonical: scoped(status.userCanonical),
+        richResults: r.richResultsResult?.verdict ?? null,
+        amp: r.ampResult?.verdict ?? null,
+        referring: list(status.referringUrls),
+        sitemaps: list(status.sitemap),
+      })
+    })
+  }
+  type Match = { page?: string | undefined; query?: string | undefined }
+  async function measurements(
+    target: string,
+    website: string,
+    mode: 'report' | 'history',
+    match?: Match,
+  ) {
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
+    // A domain grant can span other workspaces. Constrain even totals and query rows at Google.
+    const expression = target.startsWith('sc-domain:')
+      ? '^https?://' + domain.replaceAll('.', '\\.') + '/'
+      : '^' + target.replaceAll('.', '\\.')
+    const filters = [{ dimension: 'page', operator: 'includingRegex', expression }]
+    if (match?.page) {
+      if (page(match.page, domain, target, accessToken) !== match.page)
+        throw new ProviderError('mismatch')
+      filters.push({ dimension: 'page', operator: 'equals', expression: match.page })
+    }
+    if (match?.query) {
+      if (safeText(match.query, accessToken, 1024) !== match.query) throw new ProviderError('mismatch')
+      filters.push({ dimension: 'query', operator: 'equals', expression: match.query })
+    }
+    const limited = new Set<SearchSection>()
+    const unavailable = new Set<SearchSection>()
+    // Optional reports may be unsupported or temporarily unavailable. Never
+    // downgrade revocation, quota failures or malformed responses to empty rows.
+    async function optional<T>(section: SearchSection, load: () => Promise<T>) {
+      try {
+        return await load()
+      } catch (e) {
+        if (!(
+          e instanceof ProviderError &&
+          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
+        ))
+          throw e
+        unavailable.add(section)
+        return null
+      }
+    }
+    const query = async (range: Window, dimension?: string, type = 'web') => {
+      const dimensions = dimension === 'queryPage' ? ['query', 'page'] : dimension ? [dimension] : []
+      const paged = dimension === 'queryPage' || dimension === 'query' || dimension === 'page'
+      // Saved periods take just the first page of each ranking.
+      const pages = paged && mode === 'report' ? 5 : 1
+      const rowLimit = paged
+        ? mode === 'history'
+          ? 300
+          : dimension === 'queryPage'
+            ? 500
+            : 1000
+        : dimension === 'date'
+          ? 1 + (Date.parse(range.to) - Date.parse(range.from)) / dayMs
+          : dimension
+            ? 250
+            : 1
+      const rows: NonNullable<z.infer<typeof Results>['rows']> = []
+      for (let index = 0; index < pages; index++) {
+        const input = asJson({
+          startDate: range.from,
+          endDate: range.to,
+          type,
+          dataState: 'final',
+          rowLimit,
+          ...(index ? { startRow: index * rowLimit } : {}),
+          dimensions,
+          dimensionFilterGroups: [{ filters }],
+        })
+        const fetchPage = () => result(request, { url, method: 'POST', ...input }, Results)
+        const response = paged && index > 0 ? await optional(dimension, fetchPage) : await fetchPage()
+        if (!response) {
+          if (paged) limited.add(dimension)
+          break
+        }
+        const pageRows = response.rows ?? []
+        if (
+          pageRows.length > rowLimit ||
+          pageRows.some((r) => (r.keys?.length ?? 0) !== dimensions.length)
+        )
+          throw new ProviderError('invalid')
+        rows.push(...pageRows)
+        if (pageRows.length < rowLimit) break
+        if (paged && index + 1 === pages) limited.add(dimension)
+      }
+      return rows
+    }
+    const detail = Boolean(match?.page || match?.query)
+    const series = async (range: Window) => {
+      const [total] = await query(range)
+      if (!total) return null
+      const dates = detail
+        ? await query(range, 'date')
+        : ((await optional('date', () => query(range, 'date'))) ?? [])
+      const seen = new Set<string>()
+      const days = dates
+        .map((row) => {
+          const date = Day.safeParse(row.keys?.[0]).data
+          if (!date || date < range.from || date > range.to || seen.has(date))
+            throw new ProviderError('invalid')
+          seen.add(date)
+          return { date, ...metrics(row) }
+        })
+        .sort((a, b) => a.date.localeCompare(b.date))
+      return { period: range, values: metrics(total), days }
+    }
+    async function periods(current: Window, previous: Window | null) {
+      const a = await series(current)
+      if (!a) throw new ProviderError('empty')
+      const b = !previous
+        ? null
+        : detail
+          ? await series(previous)
+          : await optional('previous', () => series(previous))
+      return { current: a, previous: b }
+    }
+    return { query, periods, detail, domain, optional, limited, unavailable }
+  }
+
+  async function history(
+    target: string,
+    website: string,
+    through: string,
+    span: DashboardSpan,
+    now: number,
+    match?: Match,
+  ): Promise<PeriodSeries> {
+    const windows = dashboardWindows(through, span)
+    const earliest = dashboardWindows(pacificDay(now), 480).current.from
+    if (through < earliest) throw new ProviderError('empty')
+    const source = await measurements(target, website, 'history', match)
+    const clipped = windows.current.from < earliest
+    // Search Console has a limited historical horizon. Never compare a
+    // complete year with a preceding period that cannot be fully supplied.
+    const data = await source.periods(
+      clipped ? { from: earliest, to: through } : windows.current,
+      span >= 365 || windows.previous.from < earliest ? null : windows.previous,
+    )
+    const current = clipped
+      ? { ...data.current, period: windows.current, availableFrom: earliest }
+      : data.current
+    return {
+      kind: 'search',
+      current,
+      previous: data.previous,
+      ...(source.detail ? {} : { breakdown: await sections(target, source, data) }),
+    }
+  }
+
+  async function report(target: string, website: string, now: number): Promise<GoogleReport> {
+    const source = await measurements(target, website, 'report')
+    const { current, previous } = period(now)
+    const data = await source.periods(current, previous)
+    const breakdown = await sections(target, source, data, previous)
+    const sitemaps = await readSitemaps(target, source.domain).catch(() => null)
+    return { kind: 'search', ...data, ...breakdown, sitemaps }
+  }
+
+  async function sections(
+    target: string,
+    { query, domain, optional, limited, unavailable }: Awaited<ReturnType<typeof measurements>>,
+    { current: a, previous: b }: Pick<GoogleReport, 'current' | 'previous'>,
+    previousTypeWindow = b?.period,
+  ): Promise<Omit<GoogleReport, 'kind' | 'current' | 'previous' | 'sitemaps'>> {
+    const current = a.period
+    const groups: GoogleReport['groups'] = {}
+    const breakdown = async (range: Window, group: Exclude<SearchGroup, 'type'>) => {
+      const rows = await query(range, group === 'appearance' ? 'searchAppearance' : group)
+      const result = new Map<string, SearchValue>()
+      for (const row of rows) {
+        const key = row.keys?.[0]
+        const name =
+          group === 'page' ? page(key, domain, target, accessToken) : safeText(key, accessToken, 1024)
+        if (
+          !name ||
+          (group === 'country' && !/^[a-z]{3}$/i.test(name)) ||
+          (group === 'device' && !/^(?:DESKTOP|MOBILE|TABLET)$/.test(name)) ||
+          (group === 'appearance' && !/^[A-Z][A-Z0-9_]*$/.test(name))
+        )
+          continue
+        if (result.has(name)) throw new ProviderError('invalid')
+        result.set(name, metrics(row))
+      }
+      return result
+    }
+    await batch(['query', 'page', 'country', 'device', 'appearance'] as const, 2, async (group) => {
+      const rows = await optional(group, () => breakdown(current, group))
+      if (!rows) return
+      const prior = b && rows.size ? await optional(group, () => breakdown(b.period, group)) : null
+      groups[group] = [...rows].map(([name, value]) => ({
+        name,
+        ...value,
+        previous: prior?.get(name) ?? null,
+      }))
+    })
+    // A query and a landing page must occur together in the underlying
+    // response. Separate top queries and top pages cannot establish that link.
+    async function pairs(range: Window) {
+      const rows = await query(range, 'queryPage')
+      const byPair = new Map<string, SearchValue & { name: string; page: string }>()
+      for (const row of rows) {
+        const name = safeText(row.keys?.[0], accessToken, 1024)
+        const address = page(row.keys?.[1], domain, target, accessToken)
+        if (!name || !address || address.length > 1024) continue
+        const key = JSON.stringify([name, address])
+        if (byPair.has(key)) throw new ProviderError('invalid')
+        byPair.set(key, { name, page: address, ...metrics(row) })
+      }
+      return byPair
+    }
+    const queryPages: GoogleReport['queryPages'] = []
+    const latest = await optional('queryPage', () => pairs(current))
+    if (latest) {
+      const prior = b && latest.size ? await optional('queryPage', () => pairs(b.period)) : null
+      let budget = 1024 * 1024
+      for (const [key, value] of latest) {
+        const reference = prior?.get(key)
+        const entry = {
+          ...value,
+          previous: reference
+            ? {
+                clicks: reference.clicks,
+                impressions: reference.impressions,
+                position: reference.position,
+              }
+            : null,
+        }
+        budget -= Buffer.byteLength(JSON.stringify(entry))
+        if (budget < 0) {
+          limited.add('queryPage')
+          break
+        }
+        queryPages.push(entry)
+      }
+    }
+    const types: SearchResult[] = [{ name: 'web', ...a.values, previous: b?.values ?? null }]
+    const other = await batch(['image', 'video', 'news', 'discover', 'googleNews'], 2, async (name) => {
+      const row = (await optional('type', () => query(current, undefined, name)))?.[0]
+      if (!row) return []
+      const feed = name === 'discover' || name === 'googleNews'
+      const old =
+        previousTypeWindow &&
+        (await optional('type', () => query(previousTypeWindow, undefined, name)))?.[0]
+      return [{ name, ...metrics(row, feed), previous: old ? metrics(old, feed) : null }]
+    })
+    groups.type = types.concat(other.flat())
+    return {
+      groups,
+      ...(latest ? { queryPages } : {}),
+      ...(unavailable.size ? { unavailable: [...unavailable].sort() } : {}),
+      ...(limited.size ? { limited: [...limited].sort() } : {}),
+      partial: true,
+      totals: 'direct',
+    }
+  }
+
+  async function streamRows(
+    target: string,
+    website: string,
+    windows: { period: Window; previous: Window | null },
+    sink: SearchRowSink,
+  ) {
+    const currentRange = Window.parse(windows.period)
+    const previousRange = windows.previous ? Window.parse(windows.previous) : null
+    if (previousRange && previousRange.to >= currentRange.from) throw new ProviderError('invalid')
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
+    const expression = target.startsWith('sc-domain:')
+      ? '^https?://' + domain.replaceAll('.', '\\.') + '/'
+      : '^' + target.replaceAll('.', '\\.')
+    const filters = [{ dimension: 'page', operator: 'includingRegex', expression }]
+    const limited = new Set<SearchRowDimension>()
+    const unavailable = new Set<SearchRowDimension | 'previous'>()
+
+    async function optionalDimension<T>(
+      section: SearchRowDimension | 'previous',
+      load: () => Promise<T>,
+    ) {
+      try {
+        return await load()
+      } catch (e) {
+        if (
+          !(
+            e instanceof ProviderError &&
+            (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
+          )
+        )
+          throw e
+        unavailable.add(section)
+        return null
+      }
+    }
+
+    async function fetchPage(
+      range: Window,
+      dimensions: string[],
+      rowLimit: number,
+      startRow: number,
+    ) {
+      const body = asJson({
+        startDate: range.from,
+        endDate: range.to,
+        type: 'web',
+        dataState: 'final',
+        rowLimit,
+        ...(startRow ? { startRow } : {}),
+        dimensions,
+        dimensionFilterGroups: [{ filters }],
+      })
+      const response = await result(request, { url, method: 'POST', ...body }, Results)
+      const rows = response.rows ?? []
+      if (rows.length > rowLimit || rows.some((r) => (r.keys?.length ?? 0) !== dimensions.length))
+        throw new ProviderError('invalid')
+      return rows
+    }
+
+    function normalizeRow(
+      dim: SearchRowDimension,
+      row: NonNullable<z.infer<typeof Results>['rows']>[number],
+    ): StreamedSearchRow | null {
+      if (dim === 'query') {
+        const key = safeText(row.keys?.[0], accessToken, 1024)
+        return key ? { key, ...metrics(row) } : null
+      }
+      if (dim === 'page') {
+        const address = page(row.keys?.[0], domain, target, accessToken)
+        return address && address.length <= 1024 ? { key: address, ...metrics(row) } : null
+      }
+      const key = safeText(row.keys?.[0], accessToken, 1024)
+      const address = page(row.keys?.[1], domain, target, accessToken)
+      if (!key || !address || address.length > 1024) return null
+      return { key, page: address, ...metrics(row) }
+    }
+
+    async function streamDimension(
+      range: Window,
+      dim: SearchRowDimension,
+      onBatch: (dimension: SearchRowDimension, rows: StreamedSearchRow[]) => Promise<void>,
+      isPrevious: boolean,
+    ) {
+      const apiDimensions = dim === 'queryPage' ? ['query', 'page'] : [dim]
+      for (let startRow = 0; startRow < SEARCH_ROW_MAX_ROWS; startRow += SEARCH_ROW_PAGE_LIMIT) {
+        const rowLimit = Math.min(SEARCH_ROW_PAGE_LIMIT, SEARCH_ROW_MAX_ROWS - startRow)
+        const load = () => fetchPage(range, apiDimensions, rowLimit, startRow)
+        const pageRows = await (isPrevious
+          ? load()
+          : startRow === 0
+            ? optionalDimension(dim, load)
+            : optionalDimension(dim, load).then((rows) => {
+                if (!rows) {
+                  unavailable.delete(dim)
+                  limited.add(dim)
+                }
+                return rows
+              }))
+        if (!pageRows) break
+        const rawCount = pageRows.length
+        let chunk: StreamedSearchRow[] = []
+        let seen = new Set<string>()
+        for (let i = 0; i < pageRows.length; i++) {
+          const raw = pageRows[i]
+          if (!raw) continue
+          const normalized = normalizeRow(dim, raw)
+          if (!normalized) continue
+          const dedup =
+            normalized.page !== undefined
+              ? normalized.key + '\0' + normalized.page
+              : normalized.key
+          if (seen.has(dedup)) continue
+          seen.add(dedup)
+          chunk.push(normalized)
+          if (chunk.length >= SEARCH_ROW_BATCH_SIZE) {
+            const flush = chunk
+            chunk = []
+            seen = new Set<string>()
+            await onBatch(dim, flush)
+          }
+        }
+        pageRows.length = 0
+        if (chunk.length) await onBatch(dim, chunk)
+        if (rawCount < rowLimit) break
+        if (!isPrevious && startRow + rowLimit >= SEARCH_ROW_MAX_ROWS) limited.add(dim)
+      }
+    }
+
+    const total = await fetchPage(currentRange, [], 1, 0)
+    if (!total.length) throw new ProviderError('empty')
+    metrics(total[0]!)
+
+    const order: readonly SearchRowDimension[] = ['query', 'page', 'queryPage']
+    for (const dim of order) {
+      await streamDimension(currentRange, dim, sink.onCurrentBatch, false)
+    }
+
+    let previousOk = false
+    if (previousRange && sink.onPreviousBatch) {
+      const onPreviousBatch = sink.onPreviousBatch
+      const loaded = await optionalDimension('previous', async () => {
+        const prevTotal = await fetchPage(previousRange, [], 1, 0)
+        if (!prevTotal.length) return false
+        metrics(prevTotal[0]!)
+        for (const dim of order) {
+          if (unavailable.has(dim)) continue
+          await streamDimension(previousRange, dim, onPreviousBatch, true)
+        }
+        return true
+      })
+      previousOk = loaded === true && !unavailable.has('previous')
+    }
+
+    return {
+      period: currentRange,
+      previousPeriod: previousOk ? previousRange : null,
+      limited: [...limited],
+      unavailable: [...unavailable],
+      hasPrevious: previousOk,
+    }
+  }
+
+  return { sites, report, inspect, maps, history, owner, streamRows }
+}

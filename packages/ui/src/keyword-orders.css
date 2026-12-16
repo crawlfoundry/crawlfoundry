@@ -1,0 +1,104 @@
+dialog:has(.ko-sheet, .ko-history) {
+  width: min(568px, calc(100vw - 28px));
+}
+.ko-sheet,
+.ko-history {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ko-sheet .actions,
+.ko-sheet .feature-row,
+.ko-history .feature-row {
+  flex-wrap: wrap;
+}
+.ko-sheet .actions .btn {
+  min-height: 36px;
+  height: auto;
+  white-space: normal;
+}
+.ko-sheet summary,
+.ko-history summary {
+  color: var(--teal);
+  cursor: pointer;
+}
+.ko-options {
+  min-inline-size: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.ko-options .select {
+  width: 100%;
+}
+.ko-options .select select {
+  width: 100%;
+}
+.ko-options .segment {
+  width: fit-content;
+}
+.ko-options .check-control + p {
+  margin-left: 24px;
+  margin-top: 5px;
+}
+.ko-selection {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border-block: 1px solid var(--line);
+}
+.ko-selection li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 12px;
+  gap: 6px var(--gap);
+}
+.ko-selection li + li {
+  border-top: 1px solid var(--line);
+}
+.ko-stand {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.ko-price {
+  background: var(--teal-bg);
+  padding: 14px;
+  border-radius: 10px;
+  display: grid;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.ko-amount {
+  font-size: 1.55rem;
+  color: var(--teal);
+  letter-spacing: -0.03em;
+}
+.ko-summary {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: var(--pad);
+}
+.ko-summary p {
+  margin: 0;
+}
+.ko-summary summary,
+.ko-summary code {
+  font-size: 0.9rem;
+}
+.ko-history > .ko-summary {
+  margin-top: var(--pad);
+}
+@media (max-width: 520px) {
+  .ko-stand {
+    justify-items: start;
+  }
+  .ko-selection li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

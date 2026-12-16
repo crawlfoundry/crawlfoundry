@@ -1,0 +1,572 @@
+.visitor-controls {
+  border-top: 1px solid var(--line);
+  padding-block: 16px;
+}
+.visitor-chart-tools .select select,
+.visitor-chart-tools .btn.ghost {
+  font-size: 13px;
+  min-height: 30px;
+  height: auto;
+  border: 0;
+  box-shadow: none;
+  color: var(--sub);
+  padding-block: 4px;
+  background: transparent;
+}
+.visitor-chart-tools .btn.ghost[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--inset);
+}
+.visitor-chart-tools .btn.ghost:hover,
+.visitor-chart-tools .select select:hover,
+.visitor-ranking .select select:hover {
+  background: var(--inset);
+}
+.visitor-chart-tools strong {
+  color: var(--fg);
+  font-weight: 550;
+}
+.visitor-ranking .panel-title .select select {
+  min-height: 30px;
+  color: var(--fg);
+  field-sizing: content;
+  padding: 3px 25px 3px 0;
+  font: inherit;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.visitor-ranking .panel-title .select svg {
+  right: 4px;
+  width: 13px;
+}
+.visitor-ranking.rank-card .toolbar {
+  min-height: 48px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+}
+.visitor-ranking.rank-card {
+  display: flex;
+  flex-direction: column;
+}
+.visitor-ranking.rank-card .toolbar .btn.link {
+  min-height: 28px;
+  color: var(--fg);
+  font-size: 13px;
+}
+.visitor-ranking.path-ranking td .btn.link {
+  font:
+    12px ui-monospace,
+    Consolas,
+    monospace;
+}
+.visitor-pages,
+.visitor-limit {
+  display: block;
+  padding: 8px var(--pad);
+  overflow-wrap: anywhere;
+}
+.visitor-pages > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap);
+  padding-block: 6px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.visitor-pages strong {
+  flex-shrink: 0;
+}
+.visitor-pages button.btn {
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 36px;
+}
+.visitor-path {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  padding-block: 6px;
+}
+.visitor-proof {
+  max-width: min(100%, 42ch);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.visitor-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.875rem;
+  max-width: 38ch;
+  white-space: normal;
+}
+.monitor-chart.daily-plot {
+  --plot-color: hsl(177 82.2% 30.8%);
+  gap: 6px 10px;
+  padding: 16px;
+  font-size: 11.5px;
+}
+:root[data-theme='dark'] .monitor-chart {
+  --plot-color: hsl(177 64.2% 47.1%);
+}
+.monitor-chart .daily-scale {
+  margin: -5px 0 17px;
+  line-height: 1;
+}
+.monitor-chart .daily-frame {
+  position: relative;
+}
+.monitor-chart .daily-frame svg {
+  overflow: visible;
+}
+.monitor-chart .daily-frame input[type='range'] {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: calc(100% - 22px);
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.monitor-chart .daily-frame:has(:focus-visible) svg {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.monitor-chart .daily-marks {
+  margin-top: 6px;
+  height: 16px;
+  position: relative;
+}
+.monitor-chart .daily-marks > span,
+.monitor-chart .daily-marks > span:not(:first-child):not(:last-child) {
+  display: block;
+  position: absolute;
+  line-height: 16px;
+}
+.monitor-chart .daily-marks > span:not(:first-child) {
+  transform: translateX(-50%);
+}
+.monitor-chart .daily-marks > span.last:not(:first-child) {
+  transform: translateX(-100%);
+}
+.monitor-chart svg .current {
+  color: var(--plot-color);
+}
+.monitor-chart .daily-labels {
+  font-size: 12.5px;
+  margin-top: 6px;
+  gap: 6px 16px;
+}
+.monitor-chart .daily-labels span,
+.monitor-chart .monitor-tooltip span {
+  min-width: 0;
+  color: var(--sub);
+}
+.monitor-chart .daily-labels span::before,
+.monitor-chart .monitor-tooltip span::before {
+  content: '';
+  width: 14px;
+  flex: none;
+  border-top: 2px solid var(--plot-color);
+}
+.monitor-chart span.compare::before {
+  border-top: 2px dashed var(--sub);
+}
+.monitor-chart .monitor-event {
+  color: var(--purple);
+}
+.monitor-chart span.monitor-event::before {
+  border-top: 2px dotted var(--purple);
+}
+.monitor-tooltip {
+  position: absolute;
+  pointer-events: none;
+  top: 8px;
+  display: grid;
+  gap: 4px;
+  width: min(220px, 100%);
+  padding: 9px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: var(--control);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.monitor-tooltip.below {
+  top: auto;
+  bottom: 30px;
+}
+.monitor-chart .monitor-tooltip span {
+  display: flex;
+  align-items: center;
+  color: var(--fg);
+  gap: 6px;
+}
+
+.monitor-delta,
+.monitor-foot {
+  --gain: hsl(157 85% 24%);
+  --loss: hsl(354 71% 42%);
+}
+:root[data-theme='dark'] :is(.monitor-delta, .monitor-foot) {
+  --gain: hsl(158 61% 65%);
+  --loss: hsl(354 100% 80%);
+}
+.monitor-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+  border-radius: 5px;
+  padding: 0 6px 0 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.monitor-delta.up {
+  color: var(--gain);
+  background: color-mix(in srgb, var(--gain) 13%, var(--surface));
+}
+.monitor-delta.down {
+  color: var(--loss);
+  background: color-mix(in srgb, var(--loss) 12%, var(--surface));
+}
+.monitor-delta.flat,
+.monitor-missing {
+  color: var(--sub);
+  font-size: 12px;
+}
+.monitor-delta.flat {
+  padding: 0 6px;
+  background: var(--inset);
+}
+.monitor-metrics.measure-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  box-shadow: var(--shadow);
+}
+.monitor-metrics.measure-grid > .btn.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: 14px 16px 12px;
+  gap: 2px;
+  box-shadow: none;
+  line-height: 1.45;
+}
+.monitor-metrics.measure-grid > .btn.row[aria-pressed='true'] {
+  box-shadow: none;
+}
+.monitor-metrics.measure-grid > .btn.row:focus-visible {
+  outline-offset: -3px;
+}
+.monitor-name,
+.monitor-value,
+.monitor-foot {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.monitor-name,
+.monitor-foot {
+  justify-content: space-between;
+}
+.monitor-name small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.monitor-value small {
+  font-size: inherit;
+}
+.monitor-value .figure + small {
+  line-height: 32px;
+}
+.monitor-value .figure {
+  color: var(--fg);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.monitor-foot {
+  gap: 6px 8px;
+  min-height: 22px;
+  margin-top: 2px;
+  align-items: center;
+}
+.monitor-metrics > .btn.row .monitor-foot .chart-line {
+  display: block;
+  flex: none;
+  width: 72px;
+  max-width: 100%;
+  height: 22px;
+  color: var(--gain);
+}
+.monitor-metrics > .btn.row .monitor-foot.down .chart-line {
+  color: var(--loss);
+}
+.visitor-ranking.rank-card.panel > .panel-title {
+  border-bottom: 1px solid var(--line);
+  padding-block: 10px;
+}
+.monitor-plot > .panel-title,
+.rank-card.panel > .panel-title {
+  padding: 12px 16px;
+  min-height: 52px;
+  border: 0;
+}
+.monitor-plot .panel-title h2,
+.rank-card.panel .panel-title h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.monitor-days {
+  border-top: 1px solid var(--line);
+}
+@container (min-width: 720px) {
+  .monitor-plot:has(.visitor-chart-tools):has(.monitor-chart):not(:has(.data-summary)) .monitor-days {
+    position: relative;
+    border-top: 0;
+  }
+  .monitor-plot:has(.visitor-chart-tools):has(.monitor-chart):not(:has(.data-summary))
+    .monitor-days
+    > summary {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    right: 12px;
+    min-height: 36px;
+    padding: 5px 8px;
+    color: var(--sub);
+    font-weight: 500;
+    font-size: 13px;
+  }
+  .monitor-plot:has(.visitor-chart-tools) .daily-labels {
+    padding-right: 142px;
+  }
+}
+@container (max-width:640px) {
+  .monitor-metrics.measure-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .monitor-value .figure {
+    font-size: 22px;
+    line-height: 28px;
+  }
+}
+
+.monitor-tables.data-columns {
+  gap: 16px;
+  align-items: stretch;
+}
+@media (min-width: 768px) {
+  .monitor-tables.data-columns:has(.rank-card) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.monitor-metrics.measure-grid:focus-within > .btn.row[aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--primary);
+}
+.measure-table.panel,
+.rank-card.panel {
+  container-type: inline-size;
+}
+:is(.rank-card, .measure-table) .toolbar,
+.monitor-days .toolbar {
+  padding: 10px 16px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+:is(.rank-card, .measure-table, .monitor-days) .segment {
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 2px;
+}
+:is(.rank-card, .measure-table, .monitor-days) .segment .btn.ghost,
+.measure-table .toolbar > .btn {
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 28px;
+  padding: 3px 11px;
+}
+.measure-table .toolbar > .btn {
+  color: var(--fg);
+  margin-left: auto;
+}
+:is(.measure-table, .rank-card) table {
+  table-layout: auto;
+  border-collapse: separate;
+  font-size: 13px;
+}
+:is(.measure-table, .rank-card) :is(td, th) {
+  padding: 4px 12px;
+  width: auto;
+  height: 38px;
+  white-space: nowrap;
+}
+:is(.measure-table, .rank-card) :is(td, th):first-child {
+  max-width: 0;
+  width: 100%;
+  padding-left: 16px;
+}
+:is(.measure-table, .rank-card) :is(td, th):last-child {
+  padding-right: 16px;
+}
+:is(.measure-table, .rank-card) th {
+  height: 34px;
+  padding-block: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+:is(.measure-table, .rank-card) th .btn.ghost {
+  gap: 3px;
+  font-weight: inherit;
+}
+:is(.measure-table, .rank-card) th .btn.ghost svg {
+  width: 12px;
+  height: 12px;
+}
+:is(.measure-table, .rank-card) th.number .btn.ghost {
+  flex-direction: row-reverse;
+}
+:is(.measure-table, .rank-card) th:not([aria-sort]) .btn.ghost svg {
+  visibility: hidden;
+}
+:is(.measure-table, .rank-card) th:not([aria-sort]) .btn.ghost:is(:hover, :focus-visible) svg {
+  visibility: visible;
+}
+:is(.measure-table, .rank-card) th .btn.ghost:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: transparent;
+}
+:is(.measure-table, .rank-card) th[aria-sort] .btn.ghost {
+  color: var(--fg);
+}
+:is(.measure-table, .rank-card) td .btn.link {
+  color: var(--fg);
+  display: block;
+  min-width: 0;
+  width: 100%;
+  min-height: 26px;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rank-card .data-line {
+  gap: 8px;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+.rank-card .data-line > span {
+  min-width: 6ch;
+  text-align: right;
+}
+.rank-card .data-line progress {
+  width: 44px;
+  height: 4px;
+  background: var(--inset);
+}
+.rank-card .data-line progress::-webkit-progress-bar {
+  background: var(--inset);
+}
+.rank-card .data-line progress::-webkit-progress-value {
+  background: var(--sub);
+}
+.rank-card .data-line progress::-moz-progress-bar {
+  background: var(--sub);
+}
+.rank-card th .btn.ghost {
+  position: relative;
+}
+.rank-card th .btn.ghost svg {
+  position: absolute;
+  left: 100%;
+}
+.rank-card th.number .btn.ghost svg {
+  left: auto;
+  right: 100%;
+}
+.monitor-open.btn.ghost,
+.monitor-narrow {
+  display: none;
+}
+.monitor-detail.facts dd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.monitor-detail.facts small {
+  flex-basis: 100%;
+}
+@container (min-width:541px) {
+  :is(.measure-table, .rank-card) .wide-cell {
+    display: table-cell;
+  }
+}
+@container (max-width:850px) {
+  .measure-table tr :is(th, td):is(:nth-child(5), :nth-child(8)) {
+    display: none;
+  }
+}
+@container (max-width:650px) {
+  .measure-table tr :is(th, td):nth-child(3) {
+    display: none;
+  }
+  .measure-table .monitor-narrow {
+    display: inline-flex;
+    margin-left: 6px;
+  }
+}
+@container (max-width:540px) {
+  .monitor-open.btn.ghost {
+    display: inline-flex;
+    color: var(--sub);
+    min-height: 40px;
+    padding: 0;
+    width: 36px;
+    vertical-align: middle;
+    margin-left: 4px;
+  }
+  .measure-table .monitor-narrow {
+    align-items: center;
+    vertical-align: middle;
+  }
+  :is(.measure-table, .rank-card) td.number {
+    padding-block: 0;
+    padding-right: 4px;
+  }
+  :is(.measure-table, .rank-card) .wide-cell {
+    display: none;
+  }
+  :is(.measure-table, .rank-card) :is(td, th) {
+    height: 44px;
+  }
+  :is(.measure-table, .rank-card) td .btn.link {
+    min-height: 36px;
+  }
+  .measure-table .toolbar > .btn {
+    min-height: 36px;
+    padding-inline: 4px;
+  }
+  :is(.measure-table, .rank-card) .segment .btn.ghost {
+    min-height: 36px;
+    padding-inline: 8px;
+  }
+}

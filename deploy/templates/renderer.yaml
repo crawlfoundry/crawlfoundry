@@ -1,0 +1,46 @@
+# Only the worker can reach the renderer. Never share the fetch socket with it.
+services:
+  renderer:
+    image: ${CF_RENDER_IMAGE:?}
+    pull_policy: never
+    network_mode: none
+    ipc: private
+    init: true
+    restart: unless-stopped
+    user: '1000:1000'
+    read_only: true
+    security_opt: ['no-new-privileges:true', 'seccomp=./renderer.seccomp']
+    cap_drop: [ALL]
+    pids_limit: 192
+    cpus: 1
+    mem_limit: 1g
+    shm_size: 256m
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777']
+    volumes: [render:/srv/crawl/render]
+    logging: { driver: none }
+    healthcheck:
+      # Reject a missing socket in the shell so Node does not compete with Chromium startup.
+      test:
+        - CMD-SHELL
+        - >-
+          test -S /srv/crawl/render/render.sock && exec node -e "require('node:http').get({socketPath:'/srv/crawl/render/render.sock',path:'/health'},res=>process.exit(res.statusCode===204?0:1)).on('error',()=>process.exit(1))"
+      interval: 15s
+      start_period: 30s
+      start_interval: 3s
+      timeout: 5s
+      retries: 3
+    stop_grace_period: 30s
+  worker:
+    environment:
+      CF_RENDER_ENABLED: '1'
+    volumes:
+      - type: volume
+        source: render
+        target: /srv/crawl/render
+        read_only: true
+        volume: { nocopy: true }
+  app:
+    environment:
+      CF_RENDER_ENABLED: '1'
+volumes:
+  render:
