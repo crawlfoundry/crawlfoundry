@@ -126,16 +126,28 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
   const [issued, setIssued] = useState<Issued>()
   const [busy, setBusy] = useState(false)
   const [revoked, setRevoked] = useState(false)
+  const [copiedEndpoint, setCopiedEndpoint] = useState<Label>('copyEndpoint')
   const [failure, setFailure] = useState<unknown>()
+  const mcpEndpoint = `${window.location.origin}/mcp`
   const list = useQuery({
     queryKey: ['readers', generation, site.workspaceId, site.accessRevision, site.revision],
     queryFn: ({ signal }) => client.readers(signal),
     gcTime: 0,
     retry: false,
   })
+  const oauthList = useQuery({
+    queryKey: ['oauth-connections', generation, site.workspaceId, site.accessRevision, site.revision],
+    queryFn: ({ signal }) => client.oauthConnections(signal),
+    gcTime: 0,
+    retry: false,
+  })
+  const oauthMap = new Map((oauthList.data?.connections ?? []).map((item) => [item.grantId, item]))
   const readers = list.data?.readers ?? []
   const now = useDeadlines(readers.flatMap((item) => (item.expires === null ? [] : [item.expires])))
   const active = readers.filter((item) => item.expires === null || item.expires > now)
+  const pendingOAuth = pending && 'id' in pending ? oauthMap.get(pending.id) : undefined
+  const pendingDisplay =
+    pending && 'id' in pending ? (pendingOAuth?.clientName ?? pending.client) : pending?.client
   useEffect(() => {
     if (!issued) return
     const hide = window.setTimeout(
@@ -169,6 +181,7 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
     } catch (error) {
       setFailure(error)
       list.refetch().catch(() => undefined)
+      oauthList.refetch().catch(() => undefined)
     } finally {
       setBusy(false)
       setPending(undefined)
@@ -270,6 +283,20 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
               {t('issueKey')}
             </Button>
           </div>
+          <LockedField label={t('mcpOAuthEndpoint')} value={mcpEndpoint} />
+          <div>
+            <Button
+              icon="copy"
+              onClick={() => {
+                navigator.clipboard
+                  .writeText(mcpEndpoint)
+                  .then(() => setCopiedEndpoint('copied'))
+                  .catch(() => setCopiedEndpoint('copyFailed'))
+              }}
+            >
+              {t(copiedEndpoint)}
+            </Button>
+          </div>
         </form>
       </Panel>
       <Panel title={t('activeReaders')}>
@@ -286,27 +313,35 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
         ) : !active.length ? (
           <p className="toolbar">{t('noReaders')}</p>
         ) : (
-          active.map((item) => (
-            <div className="setting-item" key={item.id}>
-              <div className="stack compact">
-                <strong>
-                  <bdi>{item.client}</bdi> · {item.kind.toUpperCase()}
-                </strong>
-                <span className="sub">
-                  <ReaderScope value={item} />
-                </span>
-                <span className="sub">
-                  {t('lastUsed')}{' '}
-                  {item.lastUsed === null ? t('neverUsed') : displayDate(item.lastUsed, locale)}
-                  {item.expires !== null &&
-                    ' · ' + t('validUntil') + ' ' + displayDate(item.expires, locale)}
-                </span>
+          active.map((item) => {
+            const oauthInfo = oauthMap.get(item.id)
+            const displayClient = oauthInfo ? oauthInfo.clientName : item.client
+            return (
+              <div className="setting-item" key={item.id}>
+                <div className="stack compact">
+                  <strong>
+                    <bdi>{displayClient}</bdi> · {item.kind.toUpperCase()}
+                    {oauthInfo ? ' · OAuth' : ''}
+                  </strong>
+                  <span className="sub">
+                    <ReaderScope value={item} />
+                  </span>
+                  <span className="sub">
+                    {t('lastUsed')}{' '}
+                    {item.lastUsed === null ? t('neverUsed') : displayDate(item.lastUsed, locale)}
+                    {item.expires !== null &&
+                      ' · ' + t('validUntil') + ' ' + displayDate(item.expires, locale)}
+                  </span>
+                </div>
+                <Button
+                  aria-label={t('revokeKey') + ' · ' + displayClient}
+                  onClick={() => setPending(item)}
+                >
+                  {t('revokeKey')}
+                </Button>
               </div>
-              <Button aria-label={t('revokeKey') + ' · ' + item.client} onClick={() => setPending(item)}>
-                {t('revokeKey')}
-              </Button>
-            </div>
-          ))
+            )
+          })
         )}
       </Panel>
       {pending && (
@@ -323,7 +358,8 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
               <dd>{site.domain}</dd>
               <dt>{t('clientName')}</dt>
               <dd>
-                {pending.client} · {pending.kind.toUpperCase()}
+                {pendingDisplay} · {pending.kind.toUpperCase()}
+                {pendingOAuth ? ' · OAuth' : ''}
               </dd>
               <dt>{t('access')}</dt>
               <dd>

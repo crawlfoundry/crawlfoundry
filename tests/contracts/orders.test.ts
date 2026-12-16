@@ -6,7 +6,7 @@ import { MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { campaignBudget, RankCampaign } from '@crawlfoundry/contracts/rank-campaigns'
-import { startAudit, admitRankings } from '@crawlfoundry/core'
+import { startAudit, admitRankings, issueReader, revokeReader } from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import { simulatedMarket } from '@crawlfoundry/core/market-supplier'
 import { marketProcessor } from '@crawlfoundry/worker/market'
@@ -267,6 +267,86 @@ await test('all orders show accepted purchases, actual costs and free runs only 
     operationId: links.id,
     detail: { maximumCents: links.maximumCents },
   })
+  const mcpAgent = await issueReader(
+    site.db,
+    owner,
+    a,
+    {
+      requestId: randomUUID(),
+      client: 'claude-desktop',
+      kind: 'mcp',
+      domain: 'garten.example',
+      scope: 'audit:read',
+      confirmed: true,
+    },
+    site.origin,
+  )
+  await t.db.query(
+    'UPDATE jobs.keyword_order SET grant_id=$1, grant_client=$2, grant_kind=$3 WHERE id=$4',
+    [mcpAgent.id, mcpAgent.client, mcpAgent.kind, serp.id],
+  )
+  await t.db.query(
+    'UPDATE jobs.market_order SET grant_id=$1, grant_client=$2, grant_kind=$3 WHERE id=$4',
+    [apiKey.id, apiKey.identity.client, apiKey.identity.kind, links.id],
+  )
+  await t.db.query(
+    'UPDATE data.visibility_run SET grant_id=$1, grant_client=$2, grant_kind=$3 WHERE workspace_id=$4',
+    [mcpAgent.id, mcpAgent.client, mcpAgent.kind, a],
+  )
+  await t.db.query(
+    `UPDATE jobs.operation SET grant_id=$1, grant_client=$2, grant_kind=$3
+     WHERE id=(SELECT id FROM jobs.operation WHERE workspace_id=$4 ORDER BY created_at DESC, id DESC LIMIT 1)`,
+    [site.fixture.grantB.id, site.fixture.grantB.identity.client, site.fixture.grantB.identity.kind, b],
+  )
+  const stampedFeed = await feed(site)
+  const stamped = await stampedFeed.page()
+  assert.doesNotMatch(JSON.stringify(stamped), /cfk_|grantId/)
+  assert.deepEqual(
+    stamped.agents,
+    [
+      { id: site.fixture.grantB.id, client: 'audit-reader', kind: 'mcp' },
+      { id: apiKey.id, client: 'audit-reader', kind: 'api' },
+      { id: mcpAgent.id, client: 'claude-desktop', kind: 'mcp' },
+    ].sort(
+      (x, y) =>
+        (x.client === y.client ? 0 : x.client < y.client ? -1 : 1) ||
+        (x.kind === y.kind ? 0 : x.kind < y.kind ? -1 : 1) ||
+        (x.id === y.id ? 0 : x.id < y.id ? -1 : 1),
+    ),
+  )
+  assert.deepEqual(stamped.rows.find((r) => r.operationId === links.id)?.agent, {
+    id: apiKey.id,
+    client: 'audit-reader',
+    kind: 'api',
+  })
+  assert.equal(stamped.rows.find((r) => r.operationId === keyword.id)?.agent, undefined)
+  const onlyPerson = await stampedFeed.page({ agent: 'person' })
+  assert.equal(onlyPerson.total, stamped.total - 4)
+  assert.ok(onlyPerson.rows.every((r) => r.agent === undefined))
+  const onlyConnections = await stampedFeed.page({ agent: 'connection' })
+  assert.equal(onlyConnections.total, 4)
+  assert.ok(onlyConnections.rows.every((r) => r.agent !== undefined))
+  const onlyMcp = await stampedFeed.page({ agent: mcpAgent.id })
+  assert.equal(onlyMcp.total, 2)
+  assert.deepEqual(new Set(onlyMcp.rows.map((r) => r.kind)), new Set(['serp', 'visibility']))
+  const termMatch = await stampedFeed.page({ term: 'claude-desktop' })
+  assert.equal(termMatch.total, 2)
+  assert.ok(stamped.next)
+  await expectProblem(await stampedFeed.post({ cursor: stamped.next, agent: 'person' }), 409)
+  await revokeReader(site.db, owner, a, mcpAgent.id)
+  const afterRevokeFeed = await feed(site)
+  const afterRevoke = await afterRevokeFeed.page({ agent: mcpAgent.id })
+  assert.equal(afterRevoke.total, 2)
+  assert.equal(afterRevoke.rows[0]?.agent?.client, 'claude-desktop')
+  const limitedReader = await feed(site, 'reader')
+  const readerView = await limitedReader.page()
+  assert.deepEqual(readerView.agents, [{ id: mcpAgent.id, client: 'claude-desktop', kind: 'mcp' }])
+  const foreignUser = await feed(site, 'other')
+  await expectProblem(await foreignUser.post({ workspaceId: a }), 404)
+  await expectProblem(await foreignUser.post({ organizationId: org }), 404)
+  const foreignFiltered = await foreignUser.page({ agent: mcpAgent.id })
+  assert.equal(foreignFiltered.total, 0)
+  assert.equal(foreignFiltered.agents, undefined)
   await t.db.query('UPDATE app.membership SET active=false WHERE user_id=$1 AND organization_id=$2', [
     owner.subject,
     org,

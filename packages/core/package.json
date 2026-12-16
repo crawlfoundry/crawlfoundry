@@ -12,7 +12,8 @@
     ".": "./src/index.ts",
     "./providers": "./src/providers/providers.ts",
     "./worker": "./src/worker.ts",
-    "./mail": "./src/mail.ts"
+    "./mail": "./src/mail.ts",
+    "./audit-image": "./src/audit-image.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

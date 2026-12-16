@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
 import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
 import { Button, Heading, Notice, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { AuditAlerts } from './audit-alerts.tsx'
 import { Account } from './account.tsx'
 import { Instance } from './instance.tsx'
 import { ConnectionPanel } from './connections.tsx'
@@ -125,6 +126,7 @@ function SectionContent({
           <>
             {pending}
             <PreferencesPanel current={prefs} crawler reload={refresh} />
+            <AuditAlerts key={site.workspaceId} />
           </>
         )
       case 'connections':

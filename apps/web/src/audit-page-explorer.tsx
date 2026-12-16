@@ -12,7 +12,7 @@ import {
 } from '@crawlfoundry/ui'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { InventoryStats, PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import { UrlKind, UrlOrder } from '@crawlfoundry/contracts/reader'
+import { UrlOrder } from '@crawlfoundry/contracts/reader'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { SavedViews } from './audit-preferences.tsx'
@@ -109,15 +109,25 @@ type ColumnId = (typeof optional)[number]
 const defaults: ColumnId[] = [
   'status',
   'indexability',
-  'urlDepth',
   'clickDepth',
   'authority',
   'issues',
-  'discovery',
-  'canonical',
   'incoming',
   'outgoing',
 ]
+// Columns whose value this run never measured stay hidden instead of
+// repeating "not measured" in every row.
+const measured: Partial<Record<ColumnId, (row: PageInsight) => boolean>> = {
+  status: (row) => row.status !== null,
+  clickDepth: (row) => !!row.graph,
+  authority: (row) => row.graph?.authority != null,
+  canonical: (row) => !!row.facts?.technical,
+  words: (row) => row.facts?.content?.words != null,
+  h1: (row) => row.facts?.headings != null,
+  language: (row) => !!row.facts?.technical,
+  images: (row) => !!row.facts?.technical,
+  schema: (row) => !!row.facts?.structured,
+}
 const columnLabels: Record<ColumnId, Label> = {
   status: 'httpShort',
   indexability: 'axIndexability',
@@ -144,7 +154,7 @@ const presets: Partial<Record<NonNullable<Search['auditLens']>, ColumnId[]>> = {
   links: ['status', 'urlDepth', 'clickDepth', 'authority', 'discovery', 'incoming', 'outgoing'],
   structure: ['status', 'schema', 'issues'],
 }
-const storageKey = 'cf-audit-page-columns'
+const storageKey = 'cf-audit-page-columns-2'
 function storedColumns(): ColumnId[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
@@ -197,8 +207,9 @@ function ColumnPicker({ shown, change }: { shown: ColumnId[]; change: (ids: Colu
 function SelectionFigures({ stats }: { stats: InventoryStats }) {
   const { t, locale, search } = usePage()
   const update = useAuditSearch()
-  const items: [Label, number | null, Search, Tone][] = [
-    ['axAllUrls', stats.checked, { kind: undefined, auditCriterion: undefined }, 'neutral'],
+  // Each figure is one exclusive filter. The first one clears them.
+  const items: [Label, number | null, Pick<Search, 'kind' | 'auditCriterion'>, Tone][] = [
+    ['axAllUrls', stats.checked, {}, 'neutral'],
     ['auAffectedUrls', stats.affected, { kind: 'issues' }, 'amber'],
     ['auNoFinding', stats.checked - stats.affected, { kind: 'clean' }, 'teal'],
     ['auFailedRequests', stats.httpErrors, { kind: 'errors' }, 'red'],
@@ -212,12 +223,11 @@ function SelectionFigures({ stats }: { stats: InventoryStats }) {
     ['auCriterion_no_title', stats.noTitle, { auditCriterion: 'no_title' }, 'red'],
     ['auCriterion_no_description', stats.noDescription, { auditCriterion: 'no_description' }, 'amber'],
   ]
+  const kind = search.kind === 'all' ? undefined : search.kind
   return (
     <div className="ax-figures">
       {items.map(([label, value, filter, tone]) => {
-        const active =
-          (filter.kind !== undefined && search.kind === filter.kind) ||
-          (filter.auditCriterion !== undefined && search.auditCriterion === filter.auditCriterion)
+        const active = kind === filter.kind && search.auditCriterion === filter.auditCriterion
         const share = value !== null && stats.checked ? value / stats.checked : 0
         return (
           <Button
@@ -227,7 +237,13 @@ function SelectionFigures({ stats }: { stats: InventoryStats }) {
             active={active}
             aria-pressed={active}
             disabled={value === null}
-            onClick={() => update(filter)}
+            onClick={() =>
+              update(
+                active
+                  ? { kind: undefined, auditCriterion: undefined }
+                  : { kind: filter.kind, auditCriterion: filter.auditCriterion },
+              )
+            }
           >
             <strong>{value?.toLocaleString(locale) ?? '–'}</strong>
             <span>{t(label)}</span>
@@ -282,6 +298,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
     indexability: {
       id: 'indexability',
       title: t('axIndexability'),
+      mobile: true,
       display: (row) => {
         const state = indexability(row)
         return <Badge tone={indexTone[state]}>{t(`axIndex_${state}`)}</Badge>
@@ -327,6 +344,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
     incoming: {
       id: 'incoming',
       title: t('axIn'),
+      mobile: true,
       numeric: true,
       sort: (row) => row.incoming,
       display: (row) => (
@@ -430,40 +448,27 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
         </div>
       ),
     },
-    ...optional.filter((id) => shown.includes(id)).map((id) => all[id]),
+    ...optional
+      .filter((id) => shown.includes(id))
+      .filter((id) => {
+        const check = measured[id]
+        return !check || !query.data?.rows.length || query.data.rows.some(check)
+      })
+      .map((id) => all[id]),
   ]
   const order = UrlOrder.catch('path').parse(filters.order)
   return (
-    <Panel className="audit-table ax-explorer">
-      <div className="toolbar ax-toolbar">
+    <Panel className="audit-table ax-explorer ax-fit">
+      <div className="toolbar ax-toolbar audit-filterbar">
         <PageViews />
-        <div className="actions">
+        <AuditCriterionSelect />
+        <AuditSearch key={search.term ?? ''} label={t('axSearchPages')} />
+        <FolderFilter />
+        <div className="toolbar audit-filterbar-end">
           {query.data && <InspectionPicker rows={query.data.rows} auditId={auditId} />}
           <SavedViews lens="index" />
           <ColumnPicker shown={shown} change={choose} />
         </div>
-      </div>
-      <FolderFilter />
-      <div className="toolbar ax-filters">
-        <Segments
-          label={t('pageSelection')}
-          value={UrlKind.catch('all').parse(search.kind)}
-          options={UrlKind.options.map((value) => ({
-            value,
-            label: t(
-              value === 'all'
-                ? 'allPages'
-                : value === 'errors'
-                  ? 'failedPages'
-                  : value === 'issues'
-                    ? 'withFindings'
-                    : 'cleanPages',
-            ),
-          }))}
-          change={(kind) => update({ kind: kind === 'all' ? undefined : kind })}
-        />
-        <AuditCriterionSelect />
-        <AuditSearch key={search.term ?? ''} label={t('axSearchPages')} />
       </div>
       {query.data ? (
         <>

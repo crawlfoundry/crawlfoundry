@@ -196,7 +196,8 @@ await test('the worker sends the authorized binding and follows only static same
     receipt.details.pages.map((p) => p.path),
     ['/', '/current'],
   )
-  assert.equal(receipt.metrics.coverage, 'partial')
+  // Refused and off-site paths are skipped. Only a limit, the time or an abort cut a run.
+  assert.equal(receipt.metrics.coverage, 'complete')
   assert.equal(receipt.charge, 0)
   assert.doesNotMatch(JSON.stringify(receipt), /excluded-body|169\.254|approvalId|private/)
 })

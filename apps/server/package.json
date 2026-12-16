@@ -14,12 +14,14 @@
     "./keywords": "./src/routes/keywords.ts",
     "./audit-insights": "./src/routes/audit-insights.ts",
     "./audit-stats": "./src/routes/audit-stats.ts",
+    "./audit-crawl-log": "./src/routes/audit-crawl-log.ts",
     "./audit": "./src/routes/audit.ts",
     "./settings": "./src/routes/settings.ts",
     "./session": "./src/routes/session.ts",
     "./app": "./src/app.ts",
     "./auth": "./src/auth.ts",
-    "./mail": "./src/routes/mail.ts"
+    "./mail": "./src/routes/mail.ts",
+    "./oauth": "./src/routes/oauth.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

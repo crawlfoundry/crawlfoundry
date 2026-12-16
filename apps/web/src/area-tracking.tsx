@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button, Heading, Notice, Select } from '@crawlfoundry/ui'
 import {
   AreaInfo,
@@ -8,16 +8,19 @@ import {
   sameAreaScope,
   coordinateKey,
   type AreaMeasurement,
+  type AreaSchedule,
 } from '@crawlfoundry/contracts/documents'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { periodStart } from './period.ts'
 import { Pages, RemoveDocument } from './documents.tsx'
-import { areaStats, areaTime, type AreaRecord, type Band } from './area-data.ts'
+import { areaStats, areaTime, extractedCompetitors, type AreaRecord, type Band } from './area-data.ts'
 import { AreaImport } from './area-import.tsx'
 import { AreaMap, AreaTotals } from './area-map.tsx'
 import { AreaHistory, DomainComparison } from './area-history.tsx'
+import { AreaSchedules, AreaSetupDialog } from './area-setup.tsx'
+import { useSiteOptions } from './site-options.ts'
 
 type Range = { from: string; to: string }
 type PickRecord = (id: string | undefined) => void
@@ -157,21 +160,35 @@ type View = {
   choose: PickRecord
   filters: Filters
   update: (next: Partial<Filters>) => void
+  onSchedule?: (() => void) | undefined
 }
-function Measurement({ current, body, entries, total, range, choose, filters, update }: View) {
+function Measurement({
+  current,
+  body,
+  entries,
+  total,
+  range,
+  choose,
+  filters,
+  update,
+  onSchedule,
+}: View) {
   const { t, locale } = usePage()
   const { area } = current
   const { domain: selected, point: pointKey, band, page } = filters
   const select = (domain: string) => update({ domain })
   const series = useAreaIndex(range, page, current, total > documentPage)
-  const domain = area.rivals.includes(selected) ? selected : area.domain
-  const stats = areaStats(area, domain, band)
+  const competitors = useMemo(() => extractedCompetitors(body), [body])
+  const allDomains = useMemo(() => [area.domain, ...competitors], [area.domain, competitors])
+  const domain = allDomains.includes(selected) ? selected : area.domain
+  const stats = areaStats(area, domain, band, body)
   if (!stats) return <Notice title={t('arAbsent')} />
   const point = stats.points.find((p) => p.key === pointKey) ?? stats.points[0]
   const halfway = (area.radiusM / 2).toLocaleString(locale)
   const history = (list: AreaRecord[]) => (
     <AreaHistory
       current={current}
+      body={body}
       entries={list}
       domain={domain}
       band={band}
@@ -195,7 +212,7 @@ function Measurement({ current, body, entries, total, range, choose, filters, up
             label={t('arDomain')}
             value={domain}
             change={select}
-            options={[area.domain, ...area.rivals].map((value) => ({ value, label: value }))}
+            options={allDomains.map((value) => ({ value, label: value }))}
           />
           <Select<Band>
             label={t('arBand')}
@@ -208,7 +225,14 @@ function Measurement({ current, body, entries, total, range, choose, filters, up
             ]}
           />
         </div>
-        <RemoveDocument record={current} done={() => choose(undefined)} />
+        <div className="feature-row">
+          {onSchedule && (
+            <Button icon="clock" variant="link" onClick={onSchedule}>
+              {t('arSetupFromCurrent')}
+            </Button>
+          )}
+          <RemoveDocument record={current} done={() => choose(undefined)} />
+        </div>
       </div>
       <div className="sub ar-caption">
         {areaTime(area.observedAt, locale)} · Google · {area.market.market} · {area.market.language} ·{' '}
@@ -219,12 +243,21 @@ function Measurement({ current, body, entries, total, range, choose, filters, up
           <AreaTotals stats={stats} />
           <AreaMap
             body={body}
+            stats={stats}
             point={point}
             points={stats.points}
             domain={domain}
             choose={(point) => update({ point })}
           />
-          <DomainComparison area={area} domain={domain} band={band} point={point.key} choose={select} />
+          <DomainComparison
+            area={area}
+            body={body}
+            competitors={competitors}
+            domain={domain}
+            band={band}
+            point={point.key}
+            choose={select}
+          />
         </>
       ) : (
         <Notice title={t('arNoPoints')} />
@@ -250,10 +283,22 @@ function Measurement({ current, body, entries, total, range, choose, filters, up
   )
 }
 
+type SetupModal =
+  | { kind: 'new' }
+  | { kind: 'edit'; schedule: AreaSchedule }
+  | { kind: 'fromBody'; body: AreaMeasurement }
+
 function Catalog({ range }: { range: Range }) {
   const { t, site, go, path, search, client } = usePage()
+  const options = useSiteOptions()
+  const canManage =
+    site.canStart &&
+    options.isSuccess &&
+    options.data.workspaceId === site.workspaceId &&
+    options.data.canManage
   const [page, show] = useState(1)
   const [importing, open] = useState(false)
+  const [setup, setSetup] = useState<SetupModal | null>(null)
   const [filters, setFilters] = useState<Filters>({ domain: '', point: '', band: 'all', page: 1 })
   const query = useAreaIndex(range, page)
   const id = search.areaDoc ?? query.data?.entries[0]?.id
@@ -293,9 +338,16 @@ function Catalog({ range }: { range: Range }) {
         subtitle={t('arIntro')}
         actions={
           site.canStart && (
-            <Button variant="primary" icon="plus" onClick={() => open(true)}>
-              {t('arImport')}
-            </Button>
+            <div className="feature-row">
+              {canManage && (
+                <Button icon="clock" onClick={() => setSetup({ kind: 'new' })}>
+                  {t('arSetupNew')}
+                </Button>
+              )}
+              <Button variant="primary" icon="plus" onClick={() => open(true)}>
+                {t('arImport')}
+              </Button>
+            </div>
           )
         }
       />
@@ -308,6 +360,14 @@ function Catalog({ range }: { range: Range }) {
             show(1)
             choose(value)
           }}
+        />
+      )}
+      {setup && canManage && (
+        <AreaSetupDialog
+          {...(setup.kind === 'edit' ? { schedule: setup.schedule } : {})}
+          {...(setup.kind === 'fromBody' ? { fromBody: setup.body } : {})}
+          close={() => setSetup(null)}
+          saved={() => setSetup(null)}
         />
       )}
       <ResultPanel query={query}>
@@ -345,6 +405,9 @@ function Catalog({ range }: { range: Range }) {
                       total={total}
                       range={range}
                       choose={choose}
+                      {...(canManage
+                        ? { onSchedule: () => setSetup({ kind: 'fromBody', body: snapshot.body }) }
+                        : {})}
                     />
                   ) : (
                     <Notice
@@ -358,6 +421,7 @@ function Catalog({ range }: { range: Range }) {
           </>
         )}
       </ResultPanel>
+      <AreaSchedules onEdit={(schedule) => setSetup({ kind: 'edit', schedule })} />
     </div>
   )
 }

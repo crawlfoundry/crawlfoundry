@@ -46,7 +46,7 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await dialog.getByText(/512 Ausgabetokens/u).waitFor()
   assert.equal(model.calls.length, 0)
   await accept('Einmal abfragen · 0,00 €')
-  await visible('9 von 10 Abfragen verfügbar · 24 Stunden')
+  await page.getByText(/1 von 200 Prompts im Tracking/u).waitFor()
   await visible('Erwähnungen je Tag')
   await screens('ai-local-results')
   const days = page.getByRole('combobox', { name: 'Antworten nach Messtag (UTC)' })

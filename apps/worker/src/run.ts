@@ -9,6 +9,7 @@ import {
   type BrowserStatus,
 } from '@crawlfoundry/contracts/fetch'
 import { localFetch } from './fetch-client.ts'
+import { labsIdle, storePerformance } from './lab-metrics.ts'
 import { processAudit, type AuditSource, type KeywordSource } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { sharedReports } from '@crawlfoundry/core'
@@ -100,7 +101,8 @@ export async function checkOwnershipFile(
 }
 // Audit jobs one worker processes at the same time, 1 to 8 with CF_AUDIT_JOBS.
 // A long run no longer delays a short one or an owner check window. The database
-// admits one public run per origin, and the gateway keeps its per-host pool.
+// admits one public run per origin, and the gateway keeps its per-host pool, so
+// site crawls of different websites run in parallel.
 export const auditJobLimit = 8
 export function auditJobs(value?: string) {
   const chosen = Number(value)
@@ -164,12 +166,18 @@ export async function runWorker(
       status !== 'offline',
       typeof status === 'object' ? status : status === 'http',
     )
+    // Site crawls start only while the fetch service takes origins per job.
+    await work.markSiteCrawl(db, status === 'public')
     if (typeof status === 'object' && 'kind' in status) publicProfile = status
   }
   const shutdown = new AbortController()
   let pending: Promise<void> | undefined
   const slots = auditSlots(auditJobs(process.env.CF_AUDIT_JOBS))
-  const audit = (id: OperationId) => () => processAudit(db, source, id, Date.now, shutdown.signal)
+  // Performance counts follow publication. The lab sample runs in the background.
+  const audit = (id: OperationId) => async () => {
+    await processAudit(db, source, id, Date.now, shutdown.signal)
+    await storePerformance(db, id, shutdown.signal, onError).catch(onError)
+  }
   // Due, expired or lost runs start beside queue deliveries, each into a free slot.
   // A run with a journal continues where its lost process stopped.
   async function reconcile() {
@@ -230,6 +238,7 @@ export async function runWorker(
     clearInterval(timer)
     await Promise.all([stopKeywords?.(), stopHeartbeat(), stopCleanup(), pending, verifying])
     await slots.idle()
+    await labsIdle()
     await db.close()
   }
 }

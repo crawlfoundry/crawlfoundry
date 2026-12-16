@@ -9,20 +9,27 @@ import {
 } from '@crawlfoundry/contracts/audit-stats'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
+import { Rule } from '@crawlfoundry/contracts/evidence'
+import type { IssueRow } from './audit-issues.tsx'
 import {
   Breakdown,
   Change,
+  Columns,
+  Donut,
   Meter,
   RunChart,
-  ShareFigure,
+  StackedBars,
+  percent,
   type Slice,
   type Tone,
 } from './audit-statistics-charts.tsx'
 import {
+  categories,
   grade,
   gradeTone,
   httpErrors,
   measuredRuns,
+  ruleRows,
   structureScore,
   useAuditStats,
 } from './audit-statistics-data.tsx'
@@ -39,6 +46,12 @@ type Trend = {
 const trends: Trend[] = [
   { key: 'asHealth', tone: 'teal', value: (s) => runHealth(s), positive: true },
   { key: 'asCrawled', tone: 'teal', value: (s) => s.checked, positive: true, open: { ansicht: 'urls' } },
+  {
+    key: 'asErrorPages',
+    tone: 'red',
+    value: (s) => s.errors,
+    open: { ansicht: 'findings', auditSeverity: 'error' },
+  },
   {
     key: 'asBroken',
     tone: 'red',
@@ -63,9 +76,19 @@ const trends: Trend[] = [
     value: (s) => s.hreflang.problems,
     open: { ansicht: 'urls', auditLens: 'issues', auditCriterion: 'missing_return' },
   },
-  { key: 'asOutsideSitemap', tone: 'blue', value: (s) => s.sitemap?.outside ?? null },
   { key: 'asWeak', tone: 'amber', value: (s) => s.links?.weak ?? null },
+  { key: 'asOutsideSitemap', tone: 'blue', value: (s) => s.sitemap?.outside ?? null },
 ]
+// Eight cards: the sitemap card only when the run evaluated a sitemap,
+// otherwise hreflang problems take its place.
+const shownTrends = (stats: RunStats | null) =>
+  trends.filter((trend) =>
+    trend.key === 'asOutsideSitemap'
+      ? Boolean(stats?.sitemap)
+      : trend.key === 'asHreflangProblems'
+        ? !stats?.sitemap
+        : true,
+  )
 
 export function useOpen(run: RunDetail | undefined) {
   const { site, openSite } = usePage()
@@ -104,14 +127,12 @@ function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: 
           <Change value={current - before} positive={trend.positive} />
         )}
       </div>
-      {points.length > 1 ? (
+      {points.length > 1 && (
         <RunChart
           points={points}
           tone={trend.tone}
           label={t('asTrendLabel', { metric: t(trend.key) })}
         />
-      ) : (
-        <p className="as-empty sub">{t(current === null ? 'asNotMeasured' : 'asOneRun')}</p>
       )}
     </Panel>
   )
@@ -133,6 +154,15 @@ function Distribution({
   )
 }
 
+const shortDepth: Record<string, string> = {
+  zero: '0',
+  one: '1',
+  two: '2',
+  three: '3',
+  fourFive: '4–5',
+  sixPlus: '6+',
+  unreachable: '–',
+}
 export function DepthRows({ run }: { run: RunDetail }) {
   const { t } = usePage()
   const open = useOpen(run)
@@ -141,6 +171,7 @@ export function DepthRows({ run }: { run: RunDetail }) {
   const bucket = (key: string, label: Label, value: number, tone: Tone = 'teal'): Slice => ({
     key,
     label: t(label),
+    short: shortDepth[key],
     value,
     tone,
     open: open({ ansicht: 'links', auditMap: 'depth', filter: key }),
@@ -154,11 +185,11 @@ export function DepthRows({ run }: { run: RunDetail }) {
     bucket('sixPlus', 'asDepthSixPlus', depth.sixPlus, 'red'),
     bucket('unreachable', 'asDepthUnreachable', depth.unreachable, 'red'),
   ].filter((row) => row.value > 0 || ['zero', 'one', 'two', 'three'].includes(row.key))
-  return <Breakdown rows={rows} total={run.stats.checked} />
+  return <Columns rows={rows} total={run.stats.checked} label={t('asDepth')} />
 }
 
 function LinkStructure({ run }: { run: RunDetail }) {
-  const { t, locale } = usePage()
+  const { t } = usePage()
   const open = useOpen(run)
   const stats = run.stats
   if (!stats?.structure || !stats.links)
@@ -207,7 +238,13 @@ function LinkStructure({ run }: { run: RunDetail }) {
           bars={false}
           total={others}
           rows={[
-            { key: 'none', label: t('asNoSources'), value: stats.links.noSources, tone: 'red' },
+            {
+              key: 'none',
+              label: t('asNoSources'),
+              value: stats.links.noSources,
+              tone: 'red',
+              open: open(criterion('no_sources')),
+            },
             {
               key: 'one',
               label: t('asOneSource'),
@@ -225,15 +262,157 @@ function LinkStructure({ run }: { run: RunDetail }) {
           ]}
         />
       </div>
-      <p className="as-foot sub">
-        {t('asStructureBasis', { count: stats.checked, pages: others.toLocaleString(locale) })}
-      </p>
     </Panel>
   )
 }
 
-function RunDistributions({ run }: { run: RunDetail }) {
+const severityTone = { error: 'red', warning: 'amber', info: 'blue' } as const
+const severityLabel = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
+const severities = ['error', 'warning', 'info'] as const
+
+// Findings of the stored rule counts: by severity, by category and the largest rules.
+function Findings({ run, rules }: { run: RunDetail; rules: IssueRow[] }) {
+  const { t, locale } = usePage()
+  const open = useOpen(run)
+  const total = rules.reduce((sum, row) => sum + row.count, 0)
+  const bySeverity = severities.map((severity) => ({
+    key: severity,
+    label: t(severityLabel[severity]),
+    value: rules.filter((row) => row.severity === severity).reduce((sum, row) => sum + row.count, 0),
+    tone: severityTone[severity],
+    open: open({ ansicht: 'findings', auditSeverity: severity }),
+  }))
+  const ruleOpen = (row: IssueRow) => open({ ansicht: 'urls', rule: row.rule })
+  return (
+    <>
+      <Distribution title={t('asBySeverity')}>
+        <Donut
+          rows={bySeverity}
+          total={total}
+          figure={total.toLocaleString(locale)}
+          caption={t('asFindings')}
+          label={t('asBySeverity')}
+        />
+      </Distribution>
+      <Distribution title={t('asByCategory')}>
+        {rules.length ? (
+          <>
+            <StackedBars
+              label={t('asByCategory')}
+              rows={categories(rules).map((group) => ({
+                key: group.kind,
+                label: t(group.kind),
+                parts: group.rules.map((row) => ({
+                  key: row.key,
+                  label: t(row.title),
+                  value: row.count,
+                  tone: severityTone[row.severity],
+                  open: ruleOpen(row),
+                })),
+              }))}
+            />
+            <Legend rows={bySeverity} />
+          </>
+        ) : (
+          <p className="as-empty sub">{t('asNoIssues')}</p>
+        )}
+      </Distribution>
+      <Distribution title={t('asTopRules')}>
+        {rules.length ? (
+          <div className="as-lines">
+            <Breakdown
+              total={run.stats?.checked ?? 0}
+              rows={rules.slice(0, 5).map((row) => ({
+                key: row.key,
+                label: t(row.title),
+                value: row.count,
+                tone: severityTone[row.severity],
+                open: ruleOpen(row),
+              }))}
+            />
+          </div>
+        ) : (
+          <p className="as-empty sub">{t('asNoIssues')}</p>
+        )}
+      </Distribution>
+    </>
+  )
+}
+
+function Legend({ rows }: { rows: Slice[] }) {
+  return (
+    <div className="as-legend small" aria-hidden="true">
+      {rows.map((row) => (
+        <span key={row.key}>
+          <span className={'as-dot ' + row.tone} />
+          {row.label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+// Missing, short, long and duplicate titles and descriptions from the stored rule counts.
+function MetaLengths({ run }: { run: RunDetail }) {
   const { t } = usePage()
+  const open = useOpen(run)
+  const rules = run.stats?.rules ?? {}
+  const kinds = [
+    ['missing', 'asMissing', 'red'],
+    ['short', 'asTooShort', 'amber'],
+    ['long', 'asTooLong', 'blue'],
+    ['duplicate', 'asDuplicate', 'purple'],
+  ] as const
+  const row = (key: 'title' | 'description', label: Label) => ({
+    key,
+    label: t(label),
+    parts: kinds.flatMap(([kind, kindLabel, tone]) => {
+      const rule = Rule.safeParse(key + '_' + kind)
+      return rule.success
+        ? [
+            {
+              key: kind,
+              label: t(kindLabel),
+              value: rules[rule.data] ?? 0,
+              tone,
+              open: open({ ansicht: 'urls', rule: rule.data }),
+            },
+          ]
+        : []
+    }),
+  })
+  const thin = rules.content_thin ?? 0
+  return (
+    <Distribution title={t('asMeta')}>
+      <StackedBars
+        label={t('asMeta')}
+        rows={[
+          row('title', 'asTitles'),
+          row('description', 'asDescriptions'),
+          {
+            key: 'content',
+            label: t('asThinContent'),
+            parts: [
+              {
+                key: 'thin',
+                label: t('asThinContent'),
+                value: thin,
+                tone: 'amber',
+                open: open({ ansicht: 'urls', rule: 'content_thin' }),
+              },
+            ],
+          },
+        ]}
+      />
+      <Legend
+        rows={kinds.map(([kind, label, tone]) => ({ key: kind, label: t(label), value: 0, tone }))}
+      />
+    </Distribution>
+  )
+}
+
+function RunDistributions({ run }: { run: RunDetail }) {
+  const { t, locale } = usePage()
   const open = useOpen(run)
   const stats = run.stats
   if (!stats) return <Notice tone="amber" icon="warning" title={t('asNoStats')} />
@@ -241,49 +420,170 @@ function RunDistributions({ run }: { run: RunDetail }) {
   const crit = (value: AuditCriterion) => open(criterion(value))
   const markupOpen = (filter: string) => open({ ansicht: 'daten', filter })
   const depth = stats.depth
-  return (
-    <>
-      <div className="as-grid three">
-        <Distribution title={t('asHttp')}>
-          <ShareFigure value={httpErrors(stats)} total={checked} tone="red" caption={t('asHttpErrors')}>
-            <Breakdown
-              bars={false}
-              total={checked}
+  const rules = ruleRows(stats)
+  const share = (value: number, total: number) => percent(value, total, locale)
+  const hreflangTotal = stats.hreflang.with + stats.hreflang.without
+  const tail = [
+    <Distribution key="markup" title={t('asMarkup')}>
+      <Donut
+        label={t('asMarkup')}
+        total={checked}
+        figure={share(stats.markup.with, stats.markup.measured)}
+        caption={t('asWithMarkup')}
+        rows={[
+          {
+            key: 'with',
+            label: t('asWithMarkup'),
+            value: stats.markup.with,
+            tone: 'teal',
+            open: markupOpen('with'),
+          },
+          {
+            key: 'without',
+            label: t('asWithoutMarkup'),
+            value: stats.markup.measured - stats.markup.with,
+            tone: 'neutral',
+            open: markupOpen('without'),
+          },
+          {
+            key: 'unmeasured',
+            label: t('auNotChecked'),
+            value: checked - stats.markup.measured,
+            tone: 'purple',
+            open: markupOpen('unmeasured'),
+          },
+        ]}
+      />
+    </Distribution>,
+    <Distribution key="canonical" title={t('asCanonical')}>
+      <Donut
+        label={t('asCanonical')}
+        total={checked}
+        figure={share(stats.canonical.self, checked)}
+        caption={t('asCanonicalSelf')}
+        rows={[
+          { key: 'self', label: t('asCanonicalSelf'), value: stats.canonical.self, tone: 'teal' },
+          {
+            key: 'other',
+            label: t('asCanonicalOther'),
+            value: stats.canonical.other,
+            tone: 'blue',
+            open: crit('different_canonical'),
+          },
+          {
+            key: 'none',
+            label: t('asCanonicalNone'),
+            value: stats.canonical.none,
+            tone: 'amber',
+            open: crit('no_canonical'),
+          },
+          {
+            key: 'problem',
+            label: t('asCanonicalProblem'),
+            value: stats.canonical.problem,
+            tone: 'red',
+            open: crit('canonical_problem'),
+          },
+          ...(stats.canonical.unmeasured
+            ? [
+                {
+                  key: 'unmeasured',
+                  label: t('auNotChecked'),
+                  value: stats.canonical.unmeasured,
+                  tone: 'neutral' as const,
+                },
+              ]
+            : []),
+        ]}
+      />
+    </Distribution>,
+    <Distribution key="hreflang" title={t('asHreflang')}>
+      <Donut
+        label={t('asHreflang')}
+        total={hreflangTotal}
+        figure={share(stats.hreflang.with, hreflangTotal)}
+        caption={t('asWithHreflang')}
+        rows={[
+          {
+            key: 'ok',
+            label: t('asHreflangOk'),
+            value: stats.hreflang.with - stats.hreflang.problems,
+            tone: 'teal',
+          },
+          {
+            key: 'problems',
+            label: t('asHreflangProblems'),
+            value: stats.hreflang.problems,
+            tone: 'red',
+            open: crit('missing_return'),
+          },
+          {
+            key: 'without',
+            label: t('asWithoutHreflang'),
+            value: stats.hreflang.without,
+            tone: 'neutral',
+          },
+        ]}
+      />
+    </Distribution>,
+    ...(stats.size
+      ? [<PageSize key="size" size={stats.size} open={open({ ansicht: 'urls', rule: 'html_large' })} />]
+      : []),
+    ...(stats.sitemap
+      ? [
+          <Distribution key="sitemap" title={t('asSitemap')}>
+            <Donut
+              label={t('asSitemap')}
+              total={stats.sitemap.listed + stats.sitemap.outside}
+              figure={share(stats.sitemap.listed, stats.sitemap.listed + stats.sitemap.outside)}
+              caption={t('asInSitemap')}
               rows={[
-                { key: 'ok', label: t('auHttpOk'), value: stats.http.ok, tone: 'teal' },
-                {
-                  key: 'redirect',
-                  label: t('auHttpRedirect'),
-                  value: stats.http.redirect,
-                  tone: 'blue',
-                },
-                {
-                  key: 'client',
-                  label: t('auHttpClient'),
-                  value: stats.http.clientError,
-                  tone: 'amber',
-                  open: crit('http_4xx'),
-                },
-                {
-                  key: 'server',
-                  label: t('auHttpServer'),
-                  value: stats.http.serverError,
-                  tone: 'red',
-                  open: crit('http_5xx'),
-                },
-                ...(stats.http.unknown
-                  ? [
-                      {
-                        key: 'unknown',
-                        label: t('auHttpUnknown'),
-                        value: stats.http.unknown,
-                        tone: 'neutral' as const,
-                      },
-                    ]
-                  : []),
+                { key: 'listed', label: t('asInSitemap'), value: stats.sitemap.listed, tone: 'teal' },
+                { key: 'outside', label: t('asCrawlOnly'), value: stats.sitemap.outside, tone: 'amber' },
               ]}
             />
-          </ShareFigure>
+          </Distribution>,
+        ]
+      : []),
+  ]
+  return (
+    <>
+      <div className="as-grid three fill">
+        <Distribution title={t('asHttp')}>
+          <Donut
+            label={t('asHttp')}
+            total={checked}
+            figure={share(stats.http.ok, checked)}
+            caption={t('auHttpOk')}
+            rows={[
+              { key: 'ok', label: t('auHttpOk'), value: stats.http.ok, tone: 'teal' },
+              { key: 'redirect', label: t('auHttpRedirect'), value: stats.http.redirect, tone: 'blue' },
+              {
+                key: 'client',
+                label: t('auHttpClient'),
+                value: stats.http.clientError,
+                tone: 'amber',
+                open: crit('http_4xx'),
+              },
+              {
+                key: 'server',
+                label: t('auHttpServer'),
+                value: stats.http.serverError,
+                tone: 'red',
+                open: crit('http_5xx'),
+              },
+              ...(stats.http.unknown
+                ? [
+                    {
+                      key: 'unknown',
+                      label: t('auHttpUnknown'),
+                      value: stats.http.unknown,
+                      tone: 'neutral' as const,
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </Distribution>
         <Distribution
           title={t('asDepth')}
@@ -298,177 +598,36 @@ function RunDistributions({ run }: { run: RunDetail }) {
           <DepthRows run={run} />
         </Distribution>
         <Distribution title={t('asIndexability')}>
-          <ShareFigure value={stats.indexable} total={checked} tone="teal" caption={t('asIndexable')}>
-            <Breakdown
-              bars={false}
-              total={checked}
-              rows={[
-                { key: 'indexable', label: t('asIndexable'), value: stats.indexable, tone: 'teal' },
-                {
-                  key: 'noindex',
-                  label: t('asNoindex'),
-                  value: stats.noindex,
-                  tone: 'amber',
-                  open: crit('noindex'),
-                },
-                {
-                  key: 'other',
-                  label: t('asNotAnalyzed'),
-                  value: Math.max(0, checked - stats.indexable - stats.noindex),
-                  tone: 'neutral',
-                },
-              ]}
-            />
-          </ShareFigure>
+          <Donut
+            label={t('asIndexability')}
+            total={checked}
+            figure={share(stats.indexable, checked)}
+            caption={t('asIndexable')}
+            rows={[
+              { key: 'indexable', label: t('asIndexable'), value: stats.indexable, tone: 'teal' },
+              {
+                key: 'noindex',
+                label: t('asNoindex'),
+                value: stats.noindex,
+                tone: 'amber',
+                open: crit('noindex'),
+              },
+              {
+                key: 'other',
+                label: t('asNotAnalyzed'),
+                value: Math.max(0, checked - stats.indexable - stats.noindex),
+                tone: 'neutral',
+              },
+            ]}
+          />
         </Distribution>
+        <Findings run={run} rules={rules} />
       </div>
       <div className="as-grid wide">
         <LinkStructure run={run} />
-        <Distribution title={t('asSitemap')}>
-          {stats.sitemap ? (
-            <ShareFigure
-              value={stats.sitemap.listed}
-              total={stats.sitemap.listed + stats.sitemap.outside}
-              tone="blue"
-              caption={t('asInSitemap')}
-            >
-              <Breakdown
-                total={stats.sitemap.listed + stats.sitemap.outside}
-                rows={[
-                  { key: 'listed', label: t('asInSitemap'), value: stats.sitemap.listed, tone: 'teal' },
-                  {
-                    key: 'outside',
-                    label: t('asCrawlOnly'),
-                    value: stats.sitemap.outside,
-                    tone: 'amber',
-                  },
-                ]}
-              />
-            </ShareFigure>
-          ) : (
-            <p className="as-empty sub">{t('asNoSitemap')}</p>
-          )}
-        </Distribution>
+        <MetaLengths run={run} />
       </div>
-      <div className={'as-grid ' + (stats.size ? 'four' : 'three')}>
-        <Distribution title={t('asMarkup')}>
-          <ShareFigure
-            value={stats.markup.with}
-            total={stats.markup.measured}
-            tone="teal"
-            caption={t('asWithMarkup')}
-          >
-            <Breakdown
-              bars={false}
-              total={checked}
-              rows={[
-                {
-                  key: 'with',
-                  label: t('asWithMarkup'),
-                  value: stats.markup.with,
-                  tone: 'teal',
-                  open: markupOpen('with'),
-                },
-                {
-                  key: 'without',
-                  label: t('asWithoutMarkup'),
-                  value: stats.markup.measured - stats.markup.with,
-                  tone: 'neutral',
-                  open: markupOpen('without'),
-                },
-                {
-                  key: 'attention',
-                  label: t('auAttention'),
-                  value: stats.markup.attention,
-                  tone: 'amber',
-                  open: markupOpen('attention'),
-                },
-                {
-                  key: 'unmeasured',
-                  label: t('auNotChecked'),
-                  value: checked - stats.markup.measured,
-                  tone: 'neutral',
-                  open: markupOpen('unmeasured'),
-                },
-              ]}
-            />
-          </ShareFigure>
-        </Distribution>
-        <Distribution title={t('asCanonical')}>
-          <ShareFigure
-            value={stats.canonical.self}
-            total={checked}
-            tone="teal"
-            caption={t('asCanonicalSelf')}
-          >
-            <Breakdown
-              bars={false}
-              total={checked}
-              rows={[
-                { key: 'self', label: t('asCanonicalSelf'), value: stats.canonical.self, tone: 'teal' },
-                {
-                  key: 'other',
-                  label: t('asCanonicalOther'),
-                  value: stats.canonical.other,
-                  tone: 'blue',
-                  open: crit('different_canonical'),
-                },
-                {
-                  key: 'none',
-                  label: t('asCanonicalNone'),
-                  value: stats.canonical.none,
-                  tone: 'amber',
-                  open: crit('no_canonical'),
-                },
-                {
-                  key: 'problem',
-                  label: t('asCanonicalProblem'),
-                  value: stats.canonical.problem,
-                  tone: 'red',
-                  open: crit('canonical_problem'),
-                },
-              ]}
-            />
-          </ShareFigure>
-        </Distribution>
-        <Distribution title={t('asHreflang')}>
-          <ShareFigure
-            value={stats.hreflang.with}
-            total={stats.hreflang.with + stats.hreflang.without}
-            tone="blue"
-            caption={t('asWithHreflang')}
-          >
-            <Breakdown
-              bars={false}
-              total={stats.hreflang.with + stats.hreflang.without}
-              rows={[
-                {
-                  key: 'ok',
-                  label: t('asHreflangOk'),
-                  value: stats.hreflang.with - stats.hreflang.problems,
-                  tone: 'teal',
-                },
-                {
-                  key: 'problems',
-                  label: t('asHreflangProblems'),
-                  value: stats.hreflang.problems,
-                  tone: 'red',
-                  open: crit('missing_return'),
-                },
-                {
-                  key: 'without',
-                  label: t('asWithoutHreflang'),
-                  value: stats.hreflang.without,
-                  tone: 'neutral',
-                },
-              ]}
-            />
-          </ShareFigure>
-        </Distribution>
-        {stats.size && (
-          <PageSize size={stats.size} open={open({ ansicht: 'findings', rule: 'html_large' })} />
-        )}
-      </div>
+      <div className={'as-grid ' + (tail.length === 4 ? 'four' : 'three fill')}>{tail}</div>
     </>
   )
 }
@@ -491,44 +650,46 @@ function PageSize({
         )
       }
     >
-      <ShareFigure
-        value={size.measured - size.large}
+      <Columns
+        label={t('asSizeAxis')}
         total={size.measured}
-        tone="teal"
-        caption={t('asSizeBelow')}
-      >
-        <Breakdown
-          total={size.measured}
-          rows={[
-            { key: 'under50', label: t('asSizeUnder', { size: 50 }), value: size.under50, tone: 'teal' },
-            {
-              key: 'under100',
-              label: t('asSizeRange', { from: 50, to: 100 }),
-              value: size.under100,
-              tone: 'teal',
-            },
-            {
-              key: 'under250',
-              label: t('asSizeRange', { from: 100, to: 250 }),
-              value: size.under250,
-              tone: 'blue',
-            },
-            {
-              key: 'under500',
-              label: t('asSizeRange', { from: 250, to: 500 }),
-              value: size.under500,
-              tone: 'amber',
-            },
-            { key: 'large', label: t('asSizeLarge'), value: size.large, tone: 'red', open },
-          ]}
-        />
-      </ShareFigure>
+        rows={[
+          {
+            key: 'under50',
+            label: t('asSizeUnder', { size: 50 }),
+            short: '<50',
+            value: size.under50,
+            tone: 'teal',
+          },
+          {
+            key: 'under100',
+            label: t('asSizeRange', { from: 50, to: 100 }),
+            short: '<100',
+            value: size.under100,
+            tone: 'teal',
+          },
+          {
+            key: 'under250',
+            label: t('asSizeRange', { from: 100, to: 250 }),
+            short: '<250',
+            value: size.under250,
+            tone: 'blue',
+          },
+          {
+            key: 'under500',
+            label: t('asSizeRange', { from: 250, to: 500 }),
+            short: '<500',
+            value: size.under500,
+            tone: 'amber',
+          },
+          { key: 'large', label: t('asSizeLarge'), short: '≥500', value: size.large, tone: 'red', open },
+        ]}
+      />
     </Distribution>
   )
 }
 
 export function AuditStatistics({ result }: { result: AuditSummary }) {
-  const { t } = usePage()
   const series = useAuditStats({ part: 'series' })
   const selected = useAuditStats({ part: 'run', auditId: result.auditId })
   if (!series.data) return series.status
@@ -539,12 +700,11 @@ export function AuditStatistics({ result }: { result: AuditSummary }) {
   return (
     <div className="stack as-root">
       <div className="as-grid four">
-        {trends.map((trend) => (
+        {shownTrends(run.stats).map((trend) => (
           <TrendCard key={trend.key} trend={trend} runs={runs} run={run} />
         ))}
       </div>
       <RunDistributions run={run} />
-      <p className="as-foot sub">{t('asSeriesNote', { count: runs.length })}</p>
     </div>
   )
 }

@@ -7,7 +7,9 @@ import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { AuditDepth } from './audit-depth.tsx'
 import { LinkTable } from './audit-link-table.tsx'
-import { LinkOverview } from './audit-link-overview.tsx'
+import { LinkOverview, Sources } from './audit-link-overview.tsx'
+import { StackedBars, type StackedRow, type Tone } from './audit-statistics-charts.tsx'
+import { measuredRuns, useAuditStats } from './audit-statistics-data.tsx'
 import { LinkExplorer } from './audit-link-explorer.tsx'
 import {
   type Insight,
@@ -115,7 +117,9 @@ function LinkStats({ result, rel }: { result: Insight<'links'>; rel: LinkFilter 
           })}
         </div>
       )}
-      {hint && <p className="audit-foot sub">{t(hint)}</p>}
+      {hint && (hint === 'auNoHttpNote' || hint === 'auLinkLegacy') && (
+        <p className="audit-foot sub">{t(hint)}</p>
+      )}
     </>
   )
 }
@@ -210,16 +214,17 @@ export function AuditLinks({
     <div className="stack ax-links">
       <div className="toolbar ax-toolbar">
         <LinkViews auditId={auditId} view={view} />
+        {view === 'explorer' && focus.data && <Filters rel={filters.rel} distribution={undefined} />}
       </div>
       {view === 'overview' && <LinkOverview auditId={auditId} run={run} />}
       {view === 'depth' && (
-        <Panel className="audit-table audit-depth-panel">
+        <Panel className="audit-table audit-depth-panel ax-depth-panel">
           <AuditDepth auditId={auditId} sampled={sampled} />
+          <DepthRuns auditId={auditId} run={run} />
         </Panel>
       )}
       {view === 'explorer' && (
         <>
-          {focus.data && <Filters rel={filters.rel} distribution={undefined} />}
           <LinkExplorer
             auditId={auditId}
             focus={focus.data}
@@ -233,6 +238,74 @@ export function AuditLinks({
       )}
       {view === 'all' && <AllLinks auditId={auditId} />}
     </div>
+  )
+}
+
+const depthGroups = [
+  ['zero', 'asDepthStart', 'teal'],
+  ['one', 'asDepthOne', 'teal'],
+  ['two', 'asDepthTwo', 'blue'],
+  ['three', 'asDepthThree', 'purple'],
+  ['fourFive', 'asDepthFourFive', 'amber'],
+  ['sixPlus', 'asDepthSixPlus', 'red'],
+  ['unreachable', 'asDepthUnreachable', 'neutral'],
+] as const satisfies readonly (readonly [string, Label, Tone])[]
+
+// Second chart below the click depth: the depth mix of every stored run, or
+// the referring pages per page while there is only one run.
+function DepthRuns({ auditId, run }: { auditId: AuditId; run: AuditSummary }) {
+  const { t, locale, site, openSite } = usePage()
+  const series = useAuditStats({ part: 'series' })
+  const selected = useAuditStats({ part: 'run', auditId })
+  if (!series.data) return null
+  const runs = measuredRuns(series.data.runs.filter((r) => r.checkedAt <= run.checkedAt)).filter(
+    (r) => r.stats.depth,
+  )
+  const time = new Intl.DateTimeFormat(locale, {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  if (runs.length < 2)
+    return (
+      <div className="ax-depth-extra as-root">
+        <Sources auditId={auditId} stats={selected.data?.run.stats} />
+      </div>
+    )
+  const rows: StackedRow[] = runs.slice(-6).map((r) => ({
+    key: r.auditId,
+    label: time.format(r.checkedAt),
+    parts: depthGroups.map(([key, label, tone]) => ({
+      key,
+      label: t(label),
+      value: r.stats.depth![key],
+      tone,
+      open: r.details
+        ? () =>
+            openSite(site, '/audit', {
+              ansicht: 'links',
+              report: r.auditId,
+              auditMap: 'depth',
+              filter: key,
+            })
+        : undefined,
+    })),
+  }))
+  return (
+    <section className="ax-depth-extra">
+      <h3>{t('asDepthRuns')}</h3>
+      <StackedBars rows={rows} label={t('asDepthRuns')} />
+      <div className="as-legend small" aria-hidden="true">
+        {/* The start page is one page and shares the colour of the first click. */}
+        {depthGroups.slice(1).map(([key, label, tone]) => (
+          <span key={key}>
+            <span className={'as-dot ' + tone} />
+            {t(label)}
+          </span>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -252,7 +325,7 @@ function AllLinks({ auditId }: { auditId: AuditId }) {
   })
   const result = query.data
   return (
-    <Panel className="audit-table ax-all-links">
+    <Panel className="audit-table ax-all-links ax-fit">
       <Filters rel={rel} distribution={result?.distribution} />
       {result ? (
         <>

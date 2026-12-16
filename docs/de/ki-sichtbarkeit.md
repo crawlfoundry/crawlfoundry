@@ -1,26 +1,39 @@
-# KI-Sichtbarkeit mit einem lokalen Modell messen
+# KI-Sichtbarkeit und Prompt Explorer
 
 [English](../visibility.md) · [Lokale Entwicklung](README.md)
 
-Prompts, manuell erfasste Antworten und die Auswertung funktionieren ohne Modell. Modellabfragen sind zunächst deaktiviert. Verwende ein kostenloses lokales Modell, das offline läuft und das Format für Chat Completions unterstützt. Beschränke den Dienst auf Loopback und verhindere die Weiterleitung von Fragen oder kostenpflichtige Werkzeugaufrufe. Wie der eigene Dienst Anfragen verarbeitet, kann die Anwendung nicht überprüfen.
+Prompts, manuell erfasste Antworten und die Auswertung funktionieren ohne konfigurierte Anbieter. Externe Modellabfragen bleiben deaktiviert, bis der Betreiber Anbieterzugänge oder ein kostenloses lokales Modell einrichtet.
 
-Für die dauerhafte lokale Entwicklung legst du die private Datei `visibility.json` neben dem Ordner `postgres` an. Unter Windows liegt sie in `%LOCALAPPDATA%\CrawlFoundry\developer`, auf anderen Systemen in `~/.local/share/CrawlFoundry/developer`. Trage die genaue Modellkennung aus der Antwort des Dienstes und seinen lokalen Port ein. So kann die Datei aussehen.
+## Unterstützte Anbieter und Standardmodelle
+
+Jeder Anbieter nutzt einen eigenen Adapter mit standardmäßig aktivierter Websuche bzw. Grounding, damit die Antworten den regulären Verbraucherprodukten entsprechen. Die Modellkennungen sind zentral in `packages/core/src/providers/visibility-models.ts` gepflegt und per Konfiguration anpassbar.
+
+| Anbieter             | Verbraucher-Standardmodell (API)                                                | Websuche / Grounding                                          | Preisbasis (USD)                                                                          |
+| -------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| OpenAI (ChatGPT)     | `gpt-6-luna` (`gpt-6.2-sol` konfigurierbar)                                     | Responses API `web_search` + `web_search_call.action.sources` | 0,01 $ / Suche + Tokens (0,10 $ / 0,50 $ je 1 Mio.)                                       |
+| Google Gemini        | `gemini-3.8-flash`                                                              | `google_search` Grounding + `groundingMetadata`               | 0,014 $ / Suchabfrage + Tokens (0,75 $ / 3,75 $ je 1 Mio. Promo; ab 2027 1,50 $ / 7,50 $) |
+| Perplexity           | `perplexity/sonar` (Agent API `/v1/agent`)                                      | Eingebaute `web_search` + `search_results`                    | 0,001–0,0025 $ / Suche + Tokens (0,25 $ / 2,50 $ je 1 Mio.)                               |
+| Anthropic (Claude)   | `claude-sonnet-5-5`                                                             | Messages API `web_search_20250305` + `citations`              | 0,01 $ / Suche + Tokens (2,00 $ / 10,00 $ je 1 Mio.)                                      |
+| Google AI Overviews  | DataForSEO `serp/google/organic/live/advanced` (`load_async_ai_overview: true`) | Google-Suche Live-SERP-Referenzen                             | 0,004 $ Live (0,0012 $ Standard-Queue)                                                    |
+| Google AI Mode       | DataForSEO `serp/google/ai_mode/live/advanced`                                  | Google-Suche AI-Mode-Referenzen                               | 0,004 $ Live (0,0012 $ Standard-Queue)                                                    |
+| Lokal (Eigenbetrieb) | Konfiguriert (z. B. `local-qa:1`)                                               | Aus, sofern nicht vom lokalen Dienst geliefert                | 0,00 € (kostenlose Option)                                                                |
+
+Für die lokale Entwicklung mit einem kostenlosen Loopback-Modell hinterlegst du weiterhin `visibility.json` neben `postgres` (bzw. `CF_VISIBILITY_LOCAL`):
 
 ```json
 { "local": true, "maximumCents": 0, "model": "local-qa:1", "port": 11434 }
 ```
 
-Starte die Anwendung mit `corepack pnpm dev:local` neu. Bei einem selbst betriebenen App-Prozess kannst du dasselbe JSON in `CF_VISIBILITY_LOCAL` hinterlegen. In einem Container muss der Dienst über die Loopback-Adresse des App-Prozesses erreichbar sein. Die Standardinstallation enthält kein Modell. Zum Abschalten entfernst du die Konfiguration und startest die Anwendung neu. Pausiere vorher die Zeitpläne, wenn du die Freigabe dauerhaft zurückziehen möchtest.
+## Prompt Explorer, Zustimmung und Abrechnung
 
-## Antwort erfassen
-
-1. Speichere unter **KI-Sichtbarkeit → Prompt Explorer** eine Frage für eine Website oder öffne einen vorhandenen Prompt. Inhaber, Administratoren und Personen mit Verwaltungsrechten für die Website können Abfragen freigeben.
-2. Wähle **Modell abfragen**. Prüfe Frage, Markt, Sprache, Modell und die Obergrenze von 0,00 €. Erst deine Bestätigung startet die Abfrage. Der Markenname bleibt in der Anwendung, sofern er nicht in der Frage steht.
-3. Für regelmäßige Messungen nimmst du den Prompt ins Tracking auf und wählst **Abfragen planen**. Bestätige das tägliche oder wöchentliche Intervall und 1 bis 30 Abfragen. Die erste Abfrage läuft nach einem vollen Intervall. Der Zeitplan funktioniert bei geschlossenem Browser. **Zeitplan pausieren** verhindert auch das Speichern einer gerade laufenden Antwort. Änderungen am Prompt, an Rechten und Modulen sowie eine Wiederherstellung können eine neue Freigabe erfordern.
-4. Unter **Letzte Abfragen** siehst du auch Fehlversuche. Bei einem mehrtägigen Trend wählst du den Messtag in UTC und öffnest im Verlauf das Modell. Prüfe den Wortlaut, den Zeitpunkt, die mitgelieferten Zitate und die weiteren Quellen. Die Anwendung überprüft weder den Inhalt der Seiten noch die Aussagen des Modells.
+1. Gib unter **KI-Sichtbarkeit → Prompt Explorer** Frage, Marke, Markt und Sprache ein und wähle die gewünschten Anbieter.
+2. Über **Preis prüfen** siehst du vor jeder Buchung die geschätzten Anbieterkosten in USD, den Umrechnungskurs, den verbindlichen EUR-Höchstbetrag, dein verfügbares Guthaben und ein eventuelles Tageslimit.
+3. Erst deine Bestätigung reserviert den Höchstbetrag im Guthaben und den Budgetzählern und startet die Abfragen. Nach Abschluss werden nur die tatsächlich angefallenen Kosten abgerechnet; ein Restbetrag wird sofort freigegeben. Bei unklarem Netzwerk- oder Zeitablauf nach dem Versand (`Ausgang unklar`) wird niemals automatisch ein Doppelkauf ausgelöst; DataForSEO-Abrufe lassen sich lesend per **Beleg prüfen** abgleichen.
+4. Über **Als Prompt ins Tracking speichern** übernimmst du Frage, Antworten, Zitate und Marken ohne erneute Abfrage in den Tracker.
+5. An einzelnen Prompts stehen weiterhin **Modell abfragen** und **Abfragen planen** (1 bis 30 Läufe, täglich oder wöchentlich) je Anbieter bereit.
 
 ## Grenzen und Schnittstelle
 
-Jeder Versuch belegt vor dem Versand einen Platz. In jeweils 24 Stunden sind höchstens zehn Versuche je Website und 100 je Installation möglich, einschließlich Fehlversuchen. Es läuft immer nur eine Abfrage. Mehrere verpasste Termine werden zu einer fälligen Abfrage zusammengefasst. Ein Versuch mit unklarem Ausgang wird nicht automatisch wiederholt. Nur vollständige Antworten gehen in die Nennungsquote ein. Auch wenn du eine Antwort löschst, zählt der Versuch weiter zum Kontingent. Das Protokoll speichert weder Fragetext noch Antworten oder Quellen-URLs.
-
-Die feste Schnittstelle lautet `POST http://127.0.0.1:<port>/v1/chat/completions`. Der Dienst muss eine einzige Antwort ohne Streaming mit `max_tokens: 512` unterstützen. Innerhalb von 30 Sekunden muss er die konfigurierte Modellkennung, eine Assistentenantwort und `finish_reason: "stop"` liefern. Die Antwort darf höchstens 256 KiB groß sein. Zugangsdaten, Weiterleitungen und Werkzeugaufrufe werden nicht unterstützt. Optionale Quellenmarkierungen in `message.annotations` vom Typ `url_citation` brauchen eine URL sowie gültige Start- und Endpositionen. Die optionale Liste `sources` auf der obersten Ebene enthält weitere öffentliche URLs. Je Liste sind bis zu 50 HTTP- oder HTTPS-URLs ohne Zugangsdaten, besondere Ports, Parameter oder Fragmente erlaubt. Links allein im generierten Text zählen für keine der beiden Listen.
+- Höchstens **200 Prompts im Tracking je Website** und **3.000 Antworten je Lauf** (entsprechend den Vorgaben des Altprodukts), bei Kostenkontrolle über verbindlichen Höchstbetrag, Guthaben und Organisationslimits.
+- Zitate werden als bereinigte öffentliche HTTP/HTTPS-URLs ohne Query-Parameter oder Fragmente gespeichert; weitere abgerufene URLs bleiben unter weiteren Quellen getrennt.
+- Das optionale kostenlose Loopback-Modell bleibt unter `POST http://127.0.0.1:<port>/v1/chat/completions` (`max_tokens: 512`, `finish_reason: "stop"`) verfügbar.

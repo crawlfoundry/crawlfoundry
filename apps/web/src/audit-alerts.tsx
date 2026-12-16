@@ -247,6 +247,35 @@ export function AuditAlerts() {
     )
   const [latest, ...older] = query.data?.notices ?? []
   if (!latest && !settings) return null
+  const dialog = open && settings && (
+    <AlertDialog key={site.workspaceId} rules={rules} settings={settings} close={() => setOpen(false)} />
+  )
+  // Without a notice the rules stay one quiet line instead of an empty panel.
+  if (!latest && settings)
+    return (
+      <div className="as-alert-bar">
+        <span className="sub">{t('aaTitle')}</span>
+        <Badge tone={settings.alerts.enabled ? 'teal' : 'neutral'}>
+          {t('aaWebsiteRule')} · {t(settings.alerts.enabled ? 'aaOn' : 'aaOff')}
+        </Badge>
+        {settings.seriesAlerts && (
+          <Badge tone={settings.seriesAlerts.enabled ? 'teal' : 'neutral'}>
+            {t('aaScheduleRule')} · {t(settings.seriesAlerts.enabled ? 'aaOn' : 'aaOff')}
+          </Badge>
+        )}
+        <Button
+          variant="ghost"
+          icon="settings"
+          onClick={() => {
+            rules.dismiss()
+            setOpen(true)
+          }}
+        >
+          {t('aaManage')}
+        </Button>
+        {dialog}
+      </div>
+    )
   return (
     <Panel
       title={t('aaTitle')}
@@ -292,14 +321,7 @@ export function AuditAlerts() {
           <p className="sub">{t('aaNone')}</p>
         )}
       </div>
-      {open && settings && (
-        <AlertDialog
-          key={site.workspaceId}
-          rules={rules}
-          settings={settings}
-          close={() => setOpen(false)}
-        />
-      )}
+      {dialog}
     </Panel>
   )
 }

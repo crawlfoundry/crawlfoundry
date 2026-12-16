@@ -1,9 +1,13 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, Prompt, type Answer } from '@crawlfoundry/contracts/documents'
 import {
+  Exploration,
+  type ExplorationProviderResult,
+  VisibilityProvider,
   VisibilityState,
+  VisibilityWallet,
   type VisibilityAction,
   type VisibilityOffer,
 } from '@crawlfoundry/contracts/visibility'
@@ -11,51 +15,267 @@ import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import { files } from './history.ts'
 
-export const supported = files.includes('visibility_execution.sql')
+export const supported = files.includes('visibility_providers.sql')
 type Schedule = Extract<VisibilityAction, { action: 'schedule' | 'pause' }>
 type Run = Extract<VisibilityAction, { action: 'run' }>
 const Ticket = z.strictObject({
-  workspaceId: WorkspaceId,
   id: DocumentId,
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  customerId: z.uuid(),
   prompt: DocumentId,
+  provider: VisibilityProvider,
+  model: z.string(),
+  profile: z.string(),
+  maximumCents: z.int().nonnegative(),
+  priceVersion: z.int().positive().nullable(),
+  eurPerUsd: z.string().nullable(),
   input: Prompt,
 })
 export type Ticket = z.infer<typeof Ticket>
+
 export type Outcome =
-  | Pick<Answer, 'response' | 'citations' | 'sources'>
+  | (Pick<Answer, 'response' | 'citations' | 'sources'> & {
+      followUps?: Answer['followUps'] | undefined
+      chargedCents?: number | undefined
+      actualUsd?: string | null | undefined
+      receipt?: Record<string, unknown> | null | undefined
+    })
+  | {
+      issue: 'invalid' | 'unavailable' | 'interrupted' | 'revoked'
+      confirmedUnbilled?: boolean | undefined
+      receipt?: Record<string, unknown> | null | undefined
+    }
   | 'invalid'
   | 'unavailable'
   | 'interrupted'
   | 'revoked'
 
-export async function status(tx: Tx, s: Scope, prompt: DocumentId, offer: VisibilityOffer | null) {
-  const r = await tx.execute(
-    sql`SELECT data.visibility_status(${s.site},${prompt},${offer?.profile ?? null}) AS state`,
-  )
-  return VisibilityState.omit({ offer: true, issue: true }).nullable().parse(r.rows[0]?.state)
+export type Resolution =
+  | (Pick<Answer, 'response' | 'citations' | 'sources'> & {
+      status: 'completed'
+      followUps?: Answer['followUps'] | undefined
+      chargedCents?: number | undefined
+      actualUsd?: string | null | undefined
+      receipt?: Record<string, unknown> | null | undefined
+    })
+  | {
+      status: 'failed'
+      actualUsd?: string | null | undefined
+      receipt?: Record<string, unknown> | null | undefined
+    }
+
+export async function wallet(tx: Tx, s: Scope) {
+  const r = await tx.execute(sql`SELECT data.visibility_wallet(${s.site}) AS value`)
+  return VisibilityWallet.nullable().parse(r.rows[0]?.value ?? null)
 }
-export async function schedule(tx: Tx, s: Scope, input: Schedule, offer: VisibilityOffer | null) {
+
+export async function duePriceVersions(tx: Tx) {
+  const r = await tx.execute(sql`SELECT data.due_visibility_wallets() AS versions`)
+  return z.array(z.int().positive()).parse(r.rows[0]?.versions ?? [])
+}
+
+export async function status(tx: Tx, s: Scope, prompt: DocumentId, offers: readonly VisibilityOffer[]) {
+  const r = await tx.execute(
+    sql`SELECT data.visibility_status(${s.site},${prompt},${JSON.stringify(offers)}::jsonb) AS state`,
+  )
+  return VisibilityState.omit({ offer: true, offers: true, issue: true })
+    .nullable()
+    .parse(r.rows[0]?.state ?? null)
+}
+
+export async function schedule(
+  tx: Tx,
+  s: Scope,
+  input: Schedule,
+  provider: VisibilityProvider,
+  offer: VisibilityOffer | null,
+) {
   const enabled = input.action === 'schedule'
   const r = await tx.execute(sql`SELECT data.set_visibility_plan(
-    ${s.site},${input.prompt},${input.version},${input.previous},${offer?.profile ?? null},${offer?.model ?? null},
-    ${enabled ? input.days : null},${enabled ? input.runs : 0}) AS ok`)
+    ${s.site},${input.prompt},${input.version},${input.previous},${provider},
+    ${offer?.profile ?? null},${offer?.model ?? null},${offer?.maximumCents ?? 0},
+    ${offer?.priceVersion ?? null},${enabled ? input.days : null},${enabled ? input.runs : 0}) AS status`)
+  return z.enum(['ok', 'conflict', 'quota']).parse(r.rows[0]?.status ?? 'conflict')
+}
+
+export async function claim(
+  tx: Tx,
+  offers: readonly VisibilityOffer[],
+  manual?: { scope: Scope; input: Run; offer: VisibilityOffer },
+) {
+  const r = await tx.execute(sql`SELECT data.take_visibility(
+    ${JSON.stringify(offers)}::jsonb,
+    ${manual?.scope.site ?? null},
+    ${manual?.input.prompt ?? null},
+    ${manual?.input.version ?? null},
+    ${manual?.offer.provider ?? null},
+    ${manual?.offer.profile ?? null},
+    ${manual?.offer.model ?? null},
+    ${manual?.offer.maximumCents ?? null},
+    ${manual?.offer.priceVersion ?? null},
+    ${manual?.offer.eurPerUsd ?? null},
+    ${manual?.offer.maximumUsd ?? null},
+    ${manual?.input.request ?? null}) AS ticket`)
+  return Ticket.or(z.enum(['quota', 'busy', 'replay', 'balance', 'limit', 'conflict']))
+    .nullable()
+    .parse(r.rows[0]?.ticket ?? null)
+}
+
+export async function markSent(tx: Tx, id: DocumentId, profile: string) {
+  const r = await tx.execute(sql`SELECT data.send_visibility(${id},${profile}) AS ok`)
   return r.rows[0]?.ok === true
 }
-export async function claim(tx: Tx, offer: VisibilityOffer, manual?: { scope: Scope; input: Run }) {
-  const r = await tx.execute(sql`SELECT data.take_visibility(
-    ${offer.profile},${offer.model},${manual?.scope.site ?? null},${manual?.input.prompt ?? null},
-    ${manual?.input.version ?? null},${manual?.input.request ?? null}) AS ticket`)
-  return Ticket.or(z.enum(['quota', 'busy', 'replay']))
-    .nullable()
-    .parse(r.rows[0]?.ticket)
-}
+
 export async function active(tx: Tx, id: DocumentId, profile: string) {
   const r = await tx.execute(sql`SELECT data.continue_visibility(${id},${profile}) AS ok`)
   return r.rows[0]?.ok === true
 }
+
 export async function finish(tx: Tx, id: DocumentId, profile: string, outcome: Outcome) {
+  const issue = typeof outcome === 'string' ? outcome : 'issue' in outcome ? outcome.issue : null
+  const payload =
+    typeof outcome === 'string'
+      ? null
+      : 'issue' in outcome
+        ? {
+            confirmedUnbilled: Boolean(outcome.confirmedUnbilled),
+            ...(outcome.receipt ? { receipt: outcome.receipt } : {}),
+          }
+        : outcome
   const r = await tx.execute(sql`SELECT data.finish_visibility(
-    ${id},${profile},${typeof outcome === 'string' ? null : JSON.stringify(outcome)}::jsonb,
-    ${typeof outcome === 'string' ? outcome : null}) AS ok`)
+    ${id},${profile},${payload ? JSON.stringify(payload) : null}::jsonb,${issue}) AS ok`)
   return r.rows[0]?.ok === true
+}
+
+const RunReceipt = z.strictObject({
+  id: DocumentId,
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  customerId: z.uuid(),
+  prompt: DocumentId,
+  request: z.uuid().nullable(),
+  provider: VisibilityProvider,
+  model: z.string(),
+  maximumCents: z.int().nonnegative(),
+  eurPerUsd: z.string().nullable(),
+  startedAt: z.int().positive(),
+  sentAt: z.int().positive().nullable(),
+  failure: z.string().nullable(),
+  receipt: z.record(z.string(), z.unknown()).nullable(),
+  input: Prompt.nullable(),
+})
+export type RunReceipt = z.infer<typeof RunReceipt>
+
+export async function readReceipt(tx: Tx, s: Scope, runId: DocumentId) {
+  const r = await tx.execute(sql`SELECT data.visibility_run_receipt(${s.site},${runId}) AS row`)
+  return RunReceipt.nullable().parse(r.rows[0]?.row ?? null)
+}
+
+export async function reconcile(tx: Tx, s: Scope, runId: DocumentId, resolution: Resolution) {
+  const r = await tx.execute(
+    sql`SELECT data.reconcile_visibility(${s.site},${runId},${JSON.stringify(resolution)}::jsonb) AS ok`,
+  )
+  return r.rows[0]?.ok === true
+}
+
+export async function explorerStatus(tx: Tx, s: Scope) {
+  const r = await tx.execute(sql`SELECT data.explorer_status(${s.site}) AS state`)
+  return VisibilityState.omit({ offer: true, offers: true, issue: true })
+    .nullable()
+    .parse(r.rows[0]?.state ?? null)
+}
+
+export async function startExploration(
+  tx: Tx,
+  s: Scope,
+  input: {
+    request: string
+    text: string
+    brand: string
+    market: string
+    language: string
+    selection: Array<{
+      provider: VisibilityProvider
+      label: string
+      model: string
+      profile: string
+      maximumCents: number
+    }>
+    maximumCents: number
+    priceVersion: number | null
+    eurPerUsd: string | null
+  },
+) {
+  const r = await tx.execute(sql`SELECT data.start_exploration(
+    ${s.site},${input.request},${input.text},${input.brand},${input.market},${input.language},
+    ${JSON.stringify(input.selection)}::jsonb,${input.maximumCents},${input.priceVersion},${input.eurPerUsd}
+  ) AS outcome`)
+  return z
+    .discriminatedUnion('status', [
+      z.strictObject({ status: z.literal('ok'), id: DocumentId }),
+      z.strictObject({ status: z.literal('replay'), exploration: Exploration }),
+      z.strictObject({ status: z.enum(['balance', 'limit', 'conflict']) }),
+    ])
+    .nullable()
+    .parse(r.rows[0]?.outcome ?? null)
+}
+
+export async function markExplorationSent(tx: Tx, s: Scope, explorationId: DocumentId) {
+  const r = await tx.execute(sql`SELECT data.mark_exploration_sent(${s.site},${explorationId}) AS ok`)
+  return r.rows[0]?.ok === true
+}
+
+export async function finishExploration(
+  tx: Tx,
+  s: Scope,
+  explorationId: DocumentId,
+  finalState: 'completed' | 'partial' | 'failed' | 'unresolved',
+  results: z.infer<typeof ExplorationProviderResult>[],
+  chargedCents: number | null,
+  actualUsd: string | null,
+  receipt: Record<string, unknown> | null,
+) {
+  const r = await tx.execute(sql`SELECT data.finish_exploration(
+    ${s.site},${explorationId},${finalState},${JSON.stringify(results)}::jsonb,
+    ${chargedCents},${actualUsd},${receipt ? JSON.stringify(receipt) : null}::jsonb
+  ) AS ok`)
+  return r.rows[0]?.ok === true
+}
+
+export async function reconcileExploration(
+  tx: Tx,
+  s: Scope,
+  explorationId: DocumentId,
+  finalState: 'completed' | 'partial' | 'failed',
+  results: z.infer<typeof ExplorationProviderResult>[],
+  chargedCents: number | null,
+  actualUsd: string | null,
+  receipt: Record<string, unknown> | null,
+) {
+  const r = await tx.execute(sql`SELECT data.reconcile_exploration(
+    ${s.site},${explorationId},${finalState},${JSON.stringify(results)}::jsonb,
+    ${chargedCents},${actualUsd},${receipt ? JSON.stringify(receipt) : null}::jsonb
+  ) AS ok`)
+  return r.rows[0]?.ok === true
+}
+
+export async function saveExploration(
+  tx: Tx,
+  s: Scope,
+  explorationId: DocumentId,
+  docId: DocumentId,
+  title: string,
+  tracked: boolean,
+) {
+  const r = await tx.execute(
+    sql`SELECT data.save_exploration_prompt(${s.site},${explorationId},${docId},${title},${tracked}) AS res`,
+  )
+  return z
+    .union([
+      z.strictObject({ status: z.literal('ok'), promptId: DocumentId }),
+      z.strictObject({ status: z.literal('quota') }),
+    ])
+    .nullable()
+    .parse(r.rows[0]?.res ?? null)
 }

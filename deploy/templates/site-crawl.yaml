@@ -1,0 +1,17 @@
+# Optional site crawls (ADR 0008). The isolated browser service fetches the public
+# HTTPS website of each crawl job. It keeps no capabilities, no-new-privileges and the
+# default seccomp filter, has its own egress network without IPv6 and shares only the
+# bridge socket with the worker. The gateway connects to validated public IPv4
+# addresses only. Drop private, link-local and metadata ranges on the host as well.
+services:
+  browser:
+    network_mode: !reset null
+    environment:
+      CF_SITE_CRAWL: '1'
+      CF_CRAWL_CONTACT: ${CF_CRAWL_CONTACT:?}
+    networks: [crawl-egress]
+
+networks:
+  crawl-egress:
+    driver: bridge
+    enable_ipv6: false

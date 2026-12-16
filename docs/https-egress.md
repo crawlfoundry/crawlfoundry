@@ -37,3 +37,13 @@ The worker checks access before each DNS lookup and again before each GET. TLS u
 Each audit has 90 seconds plus 1.5 seconds per page, so 5,000 pages get about two hours at one request per second. Each fetch has 15 seconds, with a 4.5-second limit per hop and up to five same-origin redirects per resource. The gateway accepts uncompressed UTF-8 text or HTML up to 512 KiB. It sends no account credentials and follows no query links. A failed TCP connection can use one other approved IPv4 address once per run, subject to the same checks. Standard audits load no scripts, frames or assets. For [optional rendering](renderer.md), only the gateway can retrieve up to four same-origin script paths per page. Redirects are blocked for scripts. The separate Chromium service stays offline.
 
 For immediate shutdown stop the browser, [revoke the grant](public-https.md), remove both variables and return to the default disconnected service. A replacement grant needs a new matching network configuration. Never reuse an earlier approval ID.
+
+## Site crawl service
+
+One-click site crawls ([ADR 0008](adr/0008-site-crawl.md)) use one fetch service for the websites of all workspaces. Enable it with the [site crawl overlay](../deploy/templates/site-crawl.yaml). Add `"siteCrawl": { "contact": "crawler@your-domain.example" }` to `instance.json`, place `site-crawl.yaml` from the templates next to `compose.yaml` and restart the services. The contact appears in the user agent. Without it the service does not start.
+
+- The service sets `CF_SITE_CRAWL=1` and `CF_CRAWL_CONTACT`. `CF_CRAWL_DNS` optionally pins one public resolver.
+- It keeps the unprivileged process, dropped capabilities, `no-new-privileges` and seccomp and checks them at startup and before every connection.
+- Every DNS answer must be public and outside the installation, otherwise the whole name is refused. Connections go to the validated IPv4 literal only. Redirects stay on the same origin. robots.txt, Crawl-delay and the host pool apply.
+- Drop private, link-local, metadata and installation ranges for the browser container in the host firewall as a second line of defense.
+- On a developer machine `tools/developer.ts` starts the same gateway in-process without the operating system checks. Set `CF_CRAWL_CONTACT` or `crawl.json` with `{ "contact": "…" }` next to the developer data to send a contact.

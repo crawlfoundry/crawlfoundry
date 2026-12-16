@@ -33,6 +33,8 @@ export const Instance = z.strictObject({
   providers: ProviderSet.optional(),
   tracking: Tracking.optional(),
   renderer: RendererImage.optional(),
+  // Site crawls of every workspace website through site-crawl.yaml (ADR 0008).
+  siteCrawl: z.strictObject({ contact: z.email().max(254) }).optional(),
   preview: z
     .strictObject({
       organization: z.uuid(),
@@ -89,6 +91,7 @@ export function environment(config: z.infer<typeof Instance>) {
       : {}),
     ...config.images,
     ...(config.renderer ? { CF_RENDER_IMAGE: config.renderer } : {}),
+    ...(config.siteCrawl ? { CF_CRAWL_CONTACT: config.siteCrawl.contact } : {}),
     CF_ORIGIN: origin,
     CF_EPOCH: config.epoch,
     ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
@@ -173,7 +176,7 @@ export function prepare(
     recursive: true,
   })
   configure(home, config)
-  for (const file of ['compose.yaml', 'preview.yaml', mode + '.yaml'])
+  for (const file of ['compose.yaml', 'preview.yaml', 'site-crawl.yaml', mode + '.yaml'])
     copyFileSync(join(templates, file), join(home, file))
   for (const name of ['app', 'auth', 'worker', 'signing', 'postgres', 'migrate', 'valkey']) {
     const value = randomBytes(32).toString('hex')
@@ -225,6 +228,7 @@ export const composeArgs = (i: Installation) => [
   ...(i.tracking?.state === 'enabled' ? ['-f', 'tracking.yaml'] : []),
   ...(i.renderer ? ['-f', 'renderer.yaml'] : []),
   ...(i.preview ? ['-f', 'preview.yaml'] : []),
+  ...(i.siteCrawl ? ['-f', 'site-crawl.yaml'] : []),
 ]
 export function compose(i: Installation, args: string[], input?: string) {
   return execute([...composeArgs(i), ...args], {

@@ -1,5 +1,5 @@
 import { BlockList, isIP } from 'node:net'
-import { Resolver } from 'node:dns/promises'
+import { Resolver, lookup } from 'node:dns/promises'
 import { z } from 'zod'
 
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
@@ -36,6 +36,33 @@ export const PublicHttpsNetwork = GatewayConfig.omit({ origin: true })
   })
 export type PublicHttpsNetwork = z.infer<typeof PublicHttpsNetwork>
 
+// A site crawl takes its origin from each job. The operator supplies only a public
+// contact for the user agent, an optional fixed resolver and the installation's own
+// addresses, which are never a crawl target.
+export const SiteCrawlNetwork = z.strictObject({
+  contact: z.email().max(254),
+  nameserver: z.ipv4().refine(publicAddress).optional(),
+  own: GatewayConfig.shape.own.default([]),
+})
+export type SiteCrawlNetwork = z.input<typeof SiteCrawlNetwork>
+// The loopback developer installation may omit the contact. Never used by the service entry.
+export const LocalSiteCrawl = SiteCrawlNetwork.partial({ contact: true })
+export type LocalSiteCrawl = z.input<typeof LocalSiteCrawl>
+
+// Every answer must be a public unicast address outside the installation. One
+// private, reserved, metadata, mapped or own address rejects the whole answer, so a
+// name that mixes public and internal addresses never reaches either. The caller
+// connects to the returned literal only (IP pinning against DNS rebinding).
+export function selectPublicAddress(own: readonly string[], answers: string[]) {
+  if (!answers.length || answers.length > 16) throw new Error('address')
+  const mine = new Set(own.map(canonical))
+  for (const address of answers)
+    if (!publicAddress(address) || mine.has(canonical(address))) throw new Error('address')
+  const first = answers.find((address) => isIP(address) === 4)
+  if (!first) throw new Error('address')
+  return first
+}
+
 export function selectAddress(config: GatewayConfig, answers: string[]) {
   if (!answers.length || answers.length > 16) throw new Error('address')
   const allowed = new Set(config.destinations.map(canonical))
@@ -48,7 +75,29 @@ export function selectAddress(config: GatewayConfig, answers: string[]) {
   return first
 }
 
-export function fixedResolver(server: string): Resolve {
+// Without a server the operating system resolves the name (getaddrinfo). The
+// bundled resolver cannot read the Windows configuration and then queries
+// 127.0.0.1. Every answer is validated by the caller, so the resolver choice
+// never widens the reachable set.
+export function systemResolver(): Resolve {
+  return async (host, signal) => {
+    signal.throwIfAborted()
+    let stop = () => {}
+    const aborted = new Promise<never>((_, reject) => {
+      stop = () => reject(new Error('aborted'))
+      signal.addEventListener('abort', stop, { once: true })
+    })
+    try {
+      const answers = await Promise.race([lookup(host, { all: true, verbatim: true }), aborted])
+      return [...new Set(answers.map((answer) => answer.address))]
+    } finally {
+      signal.removeEventListener('abort', stop)
+      aborted.catch(() => undefined)
+    }
+  }
+}
+export function fixedResolver(server?: string): Resolve {
+  if (server === undefined) return systemResolver()
   const ip = z.ipv4().parse(server)
   return async (host, signal) => {
     signal.throwIfAborted()

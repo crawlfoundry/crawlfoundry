@@ -1,0 +1,127 @@
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
+import type { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
+import {
+  LabPages,
+  LabResult,
+  LabState,
+  type PageResources,
+} from '@crawlfoundry/contracts/audit-performance'
+import type { Database, Tx } from './connection.ts'
+import type { Scope } from './access.ts'
+
+// See audit_performance.sql. Reads run as the bound session, writes as the
+// worker that published the run. Every function checks scope again in SQL.
+const Count = z.int().min(0).max(32767)
+const Row = z.tuple([
+  z.uuid(),
+  z.string(),
+  z.int(),
+  z.int().nullable(),
+  z.int().nullable(),
+  z.array(Count).length(11).nullable(),
+  z
+    .tuple([
+      z.enum(['measured', 'failed']),
+      z.int().nullable(),
+      z.int().nullable(),
+      z.number().nullable(),
+      z.int().nullable(),
+      z.int().nullable(),
+      z.int().nullable(),
+    ])
+    .nullable(),
+])
+const Rows = z.strictObject({
+  run: z.strictObject({ state: LabState, pages: LabPages, browser: z.string().nullable() }).nullable(),
+  setting: LabPages.nullable(),
+  rows: z.array(Row),
+})
+export type PerformanceRows = z.infer<typeof Rows>
+
+export async function rows(tx: Tx, s: Scope, auditId: AuditId) {
+  const result = await tx.execute(sql`SELECT data.performance_rows(${s.site},${auditId}) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : Rows.parse(value)
+}
+
+export async function lab(tx: Tx, s: Scope, auditId: AuditId, urlId: UrlId) {
+  const result = await tx.execute(
+    sql`SELECT data.performance_lab(${s.site},${auditId},${urlId}) AS value`,
+  )
+  const value = result.rows[0]?.value
+  return value == null ? null : LabResult.parse(value)
+}
+
+export async function labPages(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.lab_pages(${s.site}) AS value`)
+  return LabPages.parse(result.rows[0]?.value)
+}
+
+export async function setLabPages(tx: Tx, s: Scope, pages: number) {
+  const result = await tx.execute(
+    sql`SELECT app.set_lab_pages(${s.site},${LabPages.parse(pages)}) AS value`,
+  )
+  return LabPages.parse(result.rows[0]?.value)
+}
+
+// Counts in the order of the table columns.
+const columns = [
+  'scripts',
+  'inlineScripts',
+  'stylesheets',
+  'inlineStyles',
+  'images',
+  'fonts',
+  'iframes',
+  'thirdParty',
+  'blockingScripts',
+  'blockingStyles',
+  'preloads',
+] as const satisfies readonly (keyof PageResources)[]
+export function counts(resources: PageResources) {
+  return columns.map((key) => Math.min(32767, resources[key]))
+}
+export function resources(values: readonly number[]): PageResources {
+  return Object.fromEntries(columns.map((key, i) => [key, values[i] ?? 0])) as PageResources
+}
+
+const Stored = z.union([
+  z.null(),
+  z.strictObject({ stored: z.literal(false) }),
+  z.strictObject({ stored: z.literal(true), pages: LabPages }),
+])
+// undefined: the effect belongs to another operation.
+export async function store(
+  db: Database,
+  operationId: OperationId,
+  effectId: string,
+  doc: { lab: boolean; pages: [string, ...number[]][] },
+) {
+  if (!z.uuid().safeParse(effectId).success) return undefined
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT data.store_audit_performance(${operationId},${effectId},${JSON.stringify(doc)}::jsonb) AS value`,
+    )
+    return Stored.parse(result.rows[0]?.value ?? null) ?? undefined
+  })
+}
+
+export async function storeLab(
+  db: Database,
+  operationId: OperationId,
+  effectId: string,
+  doc: {
+    state: Exclude<LabState, 'pending' | 'disabled'>
+    browser: string | null
+    pages: [string, LabResult][]
+  },
+) {
+  if (!z.uuid().safeParse(effectId).success) return false
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT data.store_audit_lab(${operationId},${effectId},${JSON.stringify(doc)}::jsonb) AS value`,
+    )
+    return result.rows[0]?.value === true
+  })
+}

@@ -27,6 +27,7 @@ import { sitemapDiscovery } from './sitemap.ts'
 import { collectRendered } from './render-run.ts'
 import { localRenderer } from './render-client.ts'
 import { localFetch } from './fetch-client.ts'
+import { capturePerformance, dropPerformance } from './lab-metrics.ts'
 
 function escape(value: string) {
   return value
@@ -91,6 +92,12 @@ function protectedCache(cache: Cache): Cache {
   }
 }
 
+// The bare name of a www host or the www name of a bare host, if public.
+function twinName(origin: string) {
+  const host = new URL(origin).hostname
+  const twin = 'https://' + (host.startsWith('www.') ? host.slice(4) : 'www.' + host)
+  return PublicHttpsOrigin.safeParse(twin).success ? twin : undefined
+}
 export function samples(
   storage?: Cache,
   fetch: FetchPage = localFetch(),
@@ -145,50 +152,87 @@ export function samples(
           )
           // A rate limit or unavailable origin also stops optional resources
           // and any remaining page requests during an HTML fallback.
-          if (!response.ok && (response.reason === 'unreachable' || response.reason === 'busy'))
+          if (
+            !response.ok &&
+            (response.reason === 'unreachable' ||
+              response.reason === 'busy' ||
+              response.reason === 'dns')
+          )
             stopRequests = true
           return response
         }
-        // One sitemap read per run serves the sitemap option, sitemap mode and the
-        // fallback of a rate limited links run. Only a confirmed public run reads it.
-        const sitemaps = approved
-          ? sitemapDiscovery(origin, effectId, input.pageLimit, permitted, signal, input.scope)
-          : undefined
-        const discovery = {
-          scope: input.scope,
-          sitemap: input.sitemap || input.crawl === 'sitemap' ? sitemaps : undefined,
+        const crawlSite = (site: string) => {
+          // One sitemap read per run serves the sitemap option, sitemap mode and the
+          // fallback of a rate limited links run. Only a confirmed public run reads it.
+          const sitemaps = approved
+            ? sitemapDiscovery(site, effectId, input.pageLimit, permitted, signal, input.scope)
+            : undefined
+          const discovery = {
+            scope: input.scope,
+            sitemap: input.sitemap || input.crawl === 'sitemap' ? sitemaps : undefined,
+            // Resource counts per page, stored after publication (audit_performance.sql).
+            ...(approved && { measure: capturePerformance(effectId, site) }),
+          }
+          return input.render
+            ? collectRendered(
+                site,
+                effectId,
+                input.pageLimit,
+                permitted,
+                signal,
+                canFetch,
+                renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined),
+                discovery,
+              )
+            : collect(site, effectId, input.pageLimit, permitted, signal, {
+                ...discovery,
+                // Interim reports and the crawl journal exist only for confirmed public HTML audits.
+                ...(approved &&
+                  approvalId == null &&
+                  !input.packageId && {
+                    progress: save,
+                    journal: crawl?.journal,
+                    stopAt: crawl?.stopAt,
+                  }),
+                // A confirmed public host gets parallel requests within the gateway pool.
+                ...(approved && {
+                  parallel: hostConnections(process.env.CF_CRAWL_CONNECTIONS),
+                  mode: input.crawl,
+                  urls: input.urls,
+                  fallback: input.crawl ? undefined : sitemaps,
+                }),
+              })
         }
-        const result = input.render
-          ? await collectRendered(
-              origin,
-              effectId,
-              input.pageLimit,
-              permitted,
-              signal,
-              canFetch,
-              renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined),
-              discovery,
-            )
-          : await collect(origin, effectId, input.pageLimit, permitted, signal, {
-              ...discovery,
-              // Interim reports and the crawl journal exist only for confirmed public HTML audits.
-              ...(approved &&
-                approvalId == null &&
-                !input.packageId && { progress: save, journal: crawl?.journal, stopAt: crawl?.stopAt }),
-              // A confirmed public host gets parallel requests within the gateway pool.
-              ...(approved && {
-                parallel: hostConnections(process.env.CF_CRAWL_CONNECTIONS),
-                mode: input.crawl,
-                urls: input.urls,
-                fallback: input.crawl ? undefined : sitemaps,
-              }),
-            })
-        if (!result.ok) return { id, effectId, failure: result.reason }
+        // A public website that redirects between its bare and www name is crawled on
+        // the name it redirects to. Only the site crawl service reports such a redirect,
+        // and only a fresh run switches, so a journal never mixes both names.
+        const own = approved && approvalId == null
+        const resumed = own && !!crawl?.journal?.replay.length
+        let crawlOrigin = origin
+        let result = await crawlSite(crawlOrigin)
+        if (own && !resumed && !result.ok && result.reason === 'redirect') {
+          const twin = twinName(origin)
+          if (twin) {
+            crawlOrigin = twin
+            result = await crawlSite(twin)
+          }
+        }
+        if (!result.ok) {
+          dropPerformance(effectId)
+          return { id, effectId, failure: result.reason }
+        }
         let details = result.details
         if (input.assets) {
           // A stop during the optional checks keeps the complete HTML result as a checkpoint.
           await save?.(details)
-          const checked = await assetStatus(origin, effectId, details, permitted, signal, input.scope)
+          const checked = await assetStatus(
+            crawlOrigin,
+            effectId,
+            details,
+            permitted,
+            signal,
+            input.scope,
+          )
           if (!checked) return { id, effectId, failure: 'denied' }
           details = checked
         }

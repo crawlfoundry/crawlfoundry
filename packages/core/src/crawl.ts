@@ -101,6 +101,8 @@ export type Discovery = {
   fallback?: (() => Promise<SitemapResult>) | undefined
   // Total pause per mode for rate limits. Defaults to throttleBudget.
   pauseBudget?: number | undefined
+  // Receives the HTML of each freshly analyzed page, for resource counts.
+  measure?: ((path: string, html: string) => void) | undefined
 }
 // [fetched at (UTC ms), duration (ms), redirects, tries] of each report page in order.
 // Null for a page replayed from a journal written before the log existed.
@@ -307,7 +309,8 @@ export async function collect(
     for (const entry of list.slice(0, limit)) if (!paths.has(entry)) enqueue(entry, 0)
   } else {
     enqueue('/', 0)
-    if (Symbol.iterator in included) for (const entry of included) if (!paths.has(entry)) enqueue(entry, 0)
+    if (Symbol.iterator in included)
+      for (const entry of included) if (!paths.has(entry)) enqueue(entry, 0)
   }
   const first = queue[0] ?? '/'
   let mode: CrawlMode = list ? 'list' : discovery.mode === 'sitemap' ? 'sitemap' : 'links'
@@ -329,8 +332,11 @@ export async function collect(
   let captured = 0
   let limited = !!scope || !!list
   let stop: CrawlStop | undefined
-  const note = (reason: CrawlStop) => {
-    limited = true
+  // Only a limit, the run time or an aborted crawl cut the run short. A skipped
+  // path, such as a robots refusal or a trap, keeps it complete unless a cut link
+  // list or sitemap may hide further pages.
+  const note = (reason: CrawlStop, cut = reason !== 'skipped') => {
+    if (cut) limited = true
     if (!stop || stopRank[reason] > stopRank[stop]) stop = reason
   }
   let count = 0
@@ -498,8 +504,7 @@ export async function collect(
           const wait = Math.min(throttlePauseLimit, reply.retryAfter ?? 1000)
           if (!reply.paced) throttled++
           const late = stopAt !== undefined && now + wait >= stopAt
-          const spent =
-            !reply.paced && (phasePaused + wait > pauseBudget || tries >= throttleTries)
+          const spent = !reply.paced && (phasePaused + wait > pauseBudget || tries >= throttleTries)
           if (late || spent) {
             if (!late && mode === 'links' && fallback) {
               // Rate limited links run: continue with the sitemap URLs only.
@@ -543,6 +548,7 @@ export async function collect(
                 technical.elapsed = Math.min(86_400_000, reply.elapsed ?? ms)
                 if (reply.headers !== undefined) technical.headers = reply.headers
               }
+              discovery.measure?.(reply.path, reply.html)
             } catch (error) {
               if (!(error instanceof PageBudgetExceeded)) throw error
               analysis = 'oversize'
@@ -580,13 +586,20 @@ export async function collect(
       if (!reply.ok) {
         // Keep verified pages if a later document is unavailable. A failed
         // start, cancellation or loss of permission still stops publication.
-        if (path !== first && (reply.reason === 'unreachable' || reply.reason === 'busy')) {
+        if (
+          path !== first &&
+          (reply.reason === 'unreachable' || reply.reason === 'busy' || reply.reason === 'dns')
+        ) {
           note('unreachable')
           break
         }
         if (
           path !== first &&
-          (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
+          (reply.reason === 'robots' ||
+            reply.reason === 'unsupported' ||
+            reply.reason === 'oversize' ||
+            // A link that redirects to another website is skipped, not followed.
+            reply.reason === 'redirect')
         ) {
           if (reply.reason === 'robots' && ++blocked <= blockedExamples) blockedPaths.push(path)
           note('skipped')
@@ -634,7 +647,7 @@ export async function collect(
       signals.set(reply.path, data.signals)
       const { facts, issues, links, limited: trimmed } = data
       if (listed.has(path)) facts.fromSitemap = true
-      if (trimmed) note('skipped')
+      if (trimmed) note('skipped', true)
       pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
       log.push(entry)
       // Only a links run follows links. Sitemap and list runs keep them as evidence.
@@ -654,7 +667,7 @@ export async function collect(
       edges.push(links.map((link) => ({ from, ...link })))
       captured += links.length
       if (captured > runLinkLimit) {
-        note('skipped')
+        note('skipped', true)
         balanceLinks(edges)
         captured = runLinkLimit
       }
@@ -681,7 +694,7 @@ export async function collect(
         if ('denied' in extra) return { ok: false, reason: 'denied' } as const
         const before = listed.size
         admitListed(extra)
-        if (extra.limited) note(extra.paths.size ? 'limit' : 'skipped')
+        if (extra.limited) note(extra.paths.size ? 'limit' : 'skipped', true)
         facts.sitemap = !extra.paths.size
           ? 'unavailable'
           : extra.limited

@@ -1,18 +1,15 @@
 import { useState, type ReactNode } from 'react'
-import { contentWordMinimum } from '@crawlfoundry/contracts/page-relations'
 import { DetailHeading } from './audit-detail-layout.tsx'
 import { auditSourceLabel } from './audit-source.ts'
 import { Rule, supportedProfiles, type AuditDetails } from '@crawlfoundry/contracts/evidence'
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
-import { FindingCards } from './findings.tsx'
+import { useFindingActions } from './findings.tsx'
+import { Measurement, advice } from './evidence.tsx'
 import { useSearchData } from './content-source.tsx'
-import { measuredWindow } from './monitor-report-data.ts'
-import { range } from './analytics-labels.ts'
 import { useAuditMonitoring } from './audit-performance.tsx'
 import { VisitorMeasurements } from './visitor-vitals-page.tsx'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import type { Observations } from '@crawlfoundry/contracts/evidence'
 import { Badge, Button, DataTable, Panel, Tabs, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage, type Search } from './context.ts'
 import { InspectionForPage } from './google-index-history.tsx'
@@ -21,288 +18,21 @@ import { useInsights, type Insight } from './audit-state.tsx'
 import { authorityScore } from './audit-depth.tsx'
 import { SourceOpportunities, needsSources } from './audit-opportunities.tsx'
 import { PageStepper } from './audit-page-nav.tsx'
-import { PageChecks, SeverityColumn } from './audit-page-checks.tsx'
+import { PageChecks } from './audit-page-checks.tsx'
+import { PageTechnical } from './audit-page-technical.tsx'
+import { PageAssets } from './audit-page-assets.tsx'
 import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
 import { agentBrief, indexability, pageChanges, severityCounts } from './audit-page-facts.ts'
 
-function ProofExamples({ heading, items }: { heading: string; items: [string, string][] }) {
-  const { t } = usePage()
-  return (
-    <>
-      <p className="audit-foot">
-        <strong>{heading}</strong> · {t('auProofLimit')}
-      </p>
-      <AuditFacts items={items} />
-    </>
-  )
-}
-
-function Metadata({ facts: f }: { facts: Observations }) {
-  const { t } = usePage()
-  const tech = f.technical
-  const matches = {
-    title: t('auTitle'),
-    description: t('auMeta'),
-    h1: 'H1',
-    content: t('auProofContent'),
-  }
-  return (
-    <Panel title={t('auEvidence')}>
-      <AuditFacts
-        items={[
-          ...(f.sitemap ? [['Sitemap', t(`auSitemap_${f.sitemap}`)] as [string, string]] : []),
-          ...(f.fromSitemap ? [[t('auFoundVia'), 'Sitemap'] as [string, string]] : []),
-          ...(f.renderFailure
-            ? [[t('auRenderReason'), t(`auRender_${f.renderFailure}`)] as [string, string]]
-            : []),
-          [t('auTitle'), f.title ?? (f.titles === 0 ? t('auMissing') : t('auUnmeasured'))],
-          [t('auTitleChars'), tech?.titleChars],
-          [t('auMeta'), f.description ?? (f.descriptions === 0 ? t('auMissing') : t('auUnmeasured'))],
-          [t('auMetaChars'), tech?.descriptionChars],
-          ['H1', f.headings],
-          [t('auLanguage'), tech?.lang ?? t(f.language ? 'yes' : 'no')],
-        ]}
-      />
-      {f.relations && (
-        <AuditFacts
-          items={[
-            [t('auOtherTitles'), f.relations.title],
-            [t('auOtherMeta'), f.relations.description],
-            [t('auOtherH1'), f.relations.h1],
-            [t('auOtherContent'), f.relations.content],
-          ].filter((pair): pair is [string, number] => typeof pair[1] === 'number')}
-        />
-      )}
-      {f.relations?.peers && (
-        <ProofExamples
-          heading={t('auProofMatching')}
-          items={f.relations.peers.map(({ path, fields }) => [
-            path,
-            fields.map((field) => matches[field]).join(' · '),
-          ])}
-        />
-      )}
-      {f.relations?.content && (
-        <p className="audit-foot sub">{t('auProofText', { count: contentWordMinimum })}</p>
-      )}
-    </Panel>
-  )
-}
-
-function Indexing({
-  facts: f,
-  auditId,
-  version,
-}: {
-  facts: Observations
-  auditId: AuditId
-  version: number | null
-}) {
-  const { t, site, openSite } = usePage()
-  const tech = f.technical
-  const target = tech?.canonicalPath
-  const redirects = f.relations?.redirects
-  return (
-    <Panel title={t('auIndex')}>
-      <AuditFacts
-        items={[
-          ['noindex', t(f.noindex ? 'yes' : 'no')],
-          ['nofollow', tech ? t(tech.nofollow ? 'yes' : 'no') : null],
-          [t('auCanonicalStatus'), tech ? t(`auCanonical_${tech.canonical}`) : f.canonicals],
-          [
-            t('auCanonicalTarget'),
-            target && target.length <= 64 ? (
-              <Button
-                variant="link"
-                className="audit-url"
-                aria-label={t('auCanonicalLookup') + ' · ' + target}
-                onClick={() =>
-                  openSite(site, '/audit', { ansicht: 'urls', report: auditId, term: target })
-                }
-              >
-                <bdi>{target}</bdi>
-              </Button>
-            ) : (
-              target
-            ),
-          ],
-          ...(target
-            ? [
-                [
-                  t('auCanonicalResult'),
-                  f.relations?.canonical ? t(`auTarget_${f.relations.canonical}`) : t('auNotCaptured'),
-                ] as [string, string],
-              ]
-            : []),
-          [t('auViewport'), tech ? t(tech.viewport ? 'yes' : 'no') : null],
-          // Older rule sets did not look for a meta refresh.
-          [t('auRefresh'), tech && version && version >= 4 ? t(tech.refresh ? 'yes' : 'no') : null],
-        ]}
-      />
-      {redirects && (
-        <ProofExamples
-          heading={t('auProofRedirects')}
-          items={redirects.map(({ path, hops }) => [path, t('auProofHops', { count: hops })])}
-        />
-      )}
-      <p className="audit-foot sub">{t('auIndexNote')}</p>
-    </Panel>
-  )
-}
-
-function ContentEvidence({ facts }: { facts: Observations }) {
-  const { t, locale } = usePage()
-  const content = facts.content
-  return (
-    <Panel title={t('auPrimaryContent')}>
-      {content ? (
-        <>
-          <AuditFacts
-            items={[
-              [t('auWords'), content.words.toLocaleString(locale)],
-              [t('auSentences'), content.sentences.toLocaleString(locale)],
-              [t('auParagraphs'), content.paragraphs.toLocaleString(locale)],
-              [
-                t('auLongest'),
-                content.paragraphs ? content.longestParagraph.toLocaleString(locale) : null,
-              ],
-              [t('auSubheadings'), content.subheadings],
-              [t('auLists'), content.lists],
-            ]}
-          />
-          <p className="audit-foot sub">{t('auContentNotice')}</p>
-        </>
-      ) : (
-        <p className="audit-foot sub">{t('auNotCaptured')}</p>
-      )}
-    </Panel>
-  )
-}
-
-function Resources({ facts }: { facts: Observations }) {
-  const { t } = usePage()
-  const tech = facts.technical
-  // Absent means the run did not measure status. Null means it tried without a usable response.
-  const status = (code: number | null) =>
-    code === null
-      ? t('faAssetUnmeasured')
-      : code < 300
-        ? 'HTTP ' + code
-        : 'HTTP ' +
-          code +
-          ' · ' +
-          t(
-            code < 400
-              ? 'faAssetRedirect'
-              : code === 401 || code === 403 || code === 407
-                ? 'faAssetRestricted'
-                : 'faAssetError',
-          )
-  const shown = facts.relations?.assets ?? []
-  const measured = shown.some((item) => item.httpStatus !== undefined)
-  // Only the shown examples count. Missing statuses and redirects are not error responses.
-  const codes = shown.flatMap((item) => (typeof item.httpStatus === 'number' ? [item.httpStatus] : []))
-  const errors = codes.filter((code) => code >= 400 && code < 600).length
-  return (
-    <Panel title={t('auResources')}>
-      <AuditFacts
-        items={[
-          [t('auImages'), tech?.images],
-          [t('auAltMissing'), facts.missingAlt],
-          [t('auEmptyAlt'), tech?.emptyAlt],
-          [t('auUnsized'), tech?.unsizedImages],
-          [t('auLazy'), tech?.lazyImages],
-          [t('auScripts'), tech?.scripts],
-          [t('auStylesheets'), tech?.stylesheets],
-        ]}
-      />
-      {facts.relations?.assets && (
-        <>
-          <ProofExamples
-            heading={t('auProofAsset')}
-            items={facts.relations.assets.map((item) => [
-              item.path,
-              [
-                ...(item.kind === 'image'
-                  ? [
-                      t(`auProofAlt_${item.alt}`),
-                      (item.width ?? '–') + ' × ' + (item.height ?? '–'),
-                      t(item.lazy ? 'auLazy' : 'auProofStandard'),
-                    ]
-                  : [t(item.kind === 'style' ? 'auProofStyle' : 'auProofScript')]),
-                ...(item.httpStatus === undefined ? [] : [status(item.httpStatus)]),
-              ].join(' · '),
-            ])}
-          />
-          {measured && (
-            <p className="audit-foot">
-              {codes.length
-                ? t('auProofStatusCount', { measured: codes.length, total: shown.length, errors })
-                : t('auProofStatusNone')}
-            </p>
-          )}
-          <p className="audit-foot sub">{t(measured ? 'auProofSourceMeasured' : 'auProofSource')}</p>
-          {measured && <p className="audit-foot sub">{t('faAssetNote')}</p>}
-        </>
-      )}
-      <p className="audit-foot sub">{t('auTechCaution')}</p>
-    </Panel>
-  )
-}
-
-function Languages({ facts }: { facts: Observations }) {
-  const { t } = usePage()
-  const tech = facts.technical
-  return (
-    <Panel title={t('auLanguages')}>
-      <AuditFacts
-        items={[
-          ['lang', tech?.lang ?? (facts.language ? t('auUnmeasured') : t('auMissing'))],
-          [t('auAlternates'), tech?.alternates],
-          ['x-default', tech ? t(tech.defaultAlternate ? 'yes' : 'no') : null],
-          [t('auInvalidAlternates'), tech?.invalidAlternates],
-          [t('auReturnLinks'), facts.relations?.hreflang?.checked],
-          [t('auMissingReturns'), facts.relations?.hreflang?.missing],
-          ...(facts.relations?.invalidTargets
-            ? [[t('auProofInvalid'), facts.relations.invalidTargets] as [string, number]]
-            : []),
-          ...(facts.relations?.openTargets
-            ? [[t('auProofOpen'), facts.relations.openTargets] as [string, number]]
-            : []),
-        ]}
-      />
-      {facts.relations?.alternates && (
-        <ProofExamples
-          heading={t('auProofLanguage')}
-          items={facts.relations.alternates.map(({ path, lang, state, missingReturn }) => [
-            path,
-            lang +
-              ' · ' +
-              t(
-                state === 'missing'
-                  ? 'auProofMissing'
-                  : state === 'open'
-                    ? 'auProofUnknown'
-                    : `auTarget_${state}`,
-              ) +
-              (missingReturn ? ' · ' + t('auProofMissing') : ''),
-          ])}
-        />
-      )}
-      {facts.relations?.unverified && <p className="audit-foot sub">{t('auProofUnverified')}</p>}
-      <p className="audit-foot sub">{t('auCodeNotice')}</p>
-    </Panel>
-  )
-}
-
-function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean }) {
+function ClickPath({ data }: { data: Insight<'page'> }) {
   const { t, site, openSite, locale } = usePage()
   const { route, page, auditId } = data
   const graph = page.graph
   const authority = graph?.authority
   return (
     <Panel
+      className="ax-path"
       title={t('auGraph')}
       tools={
         <div className="actions">
@@ -364,28 +94,6 @@ function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean 
           ]}
         />
       )}
-      {graph && graph.depth !== 0 && graph.contentSources !== undefined && (
-        <p className="audit-body">
-          {graph.sources
-            ? t('auReachPage', { sources: graph.sources, content: graph.contentSources }) +
-              ' ' +
-              t(
-                !graph.contentSources
-                  ? 'auReachNextNoContent'
-                  : graph.sources === 1
-                    ? 'auReachNextOneSource'
-                    : 'auReachPageFine',
-              )
-            : t(graph.fromSitemap ? 'auReachPageSitemap' : 'auReachPageNone')}
-        </p>
-      )}
-      {authority !== undefined && (
-        <p className="audit-body">
-          {t(authority === null ? 'auAuthorityPageNone' : 'auAuthorityPageNote')}
-          {partial && ' ' + t('auAuthoritySample')}
-        </p>
-      )}
-      <p className="audit-foot sub">{t('auInventoryLinksNote')}</p>
     </Panel>
   )
 }
@@ -492,7 +200,6 @@ function EarlierPages({ data }: { data: Insight<'page'> }) {
           },
         ]}
       />
-      <p className="audit-foot sub">{t('auTimelineInfo')}</p>
     </Panel>
   )
 }
@@ -529,6 +236,40 @@ function PageMeasurements({ path }: { path: string }) {
 
 type Detail = NonNullable<Search['auditDetail']>
 
+// One compact line per finding: severity, rule, evidence and the action on the right.
+function PageFindings({
+  findings,
+  auditId,
+  version,
+}: {
+  findings: AuditDetails['pages'][number]['findings']
+  auditId: AuditId
+  version: number | null
+}) {
+  const { t } = usePage()
+  const { error, action } = useFindingActions(auditId, findings.length > 0, version)
+  return (
+    <>
+      {error}
+      <Panel className="ax-findings">
+        {findings.map((item) => (
+          <div className={'ax-finding ' + (item.severity === 'error' ? 'red' : 'amber')} key={item.rule}>
+            <Badge tone={item.severity === 'error' ? 'red' : 'amber'} icon={item.severity}>
+              {t(item.severity === 'error' ? 'issueError' : 'issueWarning')}
+            </Badge>
+            <div className="ax-finding-main">
+              <strong>{t(item.rule)}</strong>
+              <Measurement value={item} />
+              <span className="sub">{t(advice(item.rule))}</span>
+            </div>
+            {action(item)}
+          </div>
+        ))}
+      </Panel>
+    </>
+  )
+}
+
 function CopyForAgent({
   url,
   page,
@@ -561,10 +302,12 @@ function CopyForAgent({
 function PageFigures({
   page,
   insight,
+  clicks,
   go,
 }: {
   page: AuditDetails['pages'][number]
   insight: PageInsight | undefined
+  clicks: number | undefined
   go: (detail: Detail) => void
 }) {
   const { t, locale } = usePage()
@@ -575,12 +318,14 @@ function PageFigures({
     value == null ? '–' : value.toLocaleString(locale)
   const items: [string, ReactNode, Tone, Detail][] = [
     [t('findings'), number(error + warning), error ? 'red' : warning ? 'amber' : 'teal', 'findings'],
-    [
-      t('httpShort'),
-      page.status ?? t('notMeasured'),
-      page.status && page.status >= 400 ? 'red' : 'teal',
-      'content',
-    ],
+    ...(page.status === null
+      ? []
+      : ([[t('httpShort'), page.status, page.status >= 400 ? 'red' : 'teal', 'content']] as [
+          string,
+          ReactNode,
+          Tone,
+          Detail,
+        ][])),
     [
       t('axIndexability'),
       state ? t(`axIndex_${state}`) : '–',
@@ -602,12 +347,22 @@ function PageFigures({
       'neutral',
       'links',
     ],
+    ...(clicks === undefined
+      ? []
+      : ([[t('auSearchClicks'), number(clicks), 'neutral', 'overview']] as [
+          string,
+          ReactNode,
+          Tone,
+          Detail,
+        ][])),
   ]
   return (
     <div className="ax-figures ax-page-figures">
       {items.map(([label, value, tone, detail]) => (
         <Button key={label} variant="ghost" className={'ax-figure ' + tone} onClick={() => go(detail)}>
-          <strong>{value}</strong>
+          <strong className={typeof value === 'string' && /\p{L}/u.test(value) ? 'ax-word' : undefined}>
+            {value}
+          </strong>
           <span>{label}</span>
         </Button>
       ))}
@@ -651,7 +406,10 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
       <p className="audit-foot sub">{t('auNoEntry')}</p>
     </Panel>
   )
-  const address = site.origin ? site.origin + page.path : page.path
+  // A public HTTPS crawl names its origin even when the workspace stores none.
+  const pageOrigin =
+    site.origin ?? (summary.source === 'http' && summary.publicHttps ? 'https://' + site.domain : null)
+  const address = pageOrigin ? pageOrigin + page.path : page.path
   const previous = query.data?.prior.find((item) => item.page)?.page
   const changes = insight && previous ? pageChanges(previous, insight).length : undefined
   const tech = facts?.technical
@@ -674,20 +432,17 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         }
         actions={
           <>
-            {site.origin && (
+            {pageOrigin && (
               <a className="btn plain" href={address} target="_blank" rel="noopener noreferrer">
                 {t('axOpenUrl')}
               </a>
             )}
             <CopyForAgent url={address} page={insight} checkedAt={summary.checkedAt} />
-            <Button icon="left" onClick={() => openSite(site, '/audit', list)}>
-              {t(depth ? 'auBackDepth' : origin ? 'auBackAffected' : 'backUrls')}
-            </Button>
+            <PageStepper auditId={auditId} urlId={page.urlId} />
           </>
         }
       />
-      <PageStepper auditId={auditId} urlId={page.urlId} />
-      <PageFigures page={page} insight={insight} go={go} />
+      <PageFigures page={page} insight={insight} clicks={report ? clicks : undefined} go={go} />
       <Tabs<Detail>
         label={t('auUrlTabs')}
         selected={detail}
@@ -708,25 +463,10 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
       />
       {detail === 'overview' &&
         (insight ? (
-          <div className="ax-overview">
-            <Panel className="ax-open" title={t('axOpenFindings')}>
-              <SeverityColumn page={insight} go={() => go('findings')} />
-            </Panel>
-            <Panel title={t('axCheckStatus')}>
-              <PageChecks data={query.data} page={insight} go={(id) => go(id ?? 'overview')} />
-            </Panel>
-          </div>
+          <PageChecks data={query.data} page={insight} go={(id) => go(id ?? 'overview')} />
         ) : (
           missing
         ))}
-      {detail === 'overview' && report && clicks !== undefined && (
-        <p className="sub">
-          <strong>
-            {t('auSearchClicks')} · {clicks.toLocaleString(locale)}
-          </strong>{' '}
-          {t('auClickScope', { range: range(t, locale, measuredWindow(report.current)) })}
-        </p>
-      )}
       {detail === 'overview' &&
         current &&
         site.modules?.includes('googleSearch') &&
@@ -735,7 +475,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         )}
       {detail === 'findings' &&
         (page.findings.length ? (
-          <FindingCards issues={page.findings} auditId={auditId} version={run.ruleVersion} />
+          <PageFindings findings={page.findings} auditId={auditId} version={run.ruleVersion} />
         ) : (
           <Panel>
             <p className="ax-empty">
@@ -745,10 +485,10 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         ))}
       {detail === 'links' && (
         <>
-          <FocusLists auditId={auditId} urlId={page.urlId} />
           {query.data ? (
             <>
-              <ClickPath data={query.data} partial={summary.coverage === 'partial'} />
+              <ClickPath data={query.data} />
+              <FocusLists auditId={auditId} urlId={page.urlId} />
               {needsSources(query.data.page) && (
                 <SourceOpportunities
                   key={auditId + '/' + page.urlId}
@@ -758,26 +498,32 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
               )}
             </>
           ) : (
-            missing
+            <>
+              <FocusLists auditId={auditId} urlId={page.urlId} />
+              {missing}
+            </>
           )}
         </>
       )}
       {detail === 'performance' && (
         <>
           {current && site.modules?.includes('monitoring') && <PageMeasurements path={page.path} />}
-          {facts ? <Resources facts={facts} /> : missing}
+          {facts ? (
+            <PageAssets
+              facts={facts}
+              origin={pageOrigin}
+              preview={{ workspaceId: site.workspaceId, auditId, urlId: page.urlId }}
+            />
+          ) : (
+            missing
+          )}
         </>
       )}
       {detail === 'structure' && (facts ? <MarkupExplanation facts={facts.structured} /> : missing)}
       {detail === 'history' && (query.data ? <EarlierPages data={query.data} /> : missing)}
       {detail === 'content' &&
-        (facts ? (
-          <div className="audit-two">
-            <Indexing auditId={auditId} facts={facts} version={run.ruleVersion} />
-            <Languages facts={facts} />
-            <Metadata facts={facts} />
-            <ContentEvidence facts={facts} />
-          </div>
+        (facts && insight ? (
+          <PageTechnical facts={facts} page={insight} auditId={auditId} version={run.ruleVersion} />
         ) : (
           missing
         ))}

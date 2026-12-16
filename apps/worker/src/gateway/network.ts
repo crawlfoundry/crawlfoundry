@@ -39,6 +39,22 @@ function linuxNetwork() {
   }
 }
 
+// A site crawl reaches any public website, so its routes cannot list reviewed
+// destinations. The process stays unprivileged without capabilities, with
+// no-new-privileges and a seccomp filter. Every connection goes to a validated
+// public IPv4 literal. The operator's packet filter should still drop private,
+// link-local, metadata and installation addresses (see docs/https-egress.md).
+export function verifySiteIsolation(state = linuxNetwork()) {
+  if (
+    !state.interfaces.length ||
+    !/^CapEff:\s+0+$/m.test(state.status) ||
+    !/^CapPrm:\s+0+$/m.test(state.status) ||
+    !/^NoNewPrivs:\s+1$/m.test(state.status) ||
+    !/^Seccomp:\s+2$/m.test(state.status)
+  )
+    throw new Error('Unexpected site crawl process')
+}
+
 // A dedicated point-to-point namespace, with no default, LAN or IPv6 route.
 // The operator's independent packet filter must also enforce protocol, port
 // and post-translation destinations. No network administration in this service.

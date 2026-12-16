@@ -118,18 +118,21 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
   }
   return (
     <>
-      <div className="actions">
-        <Select
-          label={t('selectRule')}
-          value={rule ?? ''}
-          options={[
-            { value: '', label: t('allRules') },
-            ...Rule.options.map((value) => ({ value, label: t(value) })),
-          ]}
-          change={(value) => update(value || undefined)}
-        />
-        {cursor && <Button onClick={() => update(rule)}>{t('firstPage')}</Button>}
-      </div>
+      {/* The finding index carries the rule choice in its own filter row. */}
+      {(rule || cursor) && (
+        <div className="actions">
+          <Select
+            label={t('selectRule')}
+            value={rule ?? ''}
+            options={[
+              { value: '', label: t('allRules') },
+              ...Rule.options.map((value) => ({ value, label: t(value) })),
+            ]}
+            change={(value) => update(value || undefined)}
+          />
+          {cursor && <Button onClick={() => update(rule)}>{t('firstPage')}</Button>}
+        </div>
+      )}
       {!rule && !cursor ? (
         <IssueIndex report={auditId} />
       ) : query.isError ? (

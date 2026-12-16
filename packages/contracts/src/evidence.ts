@@ -3,7 +3,7 @@ import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access
 import { AuditSummary } from './audit.ts'
 import { PageRelations } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
-import { PagePath, auditPageLimit } from './fetch.ts'
+import { PagePath, ProofPath, auditPageLimit } from './fetch.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -68,8 +68,9 @@ export const Rule = z.enum([
   'structured_untyped',
 ])
 export type Rule = z.infer<typeof Rule>
-// Earlier versions remain comparable for unchanged rules. See audit_rule_depth.sql.
-export const ruleVersion = 5
+// Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
+// Rule set 6 counts repeated links once and reports main text below 150 words.
+export const ruleVersion = 6
 // Review thresholds in Unicode code points and UTF-8 bytes. Character counts
 // alone do not prove a truncated search result.
 export const titleRange = { min: 10, max: 60 } as const
@@ -393,11 +394,32 @@ export const TechnicalFacts = z
 export type TechnicalFacts = z.infer<typeof TechnicalFacts>
 export const pageLinkLimit = 1_000
 const linkCount = z.int().positive().max(pageLinkLimit)
+// Rule set 6. A repeated link is one that a page carries only in navigation or
+// footer, or a content link to a target that at least a fifth of the pages
+// (minimum three) link from their content, such as a cookie notice.
+export const repeatedLinkShare = 0.2
+export const repeatedLinkMinimum = 3
+export const repeatedLinkLimit = 10
+export const RepeatedLinkState = z.enum(['broken', 'redirect', 'noindex', 'canonical', 'nofollow'])
+export type RepeatedLinkState = z.infer<typeof RepeatedLinkState>
+// A problem target of a repeated link and the number of pages that carry it.
+const repeatedLink = z.strictObject({
+  path: ProofPath,
+  pages: z.int().min(2).max(auditPageLimit),
+  states: z
+    .array(RepeatedLinkState)
+    .min(1)
+    .max(RepeatedLinkState.options.length)
+    .refine((items) => new Set(items).size === items.length),
+})
 // Rule set 5. Internal link counts of one page. `body` exists only when every
 // in-scope link of the page was captured, so a zero is conclusive. Target
 // counts compare distinct link addresses with the measured pages of the run.
 // `incoming` counts distinct measured source pages and exists only when every
 // measured page kept its complete link list. The start page has none.
+// Rule set 6. A repeated link enters the target and nofollow counts only of the
+// first page in crawl order that carries it. That page lists its problem
+// targets in `repeated` with the number of pages that carry the same link.
 export const LinkFacts = z.strictObject({
   body: z.int().min(0).max(pageLinkLimit).optional(),
   empty: linkCount.optional(),
@@ -409,6 +431,7 @@ export const LinkFacts = z.strictObject({
   noindex: linkCount.optional(),
   canonical: linkCount.optional(),
   incoming: z.int().min(0).max(auditPageLimit).optional(),
+  repeated: z.array(repeatedLink).min(1).max(repeatedLinkLimit).optional(),
 })
 export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.

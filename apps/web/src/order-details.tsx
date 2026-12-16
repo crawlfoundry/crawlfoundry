@@ -429,13 +429,32 @@ export function OrderDetails(props: Props) {
             <OrderStatusBadge status={order.status} />
           </div>
           <div className="sub">
-            <bdi>{site.organization}</bdi> · {t(orderOriginLabel(order.origin))}
+            <bdi>{site.organization}</bdi> · {t(orderOriginLabel(order.origin))} ·{' '}
+            {order.agent ? <bdi>{order.agent.client}</bdi> : t('odPerson')}
           </div>
         </div>
         {note && <p>{t(note)}</p>}
         <Charges order={order} />
         <dl className="confirmation">
           <Scope detail={d} />
+          <dt>{t('odTriggeredBy')}</dt>
+          <dd>
+            {order.agent ? (
+              <>
+                <bdi>{order.agent.client}</bdi> · {order.agent.kind.toUpperCase()}
+              </>
+            ) : (
+              t('odPerson')
+            )}
+          </dd>
+          {order.agent && (
+            <>
+              <dt>{t('odGrantId')}</dt>
+              <dd>
+                <code>{order.agent.id}</code>
+              </dd>
+            </>
+          )}
           <dt>{t('odCreated')}</dt>
           <dd>{displayDate(order.createdAt, locale)}</dd>
           {d.channel === 'audit' && d.startedAt !== null && (

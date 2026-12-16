@@ -1,4 +1,12 @@
-import type { LinkFacts, PageRecord } from '@crawlfoundry/contracts/evidence'
+import {
+  pageLinkLimit,
+  repeatedLinkLimit,
+  repeatedLinkMinimum,
+  repeatedLinkShare,
+  type LinkFacts,
+  type PageRecord,
+  type RepeatedLinkState,
+} from '@crawlfoundry/contracts/evidence'
 import {
   ProofPath,
   proofLimit,
@@ -27,6 +35,10 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     assets: [] as AssetProof[],
     // Distinct in-scope link addresses of the page. Null when the list was cut.
     links: null as string[] | null,
+    // Addresses of a complete list that occur only in navigation or footer,
+    // and the nofollow occurrences per address. Plain arrays for the journal.
+    layout: [] as string[],
+    nofollow: [] as [string, number][],
   }
 }
 export type PageSignals = ReturnType<typeof pageSignals>
@@ -195,9 +207,28 @@ export function applyPageRelations(
   linkGraph(pages, signals, visited, resolve)
 }
 
-const graphFields = ['broken', 'redirected', 'noindex', 'canonical', 'incoming'] as const
+const graphFields = ['broken', 'redirected', 'noindex', 'canonical', 'incoming', 'repeated'] as const
+type Target = { content: boolean; nofollow: number }
+// Distinct requested targets of a complete link list. A target counts as content
+// if any address resolving to it occurs outside navigation and footer.
+function targets(input: PageSignals, links: readonly string[], resolve: (path: string) => string) {
+  const layout = new Set(input.layout)
+  const nofollow = new Map(input.nofollow)
+  const result = new Map<string, Target>()
+  for (const link of links) {
+    const requested = resolve(link)
+    const target = result.get(requested) ?? { content: false, nofollow: 0 }
+    if (!layout.has(link)) target.content = true
+    target.nofollow += nofollow.get(link) ?? 0
+    result.set(requested, target)
+  }
+  return result
+}
+
 // Rule set 5. Compares each distinct link address with the measured page it
 // reached. Assigns a new object, so a checkpoint copy never changes the page.
+// Rule set 6. A repeated link (see LinkFacts) counts once, on the first page in
+// crawl order that carries it, so a footer link is one finding, not one per page.
 function linkGraph(
   pages: PageRecord[],
   signals: ReadonlyMap<string, PageSignals>,
@@ -206,33 +237,71 @@ function linkGraph(
 ) {
   const incoming = new Uint32Array(pages.length)
   let complete = true
-  const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
+  const lists: { source: number; targets: Map<string, Target> }[] = []
+  const content = new Map<string, number>()
   for (const [source, page] of pages.entries()) {
-    const links = page.facts && signals.get(page.path)?.links
+    const input = page.facts && signals.get(page.path)
     if (!page.facts) continue
-    if (!links) {
+    if (!input?.links) {
       complete = false
       continue
     }
+    const found = targets(input, input.links, resolve)
+    for (const [requested, target] of found)
+      if (target.content) content.set(requested, (content.get(requested) ?? 0) + 1)
+    lists.push({ source, targets: found })
+  }
+  const threshold = Math.max(repeatedLinkMinimum, Math.ceil(lists.length * repeatedLinkShare))
+  const repeats = (requested: string, target: Target) =>
+    !target.content || (content.get(requested) ?? 0) >= threshold
+  // The first page and the number of pages that carry each repeated link.
+  const shared = new Map<string, { first: number; pages: number }>()
+  for (const { source, targets } of lists)
+    for (const [requested, target] of targets) {
+      if (!repeats(requested, target)) continue
+      const group = shared.get(requested)
+      if (group) group.pages++
+      else shared.set(requested, { first: source, pages: 1 })
+    }
+  const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
+  for (const { source, targets } of lists) {
     const reached = new Set<number>()
+    const repeated: NonNullable<LinkFacts['repeated']> = []
     let broken = 0,
       redirected = 0,
       noindex = 0,
-      canonical = 0
-    for (const link of links) {
-      const requested = resolve(link)
+      canonical = 0,
+      nofollow = 0
+    for (const [requested, link] of targets) {
       const ordinal = visited.get(requested)
       const target = ordinal === undefined ? undefined : pages[ordinal]
-      if (ordinal === undefined || ordinal === source || !target) continue
-      reached.add(ordinal)
-      if (target.status >= 400) {
+      const known = ordinal !== undefined && ordinal !== source && !!target
+      if (known) reached.add(ordinal)
+      const group = repeats(requested, link) ? shared.get(requested) : undefined
+      if (group && group.first !== source) continue
+      const states: RepeatedLinkState[] = []
+      nofollow += link.nofollow
+      if (link.nofollow) states.push('nofollow')
+      if (known && target.status >= 400) {
         broken++
-        continue
+        states.push('broken')
+      } else if (known) {
+        if (target.path !== requested) {
+          redirected++
+          states.push('redirect')
+        }
+        if (target.facts?.noindex) {
+          noindex++
+          states.push('noindex')
+        }
+        const declared = target.facts?.technical?.canonical
+        if (declared === 'internal' || declared === 'external') {
+          canonical++
+          states.push('canonical')
+        }
       }
-      if (target.path !== requested) redirected++
-      if (target.facts?.noindex) noindex++
-      const declared = target.facts?.technical?.canonical
-      if (declared === 'internal' || declared === 'external') canonical++
+      if (group && group.pages > 1 && states.length && ProofPath.safeParse(requested).success)
+        repeated.push({ path: requested, pages: group.pages, states })
     }
     for (const ordinal of reached) incoming[ordinal] = (incoming[ordinal] ?? 0) + 1
     counts.set(source, {
@@ -240,12 +309,20 @@ function linkGraph(
       ...(redirected ? { redirected } : {}),
       ...(noindex ? { noindex } : {}),
       ...(canonical ? { canonical } : {}),
+      ...(nofollow ? { nofollow: Math.min(nofollow, pageLinkLimit) } : {}),
+      ...(repeated.length
+        ? {
+            repeated: repeated.toSorted((a, b) => b.pages - a.pages).slice(0, repeatedLinkLimit),
+          }
+        : {}),
     })
   }
   for (const [ordinal, page] of pages.entries()) {
     if (!page.facts) continue
     const base: LinkFacts = { ...page.facts.links }
     for (const field of graphFields) delete base[field]
+    // A complete list replaces the parser's nofollow count with the run's count.
+    if (counts.has(ordinal)) delete base.nofollow
     const links: LinkFacts = {
       ...base,
       ...counts.get(ordinal),

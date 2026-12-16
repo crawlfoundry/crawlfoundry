@@ -124,17 +124,17 @@ function TreeRow({
           )}
         </span>
         <span className="number">{number(row.issues)}</span>
-        <span className="number">
-          {row.errors === null ? (
-            '–'
-          ) : row.errors ? (
-            <Button variant="link" onClick={() => update({ ...filter, kind: 'errors' })}>
-              <Badge tone="red">{number(row.errors)}</Badge>
-            </Button>
-          ) : (
-            '0'
-          )}
-        </span>
+        {row.errors !== null && (
+          <span className="number">
+            {row.errors ? (
+              <Button variant="link" onClick={() => update({ ...filter, kind: 'errors' })}>
+                <Badge tone="red">{number(row.errors)}</Badge>
+              </Button>
+            ) : (
+              '0'
+            )}
+          </span>
+        )}
       </div>
       {open && folder && (
         <ul>
@@ -183,14 +183,14 @@ export function PageTree({ auditId }: { auditId: AuditId }) {
               </div>
             )}
           </div>
-          <div className="ax-tree">
+          <div className={'ax-tree' + (data.errors === null ? ' no-errors' : '')}>
             <div className="ax-tree-row ax-tree-head" aria-hidden="true">
               <span>{t('auDirectory')}</span>
               <span>{t('axShare')}</span>
               <span className="number">URLs</span>
               <span className="number">{t('auAffected')}</span>
               <span className="number">{t('findings')}</span>
-              <span className="number">{t('axErrorsShort')}</span>
+              {data.errors !== null && <span className="number">{t('axErrorsShort')}</span>}
             </div>
             <ul aria-label={t('axTree')}>
               {data.rows.map((row) => (

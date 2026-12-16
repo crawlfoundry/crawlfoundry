@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { OrganizationId, WorkspaceId } from './access.ts'
 
-// A site with a confirmed public owner check may crawl up to auditPageLimit pages.
-// Every other start (sample, preview, lab approval) stays at unverifiedPageLimit.
+// A crawl of the public website stored in a workspace accepts up to auditPageLimit
+// pages, with or without the optional owner proof. Local samples, previews and lab
+// approvals stay at unverifiedPageLimit.
 export const auditPageLimit = 5000
 export const unverifiedPageLimit = 100
 export const defaultPageLimit = 500
@@ -74,7 +75,8 @@ export const PublicHttpsProfile = PublicHttpsBinding.extend({
   cadence: PublicCadence.optional(),
 })
 export type PublicHttpsProfile = z.infer<typeof PublicHttpsProfile>
-export type BrowserStatus = 'offline' | 'socket' | 'http' | HttpsProfile | PublicHttpsProfile
+// 'public' is a fetch service that takes the origin of each site crawl from its job.
+export type BrowserStatus = 'offline' | 'socket' | 'http' | 'public' | HttpsProfile | PublicHttpsProfile
 // This exact operator-placed resource is never part of an audit or a report.
 export const verificationPath = '/crawl-foundry-verification.txt'
 export const verificationDigest = z.string().regex(/^[0-9a-f]{64}$/)
@@ -135,6 +137,24 @@ export function assetKey(path: string) {
 export const assetRequestLimit = 8
 export const assetRequestWindow = 12_000
 
+// An image preview requests one stored raster image of a run. SVG is refused because
+// it can carry script and external references. The bytes pass through memory only.
+export const ImageRequestPath = AssetPath.refine((path) => /\.(?:png|jpe?g|webp|avif|gif)$/i.test(path))
+export const ImageType = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'])
+export type ImageType = z.infer<typeof ImageType>
+export const imagePreviewBytes = 1_572_864
+// The type a file's leading bytes prove. The declared type alone never counts.
+export function sniffImage(bytes: Uint8Array): ImageType | undefined {
+  const at = (offset: number, text: string) =>
+    [...text].every((char, i) => bytes[offset + i] === char.charCodeAt(0))
+  if (bytes[0] === 0x89 && at(1, 'PNG\r\n\x1a\n')) return 'image/png'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (at(0, 'GIF87a') || at(0, 'GIF89a')) return 'image/gif'
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp'
+  if (at(4, 'ftypavif') || at(4, 'ftypavis')) return 'image/avif'
+  return undefined
+}
+
 // Paths are readable literal prefixes of at most 128 encoded characters. The
 // bridge bounds a fetch request by fetchRequestBytes, which fits the largest scope.
 export const includeLimit = 50
@@ -177,7 +197,7 @@ export function withinCrawl(scope: CrawlScope | undefined, path: string, resourc
   }
   return !scope.exclude?.some(matches) && (resource || !scope.include || scope.include.some(matches))
 }
-const Resource = z.enum(['script', 'sitemap', 'asset']).optional()
+const Resource = z.enum(['script', 'sitemap', 'asset', 'image']).optional()
 // Only renderer scripts and sitemaps may lie outside the include rules. Pages and
 // asset status requests stay within them. Exclusions always apply.
 export function includeExempt(resource: z.infer<typeof Resource>) {
@@ -191,7 +211,8 @@ export const FetchJob = z
     path: PagePath,
     binding: z.union([HttpsBinding, PublicHttpsBinding]).optional(),
     verification: verificationDigest.optional(),
-    // 'asset' reads only the HTTP status of one stored static file. Public routes only.
+    // 'asset' reads only the HTTP status of one stored static file. 'image' reads the
+    // bytes of one stored raster image for a preview. Public routes only.
     resource: Resource,
     scope: CrawlScope.optional(),
   })
@@ -205,9 +226,11 @@ export const FetchJob = z
         (!resource ||
           (resource === 'asset'
             ? AssetRequestPath.safeParse(path).success
-            : resource === 'script'
-              ? /\.m?js$/i.test(path)
-              : /\.xml$/i.test(path))) &&
+            : resource === 'image'
+              ? ImageRequestPath.safeParse(path).success && !scope
+              : resource === 'script'
+                ? /\.m?js$/i.test(path)
+                : /\.xml$/i.test(path))) &&
         localLink(path, origin, '/') === path &&
         withinCrawl(scope, path, includeExempt(resource))),
   )
@@ -220,6 +243,9 @@ export const FetchFailure = z.enum([
   'interrupted',
   'unsupported',
   'busy',
+  // Site crawls only: the name has no public address, or a redirect leaves the origin.
+  'dns',
+  'redirect',
 ])
 export const ContentSecurityPolicies = z
   .array(
@@ -260,14 +286,29 @@ export const Fetched = z.discriminatedUnion('ok', [
       // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
       elapsed: z.int().min(0).max(86_400_000).optional(),
       headers: z.int().min(0).max(31).optional(),
+      // The proven type and base64 bytes of an image preview. Never stored by anyone.
+      image: z
+        .strictObject({
+          type: ImageType,
+          data: z.base64().max(Math.ceil(imagePreviewBytes / 3) * 4),
+        })
+        .optional(),
     })
-    .refine((v) =>
-      (v.headers === undefined || (v.status === 200 && !v.asset)) &&
-      (v.asset
-        ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
-        : v.status === 200
-          ? new TextEncoder().encode(v.html).byteLength <= 524288
-          : v.status >= 400 && v.html === '' && !v.csp && !v.robots),
+    .refine(
+      (v) =>
+        (!v.image ||
+          (v.status === 200 &&
+            v.html === '' &&
+            !v.asset &&
+            !v.csp &&
+            !v.robots &&
+            v.headers === undefined)) &&
+        (v.headers === undefined || (v.status === 200 && !v.asset)) &&
+        (v.asset
+          ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
+          : v.status === 200
+            ? new TextEncoder().encode(v.html).byteLength <= 524288
+            : v.status >= 400 && v.html === '' && !v.csp && !v.robots),
     ),
   // 'throttled' carries the pause the gateway keeps for the host after a 429 or
   // 503, or the wait for a free slot or token under a strict crawl delay. The

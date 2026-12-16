@@ -137,6 +137,7 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
     {
       id: 'duration',
       title: t('auRunDurationShort'),
+      header: <span title={t('auElapsedHint')}>{t('auRunDurationShort')}</span>,
       numeric: true,
       sort: (r) => (r.run ? r.run.checkedAt - r.job.createdAt : -1),
       display: ({ job, run }) => (run ? elapsed(job.createdAt, run.checkedAt, locale) : '–'),
@@ -152,7 +153,6 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
         rows={jobs}
         empty={<Notice title={t('emptyJobs')} />}
       />
-      <p className="audit-foot sub">{t('auElapsedHint')}</p>
     </>
   )
 }

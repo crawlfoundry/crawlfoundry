@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   OrderQuery,
@@ -6,6 +6,8 @@ import {
   OrderOrigin,
   OrderStatus,
   type Order,
+  type OrderAgentFilter,
+  type OrderConnection,
 } from '@crawlfoundry/contracts/orders'
 import { Button, Loading, Notice, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
@@ -19,8 +21,71 @@ import {
   orderTitle,
 } from './order-details.tsx'
 
+const emptyAgents: OrderConnection[] = []
+
+type AgentFilterState = {
+  session: string | undefined
+  selected: OrderAgentFilter | undefined
+  agents: OrderConnection[]
+  known: Map<string, OrderConnection>
+}
+
+let agentStore: AgentFilterState = {
+  session: undefined,
+  selected: undefined,
+  agents: emptyAgents,
+  known: new Map(),
+}
+const agentListeners = new Set<() => void>()
+const subscribeAgentStore = (listener: () => void) => {
+  agentListeners.add(listener)
+  return () => {
+    agentListeners.delete(listener)
+  }
+}
+const getAgentStore = () => agentStore
+const emitAgentStore = () => {
+  for (const listener of agentListeners) listener()
+}
+const sameAgents = (a: OrderConnection[], b: OrderConnection[]) =>
+  a.length === b.length &&
+  a.every(
+    (entry, i) => entry.id === b[i]?.id && entry.client === b[i]?.client && entry.kind === b[i]?.kind,
+  )
+
+function setSelectedAgent(session: string, selected?: OrderAgentFilter) {
+  if (agentStore.session === session && agentStore.selected === selected) return
+  agentStore =
+    agentStore.session === session
+      ? { ...agentStore, selected }
+      : { session, selected, agents: emptyAgents, known: new Map() }
+  emitAgentStore()
+}
+
+function syncAgentStore(active: boolean, session: string, agents: OrderConnection[]) {
+  if (!active) {
+    if (agentStore.selected === undefined && !agentStore.agents.length && !agentStore.known.size) return
+    agentStore = { session, selected: undefined, agents: emptyAgents, known: new Map() }
+    emitAgentStore()
+    return
+  }
+  const sameSession = agentStore.session === session
+  if (sameSession && sameAgents(agentStore.agents, agents)) return
+  const known = sameSession ? new Map(agentStore.known) : new Map<string, OrderConnection>()
+  for (const agent of agents) known.set(agent.id, agent)
+  agentStore = {
+    session,
+    selected: sameSession ? agentStore.selected : undefined,
+    agents,
+    known,
+  }
+  emitAgentStore()
+}
+
 export function useOrders(active: boolean) {
   const { data, site, filterText, search, generation, feed, t, path, go } = usePage()
+  const agentState = useSyncExternalStore(subscribeAgentStore, getAgentStore, getAgentStore)
+  const selectedAgent = agentState.session === data.identity.session ? agentState.selected : undefined
   const query = OrderQuery.safeParse({
     view: data.view,
     organizationId: path === '/organisation' ? site.organizationId : search.org,
@@ -29,6 +94,7 @@ export function useOrders(active: boolean) {
     status: search.status,
     kind: search.dienst,
     origin: search.ausloeser,
+    agent: selectedAgent,
     mine: search.zuordnung === 'mine' ? true : undefined,
     cursor: search.position,
   })
@@ -57,6 +123,14 @@ export function useOrders(active: boolean) {
     }
   }, [active, conflict, feed, search.position, query.success])
   const result = active && !request.isError && query.success ? request.data : null
+  const agents = result?.agents ?? emptyAgents
+  useEffect(() => {
+    syncAgentStore(active, data.identity.session, agents)
+  }, [active, data.identity.session, agents])
+  useEffect(
+    () => () => syncAgentStore(false, data.identity.session, emptyAgents),
+    [data.identity.session],
+  )
   const counts: Record<string, number | undefined> = result?.counts ?? {}
   return {
     rows: result?.rows ?? [],
@@ -87,7 +161,21 @@ export function useOrders(active: boolean) {
 }
 
 export function OrderFilters({ change }: { change: (patch: Search) => void }) {
-  const { search, t } = usePage()
+  const { data, search, t } = usePage()
+  const agentState = useSyncExternalStore(subscribeAgentStore, getAgentStore, getAgentStore)
+  const selectedAgent = agentState.session === data.identity.session ? agentState.selected : undefined
+  const list = [...(agentState.session === data.identity.session ? agentState.agents : emptyAgents)]
+  if (
+    selectedAgent &&
+    selectedAgent !== 'person' &&
+    selectedAgent !== 'connection' &&
+    !list.some((agent) => agent.id === selectedAgent)
+  ) {
+    const saved = agentState.known.get(selectedAgent)
+    if (saved) list.push(saved)
+  }
+  const clientCounts = new Map<string, number>()
+  for (const agent of list) clientCounts.set(agent.client, (clientCounts.get(agent.client) ?? 0) + 1)
   return (
     <>
       <Select<OrderKind | ''>
@@ -116,6 +204,26 @@ export function OrderFilters({ change }: { change: (patch: Search) => void }) {
           ...OrderOrigin.options.map((value) => ({ value, label: t(orderOriginLabel(value)) })),
         ]}
         change={(value) => change({ ausloeser: value || undefined })}
+      />
+      <Select
+        label={t('odTriggeredBy')}
+        value={selectedAgent ?? ''}
+        options={[
+          { value: '', label: t('odAllSources') },
+          { value: 'person', label: t('odPerson') },
+          { value: 'connection', label: t('odConnections') },
+          ...list.map((agent) => ({
+            value: agent.id,
+            label:
+              (clientCounts.get(agent.client) ?? 0) > 1
+                ? `${agent.client} (${agent.kind.toUpperCase()} · ${agent.id.slice(0, 8)})`
+                : agent.client,
+          })),
+        ]}
+        change={(value) => {
+          setSelectedAgent(data.identity.session, value || undefined)
+          if (search.position) change({ position: undefined })
+        }}
       />
       <Select<'mine' | ''>
         label={t('odAssignment')}
@@ -168,6 +276,7 @@ export function OrderRows({ rows }: { rows: Order[] }) {
           target,
           rival && t('mrGapFor', { rival }),
           t(orderOriginLabel(order.origin)),
+          order.agent ? order.agent.client : t('odPerson'),
           slot !== undefined && t('odScheduled') + ' ' + displayDate(slot, locale),
           short,
         ]

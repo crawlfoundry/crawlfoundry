@@ -5,7 +5,9 @@ import { test } from 'node:test'
 import {
   Rule as Rules,
   largeHtmlBytes,
+  repeatedLinkMinimum,
   ruleCategory,
+  ruleVersion,
   ruleLevel,
   ruleSeverity,
   type Observations,
@@ -43,7 +45,11 @@ async function audit(pages: Record<string, Item>) {
   return (path: string) => {
     const page = result.details.pages.find((p) => p.path === path)
     assert.ok(page, path)
-    return { rules: page.issues.map((i) => i.rule), relations: page.facts?.relations }
+    return {
+      rules: page.issues.map((i) => i.rule),
+      relations: page.facts?.relations,
+      links: page.facts?.links,
+    }
   }
 }
 const has = (rules: Rule[], rule: Rule) => rules.includes(rule)
@@ -220,8 +226,26 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     'utf8',
   )
   assert.match(sql, new RegExp("\\{content,words\\}'\\)::integer>=" + contentWordMinimum + '\\b'))
-  assert.match(sql, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
   assert.match(sql, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,4,/)
+  const template = await readFile(
+    new URL('../../packages/database/migrations/audit_rule_template.sql', import.meta.url),
+    'utf8',
+  )
+  assert.equal(ruleVersion, 6)
+  assert.match(template, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
+  assert.match(template, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,6,/)
+  // Rule set 6 changes the link target counts and the thin threshold only.
+  const changed = ['link_broken', 'link_redirect', 'link_noindex', 'link_canonical', 'link_nofollow']
+  const comparable = /earlier IN \(5,6\) AND later IN \(5,6\) AND k IN \(([^)]*)\)/
+    .exec(template)?.[1]
+    ?.match(/[a-z_]+/g)
+  assert.deepEqual(
+    comparable?.toSorted(),
+    Rules.options
+      .slice(Rules.options.indexOf('title_long'))
+      .filter((rule) => !changed.includes(rule))
+      .toSorted(),
+  )
   const depth = await readFile(
     new URL('../../packages/database/migrations/audit_rule_depth.sql', import.meta.url),
     'utf8',
@@ -361,4 +385,174 @@ await test('rule set 5 metadata, sitemap and markup checks use stored observatio
   assert.ok(rules(long).includes('title_long') && rules(long).includes('description_long'))
   // Older captures never report a rule of set 5.
   assert.deepEqual(rules(base, 4), ['noindex'])
+})
+
+await test('rule set 6 counts a repeated link once and content links per page', async () => {
+  const link = (path: string, text: string, extra = '') =>
+    '<a href="' + path + '"' + extra + '>' + text + '</a>'
+  // Navigation and footer on every page, plus a cookie notice that is plain content.
+  const frame =
+    '<nav>' +
+    link('/old', 'Alt') +
+    link('/partner', 'Partner', ' rel="nofollow"') +
+    '</nav>' +
+    '<div class="consent">' +
+    link('/cookies', 'Cookie-Einstellungen') +
+    '</div>' +
+    '<footer>' +
+    link('/cancel', 'Vertrag kündigen') +
+    '</footer>'
+  const page = (title: string, inner = '') =>
+    head(title, frame) + '<main><p>' + 'Garten '.repeat(contentWordMinimum) + inner + '</p></main>'
+  const hidden = head('Intern', '<meta name="robots" content="noindex">')
+  const read = await audit({
+    '/': page('Gartenstudio Start', link('/a', 'Fahrräder')),
+    '/a': page('Fahrräder im Überblick', link('/intern', 'Intern')),
+    '/b': page('Zubehör und Ersatzteile', link('/intern', 'Intern')),
+    '/c': page('Werkstatt und Service'),
+    '/d': page('Kontakt und Anfahrt'),
+    '/new': page('Neue Adresse'),
+    '/old': { redirect: '/new', hops: 1 },
+    '/partner': page('Partner und Marken'),
+    '/cookies': hidden,
+    '/cancel': hidden,
+    '/intern': hidden,
+  })
+  const home = read('/')
+  for (const rule of ['link_noindex', 'link_redirect', 'link_nofollow'] as const)
+    assert.ok(has(home.rules, rule), rule)
+  assert.equal(home.links?.noindex, 2)
+  assert.deepEqual(home.links?.repeated, [
+    { path: '/old', pages: 7, states: ['redirect'] },
+    { path: '/partner', pages: 7, states: ['nofollow'] },
+    { path: '/cookies', pages: 7, states: ['noindex'] },
+    { path: '/cancel', pages: 7, states: ['noindex'] },
+  ])
+  // Other pages carry the same links but are not reported again.
+  for (const path of ['/c', '/d', '/new']) {
+    const other = read(path)
+    for (const rule of ['link_noindex', 'link_redirect', 'link_nofollow'] as const)
+      assert.ok(!has(other.rules, rule), path + ' ' + rule)
+    assert.equal(other.links?.repeated, undefined)
+  }
+  // A content link on fewer than three pages counts on each of them.
+  assert.ok(repeatedLinkMinimum > 2)
+  for (const path of ['/a', '/b']) {
+    const other = read(path)
+    assert.ok(has(other.rules, 'link_noindex'), path)
+    assert.equal(other.links?.noindex, 1)
+    assert.ok(!has(other.rules, 'link_redirect'), path)
+  }
+  // Incoming links still count every page that carries the template.
+  assert.equal(read('/new').links?.incoming, 6)
+})
+
+await test('rule set 6 reports main text below 150 words, older captures keep 50', async () => {
+  assert.equal(thinContentWords, 150)
+  const read = await audit({
+    '/': head('Start') + words(thinContentWords),
+    '/short': head('Kurz') + words(thinContentWords - 1),
+    '/medium': head('Mittel') + words(80),
+  })
+  assert.ok(!has(read('/').rules, 'content_thin'))
+  assert.ok(has(read('/short').rules, 'content_thin'))
+  assert.ok(has(read('/medium').rules, 'content_thin'))
+  // A queued capture of rule set 5 is rechecked with its own threshold.
+  const facts: Observations = {
+    titles: 1,
+    title: 'Mittel',
+    headings: 1,
+    descriptions: 1,
+    description: 'Mittel',
+    language: true,
+    missingAlt: 0,
+    noindex: false,
+    canonicals: 0,
+    technical: {
+      canonical: 'none',
+      canonicalPath: null,
+      lang: 'de',
+      alternates: 0,
+      invalidAlternates: 0,
+      defaultAlternate: false,
+      nofollow: false,
+      viewport: true,
+      images: 0,
+      emptyAlt: 0,
+      unsizedImages: 0,
+      lazyImages: 0,
+      scripts: 0,
+      stylesheets: 0,
+      titleChars: 6,
+      descriptionChars: 6,
+    },
+    content: {
+      words: 80,
+      sentences: 1,
+      paragraphs: 1,
+      longestParagraph: 80,
+      subheadings: 0,
+      lists: 0,
+      main: true,
+    },
+  }
+  const thin = (version: number) =>
+    has(
+      check(facts, version).map((i) => i.rule),
+      'content_thin',
+    )
+  assert.equal(thin(6), true)
+  assert.equal(thin(5), false)
+  assert.equal(thin(4), false)
+})
+
+await test('coverage is partial only when the page limit, run time or an abort cut the run', async () => {
+  const pages: Record<string, string> = {
+    '/': head('Start', '<a href="/a">A</a><a href="/b">B</a><a href="/blocked">C</a>'),
+    '/a': head('Seite A'),
+    '/b': head('Seite B'),
+  }
+  const fetch = ({ path }: { path: string }) =>
+    Promise.resolve(
+      pages[path] === undefined
+        ? ({ ok: false, reason: 'robots' } as const)
+        : { ok: true as const, path, redirects: 0, status: 200, html: pages[path] },
+    )
+  const small = await collect(
+    'https://studio.example',
+    randomUUID(),
+    100,
+    fetch,
+    new AbortController().signal,
+    {},
+  )
+  assert.ok(small.ok)
+  assert.equal(small.details.pages.length, 3)
+  // A site below the page limit with a skipped path is still complete.
+  assert.equal(small.crawl.stop, 'skipped')
+  assert.equal(small.coverage, 'complete')
+  const cut = await collect(
+    'https://studio.example',
+    randomUUID(),
+    2,
+    fetch,
+    new AbortController().signal,
+    {},
+  )
+  assert.ok(cut.ok)
+  assert.equal(cut.crawl.stop, 'limit')
+  assert.equal(cut.coverage, 'partial')
+  const late = await collect(
+    'https://studio.example',
+    randomUUID(),
+    100,
+    fetch,
+    new AbortController().signal,
+    {
+      stopAt: Date.now() - 1,
+    },
+  )
+  assert.ok(late.ok)
+  assert.equal(late.crawl.stop, 'time')
+  assert.equal(late.coverage, 'partial')
 })

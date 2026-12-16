@@ -3,18 +3,34 @@ import { z } from 'zod'
 import { OrderId } from '@crawlfoundry/contracts/keyword-orders'
 import { type CampaignWindow, historyKeywords } from '@crawlfoundry/contracts/rank-campaigns'
 import {
+  type BulkFilter,
+  bulkLimit,
   comparisonLimit,
   ComparisonRow,
   type ComparisonQuery,
+  type CreateListInput,
   historyLimit,
   KeywordId,
   Keyword,
+  KeywordList,
+  type KeywordMatrixQuery,
   Library,
   KeywordRow,
   type KeywordResultsQuery,
+  type ListCondition,
+  ListId,
+  listLimit,
+  ListName,
+  ListRules,
   Position,
+  type Priority,
   Reading,
   type ReadingInput,
+  SavedView,
+  SavedViewId,
+  savedViewLimit,
+  type SaveViewInput,
+  type UpdateListInput,
   Description,
   pageSize,
   normalize,
@@ -36,6 +52,8 @@ const columns = {
   engine: k.engine,
   location: sql<string | null>`nullif(${k.location},'')`,
   topic: k.topic,
+  targetPage: sql<string | null>`target_page`,
+  priority: sql<Priority | null>`priority`,
   lists: k.lists,
   source: k.source,
   adoptedAt: k.adoptedAt,
@@ -86,24 +104,57 @@ export async function add(
 }
 
 export async function replace(tx: Tx, s: Scope, entry: Keyword, now: number) {
-  const rows = await tx
-    .update(k)
-    .set({
+  const rows = await tx.execute(sql`UPDATE data.keyword
+    SET lists=${sql.param(entry.lists)}::text[],
+      tracked=${entry.tracked},
+      topic=${entry.topic},
+      target_page=${entry.targetPage ?? null},
+      priority=${entry.priority ?? null},
+      updated_at=greatest(created_at,${now}),
+      version=version+1
+    WHERE workspace_id=${s.site} AND id=${entry.id} AND version=${entry.version}
+    RETURNING id`)
+  return rows.rows.length === 1
+}
+export async function replaceBatch(tx: Tx, s: Scope, entries: Keyword[], now: number) {
+  let updated = 0
+  for (let i = 0; i < entries.length; i += 500) {
+    const chunk = entries.slice(i, i + 500).map((entry) => ({
+      id: entry.id,
+      version: entry.version,
       lists: entry.lists,
       tracked: entry.tracked,
       topic: entry.topic,
-      updatedAt: now,
-      version: entry.version + 1,
-    })
-    .where(and(eq(k.workspaceId, s.site), eq(k.id, entry.id), eq(k.version, entry.version)))
-    .returning({ id: k.id })
-  return rows.length === 1
+      target_page: entry.targetPage ?? null,
+      priority: entry.priority ?? null,
+    }))
+    const res = await tx.execute(sql`UPDATE data.keyword k
+      SET lists=ARRAY(SELECT jsonb_array_elements_text(v.lists)),
+        tracked=v.tracked,
+        topic=v.topic,
+        target_page=v.target_page,
+        priority=v.priority,
+        updated_at=greatest(k.created_at,${now}),
+        version=k.version+1
+      FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb)
+        AS v(id uuid,version integer,lists jsonb,tracked boolean,topic text,target_page text,priority text)
+      WHERE k.workspace_id=${s.site} AND k.id=v.id AND k.version=v.version
+      RETURNING k.id`)
+    if (res.rows.length !== chunk.length) return -1
+    updated += res.rows.length
+  }
+  return updated
 }
 export async function remove(tx: Tx, s: Scope, ids: KeywordId[]) {
-  const result = await tx.execute(
-    sql`SELECT data.erase_keywords(${s.site},${sql.param(ids)}::uuid[]) AS erased`,
-  )
-  return result.rows[0]?.erased === true
+  if (ids.length === 0) return false
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100)
+    const result = await tx.execute(
+      sql`SELECT data.erase_keywords(${s.site},${sql.param(batch)}::uuid[]) AS erased`,
+    )
+    if (result.rows[0]?.erased !== true) return false
+  }
+  return true
 }
 
 export async function record(
@@ -151,7 +202,7 @@ const readingProjection = sql`jsonb_build_object('kind',kind,'observedAt',observ
 const positionProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',landing,'depth',depth)
  || CASE WHEN value ? 'features' THEN jsonb_build_object('features',value->'features') ELSE '{}'::jsonb END`
 const compactProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',nullif(landing,''),'depth',depth,'compact',true)`
-const keywordProjection = sql`k.id,k.phrase,k.topic,k.source,k.adopted_at AS "adoptedAt",k.market,k.language,k.device,nullif(k.location,'') AS location,k.engine,k.lists,
+const keywordProjection = sql`k.id,k.phrase,k.topic,k.target_page AS "targetPage",k.priority,k.source,k.adopted_at AS "adoptedAt",k.market,k.language,k.device,nullif(k.location,'') AS location,k.engine,k.lists,
  k.tracked,k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.version`
 const projection = sql`${keywordProjection},m.metrics,p.latest AS position,p.prior AS previous`
 function rankReadings(s: Scope, since?: number, depth?: number) {
@@ -244,6 +295,8 @@ const latestOrganic = sql`(p.latest->>'organic')::int`
 const priorOrganic = sql`(p.prior->>'organic')::int`
 const volume = sql`(m.metrics#>>'{value,volume}')::bigint`
 const difficulty = sql`(m.metrics#>>'{value,difficulty}')::int`
+const intentCol = sql`m.metrics#>>'{value,intent}'`
+const priorityScore = sql`CASE k.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 END`
 const comparable = sql`p.latest->>'source'=p.prior->>'source' AND p.latest->>'depth'=p.prior->>'depth'`
 const focuses = {
   tracked: sql`k.tracked`,
@@ -256,19 +309,108 @@ const focuses = {
   down: sql`${comparable} AND ${latestOrganic}>${priorOrganic}`,
   new: sql`${comparable} AND ${priorOrganic} IS NULL AND ${latestOrganic} IS NOT NULL`,
 }
-export async function library(tx: Tx, s: Scope, q: Filter) {
+function numericSql(
+  expr: SQL,
+  c: { operator: 'gte' | 'lte' | 'eq'; value: number } | { operator: 'missing' | 'present' },
+): SQL {
+  switch (c.operator) {
+    case 'missing':
+      return sql`${expr} IS NULL`
+    case 'present':
+      return sql`${expr} IS NOT NULL`
+    case 'gte':
+      return sql`${expr}>=${c.value}`
+    case 'lte':
+      return sql`${expr}<=${c.value}`
+    case 'eq':
+      return sql`${expr}=${c.value}`
+  }
+}
+function conditionSql(c: ListCondition): SQL {
+  switch (c.field) {
+    case 'phrase':
+      if (c.operator === 'contains') return sql`strpos(k.normalized,${normalize(c.value)})>0`
+      if (c.operator === 'not_contains') return sql`strpos(k.normalized,${normalize(c.value)})=0`
+      return sql`k.normalized=${normalize(c.value)}`
+    case 'volume':
+      return numericSql(volume, c)
+    case 'difficulty':
+      return numericSql(difficulty, c)
+    case 'position':
+      return numericSql(latestOrganic, c)
+    case 'intent':
+      if (c.operator === 'missing') return sql`${intentCol} IS NULL`
+      if (c.operator === 'in') return sql`${intentCol}=ANY(${sql.param(c.values)}::text[])`
+      return sql`(${intentCol} IS NULL OR NOT (${intentCol}=ANY(${sql.param(c.values)}::text[])))`
+    case 'origin':
+      if (c.operator === 'in') return sql`k.source=ANY(${sql.param(c.values)}::text[])`
+      return sql`NOT (k.source=ANY(${sql.param(c.values)}::text[]))`
+  }
+}
+function rulesClause(rules: ListRules): SQL {
+  const sep = rules.match === 'all' ? sql` AND ` : sql` OR `
+  return sql`(${sql.join(rules.conditions.map(conditionSql), sep)})`
+}
+const bandClauses = {
+  top3: sql`${latestOrganic}<=3`,
+  pos4_10: sql`${latestOrganic} BETWEEN 4 AND 10`,
+  pos11_20: sql`${latestOrganic} BETWEEN 11 AND 20`,
+  pos21_plus: sql`${latestOrganic}>20`,
+  unranked: sql`${latestOrganic} IS NULL`,
+}
+async function listFilterClause(tx: Tx, s: Scope, q: Pick<BulkFilter, 'list' | 'listId'>) {
+  if (q.listId) {
+    const found = await tx.execute(
+      sql`SELECT name,mode,rules FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${q.listId}`,
+    )
+    const row = found.rows[0]
+    if (!row) return sql`FALSE`
+    const parsed = z
+      .strictObject({ name: ListName, mode: z.enum(['manual', 'smart']), rules: ListRules.nullable() })
+      .parse(row)
+    return parsed.mode === 'smart' && parsed.rules
+      ? rulesClause(parsed.rules)
+      : sql`${parsed.name}=ANY(k.lists)`
+  }
+  if (q.list) {
+    const found = await tx.execute(
+      sql`SELECT mode,rules FROM data.keyword_list WHERE workspace_id=${s.site} AND name=${q.list}`,
+    )
+    const row = found.rows[0]
+    if (row) {
+      const parsed = z
+        .strictObject({ mode: z.enum(['manual', 'smart']), rules: ListRules.nullable() })
+        .parse(row)
+      if (parsed.mode === 'smart' && parsed.rules) return rulesClause(parsed.rules)
+    }
+    return sql`${q.list}=ANY(k.lists)`
+  }
+  return undefined
+}
+async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   const clauses = [sql`k.workspace_id=${s.site}`]
   if (q.text) clauses.push(sql`strpos(k.normalized,${normalize(q.text)})>0`)
   if (q.url) clauses.push(sql`strpos(lower(p.latest->>'url'),lower(${q.url}))>0`)
   if (q.focus) clauses.push(focuses[q.focus])
   if (q.origin) clauses.push(sql`k.source=${q.origin}`)
-  if (q.list) clauses.push(sql`${q.list}=ANY(k.lists)`)
+  const listClause = await listFilterClause(tx, s, q)
+  if (listClause) clauses.push(listClause)
   if (q.topic) clauses.push(sql`k.topic=${q.topic}`)
+  if (q.topicState === 'assigned') clauses.push(sql`k.topic IS NOT NULL`)
+  if (q.topicState === 'unassigned') clauses.push(sql`k.topic IS NULL`)
+  if (q.intent === 'unknown') clauses.push(sql`${intentCol} IS NULL`)
+  else if (q.intent) clauses.push(sql`${intentCol}=${q.intent}`)
+  if (q.priority === 'none') clauses.push(sql`k.priority IS NULL`)
+  else if (q.priority) clauses.push(sql`k.priority=${q.priority}`)
+  if (q.positionBand) clauses.push(bandClauses[q.positionBand])
   if (q.market) clauses.push(sql`k.market=${q.market}`)
   if (q.device) clauses.push(sql`k.device=${q.device}`)
   if (q.language) clauses.push(sql`k.language=${q.language}`)
   if (q.tracked !== undefined) clauses.push(sql`k.tracked=${q.tracked}`)
-  const filter = sql.join(clauses, sql` AND `)
+  return sql.join(clauses, sql` AND `)
+}
+export async function library(tx: Tx, s: Scope, q: Filter) {
+  const filter = await buildFilter(tx, s, q)
   const joins = recent(s, q)
   const dates =
     q.since === undefined
@@ -282,6 +424,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     volume,
     difficulty,
     position: latestOrganic,
+    priority: priorityScore,
     changed: sql`k.updated_at`,
   }[q.order]
   const meta =
@@ -299,7 +442,14 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
      'up',count(*) FILTER(WHERE ${focuses.up}),
      'down',count(*) FILTER(WHERE ${focuses.down}),
      'new',count(*) FILTER(WHERE ${focuses.new})) AS summary,
-   ARRAY(SELECT DISTINCT unnest(lists) AS name FROM data.keyword WHERE workspace_id=${s.site} ORDER BY name LIMIT 100) AS lists
+   ARRAY(
+     SELECT name FROM (
+       SELECT name FROM data.keyword_list WHERE workspace_id=${s.site}
+       UNION
+       SELECT DISTINCT unnest(lists) AS name FROM data.keyword WHERE workspace_id=${s.site}
+     ) all_lists ORDER BY name LIMIT ${listLimit}
+   ) AS lists,
+   ARRAY(SELECT DISTINCT topic FROM data.keyword WHERE workspace_id=${s.site} AND topic IS NOT NULL ORDER BY topic LIMIT 500) AS topics
  FROM data.keyword k ${joins} WHERE ${filter}`)
   const { hasOrders, positionPeriod, ...data } = z
     .strictObject({
@@ -311,7 +461,8 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       positionPeriod: Library.shape.positionPeriod.nullable(),
       topTen: z.int(),
       summary: Library.shape.summary.unwrap(),
-      lists: z.array(Description),
+      lists: z.array(ListName),
+      topics: z.array(Description),
     })
     .parse(meta.rows[0])
   const readings = rankReadings(s, q.since, q.rankDepth)
@@ -475,4 +626,324 @@ export async function campaignRows(tx: Tx, s: Scope, id: OrderId, orders: Campai
       return { row: parseRow(item), points: orders.map((order) => values[order] ?? null) }
     }),
   }
+}
+
+const listRow = z.strictObject({
+  id: ListId,
+  name: ListName,
+  mode: z.enum(['manual', 'smart']),
+  rules: ListRules.nullable(),
+  createdAt: z.coerce.number(),
+  updatedAt: z.coerce.number(),
+})
+async function countSmartLists(tx: Tx, s: Scope, smarts: z.infer<typeof listRow>[]) {
+  const counts = new Map<ListId, number>()
+  for (let i = 0; i < smarts.length; i += 50) {
+    const batch = smarts.slice(i, i + 50)
+    const selects = batch.map((item, idx) =>
+      item.rules
+        ? sql`count(*) FILTER (WHERE ${rulesClause(item.rules)})::int AS ${sql.raw(`c${idx}`)}`
+        : sql`0::int AS ${sql.raw(`c${idx}`)}`,
+    )
+    const result = await tx.execute(
+      sql`SELECT ${sql.join(selects, sql`, `)} FROM data.keyword k ${recent(s, {})} WHERE k.workspace_id=${s.site}`,
+    )
+    const row = z.record(z.string(), z.coerce.number().int().nonnegative()).parse(result.rows[0] ?? {})
+    batch.forEach((item, idx) => {
+      counts.set(item.id, row[`c${idx}`] ?? 0)
+    })
+  }
+  return counts
+}
+async function manualCounts(tx: Tx, s: Scope) {
+  const result = await tx.execute(
+    sql`SELECT l.name, count(*)::int AS cnt FROM data.keyword k CROSS JOIN LATERAL unnest(k.lists) AS l(name) WHERE k.workspace_id=${s.site} GROUP BY l.name`,
+  )
+  const counts = new Map<string, number>()
+  for (const row of result.rows) {
+    const parsed = z.strictObject({ name: ListName, cnt: z.int().nonnegative() }).parse(row)
+    counts.set(parsed.name, parsed.cnt)
+  }
+  return counts
+}
+async function projectLists(tx: Tx, s: Scope, items: z.infer<typeof listRow>[]) {
+  const smarts = items.filter((item) => item.mode === 'smart')
+  const [manual, smart] = await Promise.all([
+    items.some((item) => item.mode === 'manual')
+      ? manualCounts(tx, s)
+      : Promise.resolve(new Map<string, number>()),
+    countSmartLists(tx, s, smarts),
+  ])
+  return items.map((item) =>
+    KeywordList.parse({
+      ...item,
+      count: item.mode === 'smart' ? (smart.get(item.id) ?? 0) : (manual.get(item.name) ?? 0),
+    }),
+  )
+}
+export async function lists(tx: Tx, s: Scope) {
+  const res = await tx.execute(
+    sql`SELECT id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt" FROM data.keyword_list WHERE workspace_id=${s.site} ORDER BY lower(name),name LIMIT ${listLimit}`,
+  )
+  return projectLists(tx, s, res.rows.map((r) => listRow.parse(r)))
+}
+export async function ensureManualList(tx: Tx, s: Scope, name: string, now: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const found = await tx.execute(
+    sql`SELECT mode FROM data.keyword_list WHERE workspace_id=${s.site} AND name=${name}`,
+  )
+  const existingRow = found.rows[0]
+  if (existingRow) return existingRow.mode === 'smart' ? ('smart_conflict' as const) : ('ok' as const)
+  const totalRes = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.keyword_list WHERE workspace_id=${s.site}`,
+  )
+  if (z.int().parse(totalRes.rows[0]?.n) >= listLimit) return 'limit_reached' as const
+  await tx.execute(
+    sql`INSERT INTO data.keyword_list(workspace_id,name,mode,rules,created_at,updated_at)
+      VALUES(${s.site},${name},'manual',NULL,${now},${now}) ON CONFLICT (workspace_id,name) DO NOTHING`,
+  )
+  return 'ok' as const
+}
+export async function createList(tx: Tx, s: Scope, input: CreateListInput, now: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const totalRes = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.keyword_list WHERE workspace_id=${s.site}`,
+  )
+  if (z.int().parse(totalRes.rows[0]?.n) >= listLimit) return { status: 'limit_reached' as const }
+  const rulesJson = input.mode === 'smart' ? JSON.stringify(input.rules) : null
+  const inserted = await tx.execute(
+    sql`INSERT INTO data.keyword_list(workspace_id,name,mode,rules,created_at,updated_at)
+      VALUES(${s.site},${input.name},${input.mode},${rulesJson}::jsonb,${now},${now})
+      ON CONFLICT (workspace_id,name) DO NOTHING
+      RETURNING id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"`,
+  )
+  if (inserted.rows.length === 0) return { status: 'conflict' as const }
+  const [list] = await projectLists(tx, s, [listRow.parse(inserted.rows[0])])
+  return { status: 'ok' as const, list: list! }
+}
+export async function updateList(
+  tx: Tx,
+  s: Scope,
+  id: ListId,
+  input: UpdateListInput,
+  now: number,
+) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const found = await tx.execute(
+    sql`SELECT id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"
+      FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} FOR UPDATE`,
+  )
+  const raw = found.rows[0]
+  if (!raw) return { status: 'not_found' as const }
+  const existingRow = listRow.parse(raw)
+  if (existingRow.mode === 'manual' && input.rules !== undefined) return { status: 'invalid' as const }
+  const nextName = input.name ?? existingRow.name
+  if (nextName !== existingRow.name) {
+    const clash = await tx.execute(
+      sql`SELECT id FROM data.keyword_list WHERE workspace_id=${s.site} AND name=${nextName} AND id<>${id}`,
+    )
+    if (clash.rows.length > 0) return { status: 'conflict' as const }
+  }
+  const nextRules = existingRow.mode === 'smart' ? (input.rules ?? existingRow.rules) : null
+  const updated = await tx.execute(
+    sql`UPDATE data.keyword_list
+      SET name=${nextName},rules=${nextRules ? JSON.stringify(nextRules) : null}::jsonb,
+          updated_at=greatest(created_at,${now})
+      WHERE workspace_id=${s.site} AND id=${id}
+      RETURNING id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"`,
+  )
+  if (existingRow.mode === 'manual' && nextName !== existingRow.name) {
+    await tx.execute(
+      sql`UPDATE data.keyword
+        SET lists=ARRAY(
+          SELECT x FROM unnest(array_replace(lists,${existingRow.name},${nextName})) WITH ORDINALITY AS t(x,ord)
+          GROUP BY x ORDER BY min(ord)
+        ),
+        updated_at=greatest(updated_at,${now}),
+        version=version+1
+        WHERE workspace_id=${s.site} AND ${existingRow.name}=ANY(lists)`,
+    )
+  }
+  const [list] = await projectLists(tx, s, [listRow.parse(updated.rows[0])])
+  return { status: 'ok' as const, list: list! }
+}
+export async function deleteList(tx: Tx, s: Scope, id: ListId, now: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const found = await tx.execute(
+    sql`SELECT name,mode FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} FOR UPDATE`,
+  )
+  const row = found.rows[0]
+  if (!row) return false
+  const parsed = z.strictObject({ name: ListName, mode: z.enum(['manual', 'smart']) }).parse(row)
+  if (parsed.mode === 'manual') {
+    await tx.execute(
+      sql`UPDATE data.keyword
+        SET lists=array_remove(lists,${parsed.name}),
+            updated_at=greatest(updated_at,${now}),
+            version=version+1
+        WHERE workspace_id=${s.site} AND ${parsed.name}=ANY(lists)`,
+    )
+  }
+  const deleted = await tx.execute(
+    sql`DELETE FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
+  )
+  return deleted.rows.length === 1
+}
+function parseKeyword(row: unknown) {
+  const times = z
+    .object({
+      createdAt: z.coerce.number(),
+      updatedAt: z.coerce.number(),
+      adoptedAt: z.coerce.number().nullable().default(null),
+    })
+    .parse(row)
+  if (!row || typeof row !== 'object') throw new Error('Missing keyword row')
+  return Keyword.parse({ ...row, ...times })
+}
+export async function bulkSelect(
+  tx: Tx,
+  s: Scope,
+  selection: { kind: 'ids'; ids: KeywordId[] } | { kind: 'filter'; filter: BulkFilter },
+) {
+  if (selection.kind === 'ids') {
+    const res = await tx.execute(
+      sql`SELECT ${keywordProjection} FROM data.keyword k WHERE k.workspace_id=${s.site} AND k.id=ANY(${sql.param(selection.ids)}::uuid[])`,
+    )
+    return { status: 'ok' as const, rows: res.rows.map(parseKeyword) }
+  }
+  const filter = await buildFilter(tx, s, selection.filter)
+  const joins = recent(s, selection.filter)
+  const res = await tx.execute(
+    sql`SELECT ${keywordProjection} FROM data.keyword k ${joins} WHERE ${filter} ORDER BY k.id LIMIT ${bulkLimit + 1}`,
+  )
+  if (res.rows.length > bulkLimit) return { status: 'limit_reached' as const }
+  return { status: 'ok' as const, rows: res.rows.map(parseKeyword) }
+}
+export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
+  const columns =
+    query.axis === 'intent'
+      ? ['informational', 'navigational', 'commercial', 'transactional', 'unknown']
+      : ['top3', 'pos4_10', 'pos11_20', 'pos21_plus', 'unranked']
+  const bucket =
+    query.axis === 'intent'
+      ? sql`coalesce(${intentCol},'unknown')`
+      : sql`CASE
+          WHEN ${latestOrganic}<=3 THEN 'top3'
+          WHEN ${latestOrganic}<=10 THEN 'pos4_10'
+          WHEN ${latestOrganic}<=20 THEN 'pos11_20'
+          WHEN ${latestOrganic}>20 THEN 'pos21_plus'
+          ELSE 'unranked'
+        END`
+  const filter = await buildFilter(tx, s, query.filter)
+  const joins = recent(s, query.filter)
+  const totalRes = await tx.execute(
+    sql`SELECT count(*)::int AS total,coalesce(sum(${volume}),0)::bigint AS volume FROM data.keyword k ${joins} WHERE ${filter}`,
+  )
+  const totals = z
+    .strictObject({ total: z.int().nonnegative(), volume: z.coerce.number().int().nonnegative() })
+    .parse(totalRes.rows[0])
+  const grouped = await tx.execute(sql`
+    WITH base AS (
+      SELECT k.topic,(${bucket}) AS bucket,coalesce(${volume},0)::bigint AS vol
+      FROM data.keyword k ${joins} WHERE ${filter}
+    ),
+    agg AS (
+      SELECT topic,bucket,count(*)::int AS cnt,coalesce(sum(vol),0)::bigint AS vol
+      FROM base GROUP BY topic,bucket
+    )
+    SELECT topic,
+      sum(cnt)::int AS total,
+      sum(vol)::bigint AS volume,
+      jsonb_agg(jsonb_build_object('column',bucket,'count',cnt,'volume',vol)) AS cells
+    FROM agg
+    GROUP BY topic
+    ORDER BY topic IS NULL ASC,lower(topic) ASC
+    LIMIT 200
+  `)
+  const rawRow = z.strictObject({
+    topic: Description.nullable(),
+    total: z.int().nonnegative(),
+    volume: z.coerce.number().int().nonnegative(),
+    cells: z.array(
+      z.strictObject({
+        column: z.string(),
+        count: z.int().nonnegative(),
+        volume: z.coerce.number().int().nonnegative(),
+      }),
+    ),
+  })
+  const rows = grouped.rows.map((item) => {
+    const parsed = rawRow.parse(item)
+    const byCol = new Map(parsed.cells.map((cell) => [cell.column, cell]))
+    return {
+      topic: parsed.topic,
+      total: parsed.total,
+      volume: parsed.volume,
+      cells: columns.map((column) => byCol.get(column) ?? { column, count: 0, volume: 0 }),
+    }
+  })
+  return {
+    workspaceId: s.site,
+    axis: query.axis,
+    columns,
+    total: totals.total,
+    volume: totals.volume,
+    rows,
+  }
+}
+const savedViewRow = z.strictObject({
+  id: SavedViewId,
+  name: SavedView.shape.name,
+  state: SavedView.shape.state,
+  createdAt: z.coerce.number(),
+  updatedAt: z.coerce.number(),
+})
+export async function savedViews(tx: Tx, s: Scope) {
+  const res = await tx.execute(
+    sql`SELECT id,name,state,created_at AS "createdAt",updated_at AS "updatedAt"
+      FROM data.keyword_saved_view WHERE workspace_id=${s.site} ORDER BY lower(name),name LIMIT ${savedViewLimit}`,
+  )
+  return res.rows.map((r) => SavedView.parse(savedViewRow.parse(r)))
+}
+export async function createSavedView(tx: Tx, s: Scope, input: SaveViewInput, now: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const totalRes = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.keyword_saved_view WHERE workspace_id=${s.site}`,
+  )
+  if (z.int().parse(totalRes.rows[0]?.n) >= savedViewLimit) return { status: 'limit_reached' as const }
+  const inserted = await tx.execute(
+    sql`INSERT INTO data.keyword_saved_view(workspace_id,name,state,created_at,updated_at)
+      VALUES(${s.site},${input.name},${JSON.stringify(input.state)}::jsonb,${now},${now})
+      ON CONFLICT (workspace_id,name) DO NOTHING
+      RETURNING id,name,state,created_at AS "createdAt",updated_at AS "updatedAt"`,
+  )
+  if (inserted.rows.length === 0) return { status: 'conflict' as const }
+  return { status: 'ok' as const, view: SavedView.parse(savedViewRow.parse(inserted.rows[0])) }
+}
+export async function updateSavedView(
+  tx: Tx,
+  s: Scope,
+  id: SavedViewId,
+  input: SaveViewInput,
+  now: number,
+) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
+  const clash = await tx.execute(
+    sql`SELECT id FROM data.keyword_saved_view WHERE workspace_id=${s.site} AND name=${input.name} AND id<>${id}`,
+  )
+  if (clash.rows.length > 0) return { status: 'conflict' as const }
+  const updated = await tx.execute(
+    sql`UPDATE data.keyword_saved_view
+      SET name=${input.name},state=${JSON.stringify(input.state)}::jsonb,updated_at=greatest(created_at,${now})
+      WHERE workspace_id=${s.site} AND id=${id}
+      RETURNING id,name,state,created_at AS "createdAt",updated_at AS "updatedAt"`,
+  )
+  if (updated.rows.length === 0) return { status: 'not_found' as const }
+  return { status: 'ok' as const, view: SavedView.parse(savedViewRow.parse(updated.rows[0])) }
+}
+export async function deleteSavedView(tx: Tx, s: Scope, id: SavedViewId) {
+  const deleted = await tx.execute(
+    sql`DELETE FROM data.keyword_saved_view WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
+  )
+  return deleted.rows.length === 1
 }

@@ -78,6 +78,7 @@ const RunState = z.object({
   coverage: z.enum(['complete', 'partial']),
   checked: z.number().nullable(),
   errors: z.number().nullable(),
+  affected: z.number().nullable(),
 })
 // The two newest runs of the bound site for the organization overview.
 export async function latestRuns(tx: Tx, s: Scope) {
@@ -91,6 +92,7 @@ export async function latestRuns(tx: Tx, s: Scope) {
       coverage: a.coverage,
       checked: sql<number | null>`(${stored}->>'checked')::int`,
       errors: sql<number | null>`(${stored}->>'errors')::int`,
+      affected: sql<number | null>`(${stored}->>'affected')::int`,
     })
     .from(a)
     .where(eq(a.workspaceId, s.site))
@@ -109,6 +111,6 @@ export async function latestRuns(tx: Tx, s: Scope) {
       health:
         row.checked === null || row.errors === null
           ? null
-          : runHealth({ checked: row.checked, errors: row.errors }),
+          : runHealth({ checked: row.checked, errors: row.errors, affected: row.affected }),
     }))
 }

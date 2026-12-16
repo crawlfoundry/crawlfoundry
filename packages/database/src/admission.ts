@@ -3,7 +3,13 @@ import { z } from 'zod'
 import type { PgBoss } from 'pg-boss'
 import { AuditId, Cents, OperationId, type PackageId } from '@crawlfoundry/contracts/access'
 import type { ExportAnalysis } from '@crawlfoundry/contracts/evidence'
-import { PublicStatus, type PublicApproval, type AuditJobInput } from '@crawlfoundry/contracts/audit'
+import {
+  PublicStatus,
+  SiteCrawlStatus,
+  type PublicApproval,
+  type AuditJobInput,
+} from '@crawlfoundry/contracts/audit'
+import { PublicHttpsOrigin } from '@crawlfoundry/contracts/fetch'
 import { operations } from './schema.ts'
 import { changed, type Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -61,6 +67,24 @@ export async function pendingPublic(tx: Tx, s: Scope, lease: string) {
 }
 export async function releasePublic(tx: Tx, s: Scope, lease: string) {
   await tx.execute(sql`SELECT app.release_public_https(${s.site},${lease})`)
+}
+// The site crawl of the calling member. The database derives the origin from the
+// workspace and keeps or renews the member's internal site approval.
+export async function claimSiteCrawl(tx: Tx, s: Scope, key: string) {
+  const result = await tx.execute(sql`SELECT app.claim_site_crawl(${s.site},${key}) AS value`)
+  return z
+    .union([z.enum(['offline', 'unavailable', 'busy', 'limit']), z.strictObject({ lease: z.uuid() })])
+    .parse(result.rows[0]?.value)
+}
+const SiteCrawlRow = SiteCrawlStatus.extend({ origin: z.string().nullable() })
+export async function siteCrawlStatus(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.site_crawl_status(${s.site}) AS value`)
+  const row = SiteCrawlRow.parse(result.rows[0]?.value)
+  // Only a public HTTPS name the fetch service accepts can be crawled.
+  return SiteCrawlStatus.parse({
+    ...row,
+    origin: PublicHttpsOrigin.safeParse(row.origin).success ? row.origin : null,
+  })
 }
 export async function pinPublic(tx: Tx, lease: string) {
   await tx.execute(sql`SELECT set_config('cf.public_lease',${lease},true)`)

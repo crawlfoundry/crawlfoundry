@@ -5,6 +5,7 @@ import { sampleSource } from '@crawlfoundry/worker/sample'
 import { openDatabase } from '@crawlfoundry/database'
 import { AutocompleteConfig } from '@crawlfoundry/core/providers'
 import { runWorker, suggestionWorker } from '@crawlfoundry/worker/run'
+import { checkBrowser } from '@crawlfoundry/worker/fetch-client'
 
 const message = z.strictObject({
   url: z.url(),
@@ -12,9 +13,10 @@ const message = z.strictObject({
   autocomplete: AutocompleteConfig.optional(),
   suggestionSet: z.uuid().optional(),
   simulatedRates: RateCard.extend({ simulated: z.literal(true) }).optional(),
+  site: z.boolean().optional(),
 })
 async function main(data: unknown) {
-  const { url, epoch, autocomplete, suggestionSet, simulatedRates } = message.parse(data)
+  const { url, epoch, autocomplete, suggestionSet, simulatedRates, site } = message.parse(data)
   const db = await openDatabase({ url, epoch, policy, role: 'worker' })
   if (autocomplete) await suggestionWorker(db, autocomplete, z.uuid().parse(suggestionSet), true)
   const orders = simulatedRates
@@ -24,7 +26,8 @@ async function main(data: unknown) {
     db,
     sampleSource,
     () => console.error('Audit retry is pending'),
-    undefined,
+    // The heartbeat reports the local site crawl service, so the crawl button starts.
+    site ? () => checkBrowser() : undefined,
     orders,
   )
   process.once('disconnect', () => {

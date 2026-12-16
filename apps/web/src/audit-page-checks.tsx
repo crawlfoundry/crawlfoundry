@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react'
-import { Badge, Button, type Tone } from '@crawlfoundry/ui'
+import { useState } from 'react'
+import { Button, Icon, Panel, Segments, type Tone } from '@crawlfoundry/ui'
 import { ruleSeverity, type Rule } from '@crawlfoundry/contracts/evidence'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
@@ -24,50 +24,56 @@ const titles: Record<CheckGroup | 'changes', Label> = {
   changes: 'axGroupChanges',
 }
 
+// One group with a fixed header and compact rows. Nothing folds, so every group
+// keeps its place. Without the full list only open checks are listed.
 function Group({
   title,
   checks,
+  full,
   open,
-  extra,
 }: {
   title: string
   checks: Check[]
-  open?: () => void
-  extra?: ReactNode
+  full: boolean
+  open: () => void
 }) {
   const { t } = usePage()
   const failed = checks.filter((check) => check.failed)
   const tone: Tone = failed.some((c) => c.tone === 'red') ? 'red' : failed.length ? 'amber' : 'teal'
+  const rows = full ? checks : failed
   return (
-    <details className={'ax-check ' + tone}>
-      <summary>
+    <section className={'ax-group ' + tone}>
+      <h3>
         <span className="ax-dot" aria-hidden="true" />
-        <strong>{title}</strong>
-        <span className="sub">
+        <span>{title}</span>
+        <small>
           {failed.length
-            ? t('axChecksFailed', { count: failed.length, total: checks.length }) +
-              ' · ' +
-              (failed[0]?.label ?? '')
+            ? t('axChecksFailed', { count: failed.length, total: checks.length })
             : t('axChecksPassed', { total: checks.length })}
-        </span>
-      </summary>
-      <ul>
-        {checks.map((check) => (
-          <li key={check.label}>
-            <Badge tone={check.failed ? check.tone : 'teal'}>
-              {t(check.failed ? 'axCheckOpen' : 'axCheckOk')}
-            </Badge>
-            <span>{check.label}</span>
-          </li>
-        ))}
-      </ul>
-      {extra}
-      {open && failed.length > 0 && (
-        <Button variant="link" onClick={open}>
-          {t('axShowFindings')}
-        </Button>
+        </small>
+      </h3>
+      {rows.length > 0 && (
+        <ul>
+          {rows.map((check) => (
+            <li key={check.label} className={check.failed ? check.tone : 'passed'}>
+              {check.failed ? (
+                <Button variant="link" onClick={open}>
+                  <span className="ax-dot" aria-hidden="true" />
+                  <span className="sr">{t('axCheckOpen')} · </span>
+                  {check.label}
+                </Button>
+              ) : (
+                <>
+                  <Icon name="done" />
+                  <span className="sr">{t('axCheckOk')} · </span>
+                  {check.label}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
-    </details>
+    </section>
   )
 }
 
@@ -82,7 +88,9 @@ export function PageChecks({
   page: PageInsight
   go: (detail: Search['auditDetail']) => void
 }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
+  const { error, warning } = severityCounts(page.issues)
+  const [full, setFull] = useState(false)
   const ruleChecks = (rules: readonly Rule[]): Check[] =>
     rules.map((rule) => ({
       label: t(rule),
@@ -110,66 +118,88 @@ export function PageChecks({
   ]
   const previous = data?.prior.find((item) => item.page)?.page
   const changes = previous ? pageChanges(previous, page) : []
-  const groups = checkGroupOrder.map((group) => (
-    <Group
-      key={group}
-      title={t(titles[group])}
-      checks={[...ruleChecks(checkGroupRules(group)), ...(group === 'links' ? linkChecks : [])]}
-      open={() =>
-        go(
-          group === 'links' && !page.issues.some((rule) => checkGroupRules('links').includes(rule))
-            ? 'links'
-            : 'findings',
-        )
+  return (
+    <Panel
+      className="ax-status"
+      title={t('axCheckStatus')}
+      tools={
+        <div className="toolbar">
+          {(
+            [
+              ['errors', error, 'red'],
+              ['warnings', warning, 'amber'],
+            ] as const
+          ).map(([label, value, tone]) => (
+            <Button
+              key={label}
+              variant="ghost"
+              className={'ax-count ' + (value ? tone : '')}
+              disabled={!value}
+              onClick={() => go('findings')}
+            >
+              <strong>{value.toLocaleString(locale)}</strong> {t(label)}
+            </Button>
+          ))}
+          <Segments
+            label={t('axCheckStatus')}
+            value={full ? 'all' : 'open'}
+            options={[
+              { value: 'open', label: t('axOpenOnly') },
+              { value: 'all', label: t('auAll') },
+            ]}
+            change={(value) => setFull(value === 'all')}
+          />
+        </div>
       }
-    />
-  ))
-  return (
-    <div className="ax-checks">
-      {groups}
-      <details className={'ax-check ' + (changes.length ? 'blue' : 'teal')}>
-        <summary>
-          <span className="ax-dot" aria-hidden="true" />
-          <strong>{t(titles.changes)}</strong>
-          <span className="sub">
-            {!data
-              ? t('loading')
-              : !previous
-                ? t('axNoPrevious')
-                : changes.length
-                  ? t('axChanged', { count: changes.length }) +
-                    ' · ' +
-                    changes.map((field) => t(`axChange_${field}`)).join(', ')
-                  : t('axUnchanged')}
-          </span>
-        </summary>
-        {changes.length > 0 && (
-          <Button variant="link" onClick={() => go('history')}>
-            {t('axShowChanges')}
-          </Button>
-        )}
-      </details>
-    </div>
-  )
-}
-
-// Open findings by severity. Each figure opens the findings tab.
-export function SeverityColumn({ page, go }: { page: PageInsight; go: () => void }) {
-  const { t, locale } = usePage()
-  const { error, warning } = severityCounts(page.issues)
-  return (
-    <div className="ax-severity">
-      {(
-        [
-          ['error', error, 'red'],
-          ['warning', warning, 'amber'],
-        ] as const
-      ).map(([key, value, tone]) => (
-        <Button key={key} variant="ghost" className={'ax-figure ' + tone} disabled={!value} onClick={go}>
-          <strong>{value.toLocaleString(locale)}</strong>
-          <span>{t(key === 'error' ? 'errors' : 'warnings')}</span>
-        </Button>
-      ))}
-    </div>
+    >
+      <div className="ax-groups">
+        {checkGroupOrder.map((group) => (
+          <Group
+            key={group}
+            title={t(titles[group])}
+            full={full}
+            checks={[...ruleChecks(checkGroupRules(group)), ...(group === 'links' ? linkChecks : [])]}
+            open={() =>
+              go(
+                group === 'links' && !page.issues.some((rule) => checkGroupRules('links').includes(rule))
+                  ? 'links'
+                  : 'findings',
+              )
+            }
+          />
+        ))}
+        <section className={'ax-group ' + (changes.length ? 'blue' : 'teal')}>
+          <h3>
+            <span className="ax-dot" aria-hidden="true" />
+            {changes.length ? (
+              <Button variant="link" onClick={() => go('history')}>
+                {t(titles.changes)}
+              </Button>
+            ) : (
+              <span>{t(titles.changes)}</span>
+            )}
+            <small>
+              {!data
+                ? t('loading')
+                : !previous
+                  ? t('axNoPrevious')
+                  : changes.length
+                    ? t('axChanged', { count: changes.length })
+                    : t('axUnchanged')}
+            </small>
+          </h3>
+          {changes.length > 0 && (
+            <ul>
+              {changes.map((field) => (
+                <li key={field} className="blue">
+                  <span className="ax-dot" aria-hidden="true" />
+                  {t(`axChange_${field}`)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </Panel>
   )
 }

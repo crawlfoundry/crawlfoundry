@@ -2,6 +2,8 @@
 
 [English](../public-https.md) · [Betriebsanleitung](betrieb.md) · [Isoliertes Netzwerk](https-netz.md)
 
+> **Normale Crawls brauchen keine Freigabe.** Seit [ADR 0008](../adr/0008-site-crawl.md) startet jedes Mitglied mit Schreibrecht einen Crawl der Workspace-Website über **Site Audit → Neuer Crawl**, bis zu 5.000 Seiten. Diese Anleitung betrifft nur den optionalen Inhabernachweis, der **Inhaber bestätigt** zeigt, und geplante Prüfserien. Betreiber schalten den Abrufdienst wie unter [Abrufdienst für Website-Crawls](https-netz.md#abrufdienst-für-website-crawls) beschrieben ein.
+
 Die öffentliche Prüfung ist anfangs ausgeschaltet. Du kannst weiterhin HTML-Dateien importieren. Lass den öffentlichen Abrufdienst vom Netz getrennt, bis du die [Netzwerkgrenzen](https-netz.md) unabhängig geprüft hast. Der Betreiberbefehl speichert die Freigabe und liefert ein Profil. Er richtet kein Netz ein und ruft keine Seiten ab.
 
 ## Nachweis auswählen

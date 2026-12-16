@@ -1,17 +1,88 @@
 import { z } from 'zod'
-import { Description, Market, Phrase, PublicPage } from './keywords.ts'
+import { Cents, Revision, WorkspaceId } from './access.ts'
+import { KeywordAvailability, KeywordQuote, MeasurementDepth } from './keyword-orders.ts'
+import { Description, Market, Phrase, PublicPage, normalize } from './keywords.ts'
 import { belongsTo, sameMarket } from './market-snapshots.ts'
+import { DecimalAmount } from './order-money.ts'
+import { Cadence, campaignBudget } from './rank-campaigns.ts'
 import { WebsiteDomain } from './settings.ts'
 
 export const areaBytes = 1_000_000
 const pointLimit = 225
+export const areaMinRadiusM = 500
+export const areaMaxRadiusM = 100_000
+export const areaMaxKeywords = 20
+export const areaMaxLat = 80
+export const areaCompetitorLimit = 20
+export const areaMaxRuns = 366
+export const areaGridSizes = ['ring9', '3x3', '5x5', '7x7', '9x9', '11x11', '13x13', '15x15'] as const
+export const AreaGridSize = z.enum(areaGridSizes)
+export type AreaGridSize = z.infer<typeof AreaGridSize>
+
+const earthRadiusM = 6_371_008.8
 const depth = z.int().min(1).max(100)
 const coordinate = z.strictObject({
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).lt(180),
 })
-type Coordinate = z.infer<typeof coordinate>
+export type Coordinate = z.infer<typeof coordinate>
 export const coordinateKey = (p: Coordinate) => p.lat + ',' + p.lon
+
+const roundCoord = (value: number) => Math.round(value * 1e6) / 1e6
+
+export function normalizeLon(lon: number) {
+  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180
+  return wrapped === 180 ? -180 : roundCoord(wrapped)
+}
+
+export function gridPointCount(grid: AreaGridSize): number {
+  if (grid === 'ring9') return 9
+  const side = Number(grid.split('x')[0])
+  return side * side
+}
+
+// Inverse azimuthal equidistant projection matching projectPoint on the same sphere.
+export function offsetCoordinate(center: Coordinate, eastM: number, northM: number): Coordinate {
+  const distance = Math.hypot(eastM, northM)
+  if (distance === 0) return { lat: roundCoord(center.lat), lon: normalizeLon(center.lon) }
+  const rad = Math.PI / 180
+  const lat1 = center.lat * rad
+  const lon1 = center.lon * rad
+  const c = distance / earthRadiusM
+  const sinC = Math.sin(c)
+  const cosC = Math.cos(c)
+  const cosLat1 = Math.cos(lat1)
+  const sinLat1 = Math.sin(lat1)
+  const sinLat2 = Math.max(-1, Math.min(1, cosC * sinLat1 + (northM / distance) * sinC * cosLat1))
+  const lat2 = Math.asin(sinLat2)
+  const lon2 = lon1 + Math.atan2(eastM * sinC, distance * cosLat1 * cosC - northM * sinC * sinLat1)
+  return { lat: roundCoord(lat2 / rad), lon: normalizeLon(lon2 / rad) }
+}
+
+// Generates deterministic grid points strictly within radiusM so SQL triggers and exports agree.
+export function buildAreaPoints(center: Coordinate, radiusM: number, grid: AreaGridSize): Coordinate[] {
+  const safeRadius = radiusM * 0.999
+  if (grid === 'ring9') {
+    const pts: Coordinate[] = [{ lat: roundCoord(center.lat), lon: normalizeLon(center.lon) }]
+    for (let i = 0; i < 8; i++) {
+      const bearing = (i * Math.PI) / 4
+      pts.push(offsetCoordinate(center, safeRadius * Math.sin(bearing), safeRadius * Math.cos(bearing)))
+    }
+    return pts
+  }
+  const side = Number(grid.split('x')[0])
+  const half = safeRadius / Math.SQRT2
+  const step = (2 * half) / (side - 1)
+  const pts: Coordinate[] = []
+  for (let row = 0; row < side; row++) {
+    const north = half - row * step
+    for (let col = 0; col < side; col++) {
+      const east = -half + col * step
+      pts.push(offsetCoordinate(center, east, north))
+    }
+  }
+  return pts
+}
 
 // Spherical azimuthal equidistant projection. The radius is a distance in
 // metres from the imported centre, including across the antimeridian.
@@ -24,7 +95,7 @@ export function projectPoint(center: Coordinate, point: Coordinate) {
   const north = Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(delta)
   const dot = Math.sin(a) * Math.sin(b) + Math.cos(a) * Math.cos(b) * Math.cos(delta)
   const length = Math.hypot(north, east)
-  const metres = 6_371_008.8 * Math.atan2(length, dot)
+  const metres = earthRadiusM * Math.atan2(length, dot)
   const factor = length ? metres / length : 0
   return { east: east * factor, north: north * factor, metres }
 }
@@ -120,3 +191,185 @@ export function sameAreaScope(a: Header, b: Header) {
     a.radiusM === b.radiusM
   )
 }
+
+const instant = z.int().positive()
+const runCount = z.int().min(1).max(areaMaxRuns)
+export const AreaScheduleId = z.uuid().toLowerCase().brand<'AreaSchedule'>()
+export type AreaScheduleId = z.infer<typeof AreaScheduleId>
+
+export const AreaCenter = coordinate.extend({
+  lat: z.number().min(-areaMaxLat).max(areaMaxLat),
+})
+export type AreaCenter = z.infer<typeof AreaCenter>
+
+export const AreaDeviceList = z
+  .array(Market.shape.device)
+  .min(1)
+  .max(2)
+  .refine((devices) => new Set(devices).size === devices.length)
+export type AreaDeviceList = z.infer<typeof AreaDeviceList>
+
+export const AreaKeywordList = z
+  .array(Phrase)
+  .min(1)
+  .max(areaMaxKeywords)
+  .refine((keywords) => new Set(keywords.map(normalize)).size === keywords.length)
+export type AreaKeywordList = z.infer<typeof AreaKeywordList>
+
+export const AreaGridConfig = z
+  .strictObject({
+    location: Description.refine((value) => value.length >= 2),
+    market: Market.shape.market,
+    language: Market.shape.language,
+    engine: z.literal('google'),
+    center: AreaCenter,
+    radiusM: z.int().min(areaMinRadiusM).max(areaMaxRadiusM),
+    grid: AreaGridSize,
+    keywords: AreaKeywordList,
+    devices: AreaDeviceList,
+    depth: MeasurementDepth,
+  })
+  .refine(
+    (config) =>
+      buildAreaPoints(config.center, config.radiusM, config.grid).length === gridPointCount(config.grid),
+  )
+export type AreaGridConfig = z.infer<typeof AreaGridConfig>
+
+export function areaCheckUnits(config: Pick<AreaGridConfig, 'grid' | 'keywords' | 'devices'>) {
+  return gridPointCount(config.grid) * config.keywords.length * config.devices.length
+}
+
+export function areaScheduleBudget(
+  terms: { maximumCents: Cents; externalUsd: z.infer<typeof DecimalAmount> | null },
+  runs: number,
+) {
+  return campaignBudget(terms, runs)
+}
+
+export const AreaQuoteRequest = z.strictObject({
+  config: AreaGridConfig,
+  cadence: Cadence,
+  maximumRuns: runCount,
+  capPerRunCents: Cents.nullable().optional(),
+  capTotalCents: Cents.nullable().optional(),
+})
+export type AreaQuoteRequest = z.infer<typeof AreaQuoteRequest>
+
+export const AreaQuote = z.strictObject({
+  workspaceId: WorkspaceId,
+  pointsCount: z.int().min(9).max(pointLimit),
+  unitCount: z
+    .int()
+    .min(9)
+    .max(pointLimit * areaMaxKeywords * 2),
+  cadence: Cadence,
+  maximumRuns: runCount,
+  priced: z.boolean(),
+  reason: z.enum(['rates', 'budget', 'balance']).nullable(),
+  priceVersion: z.int().positive().nullable(),
+  maximumCents: Cents.nullable(),
+  totalCents: Cents.nullable(),
+  externalUsd: DecimalAmount.nullable(),
+  totalExternalUsd: DecimalAmount.nullable(),
+  channel: KeywordQuote.shape.channel.nullable(),
+  simulated: z.boolean().nullable(),
+  validUntil: instant.nullable(),
+  breakdown: KeywordQuote.shape.breakdown.nullable(),
+  availability: KeywordAvailability.nullable(),
+})
+export type AreaQuote = z.infer<typeof AreaQuote>
+
+const scheduleTarget = z.strictObject({ id: AreaScheduleId, version: Revision })
+const scheduleConsent = {
+  maximumRuns: runCount,
+  priceVersion: z.int().positive(),
+  maximumCents: Cents,
+  totalCents: Cents,
+  externalUsd: DecimalAmount.nullable(),
+  totalExternalUsd: DecimalAmount.nullable(),
+  confirmed: z.literal(true),
+}
+
+export const SaveAreaSchedule = z
+  .strictObject({
+    action: z.literal('save'),
+    id: AreaScheduleId.optional(),
+    version: Revision.optional(),
+    config: AreaGridConfig,
+    cadence: Cadence,
+    maximumRuns: runCount,
+    firstAt: instant.nullable(),
+    capPerRunCents: Cents.nullable(),
+    capTotalCents: Cents.nullable(),
+  })
+  .refine(
+    (v) =>
+      (v.id === undefined) === (v.version === undefined) &&
+      (v.capPerRunCents === null || v.capTotalCents === null || v.capTotalCents >= v.capPerRunCents),
+  )
+export type SaveAreaSchedule = z.infer<typeof SaveAreaSchedule>
+
+export const AreaScheduleCommand = z.discriminatedUnion('action', [
+  SaveAreaSchedule,
+  scheduleTarget.extend({
+    action: z.literal('activate'),
+    firstAt: instant.nullable(),
+    ...scheduleConsent,
+  }),
+  scheduleTarget.extend({
+    action: z.literal('resume'),
+    resumeAt: instant,
+    ...scheduleConsent,
+  }),
+  scheduleTarget.extend({ action: z.enum(['pause', 'end', 'delete']) }),
+])
+export type AreaScheduleCommand = z.infer<typeof AreaScheduleCommand>
+
+export const AreaScheduleState = z.enum(['draft', 'active', 'paused', 'blocked', 'ended', 'complete'])
+export type AreaScheduleState = z.infer<typeof AreaScheduleState>
+
+export const AreaSchedule = scheduleTarget.extend({
+  workspaceId: WorkspaceId,
+  config: AreaGridConfig,
+  pointsCount: z.int().min(9).max(pointLimit),
+  unitsPerRun: z
+    .int()
+    .min(9)
+    .max(pointLimit * areaMaxKeywords * 2),
+  cadence: Cadence,
+  maximumRuns: runCount,
+  admitted: z.int().min(0).max(areaMaxRuns),
+  firstAt: instant.nullable(),
+  nextAt: instant.nullable(),
+  resumeAt: instant.nullable(),
+  state: AreaScheduleState,
+  reason: z.enum(['permission', 'rates', 'budget', 'selection']).nullable(),
+  capPerRunCents: Cents.nullable(),
+  capTotalCents: Cents.nullable(),
+  quotedPerRunCents: Cents.nullable(),
+  quotedTotalCents: Cents.nullable(),
+  quotedExternalUsd: DecimalAmount.nullable(),
+  quotedTotalExternalUsd: DecimalAmount.nullable(),
+  priceVersion: z.int().positive().nullable(),
+  validUntil: instant.nullable(),
+  channel: KeywordQuote.shape.channel.nullable(),
+  simulated: z.boolean().nullable(),
+  canResume: z.boolean(),
+  canEdit: z.boolean(),
+  createdAt: instant,
+  updatedAt: instant,
+})
+export type AreaSchedule = z.infer<typeof AreaSchedule>
+
+export const AreaSchedulePage = z.strictObject({
+  workspaceId: WorkspaceId,
+  items: z.array(AreaSchedule).max(30),
+  total: z.int().nonnegative(),
+})
+export type AreaSchedulePage = z.infer<typeof AreaSchedulePage>
+
+export const AreaScheduleResult = z.strictObject({
+  removed: z.boolean(),
+  item: AreaSchedule.nullable(),
+})
+export type AreaScheduleResult = z.infer<typeof AreaScheduleResult>

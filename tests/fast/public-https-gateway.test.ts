@@ -280,7 +280,8 @@ await test('the worker checks the same approval before DNS and every GET, and ke
     result.details.pages.map(({ path }) => path),
     ['/home'],
   )
-  assert.equal(result.metrics.coverage, 'partial')
+  // Refused and off-site paths are skipped. Only a limit, the time or an abort cut a run.
+  assert.equal(result.metrics.coverage, 'complete')
   assert.equal(result.charge, 0)
   assert.doesNotMatch(JSON.stringify(result), /excluded|169\.254|approvalId|crawler@|93\.184/)
 })

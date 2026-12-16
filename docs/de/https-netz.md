@@ -37,3 +37,13 @@ Der Worker prüft die Berechtigung vor jeder DNS-Abfrage und erneut vor jedem GE
 Ein Audit hat 90 Sekunden plus 1,5 Sekunden je Seite. 5.000 Seiten erhalten bei einer Anfrage pro Sekunde also rund zwei Stunden. Pro Abruf gelten 15 Sekunden, pro Schritt 4,5 Sekunden und je Ressource höchstens fünf Weiterleitungen innerhalb desselben HTTPS-Ursprungs. Der Dienst akzeptiert unkomprimierten UTF-8-Text oder HTML bis 512 KiB. Er sendet keine Anmeldedaten und folgt keinen Links mit Abfrageparametern. Scheitert der TCP-Verbindungsaufbau, kann er einmal pro Lauf eine weitere freigegebene IPv4-Adresse unter denselben Bedingungen verwenden. Ein Standardlauf lädt keine Skripte, Frames oder weiteren Ressourcen. Für das [optionale Rendering](renderer.md) darf nur der Abrufdienst bis zu vier Skriptpfade pro Seite vom selben Ursprung abrufen. Weiterleitungen für Skripte sind gesperrt. Der separate Chromium-Dienst bleibt offline.
 
 Für einen sofortigen Stopp beende den Browserdienst, [widerrufe die Freigabe](https-freigabe.md), entferne beide Variablen und stelle den Standardbetrieb ohne Netzzugang wieder her. Eine neue Freigabe benötigt eine passende neue Netzkonfiguration. Verwende keine frühere Freigabe-ID.
+
+## Abrufdienst für Website-Crawls
+
+Crawls mit einem Klick ([ADR 0008](../adr/0008-site-crawl.md)) nutzen einen Abrufdienst für die Websites aller Workspaces. Schalte ihn mit der [Vorlage für Website-Crawls](../../deploy/templates/site-crawl.yaml) ein. Ergänze `"siteCrawl": { "contact": "crawler@deine-domain.example" }` in `instance.json`, lege `site-crawl.yaml` aus den Vorlagen neben `compose.yaml` und starte die Dienste neu. Der Kontakt steht im User-Agent. Ohne ihn startet der Dienst nicht.
+
+- Der Dienst setzt `CF_SITE_CRAWL=1` und `CF_CRAWL_CONTACT`. `CF_CRAWL_DNS` legt optional einen öffentlichen Resolver fest.
+- Er behält den unprivilegierten Prozess, entfernte Capabilities, `no-new-privileges` und seccomp und prüft sie beim Start und vor jeder Verbindung.
+- Jede DNS-Antwort muss öffentlich sein und außerhalb der Installation liegen, sonst wird der ganze Name abgelehnt. Verbindungen gehen nur an das geprüfte IPv4-Literal. Weiterleitungen bleiben auf derselben Origin. robots.txt, Crawl-delay und Host-Pool gelten.
+- Sperre private, link-lokale, Metadaten- und Installationsbereiche für den Browser-Container zusätzlich in der Host-Firewall.
+- Auf dem Entwicklerrechner startet `tools/developer.ts` dasselbe Gateway im Prozess, ohne die Betriebssystemprüfungen. Setze `CF_CRAWL_CONTACT` oder `crawl.json` mit `{ "contact": "…" }` neben den Entwicklerdaten, um einen Kontakt zu senden.

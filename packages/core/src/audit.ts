@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OperationId, Signal, WorkspaceId, Cents } from '@crawlfoundry/contracts/access'
-import { HttpsOrigin, PreviewOrigin } from '@crawlfoundry/contracts/fetch'
+import { HttpsOrigin, PreviewOrigin, PublicHttpsOrigin } from '@crawlfoundry/contracts/fetch'
 import {
   Accepted,
   JobPage,
@@ -18,6 +18,8 @@ import {
   PublicApproval,
   PublicAudit,
   PublicStatus,
+  SiteCrawl,
+  SiteCrawlStatus,
   auditPageLimit,
   exportPageLimit,
   unverifiedPageLimit,
@@ -385,6 +387,55 @@ export async function startPublicAudit(
     ).catch(() => {})
     throw error
   }
+}
+
+// The status of the workspace website for every member who can read it.
+export function siteCrawlStatus(db: Database, actor: Principal, site: WorkspaceId) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  return workspaceQuery(db, actor, WorkspaceId.parse(site), SiteCrawlStatus, (tx, s) =>
+    admissions.siteCrawlStatus(tx, s),
+  )
+}
+// One click crawl of the website stored in the workspace (ADR 0008). A member with
+// write access needs no owner proof, operator step or per-run confirmation. The
+// database derives the origin, checks write authority, one active run per origin
+// and the daily host limit. The worker checks the job before every request and the
+// isolated fetch service keeps SSRF, IP pinning, robots.txt and the host pool.
+export async function startSiteCrawl(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  key: string,
+  body: SiteCrawl,
+) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  const id = WorkspaceId.parse(site)
+  const request = RequestKey.parse(key)
+  const { pageLimit, scope, crawl, urls } = SiteCrawl.parse(body)
+  const input = AuditJobInput.parse({
+    mode: 'http',
+    pageLimit,
+    ...(scope && { scope }),
+    ...(crawl && { crawl }),
+    ...(urls && { urls }),
+  })
+  const consent = { maximum: 0, priceVersion: 1 }
+  const hash = digest('site-crawl')
+  const proof = await workspaceCommand(db, actor, id, async (tx, s) => {
+    const prior = await admissions.replayImport(tx, s, request, fingerprint(id, input, consent, hash))
+    if (prior?.conflict) throw new Fault('conflict')
+    if (prior?.rejected) throw new Fault('limit_reached')
+    if (prior?.operationId) return { prior: prior.operationId }
+    if (!PublicHttpsOrigin.safeParse('https://' + s.domain).success) throw new Fault('unavailable')
+    const claim = await admissions.claimSiteCrawl(tx, s, request)
+    if (claim === 'limit') throw new Fault('limit_reached')
+    if (claim === 'busy') throw new Fault('conflict')
+    if (typeof claim === 'string') throw new Fault('unavailable')
+    return { lease: claim.lease, hash, access: s.stamp }
+  })
+  if ('prior' in proof) return accepted(id, proof.prior)
+  // An unused lease expires after one minute and the next start replaces it.
+  return admit(db, actor, id, request, input, consent, Date.now, undefined, proof)
 }
 
 export async function importSite(

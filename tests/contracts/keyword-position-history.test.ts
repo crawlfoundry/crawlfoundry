@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
-import { Detail, KeywordResults, Library, historyLimit } from '@crawlfoundry/contracts/keywords'
+import {
+  Detail,
+  KeywordResults,
+  Library,
+  historyLimit,
+  type KeywordRow,
+} from '@crawlfoundry/contracts/keywords'
 import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { changeModule, keyword, keywordOrderService, library } from '@crawlfoundry/core'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -35,7 +41,7 @@ function message({ id, workspaceId, organizationId }: KeywordQuote) {
 
 await test('long-term compact positions merge behind full SERPs with tenant and profile guards', async (suite) => {
   await using t = await orderFixture()
-  const { add, db, offer, order, rates, site } = t
+  const { add, db, offer, order, rates, site, user } = t
   const { a, b, owner, apiKey } = site.fixture
   const reader = await featureClient(site, 'reader')
   const stranger = await featureClient(site, 'other')
@@ -113,105 +119,115 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
     ],
   )
 
-  await suite.test('detail appends compact rows seamlessly without full SERPs and preserves misses', async () => {
-    const detail = Detail.parse(await ok(await reader.call('keywords/' + kwLong.id)))
-    assert.equal(detail.history.length, 370)
-    assert.equal(detail.historyMore, undefined)
-    for (let i = 1; i < detail.history.length; i++) {
-      const newer = detail.history[i - 1]
-      const older = detail.history[i]
-      assert.ok(newer && older && newer.observedAt > older.observedAt)
-    }
-    assert.ok(detail.history.slice(0, 365).every((point) => point.compact === undefined))
-    assert.ok(detail.history.slice(365).every((point) => point.compact === true))
-    assert.deepEqual(detail.history[368], {
-      organic: null,
-      observedAt: now - 369 * day,
-      depth: 20,
-      absolute: null,
-      source: 'manual',
-      url: null,
-      compact: true,
-    })
+  await suite.test(
+    'detail appends compact rows seamlessly without full SERPs and preserves misses',
+    async () => {
+      const detail = Detail.parse(await ok(await reader.call('keywords/' + kwLong.id)))
+      assert.equal(detail.history.length, 370)
+      assert.equal(detail.historyMore, undefined)
+      for (let i = 1; i < detail.history.length; i++) {
+        const newer = detail.history[i - 1]
+        const older = detail.history[i]
+        assert.ok(newer && older && newer.observedAt > older.observedAt)
+      }
+      assert.ok(detail.history.slice(0, 365).every((point) => point.compact === undefined))
+      assert.ok(detail.history.slice(365).every((point) => point.compact === true))
+      assert.deepEqual(detail.history[368], {
+        organic: null,
+        observedAt: now - 369 * day,
+        depth: 20,
+        absolute: null,
+        source: 'manual',
+        url: null,
+        compact: true,
+      })
 
-    const fullPoint = detail.history[0]
-    const compactPoint = detail.history[365]
-    assert.ok(fullPoint && compactPoint)
-    const fullResults = KeywordResults.parse(
-      await ok(
+      const fullPoint = detail.history[0]
+      const compactPoint = detail.history[365]
+      assert.ok(fullPoint && compactPoint)
+      const fullResults = KeywordResults.parse(
+        await ok(
+          await reader.call('keywords/results', {
+            id: kwLong.id,
+            version: kwLong.version,
+            observedAt: fullPoint.observedAt,
+            source: fullPoint.source,
+            minimumDepth: 1,
+          }),
+        ),
+      )
+      assert.equal(fullResults.position.observedAt, fullPoint.observedAt)
+      await expectProblem(
         await reader.call('keywords/results', {
           id: kwLong.id,
           version: kwLong.version,
-          observedAt: fullPoint.observedAt,
-          source: fullPoint.source,
+          observedAt: compactPoint.observedAt,
+          source: compactPoint.source,
           minimumDepth: 1,
         }),
-      ),
-    )
-    assert.equal(fullResults.position.observedAt, fullPoint.observedAt)
-    await expectProblem(
-      await reader.call('keywords/results', {
-        id: kwLong.id,
-        version: kwLong.version,
-        observedAt: compactPoint.observedAt,
-        source: compactPoint.source,
-        minimumDepth: 1,
-      }),
-      404,
-    )
-  })
+        404,
+      )
+    },
+  )
 
-  await suite.test('library search includes archived positions for daily trends and rankDepth filters', async () => {
-    const filtered = Library.parse(
-      await ok(
-        await reader.call('keywords/search', {
-          page: 1,
-          tracked: true,
-          daily: true,
-          since: now - 480 * day,
-          rankDepth: 20,
-          order: 'phrase',
-          desc: false,
-        }),
-      ),
-    )
-    const compactItem = filtered.items.find((item) => item.id === kwOnlyCompact.id)
-    const providerItem = filtered.items.find((item) => item.id === kwProvider.id)
-    assert.ok(compactItem && providerItem)
-    assert.deepEqual(compactItem.position, {
-      organic: 6,
-      observedAt: oldManualAt,
-      depth: 20,
-      absolute: 7,
-      source: 'manual',
-      url: 'https://garten.example/tulpen-alt',
-      compact: true,
-    })
-    assert.deepEqual(compactItem.organicResults, [])
-    assert.deepEqual(compactItem.rankDepths?.slice().sort((x, y) => x - y), [10, 20])
-    assert.equal(compactItem.dailyHistory?.length, 1)
-    assert.equal(compactItem.dailyHistory?.[0]?.compact, true)
+  await suite.test(
+    'library search includes archived positions for daily trends and rankDepth filters',
+    async () => {
+      const filtered = Library.parse(
+        await ok(
+          await reader.call('keywords/search', {
+            page: 1,
+            tracked: true,
+            daily: true,
+            since: now - 480 * day,
+            rankDepth: 20,
+            order: 'phrase',
+            desc: false,
+          }),
+        ),
+      )
+      const compactItem = filtered.items.find((item) => item.id === kwOnlyCompact.id)
+      const providerItem = filtered.items.find((item) => item.id === kwProvider.id)
+      assert.ok(compactItem && providerItem)
+      assert.deepEqual(compactItem.position, {
+        organic: 6,
+        observedAt: oldManualAt,
+        depth: 20,
+        absolute: 7,
+        source: 'manual',
+        url: 'https://garten.example/tulpen-alt',
+        compact: true,
+      })
+      assert.deepEqual(compactItem.organicResults, [])
+      assert.deepEqual(
+        compactItem.rankDepths?.slice().sort((x, y) => x - y),
+        [10, 20],
+      )
+      assert.equal(compactItem.dailyHistory?.length, 1)
+      assert.equal(compactItem.dailyHistory?.[0]?.compact, true)
 
-    assert.equal(providerItem.position?.compact, true)
-    assert.equal(providerItem.position?.organic, 9)
-    assert.equal(providerItem.position?.observedAt, oldProviderAt)
-    assert.deepEqual(providerItem.organicResults, [])
+      assert.equal(providerItem.position?.compact, true)
+      assert.equal(providerItem.position?.organic, 9)
+      assert.equal(providerItem.position?.observedAt, oldProviderAt)
+      assert.deepEqual(providerItem.organicResults, [])
 
-    const trends = dailyRankings(
-      [compactItem, providerItem].map((item) => rankingRow(item, '480', now + 5000, 20)),
-    )
-    const series = rankSeries(trends, 'rnMean')
-    assert.equal(series[0]?.value, 6)
-    assert.equal(series.at(-1)?.value, 9)
-    assert.ok(series.slice(1, -1).every((point) => point.value === null))
-  })
+      const trends = dailyRankings(
+        [compactItem, providerItem].map((item) => rankingRow(item, '480', now + 5000, 20)),
+      )
+      const series = rankSeries(trends, 'rnMean')
+      assert.equal(series[0]?.value, 6)
+      assert.equal(series.at(-1)?.value, 9)
+      assert.ok(series.slice(1, -1).every((point) => point.value === null))
+    },
+  )
 
   await suite.test('tenant, API key, module, RLS and supplier profile boundaries hold', async () => {
     await expectProblem(await stranger.call('keywords/' + kwLong.id), 404)
+    await expectProblem(await reader.call('keywords/' + kwLong.id, undefined, b), 404)
     assert.equal(
       Library.parse(
         await ok(
-          await reader.call(
+          await user.call(
             'keywords/search',
             { page: 1, tracked: true, daily: true, since: now - 480 * day, order: 'volume', desc: true },
             b,
@@ -241,7 +257,7 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
 
     const toggle = (enabled: boolean, version: number) =>
       changeModule(site.db, owner, a, {
-        level: 'installation',
+        level: 'organization',
         feature: 'keywords',
         enabled,
         version,
@@ -266,19 +282,22 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
       assert.deepEqual(hiddenProvider.history, [])
       const visibleManual = await keyword(alt.db, owner, a, kwLong.id)
       assert.equal(visibleManual.history.length, 370)
-      const switchedLibrary = Library.parse(
-        await library(alt.db, owner, a, {
-          page: 1,
-          tracked: true,
-          daily: true,
-          since: now - 480 * day,
-          rankDepth: 20,
-          order: 'phrase',
-          desc: false,
-        }),
+      const rawSwitched: unknown = await library(alt.db, owner, a, {
+        page: 1,
+        tracked: true,
+        daily: true,
+        since: now - 480 * day,
+        rankDepth: 20,
+        order: 'phrase',
+        desc: false,
+      })
+      const switchedLibrary: Library = Library.parse(rawSwitched)
+      const providerRow: KeywordRow | undefined = switchedLibrary.items.find(
+        (item) => item.id === kwProvider.id,
       )
-      const providerRow = switchedLibrary.items.find((item) => item.id === kwProvider.id)
-      const manualRow = switchedLibrary.items.find((item) => item.id === kwOnlyCompact.id)
+      const manualRow: KeywordRow | undefined = switchedLibrary.items.find(
+        (item) => item.id === kwOnlyCompact.id,
+      )
       assert.equal(providerRow?.position, null)
       assert.equal(manualRow?.position?.organic, 6)
     }
@@ -286,28 +305,33 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
     const expired = keywordOrderService(site.db, { ...rates, validUntil: Date.now() - 1 })
     const archivedProvider = await keyword(expired.db, owner, a, kwProvider.id)
     assert.ok(
-      archivedProvider.history.some((point) => point.observedAt === oldProviderAt && point.compact === true),
+      archivedProvider.history.some(
+        (point) => point.observedAt === oldProviderAt && point.compact === true,
+      ),
     )
   })
 
-  await suite.test('detail caps history at historyLimit and signals historyMore when truncated', async () => {
-    await db.query(
-      `INSERT INTO data.keyword_position(
+  await suite.test(
+    'detail caps history at historyLimit and signals historyMore when truncated',
+    async () => {
+      await db.query(
+        `INSERT INTO data.keyword_position(
          workspace_id,keyword_id,profile,observed_at,source,depth,position,absolute,landing,archived_at
        )
        SELECT $1,$2,'',$3::bigint - n * 60000,'manual',10,1 + (n % 10),1 + (n % 10),
          'https://garten.example/tulpen/' || n,$4::bigint
        FROM generate_series(1, 5005) n`,
-      [a, kwOnlyCompact.id, now - 470 * day, now],
-    )
-    const detail = Detail.parse(await ok(await reader.call('keywords/' + kwOnlyCompact.id)))
-    assert.equal(detail.history.length, historyLimit)
-    assert.equal(detail.historyMore, true)
-    assert.equal(detail.history[0]?.observedAt, recentManualAt)
-    assert.equal(detail.history[0]?.compact, undefined)
-    assert.equal(detail.history[1]?.observedAt, oldManualAt)
-    assert.equal(detail.history[1]?.compact, true)
-    assert.equal(detail.history[2]?.observedAt, now - 470 * day - 60000)
-    assert.equal(detail.history.at(-1)?.compact, true)
-  })
+        [a, kwOnlyCompact.id, now - 470 * day, now],
+      )
+      const detail = Detail.parse(await ok(await reader.call('keywords/' + kwOnlyCompact.id)))
+      assert.equal(detail.history.length, historyLimit)
+      assert.equal(detail.historyMore, true)
+      assert.equal(detail.history[0]?.observedAt, recentManualAt)
+      assert.equal(detail.history[0]?.compact, undefined)
+      assert.equal(detail.history[1]?.observedAt, oldManualAt)
+      assert.equal(detail.history[1]?.compact, true)
+      assert.equal(detail.history[2]?.observedAt, now - 470 * day - 60000)
+      assert.equal(detail.history.at(-1)?.compact, true)
+    },
+  )
 })

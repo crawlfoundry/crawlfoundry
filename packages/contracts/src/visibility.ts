@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
+import { DecimalAmount } from './order-money.ts'
 import { DocumentInfo, DocumentId, Prompt, Answer, shortText } from './documents.ts'
 
 export const VisibilityQuery = z.strictObject({
@@ -13,8 +14,12 @@ export const VisibilityQuery = z.strictObject({
   historyPage: z.int().min(1).max(5000).optional(),
 })
 export type VisibilityQuery = z.infer<typeof VisibilityQuery>
-export const promptLimit = 100
+// Legacy contract sizes (aiVisibility/contract.ts): 200 tracked prompts per
+// workspace, 3,000 answers per run, 6 explorer engines.
+export const promptLimit = 200
 export const observationLimit = 200
+export const answersPerRunLimit = 3000
+export const explorerEngineLimit = 6
 export const Question = DocumentInfo.extend({ kind: z.literal('prompt'), body: Prompt })
 export type Question = z.infer<typeof Question>
 export const Observation = z.strictObject({
@@ -42,13 +47,28 @@ export const Visibility = z.strictObject({
 })
 export type Visibility = z.infer<typeof Visibility>
 
+export const VisibilityProvider = z.enum([
+  'openai',
+  'gemini',
+  'perplexity',
+  'anthropic',
+  'google_ai_overview',
+  'google_ai_mode',
+  'local',
+])
+export type VisibilityProvider = z.infer<typeof VisibilityProvider>
+
+const cents = z.int().nonnegative().max(1000000)
+const priceVersion = z.int().positive()
 const profile = z.string().regex(/^[0-9a-f]{64}$/)
 const intervalDays = z.union([z.literal(1), z.literal(7)])
 const confirmation = {
   prompt: DocumentId,
   version: Revision,
+  provider: VisibilityProvider.optional(),
   profile,
-  maximumCents: z.literal(0),
+  maximumCents: cents,
+  priceVersion: priceVersion.nullable().optional(),
   confirmed: z.literal(true),
 }
 export const VisibilityAction = z.discriminatedUnion('action', [
@@ -66,53 +86,225 @@ export const VisibilityAction = z.discriminatedUnion('action', [
     prompt: DocumentId,
     version: Revision,
     previous: z.uuid(),
+    provider: VisibilityProvider.optional(),
+  }),
+  z.strictObject({
+    action: z.literal('reconcile'),
+    prompt: DocumentId.optional(),
+    runId: DocumentId.optional(),
+    explorationId: DocumentId.optional(),
+  }),
+  z.strictObject({
+    action: z.literal('run-batch'),
+    prompts: z
+      .array(z.strictObject({ prompt: DocumentId, version: Revision }))
+      .min(1)
+      .max(promptLimit),
+    providers: z.array(VisibilityProvider).min(1).max(7),
+    profiles: z.array(profile).min(1).max(7),
+    maximumCents: cents,
+    priceVersion: priceVersion.nullable().optional(),
+    confirmed: z.literal(true),
+    request: z.uuid(),
+  }),
+  z.strictObject({ action: z.literal('explorer-status') }),
+  z.strictObject({
+    action: z.literal('explorer-quote'),
+    text: Prompt.shape.text,
+    brand: Prompt.shape.brand,
+    market: Prompt.shape.market,
+    language: Prompt.shape.language,
+    providers: z.array(VisibilityProvider).min(1).max(7),
+  }),
+  z.strictObject({
+    action: z.literal('explorer-run'),
+    request: z.uuid(),
+    text: Prompt.shape.text,
+    brand: Prompt.shape.brand,
+    market: Prompt.shape.market,
+    language: Prompt.shape.language,
+    providers: z.array(VisibilityProvider).min(1).max(7),
+    profiles: z.array(profile).min(1).max(7),
+    maximumCents: cents,
+    priceVersion: priceVersion.nullable().optional(),
+    confirmed: z.literal(true),
+  }),
+  z.strictObject({
+    action: z.literal('explorer-save'),
+    explorationId: DocumentId,
+    title: DocumentInfo.shape.title,
+    tracked: z.boolean(),
   }),
 ])
 export type VisibilityAction = z.infer<typeof VisibilityAction>
-export const VisibilityOffer = z.strictObject({
+
+export const VisibilityOffer = z
+  .strictObject({
+    provider: VisibilityProvider,
+    label: shortText(80),
+    model: Answer.shape.model,
+    profile,
+    webSearch: z.boolean(),
+    paid: z.boolean(),
+    maximumCents: cents,
+    estimatedUsd: DecimalAmount.nullable(),
+    maximumUsd: DecimalAmount.nullable(),
+    eurPerUsd: DecimalAmount.nullable(),
+    unitFeeUsd: DecimalAmount.nullable(),
+    priceVersion: priceVersion.nullable(),
+    outputTokens: z.int().min(1).max(8192),
+  })
+  .refine((o) =>
+    o.paid
+      ? o.maximumCents > 0 &&
+        o.provider !== 'local' &&
+        o.estimatedUsd !== null &&
+        o.maximumUsd !== null &&
+        o.eurPerUsd !== null &&
+        o.priceVersion !== null
+      : o.maximumCents === 0 && o.provider === 'local',
+  )
+export type VisibilityOffer = z.infer<typeof VisibilityOffer>
+
+export const VisibilityPlan = z.strictObject({
+  version: z.uuid(),
+  provider: VisibilityProvider,
+  model: Answer.shape.model,
+  active: z.boolean(),
+  nextAt: z.int().positive().nullable(),
+  days: intervalDays,
+  remaining: z.int().min(0).max(30),
+  maximumCents: cents,
+  priceVersion: priceVersion.nullable(),
+})
+export type VisibilityPlan = z.infer<typeof VisibilityPlan>
+
+export const VisibilityRunState = z.enum([
+  'completed',
+  'running',
+  'removed',
+  'unavailable',
+  'invalid',
+  'interrupted',
+  'revoked',
+  'unresolved',
+])
+export type VisibilityRunState = z.infer<typeof VisibilityRunState>
+
+export const VisibilityRunEntry = z.strictObject({
+  id: DocumentId,
+  provider: VisibilityProvider,
+  model: Answer.shape.model,
+  at: z.int().positive(),
+  scheduled: z.boolean(),
+  state: VisibilityRunState,
+  answer: DocumentId.nullable(),
+  maximumCents: cents,
+  chargedCents: cents.nullable(),
+  actualUsd: DecimalAmount.nullable(),
+  reconcilable: z.boolean().optional(),
+})
+export type VisibilityRunEntry = z.infer<typeof VisibilityRunEntry>
+
+export const ExplorationQuoteLine = z.strictObject({
+  provider: VisibilityProvider,
+  label: shortText(80),
   model: Answer.shape.model,
   profile,
-  maximumCents: z.literal(0),
-  outputTokens: z.literal(512),
+  webSearch: z.boolean(),
+  paid: z.boolean(),
+  estimatedUsd: DecimalAmount.nullable(),
+  maximumUsd: DecimalAmount.nullable(),
+  maximumCents: cents,
+  unitFeeUsd: DecimalAmount.nullable(),
 })
-export type VisibilityOffer = z.infer<typeof VisibilityOffer>
+export type ExplorationQuoteLine = z.infer<typeof ExplorationQuoteLine>
+
+export const ExplorationQuote = z.strictObject({
+  text: Prompt.shape.text,
+  brand: Prompt.shape.brand,
+  market: Prompt.shape.market,
+  language: Prompt.shape.language,
+  lines: z.array(ExplorationQuoteLine).min(1).max(7),
+  totalMaximumCents: cents,
+  totalEstimatedUsd: DecimalAmount.nullable(),
+  totalMaximumUsd: DecimalAmount.nullable(),
+  eurPerUsd: DecimalAmount.nullable(),
+  priceVersion: priceVersion.nullable(),
+  availableCents: cents,
+  dailyRemainingCents: cents.nullable(),
+  affordable: z.boolean(),
+})
+export type ExplorationQuote = z.infer<typeof ExplorationQuote>
+
+export const ExplorationProviderResult = z.strictObject({
+  provider: VisibilityProvider,
+  label: shortText(80),
+  model: Answer.shape.model,
+  state: z.enum(['completed', 'failed', 'unavailable', 'invalid', 'unresolved']),
+  response: Answer.shape.response.nullable(),
+  citations: Answer.shape.citations,
+  sources: Answer.shape.sources,
+  followUps: Answer.shape.followUps,
+  brands: z.array(shortText(120)).max(40),
+  mentioned: z.boolean(),
+  cited: z.boolean(),
+  maximumCents: cents,
+  chargedCents: cents.nullable(),
+  actualUsd: DecimalAmount.nullable(),
+})
+export type ExplorationProviderResult = z.infer<typeof ExplorationProviderResult>
+
+export const Exploration = z.strictObject({
+  id: DocumentId,
+  workspaceId: WorkspaceId,
+  text: Prompt.shape.text,
+  brand: Prompt.shape.brand,
+  market: Prompt.shape.market,
+  language: Prompt.shape.language,
+  state: z.enum(['running', 'completed', 'partial', 'failed', 'unresolved']),
+  maximumCents: cents,
+  chargedCents: cents.nullable(),
+  actualUsd: DecimalAmount.nullable(),
+  eurPerUsd: DecimalAmount.nullable(),
+  priceVersion: priceVersion.nullable(),
+  createdAt: z.int().positive(),
+  finishedAt: z.int().positive().nullable(),
+  savedPromptId: DocumentId.nullable(),
+  results: z.array(ExplorationProviderResult).min(1).max(7),
+})
+export type Exploration = z.infer<typeof Exploration>
+
+export const VisibilityWallet = z.strictObject({
+  availableCents: cents,
+  priceVersion,
+  dailyRemainingCents: cents.nullable(),
+})
+export type VisibilityWallet = z.infer<typeof VisibilityWallet>
+
+export const VisibilityQuotas = z.strictObject({
+  trackedPromptsUsed: z.int().nonnegative(),
+  trackedPromptsLimit: z.literal(promptLimit),
+  answersPerRunLimit: z.literal(answersPerRunLimit),
+})
+export type VisibilityQuotas = z.infer<typeof VisibilityQuotas>
+
 export const VisibilityState = z.strictObject({
   workspaceId: WorkspaceId,
-  prompt: DocumentId,
+  prompt: DocumentId.nullable(),
   version: Revision,
   canManage: z.boolean(),
   offer: VisibilityOffer.nullable(),
-  remainingToday: z.int().min(0).max(10),
-  issue: z.enum(['busy', 'quota']).optional(),
-  plan: z
-    .strictObject({
-      version: z.uuid(),
-      model: Answer.shape.model,
-      active: z.boolean(),
-      nextAt: z.int().positive().nullable(),
-      days: intervalDays,
-      remaining: z.int().min(0).max(30),
-    })
-    .nullable(),
-  runs: z
-    .array(
-      z.strictObject({
-        at: z.int().positive(),
-        model: Answer.shape.model,
-        scheduled: z.boolean(),
-        state: z.enum([
-          'completed',
-          'running',
-          'removed',
-          'unavailable',
-          'invalid',
-          'interrupted',
-          'revoked',
-        ]),
-        answer: DocumentId.nullable(),
-      }),
-    )
-    .max(10),
+  offers: z.array(VisibilityOffer).max(7),
+  wallet: VisibilityWallet,
+  quotas: VisibilityQuotas,
+  issue: z.enum(['busy', 'quota', 'balance', 'limit', 'unresolved']).optional(),
+  plan: VisibilityPlan.nullable(),
+  plans: z.array(VisibilityPlan).max(7),
+  runs: z.array(VisibilityRunEntry).max(20),
+  explorationQuote: ExplorationQuote.nullable().optional(),
+  exploration: Exploration.nullable().optional(),
+  explorations: z.array(Exploration).max(20).optional(),
 })
 export type VisibilityState = z.infer<typeof VisibilityState>
 

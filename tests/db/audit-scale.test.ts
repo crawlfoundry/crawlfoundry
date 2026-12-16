@@ -174,6 +174,67 @@ await test('a restarted worker continues a large public audit without checking a
   }
 })
 
+// Every page repeats a navigation of 60 and a footer of 30 links, as real sites do.
+function templated(size: number): FetchPage {
+  const to = (n: number) => '<a href="/artikel/' + n + '">Artikel ' + n + '</a>'
+  const block = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => to(from + i)).join('')
+  return ({ path }) => {
+    const n = path === '/' ? 0 : Number(path.split('/')[2])
+    if (path !== '/' && !(n >= 1 && n <= size))
+      return Promise.resolve({ ok: true, path, status: 404, html: '', redirects: 0 })
+    return Promise.resolve({
+      ok: true,
+      path,
+      status: 200,
+      redirects: 0,
+      html:
+        '<html lang="de"><title>Gartenpflege Teil ' +
+        n +
+        '</title><h1>Gartenpflege ' +
+        n +
+        '</h1><nav>' +
+        block(1, 60) +
+        '</nav><main><p>' +
+        'Rasen, Beete und Hecken brauchen Pflege. '.repeat(20) +
+        '</p>' +
+        block(n + 1, Math.max(0, Math.min(10, size - n))) +
+        '</main><footer>' +
+        block(61, 30) +
+        '</footer></html>',
+    })
+  }
+}
+
+await test('a large run publishes while the planner statistics still describe small runs', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  try {
+    // An earlier small run leaves statistics in which a run has only a few links.
+    const small = await startAudit(t.app, t.fixture.owner, t.fixture.b, randomUUID(), {
+      mode: 'sample',
+      pageLimit: 25,
+    })
+    await processAudit(worker, samples(), small.operationId)
+    assert.equal((await status(t, small.operationId))?.status, 'completed')
+    await t.admin.query('ANALYZE data.audit_edge,data.edge_template,data.audit_page,data.url_ref')
+    const id = await publicRun(t, worker, 500)
+    // Nested loops over the link templates took longer than the statement timeout.
+    await processAudit(worker, samples(undefined, templated(600)), id)
+    assert.deepEqual(await status(t, id), { status: 'completed', reason: null })
+    const audit = (
+      await t.admin.query<{ pages_checked: number; stats: { checked: number } | null }>(
+        'SELECT a.pages_checked,a.stats FROM data.audit a JOIN jobs.operation j ON j.result_id=a.id WHERE j.id=$1',
+        [id],
+      )
+    ).rows[0]
+    assert.equal(audit?.pages_checked, 500)
+    assert.equal(audit?.stats?.checked, 500)
+  } finally {
+    await worker.close()
+  }
+})
+
 await test('a user cancellation stops a large public audit and publishes nothing', async () => {
   await using t = await setup()
   const worker = await t.worker()

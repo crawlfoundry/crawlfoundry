@@ -14,6 +14,8 @@ import { VitalStatus } from './visitor-vitals.tsx'
 import { previousAccount } from './source-measurement.ts'
 import { measuredWindow } from './monitor-report-data.ts'
 
+type Group = ReturnType<typeof comparePages>['groups'][number]
+
 const tokens = {
   year: 'apTokenYear',
   n: 'apTokenN',
@@ -46,11 +48,15 @@ export function PerformanceGroups({
   const paths = eligiblePaths(inventory)
   const key = [generation, site.workspaceId, site.accessRevision, site.revision, id, fetchedAt].join('/')
   return (
-    <Panel title={t('apGroups')} className="audit-table">
-      <div className="audit-body stack compact">
-        <strong>{range(t, locale, measuredWindow(snapshot.current))}</strong>
-        <p className="sub">{t('apScope', { eligible: paths.length, total: inventory.length })}</p>
-      </div>
+    <Panel
+      title={t('apGroups')}
+      className="audit-table ax-fit"
+      tools={
+        <span className="sub">
+          {range(t, locale, measuredWindow(snapshot.current))} · {t('apUrls', { count: paths.length })}
+        </span>
+      }
+    >
       {paths.length > 0 && (
         <PageReadings
           key={key}
@@ -123,7 +129,7 @@ function PageReadings({
           )
   return (
     <>
-      <div className="audit-body stack compact">
+      <div className="toolbar audit-controls">
         <Segments
           label={t('apGroupBy')}
           value={grouping}
@@ -138,11 +144,15 @@ function PageReadings({
             { value: 'pattern', label: t('apByPattern') },
           ]}
         />
-        <p className="sub">{t(grouping === 'pattern' ? 'apPatterns' : 'apGrouping')}</p>
       </div>
       <ResultPanel query={saved}>
         {({ pages }) => {
           const { rows, groups, measured } = comparePages(paths, pages, metric, grouping)
+          const ratings = [
+            ['good', rows.filter((r) => r.rating === 'good').length],
+            ['medium', rows.filter((r) => r.rating === 'medium').length],
+            ['poor', rows.filter((r) => r.rating === 'poor').length],
+          ] as const
           const visible = rows.filter(
             (r) =>
               (!scope || scope === r.name) &&
@@ -158,7 +168,18 @@ function PageReadings({
                   change={(filter) => select({ filter, page: search.page })}
                   options={VitalMetric.options.map((value) => ({ value, label: value.toUpperCase() }))}
                 />
-                <strong>{t('apMeasured', { measured, total: paths.length })}</strong>
+                <span className="sub">{t('apMeasured', { measured, total: paths.length })}</span>
+                {measured > 0 && (
+                  <span
+                    className="ap-split"
+                    role="img"
+                    aria-label={ratings.map(([k, v]) => k + ' ' + v).join(', ')}
+                  >
+                    {ratings.map(([key, value]) =>
+                      value ? <span key={key} className={key} style={{ flexGrow: value }} /> : null,
+                    )}
+                  </span>
+                )}
                 <Button
                   variant="link"
                   icon="refresh"
@@ -198,41 +219,46 @@ function PageReadings({
                     numeric: true,
                     display: (row) => row.measured + ' / ' + row.total,
                   },
-                  {
-                    id: 'ratings',
-                    title: t('vvStatus'),
-                    mobile: true,
-                    display: (row) =>
-                      row.measured === 0 ? (
-                        t('vvNoValue')
-                      ) : (
-                        <div className="actions">
-                          <Badge tone="teal">
-                            {t('auVitExcellent')} · {row.good}
-                          </Badge>
-                          <Badge tone="amber">
-                            {t('auVitMedium')} · {row.medium}
-                          </Badge>
-                          <Badge tone="red">
-                            {t('auVitPoor')} · {row.poor}
-                          </Badge>
-                        </div>
-                      ),
-                  },
-                  {
-                    id: 'spread',
-                    title: t('apSpread'),
-                    mobile: true,
-                    display: ({ lowest, highest }) =>
-                      lowest === null || highest === null
-                        ? t('vvNoValue')
-                        : lowest === highest
-                          ? displayVital(metric, lowest, locale)
-                          : t('apSpreadRange', {
-                              low: displayVital(metric, lowest, locale),
-                              high: displayVital(metric, highest, locale),
-                            }),
-                  },
+                  // Rating and spread stay hidden until any URL has a P75.
+                  ...(measured === 0
+                    ? []
+                    : [
+                        {
+                          id: 'ratings',
+                          title: t('vvStatus'),
+                          mobile: true,
+                          display: (row: Group) =>
+                            row.measured === 0 ? (
+                              t('vvNoValue')
+                            ) : (
+                              <div className="actions">
+                                <Badge tone="teal">
+                                  {t('auVitExcellent')} · {row.good}
+                                </Badge>
+                                <Badge tone="amber">
+                                  {t('auVitMedium')} · {row.medium}
+                                </Badge>
+                                <Badge tone="red">
+                                  {t('auVitPoor')} · {row.poor}
+                                </Badge>
+                              </div>
+                            ),
+                        },
+                        {
+                          id: 'spread',
+                          title: t('apSpread'),
+                          mobile: true,
+                          display: ({ lowest, highest }: Group) =>
+                            lowest === null || highest === null
+                              ? t('vvNoValue')
+                              : lowest === highest
+                                ? displayVital(metric, lowest, locale)
+                                : t('apSpreadRange', {
+                                    low: displayVital(metric, lowest, locale),
+                                    high: displayVital(metric, highest, locale),
+                                  }),
+                        },
+                      ]),
                 ]}
               />
               {groups.length > 8 && (
@@ -266,7 +292,6 @@ function PageReadings({
                 />
                 <span role="status">{t('apUrls', { count: visible.length })}</span>
               </div>
-              <p className="audit-foot sub">{t(canFetch ? 'apFetch' : 'apStored')}</p>
               {!!error && <LoadProblem error={error} />}
               {result &&
                 !result.ok &&

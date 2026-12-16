@@ -132,22 +132,40 @@ function MarkupStatus({ facts }: { facts: StructuredFacts | undefined }) {
     </div>
   )
 }
-function TypeLabels({ facts }: { facts: StructuredFacts | undefined }) {
+function TypeLabels({
+  facts,
+  compact = false,
+}: {
+  facts: StructuredFacts | undefined
+  compact?: boolean
+}) {
   const { t } = usePage()
   if (!facts?.entities) return <>–</>
   return (
-    <div className="audit-flags">
-      {facts.types.map((type) => (
+    <div className="audit-flags" title={facts.types.join(', ')}>
+      {(compact ? facts.types.slice(0, 3) : facts.types).map((type) => (
         <span className="audit-tag" key={type}>
           {type}
         </span>
       ))}
+      {compact && facts.types.length > 3 && <span className="sub">+{facts.types.length - 3}</span>}
       {facts.unknown > 0 && (
         <span className="sub">
           {t('auUnknownTypes')} · {facts.unknown}
         </span>
       )}
     </div>
+  )
+}
+
+// Share of all checked pages, the same bar as on the link filters.
+function ShareBar({ value, total }: { value: number; total: number }) {
+  const share = total > 0 ? (100 * value) / total : 0
+  return (
+    <svg className="ax-share" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+      <rect width="100" height="4" rx="2" className="ax-share-track" />
+      <rect width={Math.max(share, value ? 2 : 0)} height="4" rx="2" />
+    </svg>
   )
 }
 
@@ -166,34 +184,42 @@ function StructuredStats({ auditId }: { auditId: AuditId }) {
     unmeasured: checked - measured,
   }
   return (
-    <Panel className="audit-structure" title="JSON-LD">
-      <p>{t('auStructureIntro')}</p>
+    <>
+      <div className="ax-figures">
+        {StructureFilter.options
+          .filter((key) => values[key] !== undefined)
+          .map((key) => {
+            const active = (search.filter ?? 'all') === key
+            const tone = key === 'attention' || key === 'fields' ? 'amber' : key === 'with' ? 'teal' : ''
+            return (
+              <Button
+                variant="ghost"
+                key={key}
+                className={'ax-figure ' + tone}
+                active={active}
+                aria-pressed={active}
+                onClick={() => update({ filter: key, term: undefined, kind: undefined })}
+              >
+                <strong>
+                  {key === 'fields'
+                    ? t('auFieldShare', { count: fieldNotices ?? 0, total: fieldCoverage ?? 0 })
+                    : values[key]?.toLocaleString(locale)}
+                </strong>
+                <span>{t(structures[key])}</span>
+                <ShareBar
+                  value={(key === 'fields' ? fieldNotices : values[key]) ?? 0}
+                  total={(key === 'fields' ? fieldCoverage : checked) ?? 0}
+                />
+              </Button>
+            )
+          })}
+      </div>
       {query.data.totals.fieldLimited ? (
-        <p>
+        <p className="sub">
           {t('auFieldPartialUrls', { count: query.data.totals.fieldLimited, total: fieldCoverage ?? 0 })}
         </p>
       ) : null}
-      <div className="audit-stat-row">
-        {StructureFilter.options
-          .filter((key) => values[key] !== undefined)
-          .map((key) => (
-            <Button
-              variant="ghost"
-              key={key}
-              active={(search.filter ?? 'all') === key}
-              aria-pressed={(search.filter ?? 'all') === key}
-              onClick={() => update({ filter: key, term: undefined, kind: undefined })}
-            >
-              <span>{t(structures[key])}</span>
-              <strong>
-                {key === 'fields'
-                  ? t('auFieldShare', { count: fieldNotices ?? 0, total: fieldCoverage ?? 0 })
-                  : values[key]?.toLocaleString(locale)}
-              </strong>
-            </Button>
-          ))}
-      </div>
-    </Panel>
+    </>
   )
 }
 
@@ -289,7 +315,7 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
     {
       id: 'types',
       title: t('auTypes'),
-      display: (row) => <TypeLabels facts={row.facts?.structured} />,
+      display: (row) => <TypeLabels facts={row.facts?.structured} compact />,
     },
     {
       id: 'nodes',
@@ -307,7 +333,7 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
   return (
     <>
       <StructuredStats auditId={auditId} />
-      <Panel className="audit-table audit-inventory lens-structure">
+      <Panel className="audit-table audit-inventory lens-structure ax-fit">
         <div className="toolbar audit-controls">
           <div className="actions audit-filters">
             <StructureSelector profiles={fieldSupport} />
@@ -332,7 +358,6 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
               empty={<NoRows />}
             />
             <AuditPages total={query.data.total} />
-            <p className="audit-foot sub">{t('auStructureHelp')}</p>
           </>
         ) : (
           <>

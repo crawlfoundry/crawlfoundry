@@ -330,7 +330,7 @@ export function AuditCompare() {
   const choose = (patch: Search) =>
     openSite(site, '/audit', { ansicht: 'vergleich', entry: before, report: after, ...patch })
   return (
-    <Panel className="as-compare" title={t('asCompareTitle')}>
+    <Panel className="as-compare ax-fit" title={t('asCompareTitle')}>
       <div className="toolbar as-compare-pick">
         <span className="as-label-head">{t('asCompareLabel')}</span>
         <Select

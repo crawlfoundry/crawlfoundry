@@ -14,9 +14,13 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import type { Database } from '@crawlfoundry/database'
 import { admitMarketSeries, admitRankings, digest, Fault, needsSetup } from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
-import { problem } from './transport.ts'
+import { codeFor, problem } from './transport.ts'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
 import { auditStatsRoutes } from './routes/audit-stats.ts'
+import { auditCrawlLogRoutes } from './routes/audit-crawl-log.ts'
+import { auditImageRoutes } from './routes/audit-image.ts'
+import type { FetchPage } from '@crawlfoundry/contracts/fetch'
+import { auditPerformanceRoutes } from './routes/audit-performance.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { sessionRoutes, type DemoLogin } from './routes/session.ts'
 import type { Services } from './services.ts'
@@ -34,6 +38,8 @@ import { mailRoutes } from './routes/mail.ts'
 import { mailKey } from '@crawlfoundry/core/mail'
 import { events } from './events.ts'
 import { mcp } from './mcp.ts'
+import { oauthEndpoints } from './oauth.ts'
+import { oauthApiRoutes } from './routes/oauth.ts'
 
 export type ServerOptions = {
   db: Database
@@ -49,6 +55,8 @@ export type ServerOptions = {
   providers?: ProviderOptions
   connectionKey?: Buffer
   events?: { interval?: number; listen?: boolean }
+  // The crawler's fetch service for audit image previews. Without it previews are unavailable.
+  imagePreview?: FetchPage
 }
 export const release = '0.0.2'
 // Populated at build time from the explicitly tested web predecessors.
@@ -124,7 +132,19 @@ export async function createApp(options: ServerOptions) {
       : undefined
   const protocol = mcp(services, origin, release, guard)
   const app = new Hono()
-  app.onError((error, c) => problem(c, error))
+  app.onError((error, c) => {
+    if (c.req.path === '/mcp' && codeFor(error) === 'unauthorized') {
+      const resourceMetadata = `${origin}/.well-known/oauth-protected-resource/mcp`
+      const header = c.req.header('Authorization')
+      c.header(
+        'WWW-Authenticate',
+        header
+          ? `Bearer realm="crawl-foundry", resource_metadata="${resourceMetadata}", error="invalid_token"`
+          : `Bearer realm="crawl-foundry", resource_metadata="${resourceMetadata}"`,
+      )
+    }
+    return problem(c, error)
+  })
   app.notFound((c) => problem(c, new Fault('not_found')))
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
@@ -149,11 +169,18 @@ export async function createApp(options: ServerOptions) {
     const from = c.req.header('Origin')
     if (from !== undefined && from !== origin) throw new Fault('forbidden')
     if (c.req.method === 'POST') {
-      if (from !== origin && c.req.path !== '/mcp' && !c.req.header('Authorization'))
+      const publicOAuthPost =
+        c.req.path === '/oauth/register' ||
+        c.req.path === '/oauth/token' ||
+        c.req.path === '/oauth/revoke'
+      if (from !== origin && c.req.path !== '/mcp' && !publicOAuthPost && !c.req.header('Authorization'))
         throw new Fault('forbidden')
+      const contentType = c.req.header('content-type')?.split(';')[0]?.trim()
+      const allowForm = c.req.path === '/oauth/token' || c.req.path === '/oauth/revoke'
       if (
         c.req.path !== '/api/v1/logout' &&
-        c.req.header('content-type')?.split(';')[0]?.trim() !== 'application/json'
+        contentType !== 'application/json' &&
+        !(allowForm && contentType === 'application/x-www-form-urlencoded')
       )
         throw new Fault('invalid_request')
     }
@@ -199,6 +226,9 @@ export async function createApp(options: ServerOptions) {
   app.route('/', auditRoutes(services))
   app.route('/', auditInsightsRoutes(services))
   app.route('/', auditStatsRoutes(services))
+  app.route('/', auditCrawlLogRoutes(services))
+  app.route('/', auditImageRoutes(services, options.imagePreview))
+  app.route('/', auditPerformanceRoutes(services))
   app.route('/', settingsRoutes(services, origin))
   app.route(
     '/',
@@ -254,6 +284,8 @@ export async function createApp(options: ServerOptions) {
     }
   })
   app.route('/', sessionRoutes(auth, demo, release, services))
+  app.route('/', oauthEndpoints(services, origin))
+  app.route('/', oauthApiRoutes(services))
   app.get('/api/v1/events', (c) => updates.stream(c))
   app.post('/mcp', async (c) => {
     let raw: unknown

@@ -4,6 +4,7 @@ import {
   OrderPage,
   OrderStatus,
   type Order,
+  type OrderConnection,
   type OrderCounts,
 } from '@crawlfoundry/contracts/orders'
 import { bind, sessionScope, orderWindow, type Database, type Principal } from '@crawlfoundry/database'
@@ -12,6 +13,7 @@ import { digest, Fault } from './access.ts'
 
 const priority = (row: Order) =>
   Number(['blocked', 'failed', 'unresolved', 'acceptance_unknown', 'partial'].includes(row.status))
+const ascending = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1)
 const descending = (a: string, b: string) => (a === b ? 0 : a > b ? -1 : 1)
 
 export async function ordersPage(db: Database, actor: Principal, input: OrderQuery) {
@@ -33,6 +35,7 @@ export async function ordersPage(db: Database, actor: Principal, input: OrderQue
     if (!scopes.length && (query.workspaceId || query.organizationId)) throw new Fault('not_found')
     const counts: OrderCounts = {}
     const rows: Order[] = []
+    const seenAgents = new Map<string, OrderConnection>()
     for (const scope of scopes) {
       await bind(tx, scope, 'read')
       const page = await orderWindow(tx, scope, query)
@@ -40,8 +43,14 @@ export async function ordersPage(db: Database, actor: Principal, input: OrderQue
         const n = page.counts[state]
         if (n) counts[state] = (counts[state] ?? 0) + n
       }
+      for (const agent of page.agents) {
+        if (!seenAgents.has(agent.id)) seenAgents.set(agent.id, agent)
+      }
       rows.push(...page.rows)
     }
+    const agents = [...seenAgents.values()].sort(
+      (a, b) => ascending(a.client, b.client) || ascending(a.kind, b.kind) || ascending(a.id, b.id),
+    )
     rows.sort(
       (a, b) =>
         (back ? -1 : 1) *
@@ -71,6 +80,7 @@ export async function ordersPage(db: Database, actor: Principal, input: OrderQue
         counts,
         total,
         rows: page,
+        ...(agents.length ? { agents } : {}),
         previous: (back ? more : !!cursor) ? at('before', page.at(0)) : null,
         next: (back ? !!cursor : more) ? at('after', page.at(-1)) : null,
       }),

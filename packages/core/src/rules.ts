@@ -147,7 +147,7 @@ function linkFacts(links: readonly CapturedLink[], limited: boolean): LinkFacts 
 // An empty or thin page needs a declared main area that was measured as an
 // indexable, self-canonical document. An empty area that a script may fill is
 // not evidence of missing content.
-function thin(f: Observations) {
+function thin(f: Observations, version: number) {
   const { content, technical } = f
   return (
     !!content?.main &&
@@ -155,7 +155,7 @@ function thin(f: Observations) {
     !f.noindex &&
     !f.renderFailure &&
     (technical.canonical === 'none' || technical.canonical === 'self') &&
-    content.words < thinContentWords &&
+    content.words < (version >= 6 ? thinContentWords : 50) &&
     (content.words > 0 || !technical.scripts)
   )
 }
@@ -232,7 +232,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
     if (r?.content) add('content_duplicate')
     if (r?.chains) add('redirect_chain')
     if (f.technical?.refresh) add('meta_refresh')
-    if (thin(f)) add('content_thin')
+    if (thin(f, version)) add('content_thin')
   }
   if (version >= 5) depth(f, add)
   return issues
@@ -360,8 +360,21 @@ export function analyze(
     }
   }
   facts.links = linkFacts(links, limited)
-  // A cut list cannot prove a missing link to another page.
-  signals.links = limited ? null : [...new Set(links.map((link) => link.path))]
+  // A cut list cannot prove a missing link to another page. Per address: a
+  // content occurrence and the number of nofollow occurrences.
+  const areas = new Map<string, { content: boolean; nofollow: number }>()
+  for (const link of links) {
+    const area = areas.get(link.path) ?? { content: false, nofollow: 0 }
+    if (link.placement === 'content') area.content = true
+    if (link.flags & 1) area.nofollow++
+    areas.set(link.path, area)
+  }
+  signals.links = limited ? null : [...areas.keys()]
+  if (!limited)
+    for (const [path, area] of areas) {
+      if (!area.content) signals.layout.push(path)
+      if (area.nofollow) signals.nofollow.push([path, area.nofollow])
+    }
   return { facts, issues: check(facts), links, limited, signals }
 }
 export const inspectHtml = (html: string) => analyze(html, 'https://audit.example', '/').issues

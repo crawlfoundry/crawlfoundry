@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Badge, Button, DataTable, Panel } from '@crawlfoundry/ui'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import type { LinkFilter, PageInsight } from '@crawlfoundry/contracts/audit-insights'
@@ -66,7 +66,7 @@ function FocusList({
   const data = query.data
   return (
     <Panel
-      className="audit-table ax-focus-list"
+      className="audit-table ax-focus-list ax-fit"
       title={t(side === 'in' ? 'incoming' : 'outgoing')}
       tools={
         data && (
@@ -152,7 +152,7 @@ function PagePicker({ auditId }: { auditId: AuditId }) {
     ...(search.term ? { term: search.term } : {}),
   })
   return (
-    <Panel className="audit-table ax-picker" title={t('axPickPage')}>
+    <Panel className="audit-table ax-picker ax-fit" title={t('axPickPage')}>
       <div className="toolbar">
         <AuditSearch key={search.term ?? ''} label={t('axSearchPages')} />
       </div>
@@ -217,54 +217,43 @@ function FocusHeader({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
   const update = useAuditSearch()
   const query = useInsights(auditId, { part: 'page', focus: urlId })
   const page = query.data?.page
+  const facts: [string, ReactNode][] = page
+    ? [
+        [t('httpShort'), <StatusBadge status={page.status} />],
+        [t('axIn'), page.incoming.toLocaleString(locale)],
+        [t('axOut'), page.outgoing.toLocaleString(locale)],
+        [t('axClickDepth'), page.graph ? (page.graph.depth ?? t('auUnreachable')) : '–'],
+        [t('findings'), <IssueCount rules={page.issues} />],
+      ]
+    : []
   return (
-    <Panel className="ax-focus-head">
-      <div className="ax-page">
-        <strong>
+    <section className="panel ax-focus-bar" aria-label={t('axPickPage')}>
+      <div className="ax-focus-page">
+        <strong className="audit-url">
           <bdi>{page?.path ?? '…'}</bdi>
         </strong>
         {page?.facts?.title && <bdi className="sub">{page.facts.title}</bdi>}
       </div>
-      {page && (
-        <dl className="ax-inline-facts">
-          <div>
-            <dt>{t('httpShort')}</dt>
-            <dd>
-              <StatusBadge status={page.status} />
-            </dd>
+      <dl className="ax-focus-facts">
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
           </div>
-          <div>
-            <dt>{t('axIn')}</dt>
-            <dd>{page.incoming.toLocaleString(locale)}</dd>
-          </div>
-          <div>
-            <dt>{t('axOut')}</dt>
-            <dd>{page.outgoing.toLocaleString(locale)}</dd>
-          </div>
-          <div>
-            <dt>{t('axClickDepth')}</dt>
-            <dd>{page.graph ? (page.graph.depth ?? t('auUnreachable')) : '–'}</dd>
-          </div>
-          <div>
-            <dt>{t('findings')}</dt>
-            <dd>
-              <IssueCount rules={page.issues} />
-            </dd>
-          </div>
-        </dl>
-      )}
-      <div className="actions">
+        ))}
+      </dl>
+      <div className="ax-focus-actions">
         <Button
-          variant="link"
+          icon="document"
           onClick={() => openSite(site, '/audit', { ansicht: 'urls', report: auditId, url: urlId })}
         >
           {t('pageDetails')}
         </Button>
-        <Button variant="ghost" icon="close" onClick={() => update({ url: undefined, term: undefined })}>
+        <Button icon="search" onClick={() => update({ url: undefined, term: undefined })}>
           {t('axOtherPage')}
         </Button>
       </div>
-    </Panel>
+    </section>
   )
 }
 

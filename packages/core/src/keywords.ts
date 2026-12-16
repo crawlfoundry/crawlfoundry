@@ -1,10 +1,21 @@
 import {
+  BulkKeywords,
+  BulkResult,
   Comparison,
   ContentRankings,
   ComparisonQuery,
+  CreateListInput,
+  DeleteListResult,
+  DeleteSavedViewResult,
   KeywordId,
   Filter,
   ImportKeywords,
+  KeywordList,
+  KeywordLists,
+  KeywordMatrix,
+  KeywordMatrixQuery,
+  ListId,
+  ListMutationResult,
   ModifyKeywords,
   AddReading,
   MutationResult,
@@ -15,6 +26,13 @@ import {
   KeywordResults,
   Library,
   Detail,
+  importLimit,
+  SavedView,
+  SavedViewId,
+  SavedViewMutationResult,
+  SavedViews,
+  SaveViewInput,
+  UpdateListInput,
   type Keyword,
   type Reading,
   type ReadingInput,
@@ -36,7 +54,53 @@ import {
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
-export function library(db: Database, actor: Principal, id: WorkspaceId, query: Filter) {
+export type LibraryQuery =
+  | Filter
+  | { kind: 'lists' }
+  | { kind: 'matrix'; input: KeywordMatrixQuery }
+  | { kind: 'views' }
+
+export function library(db: Database, actor: Principal, id: WorkspaceId, query: Filter): Promise<Library>
+export function library(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  query: { kind: 'lists' },
+): Promise<KeywordLists>
+export function library(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  query: { kind: 'matrix'; input: KeywordMatrixQuery },
+): Promise<KeywordMatrix>
+export function library(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  query: { kind: 'views' },
+): Promise<SavedViews>
+export function library(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  query: LibraryQuery,
+): Promise<Library | KeywordLists | KeywordMatrix | SavedViews> {
+  if ('kind' in query) {
+    if (query.kind === 'lists')
+      return moduleQuery('keywords', db, actor, id, KeywordLists, async (tx, s) => ({
+        workspaceId: s.site,
+        lists: await keywords.lists(tx, s),
+      }))
+    if (query.kind === 'views')
+      return moduleQuery('keywords', db, actor, id, SavedViews, async (tx, s) => ({
+        workspaceId: s.site,
+        views: await keywords.savedViews(tx, s),
+      }))
+    const parsed = KeywordMatrixQuery.parse(query.input)
+    return moduleQuery('keywords', db, actor, id, KeywordMatrix, (tx, s) =>
+      keywords.matrix(tx, s, parsed),
+    )
+  }
   return moduleQuery('keywords', db, actor, id, Library, (tx, s) =>
     keywords.library(tx, s, Filter.parse(query)),
   )
@@ -115,6 +179,22 @@ function apply(entry: Keyword, change: ModifyKeywords['change']) {
       entry.lists = entry.lists.filter((l) => l !== change.list)
       return true
     }
+    case 'topic':
+      if (entry.topic === change.topic) return false
+      entry.topic = change.topic
+      return true
+    case 'targetPage': {
+      const current = entry.targetPage ?? null
+      if (current === change.targetPage) return false
+      entry.targetPage = change.targetPage
+      return true
+    }
+    case 'priority': {
+      const current = entry.priority ?? null
+      if (current === change.priority) return false
+      entry.priority = change.priority
+      return true
+    }
     case 'track':
       return track(entry, change.enabled)
     case 'delete':
@@ -159,6 +239,11 @@ export function importKeywords(
   const request = ImportKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
     const now = Date.now()
+    if (request.list) {
+      const ensured = await keywords.ensureManualList(tx, s, request.list, now)
+      if (ensured === 'smart_conflict') throw new Fault('conflict')
+      if (ensured === 'limit_reached') throw new Fault('limit_reached')
+    }
     const current = await keywords.existing(
       tx,
       s,
@@ -190,12 +275,164 @@ export function importKeywords(
     return complete(tx, s, ids, count)
   })
 }
+export type KeywordAction =
+  | ModifyKeywords
+  | { kind: 'bulk'; input: BulkKeywords }
+  | { kind: 'createList'; input: CreateListInput }
+  | { kind: 'updateList'; id: ListId; input: UpdateListInput }
+  | { kind: 'deleteList'; id: ListId }
+  | { kind: 'createView'; input: SaveViewInput }
+  | { kind: 'updateView'; id: SavedViewId; input: SaveViewInput }
+  | { kind: 'deleteView'; id: SavedViewId }
+
+async function ensureManualForChange(
+  tx: Tx,
+  s: Scope,
+  change: ModifyKeywords['change'],
+  now: number,
+) {
+  if (change.type !== 'add') return
+  const ensured = await keywords.ensureManualList(tx, s, change.list, now)
+  if (ensured === 'smart_conflict') throw new Fault('conflict')
+  if (ensured === 'limit_reached') throw new Fault('limit_reached')
+}
 export function modifyKeywords(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
   input: ModifyKeywords,
-) {
+): Promise<MutationResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: { kind: 'bulk'; input: BulkKeywords },
+): Promise<BulkResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: { kind: 'createList'; input: CreateListInput } | { kind: 'updateList'; id: ListId; input: UpdateListInput },
+): Promise<ListMutationResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: { kind: 'deleteList'; id: ListId },
+): Promise<DeleteListResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: { kind: 'createView'; input: SaveViewInput } | { kind: 'updateView'; id: SavedViewId; input: SaveViewInput },
+): Promise<SavedViewMutationResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: { kind: 'deleteView'; id: SavedViewId },
+): Promise<DeleteSavedViewResult>
+export function modifyKeywords(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: KeywordAction,
+): Promise<
+  | MutationResult
+  | BulkResult
+  | ListMutationResult
+  | DeleteListResult
+  | SavedViewMutationResult
+  | DeleteSavedViewResult
+> {
+  if ('kind' in input) {
+    return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
+      const now = Date.now()
+      await modules.ensure(tx, s, 'keywords')
+      switch (input.kind) {
+        case 'bulk': {
+          const req = BulkKeywords.parse(input.input)
+          if (req.change.type === 'delete' && !(await settings.preferences(tx, s)).canManage)
+            throw new Fault('forbidden')
+          await ensureManualForChange(tx, s, req.change, now)
+          const selected = await keywords.bulkSelect(tx, s, req.selection)
+          if (selected.status === 'limit_reached') throw new Fault('limit_reached')
+          if (req.selection.kind === 'ids' && selected.rows.length !== req.selection.ids.length)
+            throw new Fault('not_found')
+          const rows = selected.rows
+          let count = 0
+          let affectedIds: KeywordId[] = []
+          if (req.change.type === 'delete') {
+            if (rows.length > 0) {
+              const allIds = rows.map((r) => r.id)
+              if (!(await keywords.remove(tx, s, allIds))) throw new Fault('conflict')
+              count = allIds.length
+              affectedIds = allIds.slice(0, importLimit)
+            }
+          } else {
+            const dirty = rows.filter((row) => apply(row, req.change))
+            if (dirty.length > 0) {
+              const saved = await keywords.replaceBatch(tx, s, dirty, now)
+              if (saved !== dirty.length) throw new Fault('conflict')
+              count = dirty.length
+              affectedIds = dirty.slice(0, importLimit).map((r) => r.id)
+            }
+          }
+          if (count) await changed(tx, s.site)
+          return BulkResult.parse({ workspaceId: s.site, ids: affectedIds, changed: count, costCents: 0 })
+        }
+        case 'createList': {
+          const req = CreateListInput.parse(input.input)
+          const created = await keywords.createList(tx, s, req, now)
+          if (created.status === 'limit_reached') throw new Fault('limit_reached')
+          if (created.status === 'conflict') throw new Fault('conflict')
+          await changed(tx, s.site)
+          return ListMutationResult.parse({ workspaceId: s.site, list: KeywordList.parse(created.list) })
+        }
+        case 'updateList': {
+          const id = ListId.parse(input.id)
+          const req = UpdateListInput.parse(input.input)
+          const updated = await keywords.updateList(tx, s, id, req, now)
+          if (updated.status === 'not_found') throw new Fault('not_found')
+          if (updated.status === 'invalid') throw new Fault('invalid_request')
+          if (updated.status === 'conflict') throw new Fault('conflict')
+          await changed(tx, s.site)
+          return ListMutationResult.parse({ workspaceId: s.site, list: KeywordList.parse(updated.list) })
+        }
+        case 'deleteList': {
+          const id = ListId.parse(input.id)
+          const deleted = await keywords.deleteList(tx, s, id, now)
+          if (!deleted) throw new Fault('not_found')
+          await changed(tx, s.site)
+          return DeleteListResult.parse({ workspaceId: s.site, id, deleted })
+        }
+        case 'createView': {
+          const req = SaveViewInput.parse(input.input)
+          const created = await keywords.createSavedView(tx, s, req, now)
+          if (created.status === 'limit_reached') throw new Fault('limit_reached')
+          if (created.status === 'conflict') throw new Fault('conflict')
+          await changed(tx, s.site)
+          return SavedViewMutationResult.parse({ workspaceId: s.site, view: SavedView.parse(created.view) })
+        }
+        case 'updateView': {
+          const id = SavedViewId.parse(input.id)
+          const req = SaveViewInput.parse(input.input)
+          const updated = await keywords.updateSavedView(tx, s, id, req, now)
+          if (updated.status === 'not_found') throw new Fault('not_found')
+          if (updated.status === 'conflict') throw new Fault('conflict')
+          await changed(tx, s.site)
+          return SavedViewMutationResult.parse({ workspaceId: s.site, view: SavedView.parse(updated.view) })
+        }
+        case 'deleteView': {
+          const id = SavedViewId.parse(input.id)
+          const deleted = await keywords.deleteSavedView(tx, s, id)
+          if (!deleted) throw new Fault('not_found')
+          await changed(tx, s.site)
+          return DeleteSavedViewResult.parse({ workspaceId: s.site, id, deleted })
+        }
+      }
+    })
+  }
   const { targets, change } = ModifyKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
     const ids = targets.map((t) => t.id)
@@ -210,6 +447,7 @@ export function modifyKeywords(
       count = ids.length
     } else {
       const now = Date.now()
+      await ensureManualForChange(tx, s, change, now)
       for (const row of rows) {
         if (!apply(row, change)) continue
         await save(tx, s, row, now)

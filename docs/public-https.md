@@ -2,6 +2,8 @@
 
 [Deutsch](de/https-freigabe.md) · [Operator guide](installation.md) · [Isolated network](https-egress.md)
 
+> **Normal crawls need no approval.** Since [ADR 0008](adr/0008-site-crawl.md) every member with write access starts a crawl of the workspace website with **Site Audit → New crawl**, up to 5,000 pages. This guide covers the optional owner proof, which shows **Owner confirmed**, and scheduled audit series only. Operators enable the crawl service as described in [Site crawl service](https-egress.md#site-crawl-service).
+
 The public audit starts disabled. A local HTML import remains available before, during and after approval. Keep the public service disconnected until you have tested its [network restrictions](https-egress.md) independently. The operator command records consent and returns a profile. It creates no network and fetches no pages.
 
 ## Choose an ownership check

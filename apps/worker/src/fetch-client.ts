@@ -32,14 +32,28 @@ export function checkBrowser(socket = bridge) {
         }
         res.resume()
         if (!safe || res.statusCode !== 204) return resolve('offline')
-        resolve(mode === 'isolated' ? 'http' : mode === 'off' ? 'socket' : 'offline')
+        resolve(
+          mode === 'isolated'
+            ? 'http'
+            : mode === 'public'
+              ? 'public'
+              : mode === 'off'
+                ? 'socket'
+                : 'offline',
+        )
       },
     )
     req.on('error', () => resolve('offline'))
     req.end()
   })
 }
-function exchange(socket: string, path: string, body: unknown, signal: AbortSignal, mode: string) {
+function exchange(
+  socket: string,
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+  modes: readonly string[],
+) {
   return new Promise<{ status: number; data: unknown }>((resolve, reject) => {
     const failed = () => reject(new Error('Fetch service unavailable'))
     const req = request(
@@ -56,7 +70,7 @@ function exchange(socket: string, path: string, body: unknown, signal: AbortSign
         if (
           (status !== 200 && status !== 202) ||
           res.headers['x-crawl-rendering'] !== 'off' ||
-          res.headers['x-crawl-http'] !== mode
+          !modes.includes(String(res.headers['x-crawl-http']))
         ) {
           res.resume()
           return failed()
@@ -76,15 +90,20 @@ export function localFetch(socket = bridge): FetchPage {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(17000)])
       const input = FetchJob.parse(job)
       const { binding } = input
-      const mode = !binding ? 'isolated' : 'kind' in binding ? 'public-https' : 'isolated-https'
-      let reply = await exchange(socket, '/fetch', input, deadline, mode)
+      // A public binding is served by an operator profile or by the site crawl service.
+      const modes = !binding
+        ? ['isolated']
+        : 'kind' in binding
+          ? ['public-https', 'public']
+          : ['isolated-https']
+      let reply = await exchange(socket, '/fetch', input, deadline, modes)
       // Six robots and six document requests. Public DNS and one pre-GET failover need permits too.
-      const checks = mode === 'public-https' ? 25 : 12
+      const checks = binding && 'kind' in binding ? 25 : 12
       for (let hop = 0; reply.status === 202 && hop < checks; hop++) {
         const { ticket } = Challenge.parse(reply.data)
         deadline.throwIfAborted()
         const allowed = (await authorize?.().catch(() => false)) ?? false
-        reply = await exchange(socket, '/continue', { ticket, allowed }, deadline, mode)
+        reply = await exchange(socket, '/continue', { ticket, allowed }, deadline, modes)
       }
       return Fetched.parse(reply.data)
     } catch {

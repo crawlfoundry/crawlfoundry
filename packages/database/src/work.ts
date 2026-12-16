@@ -30,6 +30,12 @@ export async function cleanup(db: Database) {
     await tx.execute(sql`SELECT billing.expire_due_gifts()`)
   })
 }
+// The fetch service accepts per-job origins of site crawls. Sent with every heartbeat.
+export async function markSiteCrawl(db: Database, ready: boolean) {
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT app.mark_site_crawl(${ready})`)
+  })
+}
 export async function canCompare(tx: Tx, lease: Lease) {
   const query = await tx.execute(sql`SELECT jobs.can_compare(${lease.id}) AS permitted`)
   return query.rows[0]?.permitted === true

@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import {
-  AuditStatsQuery,
-  RunStats,
-  errorRules,
-  runHealth,
-} from '@crawlfoundry/contracts/audit-stats'
+import { AuditStatsQuery, RunStats, errorRules, runHealth } from '@crawlfoundry/contracts/audit-stats'
 
 const migration = new URL('../../packages/database/migrations/audit_run_stats.sql', import.meta.url)
 
@@ -18,13 +13,20 @@ await test('the stored error count uses exactly the rules rated as errors', asyn
   assert.deepEqual(stored.sort(), [...errorRules].sort())
 })
 
-await test('the health score is the error free share and only 100 without errors', () => {
+await test('the health score weighs error pages and pages with any finding, 100 only without findings', () => {
   assert.equal(runHealth(null), null)
   assert.equal(runHealth({ checked: 0, errors: 0 }), null)
+  assert.equal(runHealth({ checked: 10, errors: 0, affected: 0 }), 100)
+  assert.equal(runHealth({ checked: 1000, errors: 1, affected: 1 }), 99)
+  assert.equal(runHealth({ checked: 4, errors: 1, affected: 1 }), 35)
+  assert.equal(runHealth({ checked: 3, errors: 3, affected: 3 }), 0)
+  // Warnings and notices on every page cost 30 points, a single page a few.
+  assert.equal(runHealth({ checked: 179, errors: 0, affected: 179 }), 70)
+  assert.equal(runHealth({ checked: 179, errors: 0, affected: 60 }), 78)
+  assert.equal(runHealth({ checked: 100, errors: 0, affected: 1 }), 97)
+  // Readers without the affected count fall back to the error pages.
   assert.equal(runHealth({ checked: 10, errors: 0 }), 100)
-  assert.equal(runHealth({ checked: 1000, errors: 1 }), 99)
-  assert.equal(runHealth({ checked: 4, errors: 1 }), 75)
-  assert.equal(runHealth({ checked: 3, errors: 3 }), 0)
+  assert.equal(runHealth({ checked: 4, errors: 1 }), 35)
 })
 
 const stats = {

@@ -70,7 +70,8 @@ await test('private model responses and dispatch receipts stay separate', async 
   const initial = await run()
   assert.ok(initial.offer && initial.canManage)
   assert.equal(initial.plan, null)
-  assert.equal(initial.remainingToday, 10)
+  assert.equal(initial.quotas.trackedPromptsLimit, 200)
+  assert.equal(initial.quotas.answersPerRunLimit, 3000)
   const base = {
     prompt: prompt.id,
     version: 0,
@@ -93,12 +94,13 @@ await test('private model responses and dispatch receipts stay separate', async 
     'invalid consent, unapproved source, other site and insufficient permissions fail closed',
     async () => {
       for (const bad of [
-        { maximumCents: 1 },
+        { maximumCents: -1 },
         { confirmed: false },
         { port: 8888 },
         { endpoint: 'https://elsewhere.example' },
       ])
         await expectProblem(await owner.call(path, { ...once(), ...bad }), 400)
+      await expectProblem(await owner.call(path, { ...once(), maximumCents: 1 }), 409)
       await expectProblem(await owner.call(path, { ...schedule, runs: 31 }), 400)
       await expectProblem(await owner.call(path, { ...once(), version: 1 }), 409)
       await expectProblem(await owner.call(path, { ...once(), profile: 'b'.repeat(64) }), 409)
@@ -162,7 +164,6 @@ await test('private model responses and dispatch receipts stay separate', async 
     state.redirect = ''
     assert.equal(calls.length, 4)
     assert.equal((await evidence()).observationsTotal, 1)
-    assert.equal((await run()).remainingToday, 6)
   })
   await suite.test('a missed week produces one fresh result under concurrent dispatch', async () => {
     const result = await run(schedule)
@@ -217,7 +218,7 @@ await test('private model responses and dispatch receipts stay separate', async 
     assert.equal(calls.length, 6)
   })
   await suite.test(
-    'failed and scheduled attempts count against the same hard rolling quota',
+    'failed local attempts do not consume paid balance and free option stays unbounded by 10/100 limits',
     async () => {
       state.status = 401
       assert.equal((await run(once())).runs[0]?.state, 'unavailable')
@@ -225,10 +226,9 @@ await test('private model responses and dispatch receipts stay separate', async 
       state.model = 'unexpected-model'
       assert.equal((await run(once())).runs[0]?.state, 'invalid')
       state.model = config.model
-      for (let n = 0; n < 2; n++) await run(once())
-      assert.equal((await run()).remainingToday, 0)
-      assert.equal((await run(once())).issue, 'quota')
-      assert.equal(calls.length, 10)
+      // Verify more than 10 attempts in 24h are no longer blocked by the legacy non-contract 10/site cap
+      for (let n = 0; n < 3; n++) await run(once())
+      assert.equal(calls.length, 11)
     },
   )
   await suite.test(
@@ -240,7 +240,7 @@ await test('private model responses and dispatch receipts stay separate', async 
       await due()
       const other = visibilityService(t.db, { ...config, model: 'different-model' })
       await other.runDue(new AbortController().signal)
-      assert.equal(calls.length, 10)
+      assert.equal(calls.length, 11)
       const toggle = async (version: number, enabled: boolean) =>
         ok(
           await owner.call('settings/modules', {
@@ -257,7 +257,7 @@ await test('private model responses and dispatch receipts stay separate', async 
       await tick()
       const blocked = await run()
       assert.equal(blocked.plan?.active, false)
-      assert.equal(calls.length, 10)
+      assert.equal(calls.length, 11)
       await run({ ...schedule, previous: blocked.plan?.version })
       await ok(
         await owner.call('documents/save', {
@@ -269,7 +269,7 @@ await test('private model responses and dispatch receipts stay separate', async 
       await due()
       await tick()
       assert.equal((await run()).plan?.active, false)
-      assert.equal(calls.length, 10)
+      assert.equal(calls.length, 11)
     },
   )
   await suite.test(
@@ -291,7 +291,7 @@ await test('private model responses and dispatch receipts stay separate', async 
       const signedIn = await featureClient(t, 'owner')
       const blocked = VisibilityState.parse(await ok(await signedIn.call(path, read)))
       assert.equal(blocked.plan?.active, false)
-      assert.equal(calls.length, 10)
+      assert.equal(calls.length, 11)
       await ok(await signedIn.call(path, { ...renew, previous: blocked.plan?.version }))
       await pg.query('DELETE FROM auth.session')
       await due()
@@ -303,7 +303,7 @@ await test('private model responses and dispatch receipts stay separate', async 
         if (result.rowCount) break
         await delay(150)
       }
-      assert.equal(calls.length, 11)
+      assert.equal(calls.length, 12)
       assert.equal((await pg.query('SELECT FROM auth.session')).rowCount, 0)
       const reopened = await featureClient(t, 'owner')
       const completed = VisibilityState.parse(await ok(await reopened.call(path, read)))
@@ -311,7 +311,7 @@ await test('private model responses and dispatch receipts stay separate', async 
       assert.equal(completed.runs[0]?.scheduled, true)
       assert.equal(completed.plan?.remaining, 0)
       await tick()
-      assert.equal(calls.length, 11)
+      assert.equal(calls.length, 12)
     },
   )
 })

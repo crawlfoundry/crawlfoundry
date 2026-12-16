@@ -70,9 +70,14 @@ import {
 } from '@crawlfoundry/contracts/visibility'
 import { hc } from 'hono/client'
 import {
+  AreaQuote,
+  AreaSchedulePage,
+  AreaScheduleResult,
   Index,
   Stored,
   Removed,
+  type AreaQuoteRequest,
+  type AreaScheduleCommand,
   type Kind,
   type Browse,
   type DocumentId,
@@ -128,24 +133,39 @@ import {
 } from '@crawlfoundry/contracts/settings'
 import { Modules, type Toggle } from '@crawlfoundry/contracts/modules'
 import {
+  BulkResult,
+  type BulkKeywords,
   Comparison,
   type ComparisonQuery,
+  type CreateListInput,
+  DeleteListResult,
+  DeleteSavedViewResult,
   SuggestionStatus,
   Suggestions,
   type SuggestionQuery,
   Detail,
   Library,
+  KeywordLists,
+  KeywordMatrix,
+  type KeywordMatrixQuery,
   KeywordMatches,
   KeywordResults,
   type KeywordResultsQuery,
   type KeywordLookup,
   ContentRankings,
+  type ListId,
+  ListMutationResult,
   MutationResult,
   type KeywordId,
   type Filter,
   type ModifyKeywords,
   type ImportKeywords,
   type AddReading,
+  type SavedViewId,
+  SavedViewMutationResult,
+  SavedViews,
+  type SaveViewInput,
+  type UpdateListInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
   type OrderId,
@@ -166,6 +186,13 @@ import {
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import type { SettingsApi } from '@crawlfoundry/server/settings'
 import type { SessionApi } from '@crawlfoundry/server/session'
+import type { OAuthApi } from '@crawlfoundry/server/oauth'
+import {
+  OAuthConnections,
+  OAuthDecisionResult,
+  OAuthRequestPreview,
+  type OAuthRequestDecision,
+} from '@crawlfoundry/contracts/oauth'
 import {
   Accepted,
   AuditSummary,
@@ -175,6 +202,8 @@ import {
   Operation,
   type StartInput,
   type SiteImport,
+  type SiteCrawl,
+  SiteCrawlStatus,
   PublicStatus,
   type PublicApproval,
   type PublicAudit,
@@ -329,6 +358,22 @@ export const api = {
       ),
       OrganizationAudits,
     ),
+  oauthPreview: (session: string, request: string, signal: AbortSignal) =>
+    read(
+      hc<OAuthApi>('/').api.v1.oauth.request.preview.$post(
+        { json: { request } },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      OAuthRequestPreview,
+    ),
+  oauthDecide: (session: string, json: OAuthRequestDecision) =>
+    read(
+      hc<OAuthApi>('/').api.v1.oauth.request.decide.$post(
+        { json },
+        { headers: { 'X-Crawl-Session': session } },
+      ),
+      OAuthDecisionResult,
+    ),
 }
 
 // Bind both reads and retries to the identity that opened the view.
@@ -374,6 +419,27 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       readSeries(records['preview-market-series'].$post({ param, json })),
     changeMarketSeries: (json: MarketSeriesCommand) =>
       readSeries(records['change-market-series'].$post({ param, json }), json.id),
+    areaSchedules: async (page: number, signal: AbortSignal) => {
+      const result = await read(
+        records['area-schedules'].$post({ param, json: { page } }, { init: { signal } }),
+        AreaSchedulePage,
+      )
+      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
+    previewAreaSchedule: async (json: AreaQuoteRequest) => {
+      const result = await read(records['preview-area-schedule'].$post({ param, json }), AreaQuote)
+      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
+    changeAreaSchedule: async (json: AreaScheduleCommand) => {
+      const result = await read(
+        records['change-area-schedule'].$post({ param, json }),
+        AreaScheduleResult,
+      )
+      if (result.item && result.item.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
     googleAccounts: (provider: GoogleProvider, signal: AbortSignal) =>
       read(
         google[':provider'].$get({ param: { workspaceId, provider } }, { init: { signal } }),
@@ -604,16 +670,46 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(terms.results.$post({ param, json }, { init: { signal } }), KeywordResults),
     library: (json: Filter, signal: AbortSignal) =>
       read(terms.search.$post({ param, json }, { init: { signal } }), Library),
+    keywordMatrix: (json: KeywordMatrixQuery, signal: AbortSignal) =>
+      read(terms.matrix.$post({ param, json }, { init: { signal } }), KeywordMatrix),
+    keywordLists: (signal: AbortSignal) =>
+      read(terms.lists.$get({ param }, { init: { signal } }), KeywordLists),
+    createKeywordList: (json: CreateListInput) =>
+      read(terms.lists.$post({ param, json }), ListMutationResult),
+    updateKeywordList: (listId: ListId, json: UpdateListInput) =>
+      read(terms.lists[':listId'].$patch({ param: { workspaceId, listId }, json }), ListMutationResult),
+    deleteKeywordList: (listId: ListId) =>
+      read(terms.lists[':listId'].$delete({ param: { workspaceId, listId } }), DeleteListResult),
+    keywordViews: (signal: AbortSignal) =>
+      read(terms.views.$get({ param }, { init: { signal } }), SavedViews),
+    createKeywordView: (json: SaveViewInput) =>
+      read(terms.views.$post({ param, json }), SavedViewMutationResult),
+    updateKeywordView: (viewId: SavedViewId, json: SaveViewInput) =>
+      read(
+        terms.views[':viewId'].$patch({ param: { workspaceId, viewId }, json }),
+        SavedViewMutationResult,
+      ),
+    deleteKeywordView: (viewId: SavedViewId) =>
+      read(terms.views[':viewId'].$delete({ param: { workspaceId, viewId } }), DeleteSavedViewResult),
     keyword: (id: KeywordId, signal: AbortSignal) =>
       read(terms[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), Detail),
     importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), MutationResult),
     modifyKeywords: (json: ModifyKeywords) => read(terms.modify.$post({ param, json }), MutationResult),
+    bulkKeywords: (json: BulkKeywords) => read(terms.bulk.$post({ param, json }), BulkResult),
     addReading: (json: AddReading) => read(terms.readings.$post({ param, json }), MutationResult),
     settings: (signal: AbortSignal) => read(settings.$get({ param }, { init: { signal } }), Settings),
     register: (json: RegisterSite) => read(settings.sites.$post({ param, json }), RegisteredSite),
     preferences: (json: Preferences) => read(settings.$post({ param, json }), Settings),
     readers: (signal: AbortSignal) =>
       read(settings.readers.$get({ param }, { init: { signal } }), Readers),
+    oauthConnections: (signal: AbortSignal) =>
+      read(
+        hc<OAuthApi>('/', { headers }).api.v1.workspaces[':workspaceId'].oauth.connections.$get(
+          { param },
+          { init: { signal } },
+        ),
+        OAuthConnections,
+      ),
     issueReader: (json: AccessRequest) => read(settings.readers.$post({ param, json }), Issued),
     revokeReader: (id: string) => read(settings.readers.revoke.$post({ param, json: { id } }), Revoked),
     cancelAudit: (operationId: OperationId) =>
@@ -777,6 +873,22 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     start: (key: string, json: StartInput) =>
       read(
         audit.workspaces[':workspaceId'].audits.$post(
+          { param: { workspaceId }, json },
+          { headers: { 'Idempotency-Key': key } },
+        ),
+        Accepted,
+      ),
+    crawlStatus: async (signal: AbortSignal) => {
+      const result = await read(
+        audit.workspaces[':workspaceId'].crawl.$get({ param: { workspaceId } }, { init: { signal } }),
+        SiteCrawlStatus,
+      )
+      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
+      return result
+    },
+    crawl: (key: string, json: SiteCrawl) =>
+      read(
+        audit.workspaces[':workspaceId'].crawls.$post(
           { param: { workspaceId }, json },
           { headers: { 'Idempotency-Key': key } },
         ),

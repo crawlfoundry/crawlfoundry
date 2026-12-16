@@ -3,6 +3,9 @@ import { request as https } from 'node:https'
 import { isIP } from 'node:net'
 import { checkServerIdentity, rootCertificates } from 'node:tls'
 import {
+  ImageType,
+  imagePreviewBytes,
+  sniffImage,
   throttlePauseLimit,
   verificationPath,
   type Fetched,
@@ -18,6 +21,8 @@ export type Reply = {
   body: string
   retryAfter?: number
   security?: number
+  // An image preview: the proven type and the bytes, held in memory only.
+  image?: { type: ImageType; data: Buffer }
 } & PageHeaders
 export type Send = (
   target: URL,
@@ -28,7 +33,7 @@ export type Send = (
   resource?: FetchJob['resource'],
 ) => Promise<Reply>
 export class Refused extends Error {
-  readonly reason: 'denied' | 'oversize' | 'unsupported' | 'robots' | 'unreachable'
+  readonly reason: 'denied' | 'oversize' | 'unsupported' | 'robots' | 'unreachable' | 'dns' | 'redirect'
   constructor(reason: Refused['reason']) {
     super(reason)
     this.reason = reason
@@ -48,6 +53,32 @@ export async function boundedText(stream: IncomingMessage, max: number) {
   } catch {
     throw new Refused('unsupported')
   }
+}
+// The raw bytes of a bounded body. Nothing is written to disk.
+async function boundedBytes(stream: IncomingMessage, max: number) {
+  const buffers: Buffer[] = []
+  let size = 0
+  for await (const part of stream) {
+    if (!Buffer.isBuffer(part) || (size += part.byteLength) > max) throw new Refused('oversize')
+    buffers.push(part)
+  }
+  if (!stream.complete) throw new Refused('unreachable')
+  return Buffer.concat(buffers)
+}
+// One raster image whose declared type its leading bytes confirm. No SVG, no
+// compression and nothing above the preview limit.
+async function readImage(message: IncomingMessage): Promise<Reply> {
+  const type = ImageType.safeParse(message.headers['content-type']?.trim().toLowerCase()).data
+  if (
+    !type ||
+    message.headersDistinct['content-type']?.length !== 1 ||
+    (message.headers['content-encoding'] ?? 'identity') !== 'identity'
+  )
+    throw new Refused('unsupported')
+  if (Number(message.headers['content-length'] ?? 0) > imagePreviewBytes) throw new Refused('oversize')
+  const data = await boundedBytes(message, imagePreviewBytes)
+  if (sniffImage(data) !== type) throw new Refused('unsupported')
+  return { status: 200, body: '', image: { type, data } }
 }
 // Seconds or an HTTP date, bounded by the longest single pause of a crawl.
 export function retryAfter(value: string | undefined, now = Date.now()) {
@@ -127,6 +158,7 @@ export async function readResponse(
       return { status, body: '', ...(wait !== undefined && { retryAfter: wait }) }
     }
     if (status !== 200) throw new Refused('unsupported')
+    if (resource === 'image') return await readImage(message)
     const type = message.headers['content-type']?.toLowerCase() ?? ''
     const mime = type.split(';')[0]?.trim()
     if (
@@ -174,13 +206,15 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
           Accept:
             resource === 'asset'
               ? '*/*'
-              : resource === 'script'
-                ? 'text/javascript, application/javascript'
-                : resource === 'sitemap'
-                  ? 'application/xml, text/xml'
-                  : policy
-                    ? 'text/plain'
-                    : 'text/html',
+              : resource === 'image'
+                ? ImageType.options.join(', ')
+                : resource === 'script'
+                  ? 'text/javascript, application/javascript'
+                  : resource === 'sitemap'
+                    ? 'application/xml, text/xml'
+                    : policy
+                      ? 'text/plain'
+                      : 'text/html',
           'Accept-Encoding': 'identity',
           'User-Agent': contact
             ? 'CrawlFoundry/0.1 (+mailto:' + contact + ')'

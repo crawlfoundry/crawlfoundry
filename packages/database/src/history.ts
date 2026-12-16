@@ -221,6 +221,15 @@ export const files = [
   'audit_run_stats.sql',
   'audit_rule_depth.sql',
   'audit_crawl_log.sql',
+  'site_crawl.sql',
+  'area_schedules.sql',
+  'mcp_oauth.sql',
+  'order_agent_null_guards.sql',
+  'publication_plans.sql',
+  'visibility_providers.sql',
+  'audit_crawl_read.sql',
+  'audit_rule_template.sql',
+  'audit_performance.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

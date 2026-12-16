@@ -1,6 +1,14 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button, Field, Icon, Segments, Select } from '@crawlfoundry/ui'
-import { Device, Market, Origin, type Filter } from '@crawlfoundry/contracts/keywords'
+import {
+  Device,
+  Intent,
+  Market,
+  Origin,
+  Priority,
+  type Filter,
+  type ViewMode,
+} from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import { marketNames } from './keyword-dialogs.tsx'
 import { originLabel, type Summary } from './keyword-library-data.ts'
@@ -33,8 +41,13 @@ type FilterBarProps = {
   state: ExampleState | undefined
   preset: NonNullable<Search['kwPreset']>
   changePreset: (preset: NonNullable<Search['kwPreset']>) => void
-  data: Summary
+  mode?: ViewMode
+  changeMode?: (mode: ViewMode) => void
+  data: Summary & { topics?: string[] }
   example: boolean
+  canEdit?: boolean
+  onManageLists?: () => void
+  viewsControl?: ReactNode
   update: (patch: Partial<Filter>, state?: ExampleState) => void
   reset: () => void
 }
@@ -43,8 +56,13 @@ export function FilterBar({
   state,
   preset,
   changePreset,
+  mode = 'table',
+  changeMode,
   data,
   example,
+  canEdit = false,
+  onManageLists,
+  viewsControl,
   update,
   reset,
 }: FilterBarProps) {
@@ -58,8 +76,23 @@ export function FilterBar({
     down: summary?.down,
     new: summary?.new,
   }
-  const active =
-    q.text || q.device || q.url || q.list || q.market || q.language || q.origin || q.focus || state
+  const active = !!(
+    q.text ||
+    q.device ||
+    q.url ||
+    q.list ||
+    q.listId ||
+    q.market ||
+    q.language ||
+    q.origin ||
+    q.focus ||
+    q.topic ||
+    q.topicState ||
+    q.intent ||
+    q.priority ||
+    q.positionBand ||
+    state
+  )
   const focusOptions: { value: Focus | ExampleState | ''; label: string }[] = [
     { value: '', label: t('klFilters') },
     ...(example
@@ -91,8 +124,29 @@ export function FilterBar({
       />
     </div>
   )
-  const hasAdvanced = !!q.market || !!q.device || !!q.language || !!q.origin || !!(q.tracked && q.list)
+  const hasAdvanced = !!(
+    q.market ||
+    q.device ||
+    q.language ||
+    q.origin ||
+    q.topic ||
+    q.topicState ||
+    q.intent ||
+    q.priority ||
+    q.positionBand ||
+    (q.tracked && q.list)
+  )
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
+  const topicOptions = [
+    { value: '', label: t('klAllTopics') },
+    { value: '__none__', label: t('klNoTopic') },
+    ...[...new Set([...(data.topics ?? []), ...(q.topic ? [q.topic] : [])])].map((value) => ({
+      value,
+      label: value,
+    })),
+  ]
+  const topicValue = q.topicState === 'unassigned' ? '__none__' : (q.topic ?? '')
+
   return (
     <>
       <div className="kl-tools">
@@ -148,6 +202,11 @@ export function FilterBar({
             </div>
           </>
         )}
+        {!example && canEdit && onManageLists && (
+          <Button variant="ghost" icon="folder" onClick={onManageLists}>
+            {t('klManageLists')}
+          </Button>
+        )}
         {!example && (
           <Button
             icon="filter"
@@ -169,7 +228,18 @@ export function FilterBar({
             }}
           />
         )}
-        {!q.tracked && (
+        {!q.tracked && changeMode && (
+          <Segments
+            label={t('klViewSwitch')}
+            value={mode}
+            change={changeMode}
+            options={[
+              { value: 'table', label: t('klViewTable') },
+              { value: 'matrix', label: t('klViewMatrix') },
+            ]}
+          />
+        )}
+        {!q.tracked && mode === 'table' && (
           <Segments
             label={t('klColumns')}
             value={preset}
@@ -181,10 +251,58 @@ export function FilterBar({
             ]}
           />
         )}
+        {!example && !q.tracked && viewsControl}
       </div>
       {!example && more && (
         <div className="kl-tools kl-advanced">
           {q.tracked && lists}
+          <Select
+            label={t('kwTopic')}
+            options={topicOptions}
+            value={topicValue}
+            change={(value) =>
+              value === '__none__'
+                ? update({ topic: undefined, topicState: 'unassigned' })
+                : update({ topic: value || undefined, topicState: undefined })
+            }
+          />
+          <Select
+            label={t('klIntent')}
+            options={[
+              { value: '', label: t('klAllIntents') },
+              { value: 'informational', label: t('klInfo') },
+              { value: 'navigational', label: t('klBrand') },
+              { value: 'commercial', label: t('kwIntentCommercial') },
+              { value: 'transactional', label: t('kwIntentTransactional') },
+              { value: 'unknown', label: t('kwMissing') },
+            ]}
+            value={q.intent ?? ''}
+            change={(value) =>
+              update({
+                intent:
+                  value === 'unknown'
+                    ? 'unknown'
+                    : Intent.optional().parse(value || undefined),
+              })
+            }
+          />
+          <Select
+            label={t('klPriority')}
+            options={[
+              { value: '', label: t('klAllPriorities') },
+              { value: 'high', label: t('klPriorityHigh') },
+              { value: 'medium', label: t('klPriorityMedium') },
+              { value: 'low', label: t('klPriorityLow') },
+              { value: 'none', label: t('klPriorityNone') },
+            ]}
+            value={q.priority ?? ''}
+            change={(value) =>
+              update({
+                priority:
+                  value === 'none' ? 'none' : Priority.optional().parse(value || undefined),
+              })
+            }
+          />
           <Select
             label={t('kwMarkets')}
             options={[{ value: '', label: t('kwMarkets') }, ...marketNames(locale)]}

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Badge, Button, DataTable, Icon, type Column } from '@crawlfoundry/ui'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import type { LinkInsight } from '@crawlfoundry/contracts/audit-insights'
@@ -128,29 +128,75 @@ export function LinkTable({
       />
     ),
   }
-  const columns: Column<LinkInsight>[] = [
-    ...(mode === 'out' ? [] : [source]),
-    ...(mode === 'all' ? [{ id: 'arrow', title: '', display: () => <Icon name="right" /> }] : []),
-    ...(mode === 'in' ? [] : [target]),
-    {
-      id: 'anchor',
-      title: t('auAnchor'),
-      display: (row) =>
-        row.emptyAnchor ? (
-          <Badge tone="amber">{t('auEmptyAnchor')}</Badge>
-        ) : (
-          <bdi>{row.anchor ?? '–'}</bdi>
-        ),
-    },
-    { id: 'attributes', title: t('axPlacement'), display: (row) => <LinkAttributes row={row} /> },
-    { id: 'status', title: t('axTargetStatus'), display: (row) => <TargetStatus row={row} /> },
-    {
-      id: 'count',
-      title: t('auOccurrences'),
-      numeric: true,
-      display: (row) => row.count.toLocaleString(locale),
-    },
-  ]
+  const [opened, setOpened] = useState<string[]>([])
+  const anchor: Column<LinkInsight> = {
+    id: 'anchor',
+    title: t('auAnchor'),
+    display: (row) =>
+      row.emptyAnchor ? (
+        <Badge tone="amber">{t('auEmptyAnchor')}</Badge>
+      ) : (
+        <bdi className="ax-clip" title={row.anchor ?? undefined}>
+          {row.anchor ?? '–'}
+        </bdi>
+      ),
+  }
+  // A run without HTTP measurement leaves the status column out.
+  const status: Column<LinkInsight>[] = rows.some((row) => row.status !== null)
+    ? [
+        {
+          id: 'status',
+          title: t('axTargetStatus'),
+          display: (row: LinkInsight) => <TargetStatus row={row} />,
+        },
+      ]
+    : []
+  // One direction of a page keeps three columns. Placement, attributes and
+  // repetitions open in a row below instead of widening the table.
+  const compact = mode !== 'all'
+  const columns: Column<LinkInsight>[] = compact
+    ? [
+        mode === 'in' ? source : target,
+        anchor,
+        ...status,
+        {
+          id: 'more',
+          title: '',
+          header: <span className="sr">{t('asLinkDetails')}</span>,
+          display: (row) => {
+            const id = linkIdentity(row)
+            const open = opened.includes(id)
+            return (
+              <Button
+                variant="ghost"
+                className="ax-row-toggle"
+                aria-expanded={open}
+                aria-label={t('asLinkDetails')}
+                title={t('asLinkDetails')}
+                onClick={() =>
+                  setOpened((ids) => (open ? ids.filter((value) => value !== id) : [...ids, id]))
+                }
+              >
+                <Icon name="expand" />
+              </Button>
+            )
+          },
+        },
+      ]
+    : [
+        source,
+        { id: 'arrow', title: '', display: () => <Icon name="right" /> },
+        target,
+        anchor,
+        { id: 'attributes', title: t('axPlacement'), display: (row) => <LinkAttributes row={row} /> },
+        ...status,
+        {
+          id: 'count',
+          title: t('auOccurrences'),
+          numeric: true,
+          display: (row) => row.count.toLocaleString(locale),
+        },
+      ]
   return (
     <DataTable
       caption={t('auLinks')}
@@ -158,6 +204,25 @@ export function LinkTable({
       identify={linkIdentity}
       columns={columns}
       empty={empty}
+      {...(compact
+        ? {
+            detail: (row: LinkInsight) =>
+              opened.includes(linkIdentity(row)) ? (
+                <dl className="ax-row-facts">
+                  <div>
+                    <dt>{t('axPlacement')}</dt>
+                    <dd>
+                      <LinkAttributes row={row} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('auOccurrences')}</dt>
+                    <dd>{row.count.toLocaleString(locale)}</dd>
+                  </div>
+                </dl>
+              ) : null,
+          }
+        : {})}
     />
   )
 }

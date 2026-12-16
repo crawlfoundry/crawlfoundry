@@ -79,11 +79,31 @@ export const RunStats = z.strictObject({
 export type RunStats = z.infer<typeof RunStats>
 export const errorRules = Rule.options.filter((rule) => ruleSeverity(rule) === 'error')
 
-// Share of checked pages without an error rule. 100 only without any error.
-export function runHealth(stats: Pick<RunStats, 'checked' | 'errors'> | null | undefined) {
+// Prevalence curve of the previous product's health score: a few affected
+// pages cost little, a tenth of the pages already half of the weight.
+function prevalence(share: number) {
+  if (share <= 0.01) return 10 * share
+  if (share <= 0.1) return 0.1 + ((share - 0.01) * 0.4) / 0.09
+  if (share <= 0.5) return 0.4 + share
+  return 0.9 + (share - 0.5) * 0.2
+}
+// Health 0-100 from the shares of checked pages with an error (e) and with any
+// finding (a), warnings and notices included:
+//   health = round(100 * (1 - min(1, 0.3 * curve(a) + 0.7 * curve(e))))
+// The weights follow the previous product: low and medium findings 30 %, high
+// and critical 70 %. 100 only without any finding. Without `affected`, an older
+// reader counts error pages only.
+export function runHealth(
+  stats: { checked: number; errors: number; affected?: number | null | undefined } | null | undefined,
+) {
   if (!stats?.checked) return null
-  const value = Math.round((100 * (stats.checked - stats.errors)) / stats.checked)
-  return Math.min(stats.errors ? 99 : 100, value)
+  const errors = Math.min(stats.errors, stats.checked)
+  const affected = Math.min(Math.max(stats.affected ?? errors, errors), stats.checked)
+  const burden = Math.min(
+    1,
+    0.3 * prevalence(affected / stats.checked) + 0.7 * prevalence(errors / stats.checked),
+  )
+  return Math.min(affected ? 99 : 100, Math.round(100 * (1 - burden)))
 }
 // The rule-free part of the stored counts is enough for every trend.
 export const TrendStats = RunStats.omit({ rules: true })

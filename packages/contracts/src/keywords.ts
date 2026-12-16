@@ -19,6 +19,19 @@ export const Phrase = label(180)
 export const normalize = (text: string) =>
   text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 export const Description = label(64)
+export const ListId = z.uuid().toLowerCase().brand<'KeywordList'>()
+export type ListId = z.infer<typeof ListId>
+export const SavedViewId = z.uuid().toLowerCase().brand<'KeywordView'>()
+export type SavedViewId = z.infer<typeof SavedViewId>
+export const ListName = label(80)
+export type ListName = z.infer<typeof ListName>
+export const SavedViewName = label(60)
+export type SavedViewName = z.infer<typeof SavedViewName>
+export const Priority = z.enum(['high', 'medium', 'low'])
+export type Priority = z.infer<typeof Priority>
+export const listLimit = 1000
+export const savedViewLimit = 100
+export const bulkLimit = 10000
 export const Device = z.enum(['desktop', 'mobile'])
 export const Market = z.strictObject({
   market: Preferences.shape.market,
@@ -72,42 +85,121 @@ export type Origin = z.infer<typeof Origin>
 export const ImportOrigin = Origin.exclude(['ideas'])
 export type ImportOrigin = z.infer<typeof ImportOrigin>
 export const KeywordInput = z.strictObject({ phrase: Phrase, topic: Description.nullable() })
-export const Criterion = z.enum(['phrase', 'volume', 'difficulty', 'position', 'changed'])
+export const Criterion = z.enum(['phrase', 'volume', 'difficulty', 'position', 'priority', 'changed'])
 const time = z.int().min(946684800000).max(8640000000000000)
 const rankDepth = z.int().min(1).max(100)
-export const Filter = z
-  .strictObject({
-    // Only rank measurements are time-bound. The tracked list remains intact.
-    since: time.optional(),
-    daily: z.literal(true).optional(),
-    rankDepth: rankDepth.optional(),
-    focus: z
-      .enum(['tracked', 'untracked', 'missing', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
-      .optional(),
-    url: z
-      .string()
-      .trim()
-      .min(1)
-      .max(300)
-      .regex(/^[^\p{Cc}]+$/u)
-      .optional(),
-    text: Phrase.optional(),
-    origin: Origin.optional(),
-    list: Description.optional(),
-    topic: Description.optional(),
-    market: Market.shape.market.optional(),
-    device: Device.optional(),
-    language: Market.shape.language.optional(),
-    tracked: z.boolean().optional(),
-    order: Criterion,
-    desc: z.boolean(),
-    page: z.int().min(1).max(10000),
-  })
-  .refine((v) => (!v.daily || v.tracked) && (!v.rankDepth || v.daily))
-export type Filter = z.infer<typeof Filter>
 const count = z.int().min(0).max(10000000000)
 const percent = z.int().min(0).max(100)
 const date = z.iso.date()
+export const Intent = z.enum(['informational', 'navigational', 'commercial', 'transactional'])
+export type Intent = z.infer<typeof Intent>
+export const PositionBand = z.enum(['top3', 'pos4_10', 'pos11_20', 'pos21_plus', 'unranked'])
+export type PositionBand = z.infer<typeof PositionBand>
+export const MatrixAxis = z.enum(['intent', 'position'])
+export type MatrixAxis = z.infer<typeof MatrixAxis>
+export const ListCondition = z.union([
+  z.strictObject({
+    field: z.literal('phrase'),
+    operator: z.enum(['contains', 'not_contains', 'equals']),
+    value: Phrase,
+  }),
+  z.strictObject({
+    field: z.literal('volume'),
+    operator: z.enum(['gte', 'lte', 'eq']),
+    value: count,
+  }),
+  z.strictObject({
+    field: z.literal('volume'),
+    operator: z.enum(['missing', 'present']),
+  }),
+  z.strictObject({
+    field: z.literal('difficulty'),
+    operator: z.enum(['gte', 'lte', 'eq']),
+    value: percent,
+  }),
+  z.strictObject({
+    field: z.literal('difficulty'),
+    operator: z.enum(['missing', 'present']),
+  }),
+  z.strictObject({
+    field: z.literal('position'),
+    operator: z.enum(['lte', 'gte', 'eq']),
+    value: rankDepth,
+  }),
+  z.strictObject({
+    field: z.literal('position'),
+    operator: z.enum(['missing', 'present']),
+  }),
+  z.strictObject({
+    field: z.literal('intent'),
+    operator: z.enum(['in', 'not_in']),
+    values: z.array(Intent).min(1).max(4).refine((v) => new Set(v).size === v.length),
+  }),
+  z.strictObject({
+    field: z.literal('intent'),
+    operator: z.literal('missing'),
+  }),
+  z.strictObject({
+    field: z.literal('origin'),
+    operator: z.enum(['in', 'not_in']),
+    values: z.array(Origin).min(1).max(7).refine((v) => new Set(v).size === v.length),
+  }),
+])
+export type ListCondition = z.infer<typeof ListCondition>
+export const ListRules = z.strictObject({
+  match: z.enum(['all', 'any']),
+  conditions: z.array(ListCondition).min(1).max(20),
+})
+export type ListRules = z.infer<typeof ListRules>
+const FilterFields = z.strictObject({
+  // Only rank measurements are time-bound. The tracked list remains intact.
+  since: time.optional(),
+  daily: z.literal(true).optional(),
+  rankDepth: rankDepth.optional(),
+  focus: z
+    .enum(['tracked', 'untracked', 'missing', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
+    .optional(),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional(),
+  text: Phrase.optional(),
+  origin: Origin.optional(),
+  list: ListName.optional(),
+  listId: ListId.optional(),
+  topic: Description.optional(),
+  topicState: z.enum(['assigned', 'unassigned']).optional(),
+  intent: z.union([Intent, z.literal('unknown')]).optional(),
+  priority: z.union([Priority, z.literal('none')]).optional(),
+  positionBand: PositionBand.optional(),
+  market: Market.shape.market.optional(),
+  device: Device.optional(),
+  language: Market.shape.language.optional(),
+  tracked: z.boolean().optional(),
+  order: Criterion,
+  desc: z.boolean(),
+  page: z.int().min(1).max(10000),
+})
+const validFilter = (v: {
+  daily?: true | undefined
+  tracked?: boolean | undefined
+  rankDepth?: number | undefined
+  list?: string | undefined
+  listId?: ListId | undefined
+  topic?: string | undefined
+  topicState?: 'assigned' | 'unassigned' | undefined
+}) =>
+  (!v.daily || v.tracked) &&
+  (!v.rankDepth || v.daily) &&
+  !(v.list && v.listId) &&
+  !(v.topic && v.topicState === 'unassigned')
+export const Filter = FilterFields.refine(validFilter)
+export type Filter = z.infer<typeof Filter>
+export const BulkFilter = FilterFields.omit({ page: true, order: true, desc: true }).refine(validFilter)
+export type BulkFilter = z.infer<typeof BulkFilter>
 export const Statistics = z
   .strictObject({
     volume: count.nullable(),
@@ -119,7 +211,7 @@ export const Statistics = z
         currency: z.enum(['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD']),
       })
       .nullable(),
-    intent: z.enum(['informational', 'navigational', 'commercial', 'transactional']).nullable(),
+    intent: Intent.nullable(),
     trend: z
       .array(z.strictObject({ month: date.refine((d) => d.endsWith('-01')), volume: count }))
       .max(24),
@@ -191,7 +283,7 @@ export type Reading = z.infer<typeof Reading>
 export const importLimit = 200
 export const ImportKeywords = Market.extend({
   source: ImportOrigin,
-  list: Description.nullable(),
+  list: ListName.nullable(),
   tracked: z.boolean(),
   maximumCents: z.literal(0),
   entries: z
@@ -204,31 +296,181 @@ export const Keyword = Market.extend({
   id: KeywordId,
   phrase: Phrase,
   topic: Description.nullable(),
+  targetPage: PublicPage.nullable().optional(),
+  priority: Priority.nullable().optional(),
   source: Origin,
   // Rows saved before origins were dated carry null.
   adoptedAt: time.nullable().optional(),
-  lists: z.array(Description).max(20),
+  lists: z.array(ListName).max(20),
   tracked: z.boolean(),
   createdAt: time,
   updatedAt: time,
   version: Revision,
 })
 export type Keyword = z.infer<typeof Keyword>
+export const KeywordChange = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('add'), list: ListName }),
+  z.strictObject({ type: z.literal('remove'), list: ListName }),
+  z.strictObject({ type: z.literal('topic'), topic: Description.nullable() }),
+  z.strictObject({ type: z.literal('targetPage'), targetPage: PublicPage.nullable() }),
+  z.strictObject({ type: z.literal('priority'), priority: Priority.nullable() }),
+  z.strictObject({ type: z.literal('track'), enabled: z.boolean() }),
+  z.strictObject({ type: z.literal('delete'), confirmed: z.literal(true) }),
+])
+export type KeywordChange = z.infer<typeof KeywordChange>
 export const ModifyKeywords = z
   .strictObject({
     targets: z
       .array(z.strictObject({ id: KeywordId, version: Revision }))
       .min(1)
-      .max(100),
-    change: z.discriminatedUnion('type', [
-      z.strictObject({ type: z.literal('add'), list: Description }),
-      z.strictObject({ type: z.literal('remove'), list: Description }),
-      z.strictObject({ type: z.literal('track'), enabled: z.boolean() }),
-      z.strictObject({ type: z.literal('delete'), confirmed: z.literal(true) }),
-    ]),
+      .max(importLimit),
+    change: KeywordChange,
   })
   .refine((v) => new Set(v.targets.map((t) => t.id)).size === v.targets.length)
 export type ModifyKeywords = z.infer<typeof ModifyKeywords>
+export const BulkKeywords = z.strictObject({
+  selection: z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('ids'),
+      ids: z
+        .array(KeywordId)
+        .min(1)
+        .max(bulkLimit)
+        .refine((ids) => new Set(ids).size === ids.length),
+    }),
+    z.strictObject({
+      kind: z.literal('filter'),
+      filter: BulkFilter,
+    }),
+  ]),
+  change: KeywordChange,
+})
+export type BulkKeywords = z.infer<typeof BulkKeywords>
+export const BulkResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  ids: z.array(KeywordId).max(importLimit),
+  changed: z.int().min(0).max(bulkLimit),
+  costCents: z.literal(0),
+})
+export type BulkResult = z.infer<typeof BulkResult>
+export const KeywordList = z.strictObject({
+  id: ListId,
+  name: ListName,
+  mode: z.enum(['manual', 'smart']),
+  rules: ListRules.nullable(),
+  count: z.int().nonnegative(),
+  createdAt: time,
+  updatedAt: time,
+})
+export type KeywordList = z.infer<typeof KeywordList>
+export const KeywordLists = z.strictObject({
+  workspaceId: WorkspaceId,
+  lists: z.array(KeywordList).max(listLimit),
+})
+export type KeywordLists = z.infer<typeof KeywordLists>
+export const CreateListInput = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('manual'), name: ListName }),
+  z.strictObject({ mode: z.literal('smart'), name: ListName, rules: ListRules }),
+])
+export type CreateListInput = z.infer<typeof CreateListInput>
+export const UpdateListInput = z
+  .strictObject({
+    name: ListName.optional(),
+    rules: ListRules.optional(),
+  })
+  .refine((v) => v.name !== undefined || v.rules !== undefined)
+export type UpdateListInput = z.infer<typeof UpdateListInput>
+export const ListMutationResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  list: KeywordList,
+})
+export type ListMutationResult = z.infer<typeof ListMutationResult>
+export const DeleteListResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  id: ListId,
+  deleted: z.boolean(),
+})
+export type DeleteListResult = z.infer<typeof DeleteListResult>
+export const KeywordMatrixQuery = z.strictObject({
+  filter: BulkFilter,
+  axis: MatrixAxis,
+})
+export type KeywordMatrixQuery = z.infer<typeof KeywordMatrixQuery>
+export const MatrixCell = z.strictObject({
+  column: z.string(),
+  count: z.int().nonnegative(),
+  volume: z.int().nonnegative(),
+})
+export const MatrixRow = z.strictObject({
+  topic: Description.nullable(),
+  total: z.int().nonnegative(),
+  volume: z.int().nonnegative(),
+  cells: z.array(MatrixCell).max(10),
+})
+export const KeywordMatrix = z.strictObject({
+  workspaceId: WorkspaceId,
+  axis: MatrixAxis,
+  columns: z.array(z.string()).max(10),
+  total: z.int().nonnegative(),
+  volume: z.int().nonnegative(),
+  rows: z.array(MatrixRow).max(200),
+})
+export type KeywordMatrix = z.infer<typeof KeywordMatrix>
+export const ViewMode = z.enum(['table', 'matrix'])
+export type ViewMode = z.infer<typeof ViewMode>
+export const ViewColumns = z.enum(['standard', 'potenzial', 'ranking'])
+export type ViewColumns = z.infer<typeof ViewColumns>
+export const SavedViewState = z.strictObject({
+  focus: FilterFields.shape.focus.optional(),
+  url: FilterFields.shape.url.optional(),
+  text: Phrase.optional(),
+  origin: Origin.optional(),
+  list: ListName.optional(),
+  topic: Description.optional(),
+  topicState: FilterFields.shape.topicState.optional(),
+  intent: FilterFields.shape.intent.optional(),
+  priority: FilterFields.shape.priority.optional(),
+  positionBand: PositionBand.optional(),
+  market: Market.shape.market.optional(),
+  device: Device.optional(),
+  language: Market.shape.language.optional(),
+  tracked: z.boolean().optional(),
+  order: Criterion,
+  desc: z.boolean(),
+  columns: ViewColumns,
+  mode: ViewMode.optional(),
+  axis: MatrixAxis.optional(),
+})
+export type SavedViewState = z.infer<typeof SavedViewState>
+export const SavedView = z.strictObject({
+  id: SavedViewId,
+  name: SavedViewName,
+  state: SavedViewState,
+  createdAt: time,
+  updatedAt: time,
+})
+export type SavedView = z.infer<typeof SavedView>
+export const SavedViews = z.strictObject({
+  workspaceId: WorkspaceId,
+  views: z.array(SavedView).max(savedViewLimit),
+})
+export type SavedViews = z.infer<typeof SavedViews>
+export const SaveViewInput = z.strictObject({
+  name: SavedViewName,
+  state: SavedViewState,
+})
+export type SaveViewInput = z.infer<typeof SaveViewInput>
+export const SavedViewMutationResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  view: SavedView,
+})
+export type SavedViewMutationResult = z.infer<typeof SavedViewMutationResult>
+export const DeleteSavedViewResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  id: SavedViewId,
+  deleted: z.boolean(),
+})
+export type DeleteSavedViewResult = z.infer<typeof DeleteSavedViewResult>
 export const AddReading = z.strictObject({ id: KeywordId, reading: ReadingInput })
 export type AddReading = z.infer<typeof AddReading>
 export const MutationResult = z.strictObject({
@@ -309,7 +551,8 @@ export const Library = z.strictObject({
   withSerp: count,
   topTen: count,
   positionPeriod: z.strictObject({ from: time, to: time }).optional(),
-  lists: z.array(Description).max(100),
+  lists: z.array(ListName).max(listLimit),
+  topics: z.array(Description).max(500).optional(),
   items: z.array(KeywordRow).max(pageSize),
   page: Filter.shape.page,
   costCents: z.literal(0),

@@ -14,6 +14,8 @@ import {
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { z } from 'zod'
 import { setTimeout as delay } from 'node:timers/promises'
 import { serve } from '@hono/node-server'
 import { testDatabase } from './test-database.ts'
@@ -34,15 +36,18 @@ export async function startWorker(
   autocomplete?: AutocompleteConfig,
   suggestionSet?: string,
   simulatedRates?: RateCard,
+  fetchSocket?: string,
 ) {
   const child = fork(new URL('./sample-worker.ts', import.meta.url), [], {
     execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    // The worker reaches the local site crawl service through this socket only.
+    ...(fetchSocket && { env: { ...process.env, CF_FETCH_SOCKET: fetchSocket } }),
   })
   const exited = once(child, 'exit')
   try {
     const ready = once(child, 'message', { signal: AbortSignal.timeout(20000) })
-    child.send({ url, epoch, autocomplete, suggestionSet, simulatedRates })
+    child.send({ url, epoch, autocomplete, suggestionSet, simulatedRates, site: !!fetchSocket })
     if ((await Promise.race([ready, exited]))[0] !== 'ready')
       throw new Error('Sample worker did not start')
   } catch (error) {
@@ -65,6 +70,33 @@ export async function startWorker(
   }
 }
 
+const LocalCrawl = z.strictObject({ contact: z.email().max(254).optional() })
+// Serves site crawls on a private socket of this process. The gateway keeps SSRF
+// checks, IP pinning, robots.txt, same-origin redirects and the host pool. Only the
+// isolation check of the separate service is skipped on the developer machine.
+async function siteCrawlService(
+  options: NonNullable<StartOptions['siteCrawl']>,
+  resources: AsyncDisposableStack,
+) {
+  const { serveBridge } = await import('@crawlfoundry/worker/bridge')
+  const { siteGateway } = await import('@crawlfoundry/worker/gateway')
+  const socket =
+    process.platform === 'win32'
+      ? '\\\\.\\pipe\\crawlfoundry-site-' + randomUUID()
+      : join(tmpdir(), 'crawlfoundry-site-' + randomUUID() + '.sock')
+  const gateway = siteGateway(
+    { ...(options.contact !== undefined && { contact: options.contact }) },
+    { isolated: () => {} },
+  )
+  const server = await serveBridge(socket, gateway)
+  resources.defer(async () => {
+    const closed = once(server, 'close')
+    server.close()
+    await closed
+  })
+  return socket
+}
+
 type LocalOptions = {
   simulatePayments?: boolean
   autocomplete?: AutocompleteConfig
@@ -80,6 +112,9 @@ type StartOptions = LocalOptions & {
   marketDemo?: { config: MarketSupplier; manual: boolean }
   simulatedRates?: RateCard | undefined
   connectTest?: ServerOptions['connectTest']
+  // Starts the site crawl service in-process (ADR 0008). Only for the loopback
+  // developer installation, without the operating system isolation of the service.
+  siteCrawl?: { contact?: string | undefined }
 }
 // A local restart should retain the cache without exposing a hash of the gateway token.
 export function localSuggestionSet(signing: string, epoch: string, config: AutocompleteConfig) {
@@ -228,6 +263,9 @@ export async function developer(home: string, port: number) {
   const rates = marketSupplier && keywordRates(marketSupplier)
   const autocomplete = await optionalConfig('autocomplete', AutocompleteConfig)
   const visibility = await optionalConfig('visibility', LocalVisibility)
+  // The public contact for the crawler user agent, from CF_CRAWL_CONTACT or crawl.json.
+  const crawl = await optionalConfig('crawl', LocalCrawl)
+  const contact = process.env.CF_CRAWL_CONTACT ?? crawl?.contact
   const providers: ServerOptions['providers'] = {
     ...(marketSupplier && { marketSupplier }),
     ...(rates && { keywordRates: rates }),
@@ -241,6 +279,9 @@ export async function developer(home: string, port: number) {
       port,
       web: true,
       providers,
+      siteCrawl: {
+        contact: contact === undefined ? undefined : LocalCrawl.shape.contact.parse(contact),
+      },
       ...(marketLibrary ? { marketLibrary } : {}),
       ...(autocomplete ? { autocomplete } : {}),
     },
@@ -297,7 +338,14 @@ async function start<T>(
         }
       : undefined
     const key = connectionKey(signing, epoch)
+    // The worker and the image previews share one local site crawl service.
+    const fetchSocket =
+      options.worker !== false && options.siteCrawl
+        ? await siteCrawlService(options.siteCrawl, resources)
+        : undefined
+    const { localFetch } = await import('@crawlfoundry/worker/fetch-client')
     const service = await createApp({
+      ...(fetchSocket && { imagePreview: localFetch(fetchSocket) }),
       ...(demo && options.simulatePayments && { simulatePayments: true }),
       ...(demo && options.marketDemo && !options.marketDemo.manual && { simulateMarketSeries: true }),
       db,
@@ -327,7 +375,16 @@ async function start<T>(
     })
     resources.defer(() => service.close())
     if (options.worker !== false) {
-      resources.defer(await startWorker(urls.worker, epoch, config, profile?.suggestionSet, rates))
+      resources.defer(
+        await startWorker(
+          urls.worker,
+          epoch,
+          config,
+          profile?.suggestionSet,
+          rates,
+          fetchSocket || undefined,
+        ),
+      )
       const { mailKey } = await import('@crawlfoundry/core/mail')
       const { mailWorker } = await import('@crawlfoundry/worker/mail')
       const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })

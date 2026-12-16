@@ -3,6 +3,7 @@ import type { Context, TypedResponse } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { Problem, type ErrorCode } from '@crawlfoundry/contracts/access'
+import { imagePreviewBytes, sniffImage, type ImageType } from '@crawlfoundry/contracts/fetch'
 import { Fault } from '@crawlfoundry/core'
 import { StorageError } from '@crawlfoundry/database'
 
@@ -40,6 +41,22 @@ export function respond<T extends object, Status extends 200 | 202>(
   const payload: object = checked(schema, data)
   const response: Response = c.json(payload, status)
   return response as Response & TypedResponse<T, Status, 'json'>
+}
+// A raster image whose bytes prove its type, with a fixed type and no active content.
+// Only the user's browser may keep it, for maxAge seconds.
+export function respondImage(c: Context, type: ImageType, bytes: Uint8Array, maxAge: number) {
+  if (bytes.byteLength > imagePreviewBytes || sniffImage(bytes) !== type)
+    throw new Fault('internal_error')
+  const response: Response = c.body(new Uint8Array(bytes), 200, {
+    'Content-Type': type,
+    'Content-Length': String(bytes.byteLength),
+    'Content-Disposition': 'inline',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Cache-Control': `private, max-age=${maxAge}`,
+  })
+  return response
 }
 export function codeFor(error: unknown): ErrorCode {
   if (error instanceof Fault || error instanceof StorageError) return error.code

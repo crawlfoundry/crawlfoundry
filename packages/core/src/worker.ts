@@ -167,7 +167,8 @@ function rejected(
   crawl?: CrawlReport,
 ) {
   const computed = details ? summarize(details, metrics.coverage) : null
-  const listed = input.sitemap || input.crawl === 'sitemap' || (!input.crawl && crawl?.mode === 'sitemap')
+  const listed =
+    input.sitemap || input.crawl === 'sitemap' || (!input.crawl && crawl?.mode === 'sitemap')
   return (
     (crawl && (input.crawl ? crawl.mode !== input.crawl : crawl.mode === 'list')) ||
     (crawl && details && crawl.log.length !== details.pages.length) ||
@@ -365,7 +366,13 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
           lease,
           now,
           'failed',
-          reason === 'denied' ? 'fetch_denied' : reason,
+          reason === 'denied'
+            ? 'fetch_denied'
+            : reason === 'dns'
+              ? 'dns_failed'
+              : reason === 'redirect'
+                ? 'redirect_foreign'
+                : reason,
           result.data.id,
         )
         return
@@ -402,7 +409,18 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       await work.stop(tx, lease, now, 'failed', 'check_failed', id, charge)
       return
     }
-    await work.publish(tx, lease, job, now, metrics, id, charge, details, false, crawlLog(details, crawl))
+    await work.publish(
+      tx,
+      lease,
+      job,
+      now,
+      metrics,
+      id,
+      charge,
+      details,
+      false,
+      crawlLog(details, crawl),
+    )
   })
 }
 
@@ -466,16 +484,16 @@ export async function processAudit(
         journal:
           run.input.pageLimit > journalAbove
             ? {
-            replay: run.replay,
-            record: (seq: number, entry: JournalEntry) =>
-              work
-                .saveCrawl(db, lease, run.effectId, seq, entry)
-                .catch(() => false)
-                .then(async (kept) => {
-                  if (!kept && !signal.aborted && !(await work.renew(db, lease).catch(() => false)))
-                    cancel.abort()
-                  return kept
-                }),
+                replay: run.replay,
+                record: (seq: number, entry: JournalEntry) =>
+                  work
+                    .saveCrawl(db, lease, run.effectId, seq, entry)
+                    .catch(() => false)
+                    .then(async (kept) => {
+                      if (!kept && !signal.aborted && !(await work.renew(db, lease).catch(() => false)))
+                        cancel.abort()
+                      return kept
+                    }),
               }
             : undefined,
         // Leave time for the last request, the analysis and the publication.

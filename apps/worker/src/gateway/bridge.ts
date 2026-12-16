@@ -10,18 +10,22 @@ import {
   type FetchPage,
 } from '@crawlfoundry/contracts/fetch'
 import { boundedText } from './http.ts'
-import type { HttpsGateway } from './proxy.ts'
+import type { HttpsGateway, SiteGateway } from './proxy.ts'
 
-export async function serveBridge(socket: string, source?: FetchPage | HttpsGateway) {
-  const https = typeof source === 'object' ? source : undefined
-  const fetchPage = typeof source === 'function' ? source : https?.fetchPage
-  const mode = https
-    ? 'kind' in https.profile
-      ? 'public-https'
-      : 'isolated-https'
-    : fetchPage
-      ? 'isolated'
-      : 'off'
+export async function serveBridge(socket: string, source?: FetchPage | HttpsGateway | SiteGateway) {
+  const site = typeof source === 'object' && 'site' in source ? source : undefined
+  const https = typeof source === 'object' && 'profile' in source ? source : undefined
+  const fetchPage = typeof source === 'function' ? source : source?.fetchPage
+  // 'public' takes the origin of every site crawl from its job (ADR 0008).
+  const mode = site
+    ? 'public'
+    : https
+      ? 'kind' in https.profile
+        ? 'public-https'
+        : 'isolated-https'
+      : fetchPage
+        ? 'isolated'
+        : 'off'
   const unix = process.platform !== 'win32'
   if (unix) {
     const old = await lstat(socket).catch((error: unknown) => {
@@ -40,6 +44,11 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Connection', 'close')
     if (req.method === 'GET' && req.url === '/health') {
+      if (site) {
+        res.writeHead(site.ready() ? 204 : 503)
+        res.end()
+        return
+      }
       if (https) {
         if (!https.ready()) {
           res.writeHead(503)

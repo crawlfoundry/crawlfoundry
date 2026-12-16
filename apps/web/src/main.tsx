@@ -1,4 +1,5 @@
 import { invitationLink } from './invitation-link.ts'
+import { oauthConsentLink, OAuthConsentPage } from './oauth-consent.tsx'
 import './validation.ts'
 import { createRoot } from 'react-dom/client'
 import {
@@ -171,6 +172,7 @@ function Screen({ path, t }: { path: Route; t: Shell['t'] }) {
     // Handled by the session, invitation or organization view before Screen.
     case '/betreiber':
     case '/einladung':
+    case '/oauth/authorize':
     case '/organisation/neu':
     case '/org':
     case '/org/kunden':
@@ -386,10 +388,25 @@ function App() {
   const { t } = shell
   const path = useLocation({ select: (location) => location.pathname })
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
+  const oauthVersion = useSyncExternalStore(oauthConsentLink.subscribe, oauthConsentLink.getVersion)
   useLayoutEffect(() => {
     if (path !== '/einladung') invitationLink.clear()
-    else document.title = t('orgInvitation') + ' · Crawl Foundry'
+    if (path !== '/oauth/authorize') oauthConsentLink.clear()
+    if (path === '/einladung') document.title = t('orgInvitation') + ' · Crawl Foundry'
+    else if (path === '/oauth/authorize') document.title = t('oauthTitle') + ' · Crawl Foundry'
   }, [path, t])
+  if (path === '/oauth/authorize' && state.phase === 'ready')
+    return (
+      <OAuthConsentPage
+        key={oauthVersion}
+        version={oauthVersion}
+        shell={shell}
+        token={oauthConsentLink.read()}
+        feed={feed}
+        session={state.data.identity.session}
+        generation={state.generation}
+      />
+    )
   if (path === '/einladung' && (state.phase === 'login' || state.phase === 'ready'))
     return (
       <Suspense fallback={<Loading label={t('loading')} />}>

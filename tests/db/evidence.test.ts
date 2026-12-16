@@ -100,8 +100,9 @@ await test('four daily audits keep the frozen observation after raw details expi
     assert.equal(current.after.snapshot?.count, 1)
     assert.equal(current.after.snapshot?.excerpt, edit.value)
     assert.equal(current.after.snapshot?.urlId, issue.urlId)
-    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 2)
-    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 1)
+    // Rule set 6 on the sample: the missing title is the only finding that the edit removes.
+    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 13)
+    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 12)
     await assert.rejects(getAuditDetails(t.app, reader, first), { code: 'detail_expired' })
     await assert.rejects(getAuditDetails(t.app, other, first), { code: 'not_found' })
     assert.deepEqual(await getPackage(t.app, grant.identity, target), current)
@@ -216,7 +217,13 @@ await test('an HTTP failure is not an HTML diagnosis, partial coverage and chang
     assert.ok(first.auditId)
     const details = await getAuditDetails(t.app, editor, { workspaceId: a, auditId: first.auditId })
     assert.equal(details.summary.source, 'http')
-    assert.equal(details.summary.findingCount, 1)
+    // The 404 page has only the HTTP finding. The start page reports its link to it.
+    assert.equal(details.summary.findingCount, 6)
+    assert.deepEqual(
+      details.pages[0]?.findings.map((row) => row.rule),
+      ['canonical_missing', 'description_short', 'link_broken', 'title_heading_same', 'title_short'],
+    )
+    assert.equal(details.pages[1]?.findings.length, 1)
     const issue = details.pages[1]?.findings[0]
     assert.equal(issue?.rule, 'http_error')
     assert.equal(issue.status, 404)
@@ -408,9 +415,10 @@ await test('JSON-LD evidence counts failed blocks, retains no payload and cannot
     }
     const auditId = await run(broken + broken + unknown)
     const details = await getAuditDetails(t.app, reader, { workspaceId: a, auditId })
-    assert.equal(details.summary.findingCount, 1)
-    assert.equal(details.summary.warningCount, 1)
-    const issue = details.pages[0]?.findings[0]
+    // Besides the malformed blocks the short sample page has four metadata notices.
+    assert.equal(details.summary.findingCount, 5)
+    assert.equal(details.summary.warningCount, 5)
+    const issue = details.pages[0]?.findings.find((row) => row.rule === 'jsonld_malformed')
     assert.equal(issue?.rule, 'jsonld_malformed')
     assert.equal(issue.count, 2)
     assert.equal(issue.excerpt, null)

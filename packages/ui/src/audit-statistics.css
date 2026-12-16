@@ -25,6 +25,12 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Overview cards need room for a figure next to its facts. */
+@container audit (max-width:1279px) {
+  .as-grid.four.cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container audit (max-width:800px) {
   .as-grid.three,
   .as-grid.wide,
@@ -32,8 +38,9 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@container audit (max-width:520px) {
-  .as-grid.four {
+@container audit (max-width:620px) {
+  .as-grid.four,
+  .as-grid.four.cards {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -41,6 +48,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  container-type: inline-size;
 }
 .as-root .panel-title {
   min-height: 48px;
@@ -95,9 +103,9 @@
   gap: 6px 10px;
 }
 .as-trend-figure strong,
-.as-trend-figure .as-figure-link,
+.as-trend-figure .btn.as-figure-link,
 .as-big strong,
-.as-big .as-figure-link {
+.as-big .btn.as-figure-link {
   font-size: 26px;
   font-weight: 620;
   line-height: 1.15;
@@ -302,17 +310,30 @@
 }
 .as-breakdown li {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) 3.2em 4.5em;
+  grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
   align-items: center;
-  gap: 10px;
+  column-gap: 10px;
   min-height: 30px;
 }
 .as-breakdown.bars li {
-  grid-template-columns: 8px minmax(0, 1fr) minmax(60px, 1.2fr) 3.2em 4.5em;
+  grid-template-columns: 8px minmax(0, 1fr) minmax(48px, 32%) auto minmax(2.6em, auto);
+}
+@container (max-width:320px) {
+  .as-breakdown.bars li {
+    grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
+    row-gap: 4px;
+    padding-block: 3px;
+  }
+  .as-breakdown.bars li > .as-meter {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
 }
 .as-label {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .as-share,
 .as-count {
@@ -322,6 +343,7 @@
 .as-share {
   color: var(--sub);
   font-size: 12px;
+  min-width: 3.2em;
 }
 .as-count {
   font-weight: 560;
@@ -332,8 +354,8 @@
 }
 .as-share-figure {
   display: grid;
-  grid-template-columns: minmax(84px, 0.6fr) minmax(0, 2fr);
-  gap: 16px;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 18px;
   align-items: center;
 }
 .as-share-figure > div {
@@ -343,20 +365,42 @@
 .as-share-figure strong {
   font-size: 28px;
   font-weight: 620;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .as-share-figure small {
   color: var(--sub);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-@container audit (max-width:1100px) {
+@container (max-width:460px) {
   .as-share-figure {
     grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .as-share-figure > div {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 2px;
+  }
+  .as-share-figure > div .as-meter {
+    max-width: 10rem;
+  }
+  .as-share-figure small {
+    grid-column: 1 / -1;
   }
 }
 .as-tools {
   font-size: 12.5px;
   margin-left: auto;
+}
+.as-parts li > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .as-parts {
   display: grid;
@@ -366,14 +410,14 @@
 }
 .as-parts li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(70px, 1.3fr) 3.2em;
+  grid-template-columns: minmax(7em, 1fr) minmax(60px, 1.3fr) 3.2em;
   align-items: center;
   gap: 10px;
   min-height: 28px;
 }
 .as-structure-body {
   display: grid;
-  grid-template-columns: minmax(150px, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(130px, 0.7fr) minmax(0, 1.1fr) minmax(0, 1.5fr);
   gap: 22px;
   align-items: start;
 }
@@ -424,7 +468,7 @@
   min-width: 0;
 }
 .as-figures strong,
-.as-figures .as-figure-link,
+.as-figures .btn.as-figure-link,
 .as-tiles strong {
   font-size: 24px;
   font-weight: 620;
@@ -540,4 +584,276 @@
 }
 .as-org .site-link {
   gap: 8px;
+}
+
+/* Audit rules without a notice: one quiet line above the cards. */
+.as-alert-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.as-alert-bar > .btn.ghost {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.as-stack > [role='listitem'] {
+  max-width: 44px;
+}
+.as-root .panel > .as-meter {
+  width: auto;
+}
+.as-figures .btn.link.as-figure-link {
+  justify-content: flex-start;
+}
+
+/* Charts of the statistics tab: donut, columns and stacked bars. */
+.as-grid.three.fill > :last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
+}
+.as-grid.three.fill > :last-child:nth-child(3n + 2) {
+  grid-column: span 2;
+}
+.as-score strong {
+  font-size: 26px;
+  font-weight: 620;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.as-donut-figure {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  margin-top: 2px;
+}
+.as-donut {
+  position: relative;
+  width: 96px;
+  height: 96px;
+}
+.as-donut svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.as-donut circle {
+  fill: none;
+  stroke-width: 5.2;
+}
+.as-donut .as-donut-track {
+  stroke: var(--hover);
+}
+.as-donut-part {
+  stroke: var(--tone, var(--sub));
+  transition: stroke-width 0.12s ease;
+}
+.as-donut-part.teal {
+  --tone: var(--teal);
+}
+.as-donut-part.blue {
+  --tone: var(--blue);
+}
+.as-donut-part.amber {
+  --tone: var(--amber);
+}
+.as-donut-part.red {
+  --tone: var(--red);
+}
+.as-donut-part.purple {
+  --tone: var(--purple);
+}
+.as-donut-part.open {
+  cursor: pointer;
+}
+.as-donut-part:hover {
+  stroke-width: 6.6;
+}
+.as-donut-centre {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.as-donut-centre strong {
+  font-size: 20px;
+  font-weight: 620;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.as-donut-centre small {
+  max-width: 64px;
+  color: var(--sub);
+  font-size: 10px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.as-donut-figure .as-breakdown {
+  margin-top: 0;
+}
+.as-donut-figure .as-breakdown li {
+  grid-template-columns: 8px minmax(0, 1fr) minmax(2.6em, auto);
+  column-gap: 8px;
+}
+/* The ring and its tooltips carry the shares, the legend keeps the counts. */
+.as-donut-figure .as-share {
+  display: none;
+}
+.as-lines .as-breakdown.bars li {
+  grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
+  row-gap: 3px;
+  min-height: 0;
+  padding-block: 3px;
+}
+.as-lines .as-breakdown.bars li > .as-meter {
+  grid-row: 2;
+  grid-column: 2 / -1;
+}
+@container (max-width:330px) {
+  .as-donut-figure {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .as-donut-figure .as-breakdown {
+    width: 100%;
+  }
+}
+.as-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 168px;
+  margin-top: 4px;
+}
+.as-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.as-column > .btn,
+.as-column-static,
+.as-column-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font-weight: 450;
+}
+.as-column > .btn {
+  border-radius: 6px;
+}
+.as-column > .btn:hover .as-column-bar rect:not(.track) {
+  opacity: 0.8;
+}
+.as-column strong {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.as-column > .btn strong {
+  color: var(--primary);
+}
+.as-column-bar {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.as-column-bar rect {
+  fill: var(--tone, var(--teal));
+}
+.as-column-bar rect.track {
+  fill: var(--hover);
+}
+.as-column small {
+  color: var(--sub);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.as-column.teal {
+  --tone: var(--teal);
+}
+.as-column.blue {
+  --tone: var(--blue);
+}
+.as-column.amber {
+  --tone: var(--amber);
+}
+.as-column.red {
+  --tone: var(--red);
+}
+.as-stacked {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.as-stacked li {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) minmax(0, 1.6fr) minmax(2.6em, auto);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 28px;
+}
+.as-stacked-bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+}
+.as-stacked-bar .track {
+  fill: var(--hover);
+}
+.as-stacked-part {
+  fill: var(--tone, var(--sub));
+  stroke: var(--surface);
+  stroke-width: 0.6;
+  vector-effect: non-scaling-stroke;
+}
+.as-stacked-part.teal {
+  --tone: var(--teal);
+}
+.as-stacked-part.blue {
+  --tone: var(--blue);
+}
+.as-stacked-part.amber {
+  --tone: var(--amber);
+}
+.as-stacked-part.red {
+  --tone: var(--red);
+}
+.as-stacked-part.purple {
+  --tone: var(--purple);
+}
+.as-stacked-part.open {
+  cursor: pointer;
+}
+.as-stacked-part.open:hover,
+.as-stacked-part.open:focus-visible {
+  opacity: 0.75;
+  outline: none;
+}
+.as-legend.small {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--sub);
+  gap: 4px 14px;
 }

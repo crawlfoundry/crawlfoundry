@@ -104,7 +104,6 @@ function ChooseRuns({ runs }: { runs: Crawl[] }) {
           {t('auCompare')}
         </Button>
       </div>
-      <div className="audit-foot sub">{t(canCompare ? 'auCompareHint' : 'auRunOrder')}</div>
     </Panel>
   )
 }
@@ -450,14 +449,13 @@ export function AuditHistory({ sample }: { sample: boolean }) {
       ) : choices.length >= 2 ? (
         <ChooseRuns key={choices.map((c) => c.id).join('/')} runs={choices} />
       ) : null}
-      <Panel className="table-panel audit-table audit-runs" title={t('auAuditHistory')}>
+      <Panel className="table-panel audit-table audit-runs ax-fit" title={t('auAuditHistory')}>
         {jobs.status ?? (
           <>
             <AuditRuns rows={jobs.rows} paged={jobs.paged} />
             <JobNavigation list={jobs} />
           </>
         )}
-        {!selected && choices.length < 2 && <p className="audit-foot sub">{t('auRunHint')}</p>}
       </Panel>
     </>
   )

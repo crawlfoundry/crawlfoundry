@@ -3,7 +3,7 @@ import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { VitalMetric, type Vitals } from '@crawlfoundry/contracts/monitoring'
 import { displayVital, vitalLimits, vitalRating } from './audit-vitals.ts'
 import { VitalDetailView, VitalStatus } from './visitor-vitals.tsx'
-import { coreMetrics, vitalLabels, vitalNotes } from './visitor-vitals-data.ts'
+import { coreMetrics, vitalLabels } from './visitor-vitals-data.ts'
 import { AuditSearch, AuditPages, useAuditSearch, useInsights } from './audit-state.tsx'
 import { Badge, Button, Notice, Panel, DataTable } from '@crawlfoundry/ui'
 import { usePage, displayDate } from './context.ts'
@@ -128,27 +128,16 @@ function BrowserMeasurements({
   const period = measuredWindow(data.current)
   return (
     <>
-      <Panel title={t('auVitTitle')} tools={open}>
-        <div className="audit-body stack compact">
-          <div className="actions">
-            <Badge tone="teal">
-              {t('auBrowserData')} · {site.domain}
-            </Badge>
-            <strong>{range(t, locale, period)}</strong>
-            {source?.fetchedAt && (
-              <span className="sub">
-                {t('auUpdated', { date: displayDate(source.fetchedAt, locale) })}
-              </span>
-            )}
-          </div>
-          {source?.failure && <Notice tone="amber" icon="warning" title={t('auVitStale')} />}
-          <p>
-            {t('auVitHelp')}{' '}
-            {vitals.count ? <span>{t('auVitQuantity', { count: vitals.count })}</span> : null}
-            {vitals.details && <> {t('auVitExtra')}</>}
-          </p>
-        </div>
-      </Panel>
+      {/* Period and freshness stay one quiet line. The figures come first. */}
+      <div className="ap-meta">
+        <Badge tone="teal">{t('auBrowserData')}</Badge>
+        <span>{range(t, locale, period)}</span>
+        {source?.fetchedAt && (
+          <span className="sub">{t('auUpdated', { date: displayDate(source.fetchedAt, locale) })}</span>
+        )}
+        <span className="ap-meta-end">{open}</span>
+      </div>
+      {source?.failure && <Notice tone="amber" icon="warning" title={t('auVitStale')} />}
       <div
         className={'audit-vitals' + (vitals.details ? ' detailed' : '')}
         role="group"
@@ -198,7 +187,6 @@ function BrowserMeasurements({
                     })}
                   </span>
                 )}
-                <p>{t(vitalNotes[metric])}</p>
               </div>
             </Panel>
           )
@@ -222,10 +210,19 @@ function HtmlResources({ run }: { run: AuditSummary }) {
       </>
     )
   const total = query.data.total
-  if (!term && !query.data.stats?.technical) return null
+  const stats = query.data.stats
+  if (!term && !stats?.technical) return null
+  const figures = stats
+    ? ([
+        ['auImages', stats.images, 'neutral'],
+        ['auLazyShort', stats.lazyImages, 'teal'],
+        ['auSizeShort', stats.unsizedImages, stats.unsizedImages ? 'amber' : 'teal'],
+        ['auAltMissing', stats.missingAlt, stats.missingAlt ? 'amber' : 'teal'],
+      ] as const)
+    : []
   return (
     <Panel
-      className="audit-table audit-resource-hints"
+      className="audit-table audit-resource-hints ax-fit"
       title={t('auCaptureHtml')}
       tools={
         <Button
@@ -243,9 +240,19 @@ function HtmlResources({ run }: { run: AuditSummary }) {
         </Button>
       }
     >
+      {figures.length > 0 && (
+        <dl className="ap-figures">
+          {figures.map(([label, value, tone]) => (
+            <div key={label} className={tone}>
+              <dt>{t(label)}</dt>
+              <dd>{value.toLocaleString(locale)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <div className="toolbar audit-controls">
-        <span className="sub">{t('auTechCrawlTime', { date: displayDate(run.checkedAt, locale) })}</span>
         <AuditSearch key={term ?? ''} label={t('auPathSearch')} />
+        <span className="sub">{t('auTechCrawlTime', { date: displayDate(run.checkedAt, locale) })}</span>
       </div>
       <DataTable
         caption={t('auCaptureHtml')}
@@ -312,7 +319,6 @@ function HtmlResources({ run }: { run: AuditSummary }) {
         ]}
       />
       <AuditPages total={total} />
-      <p className="audit-foot sub">{t('auCaptureHint')}</p>
     </Panel>
   )
 }

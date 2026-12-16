@@ -20,15 +20,14 @@ export function AuditAnchors({
   const others = Math.max(0, anchors.distinct - anchors.top.length)
   return (
     <details
-      className="audit-anchors"
+      className="panel audit-table audit-anchors"
       open={open}
       onToggle={(event) => toggle(event.currentTarget.open)}
     >
-      <summary>
+      <summary title={t('auTopAnchorsScope')}>
         {t('auTopAnchors')}{' '}
         <span className="sub">{t('auTopAnchorsCount', { count: anchors.distinct })}</span>
       </summary>
-      <p className="sub">{t('auTopAnchorsScope')}</p>
       {anchors.top.length > 0 && (
         <Table caption={t('auTopAnchors')}>
           <thead>

@@ -5,7 +5,7 @@ import { Fault, readerAccess } from '@crawlfoundry/core'
 import { readerTools } from './reader-tools.ts'
 import type { Principal } from '@crawlfoundry/database'
 import type { Services } from './services.ts'
-import { bearer } from './auth.ts'
+import { resolveMcpActor } from './auth.ts'
 import { HeaderMismatch, input, protocolProblem } from './transport.ts'
 
 export const legacy = '2025-11-25'
@@ -17,7 +17,12 @@ const Rpc = z.strictObject({
   params: z.record(z.string(), z.unknown()).optional(),
 })
 
-function validate(request: Request, raw: unknown, tools: ReturnType<typeof readerTools>) {
+function validate(
+  request: Request,
+  raw: unknown,
+  tools: ReturnType<typeof readerTools>,
+  isOAuth: boolean,
+) {
   const body = input(Rpc, raw)
   const version = request.headers.get('mcp-protocol-version')
   const meta = z.record(z.string(), z.unknown()).safeParse(body.params?._meta)
@@ -64,6 +69,7 @@ function validate(request: Request, raw: unknown, tools: ReturnType<typeof reade
         ? meta.data['io.modelcontextprotocol/clientInfo']
         : undefined
   if (
+    !isOAuth &&
     client !== undefined &&
     input(z.object({ name: z.string() }), client).name !== request.headers.get('x-crawl-client')
   )
@@ -110,10 +116,11 @@ export function mcp(
   return {
     close: () => handler.close(),
     async post(request: Request, raw: unknown) {
-      const actor = await guard(bearer(request, 'mcp', origin))
+      const actor = await guard(await resolveMcpActor(services.db, request, origin))
       const tools = readerTools(await readerAccess(services.db, actor))
       try {
-        const parsedBody = validate(request, raw, tools)
+        const isOAuth = actor.kind !== 'session' && actor.digest.startsWith('oauth:')
+        const parsedBody = validate(request, raw, tools, isOAuth)
         return await caller.run({ actor, tools }, () => handler.fetch(request, { parsedBody }))
       } catch (error) {
         return protocolProblem(raw, request.headers.get('mcp-protocol-version'), error, [legacy, modern])

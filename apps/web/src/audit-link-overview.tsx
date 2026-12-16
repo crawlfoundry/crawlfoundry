@@ -8,6 +8,10 @@ import type { Label } from './messages.ts'
 import { useInsights, type Insight } from './audit-state.tsx'
 import { AuditAnchors } from './audit-anchors.tsx'
 import { StatusBadge } from './audit-page-explorer.tsx'
+import { Breakdown, Columns, Donut, RunChart, percent, type Slice } from './audit-statistics-charts.tsx'
+import { measuredRuns, structureScore, useAuditStats } from './audit-statistics-data.tsx'
+import type { TrendStats } from '@crawlfoundry/contracts/audit-stats'
+import type { Placement } from '@crawlfoundry/contracts/evidence'
 
 type Run = {
   summary: Pick<AuditSummary, 'auditId' | 'checkedAt' | 'pagesChecked'>
@@ -36,7 +40,7 @@ function perPage(run: Run) {
 }
 
 // Area chart of one measure across the retained comparable runs, oldest first.
-function RunChart({ runs, measure }: { runs: Run[]; measure: Measure }) {
+function DetailChart({ runs, measure }: { runs: Run[]; measure: Measure }) {
   const { t, locale } = usePage()
   const points = runs.map((run) => ({ run, value: measure.value(run) }))
   const known = points.filter((p): p is { run: Run; value: number } => p.value !== null)
@@ -181,6 +185,166 @@ function PageList({
   )
 }
 
+// Link occurrences per placement, counted on the server for each area.
+function Placements({ auditId }: { auditId: AuditId }) {
+  const { t, locale, site, openSite } = usePage()
+  const navigation = useInsights(auditId, { part: 'links', page: '1', area: 'navigation' })
+  const footer = useInsights(auditId, { part: 'links', page: '1', area: 'footer' })
+  const content = useInsights(auditId, { part: 'links', page: '1', area: 'content' })
+  const areas: [Placement, typeof navigation][] = [
+    ['content', content],
+    ['navigation', navigation],
+    ['footer', footer],
+  ]
+  const tones = { content: 'teal', navigation: 'blue', footer: 'purple' } as const
+  const pending = areas.find(([, query]) => !query.data)
+  const rows: Slice[] = areas.map(([area, query]) => ({
+    key: area,
+    label: t(`place_${area}`),
+    value: query.data?.distribution?.all ?? query.data?.occurrences ?? 0,
+    tone: tones[area],
+    open: () =>
+      openSite(site, '/audit', {
+        ansicht: 'links',
+        report: auditId,
+        auditMap: 'graph',
+        auditArea: area,
+      }),
+  }))
+  const total = rows.reduce((sum, row) => sum + row.value, 0)
+  return (
+    <Panel className="as-distribution" title={t('axPlacement')}>
+      {pending ? (
+        pending[1].status
+      ) : (
+        <Donut
+          rows={rows}
+          total={total}
+          figure={percent(rows[0]!.value, total, locale)}
+          caption={t('place_content')}
+          label={t('axPlacement')}
+          links
+        />
+      )}
+    </Panel>
+  )
+}
+
+// Distinct other referring pages per checked page from the stored run counts.
+export function Sources({ auditId, stats }: { auditId: AuditId; stats: TrendStats | null | undefined }) {
+  const { t, site, openSite } = usePage()
+  const links = stats?.links
+  const open = (patch: Search) => () => openSite(site, '/audit', { report: auditId, ...patch })
+  return (
+    <Panel className="as-distribution" title={t('asSourcesTitle')}>
+      {links && stats ? (
+        <Columns
+          label={t('asSourcesTitle')}
+          total={Math.max(0, stats.checked - 1)}
+          rows={[
+            {
+              key: 'none',
+              label: t('asSourcesNone'),
+              value: links.noSources,
+              tone: 'red',
+              open: open({ ansicht: 'urls', auditLens: 'issues', auditCriterion: 'no_sources' }),
+            },
+            {
+              key: 'one',
+              label: t('asSourcesOne'),
+              value: links.oneSource,
+              tone: 'amber',
+              open: open({ ansicht: 'links', auditMap: 'depth', filter: 'oneSource' }),
+            },
+            {
+              key: 'more',
+              label: t('asSourcesMore'),
+              value: Math.max(0, stats.checked - 1 - links.noSources - links.oneSource),
+              tone: 'teal',
+            },
+            {
+              key: 'content',
+              label: t('asNoContent'),
+              value: links.noContent,
+              tone: 'amber',
+              open: open({ ansicht: 'links', auditMap: 'depth', filter: 'noContent' }),
+            },
+          ]}
+        />
+      ) : (
+        <p className="as-empty sub">{t('asNoGraph')}</p>
+      )}
+    </Panel>
+  )
+}
+
+const kinds = [
+  ['redirect', 'axRedirectLinks', 'amber'],
+  ['broken', 'axBrokenLinks', 'red'],
+  ['nofollow', 'axNofollowLinks', 'blue'],
+  ['noindex', 'auTargetNoindex', 'amber'],
+  ['canonical', 'auTargetCanonical', 'blue'],
+  ['empty', 'auEmptyAnchor', 'amber'],
+  ['weak', 'auTargetWeak', 'purple'],
+] as const
+// Share of every link kind among all stored internal link occurrences.
+function LinkKinds({ auditId, links }: { auditId: AuditId; links: Insight<'links'> | undefined }) {
+  const { t, site, openSite } = usePage()
+  const totals = links?.distribution
+  return (
+    <Panel className="as-distribution" title={t('asLinkKinds')}>
+      {totals ? (
+        <div className="as-lines">
+          <Breakdown
+            links
+            total={totals.all}
+            rows={kinds.flatMap(([key, label, tone]) => {
+              const value = totals[key]
+              // Zero rows beyond the three main kinds only add height.
+              return value === null || (!value && !['redirect', 'broken', 'nofollow'].includes(key))
+                ? []
+                : [
+                    {
+                      key,
+                      label: t(label),
+                      value,
+                      tone,
+                      open: () =>
+                        openSite(site, '/audit', {
+                          ansicht: 'links',
+                          report: auditId,
+                          auditMap: 'graph',
+                          filter: key,
+                        }),
+                    },
+                  ]
+            })}
+          />
+        </div>
+      ) : (
+        <p className="as-empty sub">{t('asNoGraph')}</p>
+      )}
+    </Panel>
+  )
+}
+
+type SeriesMeasure = {
+  key: Label
+  tone: 'teal' | 'amber' | 'red' | 'blue'
+  value: (s: TrendStats) => number | null
+}
+const seriesMeasures: SeriesMeasure[] = [
+  { key: 'axNoIncomingPages', tone: 'red', value: (s) => s.links?.noSources ?? null },
+  { key: 'asOneSource', tone: 'amber', value: (s) => s.links?.oneSource ?? null },
+  { key: 'asNoContent', tone: 'amber', value: (s) => s.links?.noContent ?? null },
+  { key: 'asWeak', tone: 'amber', value: (s) => s.links?.weak ?? null },
+  {
+    key: 'asStructure',
+    tone: 'teal',
+    value: (s) => (s.structure ? structureScore(s.structure).score : null),
+  },
+]
+
 // Up to four comparable runs, the current one last.
 function useRuns(auditId: AuditId, current: Run['summary'], prior: AuditSummary[]) {
   const ordered = [...prior.slice(0, 3).reverse(), current]
@@ -194,7 +358,7 @@ function useRuns(auditId: AuditId, current: Run['summary'], prior: AuditSummary[
 }
 
 export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['summary'] }) {
-  const { t, site, openSite } = usePage()
+  const { t, site, openSite, locale } = usePage()
   const overview = useInsights(auditId, { part: 'overview' })
   const runs = useRuns(auditId, run, overview.data?.prior ?? [])
   const current = runs.at(-1)
@@ -267,7 +431,33 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
   ]
   const explore = (row: PageInsight, side: 'in' | 'out') =>
     openSite(site, '/audit', { ansicht: 'links', report: auditId, url: row.urlId, auditSide: side })
-  const charted = runs.filter((r) => r.links?.distribution).length > 1
+  const series = useAuditStats({ part: 'series' })
+  const selected = useAuditStats({ part: 'run', auditId })
+  const stats = selected.data?.run.stats
+  const measured = measuredRuns((series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt))
+  const detailCharts = measures.filter(
+    (measure) => runs.filter((r) => measure.value(r) !== null).length > 1,
+  )
+  const seriesCharts = seriesMeasures.flatMap((measure) => {
+    const points = measured.flatMap((r) => {
+      const value = measure.value(r.stats)
+      return value === null ? [] : [{ time: r.checkedAt, value }]
+    })
+    return points.length > 1 ? [{ measure, points }] : []
+  })
+  const mostLinked = (
+    <PageList
+      title={t('axMostLinked')}
+      rows={popular.data?.rows.slice(0, 10)}
+      total={undefined}
+      value={(row) => row.incoming}
+      empty={t('auNoLinks')}
+      open={(row) => explore(row, 'in')}
+    />
+  )
+  const anchors = (
+    <AuditAnchors anchors={current?.links?.anchors} open={anchorsOpen} toggle={setAnchorsOpen} />
+  )
   return (
     <div className="stack">
       <div className="ax-figures ax-kpis">
@@ -275,37 +465,62 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
           <Figure key={measure.key} runs={runs} measure={measure} />
         ))}
       </div>
-      {charted && (
+      <div className="as-root as-grid three">
+        <Placements auditId={auditId} />
+        <Sources auditId={auditId} stats={stats} />
+        <LinkKinds auditId={auditId} links={current?.links} />
+      </div>
+      {detailCharts.length + seriesCharts.length > 0 && (
         <Panel className="ax-trends" title={t('axTrend')}>
           <div className="ax-chart-grid">
-            {measures.map((measure) => (
-              <RunChart key={measure.key} runs={runs} measure={measure} />
+            {detailCharts.map((measure) => (
+              <DetailChart key={measure.key} runs={runs} measure={measure} />
+            ))}
+            {seriesCharts.map(({ measure, points }) => (
+              <figure key={measure.key} className="ax-series">
+                <figcaption>
+                  <span>{t(measure.key)}</span>
+                  <strong>{points.at(-1)!.value.toLocaleString(locale)}</strong>
+                </figcaption>
+                <RunChart
+                  points={points}
+                  tone={measure.tone}
+                  label={t('asTrendLabel', { metric: t(measure.key) })}
+                />
+              </figure>
             ))}
           </div>
         </Panel>
       )}
-      <div className="ax-pair">
-        <PageList
-          title={t('axNoIncomingPages')}
-          rows={orphans.data?.rows.slice(0, 10)}
-          total={orphans.data?.total}
-          empty={t('axAllLinked')}
-          more={() =>
-            openSite(site, '/audit', { ansicht: 'urls', report: auditId, auditCriterion: 'no_sources' })
-          }
-          open={(row) => explore(row, 'out')}
-        />
-        <PageList
-          title={t('axMostLinked')}
-          rows={popular.data?.rows.slice(0, 10)}
-          total={undefined}
-          value={(row) => row.incoming}
-          empty={t('auNoLinks')}
-          open={(row) => explore(row, 'in')}
-        />
-      </div>
-      {orphans.status ?? popular.status ?? overview.status}
-      <AuditAnchors anchors={current?.links?.anchors} open={anchorsOpen} toggle={setAnchorsOpen} />
+      {/* Without pages lacking incoming links the empty list gives its place to the anchor texts. */}
+      {orphans.data?.total === 0 ? (
+        <div className="ax-pair">
+          {mostLinked}
+          {anchors}
+        </div>
+      ) : (
+        <>
+          <div className="ax-pair">
+            <PageList
+              title={t('axNoIncomingPages')}
+              rows={orphans.data?.rows.slice(0, 10)}
+              total={orphans.data?.total}
+              empty={t('axAllLinked')}
+              more={() =>
+                openSite(site, '/audit', {
+                  ansicht: 'urls',
+                  report: auditId,
+                  auditCriterion: 'no_sources',
+                })
+              }
+              open={(row) => explore(row, 'out')}
+            />
+            {mostLinked}
+          </div>
+          {anchors}
+        </>
+      )}
+      {orphans.status ?? popular.status ?? overview.status ?? selected.status}
     </div>
   )
 }

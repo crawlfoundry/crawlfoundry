@@ -41,6 +41,8 @@ export { visibility, browseDocuments, readDocument, storeDocument, deleteDocumen
 export { visibilityService, type VisibilityService } from './visibility-runs.ts'
 export { getAuditInsights } from './audit-insights.ts'
 export { getAuditStats, organizationAudits } from './audit-stats.ts'
+export { getAuditCrawlLog } from './audit-crawl-log.ts'
+export * as auditPerformance from './audit-performance.ts'
 export { websiteContext, auditUrls, urlEvidence, auditFindings, compareAudits } from './reader.ts'
 export { marketCatalogue, marketEvidence } from './market-reader.ts'
 export { searchDays, visitorDays, visibilitySummary, contentSummary } from './measurement-reader.ts'
@@ -82,6 +84,8 @@ export {
   readerAccess,
   signal,
   startAudit,
+  startSiteCrawl,
+  siteCrawlStatus,
   importSite,
 } from './audit.ts'
 
@@ -92,3 +96,5 @@ export * as sharedReports from './shared-reports.ts'
 
 export { organizationService } from './organizations.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'
+export { areaScheduleService } from './area-schedules.ts'
+export * as oauth from './oauth.ts'

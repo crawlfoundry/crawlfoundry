@@ -22,14 +22,24 @@ import {
 import { UrlInput } from '@crawlfoundry/contracts/reader'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  BulkKeywords,
+  BulkResult,
   Comparison,
   ComparisonQuery,
   ContentRankings,
+  CreateListInput,
+  DeleteListResult,
+  DeleteSavedViewResult,
   type DirectAutocomplete,
   Suggestions,
   SuggestionQuery,
   SuggestionStatus,
   KeywordId,
+  KeywordLists,
+  KeywordMatrix,
+  KeywordMatrixQuery,
+  ListId,
+  ListMutationResult,
   Filter,
   ImportKeywords,
   ModifyKeywords,
@@ -41,6 +51,11 @@ import {
   KeywordResultsQuery,
   KeywordResults,
   Detail,
+  SavedViewId,
+  SavedViewMutationResult,
+  SavedViews,
+  SaveViewInput,
+  UpdateListInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
   Fault,
@@ -245,6 +260,162 @@ export function keywordRoutes(
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/matrix',
+      validator('json', (raw) => input(KeywordMatrixQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          KeywordMatrix,
+          await library(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            { kind: 'matrix', input: c.req.valid('json') },
+          ),
+          200,
+        ),
+    )
+    .get('/lists', async (c) =>
+      respond(
+        c,
+        KeywordLists,
+        await library(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          { kind: 'lists' },
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/lists',
+      validator('json', (raw) => input(CreateListInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          ListMutationResult,
+          await modifyKeywords(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            { kind: 'createList', input: c.req.valid('json') },
+          ),
+          200,
+        ),
+    )
+    .patch(
+      '/lists/:listId',
+      validator('json', (raw) => input(UpdateListInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          ListMutationResult,
+          await modifyKeywords(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            {
+              kind: 'updateList',
+              id: input(ListId, c.req.param('listId')),
+              input: c.req.valid('json'),
+            },
+          ),
+          200,
+        ),
+    )
+    .delete('/lists/:listId', async (c) =>
+      respond(
+        c,
+        DeleteListResult,
+        await modifyKeywords(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          { kind: 'deleteList', id: input(ListId, c.req.param('listId')) },
+        ),
+        200,
+      ),
+    )
+    .get('/views', async (c) =>
+      respond(
+        c,
+        SavedViews,
+        await library(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          { kind: 'views' },
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/views',
+      validator('json', (raw) => input(SaveViewInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          SavedViewMutationResult,
+          await modifyKeywords(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            { kind: 'createView', input: c.req.valid('json') },
+          ),
+          200,
+        ),
+    )
+    .patch(
+      '/views/:viewId',
+      validator('json', (raw) => input(SaveViewInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          SavedViewMutationResult,
+          await modifyKeywords(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            {
+              kind: 'updateView',
+              id: input(SavedViewId, c.req.param('viewId')),
+              input: c.req.valid('json'),
+            },
+          ),
+          200,
+        ),
+    )
+    .delete('/views/:viewId', async (c) =>
+      respond(
+        c,
+        DeleteSavedViewResult,
+        await modifyKeywords(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          { kind: 'deleteView', id: input(SavedViewId, c.req.param('viewId')) },
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/bulk',
+      validator('json', (raw) => input(BulkKeywords, raw)),
+      async (c) =>
+        respond(
+          c,
+          BulkResult,
+          await modifyKeywords(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            { kind: 'bulk', input: c.req.valid('json') },
           ),
           200,
         ),

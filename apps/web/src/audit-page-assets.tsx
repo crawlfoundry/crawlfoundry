@@ -1,0 +1,238 @@
+import { useState } from 'react'
+import { Badge, Icon, Panel, Segments, type Tone } from '@crawlfoundry/ui'
+import type { Observations } from '@crawlfoundry/contracts/evidence'
+import type { AssetProof } from '@crawlfoundry/contracts/page-relations'
+import type { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { auditImagePath } from '@crawlfoundry/contracts/audit-image'
+import { usePage } from './context.ts'
+
+type View = 'images' | 'resources' | 'hreflang'
+
+function HttpBadge({ code }: { code: number | null | undefined }) {
+  const { t } = usePage()
+  // Absent: not chosen for this run. null: chosen without a usable response.
+  if (code === undefined) return null
+  if (code === null) return <Badge>{t('faAssetUnmeasured')}</Badge>
+  return <Badge tone={code >= 400 ? 'red' : code >= 300 ? 'amber' : 'teal'}>{code}</Badge>
+}
+
+function OpenAsset({ address }: { address: string | null }) {
+  const { t } = usePage()
+  if (!address) return null
+  return (
+    <a className="btn plain ax-asset-open" href={address} target="_blank" rel="noopener noreferrer">
+      <Icon name="next" />
+      {t('axAssetOpen')}
+    </a>
+  )
+}
+
+// The server hands over a small stored image of the run (the app's CSP allows only
+// img-src 'self'). Lazy loaded. A failed or refused preview keeps the empty frame.
+function Preview({ src }: { src: string | null }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <span className={'ax-asset-preview' + (src && !failed ? '' : ' empty')} aria-hidden="true">
+      {src && !failed && (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  )
+}
+export type PreviewTarget = { workspaceId: WorkspaceId; auditId: AuditId; urlId: UrlId }
+
+const altTone: Record<'missing' | 'empty' | 'present', Tone> = {
+  missing: 'red',
+  empty: 'amber',
+  present: 'teal',
+}
+
+// Images, resource references and language alternates of one URL. The run keeps
+// page counters and a few examples per list, never the files themselves.
+export function PageAssets({
+  facts,
+  origin,
+  preview,
+}: {
+  facts: Observations
+  origin: string | null
+  preview?: PreviewTarget | undefined
+}) {
+  const { t, locale } = usePage()
+  const tech = facts.technical
+  const assets = facts.relations?.assets ?? []
+  const images = assets.filter(
+    (item): item is Extract<AssetProof, { kind: 'image' }> => item.kind === 'image',
+  )
+  const others = assets.filter((item) => item.kind !== 'image')
+  const alternates = facts.relations?.alternates ?? []
+  const errors = assets.filter(
+    (item) => typeof item.httpStatus === 'number' && item.httpStatus >= 400,
+  ).length
+  const hreflangIssues =
+    (tech?.invalidAlternates ?? 0) +
+    (facts.relations?.hreflang?.missing ?? 0) +
+    (facts.relations?.invalidTargets ?? 0)
+  const [view, setView] = useState<View>('images')
+  const address = (path: string) => (origin ? origin + path : null)
+  // Only a public crawl names an origin, so only then can the server load a preview.
+  const previewOf = (item: AssetProof) =>
+    preview && origin ? auditImagePath({ ...preview, index: assets.indexOf(item) }) : null
+  const number = (value: number | undefined) =>
+    value === undefined ? '–' : value.toLocaleString(locale)
+  const figures: [string, string, Tone][] = [
+    [t('auImages'), number(tech?.images), 'neutral'],
+    [t('auAltMissing'), number(facts.missingAlt), facts.missingAlt ? 'red' : 'teal'],
+    [t('auEmptyAlt'), number(tech?.emptyAlt), tech?.emptyAlt ? 'amber' : 'teal'],
+    [t('auUnsized'), number(tech?.unsizedImages), tech?.unsizedImages ? 'amber' : 'teal'],
+    [t('auScripts'), number(tech?.scripts), 'neutral'],
+    [t('auStylesheets'), number(tech?.stylesheets), 'neutral'],
+    ...(assets.some((item) => item.httpStatus !== undefined)
+      ? [[t('faAssetError'), number(errors), errors ? 'red' : 'teal'] as [string, string, Tone]]
+      : []),
+    ['hreflang', number(tech?.alternates), hreflangIssues ? 'amber' : 'neutral'],
+  ]
+  const total = {
+    images: tech?.images,
+    resources: tech ? tech.scripts + tech.stylesheets : undefined,
+    hreflang: tech?.alternates,
+  }
+  const shown = { images: images.length, resources: others.length, hreflang: alternates.length }
+  return (
+    <div className="stack ax-assets">
+      <div className="ax-figures">
+        {figures.map(([label, value, tone]) => (
+          <div key={label} className={'ax-figure ' + tone}>
+            <strong>{value}</strong>
+            <span>{label}</span>
+          </div>
+        ))}
+      </div>
+      <Panel
+        className="ax-asset-panel"
+        title={
+          <Segments
+            label={t('auResources')}
+            value={view}
+            options={[
+              { value: 'images', label: t('axImageAssets') + ' · ' + number(tech?.images) },
+              {
+                value: 'resources',
+                label: t('axOtherAssets') + ' · ' + number(total.resources),
+              },
+              { value: 'hreflang', label: 'Hreflang · ' + number(tech?.alternates) },
+            ]}
+            change={setView}
+          />
+        }
+        tools={
+          total[view] !== undefined && shown[view] < (total[view] ?? 0) ? (
+            <span className="sub">
+              {t('axAssetExamples', { shown: shown[view], total: total[view] ?? 0 })}
+            </span>
+          ) : null
+        }
+      >
+        {view === 'images' &&
+          (images.length ? (
+            <ul className="ax-asset-list">
+              {images.map((item) => (
+                <li key={item.path}>
+                  <Preview src={previewOf(item)} />
+                  <div className="ax-asset-main">
+                    <bdi className="ax-asset-path">{item.path}</bdi>
+                    <div className="audit-flags">
+                      <Badge tone={altTone[item.alt]}>{t(`auProofAlt_${item.alt}`)}</Badge>
+                      <span className="audit-tag">
+                        {(item.width ?? '–') + ' × ' + (item.height ?? '–')}
+                      </span>
+                      {item.lazy && <span className="audit-tag">{t('auLazy')}</span>}
+                    </div>
+                  </div>
+                  <HttpBadge code={item.httpStatus} />
+                  <OpenAsset address={address(item.path)} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="audit-foot sub">{t('noHits')}</p>
+          ))}
+        {view === 'resources' &&
+          (others.length ? (
+            <ul className="ax-asset-list">
+              {others.map((item) => (
+                <li key={item.path}>
+                  <span className="audit-tag">
+                    {t(item.kind === 'style' ? 'auProofStyle' : 'auProofScript')}
+                  </span>
+                  <div className="ax-asset-main">
+                    <bdi className="ax-asset-path">{item.path}</bdi>
+                  </div>
+                  <HttpBadge code={item.httpStatus} />
+                  <OpenAsset address={address(item.path)} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="audit-foot sub">{t('noHits')}</p>
+          ))}
+        {view === 'hreflang' && (
+          <>
+            <dl className="ax-asset-facts">
+              <div>
+                <dt>lang</dt>
+                <dd>{tech?.lang ?? (facts.language ? '–' : t('auMissing'))}</dd>
+              </div>
+              <div>
+                <dt>x-default</dt>
+                <dd>{tech ? t(tech.defaultAlternate ? 'yes' : 'no') : '–'}</dd>
+              </div>
+              <div>
+                <dt>{t('auInvalidAlternates')}</dt>
+                <dd>{number(tech?.invalidAlternates)}</dd>
+              </div>
+              <div>
+                <dt>{t('auReturnLinks')}</dt>
+                <dd>{number(facts.relations?.hreflang?.checked)}</dd>
+              </div>
+              <div>
+                <dt>{t('auMissingReturns')}</dt>
+                <dd>{number(facts.relations?.hreflang?.missing)}</dd>
+              </div>
+            </dl>
+            {alternates.length > 0 && (
+              <ul className="ax-asset-list">
+                {alternates.map(({ path, lang, state, missingReturn }) => (
+                  <li key={path + lang}>
+                    <span className="audit-tag">{lang}</span>
+                    <div className="ax-asset-main">
+                      <bdi className="ax-asset-path">{path}</bdi>
+                    </div>
+                    <Badge tone={state === 'open' ? 'neutral' : 'amber'}>
+                      {t(
+                        state === 'missing'
+                          ? 'auProofMissing'
+                          : state === 'open'
+                            ? 'auProofUnknown'
+                            : `auTarget_${state}`,
+                      )}
+                    </Badge>
+                    {missingReturn && <Badge tone="amber">{t('auMissingReturns')}</Badge>}
+                    <OpenAsset address={address(path)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Panel>
+    </div>
+  )
+}

@@ -3,8 +3,7 @@ import { Button, Panel } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { usePage, type Search } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
-import { auditGroups, Delta, IssueTable, PriorGroups, sampleGroups } from './audit-issues.tsx'
-import { sampleIssues } from './audit-sample.ts'
+import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-runs.tsx'
 import { Badge, Trend } from '@crawlfoundry/ui'
 import {
@@ -27,9 +26,9 @@ import {
 } from './audit-statistics-data.tsx'
 import { DepthRows } from './audit-statistics.tsx'
 
-function Ring({ value, sample }: { value: number; sample: boolean }) {
+function Ring({ value }: { value: number }) {
   const { t } = usePage()
-  const stroke = value === 100 ? 'teal' : sample ? 'sample' : 'blue'
+  const stroke = value === 100 ? 'teal' : 'blue'
   return (
     <svg
       className={'audit-ring ' + stroke}
@@ -37,7 +36,7 @@ function Ring({ value, sample }: { value: number; sample: boolean }) {
       width="112"
       height="112"
       role="img"
-      aria-label={sample ? t('auSampleScore') : t('auClearLabel', { count: value })}
+      aria-label={t('auClearLabel', { count: value })}
     >
       <circle cx="56" cy="56" r="46" />
       {value > 0 && (
@@ -51,7 +50,7 @@ function Ring({ value, sample }: { value: number; sample: boolean }) {
         />
       )}
       <text x="56" y="66" textAnchor="middle">
-        {sample ? value : value + '%'}
+        {value + '%'}
       </text>
     </svg>
   )
@@ -142,64 +141,40 @@ function HttpMix({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-function Health({ snapshot }: { snapshot: Snapshot | undefined }) {
+function Health({ snapshot }: { snapshot: Snapshot }) {
   const { t, site, openSite, locale } = usePage()
-  const totals = snapshot?.summary.totals
-  const prior = trendBaseline(snapshot?.summary)
-  const next = totals ? auditGroups(totals)[0] : undefined
-  const value = totals ? clearShare(totals) : 78
+  const totals = snapshot.summary.totals
+  const prior = trendBaseline(snapshot.summary)
+  const next = auditGroups(totals)[0]
+  const value = clearShare(totals)
   const review = (patch: Search) =>
-    openSite(site, '/audit', { report: snapshot?.result.auditId, ...patch })
+    openSite(site, '/audit', { report: snapshot.result.auditId, ...patch })
   const jump = (title: ReactNode, patch: Search) => (
     <Button variant="link" onClick={() => review(patch)}>
       {title}
     </Button>
   )
-  const pages = totals?.checked ?? 1284
+  const pages = totals.checked
   return (
     <Panel
       className="audit-health"
       title={t('auCondition')}
       tools={
-        snapshot && prior && value !== null ? (
-          <ShareChange snapshot={snapshot} prior={prior} share={value} />
-        ) : (
-          !totals && (
-            <Button
-              variant="ghost"
-              aria-label={t('auCrawls') + ' · +3'}
-              onClick={() => review({ ansicht: 'history' })}
-            >
-              <Delta value={3} positive />
-            </Button>
-          )
-        )
+        prior && value !== null ? <ShareChange snapshot={snapshot} prior={prior} share={value} /> : null
       }
     >
       <div className="audit-verdict">
-        {value !== null && <Ring value={value} sample={!totals} />}
+        {value !== null && <Ring value={value} />}
         <div>
-          {totals ? (
-            <>
-              <strong>{t(totals.errors ? 'auInReview' : totals.affected ? 'auClear' : 'auGood')}</strong>
-              <p>
-                {t('auErrorShare', { count: pages - totals.errors, total: pages })}{' '}
-                {next?.rule &&
-                  jump(t('auFirstCheck', { issue: t(next.title) }), {
-                    ansicht: 'findings',
-                    rule: next.rule,
-                  })}
-              </p>
-            </>
-          ) : (
-            <>
-              <strong>{t('auGood')}</strong>
-              <p>
-                {t('auSampleVerdict')}{' '}
-                {jump(t('auSampleImpact'), { ansicht: 'findings', auditSeverity: 'error' })}.
-              </p>
-            </>
-          )}
+          <strong>{t(totals.errors ? 'auInReview' : totals.affected ? 'auClear' : 'auGood')}</strong>
+          <p>
+            {t('auErrorShare', { count: pages - totals.errors, total: pages })}{' '}
+            {next?.rule &&
+              jump(t('auFirstCheck', { issue: t(next.title) }), {
+                ansicht: 'findings',
+                rule: next.rule,
+              })}
+          </p>
         </div>
       </div>
       <dl className="audit-counts">
@@ -208,39 +183,31 @@ function Health({ snapshot }: { snapshot: Snapshot | undefined }) {
           <dd>{jump(pages.toLocaleString(locale), { ansicht: 'urls' })}</dd>
         </div>
         <div>
-          <dt>{t(totals ? 'auAffected' : 'auResolved')}</dt>
-          <dd>
-            {totals
-              ? jump(totals.affected.toLocaleString(locale), { ansicht: 'urls', kind: 'issues' })
-              : jump(4, { ansicht: 'history' })}
-          </dd>
+          <dt>{t('auAffected')}</dt>
+          <dd>{jump(totals.affected.toLocaleString(locale), { ansicht: 'urls', kind: 'issues' })}</dd>
         </div>
         <div>
-          <dt>{t(totals ? 'auNoFinding' : 'auNew')}</dt>
+          <dt>{t('auNoFinding')}</dt>
           <dd>
-            {totals
-              ? jump((pages - totals.affected).toLocaleString(locale), {
-                  ansicht: 'urls',
-                  kind: 'clean',
-                })
-              : jump(2, { ansicht: 'findings' })}
+            {jump((pages - totals.affected).toLocaleString(locale), {
+              ansicht: 'urls',
+              kind: 'clean',
+            })}
           </dd>
         </div>
       </dl>
-      {snapshot && <HttpMix snapshot={snapshot} />}
+      <HttpMix snapshot={snapshot} />
     </Panel>
   )
 }
 
-function SeverityRows({ snapshot }: { snapshot: Snapshot | undefined }) {
+function SeverityRows({ snapshot }: { snapshot: Snapshot }) {
   const { t, site, openSite, locale } = usePage()
-  const prior = trendBaseline(snapshot?.summary)
+  const prior = trendBaseline(snapshot.summary)
   const beforeErrors = prior ? prior.findingCount - prior.warningCount : 0
-  const errors = snapshot
-    ? snapshot.result.findingCount - snapshot.result.warningCount
-    : sampleGroups.error
-  const warnings = snapshot?.result.warningCount ?? sampleGroups.warning
-  const groups = snapshot ? auditGroups(snapshot.summary.totals) : []
+  const errors = snapshot.result.findingCount - snapshot.result.warningCount
+  const warnings = snapshot.result.warningCount
+  const groups = auditGroups(snapshot.summary.totals)
   const ruleCount = (severity: 'error' | 'warning') =>
     t('auRuleCount', { count: groups.filter((g) => g.severity === severity).length })
   const row = (
@@ -254,7 +221,7 @@ function SeverityRows({ snapshot }: { snapshot: Snapshot | undefined }) {
     <Button
       variant="row"
       className="audit-severity"
-      onClick={() => openSite(site, '/audit', { report: snapshot?.result.auditId, ...patch })}
+      onClick={() => openSite(site, '/audit', { report: snapshot.result.auditId, ...patch })}
     >
       <span className={'audit-dot ' + tone} aria-hidden="true" />
       <span>
@@ -268,44 +235,35 @@ function SeverityRows({ snapshot }: { snapshot: Snapshot | undefined }) {
   )
   return (
     <Panel title={t('auSeverities')} className="audit-severities">
-      {row(
-        'red',
-        errors,
-        t('errors'),
-        snapshot ? ruleCount('error') : '46 URLs',
-        prior ? errors - beforeErrors : snapshot ? undefined : -1,
-        { ansicht: 'findings', auditSeverity: 'error' },
-      )}
+      {row('red', errors, t('errors'), ruleCount('error'), prior ? errors - beforeErrors : undefined, {
+        ansicht: 'findings',
+        auditSeverity: 'error',
+      })}
       {row(
         'amber',
         warnings,
         t('warnings'),
-        snapshot ? ruleCount('warning') : '312 URLs',
-        prior ? warnings - prior.warningCount : snapshot ? undefined : 2,
+        ruleCount('warning'),
+        prior ? warnings - prior.warningCount : undefined,
         { ansicht: 'findings', auditSeverity: 'warning' },
       )}
-      {snapshot
-        ? row(
-            'blue',
-            snapshot.summary.totals.affected,
-            t('auWithFindings'),
-            t('auCheckedTotal', { count: snapshot.result.pagesChecked }),
-            undefined,
-            { ansicht: 'urls', kind: 'issues' },
-          )
-        : row('blue', sampleGroups.info, t('auHints'), '540 URLs', 0, {
-            ansicht: 'findings',
-            auditSeverity: 'info',
-          })}
+      {row(
+        'blue',
+        snapshot.summary.totals.affected,
+        t('auWithFindings'),
+        t('auCheckedTotal', { count: snapshot.result.pagesChecked }),
+        undefined,
+        { ansicht: 'urls', kind: 'issues' },
+      )}
     </Panel>
   )
 }
 
-function AuditGrid({ snapshot }: { snapshot?: Snapshot }) {
+function AuditGrid({ snapshot }: { snapshot: Snapshot }) {
   const { site, t, openSite } = usePage()
-  const rows = snapshot ? auditGroups(snapshot.summary.totals) : sampleIssues
-  const report = snapshot?.result.auditId
-  const prior = trendBaseline(snapshot?.summary)
+  const rows = auditGroups(snapshot.summary.totals)
+  const report = snapshot.result.auditId
+  const prior = trendBaseline(snapshot.summary)
   return (
     <div className="audit-grid">
       <Health snapshot={snapshot} />
@@ -318,11 +276,11 @@ function AuditGrid({ snapshot }: { snapshot?: Snapshot }) {
             variant="ghost"
             onClick={() => openSite(site, '/audit', { ansicht: 'findings', report })}
           >
-            {t('auAllIssues', { count: snapshot ? rows.length : 23 })}
+            {t('auAllIssues', { count: rows.length })}
           </Button>
         }
       >
-        {prior && report && rows.length ? (
+        {prior && rows.length ? (
           <PriorGroups rows={rows.slice(0, 5)} overview report={report} prior={prior.auditId} />
         ) : (
           <IssueTable rows={rows.slice(0, 5)} overview report={report} />
@@ -331,8 +289,8 @@ function AuditGrid({ snapshot }: { snapshot?: Snapshot }) {
     </div>
   )
 }
-export function AuditOverview({ result }: { result?: AuditSummary }) {
-  return result ? <StoredGrid result={result} /> : <AuditGrid />
+export function AuditOverview({ result }: { result: AuditSummary }) {
+  return <StoredGrid result={result} />
 }
 
 // Runs from before stored counts fall back to the page detail overview.
@@ -410,13 +368,15 @@ function HealthCard({ run, runs, next }: { run: Live; runs: RunPoint[]; next: Is
             <span className="as-share">{percent(part.value, checked, locale)}</span>
           </li>
         ))}
-        <li>
-          <span>{t('asHealthTrend')}</span>
-          <span className="as-spark">
-            <Trend label={t('asTrendLabel', { metric: t('asHealth') })} values={history} />
-          </span>
-          <span className="as-share">{history.length}</span>
-        </li>
+        {history.length > 1 && (
+          <li>
+            <span>{t('asHealthTrend')}</span>
+            <span className="as-spark">
+              <Trend label={t('asTrendLabel', { metric: t('asHealth') })} values={history} />
+            </span>
+            <span className="as-share">{history.length}</span>
+          </li>
+        )}
       </ul>
       {next?.rule && run.details && (
         <p className="as-foot">
@@ -628,16 +588,20 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
           <strong>{run.warningCount.toLocaleString(locale)}</strong> {t('warnings')}
         </span>
       </div>
-      <StackedRuns
-        label={t('asErrorsWarnings')}
-        runs={shown.map((r) => ({
-          id: r.auditId,
-          time: r.checkedAt,
-          first: r.findingCount - r.warningCount,
-          second: r.warningCount,
-        }))}
-        open={(id) => openSite(site, '/audit', { report: id })}
-      />
+      {shown.length < 2 ? (
+        <p className="as-empty sub">{t('asOneRun')}</p>
+      ) : (
+        <StackedRuns
+          label={t('asErrorsWarnings')}
+          runs={shown.map((r) => ({
+            id: r.auditId,
+            time: r.checkedAt,
+            first: r.findingCount - r.warningCount,
+            second: r.warningCount,
+          }))}
+          open={(id) => openSite(site, '/audit', { report: id })}
+        />
+      )}
     </Panel>
   )
 }
@@ -755,7 +719,7 @@ function LiveOverview({
   const rows = ruleRows(run.stats)
   return (
     <div className="stack as-root">
-      <div className="as-grid four">
+      <div className="as-grid four cards">
         <HealthCard run={run} runs={runs} next={rows[0]} />
         <PagesCard result={result} run={run} />
         <IssuesCard run={run} previous={previous} />

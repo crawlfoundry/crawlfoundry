@@ -6,7 +6,8 @@ export { AssetPath, ProofPath }
 export const proofLimit = 4
 export const contentWordMinimum = 100
 // A declared main area below this count is reported as empty or thin.
-export const thinContentWords = 50
+// Rule sets 4 and 5 used 50 words.
+export const thinContentWords = 150
 // Other pages of the same run with the same value.
 const peerCount = z
   .int()

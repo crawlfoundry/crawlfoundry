@@ -103,6 +103,27 @@ export const AuditJobInput = StartInput.extend({ pageLimit: PageLimit, ...public
     withinScope(input),
 )
 export type AuditJobInput = z.infer<typeof AuditJobInput>
+// A member with write access crawls the website stored in the workspace. The
+// server derives the origin. No owner proof, operator step or per-run approval.
+export const SiteCrawl = z
+  .strictObject({
+    pageLimit: PageLimit,
+    scope: publicOptions.scope,
+    crawl: publicOptions.crawl,
+    urls: publicOptions.urls,
+  })
+  .refine(withinScope)
+export type SiteCrawl = z.infer<typeof SiteCrawl>
+// origin is null when the workspace has no public HTTPS website. online tells
+// whether the fetch service accepts site crawls. ownerConfirmed marks a current
+// optional owner proof and never gates a crawl.
+export const SiteCrawlStatus = z.strictObject({
+  workspaceId: WorkspaceId,
+  origin: PublicHttpsOrigin.nullable(),
+  online: z.boolean(),
+  ownerConfirmed: z.boolean(),
+})
+export type SiteCrawlStatus = z.infer<typeof SiteCrawlStatus>
 export const PublicApproval = z.strictObject({
   approvalId: z.uuid(),
   version: z.int().positive(),
@@ -253,6 +274,8 @@ export const Operation = z.strictObject({
       'timed_out',
       'check_failed',
       'fetch_denied',
+      'dns_failed',
+      'redirect_foreign',
       'robots',
       'unreachable',
       'oversize',

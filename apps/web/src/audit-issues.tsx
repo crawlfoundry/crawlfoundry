@@ -28,7 +28,7 @@ import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/pa
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { Label } from './messages.ts'
 import { usePage, type Search } from './context.ts'
-import { sampleIssues, sampleRows, type SampleIssue } from './audit-sample.ts'
+import { sampleRows, type SampleIssue } from './audit-sample.ts'
 import { AuditUnavailable, trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { advice } from './evidence.tsx'
 import { csvCell, downloadText } from './delimited.ts'
@@ -136,7 +136,6 @@ export function auditGroups(totals: Insight<'overview'>['totals']) {
     rank: groups.findIndex((other) => row.severity === other.severity && row.count === other.count) + 1,
   }))
 }
-export const sampleGroups = { error: 3, warning: 11, info: 9 }
 export function Delta({ value, positive = false }: { value: number; positive?: boolean }) {
   const { t, locale } = usePage()
   const formatted = value ? value.toLocaleString(locale, { signDisplay: 'always' }) : '±0'
@@ -305,12 +304,7 @@ export function IssueTable({
   )
 }
 
-export function IssueIndex({ report }: { report?: AuditId }) {
-  if (report) return <LiveIndex report={report} />
-  return <IssueGroups rows={sampleIssues} />
-}
-
-function LiveIndex({ report }: { report: AuditId }) {
+export function IssueIndex({ report }: { report: AuditId }) {
   const result = useInsights(report, { part: 'overview' })
   if (!result.data) return result.status
   const rows = auditGroups(result.data.totals)
@@ -363,7 +357,7 @@ function movement(row: IssueRow): Move | undefined {
   return row.delta > 0 ? 'up' : row.delta < 0 ? 'down' : 'same'
 }
 
-function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
+function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
   const { t, site, search, openSite, locale } = usePage()
   const selected = search.auditSeverity
   const { hidden } = useAuditPreferences()
@@ -390,13 +384,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
     !muted.includes(row) ? [row] : reveal ? [{ ...row, hidden: true }] : [],
   )
   const resolved = gone.filter(matches)
-  const list: Level[] = report ? order : ['error', 'warning', 'info']
-  const count = (severity?: Level) =>
-    report
-      ? open.filter((row) => !severity || row.severity === severity).length
-      : severity
-        ? sampleGroups[severity]
-        : 23
+  const count = (severity?: Level) => open.filter((row) => !severity || row.severity === severity).length
   const categories = [...new Set(rows.map((row) => row.kind))]
   const compared = rows.some((row) => row.delta !== undefined)
   const urls = (row: IssueRow) =>
@@ -461,27 +449,17 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
     </div>
   )
   return (
-    <Panel
-      className="audit-table audit-groups audit-url-issues"
-      title={t('findings')}
-      tools={
-        <div className="toolbar">
-          <Button icon="copy" onClick={copy} disabled={!shown.length}>
-            {t(copied ? 'auAgentCopied' : 'auAgentCopy')}
-          </Button>
-          <Segments
-            label={t('auIssueView')}
-            value={view}
-            options={[
-              { value: 'grouped', label: t('auIssueGrouped') },
-              { value: 'table', label: t('auIssueTable') },
-            ]}
-            change={setView}
-          />
-        </div>
-      }
-    >
-      <div className="toolbar audit-controls">
+    <Panel className="audit-table audit-groups audit-url-issues">
+      <div className="toolbar audit-controls audit-filterbar">
+        <Select
+          label={t('selectRule')}
+          value=""
+          options={[
+            { value: '', label: t('allRules') },
+            ...Rule.options.map((value) => ({ value, label: t(value) })),
+          ]}
+          change={(rule) => rule && openSite(site, '/audit', { ansicht: 'findings', report, rule })}
+        />
         <div className="audit-search">
           <Field label={t('auIssueSearch')} value={term} change={setTerm} />
         </div>
@@ -490,7 +468,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
           value={selected ?? ''}
           options={[
             { value: '', label: t('auIssueLevels') },
-            ...list.map((severity) => ({
+            ...order.map((severity) => ({
               value: severity,
               label: t(levels[severity]) + ' · ' + count(severity),
             })),
@@ -523,8 +501,22 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
           ]}
           change={setKind}
         />
+        <div className="toolbar audit-filterbar-end">
+          <Segments
+            label={t('auIssueView')}
+            value={view}
+            options={[
+              { value: 'grouped', label: t('auIssueGrouped') },
+              { value: 'table', label: t('auIssueTable') },
+            ]}
+            change={setView}
+          />
+          <Button icon="copy" title={t('auAgentCopy')} onClick={copy} disabled={!shown.length}>
+            {t(copied ? 'auAgentCopied' : 'auCopy')}
+          </Button>
+        </div>
       </div>
-      {report && muted.length > 0 && (
+      {muted.length > 0 && (
         <div className="toolbar audit-chips">
           <Button variant="link" aria-pressed={reveal} onClick={() => setReveal(!reveal)}>
             {t(reveal ? 'auHideHidden' : 'auShowHidden', { count: muted.length })}
@@ -539,7 +531,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
         />
       ) : (
         <>
-          {list.map((severity) => {
+          {order.map((severity) => {
             const group = shown.filter((row) => row.severity === severity)
             return group.length ? (
               <section key={severity} aria-label={t(levels[severity])}>
@@ -565,9 +557,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report?: AuditId }) {
         </>
       )}
       <div className="audit-foot sub">
-        {report
-          ? t('auIssueShown', { shown: shown.length, total: open.length }) + ' · ' + t('auRuleSummary')
-          : t('auSampleCount', { shown: shown.length, total: count(selected) })}
+        {t('auIssueShown', { shown: shown.length, total: open.length })}
       </div>
     </Panel>
   )

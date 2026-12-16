@@ -4,8 +4,10 @@ import {
   Button,
   Check,
   DataTable,
+  Field,
   Icon,
   Panel,
+  Select,
   Trend,
   type Column,
   type SymbolName,
@@ -13,8 +15,10 @@ import {
 } from '@crawlfoundry/ui'
 import {
   Criterion,
+  Priority,
   type Filter,
   type KeywordRow,
+  type ModifyKeywords,
   type Position,
   type Statistics,
 } from '@crawlfoundry/contracts/keywords'
@@ -28,6 +32,7 @@ import {
   type Entry,
   type Summary,
 } from './keyword-library-data.ts'
+import { parseTargetPageInput } from './keyword-lists-rules.tsx'
 
 export function positionText(position: Position | null, t: Translate) {
   if (!position) return '–'
@@ -221,6 +226,26 @@ function Spark({ row, tracking }: { row: Entry; tracking: boolean }) {
     </span>
   )
 }
+export function PriorityBadge({ priority }: { priority: Priority | null | undefined }) {
+  const { t } = usePage()
+  if (!priority) return <>–</>
+  const tones = { high: 'amber', medium: 'blue', low: 'neutral' } as const
+  const keys = {
+    high: 'klPriorityHigh',
+    medium: 'klPriorityMedium',
+    low: 'klPriorityLow',
+  } as const
+  return <Badge tone={tones[priority]}>{t(keys[priority])}</Badge>
+}
+function formatTargetPage(url: string | null | undefined, domain: string) {
+  if (!url) return null
+  const parsed = URL.parse(url)
+  if (!parsed) return url
+  return parsed.hostname === domain || parsed.hostname === 'www.' + domain
+    ? parsed.pathname
+    : parsed.hostname + parsed.pathname
+}
+const priorityWeight = { high: 3, medium: 2, low: 1 } as const
 type TableProps = {
   rows: Entry[]
   filter: Filter
@@ -230,13 +255,74 @@ type TableProps = {
   open: (row: Entry) => void
   sort: (order: Filter['order'], desc: boolean) => void
   empty: ReactNode
+  editable?: boolean
+  inlineBusy?: boolean
+  onInlineChange?: (row: Entry, change: ModifyKeywords['change']) => Promise<boolean>
 }
-export function LibraryTable({ rows, filter, preset, selected, select, open, sort, empty }: TableProps) {
-  const { t, locale } = usePage()
+export function LibraryTable({
+  rows,
+  filter,
+  preset,
+  selected,
+  select,
+  open,
+  sort,
+  empty,
+  editable = false,
+  inlineBusy = false,
+  onInlineChange,
+}: TableProps) {
+  const { t, locale, site } = usePage()
   const [detail, expand] = useState<string>()
+  const [editingPriority, setEditingPriority] = useState<string | null>(null)
+  const [editingTarget, setEditingTarget] = useState<{
+    id: string
+    value: string
+    invalid: boolean
+  } | null>(null)
   const tracking = !!filter.tracked
+  const rowIds = new Set(rows.map((r) => r.id))
   const selectedIds = new Set(selected.map((r) => r.id))
   const all = rows.length > 0 && rows.every((r) => selectedIds.has(r.id))
+  function togglePage(checked: boolean) {
+    if (checked) {
+      const merged = new Map(selected.map((item) => [item.id, item]))
+      for (const r of rows) merged.set(r.id, r)
+      select([...merged.values()])
+    } else {
+      select(selected.filter((item) => !rowIds.has(item.id)))
+    }
+  }
+  function savePriority(r: Entry, raw: string) {
+    if (!onInlineChange || inlineBusy) return
+    const next = raw ? Priority.parse(raw) : null
+    if ((r.saved?.priority ?? null) === next) {
+      setEditingPriority(null)
+      return
+    }
+    onInlineChange(r, { type: 'priority', priority: next })
+      .then((ok) => {
+        if (ok) setEditingPriority(null)
+      })
+      .catch(() => undefined)
+  }
+  function saveTarget(r: Entry) {
+    if (!onInlineChange || inlineBusy || !editingTarget || editingTarget.id !== r.id) return
+    const parsed = parseTargetPageInput(editingTarget.value, site.domain)
+    if (!parsed.ok) {
+      setEditingTarget({ ...editingTarget, invalid: true })
+      return
+    }
+    if ((r.saved?.targetPage ?? null) === parsed.value) {
+      setEditingTarget(null)
+      return
+    }
+    onInlineChange(r, { type: 'targetPage', targetPage: parsed.value })
+      .then((ok) => {
+        if (ok) setEditingTarget(null)
+      })
+      .catch(() => undefined)
+  }
   const columns: Column<Entry>[] = [
     {
       id: 'select',
@@ -247,7 +333,7 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
           hiddenLabel
           label={t('kwPageAll')}
           checked={all}
-          change={(checked) => select(checked ? rows : [])}
+          change={togglePage}
         />
       ),
       display: (r) => (
@@ -258,7 +344,11 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
             item: r.phrase + (r.saved ? ' ' + r.saved.market + ' ' + r.saved.device : ''),
           })}
           change={(checked) =>
-            select(checked ? [...selected, r] : selected.filter((s) => s.id !== r.id))
+            select(
+              checked
+                ? [...selected.filter((s) => s.id !== r.id), r]
+                : selected.filter((s) => s.id !== r.id),
+            )
           }
         />
       ),
@@ -273,7 +363,11 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
           <Button variant="link" onClick={() => open(r)}>
             {r.phrase}
           </Button>
-          {!tracking && r.lists.length > 0 && <div className="sub">{r.lists.join(' · ')}</div>}
+          {(!tracking && r.lists.length > 0) || r.saved?.topic ? (
+            <div className="sub">
+              {[r.saved?.topic, ...(!tracking ? r.lists : [])].filter(Boolean).join(' · ')}
+            </div>
+          ) : null}
           {r.saved && <MarketInfo row={r.saved} />}
           {tracking && r.saved?.position && (
             <div className="sub">
@@ -284,6 +378,116 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
       ),
     },
   ]
+  const priorityColumn: Column<Entry> = {
+    id: 'priority',
+    title: t('klPriority'),
+    sort: (r) => (r.saved?.priority ? priorityWeight[r.saved.priority] : 0),
+    display: (r) => {
+      if (!r.saved) return '–'
+      if (editable && editingPriority === r.id) {
+        return (
+          <div className="feature-row">
+            <Select
+              label={t('klPriority')}
+              value={r.saved.priority ?? ''}
+              options={[
+                { value: '', label: t('klPriorityNone') },
+                { value: 'high', label: t('klPriorityHigh') },
+                { value: 'medium', label: t('klPriorityMedium') },
+                { value: 'low', label: t('klPriorityLow') },
+              ]}
+              change={(val) => savePriority(r, val)}
+            />
+            <Button
+              icon="close"
+              variant="ghost"
+              aria-label={t('cancel')}
+              disabled={inlineBusy}
+              onClick={() => setEditingPriority(null)}
+            />
+          </div>
+        )
+      }
+      if (!editable || !onInlineChange) return <PriorityBadge priority={r.saved.priority} />
+      return (
+        <Button
+          variant="ghost"
+          aria-label={t('klEditPriority', { phrase: r.phrase })}
+          disabled={inlineBusy}
+          onClick={() => setEditingPriority(r.id)}
+        >
+          {r.saved.priority ? <PriorityBadge priority={r.saved.priority} /> : t('klPriorityNone')}
+        </Button>
+      )
+    },
+  }
+  const targetPageColumn: Column<Entry> = {
+    id: 'targetPage',
+    title: t('klTargetPage'),
+    display: (r) => {
+      if (!r.saved) return '–'
+      if (editable && editingTarget?.id === r.id) {
+        return (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              saveTarget(r)
+            }}
+          >
+            <div className="feature-row">
+              <Field
+                type="text"
+                label={t('klTargetPage')}
+                value={editingTarget.value}
+                maxLength={1024}
+                disabled={inlineBusy}
+                change={(value) => setEditingTarget({ id: r.id, value, invalid: false })}
+              />
+              <Button
+                icon="done"
+                variant="primary"
+                aria-label={t('save')}
+                disabled={inlineBusy}
+                onClick={() => saveTarget(r)}
+              />
+              <Button
+                icon="close"
+                variant="ghost"
+                aria-label={t('cancel')}
+                disabled={inlineBusy}
+                onClick={() => setEditingTarget(null)}
+              />
+            </div>
+            {editingTarget.invalid && <span className="feature-error">{t('klInvalidTargetPage')}</span>}
+          </form>
+        )
+      }
+      const short = formatTargetPage(r.saved.targetPage, site.domain)
+      if (!editable || !onInlineChange) {
+        return short ? (
+          <div title={r.saved.targetPage ?? undefined} className="kl-url">
+            {short}
+          </div>
+        ) : (
+          '–'
+        )
+      }
+      return (
+        <Button
+          variant={short ? 'link' : 'ghost'}
+          aria-label={t('klEditTargetPage', { phrase: r.phrase })}
+          title={r.saved.targetPage ?? undefined}
+          disabled={inlineBusy}
+          onClick={() =>
+            setEditingTarget({ id: r.id, value: r.saved?.targetPage ?? '', invalid: false })
+          }
+        >
+          {short ?? t('klAddTargetPage')}
+        </Button>
+      )
+    },
+  }
   const volume: Column<Entry> = {
     id: 'volume',
     title: t('klVolume'),
@@ -367,6 +571,8 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
       position,
       volume,
       { id: 'change', title: t('klMoM'), display: (r) => <Movement value={r.change} percent /> },
+      priorityColumn,
+      targetPageColumn,
       status,
     )
   else
@@ -376,6 +582,8 @@ export function LibraryTable({ rows, filter, preset, selected, select, open, sor
       trend,
       difficulty,
       position,
+      priorityColumn,
+      targetPageColumn,
       status,
     )
   const secondary = columns.filter((c) => !c.mobile && c.id !== 'delta')

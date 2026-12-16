@@ -270,8 +270,8 @@ export const messages = {
   useSample: ['Mit garten.example starten', 'Start with garten.example'],
   addSite: ['Website hinzufügen', 'Add website'],
   addInfo: [
-    'Lege die Website in dieser Organisation an. Danach wählst du einen HTML-Export für die erste Prüfung aus. Es gibt keinen automatischen Abruf.',
-    'Add the website to this organization. Next, choose a static HTML export for your first audit. Nothing is fetched automatically.',
+    'Lege die Website in dieser Organisation an. Den ersten Crawl startest du danach im Site Audit mit „Neuer Crawl“. Es gibt keinen automatischen Abruf.',
+    'Add the website to this organization. Then start the first crawl in Site Audit with “New crawl”. Nothing is fetched automatically.',
   ],
   domainHint: [
     'Gib nur die Domain ein, zum Beispiel dein-shop.de.',
@@ -771,6 +771,14 @@ export const messages = {
     'Die Zieladresse ist nicht freigegeben. Bitte den Betreiber, die Netzwerkzuordnung zu prüfen.',
     'This address is blocked. Ask the operator to check the network configuration.',
   ],
+  dns_failed: [
+    'Das DNS der Website liefert keine öffentliche IPv4-Adresse. Prüfe den A-Eintrag der Domain.',
+    'The website DNS returns no public IPv4 address. Check the A record of the domain.',
+  ],
+  redirect_foreign: [
+    'Die Startseite leitet auf eine andere Domain weiter. Trage diese Domain als Website ein.',
+    'The home page redirects to another domain. Enter that domain as the website.',
+  ],
   robots: [
     'Die robots.txt schließt die Startseite vom Abruf aus. Prüfe die Freigabe.',
     'The robots.txt policy excludes the home page. Review the site policy.',
@@ -826,6 +834,21 @@ export const messages = {
     'Die Prüfung wurde unterbrochen. Starte sie erneut, wenn der Abrufdienst bereit ist.',
     'The audit was interrupted. Start a new check when the fetch service is ready.',
   ],
+  oauthTitle: ['MCP-Verbindung autorisieren', 'Authorize MCP connection'],
+  oauthApprove: ['Verbindung erlauben', 'Approve connection'],
+  oauthDeny: ['Ablehnen', 'Deny'],
+  oauthRedirectTo: ['Rücksprungziel', 'Redirect URI'],
+  oauthInvalidRequest: [
+    'Die Autorisierungsanfrage ist ungültig oder abgelaufen.',
+    'The authorization request is invalid or expired.',
+  ],
+  oauthNoSites: [
+    'Für diese Verbindung steht keine Website mit Eigentümerrechten zur Verfügung.',
+    'No website with owner access is available for this connection.',
+  ],
+  mcpOAuthEndpoint: ['MCP-Serveradresse (OAuth 2.1)', 'MCP server endpoint (OAuth 2.1)'],
+  copyEndpoint: ['Adresse kopieren', 'Copy endpoint'],
+  oauthBack: ['Zurück zur Übersicht', 'Back to dashboard'],
 } as const
 export type Label = keyof typeof messages
 export type Translate = (key: Label, args?: Record<string, string | number>) => string

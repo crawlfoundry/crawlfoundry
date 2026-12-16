@@ -15,6 +15,8 @@ import {
   Operation,
   RequestKey,
   StartInput,
+  SiteCrawl,
+  SiteCrawlStatus,
   SiteImport,
 } from '@crawlfoundry/contracts/audit'
 import {
@@ -73,6 +75,8 @@ import {
   getOperation,
   cancelAudit,
   startAudit,
+  startSiteCrawl,
+  siteCrawlStatus,
   importSite,
   getAuditPreferences,
   saveAuditPreferences,
@@ -317,6 +321,26 @@ export function auditRoutes(services: Services) {
         const site = input(WorkspaceId, c.req.param('workspaceId'))
         const key = input(RequestKey, c.req.header('Idempotency-Key'))
         const result = await importSite(db, await actor(c.req.raw), site, key, c.req.valid('json'))
+        c.header('Location', result.statusPath)
+        return respond(c, Accepted, result, 202)
+      },
+    )
+    .get('/workspaces/:workspaceId/crawl', async (c) => {
+      noFilters(c.req.url)
+      if (!c.req.header('X-Crawl-Session')) throw new Fault('forbidden')
+      const site = input(WorkspaceId, c.req.param('workspaceId'))
+      return respond(c, SiteCrawlStatus, await siteCrawlStatus(db, await actor(c.req.raw), site), 200)
+    })
+    .post(
+      '/workspaces/:workspaceId/crawls',
+      validator('json', (raw) => input(SiteCrawl, raw)),
+      async (c) => {
+        noFilters(c.req.url)
+        if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+          throw new Fault('forbidden')
+        const site = input(WorkspaceId, c.req.param('workspaceId'))
+        const key = input(RequestKey, c.req.header('Idempotency-Key'))
+        const result = await startSiteCrawl(db, await actor(c.req.raw), site, key, c.req.valid('json'))
         c.header('Location', result.statusPath)
         return respond(c, Accepted, result, 202)
       },

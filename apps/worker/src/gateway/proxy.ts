@@ -6,6 +6,7 @@ import {
   PublicHttpsProfile,
   publicLifetime,
   PreviewOrigin,
+  PublicHttpsOrigin,
   assetKey,
   assetRequestLimit,
   assetRequestWindow,
@@ -24,20 +25,35 @@ import { isIPv4 } from 'node:net'
 import {
   GatewayConfig,
   PublicHttpsNetwork,
+  SiteCrawlNetwork,
+  LocalSiteCrawl,
   fixedResolver,
   selectAddress,
+  selectPublicAddress,
   type Resolve,
 } from './targets.ts'
 import { type Send, Refused, redirectCodes, pinnedRequest } from './http.ts'
-import { isolatedNetwork, verifyPublicIsolation } from './network.ts'
+import { isolatedNetwork, verifyPublicIsolation, verifySiteIsolation } from './network.ts'
 import { robots } from './robots.ts'
 
-export { verifyPublicIsolation }
+export { verifyPublicIsolation, verifySiteIsolation }
 export { readResponse } from './http.ts'
 type Site = { profile: HttpsProfile; contact?: never } | { profile: PublicHttpsProfile; contact: string }
-type Scope = Site & { ready: () => boolean }
+// external: a public host with a request pool. files: the owner file check is allowed.
+// accepts: the job binding this gateway serves. expiresAt bounds every request.
+type Scope = {
+  ready: () => boolean
+  external: boolean
+  files: boolean
+  contact?: string | undefined
+  expiresAt?: number
+  accepts: (binding: FetchJob['binding']) => boolean
+  // Site crawls name DNS and redirect failures and report them to the service log.
+  explain?: (detail: string) => void
+}
 type Transport = { isolated: () => void; resolve: Resolve; send: Send }
 export type HttpsGateway = { profile: Site['profile']; ready: () => boolean; fetchPage: FetchPage }
+export type SiteGateway = { site: true; ready: () => boolean; fetchPage: FetchPage }
 
 // The HTTPS endpoint and authoritative DNS server are peers on one gatewayless
 // segment. Neither their addresses nor the network policy come from a fetch job.
@@ -104,13 +120,91 @@ function approvedGateway(
   }
   if (!ready() || typeof resolve !== 'function' || typeof send !== 'function')
     throw new Error('HTTPS profile unavailable')
-  return { profile, ready, fetchPage: guarded(config, resolve, send, { ...site, ready }) }
+  const external = site.contact !== undefined
+  const policy = GatewayConfig.parse(config)
+  return {
+    profile,
+    ready,
+    fetchPage: guarded(policy.origin, (answers) => selectAddress(policy, answers), resolve, send, {
+      ready,
+      external,
+      files: external,
+      contact: site.contact,
+      expiresAt: profile.expiresAt,
+      accepts: (binding) =>
+        binding?.organizationId === profile.organizationId &&
+        binding.workspaceId === profile.workspaceId &&
+        'kind' in binding === external &&
+        binding.approvalId === profile.approvalId,
+    }),
+  }
+}
+
+// One service for the site crawls of every workspace (ADR 0008). The origin comes
+// from each job, which the worker built from the workspace record and authorizes
+// before every DNS query and request. The service keeps one pool per host, reads
+// robots.txt, connects only to validated public IPv4 literals, never leaves the
+// origin on a redirect and refuses the owner file check. A `transport` that skips
+// isolation is only for the loopback developer installation and tests. Only there
+// may the public contact be missing, and the user agent then names the audit only.
+export function siteGateway(
+  input: SiteCrawlNetwork | LocalSiteCrawl,
+  transport?: Partial<Transport> & { explain?: (detail: string) => void },
+): SiteGateway {
+  const network = (transport ? LocalSiteCrawl : SiteCrawlNetwork).parse(input)
+  const isolated = transport?.isolated ?? (() => verifySiteIsolation())
+  const resolve = transport?.resolve ?? fixedResolver(network.nameserver)
+  const send = transport?.send ?? pinnedRequest
+  function ready() {
+    try {
+      isolated()
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (!ready() || typeof resolve !== 'function' || typeof send !== 'function')
+    throw new Error('Site crawl isolation unavailable')
+  const scope: Scope = {
+    ready,
+    external: true,
+    files: false,
+    contact: network.contact,
+    accepts: (binding) => !!binding && 'kind' in binding,
+    // The reason reaches the service log (the developer log on a local installation).
+    explain: transport?.explain ?? ((detail) => console.error('Site crawl: ' + detail)),
+  }
+  const select = (answers: string[]) => selectPublicAddress(network.own, answers)
+  // One pool and robots cache per host, shared by all runs of that host. Idle hosts leave.
+  const hosts = new Map<string, { fetchPage: FetchPage; used: number }>()
+  const fetchPage: FetchPage = (job, signal, authorize) => {
+    const parsed = FetchJob.safeParse(job)
+    if (!parsed.success || !PublicHttpsOrigin.safeParse(parsed.data.origin).success)
+      return Promise.resolve({ ok: false, reason: 'denied' })
+    const { origin } = parsed.data
+    const now = Date.now()
+    let host = hosts.get(origin)
+    if (!host) {
+      for (const [key, entry] of hosts) if (entry.used < now - 900_000) hosts.delete(key)
+      host = { fetchPage: guarded(origin, select, resolve, send, scope), used: now }
+      hosts.set(origin, host)
+    }
+    host.used = now
+    return host.fetchPage(parsed.data, signal, authorize)
+  }
+  return { site: true, ready, fetchPage }
 }
 
 export function gateway(policy: GatewayConfig, resolve?: Resolve, send?: Send): FetchPage {
   // Unbound HTTPS is only useful with a fully simulated transport.
   if (!resolve || !send) PreviewOrigin.parse(policy.origin)
-  return guarded(policy, resolve ?? fixedResolver(policy.nameserver), send ?? pinnedRequest)
+  const config = GatewayConfig.parse(policy)
+  return guarded(
+    config.origin,
+    (answers) => selectAddress(config, answers),
+    resolve ?? fixedResolver(config.nameserver),
+    send ?? pinnedRequest,
+  )
 }
 
 // Load on the one approved host. A public gateway keeps a pool of parallel
@@ -202,7 +296,10 @@ export function hostPool(external: boolean, connections = 1) {
       capacity = Math.max(1, Math.floor(capacity / 2))
       streak = 0
       const backoff = Math.min(throttlePauseLimit, 2000 * 2 ** Math.min(strikes++, 10))
-      pausedUntil = Math.max(pausedUntil, now + Math.min(throttlePauseLimit, Math.max(asked ?? 0, backoff)))
+      pausedUntil = Math.max(
+        pausedUntil,
+        now + Math.min(throttlePauseLimit, Math.max(asked ?? 0, backoff)),
+      )
       tokens = 0
       refilled = pausedUntil
       return pausedUntil - now
@@ -231,15 +328,14 @@ class Throttled extends Error {
 }
 
 function guarded(
-  policy: GatewayConfig,
+  origin: string,
+  select: (answers: string[]) => string,
   resolve: Resolve,
   send: Send,
   scope?: Scope,
   connections = hostConnections(process.env.CF_CRAWL_CONNECTIONS),
 ): FetchPage {
-  const config = GatewayConfig.parse(policy)
-  const origin = config.origin
-  const external = scope?.contact !== undefined
+  const external = scope?.external === true
   const pool = hostPool(external, connections)
   let failedConnection: { run: string; address: string } | undefined
   let cached: { run: string; until: number; allowed: ReturnType<typeof robots> } | undefined
@@ -258,7 +354,11 @@ function guarded(
     return AbortSignal.any([signal, AbortSignal.timeout(entry.until - now)])
   }
   function checkScope() {
-    if (scope && !scope.ready()) throw new Refused('denied')
+    if (!scope || scope.ready()) return
+    // A site crawl reports a lost isolation as an unavailable fetch service.
+    if (!scope.explain) throw new Refused('denied')
+    scope.explain('fetch service isolation is not ready')
+    throw new Refused('unreachable')
   }
   // Every request to the host takes a token. A public request that would wait
   // past its allowance returns the pause to the crawl instead.
@@ -290,7 +390,7 @@ function guarded(
       if (allowed && !allowed(path)) throw new Refused('robots')
       await pace(signal, began)
       checkScope()
-      const remaining = scope ? scope.profile.expiresAt - Date.now() : 4500
+      const remaining = scope?.expiresAt !== undefined ? scope.expiresAt - Date.now() : 4500
       const limit = AbortSignal.any([
         signal,
         AbortSignal.timeout(Math.max(1, Math.min(4500, remaining))),
@@ -307,10 +407,17 @@ function guarded(
       try {
         addresses = await resolve(target.hostname, limit)
         // Validate the entire answer before selecting either server.
-        ip = selectAddress(config, addresses)
+        ip = select(addresses)
         if (external && !isIPv4(ip)) throw new Refused('denied')
-      } catch {
-        throw new Refused(limit.aborted ? 'unreachable' : 'denied')
+      } catch (error) {
+        if (limit.aborted) throw new Refused('unreachable')
+        if (!scope?.explain) throw new Refused('denied')
+        scope.explain(
+          error instanceof Error && error.message === 'address'
+            ? 'DNS for ' + target.hostname + ' returned no usable public IPv4 address'
+            : 'DNS lookup for ' + target.hostname + ' failed',
+        )
+        throw new Refused('dns')
       }
       const alternate = external ? addresses.find((other) => other !== ip && isIPv4(other)) : undefined
       const attempt = async (address: string) => {
@@ -356,6 +463,10 @@ function guarded(
           redirects,
           status: response.status,
           html: response.body,
+          // A preview image crosses the bridge as base64 in memory, never via a file.
+          ...(response.image && {
+            image: { type: response.image.type, data: response.image.data.toString('base64') },
+          }),
           ...(page && response.csp && { csp: response.csp }),
           ...(page && response.robots && { robots: response.robots }),
           // Zero means the page answered without any of the five security headers.
@@ -367,9 +478,21 @@ function guarded(
         }
       }
       if (resource === 'sitemap') throw new Refused('unsupported')
-      if (verification || resource) throw new Refused('denied')
+      // An image preview follows same-origin redirects like a page, within the robots rules.
+      if (verification || (resource && resource !== 'image')) throw new Refused('denied')
       const location = localLink(response.location ?? '', origin, path)
-      if (!location) throw new Refused('denied')
+      if (!location) {
+        if (!scope?.explain) throw new Refused('denied')
+        const away = URL.parse(response.location ?? '', target.href)
+        scope.explain(
+          'Redirect from ' +
+            target.origin +
+            path.split('?')[0] +
+            ' leaves the origin for ' +
+            (away?.origin ?? 'an invalid address'),
+        )
+        throw new Refused('redirect')
+      }
       path = location
     }
     throw new Refused('denied')
@@ -412,19 +535,11 @@ function guarded(
     const { binding, verification, resource } = parsed.data
     if (
       verification
-        ? !external || parsed.data.path !== verificationPath
+        ? !external || !scope?.files || parsed.data.path !== verificationPath
         : decodeURIComponent(parsed.data.path).toLowerCase() === verificationPath
     )
       return { ok: false, reason: 'denied' }
-    if (
-      scope
-        ? !authorize ||
-          binding?.organizationId !== scope.profile.organizationId ||
-          binding.workspaceId !== scope.profile.workspaceId ||
-          'kind' in binding !== external ||
-          binding.approvalId !== scope.profile.approvalId
-        : binding !== undefined
-    )
+    if (scope ? !authorize || !scope.accepts(binding) : binding !== undefined)
       return { ok: false, reason: 'denied' }
     // A paused host answers at once, so no request holds the bridge deadline.
     const pause = external ? pool.paused() : 0
@@ -434,7 +549,12 @@ function guarded(
       entered = await pool.enter(AbortSignal.any([signal, AbortSignal.timeout(waitLimit)]))
     } catch {
       if (signal.aborted) return { ok: false, reason: 'unreachable' }
-      return { ok: false, reason: 'throttled', retryAfter: Math.ceil(Math.max(1000, pool.due())), paced: true }
+      return {
+        ok: false,
+        reason: 'throttled',
+        retryAfter: Math.ceil(Math.max(1000, pool.due())),
+        paced: true,
+      }
     }
     if (!entered) return { ok: false, reason: 'busy' }
     try {

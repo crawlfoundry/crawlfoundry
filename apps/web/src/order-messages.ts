@@ -62,4 +62,9 @@ export const orderMessages = {
     'Wir prüfen den ursprünglichen Beleg. Eine neue Bestellung ist nicht nötig.',
     'We are checking the original receipt. No new order is needed.',
   ],
+  odTriggeredBy: ['Ausgelöst von', 'Triggered by'],
+  odAllSources: ['Alle', 'All'],
+  odPerson: ['Person', 'Person'],
+  odConnections: ['Alle Verbindungen', 'All connections'],
+  odGrantId: ['Verbindungs-ID', 'Connection ID'],
 } as const

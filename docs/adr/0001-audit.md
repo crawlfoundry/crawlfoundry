@@ -14,7 +14,7 @@ Only a confirmed free public HTML audit keeps an interim state. This covers sing
 
 ### Large public runs
 
-An owner-checked public HTML audit accepts up to 5,000 pages. The form preselects 500. Starts without owner proof stay at 100 pages. Exports and authorized series stay at 25 and rendering at 10 pages. The queue never holds more paths than the page limit. Without a chosen depth the crawler stops 100 clicks from the homepage. It also skips paths with a segment repeated more than twice, more than 24 segments or a shared pattern of several numbers beyond max(50, limit / 20) variants. Query strings stay excluded. robots.txt stays binding.
+A public HTML audit of the workspace website accepts up to 5,000 pages with or without owner proof (ADR 0008). The form preselects 500. Exports and authorized series stay at 25 and rendering at 10 pages. The queue never holds more paths than the page limit. Without a chosen depth the crawler stops 100 clicks from the homepage. It also skips paths with a segment repeated more than twice, more than 24 segments or a shared pattern of several numbers beyond max(50, limit / 20) variants. Query strings stay excluded. robots.txt stays binding.
 
 ### Throughput and fallbacks
 
@@ -22,7 +22,7 @@ The public gateway keeps one pool per target host with three connections (`CF_CR
 
 Fallbacks follow a fixed order. First the crawler slows down and pauses, at most 5 minutes in total or 8 limited answers per page. Then a link crawl switches to sitemap mode once: it reads the sitemaps, drops queued paths not listed there and follows no more links. The switch is a journal entry, so a continued run replays it at the same point. If the host keeps limiting, the run ends with a partial report and the reason `throttled`. A limited homepage ends as unreachable. Users can choose sitemap mode or paste up to the page limit of URLs or paths of the approved origin. Both are single public HTML runs without rendering, packages or series. A list replaces the scope and is always partial.
 
-Each worker runs up to `CF_AUDIT_JOBS` audits at a time (1 to 8, default 2), so a long run never blocks a short one or lets its owner window expire. It starts due and resumed jobs into free slots and never twice. One gateway serves one approved origin, so parallel public sites need one bridge each. A run lost without a controlled shutdown continues from the journal once its lease expires. Only requests in flight at the loss repeat, at most one per host connection.
+Each worker runs up to `CF_AUDIT_JOBS` audits at a time (1 to 8, default 2), so a long run never blocks a short one or lets its owner window expire. It starts due and resumed jobs into free slots and never twice. The site crawl service takes the origin of each job, so different websites run in parallel (ADR 0008). A gateway with an operator profile still serves one approved origin. A run lost without a controlled shutdown continues from the journal once its lease expires. Only requests in flight at the loss repeat, at most one per host connection.
 
 ### Request log
 
@@ -56,7 +56,7 @@ Nur eine bestätigte kostenlose öffentliche HTML-Prüfung behält einen Zwische
 
 ### Große öffentliche Läufe
 
-Eine öffentliche HTML-Prüfung mit Inhabernachweis prüft bis zu 5.000 Seiten. Das Formular schlägt 500 vor. Ohne Inhabernachweis bleibt es bei 100 Seiten. Exporte und freigegebene Serien bleiben bei 25 Seiten, Rendering bei 10 Seiten. Die Warteschlange hält nie mehr Pfade als das Seitenlimit. Ohne gewählte Tiefe endet der Crawler 100 Klicks nach der Startseite. Er überspringt auch Pfade mit einem mehr als zweimal wiederholten Abschnitt, mit mehr als 24 Abschnitten oder mit einem gemeinsamen Muster aus mehreren Zahlen jenseits von max(50, Limit / 20) Varianten. Parameter bleiben ausgeschlossen. robots.txt bleibt verbindlich.
+Eine öffentliche HTML-Prüfung der Workspace-Website prüft mit oder ohne Inhabernachweis bis zu 5.000 Seiten (ADR 0008). Das Formular schlägt 500 vor. Exporte und freigegebene Serien bleiben bei 25 Seiten, Rendering bei 10 Seiten. Die Warteschlange hält nie mehr Pfade als das Seitenlimit. Ohne gewählte Tiefe endet der Crawler 100 Klicks nach der Startseite. Er überspringt auch Pfade mit einem mehr als zweimal wiederholten Abschnitt, mit mehr als 24 Abschnitten oder mit einem gemeinsamen Muster aus mehreren Zahlen jenseits von max(50, Limit / 20) Varianten. Parameter bleiben ausgeschlossen. robots.txt bleibt verbindlich.
 
 ### Durchsatz und Ausweichwege
 
@@ -64,7 +64,7 @@ Das öffentliche Gateway hält je Zielhost einen Pool mit drei Verbindungen (`CF
 
 Die Ausweichwege folgen einer festen Reihenfolge. Zuerst wird der Crawler langsamer und pausiert, insgesamt höchstens 5 Minuten oder 8 begrenzte Antworten je Seite. Dann wechselt ein Link-Crawl einmal in den Sitemap-Modus: Er liest die Sitemaps, verwirft dort nicht genannte Pfade der Warteschlange und folgt keinen Links mehr. Der Wechsel ist ein Journaleintrag, ein fortgesetzter Lauf spielt ihn an derselben Stelle ab. Begrenzt der Host weiter, endet der Lauf mit einem Teilbericht und dem Grund `throttled`. Eine begrenzte Startseite endet als nicht erreichbar. Nutzer können den Sitemap-Modus wählen oder bis zum Seitenlimit URLs oder Pfade der freigegebenen Origin einfügen. Beides sind öffentliche HTML-Einzelprüfungen ohne Rendering, Pakete oder Serien. Eine Liste ersetzt die Eingrenzung und ist immer teilweise.
 
-Jeder Worker führt bis zu `CF_AUDIT_JOBS` Prüfungen gleichzeitig aus (1 bis 8, Standard 2). Ein langer Lauf blockiert daher keinen kurzen und lässt kein Nachweisfenster verfallen. Er startet fällige und fortgesetzte Aufträge in freie Plätze und nie doppelt. Ein Gateway bedient eine freigegebene Origin, parallele öffentliche Websites brauchen daher je eine Bridge. Ein ohne kontrolliertes Beenden verlorener Lauf setzt nach Ablauf seiner Lease aus dem Journal fort. Nur beim Verlust laufende Anfragen wiederholen sich, höchstens eine je Hostverbindung.
+Jeder Worker führt bis zu `CF_AUDIT_JOBS` Prüfungen gleichzeitig aus (1 bis 8, Standard 2). Ein langer Lauf blockiert daher keinen kurzen und lässt kein Nachweisfenster verfallen. Er startet fällige und fortgesetzte Aufträge in freie Plätze und nie doppelt. Der Abrufdienst für Website-Crawls nimmt die Origin je Auftrag, verschiedene Websites laufen daher parallel (ADR 0008). Ein Gateway mit Betreiberprofil bedient weiter eine freigegebene Origin. Ein ohne kontrolliertes Beenden verlorener Lauf setzt nach Ablauf seiner Lease aus dem Journal fort. Nur beim Verlust laufende Anfragen wiederholen sich, höchstens eine je Hostverbindung.
 
 ### Anfrageprotokoll
 

@@ -1,4 +1,6 @@
 import { ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { keywordRates } from '@crawlfoundry/core/dataforseo'
 import type { MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import {
   MarketOffers,
@@ -35,6 +37,11 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  AreaQuote,
+  AreaQuoteRequest,
+  AreaScheduleCommand,
+  AreaSchedulePage,
+  AreaScheduleResult,
   Kind,
   DocumentId,
   Browse,
@@ -47,6 +54,7 @@ import {
 import {
   Fault,
   type VisibilityService,
+  areaScheduleService,
   visibility,
   browseDocuments,
   readDocument,
@@ -63,8 +71,12 @@ export function documentRoutes(
   runs: VisibilityService,
   library?: MarketLibrary,
   supplier?: MarketSupplier,
+  rates?: RateCard,
 ) {
+  if (supplier) runs.attachSupplier?.(supplier)
   const series = marketSeriesService(db, supplier)
+  const resolvedRates = rates ?? (supplier ? keywordRates(supplier) : undefined)
+  const areas = areaScheduleService(db, () => resolvedRates)
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/documents')
     .use('*', async (c, next) => {
@@ -85,6 +97,7 @@ export function documentRoutes(
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),
             c.req.raw.signal,
+            supplier,
           ),
           200,
         ),
@@ -178,6 +191,51 @@ export function documentRoutes(
           c,
           MarketSeries,
           await series.change(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/area-schedules',
+      validator('json', (raw) => input(SeriesPage, raw)),
+      async (c) =>
+        respond(
+          c,
+          AreaSchedulePage,
+          await areas.list(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json').page,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/preview-area-schedule',
+      validator('json', (raw) => input(AreaQuoteRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          AreaQuote,
+          await areas.preview(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/change-area-schedule',
+      validator('json', (raw) => input(AreaScheduleCommand, raw)),
+      async (c) =>
+        respond(
+          c,
+          AreaScheduleResult,
+          await areas.change(
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),

@@ -1,5 +1,5 @@
-import { VisitorCheck } from './visitor-check.tsx'
-import { Start, Progress, useStartState } from './start.tsx'
+import { Progress, useStartState } from './start.tsx'
+import { AuditActions } from './first-audit-crawl.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { AuditExplorer } from './urls.tsx'
 import { Findings } from './findings.tsx'
@@ -11,21 +11,16 @@ import { Badge, Button, Heading, Loading, Metric, Notice, Panel, Tabs } from '@c
 import { errorLabel, RequestError } from './api.ts'
 import { displayDate, elapsed, usePage } from './context.ts'
 import { Status } from './dashboard.tsx'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useSiteQuery } from './feature-state.tsx'
 import { AuditUnavailable } from './audit-state.tsx'
 import { AuditOverview } from './audit-overview.tsx'
-import { IssueIndex, SampleIssueDetails } from './audit-issues.tsx'
-import { sampleIssues, sampleRows } from './audit-sample.ts'
 import { auditTime } from './audit-runs.tsx'
-import { SampleInventory, SampleStructure } from './audit-examples.tsx'
 import { AuditHistory } from './audit-history.tsx'
-import { AuditStatistics, StatisticsSample } from './audit-statistics.tsx'
+import { AuditStatistics } from './audit-statistics.tsx'
 import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
 import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
-import { AuditExport } from './audit-export.tsx'
-import { AuditAlerts } from './audit-alerts.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 
@@ -50,18 +45,6 @@ function AuditFindingList({ result }: { result: AuditSummary }) {
         </Button>
       </div>
     </Panel>
-  )
-}
-function AuditEvidence({ result }: { result: AuditSummary }) {
-  const { t } = usePage()
-  const [expanded, expand] = useState(false)
-  return (
-    <details className="panel audit-receipt" onToggle={(event) => expand(event.currentTarget.open)}>
-      <summary>
-        {t('auFocusIssues')} · {result.findingCount}
-      </summary>
-      {expanded && <AuditFindingList result={result} />}
-    </details>
   )
 }
 // A saved interim result after a worker stop. The next step is always a new,
@@ -94,36 +77,26 @@ function InterruptedNotice({ result }: { result: AuditSummary }) {
     />
   )
 }
-export function Summary({ result, audit = false }: { result: AuditSummary; audit?: boolean }) {
+export function Summary({ result }: { result: AuditSummary }) {
   const { t, locale, site } = usePage()
   const stopped = coverageLabel(result) === 'auInterrupted'
   return (
     <div className="stack" aria-live="polite">
-      {audit ? (
-        <AuditOverview result={result} />
-      ) : (
-        <div className="metrics">
-          <Metric icon="pages" title={t('pages')} value={result.pagesChecked} />
-          <Metric
-            icon="error"
-            title={t('errors')}
-            tone="red"
-            value={result.findingCount - result.warningCount}
-          />
-          <Metric icon="warning" title={t('warnings')} tone="amber" value={result.warningCount} />
-        </div>
-      )}
-      {audit ? (
-        <AuditEvidence key={result.auditId} result={result} />
-      ) : (
-        <AuditFindingList result={result} />
-      )}
+      <div className="metrics">
+        <Metric icon="pages" title={t('pages')} value={result.pagesChecked} />
+        <Metric
+          icon="error"
+          title={t('errors')}
+          tone="red"
+          value={result.findingCount - result.warningCount}
+        />
+        <Metric icon="warning" title={t('warnings')} tone="amber" value={result.warningCount} />
+      </div>
+      <AuditFindingList result={result} />
       <Panel
-        className={audit ? 'audit-receipt-meta' : ''}
-        title={audit ? null : t('results')}
+        title={t('results')}
         tools={
-          !audit &&
-          (stopped ? (
+          stopped ? (
             <Badge icon="close" tone="amber">
               {t('auInterrupted')}
             </Badge>
@@ -131,7 +104,7 @@ export function Summary({ result, audit = false }: { result: AuditSummary; audit
             <Badge icon="done" tone="teal">
               {t('completed')}
             </Badge>
-          ))
+          )
         }
       >
         {stopped ? (
@@ -153,23 +126,12 @@ export function Summary({ result, audit = false }: { result: AuditSummary; audit
           )
         )}
         <dl className="facts">
-          {!audit && (
-            <>
-              <dt>{t('source')}</dt>
-              <dd>
-                {t(
-                  auditSourceLabel(
-                    result.source,
-                    site.origin,
-                    result.publicHttps,
-                    result.renderFallback,
-                  ),
-                )}
-              </dd>
-              <dt>{t('checkedAt')}</dt>
-              <dd>{displayDate(result.checkedAt, locale)}</dd>
-            </>
-          )}
+          <dt>{t('source')}</dt>
+          <dd>
+            {t(auditSourceLabel(result.source, site.origin, result.publicHttps, result.renderFallback))}
+          </dd>
+          <dt>{t('checkedAt')}</dt>
+          <dd>{displayDate(result.checkedAt, locale)}</dd>
           <dt>{t('scope')}</dt>
           <dd>
             {t(coverageLabel(result) ?? 'full')} · {t('pageLimit')} {result.pageLimit}
@@ -197,6 +159,15 @@ export function Summary({ result, audit = false }: { result: AuditSummary; audit
     </div>
   )
 }
+// The audit overview shows only its figures. A stopped run keeps its next step.
+function AuditSummaryView({ result }: { result: AuditSummary }) {
+  return (
+    <div className="stack" aria-live="polite">
+      {coverageLabel(result) === 'auInterrupted' && <InterruptedNotice result={result} />}
+      <AuditOverview result={result} />
+    </div>
+  )
+}
 const sections = [
   'findings',
   'urls',
@@ -209,46 +180,10 @@ const sections = [
   'history',
 ] as const
 type Section = (typeof sections)[number] | 'summary'
-function Example({ selected }: { selected: Section }) {
-  const { search } = usePage()
-  switch (selected) {
-    case 'summary':
-      return <AuditOverview />
-    case 'findings':
-      return search.auditExample === undefined ? (
-        <IssueIndex />
-      ) : (
-        <SampleIssueDetails
-          key={search.auditExample}
-          issue={sampleIssues.find((item) => item.key === search.auditExample)}
-        />
-      )
-    case 'urls':
-      return <SampleInventory />
-    case 'links':
-      return <SampleInventory mode="links" />
-    case 'daten':
-      return <SampleStructure />
-    case 'index':
-      return null
-    case 'history':
-      return <AuditHistory sample />
-    case 'statistik':
-    case 'vergleich':
-      return <StatisticsSample />
-    case 'leistung':
-      return search.auditExample !== undefined ? (
-        <SampleInventory mode="performance" />
-      ) : (
-        <AuditPerformance source={null} sample />
-      )
-  }
-}
-
 function Report({ selected, result }: { selected: Section; result: AuditSummary }) {
   switch (selected) {
     case 'summary':
-      return <Summary result={result} audit />
+      return <AuditSummaryView result={result} />
     case 'findings':
     case 'urls':
     case 'daten':
@@ -300,26 +235,7 @@ export function AuditPage() {
   const monitor = useAuditMonitoring(
     selected === 'leistung' || (selected === 'summary' && !!site.indicators?.traffic),
   )
-  const verification = useSiteQuery(
-    ['source', 'googleSearch'],
-    (signal) => client.source('googleSearch', signal),
-    !!canInspect && selected === 'summary',
-  )
   const monitorActive = selected === 'leistung' && site.modules?.includes('monitoring')
-  const hasMonitor = monitorActive && !!monitor.data?.source
-  const sample =
-    !result &&
-    !current &&
-    !search.report &&
-    requested.success &&
-    !hasMonitor &&
-    selected !== 'index' &&
-    !search.url &&
-    !search.rule &&
-    !search.entry &&
-    !search.cursor &&
-    !search.position &&
-    (!monitorActive || monitor.isSuccess)
   const started = useRef<{ workspaceId: string; before: AuditId | undefined }>(undefined)
   useEffect(() => {
     if (start.busy && !started.current)
@@ -348,37 +264,6 @@ export function AuditPage() {
     })
   const count = (value: number | undefined) =>
     value === undefined ? {} : { count: value.toLocaleString(locale) }
-  const source = result
-    ? t('auSourceDate', {
-        source: t(
-          auditSourceLabel(result.source, site.origin, result.publicHttps, result.renderFallback),
-        ),
-        date: displayDate(result.checkedAt, locale),
-        count: result.pagesChecked,
-      })
-    : site.domain
-  const scope = result && coverageLabel(result)
-  const subtitle =
-    selected === 'index' ? (
-      t('giAuditSummary', { domain: site.domain })
-    ) : sample ? (
-      <>
-        <span className="audit-sample-label">{t('auSample')}</span> · {t('auSampleDate')}{' '}
-        {t('auSampleHelp', { site: site.domain })}
-      </>
-    ) : hasMonitor ? (
-      t('auVitSub', { domain: site.domain })
-    ) : (
-      <>
-        {source}
-        {scope && ' · ' + t(scope)}{' '}
-        {pinned && (
-          <Button variant="link" onClick={() => openSite(site, '/audit')}>
-            {t('auLatest')}
-          </Button>
-        )}
-      </>
-    )
   const content = () => {
     if (!requested.success) return <AuditUnavailable />
     if (pinned && stored.isError)
@@ -402,7 +287,6 @@ export function AuditPage() {
       )
     if (monitorActive && !monitor.isSuccess) return <Loading label={t('loading')} />
     if (selected === 'index') return <AuditGoogleIndex />
-    if (sample) return <Example selected={selected} />
     if (selected === 'leistung')
       return (
         <AuditPerformance
@@ -430,44 +314,22 @@ export function AuditPage() {
   const detail =
     requested.success &&
     !(pinned && stored.isError) &&
-    (sample
-      ? selected === 'findings'
-        ? sampleIssues.some((issue) => issue.key === search.auditExample)
-        : ['urls', 'leistung', 'links'].includes(selected) &&
-          sampleRows.some((row) => row.id === search.auditExample)
-      : result &&
-        (selected === 'findings'
-          ? Rule.safeParse(search.rule).success
-          : (selected === 'urls' || selected === 'daten') && UrlId.safeParse(search.url).success))
+    result &&
+    (selected === 'findings'
+      ? Rule.safeParse(search.rule).success
+      : (selected === 'urls' || selected === 'daten') && UrlId.safeParse(search.url).success)
   return (
     <div className="stack audit-screen">
       {!detail && (
         <>
-          <Heading
-            title={t('audit')}
-            subtitle={subtitle}
-            actions={
-              <>
-                {selected !== 'index' && (sample || result) && (
-                  <AuditExport key={result?.auditId ?? 'sample'} result={result} />
-                )}
-                {selected === 'summary' && (
-                  <>
-                    <VisitorCheck state={monitor.data} />
-                    <VisitorCheck state={verification.data} />
-                  </>
-                )}
-                <Start state={start} />
-              </>
-            }
-          />
+          <Heading title={t('audit')} actions={<AuditActions state={start} result={result} />} />
           <Tabs
             label={t('audit')}
             selected={selected}
             items={[
               { id: 'summary', label: t('overview') },
-              { id: 'findings', label: t('findings'), ...count(sample ? 23 : result?.findingCount) },
-              { id: 'urls', label: t('auditPages'), ...count(sample ? 1284 : result?.pagesChecked) },
+              { id: 'findings', label: t('findings'), ...count(result?.findingCount) },
+              { id: 'urls', label: t('auditPages'), ...count(result?.pagesChecked) },
               { id: 'statistik', label: t('asTabStatistics') },
               { id: 'leistung', label: t('auPerformance') },
               { id: 'daten', label: t('auStructured') },
@@ -481,7 +343,6 @@ export function AuditPage() {
         </>
       )}
       {current && selected !== 'history' && !pinned && <Progress job={current} />}
-      {!detail && !pinned && selected === 'summary' && <AuditAlerts key={site.workspaceId} />}
       {content()}
     </div>
   )

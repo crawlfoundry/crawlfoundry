@@ -134,7 +134,9 @@ await test('calendar traps, repeated segments and deep paths are bounded', async
   const limit = 2000
   const result = await collect(origin, randomUUID(), limit, fetch, AbortSignal.timeout(60_000), {})
   assert.ok(result.ok)
-  assert.equal(result.coverage, 'partial')
+  // Skipped trap paths leave the run complete. Only a limit, the time or an abort cut it.
+  assert.equal(result.crawl.stop, 'skipped')
+  assert.equal(result.coverage, 'complete')
   const calendar = requested.filter((path) => path.startsWith('/kalender/'))
   assert.ok(calendar.length > 10)
   // One shared variant budget for paths that differ only in several numbers.

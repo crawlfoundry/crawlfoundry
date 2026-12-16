@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AuditId, OperationId, PackageId, Site, WorkspaceId } from './access.ts'
+import { ClientName } from './settings.ts'
 import { JobQuery, Operation, OperationState, jobsPerPage } from './audit.ts'
 import { KeywordId, Phrase } from './keywords.ts'
 import { BudgetUsage } from './order-money.ts'
@@ -26,12 +27,21 @@ const usd = z
   .string()
   .regex(/^\d+(?:\.\d+)?$/)
   .nullable()
+export const OrderConnection = z.strictObject({
+  id: z.uuid(),
+  client: ClientName,
+  kind: z.enum(['mcp', 'api']),
+})
+export type OrderConnection = z.infer<typeof OrderConnection>
+export const OrderAgentFilter = z.union([z.literal('person'), z.literal('connection'), z.uuid()])
+export type OrderAgentFilter = z.infer<typeof OrderAgentFilter>
 const base = {
   operationId: OperationId,
   workspaceId: WorkspaceId,
   createdAt: instant,
   mine: z.boolean(),
   origin: OrderOrigin,
+  agent: OrderConnection.optional(),
 }
 const purchase = {
   simulated: z.boolean(),
@@ -161,6 +171,7 @@ export const OrderQuery = z.strictObject({
   status: OrderStatus.optional(),
   kind: OrderKind.optional(),
   origin: OrderOrigin.optional(),
+  agent: OrderAgentFilter.optional(),
   mine: z.boolean().optional(),
   cursor: OrderCursor.optional(),
 })
@@ -171,6 +182,7 @@ export const OrderPage = z.strictObject({
   total: count,
   counts: OrderCounts,
   rows: z.array(Order).max(jobsPerPage),
+  agents: z.array(OrderConnection).optional(),
   previous: OrderCursor.nullable(),
   next: OrderCursor.nullable(),
 })
