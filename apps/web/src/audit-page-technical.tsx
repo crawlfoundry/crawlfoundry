@@ -5,6 +5,7 @@ import type { Observations, Rule } from '@crawlfoundry/contracts/evidence'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
+import { PagePerformance } from './audit-performance-lab.tsx'
 
 // OK: measured and no rule fired. Review: a rule fired for this value.
 // Missing: absent on the page or not recorded. Tracked: recorded without a rating.
@@ -204,7 +205,9 @@ export function PageTechnical({
     ],
   ]
   return (
-    <div className="ax-tech-grid">
+    <>
+      <PagePerformance auditId={auditId} urlId={page.urlId} />
+      <div className="ax-tech-grid">
       {/* Without recorded headers the HTTP facts join the performance block. */}
       {tech?.headers === undefined ? (
         <Block title="axTechPerformance" rows={[...http, ...performance]} />
@@ -217,6 +220,7 @@ export function PageTechnical({
       <Block title="axTechIndex" rows={indexing} />
       <Block title="axTechSecurity" rows={security} />
       <Block title="axTechContent" rows={content} />
-    </div>
+      </div>
+    </>
   )
 }

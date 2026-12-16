@@ -1,11 +1,13 @@
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { RunSnapshot } from '@crawlfoundry/contracts/audit-insights'
 import { Badge, Button, DataTable, Notice, type Column } from '@crawlfoundry/ui'
-import { elapsed, usePage } from './context.ts'
+import { usePage } from './context.ts'
 import { Jobs, Status } from './dashboard.tsx'
 import type { useJobList } from './job-list.tsx'
 import { useInsights } from './audit-state.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
+import { span, useCrawlHistory, useCrawlLog } from './audit-crawl.tsx'
+import { duration } from './audit-performance-charts.tsx'
 
 type List = Pick<ReturnType<typeof useJobList>, 'rows' | 'paged'>
 type Job = List['rows'][number]
@@ -18,9 +20,16 @@ export function AuditRuns({ rows, paged }: List) {
   if (!ids[0]) return <Jobs rows={rows} paged={paged} />
   return <RunTable rows={rows} paged={paged} target={ids[0]} ids={ids.join(',')} />
 }
+// Median response time of one run, separate from the run duration.
+function MedianResponse({ auditId }: { auditId: AuditId }) {
+  const { locale } = usePage()
+  const data = useCrawlLog({ part: 'timeline', auditId }).data
+  return data?.median == null ? '–' : duration(data.median, locale)
+}
 function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: string }) {
   const { t, locale, site, openSite, search } = usePage()
   const query = useInsights(target, { part: 'runs', ids })
+  const history = useCrawlHistory()
   // Keep the basic job list usable with servers that predate the batch route.
   if (!query.data) return <Jobs rows={rows} paged={paged} />
   const results = new Map(query.data.runs.map((run) => [run.operationId, run]))
@@ -28,32 +37,18 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
     const result = results.get(job.operationId)
     return { job, run: result?.auditId === job.auditId ? result : undefined }
   })
-  function value(run: RunSnapshot | undefined, metric: 'urls' | 'warning' | 'error') {
-    if (!run) return '–'
-    const n =
-      metric === 'urls'
-        ? run.pagesChecked
-        : metric === 'warning'
-          ? run.warningCount
-          : run.findingCount - run.warningCount
-    if (!run.available || !n) return n.toLocaleString(locale)
-    const label = t(metric === 'urls' ? 'auditPages' : metric === 'warning' ? 'warnings' : 'errors')
-    return (
-      <Button
-        variant="link"
-        aria-label={label + ' · ' + n.toLocaleString(locale) + ' · ' + auditTime(run.checkedAt, locale)}
-        onClick={() =>
-          openSite(site, '/audit', {
-            ansicht: metric === 'urls' ? 'urls' : 'findings',
-            report: run.auditId,
-            auditSeverity: metric === 'urls' ? undefined : metric,
-          })
-        }
-      >
-        {n.toLocaleString(locale)}
-      </Button>
-    )
-  }
+  const open = (job: Job) =>
+    openSite(site, '/lauf', { from: 'history', job: job.operationId, position: search.position })
+  const stored = (job: Job) => (job.auditId ? history.get(job.auditId) : undefined)
+  const value = (run: RunSnapshot | undefined, metric: 'urls' | 'warning' | 'error') =>
+    !run
+      ? '–'
+      : (metric === 'urls'
+          ? run.pagesChecked
+          : metric === 'warning'
+            ? run.warningCount
+            : run.findingCount - run.warningCount
+        ).toLocaleString(locale)
   const columns: Column<Row>[] = [
     {
       id: 'time',
@@ -62,34 +57,16 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
       sort: (r) => r.job.createdAt,
       display: ({ job, run }) => (
         <div className="audit-run-id">
-          <span>{auditTime(job.createdAt, locale)}</span>
-          <Button
-            variant="link"
-            onClick={() =>
-              openSite(site, '/lauf', {
-                from: 'history',
-                job: job.operationId,
-                position: search.position,
-              })
-            }
-          >
-            {t('openRun')}
+          <Button variant="link" onClick={() => open(job)}>
+            {auditTime(job.createdAt, locale)}
           </Button>
           {run && (
-            <span className="audit-narrow sub">
-              {t(auditSourceLabel(run.source, site.origin, run.publicHttps, run.renderFallback))} ·{' '}
-              {elapsed(job.createdAt, run.checkedAt, locale)}
+            <span className="sub">
+              {t(auditSourceLabel(run.source, site.origin, run.publicHttps, run.renderFallback))}
             </span>
           )}
         </div>
       ),
-    },
-    {
-      id: 'source',
-      title: t('auRunSource'),
-      sort: (r) => r.run?.source ?? '',
-      display: ({ run }) =>
-        run ? t(auditSourceLabel(run.source, site.origin, run.publicHttps, run.renderFallback)) : '–',
     },
     {
       id: 'status',
@@ -137,22 +114,35 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
     {
       id: 'duration',
       title: t('auRunDurationShort'),
-      header: <span title={t('auElapsedHint')}>{t('auRunDurationShort')}</span>,
+      header: <span title={t('crDurationHint')}>{t('auRunDurationShort')}</span>,
       numeric: true,
-      sort: (r) => (r.run ? r.run.checkedAt - r.job.createdAt : -1),
-      display: ({ job, run }) => (run ? elapsed(job.createdAt, run.checkedAt, locale) : '–'),
+      sort: (r) => stored(r.job)?.duration ?? -1,
+      display: ({ job }) => span(stored(job)?.duration, locale),
+    },
+    {
+      id: 'response',
+      title: t('crMedianShort'),
+      header: <span title={t('crMedianHint')}>{t('crMedianShort')}</span>,
+      numeric: true,
+      display: ({ job, run }) => (run && job.auditId ? <MedianResponse auditId={job.auditId} /> : '–'),
+    },
+    {
+      id: 'open',
+      title: t('openRun'),
+      header: <span className="sr">{t('openRun')}</span>,
+      display: ({ job }) => (
+        <Button variant="ghost" icon="next" aria-label={t('openRun')} onClick={() => open(job)} />
+      ),
     },
   ]
   if (paged) for (const column of columns) delete column.sort
   return (
-    <>
-      <DataTable
-        columns={columns}
-        caption={t('auAuditHistory')}
-        identify={(row) => row.job.operationId}
-        rows={jobs}
-        empty={<Notice title={t('emptyJobs')} />}
-      />
-    </>
+    <DataTable
+      columns={columns}
+      caption={t('auAuditHistory')}
+      identify={(row) => row.job.operationId}
+      rows={jobs}
+      empty={<Notice title={t('emptyJobs')} />}
+    />
   )
 }

@@ -131,6 +131,7 @@ function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: 
         <RunChart
           points={points}
           tone={trend.tone}
+          name={t(trend.key)}
           label={t('asTrendLabel', { metric: t(trend.key) })}
         />
       )}
@@ -302,6 +303,7 @@ function Findings({ run, rules }: { run: RunDetail; rules: IssueRow[] }) {
               rows={categories(rules).map((group) => ({
                 key: group.kind,
                 label: t(group.kind),
+                open: open({ ansicht: 'findings', filter: group.kind.replace(/^auCat_/, '') }),
                 parts: group.rules.map((row) => ({
                   key: row.key,
                   label: t(row.title),
@@ -706,15 +708,5 @@ export function AuditStatistics({ result }: { result: AuditSummary }) {
       </div>
       <RunDistributions run={run} />
     </div>
-  )
-}
-
-// Without a published run there is nothing to measure or compare.
-export function StatisticsSample() {
-  const { t } = usePage()
-  return (
-    <Panel>
-      <Notice icon="history" tone="teal" title={t('asSampleEmpty')} />
-    </Panel>
   )
 }

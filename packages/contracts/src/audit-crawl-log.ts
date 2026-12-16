@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId, WorkspaceId } from './access.ts'
 import { auditPageLimit, AuditSummary } from './audit.ts'
-import { PagePath } from './fetch.ts'
+import { crawlConnections, PagePath } from './fetch.ts'
 
 const amount = z.int().nonnegative()
 const millis = z.int().positive()
@@ -19,6 +19,9 @@ export const crawlLogPageSize = 100
 export const crawlTimelinePoints = 120
 export const crawlRecentLimit = 20
 export const crawlHistoryPageSize = 500
+export const crawlSeriesPoints = 200
+// The crawl writes its live state about this often, never once per request.
+export const crawlPulseEvery = 3000
 
 export const CrawlLogQuery = z.discriminatedUnion('part', [
   // Published pages of one run in fetch order. `order` defaults to oldest first.
@@ -99,9 +102,53 @@ export const CrawlTimeline = z.strictObject({
 })
 export type CrawlTimeline = z.infer<typeof CrawlTimeline>
 
+const livePath = z.string().min(1).max(600)
+const connections = z.int().min(0).max(crawlConnections.maximum)
+// Parallel requests the crawl allows now and at most. `limited` names the brake
+// while fewer requests run than allowed or the crawl waits: a rate limit
+// answer (429, 503) or the host's crawl delay.
+export const CrawlConcurrency = z.strictObject({
+  current: connections,
+  maximum: connections.min(1),
+  limited: z.enum(['rate_limit', 'crawl_delay']).nullable(),
+})
+// Cumulative counts since the run started. ok answered below 400 without a
+// redirect, redirected below 400 after at least one redirect, errors with
+// HTTP 4xx or 5xx, failed without an answer.
+export const CrawlOutcomes = z.strictObject({
+  ok: amount.max(auditPageLimit),
+  redirected: amount.max(auditPageLimit),
+  errors: amount.max(auditPageLimit),
+  failed: amount.max(auditPageLimit),
+})
+// One point of the run since its start: planned pages, answers below 400 and
+// HTTP errors plus requests without an answer. Thinned to crawlSeriesPoints.
+export const CrawlSeriesPoint = z.strictObject({
+  at: millis,
+  planned: amount.max(auditPageLimit),
+  ok: amount.max(auditPageLimit),
+  failed: amount.max(auditPageLimit),
+})
+export type CrawlSeriesPoint = z.infer<typeof CrawlSeriesPoint>
+// The live state a running crawl writes every crawlPulseEvery ms into one row
+// per operation (audit_live_template.sql). `active` are the requests in flight
+// with their start time in UTC ms.
+export const CrawlPulse = z.strictObject({
+  v: z.literal(1),
+  at: millis,
+  active: z.array(z.strictObject({ path: livePath, startedAt: millis })).max(crawlConnections.maximum),
+  concurrency: CrawlConcurrency,
+  outcomes: CrawlOutcomes,
+  series: z.array(CrawlSeriesPoint).max(crawlSeriesPoints),
+})
+export type CrawlPulse = z.infer<typeof CrawlPulse>
+
 // A running confirmed public crawl above the journal threshold. Null for any
 // other job state, smaller runs and before the first page is recorded.
 // `errors` are HTTP 4xx and 5xx answers, `failed` requests without an answer.
+// The live fields come from the crawl's last live state and are null before it
+// was written: `active` with `ms` running until the read, `updatedAt` when the
+// state was written.
 export const CrawlLive = z.strictObject({
   pageLimit: z.int().min(1).max(auditPageLimit),
   checked: amount.max(auditPageLimit),
@@ -124,6 +171,14 @@ export const CrawlLive = z.strictObject({
       }),
     )
     .max(crawlRecentLimit),
+  active: z
+    .array(z.strictObject({ path: livePath, startedAt: millis, ms: duration }))
+    .max(crawlConnections.maximum)
+    .nullable(),
+  concurrency: CrawlConcurrency.nullable(),
+  outcomes: CrawlOutcomes.nullable(),
+  series: z.array(CrawlSeriesPoint).max(crawlSeriesPoints).nullable(),
+  updatedAt: millis.nullable(),
 })
 export type CrawlLive = z.infer<typeof CrawlLive>
 

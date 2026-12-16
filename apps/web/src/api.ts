@@ -115,6 +115,14 @@ import type { z } from 'zod'
 import { AuditInsights, type AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditInsightsApi } from '@crawlfoundry/server/audit-insights'
 import type { AuditStatsApi } from '@crawlfoundry/server/audit-stats'
+import type { AuditCrawlLogApi } from '@crawlfoundry/server/audit-crawl-log'
+import type { AuditPerformanceApi } from '@crawlfoundry/server/audit-performance'
+import { AuditCrawlLog, type CrawlLogQuery } from '@crawlfoundry/contracts/audit-crawl-log'
+import {
+  AuditPerformance,
+  PerformanceSettings,
+  type AuditPerformanceQuery,
+} from '@crawlfoundry/contracts/audit-performance'
 import {
   AuditStats,
   OrganizationAudits,
@@ -384,6 +392,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     ':auditId'
   ].insights
   const google = hc<GoogleApi>('/', { headers }).api.v1.workspaces[':workspaceId'].google
+  const performance = hc<AuditPerformanceApi>('/', { headers }).api.v1.workspaces[':workspaceId']
   const sources = hc<SourceApi>('/', { headers }).api.v1.workspaces[':workspaceId'].sources
   const https = sources['public-https']
   const records = hc<DocumentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].documents
@@ -735,6 +744,32 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
           { init: { signal } },
         ),
         AuditStats,
+      ),
+    crawlLog: (query: CrawlLogQuery, signal: AbortSignal) =>
+      read(
+        hc<AuditCrawlLogApi>('/', { headers }).api.v1.workspaces[':workspaceId']['audit-crawl-log'].$get(
+          { param: { workspaceId }, query },
+          { init: { signal } },
+        ),
+        AuditCrawlLog,
+      ),
+    performance: (auditId: AuditId, query: AuditPerformanceQuery, signal: AbortSignal) =>
+      read(
+        performance.audits[':auditId'].performance.$get(
+          { param: { workspaceId, auditId }, query },
+          { init: { signal } },
+        ),
+        AuditPerformance,
+      ),
+    performanceSettings: (signal: AbortSignal) =>
+      read(
+        performance['audit-performance'].$get({ param: { workspaceId } }, { init: { signal } }),
+        PerformanceSettings,
+      ),
+    savePerformanceSettings: (labPages: number) =>
+      read(
+        performance['audit-performance'].$put({ param: { workspaceId }, json: { labPages } }),
+        PerformanceSettings,
       ),
     insights: (auditId: AuditId, query: AuditInsightQuery, signal: AbortSignal) =>
       read(

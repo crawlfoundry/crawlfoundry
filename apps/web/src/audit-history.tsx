@@ -9,65 +9,13 @@ import { Rule } from '@crawlfoundry/contracts/evidence'
 import { usePage } from './context.ts'
 import { useJobList, JobNavigation } from './job-list.tsx'
 import { AuditRuns, auditTime } from './audit-runs.tsx'
+import { CrawlTrends } from './audit-crawl.tsx'
 import { AuditUnavailable, useAuditSearch, useInsights } from './audit-state.tsx'
 import type { AuditInsights, StructureFilter } from '@crawlfoundry/contracts/audit-insights'
 import type { Translate } from './messages.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { RequestError } from './api.ts'
-
-function SampleHistory() {
-  const { t, site, openSite } = usePage()
-  return (
-    <Panel className="audit-table" title={t('auSampleHistory')}>
-      <DataTable
-        rows={[{ when: t('auSampleDateLong'), pages: 1284, findings: 23 }]}
-        identify={(row) => row.when}
-        caption={t('auCrawls')}
-        empty={null}
-        columns={[
-          {
-            id: 'date',
-            title: t('checkedAt'),
-            mobile: true,
-            display: (r) => (
-              <Button variant="link" onClick={() => openSite(site, '/audit')}>
-                {r.when}
-              </Button>
-            ),
-          },
-          { id: 'state', title: t('status'), display: () => <Badge tone="teal">{t('full')}</Badge> },
-          {
-            id: 'pages',
-            title: t('auditPages'),
-            numeric: true,
-            mobile: true,
-            display: (r) => (
-              <Button variant="link" onClick={() => openSite(site, '/audit', { ansicht: 'urls' })}>
-                {r.pages}
-              </Button>
-            ),
-          },
-          {
-            id: 'issues',
-            title: t('findings'),
-            numeric: true,
-            mobile: true,
-            display: (r) => (
-              <Button variant="link" onClick={() => openSite(site, '/audit', { ansicht: 'findings' })}>
-                {r.findings}
-              </Button>
-            ),
-          },
-        ]}
-      />
-      <div className="toolbar">
-        <Badge tone="amber">{t('auSampleAborted')}</Badge>
-        <p>{t('auSamplePartial')}</p>
-      </div>
-    </Panel>
-  )
-}
 
 type Crawl = { id: AuditId; time: number }
 function ChooseRuns({ runs }: { runs: Crawl[] }) {
@@ -420,10 +368,9 @@ function Comparison({ before, after }: { before: AuditId; after: AuditId }) {
   )
 }
 
-export function AuditHistory({ sample }: { sample: boolean }) {
+export function AuditHistory() {
   const { site, t, search } = usePage()
-  const jobs = useJobList(!sample)
-  if (sample) return <SampleHistory />
+  const jobs = useJobList(true)
   const selected = search.entry !== undefined
   const before = AuditId.safeParse(search.entry),
     after = AuditId.safeParse(search.report)
@@ -433,6 +380,7 @@ export function AuditHistory({ sample }: { sample: boolean }) {
   const choices = [...runs].map(([id, time]) => ({ id, time })).sort((a, b) => b.time - a.time)
   return (
     <>
+      {!selected && <CrawlTrends />}
       {selected ? (
         before.success && after.success ? (
           <>

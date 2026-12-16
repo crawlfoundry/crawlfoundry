@@ -263,13 +263,53 @@ export const ContentSecurityPolicies = z
 export const crawlConnections = { minimum: 2, standard: 3, maximum: 4 } as const
 export function hostConnections(value?: string) {
   const chosen = Number(value)
-  return Number.isInteger(chosen) && chosen >= crawlConnections.minimum && chosen <= crawlConnections.maximum
+  return Number.isInteger(chosen) &&
+    chosen >= crawlConnections.minimum &&
+    chosen <= crawlConnections.maximum
     ? chosen
     : crawlConnections.standard
 }
 // A rate-limited public host asks the crawl to wait at least this long before
 // the same request. Never a final failure of a run.
 export const throttlePauseLimit = 120_000
+// A fixed, short selection of the final page answer of a public crawl. Values
+// are trimmed printable ASCII of at most responseValueLimit characters, longer
+// ones are cut there. Never cookies, Set-Cookie, Location or any other header.
+// ttfb: milliseconds from sending the request to the response headers, the
+// connection included. transferred: bytes of the status line, header block and
+// body as received. The gateway asks for identity encoding, so the body counts
+// as many bytes as the stored HTML size.
+export const responseValueLimit = 200
+const headerValue = z
+  .string()
+  .min(1)
+  .max(responseValueLimit)
+  .regex(/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/)
+export const responseHeaders = {
+  type: 'content-type',
+  cache: 'cache-control',
+  etag: 'etag',
+  modified: 'last-modified',
+  hsts: 'strict-transport-security',
+  csp: 'content-security-policy',
+  frame: 'x-frame-options',
+  nosniff: 'x-content-type-options',
+  referrer: 'referrer-policy',
+} as const
+export const PageResponse = z.strictObject({
+  ttfb: z.int().min(0).max(86_400_000),
+  transferred: z.int().min(0).max(2_097_152),
+  type: headerValue.optional(),
+  cache: headerValue.optional(),
+  etag: headerValue.optional(),
+  modified: headerValue.optional(),
+  hsts: headerValue.optional(),
+  csp: headerValue.optional(),
+  frame: headerValue.optional(),
+  nosniff: headerValue.optional(),
+  referrer: headerValue.optional(),
+})
+export type PageResponse = z.infer<typeof PageResponse>
 export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({
@@ -286,6 +326,8 @@ export const Fetched = z.discriminatedUnion('ok', [
       // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
       elapsed: z.int().min(0).max(86_400_000).optional(),
       headers: z.int().min(0).max(31).optional(),
+      // Only for a page of a public site crawl, like `headers`.
+      response: PageResponse.optional(),
       // The proven type and base64 bytes of an image preview. Never stored by anyone.
       image: z
         .strictObject({
@@ -304,6 +346,7 @@ export const Fetched = z.discriminatedUnion('ok', [
             !v.robots &&
             v.headers === undefined)) &&
         (v.headers === undefined || (v.status === 200 && !v.asset)) &&
+        (v.response === undefined || (v.headers !== undefined && !v.image)) &&
         (v.asset
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200

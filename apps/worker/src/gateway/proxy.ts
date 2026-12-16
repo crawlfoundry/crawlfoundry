@@ -471,6 +471,7 @@ function guarded(
           ...(page && response.robots && { robots: response.robots }),
           // Zero means the page answered without any of the five security headers.
           ...(external && page && { headers: response.security ?? 0 }),
+          ...(external && page && response.response && { response: response.response }),
           ...(external &&
             allowed &&
             !verification &&

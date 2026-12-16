@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { DetailHeading } from './audit-detail-layout.tsx'
-import { AuditGuide } from './audit-guide.tsx'
 import { RuleVisibility, useAuditPreferences } from './audit-preferences.tsx'
 import {
   Badge,
@@ -28,11 +27,11 @@ import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/pa
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { Label } from './messages.ts'
 import { usePage, type Search } from './context.ts'
-import { sampleRows, type SampleIssue } from './audit-sample.ts'
-import { AuditUnavailable, trendBaseline, useInsights, type Insight } from './audit-state.tsx'
+import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { advice } from './evidence.tsx'
 import { csvCell, downloadText } from './delimited.ts'
 import { auditTime } from './audit-runs.tsx'
+import { RepeatedNote, useRepeatedLinks } from './audit-repeated-links.tsx'
 
 type Level = NonNullable<Search['auditSeverity']>
 export type IssueRow = {
@@ -171,6 +170,7 @@ export function IssueTable({
 }) {
   const { site, t, openSite, locale } = usePage()
   const [picked, setPicked] = useState<string[]>([])
+  const repeated = useRepeatedLinks(report)
   const selected = rows.filter((row) => picked.includes(row.key))
   const changes = !report || rows.some((row) => row.delta !== undefined)
   const priority = (row: IssueRow) =>
@@ -222,6 +222,7 @@ export function IssueTable({
             <span className="sr">{t(level[row.severity])} · </span>
             {t(row.title)}
           </Button>
+          <RepeatedNote links={repeated} rule={row.rule} />
           {row.hidden && <Badge>{t('auLocalHidden')}</Badge>}
         </div>
       ),
@@ -363,7 +364,16 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
   const { hidden } = useAuditPreferences()
   const [reveal, setReveal] = useState(false)
   const [term, setTerm] = useState('')
-  const [kind, setKind] = useState('')
+  // The category lives in the address, so statistics can link straight to it.
+  const kind = search.filter ? 'auCat_' + search.filter : ''
+  const setKind = (value: string) =>
+    openSite(site, '/audit', {
+      ansicht: 'findings',
+      report,
+      auditSeverity: selected,
+      filter: value ? value.replace(/^auCat_/, '') : undefined,
+    })
+  const repeated = useRepeatedLinks(report)
   const [change, setChange] = useState<Move | ''>('')
   const [view, setView] = useState<'grouped' | 'table'>('grouped')
   const [copied, setCopied] = useState(false)
@@ -433,6 +443,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
         {t(row.title)}
         <small>{t(row.fix)}</small>
       </Button>
+      <RepeatedNote links={repeated} rule={row.rule} />
       {row.hidden && <Badge>{t('auLocalHidden')}</Badge>}
       {row.delta !== undefined && <Delta value={row.delta} />}
       <Button
@@ -478,6 +489,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
               ansicht: 'findings',
               report,
               auditSeverity: value || undefined,
+              filter: search.filter,
             })
           }
         />
@@ -803,142 +815,5 @@ export function IssueExplanation({
       {guide}
       {row.rule && report && <RuleActions report={report} rule={row.rule} />}
     </Panel>
-  )
-}
-
-export function SampleIssueDetails({
-  issue,
-  standalone = false,
-}: {
-  issue?: SampleIssue | undefined
-  standalone?: boolean
-}) {
-  const { t, site, openSite, locale } = usePage()
-  const [picked, setPicked] = useState<string[]>([])
-  if (!issue) return <AuditUnavailable />
-  const pages = sampleRows.filter((row) => issue.urls.includes(row.id))
-  const selected = pages.filter((row) => picked.includes(row.id))
-  const action = (
-    <Button
-      icon="download"
-      onClick={() =>
-        exportAuditCsv('alpenrad-example-' + issue.key, [
-          [t('source'), t('auIssue'), 'URL', t('status'), t('auClicks')],
-          ...(selected.length ? selected : pages).map((row) => [
-            t('auSample'),
-            t(issue.title),
-            row.path,
-            row.status,
-            row.clicks,
-          ]),
-        ])
-      }
-    >
-      {t(selected.length ? 'auExportSelection' : 'auExport')}
-    </Button>
-  )
-  return (
-    <>
-      {!standalone && <IssueHeading row={issue} actions={action} />}
-      <div className="audit-pair">
-        <IssueExplanation
-          row={issue}
-          standalone={standalone}
-          guide={
-            <div className="audit-explain-section audit-example-selection sub">
-              <AuditGuide
-                sample
-                key={locale + picked.join()}
-                guide={[
-                  t('auSample'),
-                  t('auGuideTitle'),
-                  t(issue.title),
-                  t(issue.fix),
-                  ...(selected.length ? selected : pages).map((row) => row.path),
-                ].join('\n')}
-              />
-            </div>
-          }
-        />
-        <Panel
-          className="audit-table audit-example-affected"
-          title={t('auAffectedUrls') + ' · ' + issue.count}
-          tools={
-            <Button
-              variant="link"
-              onClick={() => openSite(site, '/audit', { ansicht: 'urls', filter: issue.key })}
-            >
-              {t('auAffectedOpen')} <Icon name="next" />
-            </Button>
-          }
-        >
-          <DataTable
-            caption={t('auAffectedUrls')}
-            identify={(row) => row.id}
-            rows={pages}
-            empty={null}
-            columns={[
-              {
-                id: 'url',
-                title: 'URL',
-                mobile: true,
-                display: (row) => (
-                  <div className="audit-issue-link">
-                    <Check
-                      label={t('auSelect') + ' · ' + row.path}
-                      hiddenLabel
-                      checked={picked.includes(row.id)}
-                      change={(on) =>
-                        setPicked(on ? [...picked, row.id] : picked.filter((id) => id !== row.id))
-                      }
-                    />
-                    <Button
-                      variant="link"
-                      className="audit-url"
-                      onClick={() =>
-                        openSite(site, '/audit', {
-                          ansicht: 'urls',
-                          auditExample: row.id,
-                          filter: issue.key,
-                        })
-                      }
-                    >
-                      <bdi>{row.path}</bdi>
-                    </Button>
-                  </div>
-                ),
-              },
-              {
-                id: 'status',
-                title: t('status'),
-                mobile: true,
-                numeric: true,
-                display: (row) =>
-                  row.status >= 400 ? <Badge tone="red">{row.status}</Badge> : row.status,
-              },
-              {
-                id: 'clicks',
-                title: t('auClicks'),
-                numeric: true,
-                display: (row) => row.clicks.toLocaleString(locale),
-              },
-            ]}
-          />
-          <div className="audit-foot audit-example-selection sub">
-            {selected.length ? (
-              <>
-                <span role="status">{t('auSelected', { count: selected.length })}</span>
-                <Button variant="link" onClick={() => setPicked([])}>
-                  {t('auClearSelection')}
-                </Button>
-              </>
-            ) : (
-              t('auSampleCount', { shown: pages.length, total: issue.count })
-            )}
-            {standalone && action}
-          </div>
-        </Panel>
-      </div>
-    </>
   )
 }

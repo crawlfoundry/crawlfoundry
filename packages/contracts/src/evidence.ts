@@ -3,7 +3,7 @@ import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access
 import { AuditSummary } from './audit.ts'
 import { PageRelations } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
-import { PagePath, ProofPath, auditPageLimit } from './fetch.ts'
+import { PagePath, PageResponse, ProofPath, auditPageLimit } from './fetch.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -329,9 +329,15 @@ export const StructuredFacts = z
     unknown: z.int().min(0).max(8192),
     types: z.array(StructuredType).max(StructuredType.options.length),
     profiles: FieldChecks.optional(),
+    // Typed entities per listed type. An entity with two listed types counts
+    // for both. Absent for pages measured by an older parser.
+    counts: z.partialRecord(StructuredType, z.int().min(1).max(8192)).optional(),
   })
   .refine(
     (f) =>
+      (!f.counts ||
+        (Object.keys(f.counts).length === f.types.length &&
+          f.types.every((type) => f.counts?.[type] !== undefined))) &&
       f.malformed + f.untyped + f.skipped <= f.blocks &&
       f.unknown <= f.entities &&
       (!f.profiles ||
@@ -385,6 +391,8 @@ export const TechnicalFacts = z
     // 16 Referrer-Policy. Absent for older runs and non-HTTP sources.
     elapsed: z.int().min(0).max(86_400_000).optional(),
     headers: z.int().min(0).max(31).optional(),
+    // The final answer of a public crawl (see PageResponse). Absent for older runs.
+    response: PageResponse.optional(),
   })
   .refine(
     (f) =>
@@ -403,7 +411,7 @@ export const repeatedLinkLimit = 10
 export const RepeatedLinkState = z.enum(['broken', 'redirect', 'noindex', 'canonical', 'nofollow'])
 export type RepeatedLinkState = z.infer<typeof RepeatedLinkState>
 // A problem target of a repeated link and the number of pages that carry it.
-const repeatedLink = z.strictObject({
+export const RepeatedLink = z.strictObject({
   path: ProofPath,
   pages: z.int().min(2).max(auditPageLimit),
   states: z
@@ -431,7 +439,7 @@ export const LinkFacts = z.strictObject({
   noindex: linkCount.optional(),
   canonical: linkCount.optional(),
   incoming: z.int().min(0).max(auditPageLimit).optional(),
-  repeated: z.array(repeatedLink).min(1).max(repeatedLinkLimit).optional(),
+  repeated: z.array(RepeatedLink).min(1).max(repeatedLinkLimit).optional(),
 })
 export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.

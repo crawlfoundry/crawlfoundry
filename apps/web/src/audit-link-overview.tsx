@@ -485,6 +485,7 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
                 <RunChart
                   points={points}
                   tone={measure.tone}
+                  name={t(measure.key)}
                   label={t('asTrendLabel', { metric: t(measure.key) })}
                 />
               </figure>

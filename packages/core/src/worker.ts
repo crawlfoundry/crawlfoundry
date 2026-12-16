@@ -12,6 +12,7 @@ import {
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
 import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import type { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import {
   AssetRequestPath,
   assetKey,
@@ -96,8 +97,13 @@ export type AuditSource = {
     save?: (details: CrawlData) => Promise<boolean>,
     // Present only for a confirmed free public HTML audit. Stops fetching at stopAt so
     // the run can still publish a partial report. Runs above 25 pages also keep a
-    // journal and continue an earlier attempt of the same effect.
-    crawl?: { journal?: Journal | undefined; stopAt: number },
+    // journal and continue an earlier attempt of the same effect. Journaled runs
+    // write their live state with pulse.
+    crawl?: {
+      journal?: Journal | undefined
+      stopAt: number
+      pulse?: ((state: CrawlPulse) => Promise<unknown>) | undefined
+    },
   ) => Promise<Receipt | z.infer<typeof FailedFetch> | null>
   lookup: (effectId: string, signal: AbortSignal) => Promise<Receipt | null>
 }
@@ -495,6 +501,12 @@ export async function processAudit(
                       return kept
                     }),
               }
+            : undefined,
+        // One row per operation, overwritten about every three seconds.
+        pulse:
+          run.input.pageLimit > journalAbove
+            ? (state: CrawlPulse) =>
+                work.saveCrawlPulse(db, lease, run.effectId, state).catch(() => false)
             : undefined,
         // Leave time for the last request, the analysis and the publication.
         stopAt: clock() + Math.max(0, remaining - 30_000),

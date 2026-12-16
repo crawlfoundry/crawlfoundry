@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId } from './access.ts'
 import { AuditInput, AuditSummary, jobsPerPage } from './audit.ts'
-import { CheckedPage, Observations, Occurrence, Placement, Rule } from './evidence.ts'
+import { CheckedPage, Observations, Occurrence, Placement, Rule, StructuredType } from './evidence.ts'
 import { UrlQuery } from './reader.ts'
 import { PagePath } from './fetch.ts'
 
@@ -63,6 +63,8 @@ const listing = { term: search.optional(), page: UrlQuery.shape.page }
 const conditions = {
   criterion: AuditCriterion.optional(),
   structure: StructureFilter.optional(),
+  // Pages whose structured data carries this vocabulary type.
+  markupType: StructuredType.optional(),
   kind: UrlQuery.shape.kind,
 }
 export const UrlSelection = z

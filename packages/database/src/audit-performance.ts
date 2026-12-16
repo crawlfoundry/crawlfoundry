@@ -30,6 +30,8 @@ const Row = z.tuple([
       z.int().nullable(),
       z.int().nullable(),
     ])
+    // Transferred bytes by type since audit_live_template.sql, null otherwise.
+    .rest(z.unknown())
     .nullable(),
 ])
 const Rows = z.strictObject({

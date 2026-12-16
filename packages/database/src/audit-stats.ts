@@ -4,7 +4,9 @@ import type { AuditId } from '@crawlfoundry/contracts/access'
 import {
   AuditCompare,
   AuditRuleChanges,
+  RunRepeatedLink,
   RunStats,
+  repeatedRunLimit,
   TrendStats,
   runHealth,
   seriesLimit,
@@ -69,6 +71,14 @@ export async function rulePages(
   return value == null ? undefined : AuditRuleChanges.omit({ workspaceId: true }).parse(value)
 }
 
+// Template links of a run with stored details (audit_live_template.sql).
+// Undefined for a run the session may not read or whose details expired.
+export async function repeated(tx: Tx, s: Scope, id: AuditId) {
+  const result = await tx.execute(sql`SELECT data.insight_repeated(${s.site},${id}) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? undefined : z.array(RunRepeatedLink).max(repeatedRunLimit).parse(value)
+}
+
 const RunState = z.object({
   auditId: z.string(),
   checkedAt: z.number(),
@@ -79,6 +89,7 @@ const RunState = z.object({
   checked: z.number().nullable(),
   errors: z.number().nullable(),
   affected: z.number().nullable(),
+  levels: z.object({ error: z.number(), warning: z.number(), notice: z.number() }).nullable(),
 })
 // The two newest runs of the bound site for the organization overview.
 export async function latestRuns(tx: Tx, s: Scope) {
@@ -93,6 +104,7 @@ export async function latestRuns(tx: Tx, s: Scope) {
       checked: sql<number | null>`(${stored}->>'checked')::int`,
       errors: sql<number | null>`(${stored}->>'errors')::int`,
       affected: sql<number | null>`(${stored}->>'affected')::int`,
+      levels: sql<unknown>`${stored}->'levels'`,
     })
     .from(a)
     .where(eq(a.workspaceId, s.site))
@@ -111,6 +123,11 @@ export async function latestRuns(tx: Tx, s: Scope) {
       health:
         row.checked === null || row.errors === null
           ? null
-          : runHealth({ checked: row.checked, errors: row.errors, affected: row.affected }),
+          : runHealth({
+              checked: row.checked,
+              errors: row.errors,
+              affected: row.affected,
+              levels: row.levels,
+            }),
     }))
 }

@@ -6,7 +6,6 @@ import { UrlId } from '@crawlfoundry/contracts/access'
 import { AuditFolder } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
 import { inventoryFilters, linkFilters, useInsights } from './audit-state.tsx'
-import { sampleIssues, sampleRows } from './audit-sample.ts'
 import { exportAuditCsv } from './audit-issues.tsx'
 import { RequestError } from './api.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -70,54 +69,6 @@ export function AuditExport({
     setFailure(undefined)
     setProgress(undefined)
     setEmpty(false)
-  }
-  function example(kind: Choice) {
-    if (kind === 'inventory')
-      exportAuditCsv('alpenrad-example-pages', [
-        [
-          t('source'),
-          'URL',
-          t('status'),
-          t('auTitle'),
-          t('auMetaShort'),
-          'H1',
-          t('auDepth'),
-          t('incoming'),
-          t('outgoing'),
-          'LCP (s)',
-          'INP (ms)',
-          'CLS',
-        ],
-        ...sampleRows.map((r) => [
-          t('auSample'),
-          r.path,
-          r.status,
-          r.title,
-          r.meta,
-          r.h1,
-          r.depth,
-          r.incoming,
-          r.outgoing,
-          r.lcp || null,
-          r.inp || null,
-          r.lcp ? r.cls : null,
-        ]),
-      ])
-    else
-      exportAuditCsv('alpenrad-example-findings', [
-        [t('source'), t('auIssue'), t('auSeverity'), t('auKind'), 'URLs', t('auChange')],
-        ...sampleIssues.map((r) => [
-          t('auSample'),
-          t(r.title),
-          t(
-            r.severity === 'error' ? 'issueError' : r.severity === 'warning' ? 'issueWarning' : 'auHint',
-          ),
-          t(r.kind),
-          r.count,
-          r.delta,
-        ]),
-      ])
-    close()
   }
   async function collectAffected(run: AuditSummary, signal: AbortSignal) {
     if (!scope) throw new RequestError('invalid_request')
@@ -371,7 +322,7 @@ export function AuditExport({
     close()
   }
   function start(kind: Choice, filtered = false) {
-    if (!result) return example(kind)
+    if (!result) return
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
@@ -393,7 +344,8 @@ export function AuditExport({
       {t(selection.part === 'inventory' ? 'auExportFilteredPages' : 'auExportFilteredLinks')}
     </Button>
   )
-  if (affected && result)
+  if (!result) return null
+  if (affected)
     return (
       <>
         <Button icon="download" disabled={!!progress} onClick={() => start('affected')}>
@@ -417,8 +369,8 @@ export function AuditExport({
       {open && (
         <Dialog title={t('auExportTitle')} close={close} closeLabel={t('close')}>
           <div className="stack">
-            <p>{t(result ? 'auExportOnly' : 'auExportSample')}</p>
-            {result && <p>{t('auExportIntro')}</p>}
+            <p>{t('auExportOnly')}</p>
+            <p>{t('auExportIntro')}</p>
             <div className="actions">
               {result && selection?.part === 'inventory' && selection.structure === 'fields' ? (
                 <FieldExport result={result}>{filtered}</FieldExport>

@@ -21,6 +21,13 @@ export async function getAuditStats(
       const [run] = await auditStats.points(tx, s, [query.auditId])
       return run && { part: query.part, workspaceId, run }
     }
+    if (query.part === 'repeated') {
+      const [run] = await auditStats.points(tx, s, [query.auditId])
+      if (!run) return undefined
+      if (!run.details) throw new Fault('detail_expired')
+      const links = await auditStats.repeated(tx, s, query.auditId)
+      return links && { part: query.part, workspaceId, auditId: query.auditId, links }
+    }
     if (query.before === query.after) throw new Fault('invalid_request')
     const runs = await auditStats.points(tx, s, [query.before, query.after])
     const before = runs.find((run) => run.auditId === query.before)

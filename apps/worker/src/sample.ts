@@ -171,7 +171,8 @@ export function samples(
             scope: input.scope,
             sitemap: input.sitemap || input.crawl === 'sitemap' ? sitemaps : undefined,
             // Resource counts per page, stored after publication (audit_performance.sql).
-            ...(approved && { measure: capturePerformance(effectId, site) }),
+            // The journal keeps them for a continued run.
+            ...(approved && capturePerformance(effectId, site)),
           }
           return input.render
             ? collectRendered(
@@ -193,6 +194,7 @@ export function samples(
                     progress: save,
                     journal: crawl?.journal,
                     stopAt: crawl?.stopAt,
+                    pulse: crawl?.pulse,
                   }),
                 // A confirmed public host gets parallel requests within the gateway pool.
                 ...(approved && {

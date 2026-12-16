@@ -19,6 +19,7 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     entities = 0,
     unknown = 0
   const types = new Set<StructuredType>()
+  const counts: Partial<Record<StructuredType, number>> = {}
   const entries: ProfileNode[] = []
   for (const [index, block] of blocks.entries()) {
     if (index >= 64 || remaining <= 0 || nodes <= 0) {
@@ -40,7 +41,7 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
       malformed++
       continue
     }
-    const found = new Set<StructuredType>()
+    const found = new Map<StructuredType, number>()
     let typed = 0,
       other = 0
     while (queue.length && nodes > 0) {
@@ -64,9 +65,9 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
           if (typeof name !== 'string' || !name.trim()) continue
           declared = true
           const label = name.trim().replace(/^(?:https?:\/\/schema\.org\/|schema:)/, '')
-          if (known(label)) {
+          if (known(label) && !labels.includes(label)) {
             matched = true
-            found.add(label)
+            found.set(label, (found.get(label) ?? 0) + 1)
             labels.push(label)
           }
         }
@@ -90,7 +91,10 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     if (!typed) untyped++
     entities += typed
     unknown += other
-    for (const name of found) types.add(name)
+    for (const [name, n] of found) {
+      types.add(name)
+      counts[name] = Math.min(8192, (counts[name] ?? 0) + n)
+    }
   }
   const profiles = fieldChecks(entries, skipped > 0 || malformed > 0)
   return {
@@ -102,5 +106,6 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     entities,
     unknown,
     types: [...types].sort(),
+    ...(types.size ? { counts } : {}),
   }
 }

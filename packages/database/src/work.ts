@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { ExportAnalysis, CrawlData } from '@crawlfoundry/contracts/evidence'
 import { OperationId } from '@crawlfoundry/contracts/access'
+import { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { Database, Tx } from './connection.ts'
 import { operations, intents, workspaces, results } from './schema.ts'
@@ -159,6 +160,18 @@ export async function saveCrawl(
   return db.process(async (tx) => {
     const saved = await tx.execute(
       sql`SELECT jobs.save_crawl(${lease.id},${lease.generation},${effectId},${position},${JSON.stringify(entry)}::jsonb) AS saved`,
+    )
+    return saved.rows[0]?.saved === true
+  })
+}
+// The live state of a journaled crawl, one row per operation. Same checks as the
+// journal. Any other job, effect, generation or lost authorization stores nothing.
+export async function saveCrawlPulse(db: Database, lease: Lease, effectId: string, state: CrawlPulse) {
+  const parsed = CrawlPulse.safeParse(state)
+  if (!parsed.success || !z.uuid().safeParse(effectId).success) return false
+  return db.process(async (tx) => {
+    const saved = await tx.execute(
+      sql`SELECT jobs.save_crawl_pulse(${lease.id},${lease.generation},${effectId},${JSON.stringify(parsed.data)}::jsonb) AS saved`,
     )
     return saved.rows[0]?.saved === true
   })

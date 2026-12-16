@@ -223,9 +223,17 @@
 .as-chart {
   display: block;
   width: 100%;
+  min-width: 0;
   height: auto;
   margin-top: 8px;
   overflow: visible;
+}
+/* width: 100% plus the panel inset overflowed the card. The inset becomes padding. */
+.as-root .panel > .as-tip-host > .as-chart,
+.as-root .panel > .pf-scatter-host > .pf-scatter {
+  box-sizing: border-box;
+  margin-inline: 0;
+  padding-inline: 17px;
 }
 .as-gridline line {
   stroke: var(--line);
@@ -236,49 +244,6 @@
   fill: var(--sub);
   font-size: 9px;
   font-variant-numeric: tabular-nums;
-}
-.as-stack {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  height: 150px;
-  margin-top: 12px;
-}
-.as-stack > [role='listitem'] {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-}
-.as-stack > [role='listitem'] > .btn {
-  flex: 1;
-  padding: 0;
-  min-height: 0;
-}
-.as-stack > [role='listitem'] > .btn,
-.as-stack > [role='listitem'] {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-}
-.as-stack-bar {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  border-radius: 4px;
-  background: var(--soft);
-}
-.as-stack-bar .second {
-  fill: var(--amber);
-}
-.as-stack-bar .first {
-  fill: var(--red);
-}
-.as-stack small {
-  color: var(--sub);
-  font-size: 10.5px;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
 }
 .as-spark .chart-line {
   width: 100%;
@@ -506,34 +471,41 @@
   text-transform: uppercase;
   color: var(--sub);
 }
+/* One bar row per category across the full card, so the list never leaves gaps. */
 .as-categories {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  column-gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  list-style: none;
+  padding: 0;
 }
 .as-categories .btn.row {
   display: grid;
-  grid-template-columns: 3.6em minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  grid-template-columns: 3.6em minmax(0, 1fr) minmax(8rem, 45%);
   align-items: center;
-  row-gap: 6px;
-  padding-block: 10px;
+  column-gap: 12px;
+  padding-block: 6px;
 }
 .as-categories strong {
   font-size: 17px;
   font-variant-numeric: tabular-nums;
 }
 .as-categories .as-label {
-  display: grid;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 .as-categories .as-label small {
   font-size: 12px;
 }
 .as-categories .as-meter {
-  grid-column: 1;
+  width: 100%;
 }
-@container audit (max-width:1100px) {
-  .as-categories {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container audit (max-width:760px) {
+  .as-categories .as-label {
+    display: grid;
+    gap: 0;
+  }
+  .as-categories .btn.row {
+    grid-template-columns: 3.6em minmax(0, 1fr) minmax(5rem, 30%);
   }
 }
 @container audit (max-width:560px) {
@@ -600,9 +572,6 @@
   padding: 4px 8px;
   font-size: 13px;
 }
-.as-stack > [role='listitem'] {
-  max-width: 44px;
-}
 .as-root .panel > .as-meter {
   width: auto;
 }
@@ -625,15 +594,16 @@
 }
 .as-donut-figure {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
   align-items: center;
   margin-top: 2px;
 }
+/* The ring grows with its card so a short legend leaves no empty half. */
 .as-donut {
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: clamp(88px, 27cqi, 136px);
+  aspect-ratio: 1;
 }
 .as-donut svg {
   display: block;
@@ -699,13 +669,29 @@
 .as-donut-figure .as-breakdown {
   margin-top: 0;
 }
-.as-donut-figure .as-breakdown li {
+/* Legend rows: label and count, the share bar and share below. */
+.as-donut-figure .as-breakdown.bars li {
   grid-template-columns: 8px minmax(0, 1fr) minmax(2.6em, auto);
   column-gap: 8px;
+  row-gap: 4px;
+  min-height: 0;
+  padding-block: 4px;
 }
-/* The ring and its tooltips carry the shares, the legend keeps the counts. */
+.as-donut-figure .as-breakdown.bars li > .as-meter {
+  grid-row: 2;
+  grid-column: 2;
+}
+.as-donut-figure .as-breakdown.bars li > .as-count {
+  grid-row: 1;
+  grid-column: 3;
+}
 .as-donut-figure .as-share {
-  display: none;
+  grid-row: 2;
+  grid-column: 3;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1;
+  text-align: end;
 }
 .as-lines .as-breakdown.bars li {
   grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
@@ -856,4 +842,623 @@
   font-size: 12px;
   color: var(--sub);
   gap: 4px 14px;
+}
+
+/* Performance: lab figures, scatter, load timeline and the URL table. */
+.as-column.purple {
+  --tone: var(--purple);
+}
+.as-column.neutral {
+  --tone: var(--sub);
+}
+.as-stacked-part.neutral {
+  --tone: var(--sub);
+}
+.pf-meta {
+  min-height: 28px;
+}
+.pf-sample {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.pf-sample .select select {
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: 12.5px;
+}
+.ax-figures.pf-kpis {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+@container audit (max-width:900px) {
+  .ax-figures.pf-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pf-kpis .ax-figure strong {
+  color: var(--tone);
+}
+.pf-kpis .ap-split.pf-split,
+.pf-rating {
+  margin-top: 6px;
+}
+.ap-split.pf-split {
+  display: flex;
+  width: 100%;
+  height: 5px;
+}
+.pf-rating {
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 560;
+}
+.pf-scatter {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  overflow: visible;
+}
+.pf-dot {
+  fill: var(--tone, var(--sub));
+  fill-opacity: 0.85;
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+.pf-dot.teal {
+  --tone: var(--teal);
+}
+.pf-dot.amber {
+  --tone: var(--amber);
+}
+.pf-dot.red {
+  --tone: var(--red);
+}
+.pf-dot.open {
+  cursor: pointer;
+}
+.pf-dot.open:hover,
+.pf-dot.open:focus-visible {
+  fill-opacity: 1;
+  stroke: var(--fg);
+  outline: none;
+}
+.pf-timeline {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.pf-timeline li {
+  display: grid;
+  grid-template-columns: minmax(8em, 11em) minmax(0, 1fr) minmax(3.6em, auto);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 26px;
+}
+.pf-timeline svg {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+.pf-timeline .track {
+  fill: var(--hover);
+}
+.as-breakdown.bars.pf-templates li {
+  grid-template-columns: minmax(0, 1fr) minmax(48px, 30%) auto minmax(3.6em, auto);
+}
+.pf-blocking table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cr-log td,
+.cr-log th {
+  white-space: nowrap;
+}
+.cr-log table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cr-log th:nth-child(1) {
+  width: 8em;
+}
+.cr-log th:nth-child(n + 3) {
+  width: 6em;
+}
+.pf-table th,
+.pf-table td.number,
+.cr-log th {
+  white-space: nowrap;
+}
+.pf-table td:first-child {
+  max-width: 0;
+  width: 46%;
+}
+.pf-mini {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 6px;
+}
+.pf-blocking .audit-url,
+.pf-table .audit-url,
+.cr-log .audit-url {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-blocking tr > :first-child {
+  width: 52%;
+}
+.pf-blocking th {
+  white-space: nowrap;
+}
+.pf-score {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pf-score.teal {
+  color: var(--teal);
+}
+.pf-score.amber {
+  color: var(--amber);
+}
+.pf-score.red {
+  color: var(--red);
+}
+.pf-quiet p {
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.pf-field > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.pf-field > summary h2 {
+  font-size: 14px;
+}
+.pf-field > summary .btn.link {
+  margin-left: auto;
+  min-height: 0;
+}
+.pf-field-body {
+  padding: 0 16px 16px;
+}
+
+/* Performance block of the page detail. */
+.pf-page > :not(.panel-title) {
+  margin-inline: 16px;
+}
+.pf-page > :last-child {
+  margin-bottom: 16px;
+}
+.ax-figures.pf-figures {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 2px;
+}
+.ax-figures.pf-figures.pf-mini {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container audit (max-width:900px) {
+  .ax-figures.pf-figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pf-figures .ax-figure.teal strong,
+.pf-figures .ax-figure.amber strong,
+.pf-figures .ax-figure.red strong {
+  color: var(--tone);
+}
+.pf-figures .ax-figure strong {
+  font-size: 17px;
+}
+.pf-page-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 6px;
+}
+@container audit (max-width:860px) {
+  .pf-page-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pf-note {
+  font-size: 12.5px;
+}
+.pf-diagnostics {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.pf-diagnostics li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pf-diag-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.pf-diag-main > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-diag-main small {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+/* Crawl history, crawl detail and live progress. */
+.cr-lines .cr-median {
+  stroke: var(--teal);
+  fill: var(--teal);
+}
+.cr-lines polyline.cr-median {
+  fill: none;
+}
+.cr-lines .cr-p90 {
+  stroke: var(--amber);
+}
+.cr-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.cr-progress .as-meter {
+  height: 8px;
+}
+.audit-repeated {
+  display: grid;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 22rem;
+}
+.audit-repeated > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Run badges wrap so the crawl table fits without horizontal scrolling. */
+.audit-runs.ax-fit .audit-flags {
+  flex-wrap: wrap;
+}
+
+/* Errors and warnings per run fill their card, both cards of the row equal. */
+.as-fill {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 160px;
+  margin-top: 10px;
+}
+.as-areas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+}
+.as-areas polygon.second {
+  fill: var(--amber);
+  fill-opacity: 0.16;
+}
+.as-areas polygon.first {
+  fill: var(--red);
+  fill-opacity: 0.16;
+}
+.as-areas polyline {
+  fill: none;
+  stroke-width: 1.8;
+}
+.as-areas .second {
+  stroke: var(--amber);
+}
+.as-areas .first {
+  stroke: var(--red);
+}
+.as-areas circle.second {
+  fill: var(--amber);
+  stroke: var(--surface);
+}
+.as-areas circle.first {
+  fill: var(--red);
+  stroke: var(--surface);
+}
+.as-areas .open {
+  cursor: pointer;
+  outline: none;
+}
+.as-areas .open:hover circle,
+.as-areas .open:focus-visible circle {
+  r: 5;
+}
+.as-fix-list,
+.as-categories {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Column charts grow with their card, so cards of one row end without a gap. */
+.as-root .panel > .as-columns {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 150px;
+}
+/* A donut at the end of a card takes the remaining height, centred. */
+.as-root .panel > .as-donut-figure:last-child {
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+.as-root .panel > .as-donut-figure:last-child > .as-donut {
+  align-self: center;
+}
+.as-root .panel > .as-donut-figure:last-child > .as-breakdown {
+  align-content: space-evenly;
+}
+.as-root .panel > .pf-scatter-host {
+  margin-block: auto;
+}
+.cr-log th:nth-child(3) {
+  width: 7.5em;
+}
+.cr-live .cr-log th:last-child {
+  width: 9em;
+}
+.cr-log .badge {
+  white-space: nowrap;
+}
+
+/* Shared chart hover card. The host bounds it, so it never leaves its card. */
+.as-tip-host {
+  position: relative;
+  min-width: 0;
+}
+.as-fill-host {
+  width: 100%;
+  height: 100%;
+}
+.as-tip {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  min-width: 9rem;
+  max-width: min(18rem, 100%);
+  padding: 9px 11px;
+  border: 1px solid var(--strong);
+  border-radius: var(--control);
+  background: var(--inset);
+  box-shadow: 0 6px 18px #0002;
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.as-tip > strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.as-tip-row {
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  color: var(--sub);
+}
+.as-tip-row > b {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.as-tip-mark {
+  width: 3px;
+  height: 0.95em;
+  border-radius: 2px;
+  background: var(--sub);
+}
+.as-tip-mark.teal { background: var(--teal); }
+.as-tip-mark.blue { background: var(--blue); }
+.as-tip-mark.amber { background: var(--amber); }
+.as-tip-mark.red { background: var(--red); }
+.as-tip-mark.purple { background: var(--purple); }
+.as-guide {
+  stroke: var(--strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.as-point.active {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.as-chart[tabindex],
+.as-areas[tabindex] {
+  outline: none;
+  cursor: crosshair;
+}
+.as-chart[tabindex]:focus-visible,
+.as-areas[tabindex]:focus-visible,
+.as-column-static:focus-visible,
+.pf-split:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.as-areas.open {
+  cursor: pointer;
+}
+.as-donut-part:focus-visible,
+.as-stacked-part:focus-visible,
+.pf-dot:focus-visible {
+  outline: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.as-multi .as-series.teal { color: var(--teal); }
+.as-multi .as-series.blue { color: var(--blue); }
+.as-multi .as-series.amber { color: var(--amber); }
+.as-multi .as-series.red { color: var(--red); }
+.as-multi .as-series.neutral { color: var(--sub); }
+.as-series-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.as-series-area {
+  fill: currentColor;
+  opacity: 0.12;
+}
+.as-series-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.as-series-dot.teal { fill: var(--teal); }
+.as-series-dot.blue { fill: var(--blue); }
+.as-series-dot.amber { fill: var(--amber); }
+.as-series-dot.red { fill: var(--red); }
+.as-series-dot.neutral { fill: var(--sub); }
+.pf-split-host {
+  display: block;
+}
+
+/* Running crawl: one compact line with a bar of answered, failed and queued pages. */
+.cr-strip {
+  display: grid;
+  grid-template-columns: auto minmax(8rem, 1fr) auto auto;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.cr-strip-text {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.cr-bar {
+  display: flex;
+  height: 8px;
+  min-width: 6rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.cr-bar > span {
+  height: 100%;
+}
+.cr-bar > .ok { background: var(--teal); }
+.cr-bar > .failed { background: var(--red); }
+.cr-bar > .queued { background: var(--strong); }
+.cr-flow .cr-bar {
+  width: 10rem;
+}
+@container (max-width: 640px) {
+  .cr-strip {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cr-strip > .cr-bar,
+  .cr-strip > .as-meter {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+/* A list at the end of a card spreads over the remaining height. */
+.as-root .panel > .as-breakdown:last-child {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+}
+.as-root .panel > .as-lines:last-child {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.as-root .panel > .as-lines:last-child > .as-breakdown {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+}
+/* Tables in statistic cards run edge to edge like every audit table. */
+.as-root .panel > table:not(.panel-title) {
+  width: 100%;
+  margin-inline: 0;
+}
+/* LCP phases take the height their card has left. */
+.as-root .panel > .as-tip-host:has(> .pf-timeline) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.as-tip-host > .pf-timeline {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+}
+.as-root .panel > .as-structure-body:last-child {
+  flex: 1 1 auto;
+  align-items: center;
+}
+.cr-bar > .active { background: var(--blue); }
+.cr-hang { color: var(--red); }
+.cr-active table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cr-active th:last-child {
+  width: 7em;
+}
+.cr-active .audit-url {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Line charts measure their box: full width, the card's remaining height. */
+.as-line-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.as-line-box > .as-tip-host {
+  position: absolute;
+  inset: 0;
+}
+.as-line-box .as-chart {
+  margin-top: 0;
+}
+.as-root .panel > .as-line-box {
+  margin-top: 8px;
+}
+.cr-flow-tools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+/* Template links of a page: path, page count and states on one line. */
+.audit-repeated-links .ax-finding {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 9px;
+}
+.audit-repeated-links .ax-finding-main {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.audit-repeated-links .ax-finding-main > .sub {
+  white-space: nowrap;
 }

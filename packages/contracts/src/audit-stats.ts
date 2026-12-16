@@ -2,13 +2,43 @@ import { z } from 'zod'
 import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
 import { AuditSummary } from './audit.ts'
 import { PagePath } from './fetch.ts'
-import { Rule, ruleSeverity } from './evidence.ts'
+import { RepeatedLink, Rule, ruleSeverity } from './evidence.ts'
 
 const amount = z.int().nonnegative()
 const share = z.int().min(0).max(100)
 // A newer rule set may store keys this build does not know yet. Readers keep
 // them in the response and only label known rules.
 const RuleKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
+// A vocabulary type name. A newer parser may know types this build does not.
+const TypeKey = z.string().regex(/^[A-Z][A-Za-z]{0,39}$/)
+
+// Upper bounds (inclusive) of the chart buckets. The last bucket holds every
+// larger value. The database mirrors them in audit_data_gaps.sql and stores
+// them with the counts, so a later change keeps older runs readable.
+export const chartBounds = {
+  // Unicode code points. titleRange and descriptionRange fall on bucket edges.
+  title: [0, 9, 29, 44, 60, 75],
+  description: [0, 49, 99, 129, 160, 200],
+  // Words of the main text.
+  words: [0, 99, 149, 299, 599, 999, 1999],
+  // Internal links found on a page (the outgoing count of the page list).
+  outgoing: [0, 9, 24, 49, 99, 199],
+  // Milliseconds from request to the complete answer.
+  elapsed: [200, 500, 1000, 2000, 5000],
+  // UTF-8 bytes of the HTML.
+  bytes: [25_000, 50_000, 100_000, 250_000, 500_000],
+} as const
+export type ChartKey = keyof typeof chartBounds
+export const Buckets = z
+  .strictObject({
+    bounds: z.array(z.int().nonnegative()).min(1).max(12),
+    counts: z.array(amount).min(2).max(13),
+  })
+  .refine(
+    ({ bounds, counts }) =>
+      counts.length === bounds.length + 1 && bounds.every((b, i) => i === 0 || b > bounds[i - 1]!),
+  )
+export type Buckets = z.infer<typeof Buckets>
 
 // Compact counts stored with every published run. Details stay only for the
 // last three complete runs, these numbers stay with the summary. Null groups
@@ -75,6 +105,42 @@ export const RunStats = z.strictObject({
   // Shares from 0 to 100: reachable within three clicks, linked from at
   // least two other pages and linked from the content of another page.
   structure: z.strictObject({ hierarchy: share, distribution: share, density: share }).nullable(),
+  // Added with audit_data_gaps.sql. Absent for runs counted before.
+  // Each affected page once, at its most severe level: error, warning or notice
+  // (see ruleLevel). The three sum to `affected`, `error` equals `errors`.
+  levels: z.strictObject({ error: amount, warning: amount, notice: amount }).optional(),
+  // Pages per value range for charts. Null where no page of the run recorded the value.
+  charts: z
+    .strictObject({
+      title: Buckets.nullable(),
+      description: Buckets.nullable(),
+      words: Buckets.nullable(),
+      outgoing: Buckets.nullable(),
+      elapsed: Buckets.nullable(),
+      bytes: Buckets.nullable(),
+    })
+    .optional(),
+  // Every stored internal link occurrence of the run, self links included, so
+  // the link trend reaches runs whose details were removed. redirect: the link
+  // address answered with a redirect. broken: the target answered 4xx or 5xx,
+  // never counted for a static export.
+  linkTotals: z
+    .strictObject({
+      all: amount,
+      content: amount,
+      navigation: amount,
+      footer: amount,
+      nofollow: amount,
+      redirect: amount,
+      broken: amount,
+    })
+    .optional(),
+  // Structured data per vocabulary type: pages carrying it and typed entities
+  // of that type. Occurrences are null when a page was measured by an older
+  // parser that kept no per type count.
+  structuredTypes: z
+    .record(TypeKey, z.strictObject({ pages: z.int().positive(), occurrences: amount.nullable() }))
+    .optional(),
 })
 export type RunStats = z.infer<typeof RunStats>
 export const errorRules = Rule.options.filter((rule) => ruleSeverity(rule) === 'error')
@@ -87,22 +153,33 @@ function prevalence(share: number) {
   if (share <= 0.5) return 0.4 + share
   return 0.9 + (share - 0.5) * 0.2
 }
-// Health 0-100 from the shares of checked pages with an error (e) and with any
-// finding (a), warnings and notices included:
-//   health = round(100 * (1 - min(1, 0.3 * curve(a) + 0.7 * curve(e))))
-// The weights follow the previous product: low and medium findings 30 %, high
-// and critical 70 %. 100 only without any finding. Without `affected`, an older
-// reader counts error pages only.
+// Health 0-100 from the shares of checked pages with an error (e), with an
+// error or warning (w) and with any finding (a), notices included:
+//   health = round(100 * (1 - min(1, 0.08 * curve(a) + 0.22 * curve(w) + 0.7 * curve(e))))
+// The weights follow the previous product (healthScoreV2): low findings 8 %,
+// medium 22 %, high and critical 70 %. Errors count as high and critical,
+// warnings as medium and notices as low. Without `levels` every finding counts
+// as at least medium (w = a), the earlier form. 100 only without any finding.
+// Without `affected`, an older reader counts error pages only.
 export function runHealth(
-  stats: { checked: number; errors: number; affected?: number | null | undefined } | null | undefined,
+  stats:
+    | {
+        checked: number
+        errors: number
+        affected?: number | null | undefined
+        levels?: { error: number; warning: number; notice: number } | null | undefined
+      }
+    | null
+    | undefined,
 ) {
   if (!stats?.checked) return null
   const errors = Math.min(stats.errors, stats.checked)
   const affected = Math.min(Math.max(stats.affected ?? errors, errors), stats.checked)
-  const burden = Math.min(
-    1,
-    0.3 * prevalence(affected / stats.checked) + 0.7 * prevalence(errors / stats.checked),
-  )
+  const warned = stats.levels
+    ? Math.min(Math.max(errors + stats.levels.warning, errors), affected)
+    : affected
+  const share = (pages: number) => prevalence(pages / stats.checked)
+  const burden = Math.min(1, 0.08 * share(affected) + 0.22 * share(warned) + 0.7 * share(errors))
   return Math.min(affected ? 99 : 100, Math.round(100 * (1 - burden)))
 }
 // The rule-free part of the stored counts is enough for every trend.
@@ -152,11 +229,18 @@ export const AuditRuleChanges = z.strictObject({
   rows: z.array(z.strictObject({ urlId: UrlId, path: PagePath })).max(ruleChangeLimit),
 })
 export type AuditRuleChanges = z.infer<typeof AuditRuleChanges>
+// Template links of one run with stored details: each problem target of a
+// repeated link once, with every state, the most pages that carry it and the
+// first page in report order that lists it. Most widespread first.
+export const repeatedRunLimit = 50
+export const RunRepeatedLink = RepeatedLink.extend({ urlId: UrlId })
+export type RunRepeatedLink = z.infer<typeof RunRepeatedLink>
 
 export const AuditStatsQuery = z.discriminatedUnion('part', [
   z.strictObject({ part: z.literal('series') }),
   z.strictObject({ part: z.literal('run'), auditId: AuditId }),
   z.strictObject({ part: z.literal('compare'), before: AuditId, after: AuditId }),
+  z.strictObject({ part: z.literal('repeated'), auditId: AuditId }),
   z.strictObject({
     part: z.literal('changes'),
     before: AuditId,
@@ -175,6 +259,12 @@ export const AuditStats = z.discriminatedUnion('part', [
   z.strictObject({ part: z.literal('run'), workspaceId: WorkspaceId, run: RunDetail }),
   AuditCompare.extend({ part: z.literal('compare') }),
   AuditRuleChanges.extend({ part: z.literal('changes') }),
+  z.strictObject({
+    part: z.literal('repeated'),
+    workspaceId: WorkspaceId,
+    auditId: AuditId,
+    links: z.array(RunRepeatedLink).max(repeatedRunLimit),
+  }),
 ])
 export type AuditStats = z.infer<typeof AuditStats>
 

@@ -14,7 +14,7 @@ import {
 } from '@crawlfoundry/contracts/audit-stats'
 import type { IssueRow } from './audit-issues.tsx'
 import { coverageLabel } from './audit-source.ts'
-import { Breakdown, Change, Meter, StackedRuns, percent } from './audit-statistics-charts.tsx'
+import { Breakdown, Change, Donut, Meter, RunAreas, percent } from './audit-statistics-charts.tsx'
 import {
   categories,
   gradeTone,
@@ -456,7 +456,6 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
             : []),
         ]}
       />
-      <p className="as-foot sub">{t('asLastRun', { date: auditTime(run.checkedAt, locale) })}</p>
     </Panel>
   )
 }
@@ -509,7 +508,10 @@ function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefin
           </div>
         ))}
       </div>
-      <Breakdown
+      <Donut
+        label={t('asOpenIssues')}
+        figure={percent(run.stats.checked - run.stats.affected, run.stats.checked, locale)}
+        caption={t('auNoFinding')}
         total={run.stats.checked}
         rows={[
           {
@@ -577,7 +579,7 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
   const shown = [...runs].sort((a, b) => a.checkedAt - b.checkedAt).slice(-12)
   const errors = run.findingCount - run.warningCount
   return (
-    <Panel className="as-card" title={t('asErrorsWarnings')}>
+    <Panel className="as-card as-runs" title={t('asErrorsWarnings')}>
       <div className="as-legend">
         <span>
           <span className="as-dot red" aria-hidden="true" />
@@ -591,8 +593,9 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
       {shown.length < 2 ? (
         <p className="as-empty sub">{t('asOneRun')}</p>
       ) : (
-        <StackedRuns
+        <RunAreas
           label={t('asErrorsWarnings')}
+          names={[t('errors'), t('warnings')]}
           runs={shown.map((r) => ({
             id: r.auditId,
             time: r.checkedAt,
@@ -681,7 +684,7 @@ function CategoryGrid({ run, rows }: { run: Live; rows: IssueRow[] }) {
                 openSite(site, '/audit', {
                   ansicht: 'findings',
                   report: run.auditId,
-                  rule: group.rules[0]?.rule,
+                  filter: group.kind.replace(/^auCat_/, ''),
                 })
               }
             >

@@ -87,7 +87,12 @@ export async function getAuditCrawlLog(
             health:
               row.checked === null || row.errors === null
                 ? null
-                : runHealth({ checked: row.checked, errors: row.errors }),
+                : runHealth({
+                    checked: row.checked,
+                    errors: row.errors,
+                    affected: row.affected,
+                    levels: row.levels,
+                  }),
             duration: took.get(row.auditId) ?? null,
           }
         })

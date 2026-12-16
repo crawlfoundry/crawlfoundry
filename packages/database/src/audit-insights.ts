@@ -88,7 +88,7 @@ export async function inventory(
   const result =
     await tx.execute(sql`SELECT data.insight_inventory(${s.site},${id},${focus},${filter.kind ?? 'all'},${filter.order ?? 'path'},
     ${filter.direction === 'desc'},${Number(filter.page ?? 1)},${filter.structure ?? 'all'},${filter.term ?? null},
-    ${filter.criterion ?? null},${filter.folder ?? null},false) AS value`)
+    ${filter.criterion ?? null},${filter.folder ?? null},false,${filter.markupType ?? null}::text) AS value`)
   const value = result.rows[0]?.value
   return value == null ? undefined : windowSchema.parse(value)
 }
@@ -102,7 +102,8 @@ export async function directories(
   if (query.structure === 'fields' && !files.includes('structured_profiles.sql')) return undefined
   const result =
     await tx.execute(sql`SELECT data.insight_inventory(${s.site},${id},NULL,${query.kind ?? 'all'},'path',true,
-    ${Number(query.page ?? 1)},${query.structure ?? 'all'},${query.term ?? null},${query.criterion ?? null},NULL,true) AS value`)
+    ${Number(query.page ?? 1)},${query.structure ?? 'all'},${query.term ?? null},${query.criterion ?? null},NULL,true,
+    ${query.markupType ?? null}::text) AS value`)
   const value = result.rows[0]?.value
   return value == null ? undefined : DirectoryWindow.parse(value)
 }

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { AuditId, OperationId } from '@crawlfoundry/contracts/access'
 import {
   CrawlLive,
+  CrawlPulse,
   CrawlLogPage,
   CrawlTimeline,
   crawlHistoryPageSize,
@@ -34,10 +35,26 @@ export async function timeline(tx: Tx, s: Scope, id: AuditId) {
   return value == null ? undefined : CrawlTimeline.parse(value)
 }
 
-export async function live(tx: Tx, s: Scope, id: OperationId) {
+// The live row (audit_live_template.sql) is validated on its own. A missing or
+// unreadable row leaves the live fields null, the journal figures stay.
+export async function live(tx: Tx, s: Scope, id: OperationId, now = Date.now()) {
   const result = await tx.execute(sql`SELECT jobs.crawl_live(${s.site},${id}) AS value`)
   const value = result.rows[0]?.value
-  return value == null ? null : CrawlLive.parse(value)
+  if (value == null) return null
+  const { pulse: stored, ...journal } = z.object({ pulse: z.unknown() }).loose().parse(value)
+  const pulse = CrawlPulse.safeParse(stored).data
+  return CrawlLive.parse({
+    ...journal,
+    active:
+      pulse?.active.map((request) => ({
+        ...request,
+        ms: Math.min(86_400_000, Math.max(0, now - request.startedAt)),
+      })) ?? null,
+    concurrency: pulse?.concurrency ?? null,
+    outcomes: pulse?.outcomes ?? null,
+    series: pulse?.series ?? null,
+    updatedAt: pulse?.at ?? null,
+  })
 }
 
 // The counts column is added by audit_run_stats.sql and read explicitly.
@@ -52,6 +69,8 @@ const HistoryRow = z.object({
   warningCount: z.number(),
   checked: z.number().nullable(),
   errors: z.number().nullable(),
+  affected: z.number().nullable(),
+  levels: z.object({ error: z.number(), warning: z.number(), notice: z.number() }).nullable(),
   rules: z.record(z.string(), z.number()).nullable(),
 })
 // Every run of the bound site, newest first, in pages.
@@ -67,6 +86,8 @@ export async function history(tx: Tx, s: Scope, before?: { checkedAt: number; au
       warningCount: a.warningCount,
       checked: sql<number | null>`(${stored}->>'checked')::int`,
       errors: sql<number | null>`(${stored}->>'errors')::int`,
+      affected: sql<number | null>`(${stored}->>'affected')::int`,
+      levels: sql<unknown>`${stored}->'levels'`,
       rules: sql<unknown>`${stored}->'rules'`,
     })
     .from(a)

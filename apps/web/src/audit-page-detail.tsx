@@ -20,6 +20,7 @@ import { SourceOpportunities, needsSources } from './audit-opportunities.tsx'
 import { PageStepper } from './audit-page-nav.tsx'
 import { PageChecks } from './audit-page-checks.tsx'
 import { PageTechnical } from './audit-page-technical.tsx'
+import { RepeatedLinks } from './audit-repeated-links.tsx'
 import { PageAssets } from './audit-page-assets.tsx'
 import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
@@ -473,6 +474,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         site.indicators?.search?.management?.permitted === true && (
           <InspectionForPage path={page.path} />
         )}
+      {detail === 'findings' && <RepeatedLinks links={facts?.links?.repeated} />}
       {detail === 'findings' &&
         (page.findings.length ? (
           <PageFindings findings={page.findings} auditId={auditId} version={run.ruleVersion} />

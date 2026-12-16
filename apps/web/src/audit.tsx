@@ -9,19 +9,19 @@ import { Rule } from '@crawlfoundry/contracts/evidence'
 import { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, Heading, Loading, Metric, Notice, Panel, Tabs } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
-import { displayDate, elapsed, usePage } from './context.ts'
+import { displayDate, usePage } from './context.ts'
 import { Status } from './dashboard.tsx'
 import { useEffect, useRef } from 'react'
 import { useSiteQuery } from './feature-state.tsx'
 import { AuditUnavailable } from './audit-state.tsx'
 import { AuditOverview } from './audit-overview.tsx'
-import { auditTime } from './audit-runs.tsx'
 import { AuditHistory } from './audit-history.tsx'
 import { AuditStatistics } from './audit-statistics.tsx'
 import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
 import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
+import { CrawlLive, CrawlRun, RunStrip } from './audit-crawl.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 
 function AuditFindingList({ result }: { result: AuditSummary }) {
@@ -199,7 +199,7 @@ function Report({ selected, result }: { selected: Section; result: AuditSummary 
         />
       )
     case 'history':
-      return <AuditHistory sample={false} />
+      return <AuditHistory />
     case 'statistik':
       return <AuditStatistics result={result} />
     case 'vergleich':
@@ -293,10 +293,9 @@ export function AuditPage() {
           run={result}
           source={monitor.data?.source ?? null}
           canRefresh={monitor.data?.canRefresh === true}
-          sample={false}
         />
       )
-    if (selected === 'history') return <AuditHistory sample={false} />
+    if (selected === 'history') return <AuditHistory />
     if (result) return <Report selected={selected} result={result} />
     if (search.url || search.rule || search.report || search.entry || search.cursor || search.position)
       return <AuditUnavailable />
@@ -342,13 +341,20 @@ export function AuditPage() {
           />
         </>
       )}
-      {current && selected !== 'history' && !pinned && <Progress job={current} />}
+      {current &&
+        selected !== 'history' &&
+        !pinned &&
+        (current.status === 'running' && !current.cancelRequested ? (
+          <RunStrip job={current} />
+        ) : (
+          <Progress job={current} />
+        ))}
       {content()}
     </div>
   )
 }
 function Stored({ operation }: { operation: Operation }) {
-  const { site, t, generation, client, locale, openSite } = usePage()
+  const { site, t, generation, client } = usePage()
   const auditId = operation.auditId
   const result = useQuery({
     queryKey: ['result', generation, site.workspaceId, site.accessRevision, auditId],
@@ -357,7 +363,15 @@ function Stored({ operation }: { operation: Operation }) {
     retry: false,
     gcTime: 0,
   })
-  if (!auditId) return <Progress job={operation} />
+  if (!auditId)
+    return operation.status === 'running' ? (
+      <>
+        {operation.cancelRequested && <Progress job={operation} />}
+        <CrawlLive operationId={operation.operationId} job={operation} />
+      </>
+    ) : (
+      <Progress job={operation} />
+    )
   if (result.isError)
     return (
       <Notice
@@ -376,34 +390,7 @@ function Stored({ operation }: { operation: Operation }) {
   if (!result.data) return <Loading label={t('loading')} />
   if (result.data.auditId !== auditId || result.data.workspaceId !== site.workspaceId)
     return <AuditUnavailable />
-  return (
-    <>
-      <Panel
-        title={t('auRunTitle')}
-        tools={
-          <Button
-            variant="link"
-            icon="right"
-            onClick={() => openSite(site, '/audit', { report: auditId })}
-          >
-            {t('auOpenRunProfile')}
-          </Button>
-        }
-      >
-        <dl className="facts">
-          <dt>{t('started')}</dt>
-          <dd>{auditTime(operation.createdAt, locale)}</dd>
-          <dt>{t('checkedAt')}</dt>
-          <dd>{auditTime(result.data.checkedAt, locale)}</dd>
-          <dt>{t('auTimeToCapture')}</dt>
-          <dd>
-            {elapsed(operation.createdAt, result.data.checkedAt, locale)} · {t('auRunTimeHint')}
-          </dd>
-        </dl>
-      </Panel>
-      <Summary result={result.data} />
-    </>
-  )
+  return <CrawlRun operation={operation} result={result.data} />
 }
 export function RunPage() {
   const { search, site, t, locale, generation, go, client, openSite } = usePage()

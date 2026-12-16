@@ -15,6 +15,7 @@
     "./audit-insights": "./src/routes/audit-insights.ts",
     "./audit-stats": "./src/routes/audit-stats.ts",
     "./audit-crawl-log": "./src/routes/audit-crawl-log.ts",
+    "./audit-performance": "./src/routes/audit-performance.ts",
     "./audit": "./src/routes/audit.ts",
     "./settings": "./src/routes/settings.ts",
     "./session": "./src/routes/session.ts",

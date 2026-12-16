@@ -470,6 +470,12 @@ const rootRoute = createRootRoute({
 const routeTree = rootRoute.addChildren(
   routes.map((path) => createRoute({ getParentRoute: () => rootRoute, path })),
 )
+// The hash history appends a page query to the last hash parameter, so
+// "/?x=1#/audit?site=id" read the site as "id?x=1" and every view of that
+// document, also after going back to it, reported an unavailable target.
+// All app state lives in the hash, so the page query is dropped once on boot.
+if (window.location.search)
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash)
 const router = createRouter({
   routeTree,
   history: createHashHistory(),

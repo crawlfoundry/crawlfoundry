@@ -5,11 +5,14 @@ import { checkServerIdentity, rootCertificates } from 'node:tls'
 import {
   ImageType,
   imagePreviewBytes,
+  responseHeaders,
+  responseValueLimit,
   sniffImage,
   throttlePauseLimit,
   verificationPath,
   type Fetched,
   type FetchJob,
+  type PageResponse,
 } from '@crawlfoundry/contracts/fetch'
 
 type PageHeaders = Pick<Extract<Fetched, { ok: true }>, 'csp' | 'robots'>
@@ -21,6 +24,8 @@ export type Reply = {
   body: string
   retryAfter?: number
   security?: number
+  // A page answer: the fixed header selection, time to the headers and size.
+  response?: PageResponse
   // An image preview: the proven type and the bytes, held in memory only.
   image?: { type: ImageType; data: Buffer }
 } & PageHeaders
@@ -93,7 +98,9 @@ export function securityHeaders(fields: IncomingMessage['headersDistinct']): num
   const mask =
     (present('strict-transport-security') ? 1 : 0) |
     (present('content-security-policy') ? 2 : 0) |
-    (fields['x-content-type-options']?.some((value) => value.trim().toLowerCase() === 'nosniff') ? 4 : 0) |
+    (fields['x-content-type-options']?.some((value) => value.trim().toLowerCase() === 'nosniff')
+      ? 4
+      : 0) |
     (present('x-frame-options') ? 8 : 0) |
     (present('referrer-policy') ? 16 : 0)
   // Absent means none present, so a reply without security headers stays unchanged.
@@ -102,6 +109,33 @@ export function securityHeaders(fields: IncomingMessage['headersDistinct']): num
 function security(fields: IncomingMessage['headersDistinct']) {
   const mask = securityHeaders(fields)
   return mask ? { security: mask } : {}
+}
+// The fixed header selection of a page answer and its size on the wire. Values
+// stay printable ASCII and are cut at responseValueLimit. Anything else is omitted.
+export function pageResponse(message: IncomingMessage, bodyBytes: number, ttfb: number): PageResponse {
+  const response: PageResponse = {
+    ttfb: Math.min(86_400_000, Math.max(0, Math.round(ttfb))),
+    transferred: 0,
+  }
+  for (const [key, name] of Object.entries(responseHeaders) as [
+    keyof typeof responseHeaders,
+    string,
+  ][]) {
+    const joined = message.headersDistinct[name]?.join(', ').trim()
+    if (!joined || !/^[\x20-\x7e]+$/.test(joined)) continue
+    const value = joined.slice(0, responseValueLimit).trimEnd()
+    if (value) response[key] = value
+  }
+  const raw = message.rawHeaders
+  let head =
+    Buffer.byteLength(
+      'HTTP/' + message.httpVersion + ' ' + message.statusCode + ' ' + (message.statusMessage ?? ''),
+      'latin1',
+    ) + 4
+  for (let i = 0; i + 1 < raw.length; i += 2)
+    head += Buffer.byteLength((raw[i] ?? '') + ': ' + (raw[i + 1] ?? ''), 'latin1') + 2
+  response.transferred = Math.min(2_097_152, head + bodyBytes)
+  return response
 }
 function pageHeaders(fields: IncomingMessage['headersDistinct']): PageHeaders {
   const csp = fields['content-security-policy']
@@ -136,7 +170,10 @@ export async function readResponse(
   policy: boolean,
   resource?: FetchJob['resource'],
   verification = false,
+  // performance.now() when the request was sent. Only then a page records its answer.
+  sent?: number,
 ): Promise<Reply> {
+  const ttfb = sent === undefined ? undefined : performance.now() - sent
   const status = message.statusCode ?? 0
   const maximum = verification ? 66 : 524288
   try {
@@ -174,11 +211,15 @@ export async function readResponse(
     )
       throw new Refused('unsupported')
     if (Number(message.headers['content-length'] ?? 0) > maximum) throw new Refused('oversize')
+    const body = await boundedText(message, maximum)
+    const page = !policy && !resource && !verification
     return {
       status,
-      body: await boundedText(message, maximum),
-      ...(!policy && !resource && !verification && pageHeaders(message.headersDistinct)),
-      ...(!policy && !resource && !verification && security(message.headersDistinct)),
+      body,
+      ...(page && pageHeaders(message.headersDistinct)),
+      ...(page && security(message.headersDistinct)),
+      ...(page &&
+        ttfb !== undefined && { response: pageResponse(message, Buffer.byteLength(body), ttfb) }),
     }
   } finally {
     message.destroy()
@@ -189,6 +230,7 @@ export async function readResponse(
 // HTTP Host and TLS name. No cookies, proxy environment or inherited credentials.
 export const pinnedRequest: Send = (target, address, policy, signal, contact, resource) =>
   new Promise((resolve, reject) => {
+    const sent = performance.now()
     const secure = target.protocol === 'https:'
     const send = secure ? https : http
     const request = send(
@@ -234,7 +276,7 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
           : {}),
       },
       (message) => {
-        readResponse(message, policy, resource, target.pathname === verificationPath).then(
+        readResponse(message, policy, resource, target.pathname === verificationPath, sent).then(
           resolve,
           reject,
         )

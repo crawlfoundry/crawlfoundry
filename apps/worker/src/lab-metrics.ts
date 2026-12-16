@@ -636,12 +636,25 @@ export async function measureLab(
 // stores them after publication. A run that never publishes is dropped later.
 type Capture = { origin: string; at: number; pages: Map<string, PageResources> }
 const captures = new Map<string, Capture>()
+// measure returns the counts in column order for the crawl journal. restore
+// takes them back for a page a continued run replays from that journal.
+const counts = (value: unknown): value is number[] =>
+  Array.isArray(value) &&
+  value.length === 11 &&
+  value.every((n) => Number.isInteger(n) && n >= 0 && n <= 32767)
 export function capturePerformance(effectId: string, origin: string) {
   for (const [key, old] of captures) if (Date.now() - old.at > 6 * 3_600_000) captures.delete(key)
   const capture: Capture = { origin, at: Date.now(), pages: new Map() }
   captures.set(effectId, capture)
-  return (path: string, html: string) => {
-    capture.pages.set(path, rules.pageResources(html, capture.origin))
+  return {
+    measure: (path: string, html: string) => {
+      const found = rules.pageResources(html, capture.origin)
+      capture.pages.set(path, found)
+      return auditPerformance.counts(found)
+    },
+    restore: (path: string, resources: unknown) => {
+      if (counts(resources)) capture.pages.set(path, auditPerformance.resources(resources))
+    },
   }
 }
 export function dropPerformance(effectId: string) {

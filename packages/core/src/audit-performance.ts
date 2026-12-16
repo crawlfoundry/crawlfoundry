@@ -5,6 +5,7 @@ import {
   PerformanceSettings,
   PerformanceSettingsInput,
   labPages,
+  LabMeasurement,
   labStatus,
   performancePageSize,
   resourceKeys,
@@ -257,6 +258,9 @@ const bounds = {
 } as const
 
 type Loaded = NonNullable<Awaited<ReturnType<typeof stored.rows>>>
+type Transfer = LabMeasurement['transfer']
+const transferOf = (lab: Loaded['rows'][number][6]): Transfer | null =>
+  (lab?.[0] === 'measured' && LabMeasurement.shape.transfer.safeParse(lab[7]).data) || null
 function toRows(data: Loaded): PerformanceRow[] {
   return data.rows.map(([urlId, path, status, elapsed, htmlBytes, counts, lab]) => ({
     urlId: UrlId.parse(urlId),
@@ -274,8 +278,24 @@ function toRows(data: Loaded): PerformanceRow[] {
       tbt: lab[4],
       fcp: lab[5],
       ttfb: lab[6],
+      weight: transferOf(lab)?.total ?? null,
     },
   }))
+}
+// Mean bytes per measured page and resource type over the lab sample.
+function meanTransfer(data: Loaded): Transfer | null {
+  const measured = data.rows.flatMap((row) => {
+    const transfer = transferOf(row[6])
+    return transfer ? [transfer] : []
+  })
+  if (!measured.length) return null
+  const keys = Object.keys(measured[0]!) as (keyof Transfer)[]
+  return Object.fromEntries(
+    keys.map((key) => [
+      key,
+      Math.round(measured.reduce((sum, transfer) => sum + transfer[key], 0) / measured.length),
+    ]),
+  ) as Transfer
 }
 const blockingOf = (row: PerformanceRow) =>
   row.resources ? row.resources.blockingScripts + row.resources.blockingStyles : null
@@ -356,6 +376,7 @@ export function summarize(data: Loaded, rows = toRows(data)): PerformanceSummary
         measured.map((row) => row.lab?.ttfb ?? null),
         bounds.ttfb,
       ),
+      transfer: meanTransfer(data),
     },
   }
 }

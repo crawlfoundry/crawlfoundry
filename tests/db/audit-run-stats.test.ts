@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { AuditStatsQuery } from '@crawlfoundry/contracts/audit-stats'
+import { AuditStatsQuery, runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { getAuditStats, getOperation, organizationAudits, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
@@ -135,7 +135,12 @@ await test('stored run figures keep statistics and comparisons after page detail
   const rowA = table.rows.find((r) => r.workspaceId === a)
   assert.equal(rowA?.latest?.auditId, fourth)
   assert.equal(rowA?.previous?.auditId, third)
-  assert.equal(rowA?.latest?.health, 100)
+  // Every page of the newest run still has findings, such as a missing
+  // description, so its health follows the stored figures and stays below 100.
+  const newest = await ask({ part: 'run', auditId: fourth })
+  assert.ok(newest.part === 'run' && newest.run.stats)
+  assert.equal(rowA?.latest?.health, runHealth(newest.run.stats))
+  assert.equal(rowA?.latest?.health, 70)
   assert.ok(table.rows.some((r) => r.workspaceId === b && r.latest === null))
   const limited = await organizationAudits(t.app, reader, org)
   assert.deepEqual(

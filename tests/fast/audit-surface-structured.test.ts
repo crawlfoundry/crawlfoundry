@@ -54,8 +54,13 @@ await test('JSON-LD keeps only allowlisted labels and counts from arrays, nested
     skipped: 0,
     unknown: 1,
     types: ['Offer', 'Product', 'Review'],
+    counts: { Offer: 1, Product: 2, Review: 1 },
     profiles: { version: 1, checked: 0, limited: 2, affected: 0, hints: {} },
   })
+  assert.equal(
+    StructuredFacts.safeParse({ ...facts.structured, counts: { Offer: 1, Product: 2 } }).success,
+    false,
+  )
   assert.equal(
     StructuredFacts.safeParse({ ...facts.structured, types: ['custom-class'] }).success,
     false,
@@ -352,8 +357,11 @@ await test('technical HTML observations keep bounded counts without external, se
     // Rule set 5: the delivered size and the language link back to the page itself.
     bytes: facts.technical?.bytes,
     selfAlternate: true,
+    // The crawl records the response time of every measured page.
+    elapsed: facts.technical?.elapsed,
   })
   assert.ok((facts.technical?.bytes ?? 0) > [...title].length)
+  assert.ok(Number.isInteger(facts.technical?.elapsed) && (facts.technical?.elapsed ?? -1) >= 0)
   assert.equal(facts.noindex, true)
   assert.equal(facts.missingAlt, 1)
   assert.ok(facts.title && facts.title.length <= 160 && facts.title.length > 155)

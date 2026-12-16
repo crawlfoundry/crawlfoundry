@@ -174,6 +174,9 @@ export const PerformanceRow = z.strictObject({
       tbt: ms.nullable(),
       fcp: ms.nullable(),
       ttfb: ms.nullable(),
+      // Page weight: every byte the lab transferred for the page. Null when
+      // not measured or stored before audit_live_template.sql.
+      weight: bytes.nullable(),
     })
     .nullable(),
 })
@@ -192,6 +195,9 @@ const Lab = z.strictObject({
   tbt: Distribution,
   fcp: Distribution,
   ttfb: Distribution,
+  // Mean bytes per measured page by resource type over the lab sample. Null
+  // without a measured page that recorded them.
+  transfer: LabMeasurement.shape.transfer.nullable(),
 })
 
 export const PerformanceSummary = z.strictObject({

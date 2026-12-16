@@ -230,6 +230,8 @@ export const files = [
   'audit_crawl_read.sql',
   'audit_rule_template.sql',
   'audit_performance.sql',
+  'audit_data_gaps.sql',
+  'audit_live_template.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

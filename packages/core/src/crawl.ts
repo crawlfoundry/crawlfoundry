@@ -1,8 +1,15 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { z } from 'zod'
 import type { CrawlChoice, CrawlMode, CrawlStop } from '@crawlfoundry/contracts/audit'
+import {
+  crawlPulseEvery,
+  crawlSeriesPoints,
+  type CrawlPulse,
+  type CrawlSeriesPoint,
+} from '@crawlfoundry/contracts/audit-crawl-log'
 import { CrawlData, runLinkLimit, type Edge, type PageRecord } from '@crawlfoundry/contracts/evidence'
 import {
+  crawlConnections,
   depthLimit,
   throttlePauseLimit,
   withinCrawl,
@@ -53,6 +60,7 @@ type Failure = z.infer<typeof FetchFailure>
 // only from them. An analysis exists for an in-scope 200 page seen for the first
 // time, 'oversize' when its markup exceeded the parser budget. `at` (UTC ms), `ms`
 // and `tries` describe the final request and feed the per-page request log.
+// `resources` are the counts measure returned, kept for a replay.
 export type Observation =
   | { ok: false; reason: Failure }
   | {
@@ -64,6 +72,7 @@ export type Observation =
       at?: number
       ms?: number
       tries?: number
+      resources?: unknown
     }
 type SitemapResult = { paths: ReadonlySet<string>; limited: boolean } | { denied: true }
 type StoredSitemap = { paths: string[]; limited: boolean } | { denied: true }
@@ -101,8 +110,13 @@ export type Discovery = {
   fallback?: (() => Promise<SitemapResult>) | undefined
   // Total pause per mode for rate limits. Defaults to throttleBudget.
   pauseBudget?: number | undefined
-  // Receives the HTML of each freshly analyzed page, for resource counts.
-  measure?: ((path: string, html: string) => void) | undefined
+  // Receives the HTML of each freshly analyzed page and returns its resource
+  // counts. The journal keeps them, and a replayed page hands them to restore.
+  measure?: ((path: string, html: string) => unknown) | undefined
+  restore?: ((path: string, resources: unknown) => void) | undefined
+  // Receives the live state about every crawlPulseEvery ms while the crawl runs.
+  // A slow or failed write is skipped and never stops the crawl.
+  pulse?: ((state: CrawlPulse) => Promise<unknown>) | undefined
 }
 // [fetched at (UTC ms), duration (ms), redirects, tries] of each report page in order.
 // Null for a page replayed from a journal written before the log existed.
@@ -137,6 +151,18 @@ const stopRank: Record<CrawlStop, number> = {
   throttled: 3,
 }
 export const journalAbove = 25
+// Adds a point of the live series. Points stay at least `spacing` ms apart, the
+// newest one follows the crawl. Above the limit every second point goes and the
+// spacing doubles, so the series covers the whole run. Returns the spacing.
+export function addPoint(series: CrawlSeriesPoint[], point: CrawlSeriesPoint, spacing: number) {
+  const before = series.at(-2)
+  if (series.length > 1 && before && point.at - before.at < spacing) series[series.length - 1] = point
+  else series.push(point)
+  if (series.length <= crawlSeriesPoints) return spacing
+  const kept = series.filter((_, index) => index % 2 === 0 || index === series.length - 1)
+  series.splice(0, series.length, ...kept)
+  return spacing * 2
+}
 export function checkpointDue(pages: number, saved: number, limit: number) {
   if (pages <= saved) return false
   if (limit > journalAbove) return pages === 1
@@ -353,6 +379,41 @@ export async function collect(
   let streak = 0
   let resumeAt = 0
   let fellBack = false
+  // Live state: requests in flight, cumulative outcomes and the thinned series.
+  const active = new Map<Promise<unknown>, { path: string; at: number }>()
+  const outcomes = { ok: 0, redirected: 0, errors: 0, failed: 0 }
+  const series: CrawlSeriesPoint[] = []
+  let spacing = 1000
+  let brake: 'rate_limit' | 'crawl_delay' | null = null
+  const pulse = discovery.pulse
+  let pulsing: Promise<unknown> | undefined
+  const beat = () => {
+    if (!pulse || pulsing) return
+    const now = Date.now()
+    const slowed = now < resumeAt || window < parallel
+    const most = crawlConnections.maximum
+    const state: CrawlPulse = {
+      v: 1,
+      at: now,
+      active: [...active.values()]
+        .slice(0, most)
+        .map(({ path, at }) => ({ path: path.slice(0, 600), startedAt: at })),
+      concurrency: {
+        current: Math.min(window, most),
+        maximum: Math.min(parallel, most),
+        limited: slowed ? (brake ?? 'rate_limit') : null,
+      },
+      outcomes: { ...outcomes },
+      series: series.slice(),
+    }
+    pulsing = pulse(state)
+      .catch(() => undefined)
+      .finally(() => {
+        pulsing = undefined
+      })
+  }
+  const timer = pulse ? setInterval(beat, crawlPulseEvery) : undefined
+  timer?.unref()
   // Replay continues an earlier attempt of the same effect in identical order.
   // The first mismatch ends replay. Later positions are fetched and recorded.
   let seq = 0
@@ -435,7 +496,8 @@ export async function collect(
       at,
       ms: Math.round(performance.now() - started),
     }))
-    pending.catch(() => undefined)
+    active.set(pending, { path, at })
+    pending.finally(() => active.delete(pending)).catch(() => undefined)
     return pending
   }
   const prefetch = (from: number) => {
@@ -487,6 +549,7 @@ export async function collect(
       let observed =
         prior && 'path' in prior && prior.path === path ? decode(prior.observation) : undefined
       if (!observed) stopReplay()
+      const fromJournal = !!observed
       let tries = 0
       while (!observed) {
         const pending = inflight.get(path) ?? request(path)
@@ -498,6 +561,7 @@ export async function collect(
         if (!reply.ok && reply.reason === 'throttled') {
           // Fewer parallel requests, then a pause. A strict crawl delay only paces.
           streak = 0
+          brake = reply.paced ? 'crawl_delay' : 'rate_limit'
           window = reply.paced ? 1 : Math.max(1, Math.floor(window / 2))
           const now = Date.now()
           // The gateway already chose Retry-After or its doubling backoff.
@@ -539,6 +603,7 @@ export async function collect(
           observed = { ok: false, reason: reply.reason === 'throttled' ? 'unreachable' : reply.reason }
         else {
           let analysis: Analysis | 'oversize' | undefined
+          let resources: unknown
           if (reply.status === 200 && withinCrawl(scope, reply.path) && !visited.has(reply.path)) {
             try {
               analysis = analyze(reply.html, origin, reply.path, reply.robots, scope)
@@ -547,8 +612,9 @@ export async function collect(
               if (technical) {
                 technical.elapsed = Math.min(86_400_000, reply.elapsed ?? ms)
                 if (reply.headers !== undefined) technical.headers = reply.headers
+                if (reply.response) technical.response = reply.response
               }
-              discovery.measure?.(reply.path, reply.html)
+              resources = discovery.measure?.(reply.path, reply.html)
             } catch (error) {
               if (!(error instanceof PageBudgetExceeded)) throw error
               analysis = 'oversize'
@@ -561,6 +627,7 @@ export async function collect(
             status,
             redirects: hops,
             ...(analysis && { analysis }),
+            ...(resources !== undefined && { resources }),
             at,
             ms,
             tries,
@@ -574,12 +641,32 @@ export async function collect(
         continue
       }
       checked++
+      const planned = Math.min(paths.size - dropped.size, limit)
+      if (!observed.ok) outcomes.failed++
+      else if (observed.status >= 400) outcomes.errors++
+      else if (observed.redirects > 0) outcomes.redirected++
+      else outcomes.ok++
+      // A replayed failure carries no time. Its counts join the next point.
+      const done =
+        observed.ok && observed.at !== undefined ? observed.at + (observed.ms ?? 0) : undefined
+      const pointAt = done ?? (fromJournal ? undefined : Date.now())
+      if (pointAt !== undefined && pointAt > 0)
+        spacing = addPoint(
+          series,
+          {
+            at: pointAt,
+            planned,
+            ok: outcomes.ok + outcomes.redirected,
+            failed: outcomes.errors + outcomes.failed,
+          },
+          spacing,
+        )
       await record({
         v: ruleVersion,
         path,
         observation: encode(observed),
         checked,
-        planned: Math.min(paths.size - dropped.size, limit),
+        planned,
       })
       signal.throwIfAborted()
       const reply = observed
@@ -650,6 +737,8 @@ export async function collect(
       if (trimmed) note('skipped', true)
       pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
       log.push(entry)
+      // A replayed page gets the resource counts its first fetch measured.
+      if (fromJournal && reply.resources !== undefined) discovery.restore?.(reply.path, reply.resources)
       // Only a links run follows links. Sitemap and list runs keep them as evidence.
       if (mode === 'links')
         for (const link of links) {
@@ -706,6 +795,9 @@ export async function collect(
     }
   } finally {
     ahead.abort()
+    clearInterval(timer)
+    // No live state is written after the crawl returned.
+    await pulsing
   }
   const details = finalize(pages, edges, visited, signals, redirects, resolve, sitemaps)
   // Without a further candidate the loop ends before its next checkpoint.
