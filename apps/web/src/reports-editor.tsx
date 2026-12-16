@@ -5,7 +5,7 @@ import {
   Check,
   Dialog,
   Field,
-  Heading,
+  PageHeader,
   Loading,
   Notice,
   Panel,
@@ -159,7 +159,7 @@ function TaskReport() {
         <div>
           <ReportsBack />
         </div>
-        <Heading title={t('rpCreate')} subtitle={site.domain} />
+        <PageHeader title={t('rpCreate')} />
         {target.success ? (
           <ResultPanel query={query}>{() => <Notice title={t('apReportMissing')} />}</ResultPanel>
         ) : (
@@ -231,7 +231,7 @@ function WebsiteReport() {
         <div>
           <ReportsBack />
         </div>
-        <Heading title={t('rpCreate')} subtitle={site.domain} />
+        <PageHeader title={t('rpCreate')} />
         {sources.problems}
         {sources.hints}
         {sources.loading ? <Loading label={t('loading')} /> : <NoReadings />}
@@ -492,9 +492,8 @@ function Editor({
       <div>
         <ReportsBack disabled={pending} />
       </div>
-      <Heading
+      <PageHeader
         title={t(heading)}
-        subtitle={site.domain + ' · ' + t('rpStatic')}
         actions={
           <>
             {ready && (

@@ -3,12 +3,15 @@ import type { AuditSummary, SiteCrawl } from '@crawlfoundry/contracts/audit'
 import { exportPageLimit } from '@crawlfoundry/contracts/audit'
 import { auditPageLimit, defaultPageLimit } from '@crawlfoundry/contracts/fetch'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Dialog, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Icon, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
-import { displayDate, underway, usePage } from './context.ts'
+import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { Start, type useStartState } from './start.tsx'
 import { AuditExport } from './audit-export.tsx'
+import { RunCounter, runEnd } from './audit-crawl.tsx'
+import { grade, gradeTone, useAuditStats } from './audit-statistics-data.tsx'
+import { runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { FileSelection } from './static-export.tsx'
 import type { ExportSelection } from './first-audit-files.ts'
 import {
@@ -24,22 +27,14 @@ type State = ReturnType<typeof useStartState>
 
 // Header actions of the Site Audit: export, displayed run, then the new crawl or its progress.
 export function AuditActions({ state, result }: { state: State; result: AuditSummary | null }) {
-  const { site, t, openSite } = usePage()
+  const { site } = usePage()
   const running = site.operations.find((job) => underway(job.status))
   return (
     <>
-      {result && <AuditExport key={result.auditId} result={result} />}
       <RunPicker shown={result?.auditId} />
+      {result && <AuditExport key={result.auditId} result={result} />}
       {running ? (
-        <Button
-          variant="primary"
-          icon="loading"
-          onClick={() => openSite(site, '/lauf', { job: running.operationId, from: 'history' })}
-        >
-          {running.progress && running.status === 'running'
-            ? t('crProgress', running.progress)
-            : t(running.status)}
-        </Button>
+        <RunCounter job={running} />
       ) : site.offline ? (
         <NewCrawl state={state} />
       ) : (
@@ -49,25 +44,60 @@ export function AuditActions({ state, result }: { state: State; result: AuditSum
   )
 }
 
-// Date and run number of every completed run known to the overview. Newest first.
+// Every completed run known to the overview, newest first. Closed it shows
+// only the run number and the Health Score of the shown run, the open list
+// names date, time, pages and status.
 function RunPicker({ shown }: { shown: AuditId | undefined }) {
   const { site, t, locale, openSite } = usePage()
+  const series = useAuditStats({ part: 'series' }, !!shown)
   const runs = site.operations.filter((job) => job.status === 'completed' && job.auditId)
   if (!shown || !runs.length) return null
   const total = Math.max(site.counts?.completed ?? 0, runs.length)
-  const options = runs.map((job, index) => ({
-    value: job.auditId as string,
-    label: t('crRun', { number: total - index, date: displayDate(job.createdAt, locale) }),
-  }))
-  if (!options.some((option) => option.value === shown))
-    options.unshift({ value: shown, label: t('crRunOlder') })
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const points = new Map(series.data?.runs.map((run) => [run.auditId as string, run]))
+  const options = runs.map((job, index) => {
+    const point = points.get(job.auditId as string)
+    const pages = point?.pagesChecked
+    return {
+      value: job.auditId as string,
+      number: total - index,
+      label: [
+        t('crRunNumber', { number: total - index }),
+        when.format(job.createdAt),
+        pages === undefined ? null : t('crRunPages', { count: pages }),
+        // The end of the run tells runs of different size apart.
+        point?.extent ? runEnd(point.extent, t, locale).text : t(job.status),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }
+  })
+  const current = options.find((option) => option.value === shown)
+  if (!current) options.unshift({ value: shown, number: 0, label: t('crRunOlder') })
+  const point = points.get(shown)
+  const health = point?.stats ? runHealth(point.stats) : null
   return (
-    <Select
-      label={t('crRunLabel')}
-      value={shown}
-      options={options}
-      change={(id) => openSite(site, '/audit', { report: id === site.latest?.auditId ? undefined : id })}
-    />
+    <label className="run-picker">
+      <span className="run-face" aria-hidden="true">
+        {current ? t('crRunNumber', { number: current.number }) : t('crRunOlder')}
+        {health !== null && <span className={'run-score ' + gradeTone[grade(health)]}>{health}</span>}
+        <Icon name="expand" />
+      </span>
+      <select
+        aria-label={t('crRunLabel') + (health !== null ? ' · ' + t('asHealth') + ' ' + health : '')}
+        value={shown}
+        onChange={(event) => {
+          const id = event.currentTarget.value
+          openSite(site, '/audit', { report: id === site.latest?.auditId ? undefined : id })
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 

@@ -365,10 +365,7 @@
   .vis-prompts :is(th, td):nth-child(2) {
     width: 56%;
   }
-  .visibility-report .page-heading .actions,
-  .visibility-report .page-heading .actions .btn.primary {
-    width: 100%;
-  }
+
   .vis-explorer .field.search input {
     font-size: 16px;
     padding: 4px;

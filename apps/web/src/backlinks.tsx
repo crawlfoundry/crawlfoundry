@@ -5,7 +5,7 @@ import {
   DataTable,
   Dialog,
   Field,
-  Heading,
+  PageHeader,
   Icon,
   Notice,
   Panel,
@@ -959,21 +959,23 @@ export function Backlinks() {
         : 'website'
   return (
     <div className="stack">
-      <Heading title={t('blTitle')} subtitle={t('blIntro')} />
-      <Tabs<'website' | 'market' | 'searchGap'>
-        label={t('blInventories')}
-        selected={view}
-        items={[
-          { id: 'website', label: t('blSiteLinks') },
-          { id: 'market', label: t('blMarketLinks') },
-          { id: 'searchGap', label: t('blSearchGap') },
-        ]}
-        change={(id) => {
-          if (id !== view)
-            openSite(site, '/backlinks', {
-              ...linkContext(search),
-              ansicht: id === 'market' ? 'links' : id === 'searchGap' ? 'seiten' : undefined,
-            })
+      <PageHeader<'website' | 'market' | 'searchGap'>
+        title={t('blTitle')}
+        tabs={{
+          label: t('blInventories'),
+          selected: view,
+          items: [
+            { id: 'website', label: t('blSiteLinks') },
+            { id: 'market', label: t('blMarketLinks') },
+            { id: 'searchGap', label: t('blSearchGap') },
+          ],
+          change: (id) => {
+            if (id !== view)
+              openSite(site, '/backlinks', {
+                ...linkContext(search),
+                ansicht: id === 'market' ? 'links' : id === 'searchGap' ? 'seiten' : undefined,
+              })
+          },
         }}
       />
       {view === 'searchGap' ? (

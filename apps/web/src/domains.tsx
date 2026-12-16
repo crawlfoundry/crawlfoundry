@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from 'react'
-import { Badge, Button, Dialog, Field, Heading, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { Market, comparisonLimit, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 import type { Settings } from '@crawlfoundry/contracts/settings'
@@ -553,9 +553,8 @@ export function Domains() {
   const record = useDocument('competitor', search.entry)
   return (
     <div className="stack">
-      <Heading
+      <PageHeader
         title={t('competition')}
-        subtitle={t('dmIntro')}
         actions={
           search.entry && (
             <Button icon="left" onClick={() => openSite(site, '/domains')}>

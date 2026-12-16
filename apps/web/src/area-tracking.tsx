@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Heading, Notice, Select } from '@crawlfoundry/ui'
+import { Button, PageHeader, Notice, Select } from '@crawlfoundry/ui'
 import {
   AreaInfo,
   DocumentId,
@@ -333,9 +333,8 @@ function Catalog({ range }: { range: Range }) {
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
   return (
     <div className="stack ar-tracking">
-      <Heading
+      <PageHeader
         title={t('arTitle')}
-        subtitle={t('arIntro')}
         actions={
           site.canStart && (
             <div className="feature-row">

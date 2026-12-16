@@ -29,6 +29,7 @@ export function inventoryFilters(search: Search, structured: boolean) {
     criterion: search.auditCriterion,
     folder: search.auditFolder,
     structure: structured ? StructureFilter.catch('all').parse(search.filter) : undefined,
+    markupType: structured ? search.markup : undefined,
   } as const
 }
 

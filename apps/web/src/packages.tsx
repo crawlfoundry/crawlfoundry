@@ -8,7 +8,7 @@ import {
   type Decision,
   type ProofValue,
 } from '@crawlfoundry/contracts/evidence'
-import { Badge, Button, Dialog, Field, Heading, Notice, Panel, Icon } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Field, PageHeader, Notice, Panel, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { displayDate, statusTone, usePage } from './context.ts'
 import { deadline, finding } from './action-data.ts'
@@ -502,9 +502,8 @@ export function WorkPage() {
           {t(search.job ? 'run' : search.from === 'activity' ? 'orgActivity' : 'acTitle')}
         </Button>
       </div>
-      <Heading
+      <PageHeader
         title={t('singlePackage')}
-        subtitle={site.domain}
         actions={
           query.data?.kind === 'search' ? undefined : (
             <Button icon="audit" onClick={() => openSite(site, '/audit')}>

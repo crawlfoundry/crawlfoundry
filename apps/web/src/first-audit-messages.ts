@@ -360,5 +360,10 @@ export const firstAuditMessages = {
   crProgress: ['{checked} / {planned} Seiten', '{checked} / {planned} pages'],
   crRun: ['Lauf {number} · {date}', 'Run {number} · {date}'],
   crRunOlder: ['Älterer Lauf', 'Older run'],
+  crRunNumber: ['Lauf {number}', 'Run {number}'],
+  crRunPages: [
+    '{count, plural, one {# Seite} other {# Seiten}}',
+    '{count, plural, one {# page} other {# pages}}',
+  ],
   crRunLabel: ['Angezeigter Lauf', 'Displayed run'],
 } as const

@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { AuditSummary, Operation } from '@crawlfoundry/contracts/audit'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Heading, Loading, Metric, Notice, Panel, Tabs } from '@crawlfoundry/ui'
+import { Badge, Button, Loading, Metric, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { Status } from './dashboard.tsx'
@@ -21,7 +21,7 @@ import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
 import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
-import { CrawlLive, CrawlRun, RunStrip } from './audit-crawl.tsx'
+import { CrawlLive, CrawlRun, LiveLine } from './audit-crawl.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 
 function AuditFindingList({ result }: { result: AuditSummary }) {
@@ -320,12 +320,12 @@ export function AuditPage() {
   return (
     <div className="stack audit-screen">
       {!detail && (
-        <>
-          <Heading title={t('audit')} actions={<AuditActions state={start} result={result} />} />
-          <Tabs
-            label={t('audit')}
-            selected={selected}
-            items={[
+        <PageHeader
+          title={t('audit')}
+          tabs={{
+            label: t('audit'),
+            selected,
+            items: [
               { id: 'summary', label: t('overview') },
               { id: 'findings', label: t('findings'), ...count(result?.findingCount) },
               { id: 'urls', label: t('auditPages'), ...count(result?.pagesChecked) },
@@ -336,19 +336,16 @@ export function AuditPage() {
               ...(canInspect ? [{ id: 'index' as const, label: t('giTitle') }] : []),
               { id: 'vergleich', label: t('asTabCompare') },
               { id: 'history', label: t('auCrawls') },
-            ]}
-            change={change}
-          />
-        </>
+            ],
+            change,
+          }}
+          actions={<AuditActions state={start} result={result} />}
+          status={current?.status === 'running' && <LiveLine job={current} />}
+        />
       )}
-      {current &&
-        selected !== 'history' &&
-        !pinned &&
-        (current.status === 'running' && !current.cancelRequested ? (
-          <RunStrip job={current} />
-        ) : (
-          <Progress job={current} />
-        ))}
+      {current && selected !== 'history' && !pinned && current.status !== 'running' && (
+        <Progress job={current} />
+      )}
       {content()}
     </div>
   )
@@ -412,6 +409,14 @@ export function RunPage() {
         throw new RequestError('proxy')
       return job
     },
+    // A finished run raises the site revision. The same job keeps its last
+    // state on screen until the finished one arrives, so the page never blanks.
+    placeholderData: (previous, before) =>
+      before?.queryKey[2] === site.workspaceId &&
+      before.queryKey[3] === site.accessRevision &&
+      before.queryKey[5] === search.job
+        ? previous
+        : undefined,
     retry: false,
     gcTime: 0,
   })
@@ -437,24 +442,29 @@ export function RunPage() {
               from: undefined,
             })
   return (
-    <div className="stack">
-      <div>
-        <Button icon="left" variant="link" onClick={back}>
-          {t(
-            search.from === 'activity'
-              ? 'orgActivity'
-              : search.from === 'action'
-                ? 'acTitle'
-                : fromHistory
-                  ? 'backHistory'
-                  : 'backJobs',
-          )}
-        </Button>
-      </div>
-      <Heading
-        title={t('run')}
-        subtitle={site.displayName ? site.displayName + ' · ' + site.domain : site.domain}
-        actions={operation.data ? <Status value={operation.data.status} /> : null}
+    <div className="stack audit-screen">
+      <PageHeader
+        lead={
+          <Button icon="left" variant="link" onClick={back}>
+            {t(
+              search.from === 'activity'
+                ? 'orgActivity'
+                : search.from === 'action'
+                  ? 'acTitle'
+                  : fromHistory
+                    ? 'backHistory'
+                    : 'backJobs',
+            )}
+          </Button>
+        }
+        title={
+          operation.data ? t('run') + ' · ' + displayDate(operation.data.createdAt, locale) : t('run')
+        }
+        // Finished runs name their end in the figures; only open runs show a state here.
+        context={
+          operation.data &&
+          operation.data.status !== 'completed' && <Status value={operation.data.status} />
+        }
       />
       {!target.success ? (
         <Notice title={t('notAvailable')} description={t('wrongTarget')} tone="amber" />
@@ -480,20 +490,6 @@ export function RunPage() {
             </div>
           )}
           <Stored operation={operation.data} />
-          <Panel>
-            <dl className="facts">
-              <dt>{t('operationId')}</dt>
-              <dd>
-                <code>{operation.data.operationId}</code>
-              </dd>
-              {!operation.data.auditId && (
-                <>
-                  <dt>{t('started')}</dt>
-                  <dd>{displayDate(operation.data.createdAt, locale)}</dd>
-                </>
-              )}
-            </dl>
-          </Panel>
         </>
       )}
     </div>

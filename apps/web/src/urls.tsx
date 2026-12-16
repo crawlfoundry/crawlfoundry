@@ -12,7 +12,7 @@ import { FindingCards } from './findings.tsx'
 import { PageObservations } from './audit-page-detail.tsx'
 import { Inventory, inventoryLens } from './audit-pages.tsx'
 import { AffectedUrls } from './audit-affected.tsx'
-import { IssueIndex, IssueExplanation, RuleHeading, auditRule } from './audit-issues.tsx'
+import { IssueFacts, IssueIndex, IssueExplanation, RuleHeading, auditRule } from './audit-issues.tsx'
 
 export function AuditExplorer({ large = false }: { large?: boolean }) {
   const { search, site, t } = usePage()
@@ -104,15 +104,18 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
           rule={checked.data}
           row={row}
           actions={<AuditExport key={checked.data} result={result.run.summary} />}
+          facts={(ranked, comparison) => (
+            <div className="stack audit-rule">
+              <IssueExplanation
+                row={row}
+                report={auditId}
+                facts={<IssueFacts row={ranked} comparison={comparison} />}
+                guide={<SelectionGuide rows={result.findings.map((item) => item.observation)} />}
+              />
+              <AffectedUrls result={result} rule={checked.data!} embedded />
+            </div>
+          )}
         />
-        <div className="audit-pair">
-          <IssueExplanation
-            row={row}
-            report={auditId}
-            guide={<SelectionGuide rows={result.findings.map((item) => item.observation)} />}
-          />
-          <AffectedUrls result={result} rule={checked.data} embedded />
-        </div>
       </>
     )
   }

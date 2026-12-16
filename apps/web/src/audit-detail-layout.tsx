@@ -1,36 +1,37 @@
 import type { ReactNode } from 'react'
-import { Badge, Button, Icon, Panel, Tabs, type Tone } from '@crawlfoundry/ui'
+import { Badge, Button, Icon, PageHeader, Panel, Tabs, type Tone } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
-import { coverageLabel } from './audit-source.ts'
 
 type Trail = { name: string; to: Search; label?: string }
 type Detail = NonNullable<Search['auditDetail']>
 
+// One row like the audit head: trail, title, actions. `hint` is the title's
+// tooltip, `info` an optional second row of states of the shown object.
 export function DetailHeading({
   parent,
   title,
   run,
   info,
+  hint,
   actions,
 }: {
   parent: Trail
   title: ReactNode
   run?: AuditSummary | undefined
   info?: ReactNode
+  hint?: string | undefined
   actions?: ReactNode
 }) {
   const { t, search, site, openSite } = usePage()
   const pinned = run && run.auditId !== site.latest?.auditId
-  const scope = run && coverageLabel(run)
   return (
-    <div className="page-heading audit-detail-heading">
-      <div>
-        <div className="audit-trail">
-          <nav aria-label={t('auAuditTrail')}>
+    <>
+      <PageHeader
+        lead={
+          <nav className="audit-crumbs" aria-label={t('auAuditTrail')}>
             <Button
               variant="link"
-              className="audit-crumb-root"
               aria-label={t('audit') + ' · ' + t('auAuditSummary')}
               onClick={() => openSite(site, '/audit', pinned ? { report: run.auditId } : {})}
             >
@@ -46,27 +47,24 @@ export function DetailHeading({
             </Button>
             <Icon name="next" />
           </nav>
-          <h1 tabIndex={-1}>{title}</h1>
-        </div>
-        <div className="sub audit-tags">
-          {info}
-          {!run && search.auditExample !== undefined && (
-            <span className="audit-sample-label">{t('auSample')}</span>
-          )}
-          {scope && (
-            <Badge tone="amber" {...(scope === 'auInterrupted' ? { icon: 'close' as const } : {})}>
-              {t(scope)}
-            </Badge>
-          )}
-          {pinned && (
-            <Button variant="link" onClick={() => openSite(site, '/audit')}>
-              {t('auLatest')}
-            </Button>
-          )}
-        </div>
-      </div>
-      {actions && <div className="actions">{actions}</div>}
-    </div>
+        }
+        title={<span title={hint}>{title}</span>}
+        actions={
+          <>
+            {!run && search.auditExample !== undefined && (
+              <span className="audit-sample-label">{t('auSample')}</span>
+            )}
+            {pinned && (
+              <Button variant="link" onClick={() => openSite(site, '/audit')}>
+                {t('auLatest')}
+              </Button>
+            )}
+            {actions}
+          </>
+        }
+      />
+      {info && <div className="sub audit-tags">{info}</div>}
+    </>
   )
 }
 

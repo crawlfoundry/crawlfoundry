@@ -9,11 +9,11 @@ import {
   DataTable,
   Field,
   Icon,
-  Notice,
   Panel,
   Segments,
   Select,
   type Column,
+  State,
 } from '@crawlfoundry/ui'
 import {
   Rule,
@@ -288,7 +288,7 @@ export function IssueTable({
         caption={t('findings')}
         identify={(row) => row.key}
         rows={rows}
-        empty={<Notice title={t(overview ? 'noIssues' : 'auNoneGroup')} icon="done" tone="teal" />}
+        empty={<State kind="success" title={t(overview ? 'noIssues' : 'auNoneGroup')} />}
       />
       {selected.length > 0 && (
         <div className="toolbar audit-selection">
@@ -546,7 +546,11 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
           {order.map((severity) => {
             const group = shown.filter((row) => row.severity === severity)
             return group.length ? (
-              <section key={severity} aria-label={t(levels[severity])}>
+              <section
+                key={severity}
+                aria-label={t(levels[severity])}
+                className={'audit-sev ' + tones[severity]}
+              >
                 <h3 className="toolbar audit-chips">
                   <span aria-hidden="true" className={'audit-dot ' + tones[severity]} />
                   {t(levels[severity])} <span>{group.length}</span>
@@ -556,7 +560,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
             ) : null
           })}
           {!shown.length && !resolved.length && (
-            <Notice title={t(rows.length ? 'auIssueEmpty' : 'noIssues')} icon="done" tone="teal" />
+            <State kind="success" title={t(rows.length ? 'auIssueEmpty' : 'noIssues')} />
           )}
           {resolved.length > 0 && (
             <details open={change === 'gone'}>
@@ -638,18 +642,8 @@ function PreviousDelta({ report, rule, current }: { report: AuditId; rule: Rule;
   ) : null
 }
 
-function IssueHeading({
-  row,
-  run,
-  actions,
-  comparison,
-}: {
-  row: IssueRow
-  run?: AuditSummary
-  actions: ReactNode
-  comparison?: ReactNode
-}) {
-  const { t, locale } = usePage()
+function IssueHeading({ row, run, actions }: { row: IssueRow; run?: AuditSummary; actions: ReactNode }) {
+  const { t } = usePage()
   return (
     <DetailHeading
       parent={{
@@ -659,30 +653,43 @@ function IssueHeading({
       }}
       title={t(row.title)}
       run={run}
-      info={
-        <>
-          <Badge tone={tones[row.severity]}>{t(level[row.severity])}</Badge>
-          {(row.rank || row.priority) && (
-            <span className="audit-tag">
-              {t('auPriority')}{' '}
-              {row.rank ? t('auRank', { rank: row.rank }) : row.priority ? t(row.priority) : ''}
-            </span>
-          )}
-          <span className="audit-tag">{t(row.kind)}</span>
-          <span className="audit-tag">
-            {row.count.toLocaleString(locale)} {row.count === 1 ? 'URL' : 'URLs'}
-          </span>
-          {row.delta !== undefined && (
-            <>
-              <Delta value={row.delta} />
-              {t('auChange')}
-            </>
-          )}
-          {comparison}
-        </>
-      }
       actions={actions}
     />
+  )
+}
+
+// Level, priority, type, extent and change of one rule, as the first row of its explanation.
+export function IssueFacts({ row, comparison }: { row: IssueRow; comparison?: ReactNode }) {
+  const { t, locale } = usePage()
+  return (
+    <dl className="audit-rule-facts">
+      <div>
+        <dt>{t('auSeverity')}</dt>
+        <dd>
+          <Badge tone={tones[row.severity]}>{t(level[row.severity])}</Badge>
+        </dd>
+      </div>
+      {(row.rank || row.priority) && (
+        <div>
+          <dt>{t('auPriority')}</dt>
+          <dd>{row.rank ? t('auRank', { rank: row.rank }) : row.priority ? t(row.priority) : ''}</dd>
+        </div>
+      )}
+      <div>
+        <dt>{t('auKind')}</dt>
+        <dd>{t(row.kind)}</dd>
+      </div>
+      <div>
+        <dt>{t('auAffectedUrls')}</dt>
+        <dd>{row.count.toLocaleString(locale)}</dd>
+      </div>
+      {(row.delta !== undefined || comparison) && (
+        <div>
+          <dt>{t('auChange')}</dt>
+          <dd>{row.delta !== undefined ? <Delta value={row.delta} /> : comparison}</dd>
+        </div>
+      )}
+    </dl>
   )
 }
 
@@ -691,27 +698,35 @@ export function RuleHeading({
   row,
   rule,
   actions,
+  facts,
 }: {
   run: AuditSummary
   row: IssueRow
   rule: Rule
   actions: ReactNode
+  // Hands the ranked row and the change since the last run to the page body.
+  facts?: (row: IssueRow, comparison: ReactNode) => ReactNode
 }) {
   const data = useInsights(run.auditId, { part: 'overview' }).data
   const prior = trendBaseline(data)
   const ranked = data && auditGroups(data.totals).find((group) => group.rule === rule)
   return (
-    <IssueHeading
-      row={ranked ?? row}
-      run={run}
-      actions={
-        <>
-          <RuleVisibility rule={rule} />
-          {actions}
-        </>
-      }
-      comparison={prior && <PreviousDelta current={row.count} rule={rule} report={prior.auditId} />}
-    />
+    <>
+      <IssueHeading
+        row={ranked ?? row}
+        run={run}
+        actions={
+          <>
+            <RuleVisibility rule={rule} />
+            {actions}
+          </>
+        }
+      />
+      {facts?.(
+        ranked ?? row,
+        prior && <PreviousDelta current={row.count} rule={rule} report={prior.auditId} />,
+      )}
+    </>
   )
 }
 
@@ -760,8 +775,10 @@ export function IssueExplanation({
   report,
   standalone = false,
   guide,
+  facts,
 }: {
   guide?: ReactNode
+  facts?: ReactNode
   row: IssueRow
   report?: AuditId
   standalone?: boolean
@@ -773,7 +790,8 @@ export function IssueExplanation({
       title={standalone ? t(row.title) : null}
       tools={standalone ? <Badge tone={tones[row.severity]}>{t(level[row.severity])}</Badge> : null}
     >
-      <div className="audit-explain-section">
+      {facts}
+      <div className="audit-explain-section audit-explain-core">
         <h3>{t('auWhat')}</h3>
         <p>
           {row.rule
@@ -791,11 +809,11 @@ export function IssueExplanation({
               : t(row.title) + ' · ' + t('auUrlAffected', { count: row.count })}
         </p>
       </div>
-      <div className="audit-explain-section">
+      <div className="audit-explain-section audit-explain-core">
         <h3>{t('auWhy')}</h3>
         <p>{t(row.why)}</p>
       </div>
-      <div className="audit-explain-section">
+      <div className="audit-explain-section audit-explain-core">
         <h3>{t('auFix')}</h3>
         {row.rule ? (
           <ol className="audit-repair">

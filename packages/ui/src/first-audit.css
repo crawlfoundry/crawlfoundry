@@ -30,29 +30,7 @@
 .fa-entry .sub {
   font-size: 0.86rem;
 }
-.audit-screen > .page-heading > .actions:has(> .fa-source) {
-  max-width: min(100%, 25rem);
-  justify-content: flex-end;
-  row-gap: 6px;
-}
-.audit-screen > .page-heading .fa-source {
-  order: 1;
-  flex-basis: 100%;
-  justify-content: flex-end;
-}
-.fa-source {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--sub);
-  font-size: 0.88rem;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.fa-source svg {
-  width: 16px;
-  flex: none;
-}
+
 .fa-confirm.stack {
   gap: 14px;
 }

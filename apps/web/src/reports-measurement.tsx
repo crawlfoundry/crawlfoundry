@@ -1,6 +1,6 @@
 import { previousAccount } from './source-measurement.ts'
 import type { Connection, SourceFeature, SourceState } from '@crawlfoundry/contracts/sources'
-import { Badge, Button, Heading, Notice, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, PageHeader, Notice, Panel } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { sourceIssue, sourceName } from './source-info.tsx'
@@ -185,9 +185,8 @@ export function MeasurementCoverage() {
       <div>
         <ReportsBack />
       </div>
-      <Heading
+      <PageHeader
         title={t('rpReadiness')}
-        subtitle={t('rpReadinessLead')}
         actions={
           site.canStart && (
             <Button

@@ -37,20 +37,31 @@ export function PageStepper({ auditId, urlId }: { auditId: AuditId; urlId: UrlId
       url: target.row.urlId,
       page: target.at > 1 ? target.at : undefined,
     })
+  const position = t('axPosition', {
+    position: ((page - 1) * 20 + index + 1).toLocaleString(locale),
+    total: total.toLocaleString(locale),
+  })
+  // Two quiet arrows; the position is their tooltip, not a text in the head.
   return (
-    <nav className="ax-stepper" aria-label={t('axStepper')}>
-      <Button icon="left" disabled={!previous} onClick={() => previous && go(previous)}>
-        {t('back')}
-      </Button>
-      <span className="sub" role="status">
-        {t('axPosition', {
-          position: ((page - 1) * 20 + index + 1).toLocaleString(locale),
-          total: total.toLocaleString(locale),
-        })}
-      </span>
-      <Button disabled={!next} onClick={() => next && go(next)}>
-        {t('next')}
-      </Button>
+    <nav className="ax-stepper" aria-label={t('axStepper') + ' · ' + position}>
+      <Button
+        icon="left"
+        className="icon-only"
+        variant="ghost"
+        aria-label={t('back') + ' · ' + position}
+        title={t('back') + ' · ' + position}
+        disabled={!previous}
+        onClick={() => previous && go(previous)}
+      />
+      <Button
+        icon="right"
+        className="icon-only"
+        variant="ghost"
+        aria-label={t('next') + ' · ' + position}
+        title={t('next') + ' · ' + position}
+        disabled={!next}
+        onClick={() => next && go(next)}
+      />
     </nav>
   )
 }

@@ -1,0 +1,178 @@
+import { z } from 'zod'
+import { Rule } from './evidence.ts'
+
+// Streamed downloads of one audit run. csv: one row per page and finding, or
+// only the rows of `rule`. json and markdown: a compact agent brief with each
+// finding, its guidance and every affected URL, optionally for one rule.
+export const ExportFormat = z.enum(['csv', 'json', 'markdown'])
+export type ExportFormat = z.infer<typeof ExportFormat>
+export const ExportQuery = z.strictObject({
+  format: ExportFormat.optional(),
+  rule: Rule.optional(),
+})
+export type ExportQuery = z.infer<typeof ExportQuery>
+// Pages read per database round trip while streaming.
+export const exportBatch = 500
+export const csvColumns = ['url', 'path', 'status', 'rule', 'finding', 'severity', 'level'] as const
+
+// English title and next step per rule for exports and agents. The app shows
+// its own localized copy.
+export const ruleGuidance: Record<Rule, readonly [title: string, guidance: string]> = {
+  title_missing: [
+    'Missing page title',
+    'Add a short, descriptive title in the page head. It also labels the browser tab.',
+  ],
+  title_multiple: ['Multiple page titles', 'Keep one descriptive page title in the template.'],
+  heading_missing: [
+    'Missing main heading',
+    'Add a visible H1 above the main content that describes the page.',
+  ],
+  heading_multiple: [
+    'Multiple main headings',
+    'Review the structure. Use an H1 for the page heading and nest subheadings below it.',
+  ],
+  description_missing: [
+    'Missing meta description',
+    'Add a concise summary to the description meta tag. Search engines may use it in search results.',
+  ],
+  description_multiple: [
+    'Multiple meta descriptions',
+    'Remove duplicate descriptions from the template and keep one relevant summary.',
+  ],
+  language_missing: [
+    'Missing page language',
+    'Set the lang attribute on the html element, for example lang="en", so screen readers can choose a pronunciation.',
+  ],
+  alt_missing: [
+    'Missing image alt attribute',
+    'Describe meaningful images in the alt attribute. Use an empty alt attribute for decorative images.',
+  ],
+  noindex: [
+    'Indexing disabled',
+    'Check whether this page should appear in search results before removing noindex.',
+  ],
+  canonical_multiple: [
+    'Multiple canonical URLs',
+    'Choose the preferred URL for this page. Keep only the corresponding canonical link in the HTML.',
+  ],
+  jsonld_malformed: [
+    'Malformed JSON-LD',
+    'Check the JSON-LD blocks in the delivered HTML. Correct quotes, commas and brackets in the template and check the page again.',
+  ],
+  http_error: [
+    'Page returned an error',
+    'Check the destination and its referring link. Restore the page at the linked address or update the link.',
+  ],
+  canonical_target: [
+    'Invalid canonical target',
+    'Point the canonical link to the final, directly reachable and indexable URL or to the page itself. Then check the page again.',
+  ],
+  hreflang_target: [
+    'Invalid hreflang targets',
+    'Point the hreflang annotations directly to the final, indexable language versions. Then check the page again.',
+  ],
+  hreflang_return: [
+    'Missing hreflang return links',
+    'Add an hreflang link to this page on the named language version. Then check again.',
+  ],
+  title_duplicate: [
+    'Duplicate page title',
+    'Write a distinct title for each page. Merge true duplicates or point them to the main page with a canonical link.',
+  ],
+  description_duplicate: [
+    'Duplicate meta description',
+    'Write a distinct description for each page that summarizes its content.',
+  ],
+  heading_duplicate: ['Duplicate H1 heading', 'Give each page its own H1 that names its topic.'],
+  content_duplicate: [
+    'Identical main text',
+    'Merge the pages, redirect one version or point to the main page with a canonical link. Alternatively add distinct content.',
+  ],
+  redirect_chain: [
+    'Redirect chain',
+    'Redirect the requested address to this page in a single step and link internally to the final destination.',
+  ],
+  meta_refresh: [
+    'Meta refresh',
+    'Replace the meta refresh with a server-side 301 redirect or remove it.',
+  ],
+  content_thin: [
+    'Empty or thin main content',
+    'Add helpful content to the main area, merge the page with a related one or set it to noindex if it should not be found.',
+  ],
+  title_long: ['Title is long', 'Shorten the title and put the most important terms first.'],
+  title_short: ['Title is short', 'Extend the title with the topic and benefit of the page.'],
+  description_long: [
+    'Meta description is long',
+    'Shorten the description and lead with the key message.',
+  ],
+  description_short: [
+    'Meta description is short',
+    'Describe the content and benefit of the page in one or two sentences.',
+  ],
+  title_heading_same: [
+    'Title and H1 are identical',
+    'Keep the wording if it fits. Otherwise write the title as a concise search result variant.',
+  ],
+  text_encoding: [
+    'Garbled characters in title or description',
+    'Save title and description as UTF-8 and check the server charset declaration.',
+  ],
+  robots_nofollow: [
+    'Page blocks following its links',
+    'Remove nofollow from robots meta and X-Robots-Tag if the links should be found.',
+  ],
+  canonical_missing: ['Self-referencing canonical missing', 'Add a canonical link to the page itself.'],
+  hreflang_invalid: [
+    'Invalid hreflang annotations',
+    'Use valid codes such as de, de-AT or x-default and complete addresses.',
+  ],
+  hreflang_self: [
+    'hreflang self-reference missing',
+    'Add a link to this page in its own language to the hreflang annotations.',
+  ],
+  sitemap_noindex: ['Sitemap URL with noindex', 'Remove the URL from the sitemap or lift noindex.'],
+  sitemap_canonical: ['Non-canonical URL in the sitemap', 'List the canonical URL in the sitemap.'],
+  html_large: [
+    'Large HTML document',
+    'Remove embedded data, inline scripts and needless markup or split the page.',
+  ],
+  link_broken: ['Internal links to error pages', 'Link to a reachable target or restore the page.'],
+  link_redirect: ['Internal links to redirects', 'Link directly to the final target of the redirect.'],
+  link_noindex: [
+    'Internal links to noindex pages',
+    'Remove the link or link an indexable page if noindex is intended.',
+  ],
+  link_canonical: ['Internal links to non-canonical URLs', 'Link the canonical URL of the target page.'],
+  link_nofollow: [
+    'Internal links with nofollow',
+    'Remove nofollow from internal links whose target should be found.',
+  ],
+  anchor_empty: [
+    'Internal links without anchor text',
+    'Give the link visible text or image text that names the target.',
+  ],
+  anchor_generic: ['Generic anchor text', 'Replace the text with a description of the target.'],
+  anchor_conflict: [
+    'Same anchor text for different targets',
+    'Write a distinct anchor text for each target.',
+  ],
+  link_body_missing: ['No internal links in the body text', 'Link related pages from the body text.'],
+  links_orphan: [
+    'Page without incoming internal links',
+    'Link the page from related content or menus, or remove it if it is no longer needed.',
+  ],
+  links_weak: ['Weakly linked page', 'Link the page from more related pages.'],
+  image_unsized: ['Images without fixed dimensions', 'Set width and height for each image in the HTML.'],
+  mixed_content: ['Mixed content over HTTP', 'Load all files over https://.'],
+  form_insecure: ['Form submits over HTTP', 'Change the form target to https://.'],
+  link_script: [
+    'Links with a script address',
+    'Use real addresses for navigation and buttons for actions.',
+  ],
+  structured_fields: [
+    'Required structured data fields missing',
+    'Add the missing required fields to the JSON-LD.',
+  ],
+  structured_untyped: ['Structured data without type', 'Give each JSON-LD block a suitable @type.'],
+}

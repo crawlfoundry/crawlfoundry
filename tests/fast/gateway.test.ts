@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { resolve } from 'node:path'
 import { mkdir } from 'node:fs/promises'
-import { localLink, PagePath, Fetched } from '@crawlfoundry/contracts/fetch'
+import { localLink, PagePath, Fetched, pageHtmlBytes } from '@crawlfoundry/contracts/fetch'
 import { collect } from '@crawlfoundry/core/worker'
 import { gateway } from '@crawlfoundry/worker/gateway'
 import { publicAddress, selectAddress, AllowedOrigin } from '@crawlfoundry/worker/targets'
@@ -203,7 +203,9 @@ await test('sensitive and ambiguous routes, invalid policies, over-budget bodies
   }
   assert.throws(() => robots('Disallow: /'))
   assert.throws(() => robots('User-agent: *\nDisallow: /\nAllow: /%2A'))
-  const data = { ok: true, status: 200, redirects: 0, path: '/', html: 'ä'.repeat(262144) }
+  // A page may hold up to 2 MiB of UTF-8. Each 'ä' takes two bytes.
+  assert.equal(pageHtmlBytes, 2_097_152)
+  const data = { ok: true, status: 200, redirects: 0, path: '/', html: 'ä'.repeat(pageHtmlBytes / 2) }
   assert.ok(Fetched.safeParse(data).success)
   assert.equal(Fetched.safeParse({ ...data, html: data.html + 'a' }).success, false)
   for (const status of [301, 302, 307, 404, 500]) {

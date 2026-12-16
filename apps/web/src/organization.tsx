@@ -9,7 +9,7 @@ import {
   type OrgView,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Notice, Tabs } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, PageTabs } from '@crawlfoundry/ui'
 import { PageContext, useSessionPage, type Route } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { ResultPanel } from './feature-state.tsx'
@@ -143,59 +143,64 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
     )
   return (
     <div className="stack org-area">
-      {tabs.length > 1 && (
-        <Tabs label={o.name} items={tabs} selected={selected} change={(route) => go(route, { org })} />
-      )}
-      <ResultPanel query={query}>
-        {(view) => {
-          if (
-            view.organization.organizationId !== org ||
-            view.organization.accessRevision !== o.accessRevision
-          )
-            return <Notice title={t('notAvailable')} />
-          async function change(command: OrganizationChange) {
-            try {
-              const result = await orgApi(session, view.organization).change(command)
-              if (command.action === 'leave') {
-                go('/dashboard', {}, true)
-                feed.restart()
-              } else {
-                feed.refresh()
-                if (command.action !== 'transferOwner') await refetch()
+      <PageTabs
+        tabs={
+          tabs.length > 1
+            ? { label: o.name, items: tabs, selected, change: (route) => go(route, { org }) }
+            : undefined
+        }
+      >
+        <ResultPanel query={query}>
+          {(view) => {
+            if (
+              view.organization.organizationId !== org ||
+              view.organization.accessRevision !== o.accessRevision
+            )
+              return <Notice title={t('notAvailable')} />
+            async function change(command: OrganizationChange) {
+              try {
+                const result = await orgApi(session, view.organization).change(command)
+                if (command.action === 'leave') {
+                  go('/dashboard', {}, true)
+                  feed.restart()
+                } else {
+                  feed.refresh()
+                  if (command.action !== 'transferOwner') await refetch()
+                }
+                return result
+              } catch (error) {
+                if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
+                else {
+                  feed.refresh()
+                  refetch().catch(feed.fail)
+                }
+                throw error
               }
-              return result
-            } catch (error) {
-              if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
-              else {
-                feed.refresh()
-                refetch().catch(feed.fail)
-              }
-              throw error
             }
-          }
-          const props = { ...page, view, change }
-          switch (selected) {
-            case '/org':
-              return <OrganizationSites {...props} />
-            case '/org/kunden':
-              return <Customers {...props} />
-            case '/org/team':
-              return 'members' in view ? (
-                <Team {...props} view={view} />
-              ) : (
-                <Notice title={t('notAvailable')} />
-              )
-            case '/org/aktivitaet':
-              return <OrganizationHistory {...props} />
-            case '/org/guthaben':
-              return <Balance {...props} />
-            case '/org/berichte':
-              return <ClientReports {...props} />
-            case '/org/einstellungen':
-              return <OrganizationSettings {...props} hasSite={website?.site.organizationId === org} />
-          }
-        }}
-      </ResultPanel>
+            const props = { ...page, view, change }
+            switch (selected) {
+              case '/org':
+                return <OrganizationSites {...props} />
+              case '/org/kunden':
+                return <Customers {...props} />
+              case '/org/team':
+                return 'members' in view ? (
+                  <Team {...props} view={view} />
+                ) : (
+                  <Notice title={t('notAvailable')} />
+                )
+              case '/org/aktivitaet':
+                return <OrganizationHistory {...props} />
+              case '/org/guthaben':
+                return <Balance {...props} />
+              case '/org/berichte':
+                return <ClientReports {...props} />
+              case '/org/einstellungen':
+                return <OrganizationSettings {...props} hasSite={website?.site.organizationId === org} />
+            }
+          }}
+        </ResultPanel>
+      </PageTabs>
     </div>
   )
 }

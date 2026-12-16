@@ -1,5 +1,15 @@
 import { useState } from 'react'
-import { Badge, Button, DataTable, Dialog, Heading, Icon, Notice, Panel, Trend } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  PageHeader,
+  Icon,
+  Notice,
+  Panel,
+  Trend,
+} from '@crawlfoundry/ui'
 import { KeywordId, type Detail, type Position } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
@@ -318,10 +328,41 @@ function Details({
   const backTitle = t(
     back === '/rankings' ? 'rankings' : back === '/keywords' ? 'keywordResearch' : 'keywordLibrary',
   )
+  // Source, market and lists of the keyword close its figure cards.
+  const facts = (
+    <>
+      {row.lists.map((list) => (
+        <span className="kl-planned" key={list}>
+          {list}
+        </span>
+      ))}
+      {entry ? (
+        <MarketInfo row={entry} />
+      ) : (
+        <span>
+          {t('checkedAt')} ·{' '}
+          {new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
+            Date.UTC(2026, 11, 7),
+          )}
+        </span>
+      )}
+      {entry?.metrics && (
+        <span>
+          {t('kwMetrics')} · {t(readingLabel(entry.metrics.source))} ·{' '}
+          {displayDate(entry.metrics.observedAt, locale)}
+        </span>
+      )}
+      {entry?.position && (
+        <span>
+          {t('kwPosition')} · {positionText(entry.position, t)}
+        </span>
+      )}
+    </>
+  )
   return (
     <div className="stack kl kl-detail">
-      <Heading
-        title={
+      <PageHeader
+        lead={
           <span className="kl-bread">
             <Button
               variant="link"
@@ -338,40 +379,14 @@ function Details({
               {backTitle}
             </Button>
             <Icon name="next" />
-            <span>{row.phrase}</span>
           </span>
         }
-        subtitle={
-          <div className="kl-meta">
+        title={<bdi>{row.phrase}</bdi>}
+        context={
+          <>
             {!entry && <Badge tone="amber">{t('krExample')}</Badge>}
             <Status row={row} />
-            {row.lists.map((list) => (
-              <span className="kl-planned" key={list}>
-                {list}
-              </span>
-            ))}
-            {entry ? (
-              <MarketInfo row={entry} />
-            ) : (
-              <span>
-                {t('checkedAt')} ·{' '}
-                {new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
-                  Date.UTC(2026, 11, 7),
-                )}
-              </span>
-            )}
-            {entry?.metrics && (
-              <span>
-                {t('kwMetrics')} · {t(readingLabel(entry.metrics.source))} ·{' '}
-                {displayDate(entry.metrics.observedAt, locale)}
-              </span>
-            )}
-            {entry?.position && (
-              <span>
-                {t('kwPosition')} · {positionText(entry.position, t)}
-              </span>
-            )}
-          </div>
+          </>
         }
         actions={
           <>
@@ -443,7 +458,7 @@ function Details({
           }
         />
       )}
-      <KeywordMetrics row={row} />
+      <KeywordMetrics row={row} footer={facts} />
       <Scenarios row={row} />
       {data ? (
         <>

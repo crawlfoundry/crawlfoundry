@@ -7,7 +7,7 @@ import {
   Dialog,
   Field,
   FileField,
-  Heading,
+  PageHeader,
   Notice,
   Panel,
   Select,
@@ -296,7 +296,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
         )
       }}
     >
-      <Heading title={t(action)} subtitle={t('knForSite', { domain: site.domain })} />
+      <PageHeader title={t(action)} />
       <Panel>
         <fieldset className="stack" disabled={disabled}>
           {isProfile ? (

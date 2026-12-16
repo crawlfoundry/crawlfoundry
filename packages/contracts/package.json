@@ -41,6 +41,7 @@
     "./evidence": "./src/evidence.ts",
     "./audit-insights": "./src/audit-insights.ts",
     "./audit-stats": "./src/audit-stats.ts",
+    "./audit-export": "./src/audit-export.ts",
     "./audit-crawl-log": "./src/audit-crawl-log.ts",
     "./audit-image": "./src/audit-image.ts",
     "./audit-performance": "./src/audit-performance.ts",

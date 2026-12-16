@@ -242,9 +242,7 @@
   color: var(--sub);
   cursor: default;
 }
-.rp-builder > .page-heading .btn {
-  white-space: normal;
-}
+
 @container (min-width:1080px) {
   .rp-reader.rp-builder {
     display: grid;

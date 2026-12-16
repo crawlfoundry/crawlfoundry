@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
 import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
-import { Button, Heading, Notice, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { Button, PageHeader, Notice, Panel, type SymbolName } from '@crawlfoundry/ui'
 import { AuditAlerts } from './audit-alerts.tsx'
 import { Account } from './account.tsx'
 import { Instance } from './instance.tsx'
@@ -166,10 +166,7 @@ export function Settings() {
   if (current === 'account') return <Account />
   return (
     <div className="stack site-settings">
-      <Heading
-        title={t('settings')}
-        subtitle={current === 'operator' ? t('instance') : t('ssSubtitle', { domain: site.domain })}
-      />
+      <PageHeader title={t('settings')} />
       <div className="settings-layout">
         <Navigation
           current={current}

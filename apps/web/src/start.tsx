@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { FileSelection } from './static-export.tsx'
 import { CancelAuditAction } from './cancel-audit.tsx'
 import { PublicAuditAction } from './public-audit.tsx'
@@ -8,7 +8,7 @@ import { recheckProblem, type ExportSelection } from './first-audit-files.ts'
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { PackageId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Dialog, Icon, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
 import { useSiteOptions } from './site-options.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { jobCount, statusTone, underway, usePage } from './context.ts'
@@ -31,7 +31,6 @@ export function Start({
   const { t, site, feed, generation, client, search } = usePage()
   const { key, setKey, busy, setBusy, error, setError } = state
   const prefs = useSiteOptions()
-  const sourceId = useId()
   const [files, selectFiles] = useState<ExportSelection>()
   // Starts without an owner check stay within the unverified page limit.
   const [chosenLimit, setLimit] = useState(Math.min(site.pageLimit ?? 25, unverifiedPageLimit))
@@ -110,17 +109,8 @@ export function Start({
   }
   return (
     <>
-      {source && (
-        <span className="fa-source" id={sourceId}>
-          <Icon name={source === 'faExport' ? 'folder' : 'globe'} />
-          <span>
-            {t(current ? 'running' : 'faNext')} · <span>{t(source)}</span>
-          </span>
-        </span>
-      )}
       <Button
         icon={current ? 'loading' : site.latest ? 'refresh' : 'play'}
-        aria-describedby={source ? sourceId : undefined}
         disabled={Boolean(current) || disabled || busy}
         variant={key || publicOpen ? 'plain' : 'primary'}
         onClick={() => {

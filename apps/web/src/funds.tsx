@@ -3,7 +3,7 @@ import {
   Badge,
   Button,
   DataTable,
-  Heading,
+  PageHeader,
   Metric,
   Notice,
   Panel,
@@ -283,10 +283,7 @@ export function OrganizationFunds(props: Props) {
   const euro = (n: number) => currency.format(n / 100)
   return (
     <div className="funds-page stack">
-      <Heading
-        title={t(wallet ? 'fundsTitle' : 'fundsUsage')}
-        subtitle={t('fundsAsOf', { name: organization.name, date: displayDate(funds.asOf, locale) })}
-      />
+      <PageHeader title={t(wallet ? 'fundsTitle' : 'fundsUsage')} />
       {wallet ? (
         <div className="metrics">
           <Metric

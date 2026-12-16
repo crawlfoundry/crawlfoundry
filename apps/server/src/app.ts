@@ -17,6 +17,7 @@ import { bearer, readerGuard, type Sessions } from './auth.ts'
 import { codeFor, problem } from './transport.ts'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
 import { auditStatsRoutes } from './routes/audit-stats.ts'
+import { auditExportRoutes } from './routes/audit-export.ts'
 import { auditCrawlLogRoutes } from './routes/audit-crawl-log.ts'
 import { auditImageRoutes } from './routes/audit-image.ts'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
@@ -226,6 +227,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', auditRoutes(services))
   app.route('/', auditInsightsRoutes(services))
   app.route('/', auditStatsRoutes(services))
+  app.route('/', auditExportRoutes(services))
   app.route('/', auditCrawlLogRoutes(services))
   app.route('/', auditImageRoutes(services, options.imagePreview))
   app.route('/', auditPerformanceRoutes(services))

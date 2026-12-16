@@ -15,7 +15,27 @@ import { StorageError } from './connection.ts'
 
 // Project only counts and depth from manual selection rules. Never return the
 // operator's excluded paths or raw job inputs on a dashboard or in a report.
-type CaptureInfo = Pick<AuditSummary, 'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted'>
+type CaptureInfo = Pick<
+  AuditSummary,
+  'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted' | 'extent'
+>
+// The reach of a run with a request log (audit_crawl_log.sql) for CrawlExtent.
+// Evaluated inside captureInfo, where `jobs` is the publishing job. Without a
+// value the key is dropped by jsonb_strip_nulls.
+const extent = sql`case when ${a}.crawl_mode is not null then jsonb_build_object(
+  'pageLimit',${a.pageLimit},
+  'pagesChecked',${a.pagesChecked},
+  'end',case
+    when ${a.interrupted} then jsonb_build_object('code','interrupted')
+    when ${a}.crawl_stop='limit' then jsonb_build_object('code','page_limit','value',${a.pageLimit})
+    when ${a}.crawl_stop='time' then jsonb_build_object('code','time_limit')
+    when ${a}.crawl_stop='throttled' then jsonb_build_object('code','rate_limited','value',${a}.crawl_throttled)
+    when ${a}.crawl_stop='unreachable' then jsonb_build_object('code','unreachable')
+    when ${a}.crawl_stop='skipped' then jsonb_build_object('code','pages_skipped','value',nullif(${a}.crawl_blocked,0))
+    else jsonb_build_object('code','site_complete','value',${a.pagesChecked}) end,
+  'linkMetrics',case when ${a.coverage}='complete' and not ${a.interrupted} and ${a}.crawl_mode='links'
+    and not jobs.input ?| array['scope','urls'] then 'assessable' else 'not_assessable' end
+) end`
 // A saved interim result exists only for a confirmed free public HTML audit.
 // Report it only as partial and never derive it from an unapproved job.
 // Summaries, overviews and the run history all read this one projection.
@@ -30,7 +50,8 @@ export const captureInfo = sql<CaptureInfo | null>`case when ${a.source} in ('ht
     ) end,
     'interrupted',case when ${a.source}='http' and ${a.coverage}='partial' and ${a.interrupted}
       and jobs.input->>'mode'='http' and jobs.https_approval_id is null and jobs.price=0
-      and not jobs.input ?| array['render','packageId'] then true end
+      and not jobs.input ?| array['render','packageId'] then true end,
+    'extent',${extent}
   )) from ${j} jobs where jobs.workspace_id=${a}.workspace_id and jobs.result_id=${a}.id
     and jobs.public_https_approval_id is not null
 ) end`

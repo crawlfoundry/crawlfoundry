@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Field, Heading, Notice, Panel, Select, Tabs } from '@crawlfoundry/ui'
+import { Button, Field, PageHeader, Notice, Panel, Select, Tabs } from '@crawlfoundry/ui'
 import { Market, comparisonLimit } from '@crawlfoundry/contracts/keywords'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 import type { Settings } from '@crawlfoundry/contracts/settings'
@@ -418,7 +418,7 @@ export function DomainOverview() {
   const settings = useSiteOptions()
   return (
     <div className="stack ov-board do-view">
-      <Heading title={t('domainOverview')} subtitle={t('doIntro')} />
+      <PageHeader title={t('domainOverview')} />
       <ResultPanel query={settings}>
         {(value) =>
           value.workspaceId === site.workspaceId ? (

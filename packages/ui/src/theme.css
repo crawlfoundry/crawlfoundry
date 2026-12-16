@@ -311,7 +311,6 @@ details > summary:hover {
 .actions,
 .toolbar,
 .utilities,
-.page-heading,
 .panel-title,
 .breadcrumb,
 .dialog-heading,
@@ -324,7 +323,6 @@ details > summary:hover {
 }
 .actions,
 .toolbar,
-.page-heading,
 .panel-title {
   flex-wrap: wrap;
 }
@@ -857,16 +855,7 @@ main {
   padding: 27px var(--gutter) 86px;
   min-width: 0;
 }
-.page-heading {
-  justify-content: space-between;
-  gap: 15px;
-}
-.page-heading > div {
-  min-width: 0;
-}
-.page-heading .sub {
-  margin-top: 5px;
-}
+
 .filters {
   max-width: 100%;
   flex-wrap: nowrap;
@@ -1066,6 +1055,45 @@ th.number {
   align-self: center;
   flex: none;
 }
+/* Shared empty, success and error state: a calm centred area. */
+.state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 36px var(--pad);
+  text-align: center;
+  background: radial-gradient(
+    60% 80% at 50% 0%,
+    color-mix(in srgb, var(--teal) 5%, transparent),
+    transparent
+  );
+}
+.state.error {
+  background: radial-gradient(
+    60% 80% at 50% 0%,
+    color-mix(in srgb, var(--amber) 6%, transparent),
+    transparent
+  );
+}
+.state .tile {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+}
+.state strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.state .sub {
+  margin: 0;
+  max-width: 52ch;
+  line-height: 1.55;
+}
+.state-action {
+  margin-top: 8px;
+}
 dl {
   display: grid;
   grid-template-columns: minmax(105px, 1fr) minmax(0, 2fr);
@@ -1169,9 +1197,7 @@ dialog .nav-section {
   .metrics {
     gap: 12px;
   }
-  .page-heading > .actions {
-    max-width: 100%;
-  }
+
   th,
   td {
     padding-inline: 11px;
@@ -1284,13 +1310,7 @@ dialog .nav-section {
     min-height: 31px;
     width: 31px;
   }
-  .page-heading {
-    gap: 12px;
-    align-items: flex-start;
-  }
-  .page-heading > .actions.filters {
-    width: 100%;
-  }
+
   .filters .select,
   .filters .select select {
     width: 100%;
@@ -1690,4 +1710,153 @@ dialog .nav-section {
   #period-header:not(:empty) + .utilities {
     margin-left: auto;
   }
+}
+
+/* The page head of every area. One 48 px row: title, tabs, context, actions.
+   PageHeader picks data-fit so nothing is cut: full, then without the visible
+   title, then tabs in a second row. Pages never style their head. */
+.page-head {
+  min-width: 0;
+}
+.page-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+.page-bar > h1 {
+  flex: none;
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.page-lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-right: -14px;
+  white-space: nowrap;
+}
+.page-lead .btn.link {
+  font-size: 13.5px;
+  color: var(--sub);
+}
+.page-lead svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.page-bar > .tabs {
+  flex: 1 1 auto;
+  align-self: stretch;
+  flex-wrap: nowrap;
+  gap: 0 14px;
+  min-width: 0;
+  margin: 0;
+  border-bottom: 0;
+}
+.page-bar > .tabs .btn.ghost {
+  min-height: 48px;
+  padding: 0 1px;
+  gap: 6px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.page-bar > .tabs .btn.ghost small {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.page-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.page-actions .btn,
+.page-actions .select select {
+  min-height: 34px;
+  white-space: nowrap;
+}
+.page-actions .select,
+.page-actions .select select {
+  max-width: none;
+  flex: none;
+}
+.btn.icon-only {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+/* Dialogs opened from the head keep normal text flow. */
+.page-bar dialog {
+  white-space: normal;
+}
+.page-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  display: flex;
+}
+.page-status > * {
+  flex: 1;
+}
+.page-bar[data-fit='compact'] > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.page-bar[data-fit='compact'] > .tabs {
+  gap: 0 12px;
+}
+.page-bar[data-fit='wrap'] {
+  flex-wrap: wrap;
+}
+.page-bar[data-fit='wrap'] > h1 {
+  flex: 1 1 auto;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}
+.page-bar[data-fit='wrap'] > .page-actions {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  min-height: 48px;
+  padding-block: 7px;
+}
+.page-bar[data-fit='wrap'] > .tabs {
+  order: 3;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.page-bar[data-fit='wrap'] > .tabs .btn.ghost {
+  min-height: 42px;
+}
+.page-tools {
+  flex-wrap: wrap;
+}
+.stack > .page-tools {
+  padding: 0;
+}
+.page-tools-end {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
 }

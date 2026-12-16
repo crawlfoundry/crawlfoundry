@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AccountChange, type AccountState } from '@crawlfoundry/contracts/account'
-import { Button, Dialog, Field, Heading, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, PageHeader, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -402,9 +402,8 @@ export function Account() {
   }
   return (
     <div className="stack">
-      <Heading
+      <PageHeader
         title={t('account')}
-        subtitle={t('personalSettings')}
         actions={
           <Button
             icon="logout"

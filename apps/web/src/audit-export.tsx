@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, Segments } from '@crawlfoundry/ui'
+import { downloadText } from './delimited.ts'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { UrlId } from '@crawlfoundry/contracts/access'
@@ -13,6 +14,7 @@ import { auditSourceLabel } from './audit-source.ts'
 
 type Cell = string | number | null
 type Choice = 'inventory' | 'links' | 'overview' | 'affected'
+type Format = 'csv' | 'markdown' | 'json'
 function selectedRows(search: Search) {
   if (search.ansicht === 'links') {
     const focus = UrlId.optional().safeParse(search.url)
@@ -57,6 +59,9 @@ export function AuditExport({
   const scope = affected ?? Rule.safeParse(search.rule).data
   const selection = selectedRows(search)
   const [open, setOpen] = useState(false)
+  const [what, setWhat] = useState<string>(affected ? 'affected' : '')
+  const [format, setFormat] = useState<Format>('csv')
+  const [copied, setCopied] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number }>()
   const [failure, setFailure] = useState<unknown>()
   const [empty, setEmpty] = useState(false)
@@ -129,11 +134,14 @@ export function AuditExport({
       cursor = value.nextCursor ?? undefined
     } while (cursor)
     if (total !== file.length - 1) throw new RequestError('conflict')
-    if (!total) return setEmpty(true)
-    exportAuditCsv('audit-' + run.auditId + '-' + scope, file)
-    close()
+    return file
   }
-  async function collect(kind: Choice, run: AuditSummary, signal: AbortSignal, filtered: boolean) {
+  async function collect(
+    kind: Choice,
+    run: AuditSummary,
+    signal: AbortSignal,
+    filtered: boolean,
+  ): Promise<Cell[][]> {
     if (kind === 'affected') return collectAffected(run, signal)
     const file: Cell[][] = []
     const header =
@@ -314,14 +322,88 @@ export function AuditExport({
       setProgress({ done: file.length - 1, total })
     }
     if (file.length - 1 !== total) throw new RequestError('conflict')
-    if (!total) {
-      setEmpty(true)
+    return file
+  }
+  // One file per choice: CSV, or Markdown and JSON for agents to copy or download.
+  async function deliver(
+    rows: Cell[][],
+    kind: Choice,
+    filtered: boolean,
+    format: Format,
+    copy: boolean,
+  ) {
+    if (!result) return
+    if (rows.length < 2) return setEmpty(true)
+    const name =
+      'audit-' +
+      result.auditId +
+      '-' +
+      (kind === 'affected' && scope ? scope : kind) +
+      (filtered ? '-filtered' : '')
+    if (format === 'csv') {
+      exportAuditCsv(name, rows)
+      return close()
+    }
+    const [head = [], ...body] = rows
+    const text =
+      format === 'json'
+        ? JSON.stringify(
+            {
+              domain: site.domain,
+              auditId: result.auditId,
+              checkedAt: new Date(result.checkedAt).toISOString(),
+              rows: body.map((row) =>
+                Object.fromEntries(head.map((key, i) => [String(key), row[i] ?? null])),
+              ),
+            },
+            null,
+            2,
+          )
+        : [
+            '# ' +
+              t('auExportTitle') +
+              ' · ' +
+              site.domain +
+              ' · ' +
+              new Date(result.checkedAt).toISOString(),
+            '',
+            '| ' + head.join(' | ') + ' |',
+            '| ' + head.map(() => '---').join(' | ') + ' |',
+            ...body.map(
+              (row) =>
+                '| ' + row.map((cell) => String(cell ?? '').replace(/[|\n]/g, ' ')).join(' | ') + ' |',
+            ),
+          ].join('\n')
+    if (copy) {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
       return
     }
-    exportAuditCsv('audit-' + run.auditId + '-' + kind + (filtered ? '-filtered' : ''), file)
+    downloadText(
+      name + (format === 'json' ? '.json' : '.md'),
+      text,
+      format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8',
+    )
     close()
   }
-  function start(kind: Choice, filtered = false) {
+  async function deliverText(text: string, kind: Choice, format: Format, copy: boolean) {
+    if (!result) return
+    if (!text.trim()) return setEmpty(true)
+    if (copy) {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      return
+    }
+    const name = 'audit-' + result.auditId + '-' + (kind === 'affected' && scope ? scope : 'all')
+    const type = {
+      csv: 'text/csv;charset=utf-8',
+      json: 'application/json',
+      markdown: 'text/markdown;charset=utf-8',
+    }
+    downloadText(name + (format === 'markdown' ? '.md' : '.' + format), text, type[format])
+    close()
+  }
+  function start(kind: Choice, filtered = false, format: Format = 'csv', copy = false) {
     if (!result) return
     if (request.current) return
     const controller = new AbortController()
@@ -329,7 +411,36 @@ export function AuditExport({
     setEmpty(false)
     setFailure(undefined)
     setProgress({ done: 0, total: !filtered && kind === 'inventory' ? result.pagesChecked : 0 })
-    collect(kind, result, controller.signal, filtered)
+    setCopied(false)
+    // The whole audit and one finding come from the server export; the page,
+    // link and selection lists are read page by page. An older server without
+    // the export route falls back to the page by page reading.
+    const routed =
+      !filtered && (kind === 'overview' || (kind === 'affected' && scope && !picked?.length))
+    const fallback = () =>
+      collect(kind, result, controller.signal, filtered).then((rows) =>
+        deliver(rows, kind, filtered, format, copy),
+      )
+    ;(routed
+      ? client
+          .exportAudit(
+            result.auditId,
+            { format, ...(kind === 'affected' && scope ? { rule: scope } : {}) },
+            controller.signal,
+          )
+          .then(
+            (text) => deliverText(text, kind, format, copy),
+            (error: unknown) => {
+              if (
+                error instanceof RequestError &&
+                (error.code === 'not_found' || error.code === 'invalid_request')
+              )
+                return fallback()
+              throw error
+            },
+          )
+      : fallback()
+    )
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setFailure(error)
       })
@@ -339,60 +450,86 @@ export function AuditExport({
         setProgress(undefined)
       })
   }
-  const filtered = result && selection && (
-    <Button icon="download" disabled={!!progress} onClick={() => start(selection.part, true)}>
-      {t(selection.part === 'inventory' ? 'auExportFilteredPages' : 'auExportFilteredLinks')}
-    </Button>
-  )
   if (!result) return null
-  if (affected)
-    return (
-      <>
-        <Button icon="download" disabled={!!progress} onClick={() => start('affected')}>
-          {t(picked?.length ? 'auExportSelection' : 'auAffectedExport')}
-        </Button>
-        {progress && (
-          <>
-            <span role="status">{progress.total ? t('auExportProgress', progress) : t('loading')}</span>
-            <Button onClick={close}>{t('cancel')}</Button>
-          </>
-        )}
-        {failure !== undefined && <LoadProblem error={failure} />}
-        {empty && <Notice title={t('noHits')} />}
-      </>
-    )
+  const fields = selection?.part === 'inventory' && selection.structure === 'fields'
+  const choices: { value: string; label: string }[] = [
+    ...(selection
+      ? [
+          {
+            value: 'selection',
+            label: t(selection.part === 'inventory' ? 'auExportFilteredPages' : 'auExportFilteredLinks'),
+          },
+        ]
+      : []),
+    ...(scope
+      ? [
+          {
+            value: 'affected',
+            label: picked?.length ? t('auExportSelection') : t('auExportRule', { rule: t(scope) }),
+          },
+        ]
+      : []),
+    { value: 'overview', label: t('auExportAudit') },
+    { value: 'inventory', label: t('auExportPages') },
+    { value: 'links', label: t('auExportLinks') },
+  ]
+  const chosen = choices.some((choice) => choice.value === what)
+    ? what
+    : (choices[0]?.value ?? 'overview')
+  const routedChoice = chosen === 'overview' || (chosen === 'affected' && !picked?.length)
+  const run = (copy: boolean) =>
+    chosen === 'selection' && selection
+      ? start(selection.part, true, format, copy)
+      : start(chosen as Choice, false, format, copy)
+  const options = (
+    <fieldset className="stack compact export-choice">
+      <legend>{t('auExportWhat')}</legend>
+      {choices.map((choice) => (
+        <label key={choice.value} className="check-control">
+          <input
+            type="radio"
+            name="export-what"
+            checked={chosen === choice.value}
+            onChange={() => setWhat(choice.value)}
+          />
+          {choice.label.replace(/ (als|as) CSV$| exportieren$/, '').replace(/^Export /, '')}
+        </label>
+      ))}
+    </fieldset>
+  )
   return (
     <>
-      <Button icon="download" onClick={() => setOpen(true)}>
-        {t('auExport')}
+      <Button icon="download" className="icon-only" title={t('auExport')} onClick={() => setOpen(true)}>
+        <span className="sr">{t('auExport')}</span>
       </Button>
       {open && (
         <Dialog title={t('auExportTitle')} close={close} closeLabel={t('close')}>
           <div className="stack">
-            <p>{t('auExportOnly')}</p>
-            <p>{t('auExportIntro')}</p>
-            <div className="actions">
-              {result && selection?.part === 'inventory' && selection.structure === 'fields' ? (
-                <FieldExport result={result}>{filtered}</FieldExport>
-              ) : (
-                filtered
-              )}
-              <Button icon="download" disabled={!!progress} onClick={() => start('inventory')}>
-                {t('auExportPages')}
-              </Button>
-              <Button icon="download" disabled={!!progress} onClick={() => start('overview')}>
-                {t('auExportRules')}
-              </Button>
-              {result && scope && (
-                <Button icon="download" disabled={!!progress} onClick={() => start('affected')}>
-                  {t('auAffectedExport')}
+            {fields && chosen === 'selection' ? (
+              <FieldExport result={result}>{options}</FieldExport>
+            ) : (
+              options
+            )}
+            <Segments<Format>
+              label={t('auExportFormat')}
+              value={format}
+              options={[
+                { value: 'csv', label: 'CSV' },
+                { value: 'markdown', label: t('auExportMarkdown') },
+                { value: 'json', label: t('auExportJson') },
+              ]}
+              change={setFormat}
+            />
+            <p className="sub">{t(format === 'csv' ? 'auExportOnly' : 'auExportAgent')}</p>
+            <div className="actions end">
+              {(format !== 'csv' || routedChoice) && (
+                <Button icon="copy" disabled={!!progress} onClick={() => run(true)}>
+                  {t(copied ? 'auAgentCopied' : 'auCopy')}
                 </Button>
               )}
-              {result && (
-                <Button icon="download" disabled={!!progress} onClick={() => start('links')}>
-                  {t('auExportLinks')}
-                </Button>
-              )}
+              <Button variant="primary" icon="download" disabled={!!progress} onClick={() => run(false)}>
+                {t('auExportDownload')}
+              </Button>
             </div>
             {progress && (
               <div role="status">{progress.total ? t('auExportProgress', progress) : t('loading')}</div>

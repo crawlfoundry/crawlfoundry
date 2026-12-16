@@ -156,6 +156,8 @@ export function applyPageRelations(
   visited: ReadonlyMap<string, number>,
   resolve: (path: string) => string,
   redirects: ReadonlyMap<string, readonly Redirect[]> = new Map(),
+  // False when unchecked pages may link to the checked ones. Incoming counts stay unset.
+  whole = true,
 ) {
   const groups: Groups = new Map()
   const variants = new Map<string, Map<string, string>>()
@@ -204,7 +206,7 @@ export function applyPageRelations(
     redirection(redirects.get(path), result)
     if (Object.keys(result).length) facts.relations = result
   }
-  linkGraph(pages, signals, visited, resolve)
+  linkGraph(pages, signals, visited, resolve, whole)
 }
 
 const graphFields = ['broken', 'redirected', 'noindex', 'canonical', 'incoming', 'repeated'] as const
@@ -234,9 +236,10 @@ function linkGraph(
   signals: ReadonlyMap<string, PageSignals>,
   visited: ReadonlyMap<string, number>,
   resolve: (path: string) => string,
+  whole: boolean,
 ) {
   const incoming = new Uint32Array(pages.length)
-  let complete = true
+  let complete = whole
   const lists: { source: number; targets: Map<string, Target> }[] = []
   const content = new Map<string, number>()
   for (const [source, page] of pages.entries()) {

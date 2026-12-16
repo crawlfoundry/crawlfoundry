@@ -10,7 +10,7 @@ import {
 } from './keyword-library-data.ts'
 import { intentName, Movement, Score, scoreName } from './keyword-library-view.tsx'
 
-export function KeywordMetrics({ row }: { row: Entry }) {
+export function KeywordMetrics({ row, footer }: { row: Entry; footer?: ReactNode }) {
   const { t, locale } = usePage()
   const { metrics, change } = row
   const volume = metrics?.volume
@@ -65,6 +65,7 @@ export function KeywordMetrics({ row }: { row: Entry }) {
         undefined,
         metrics?.cpc && (row.saved ? t('kwCpc') : t('klAds')),
       )}
+      {footer && <div className="kl-meta kl-metrics-foot">{footer}</div>}
     </Panel>
   )
 }

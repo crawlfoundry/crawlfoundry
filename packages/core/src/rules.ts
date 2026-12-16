@@ -14,7 +14,7 @@ import {
   type LinkFacts,
 } from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
-import { localLink, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
+import { localLink, pageHtmlBytes, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
 import { scriptLimit } from '@crawlfoundry/contracts/render'
 import { pageSignals } from './page-relations.ts'
 import { contentStats } from './content-stats.ts'
@@ -312,7 +312,7 @@ export function analyze(
   if (headers?.nofollow && facts.technical) facts.technical.nofollow = true
   if (facts.technical) {
     const t = facts.technical
-    t.bytes = Math.min(utf8Bytes(html), 524288)
+    t.bytes = Math.min(utf8Bytes(html), pageHtmlBytes)
     if (title.length === 1 && headings.length === 1 && comparable(title[0]) === comparable(headings[0]))
       t.titleHeading = true
     if ([title[0], descriptions[0]].some((text) => text && garbled.test(text))) t.encoding = true

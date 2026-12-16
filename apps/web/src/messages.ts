@@ -45,6 +45,7 @@ import { auditStatisticsMessages } from './audit-statistics-messages.ts'
 import { auditAlertMessages } from './audit-alert-messages.ts'
 import { auditPerformanceMessages } from './audit-performance-messages.ts'
 import { auditCrawlMessages } from './audit-crawl-messages.ts'
+import { auditCheckMessages } from './audit-check-messages.ts'
 import { marketSeriesMessages } from './market-series-messages.ts'
 import { firstAuditMessages } from './first-audit-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
@@ -63,6 +64,7 @@ export const messages = {
   ...auditAlertMessages,
   ...auditPerformanceMessages,
   ...auditCrawlMessages,
+  ...auditCheckMessages,
   ...auditProofMessages,
   ...firstAuditMessages,
   ...siteSettingsMessages,
@@ -790,8 +792,8 @@ export const messages = {
     'The website or fetch service is unavailable. Check the connection.',
   ],
   oversize: [
-    'Die Seite überschreitet das Limit von 512 KiB oder 50.000 HTML-Knoten.',
-    'The page exceeded 512 KiB or 50,000 HTML nodes.',
+    'Die Seite überschreitet das Limit von 2 MiB oder 50.000 HTML-Knoten.',
+    'The page exceeded 2 MiB or 50,000 HTML nodes.',
   ],
   unsupported: [
     'Der Abruf hat kein unterstütztes HTML geliefert. Prüfe den Inhaltstyp.',

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { type Stored } from '@crawlfoundry/contracts/documents'
-import { Badge, Button, Heading, Notice, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, PageHeader, Notice, Panel } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { RemoveDocument, useDocument, useDocuments, useSave } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
@@ -29,12 +29,17 @@ function Details({ entry, manage, edit, back }: Actions & { entry: Entry; back: 
   }, [])
   return (
     <>
-      <Heading
-        title={<bdi>{entry.title}</bdi>}
-        subtitle={
-          t('knUpdated', { date: displayDate(entry.updatedAt, locale) }) +
-          ' · ' +
-          t('docVersion', { number: entry.version + 1 })
+      <PageHeader
+        title={
+          <bdi
+            title={
+              t('knUpdated', { date: displayDate(entry.updatedAt, locale) }) +
+              ' · ' +
+              t('docVersion', { number: entry.version + 1 })
+            }
+          >
+            {entry.title}
+          </bdi>
         }
         actions={
           <>

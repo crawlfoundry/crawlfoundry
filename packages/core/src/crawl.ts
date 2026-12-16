@@ -74,8 +74,12 @@ export type Observation =
       tries?: number
       resources?: unknown
     }
-type SitemapResult = { paths: ReadonlySet<string>; limited: boolean } | { denied: true }
-type StoredSitemap = { paths: string[]; limited: boolean } | { denied: true }
+// `limited`: the sitemaps were cut or partly unreadable. `ignored`: listed
+// entries that no request may check, such as foreign or unsafe URLs.
+type SitemapResult =
+  { paths: ReadonlySet<string>; limited: boolean; ignored?: number | undefined } | { denied: true }
+type StoredSitemap =
+  { paths: string[]; limited: boolean; ignored?: number | undefined } | { denied: true }
 // A journal entry is plain JSON. `checked` and `planned` describe the bounded
 // queue when the entry was written and feed the progress display. A fallback entry
 // marks the switch of a rate-limited links run to its sitemap URLs.
@@ -271,7 +275,11 @@ function finalize(
   signals: ReadonlyMap<string, PageSignals>,
   redirects: ReadonlyMap<string, readonly Redirect[]>,
   resolve: (path: string) => string,
-  sitemaps?: ReadonlySet<string>,
+  sitemaps: ReadonlySet<string> | undefined,
+  // True only when no page beyond the checked ones can link to them: the run
+  // followed links without a selection and was not cut short. Otherwise incoming
+  // counts are lower bounds and weak or orphan findings would be wrong.
+  whole: boolean,
 ) {
   // A page is in a sitemap if its final path or a path redirecting to it is listed.
   if (sitemaps?.size)
@@ -305,7 +313,7 @@ function finalize(
         y = JSON.stringify(right)
       return x === y ? 0 : x < y ? -1 : 1
     })
-  applyPageRelations(pages, signals, visited, resolve, redirects)
+  applyPageRelations(pages, signals, visited, resolve, redirects, whole)
   // Relations exist only after every page was measured. The worker repeats this check.
   for (const page of pages) if (page.facts) page.issues = check(page.facts)
   return CrawlData.parse({ pages, links: [...unique.values()], ruleVersion, normalization })
@@ -346,6 +354,7 @@ export async function collect(
   const listed = new Set<string>()
   // Every sitemap path the run read, admitted or not, and robots.txt refusals.
   let sitemaps: Set<string> | undefined
+  let ignored = 0
   let blocked = 0
   const blockedPaths: string[] = []
   const dropped = new Set<string>()
@@ -365,7 +374,14 @@ export async function collect(
     if (cut) limited = true
     if (!stop || stopRank[reason] > stopRank[stop]) stop = reason
   }
+  // The page limit bounds requested paths, not reported pages. A path that
+  // redirects to a known page, a refusal or a skipped document also uses a slot, so
+  // a cut run reports somewhat fewer pages than its limit. The journal, live state
+  // and request log are bounded by the same number.
   let count = 0
+  // Sitemap paths no link reached yet. A links run checks them only after every
+  // page found by links, so the selection follows click depth (see release).
+  let held: string[] = []
   let saved = 0
   let checked = 0
   // Rate limits: the current number of parallel requests, the pauses of this mode
@@ -453,22 +469,40 @@ export async function collect(
     enqueue(next, depth)
     return true
   }
-  // Admits sitemap paths after the homepage or for the fallback. Returns how many.
-  const admitListed = (extra: { paths: ReadonlySet<string> | readonly string[] }) => {
+  // Reads sitemap paths after the homepage or for the fallback. Every listed path
+  // marks its page as listed. A links run holds unknown paths back until its links
+  // are exhausted. Sitemap mode and the fallback admit them now. Returns how many
+  // paths are new to the run.
+  const admitListed = (
+    extra: { paths: ReadonlySet<string> | readonly string[]; ignored?: number | undefined },
+    hold = false,
+  ) => {
     sitemaps ??= new Set()
+    // Discovery loads the sitemaps once, so a fallback repeats the same count.
+    ignored = Math.max(ignored, extra.ignored ?? 0)
     for (const candidate of extra.paths) sitemaps.add(candidate)
     let added = 0
     for (const candidate of extra.paths) {
-      if (visited.has(candidate) || !withinCrawl(scope, candidate)) continue
+      if (!withinCrawl(scope, candidate)) continue
+      listed.add(candidate)
+      if (visited.has(candidate)) continue
       if (paths.has(candidate)) {
-        if (dropped.delete(candidate)) listed.add(candidate)
+        dropped.delete(candidate)
         continue
       }
-      if (!admit(candidate, 1)) break
-      listed.add(candidate)
       added++
+      if (hold) held.push(candidate)
+      else admit(candidate, 1)
     }
     return added
+  }
+  // Admits the held sitemap paths once the link frontier is exhausted. Returns
+  // whether the queue continues beyond `index`.
+  const release = (index: number) => {
+    const waiting = held
+    held = []
+    for (const candidate of waiting) if (!paths.has(candidate)) admit(candidate, 1)
+    return index < queue.length
   }
   // The fallback keeps the checked pages, drops every queued path outside the
   // sitemaps and continues with one request at a time.
@@ -481,6 +515,8 @@ export async function collect(
     if ('denied' in extra) return
     const keep = new Set(extra.paths)
     for (const path of queue) if (!visited.has(path) && !keep.has(path)) dropped.add(path)
+    // Held sitemap paths belong to the same sitemaps and are admitted now.
+    held = []
     admitListed(extra)
   }
   // Requests ahead of the current page share the run signal and end with the crawl.
@@ -511,7 +547,10 @@ export async function collect(
     }
   }
   try {
-    for (let index = 0; index < queue.length; index++) {
+    // Queue order is breadth first: the homepage, then each click depth in the order
+    // its links were found. Answers are processed in this order whatever the
+    // parallel requests return first, so the same site yields the same selection.
+    for (let index = 0; index < queue.length || (held.length > 0 && release(index)); index++) {
       const path = queue[index] ?? '/'
       const depth = paths.get(path) ?? 0
       signal.throwIfAborted()
@@ -522,7 +561,7 @@ export async function collect(
         if (!replaying) {
           // Derive relations and issues on shallow copies. The measured pages stay untouched.
           const copies = pages.map((page) => (page.facts ? { ...page, facts: { ...page.facts } } : page))
-          await progress(finalize(copies, edges, visited, signals, redirects, resolve, sitemaps))
+          await progress(finalize(copies, edges, visited, signals, redirects, resolve, sitemaps, false))
           signal.throwIfAborted()
         }
       }
@@ -575,7 +614,9 @@ export async function collect(
               const extra = await fallback()
               signal.throwIfAborted()
               const stored: StoredSitemap =
-                'denied' in extra ? extra : { paths: [...extra.paths], limited: extra.limited }
+                'denied' in extra
+                  ? extra
+                  : { paths: [...extra.paths], limited: extra.limited, ignored: extra.ignored }
               await record({ v: ruleVersion, sitemap: stored, fallback: true })
               signal.throwIfAborted()
               fallBack(stored)
@@ -760,7 +801,7 @@ export async function collect(
         balanceLinks(edges)
         captured = runLinkLimit
       }
-      // Direct homepage links take precedence. Discovery can fill the unused
+      // Pages found by links take precedence. Discovery can fill the unused
       // budget but never allocates a page slot or an edge of its own.
       if (path === '/' && !list && sitemap && paths.size < limit) {
         const prior = replayed()
@@ -777,18 +818,25 @@ export async function collect(
           signal.throwIfAborted()
           await record({
             v: ruleVersion,
-            sitemap: 'denied' in extra ? extra : { paths: [...extra.paths], limited: extra.limited },
+            sitemap:
+              'denied' in extra
+                ? extra
+                : { paths: [...extra.paths], limited: extra.limited, ignored: extra.ignored },
           })
         }
         if ('denied' in extra) return { ok: false, reason: 'denied' } as const
-        const before = listed.size
-        admitListed(extra)
-        if (extra.limited) note(extra.paths.size ? 'limit' : 'skipped', true)
+        const added = admitListed(extra, mode === 'links')
+        if (listed.has(path)) facts.fromSitemap = true
+        // A links run reads the sitemaps only to add pages, so incomplete sitemaps
+        // never cut it. Its orphan pages stay unassessed through facts.sitemap.
+        // A sitemap run is cut by the page limit only when the sitemaps held more paths.
+        if (extra.limited && mode !== 'links')
+          note(extra.paths.size >= limit ? 'limit' : 'skipped', true)
         facts.sitemap = !extra.paths.size
           ? 'unavailable'
           : extra.limited
             ? 'limited'
-            : listed.size > before
+            : added
               ? 'added'
               : 'unchanged'
       }
@@ -799,7 +847,8 @@ export async function collect(
     // No live state is written after the crawl returned.
     await pulsing
   }
-  const details = finalize(pages, edges, visited, signals, redirects, resolve, sitemaps)
+  const whole = mode === 'links' && !list && !scope && (!stop || stop === 'skipped')
+  const details = finalize(pages, edges, visited, signals, redirects, resolve, sitemaps, whole)
   // Without a further candidate the loop ends before its next checkpoint.
   // Save the finished report once if the rule is due. A copy keeps the result intact.
   if (progress && checkpointDue(pages.length, saved, limit)) {
@@ -807,7 +856,7 @@ export async function collect(
     await progress(structuredClone(details))
     signal.throwIfAborted()
   }
-  const unchecked = sitemaps && [...sitemaps].filter((path) => !visited.has(path)).length
+  const unchecked = sitemaps && [...sitemaps].filter((path) => !visited.has(path)).length + ignored
   const crawl: CrawlOutcome = {
     mode,
     ...(stop && { stop }),

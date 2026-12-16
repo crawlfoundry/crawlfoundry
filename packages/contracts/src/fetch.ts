@@ -6,7 +6,11 @@ import { OrganizationId, WorkspaceId } from './access.ts'
 // approvals stay at unverifiedPageLimit.
 export const auditPageLimit = 5000
 export const unverifiedPageLimit = 100
-export const defaultPageLimit = 500
+// A new crawl covers the whole website up to the instance limit.
+export const defaultPageLimit = auditPageLimit
+// The largest HTML document a crawl reads, in UTF-8 bytes. Larger answers are
+// skipped as oversize. Sitemaps, scripts and uploads keep their own 512 KiB bound.
+export const pageHtmlBytes = 2_097_152
 export const pageLimitChoices = [25, 50, 100, 250, 500, 1000, 2500, 5000] as const
 
 function siteOrigin(protocol: 'http:' | 'https:', hostAllowed: (host: string) => boolean) {
@@ -317,7 +321,7 @@ export const Fetched = z.discriminatedUnion('ok', [
       path: PagePath,
       status: z.int().min(200).max(599),
       redirects: z.int().min(0).max(5),
-      html: z.string().max(524288),
+      html: z.string().max(pageHtmlBytes),
       csp: ContentSecurityPolicies.optional(),
       robots: z.strictObject({ noindex: z.boolean(), nofollow: z.boolean() }).optional(),
       // Only the received status of an asset GET. No body, headers or redirect target.
@@ -350,7 +354,7 @@ export const Fetched = z.discriminatedUnion('ok', [
         (v.asset
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200
-            ? new TextEncoder().encode(v.html).byteLength <= 524288
+            ? new TextEncoder().encode(v.html).byteLength <= pageHtmlBytes
             : v.status >= 400 && v.html === '' && !v.csp && !v.robots),
     ),
   // 'throttled' carries the pause the gateway keeps for the host after a 429 or

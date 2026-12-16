@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Badge, Button, Panel, Trend, type Tone } from '@crawlfoundry/ui'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -83,7 +82,18 @@ function DetailChart({ runs, measure }: { runs: Run[]; measure: Measure }) {
   )
 }
 
-function Figure({ runs, measure }: { runs: Run[]; measure: Measure }) {
+// While the shown run still loads the figure shows a placeholder, not a dash.
+function Figure({
+  runs,
+  measure,
+  pending,
+  unassessable = false,
+}: {
+  runs: Run[]
+  measure: Measure
+  pending: boolean
+  unassessable?: boolean
+}) {
   const { t, locale, site, openSite } = usePage()
   const current = runs.at(-1)
   const previous = runs.at(-2)
@@ -96,11 +106,23 @@ function Figure({ runs, measure }: { runs: Run[]; measure: Measure }) {
     <Button
       variant="ghost"
       className={'ax-figure ax-kpi ' + measure.tone}
-      disabled={value === null}
+      disabled={value === null || unassessable}
+      title={unassessable ? t('crNotAssessableHint') : undefined}
+      aria-busy={pending && value === null}
       onClick={() => openSite(site, '/audit', measure.to)}
     >
       <span>{t(measure.label)}</span>
-      <strong>{value?.toLocaleString(locale) ?? '–'}</strong>
+      <strong>
+        {unassessable ? (
+          <span className="as-unassessable">{t('crNotAssessable')}</span>
+        ) : value !== null ? (
+          value.toLocaleString(locale)
+        ) : pending ? (
+          <span className="ax-kpi-wait" aria-label={t('loading')} />
+        ) : (
+          '–'
+        )}
+      </strong>
       <span className="ax-kpi-foot">
         {delta !== null && delta !== 0 && (
           <Badge tone={good ? 'teal' : 'red'}>
@@ -334,15 +356,16 @@ type SeriesMeasure = {
   value: (s: TrendStats) => number | null
 }
 const seriesMeasures: SeriesMeasure[] = [
-  { key: 'axNoIncomingPages', tone: 'red', value: (s) => s.links?.noSources ?? null },
-  { key: 'asOneSource', tone: 'amber', value: (s) => s.links?.oneSource ?? null },
-  { key: 'asNoContent', tone: 'amber', value: (s) => s.links?.noContent ?? null },
-  { key: 'asWeak', tone: 'amber', value: (s) => s.links?.weak ?? null },
+  { key: 'axInternalLinks', tone: 'teal', value: (s) => s.linkTotals?.all ?? null },
   {
     key: 'asStructure',
     tone: 'teal',
     value: (s) => (s.structure ? structureScore(s.structure).score : null),
   },
+  { key: 'axNoIncomingPages', tone: 'red', value: (s) => s.links?.noSources ?? null },
+  { key: 'asOneSource', tone: 'amber', value: (s) => s.links?.oneSource ?? null },
+  { key: 'asNoContent', tone: 'amber', value: (s) => s.links?.noContent ?? null },
+  { key: 'asWeak', tone: 'amber', value: (s) => s.links?.weak ?? null },
 ]
 
 // Up to four comparable runs, the current one last.
@@ -362,7 +385,6 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
   const overview = useInsights(auditId, { part: 'overview' })
   const runs = useRuns(auditId, run, overview.data?.prior ?? [])
   const current = runs.at(-1)
-  const [anchorsOpen, setAnchorsOpen] = useState(true)
   const orphans = useInsights(auditId, { part: 'inventory', page: '1', criterion: 'no_sources' })
   const popular = useInsights(auditId, {
     part: 'inventory',
@@ -455,14 +477,21 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
       open={(row) => explore(row, 'in')}
     />
   )
-  const anchors = (
-    <AuditAnchors anchors={current?.links?.anchors} open={anchorsOpen} toggle={setAnchorsOpen} />
-  )
+  const anchors = <AuditAnchors anchors={current?.links?.anchors} />
   return (
     <div className="stack">
       <div className="ax-figures ax-kpis">
         {measures.map((measure) => (
-          <Figure key={measure.key} runs={runs} measure={measure} />
+          <Figure
+            key={measure.key}
+            runs={runs}
+            measure={measure}
+            pending={!current?.links || !current.depth}
+            unassessable={
+              selected.data?.run.extent?.linkMetrics === 'not_assessable' &&
+              (measure.key === 'orphans' || measure.key === 'noSources')
+            }
+          />
         ))}
       </div>
       <div className="as-root as-grid three">

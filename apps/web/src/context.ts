@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { z } from 'zod'
 import { UrlOrder, UrlKind } from '@crawlfoundry/contracts/reader'
 import { AuditCriterion } from '@crawlfoundry/contracts/audit-insights'
+import { StructuredType } from '@crawlfoundry/contracts/evidence'
 import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/orders'
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
 import { Market } from '@crawlfoundry/contracts/keywords'
@@ -113,6 +114,7 @@ export const searchSchema = z.object({
   page: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
   org: z.string().max(64).optional().catch(undefined),
   filter: z.string().max(64).optional().catch(undefined),
+  markup: StructuredType.optional().catch(undefined),
   status: z.string().max(30).optional().catch(undefined),
   site: z.string().optional().catch('invalid'),
   task: z.string().optional().catch('invalid'),

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Button, Dialog, Field, Heading, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { Prompt } from '@crawlfoundry/contracts/documents'
 import type {
   Exploration,
@@ -477,7 +477,7 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
 
   return (
     <div className="stack visibility-report">
-      {!global && <Heading title={t('aiExplorer')} subtitle={t('visResearchIntro')} />}
+      {!global && <PageHeader title={t('aiExplorer')} />}
       <div>
         <Panel className="vis-explorer">
           <form

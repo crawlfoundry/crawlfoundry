@@ -3,7 +3,7 @@ import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access
 import { AuditSummary } from './audit.ts'
 import { PageRelations } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
-import { PagePath, PageResponse, ProofPath, auditPageLimit } from './fetch.ts'
+import { PagePath, PageResponse, ProofPath, auditPageLimit, pageHtmlBytes } from './fetch.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -377,7 +377,7 @@ export const TechnicalFacts = z
     refresh: z.literal(true).optional(),
     // Rule set 5. Absent counters and flags mean zero or false for that parser
     // and unknown for an older one. The byte size is always recorded.
-    bytes: z.int().min(0).max(524288).optional(),
+    bytes: z.int().min(0).max(pageHtmlBytes).optional(),
     titleHeading: z.literal(true).optional(),
     encoding: z.literal(true).optional(),
     selfAlternate: z.literal(true).optional(),

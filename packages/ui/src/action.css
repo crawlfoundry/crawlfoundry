@@ -1,15 +1,7 @@
 .ac-center {
   container: action / inline-size;
 }
-.ac-center > .page-heading > div:first-child {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-}
-.ac-center > .page-heading .sub {
-  margin: 0;
-}
+
 .ac-center > .tabs {
   margin: 0;
   gap: 21px;

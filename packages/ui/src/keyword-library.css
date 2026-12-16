@@ -2,12 +2,7 @@
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
-.kl .page-heading > .actions:empty {
-  display: none;
-}
-.kl .page-heading > .actions:has(.kl-sample) {
-  flex: 1;
-}
+
 .kl .kl-sample.btn {
   padding: 0 2px;
   gap: 4px;
@@ -404,16 +399,16 @@
   line-height: 1.45;
   font-size: 12px;
 }
-.kl-detail .page-heading > .actions {
-  align-self: center;
-  justify-content: flex-end;
+/* Source line under the four figure cards, across the whole panel. */
+.kl-metrics > .kl-metrics-foot {
+  grid-column: 1 / -1;
+  gap: 6px 16px;
+  padding: 10px var(--pad);
+  border-top: 1px solid var(--line);
+  border-left: 0;
+  color: var(--sub);
 }
-.kl-detail .page-heading .sub {
-  margin-top: 0;
-}
-.kl-detail .page-heading h1 + .sub {
-  margin-top: 17px;
-}
+
 .kl-metrics > div {
   padding: 13px 16px;
   min-height: 108px;
@@ -619,9 +614,7 @@
   .kl-ranked .kl-table th:nth-child(7) {
     width: 110px;
   }
-  .kl-detail .page-heading > .actions {
-    justify-content: flex-start;
-  }
+
   .kl-metrics > div {
     padding: 14px;
   }
@@ -720,20 +713,6 @@
   }
 }
 @container (641px <= width <= 819px) {
-  .kl .page-heading > .actions:has(.kl-sample) {
-    flex: 1 1 415px;
-    gap: 7px;
-    justify-content: flex-end;
-  }
-  .kl .page-heading > .actions > .btn {
-    padding-inline: 7px;
-    gap: 5px;
-    font-size: 12.5px;
-  }
-  .kl .page-heading .kl-sample.btn {
-    padding-inline: 0;
-    gap: 1px;
-  }
   .kl .kl-sample .badge {
     padding-inline: 5px;
     font-size: 11.5px;
@@ -773,9 +752,7 @@
   .kl-table .kl-name .btn.link {
     min-height: 32px;
   }
-  .kl .page-heading > .actions:has(.kl-sample) {
-    flex: 1 0 100%;
-  }
+
   .kl .kl-sample.btn {
     flex-basis: 100%;
     justify-content: flex-start;
@@ -783,19 +760,7 @@
   .kl-db .kl-tools .field.search {
     flex: 1 1 100%;
   }
-  .kl .page-heading {
-    gap: 12px;
-  }
-  .kl .page-heading > .actions {
-    width: 100%;
-    flex-basis: 100%;
-    gap: 8px;
-  }
-  .kl .page-heading > .actions > .btn:not(.kl-sample) {
-    flex: 1 1 auto;
-    padding-inline: 6px;
-    min-height: 40px;
-  }
+
   .kl .kl-sample.btn {
     min-height: 25px;
   }

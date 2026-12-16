@@ -18,6 +18,8 @@ function parse(text: string, origin: string, parent: string, max: number, scope?
   if (index ? parent !== rootPath : root.name !== 'urlset') return
   const paths = new Set<string>()
   const directory = parent.slice(0, parent.lastIndexOf('/') + 1)
+  // Entries no request may check are counted, not treated as a cut sitemap.
+  let ignored = 0
   let limited = false
   for (const entry of root.children) {
     if (!(entry instanceof XmlElement) || entry.name !== (index ? 'sitemap' : 'url')) continue
@@ -26,7 +28,7 @@ function parse(text: string, origin: string, parent: string, max: number, scope?
     )
     const loc = locations[0]
     if (locations.length !== 1 || !loc || loc.children.some((c) => c instanceof XmlElement)) {
-      limited = true
+      ignored++
       continue
     }
     const value = loc.text.trim()
@@ -34,13 +36,14 @@ function parse(text: string, origin: string, parent: string, max: number, scope?
     if (
       !path ||
       !path.startsWith(directory) ||
-      !withinCrawl(scope, path, index) ||
       path === rootPath ||
       (index ? !/\.xml$/i.test(path) : /\.(?:xml|m?js|gz)$/i.test(path))
     ) {
-      limited = true
+      ignored++
       continue
     }
+    // Paths outside the chosen scope are left out on purpose.
+    if (!withinCrawl(scope, path, index)) continue
     paths.add(path)
     if (paths.size > (index ? childSitemaps : max)) {
       paths.delete(path)
@@ -48,7 +51,7 @@ function parse(text: string, origin: string, parent: string, max: number, scope?
       break
     }
   }
-  return { paths, index, limited }
+  return { paths, index, limited, ignored }
 }
 
 export function sitemapDiscovery(
@@ -65,6 +68,7 @@ export function sitemapDiscovery(
     const paths = new Set<string>()
     const pending = [rootPath]
     let limited = false
+    let ignored = 0
     for (const path of pending) {
       signal.throwIfAborted()
       if (budget.aborted || paths.size >= limit) {
@@ -100,6 +104,7 @@ export function sitemapDiscovery(
         continue
       }
       limited ||= map.limited
+      ignored += map.ignored
       if (map.index) pending.push(...map.paths)
       else
         for (const next of map.paths) {
@@ -110,7 +115,7 @@ export function sitemapDiscovery(
           paths.add(next)
         }
     }
-    return { paths, limited: limited || !paths.size }
+    return { paths, limited: limited || !paths.size, ignored }
   }
   // An HTML fallback shares discovery with the first attempt.
   let loaded: ReturnType<typeof load> | undefined

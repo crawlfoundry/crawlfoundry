@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, DataTable, Heading, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, DataTable, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { periodLabel } from './reports-data.ts'
@@ -93,7 +93,7 @@ function Reading({ data, t, locale, generation, view }: OrganizationPage) {
     )
   return (
     <div className="stack">
-      <Heading title={t('rpSharedTitle')} subtitle={organization.name} />
+      <PageHeader title={t('rpSharedTitle')} />
       <Panel className="table-panel rp-list">
         <DataTable
           caption={t('rpSharedTitle')}

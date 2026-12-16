@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { canAdminister, CreateOrganization } from '@crawlfoundry/contracts/organization'
-import { Button, Check, Field, Heading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, Check, Field, PageHeader, Notice, Panel } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { useSessionPage } from './context.ts'
 import { WebsiteConnections } from './organization-connections.tsx'
@@ -35,7 +35,7 @@ export function CreateGroup() {
   if (!data.directory?.canCreate) return null
   return (
     <div className="stack">
-      {path === '/organisation/neu' && <Heading title={t('orgNew')} />}
+      {path === '/organisation/neu' && <PageHeader title={t('orgNew')} />}
       <Panel title={path === '/organisation/neu' ? undefined : t('orgNew')}>
         <form
           className="org-form"
@@ -183,7 +183,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
         : 'general'
   return (
     <div className="stack">
-      <Heading title={t('orgHeading')} subtitle={t('orgSettingsIntro', { name: o.name })} />
+      <PageHeader title={t('orgHeading')} />
       <div className="org-options">
         <nav aria-label={t('orgManage')}>
           {admin && (
@@ -268,7 +268,7 @@ export function Operator() {
   }
   return (
     <div className="stack">
-      <Heading title={t('operator')} />
+      <PageHeader title={t('operator')} />
       <Panel title={t('orgCreationPolicy')}>
         <div className="feature-pad stack">
           <Check

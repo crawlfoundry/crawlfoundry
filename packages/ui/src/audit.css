@@ -3,40 +3,12 @@
   min-width: 0;
   container: audit/inline-size;
 }
-.audit-screen > .page-heading > div:first-child {
-  flex: 1 1 260px;
-}
-.audit-screen > .page-heading .sub {
-  font-size: 13.5px;
-  line-height: 20px;
-  margin-top: 4px;
-  max-width: 66ch;
-}
-.audit-screen > .page-heading .sub .btn {
-  padding: 0;
-  min-height: 0;
-  font-size: inherit;
-}
+
 .audit-screen .audit-sample-label {
   font-weight: 580;
   color: var(--teal);
 }
-.audit-screen > .tabs {
-  gap: 0 21px;
-  margin: 0;
-}
-.audit-screen > .tabs .btn.ghost {
-  font-size: 14px;
-  min-height: 44px;
-  padding: 0 2px;
-  gap: 7px;
-}
-.audit-screen > .tabs .btn.ghost small {
-  color: var(--sub);
-  font-size: 12.5px;
-  font-weight: 450;
-  font-variant-numeric: tabular-nums;
-}
+
 .audit-grid,
 .audit-two,
 .audit-pair,
@@ -541,8 +513,6 @@
 .audit-facts dd {
   font-variant-numeric: tabular-nums;
 }
-.audit-trail,
-.audit-trail nav,
 .audit-tags,
 .audit-verdict,
 .audit-example-selection {
@@ -552,38 +522,7 @@
   gap: 6px;
   min-width: 0;
 }
-.audit-trail {
-  gap: 3px;
-}
-.audit-trail nav {
-  gap: 1px;
-}
-.audit-trail nav svg {
-  color: var(--sub);
-  width: 18px;
-  height: 18px;
-}
-.audit-trail .btn.link {
-  font-size: 27px;
-  letter-spacing: -0.04em;
-  padding: 0;
-  line-height: 1.28;
-  font-weight: 480;
-  color: var(--sub);
-  overflow-wrap: anywhere;
-}
-.audit-trail h1 bdi {
-  font:
-    600 0.85em/1.35 'IBM Plex Mono',
-    monospace;
-  letter-spacing: -0.025em;
-}
-.audit-screen > .audit-detail-heading .audit-tags {
-  max-width: none;
-  font-size: 12px;
-  line-height: 1.4;
-  margin-top: 8px;
-}
+
 .audit-tags .audit-tag {
   border: 1px solid var(--line);
   background: none;
@@ -669,16 +608,6 @@
   .audit-url-summary dl > div:nth-child(4) {
     border-inline-start: 0;
   }
-  .audit-trail nav {
-    flex-basis: 100%;
-  }
-  .audit-trail .btn.link {
-    font-size: 15px;
-    letter-spacing: -0.01em;
-  }
-  .audit-trail h1 {
-    font-size: 23px;
-  }
 }
 @container audit (max-width:490px) {
   .audit-url-summary dl > div {
@@ -690,12 +619,6 @@
   }
   .audit-url-summary dt {
     font-size: 12px;
-  }
-  .audit-trail nav {
-    gap: 0;
-  }
-  .audit-trail .btn.link {
-    font-size: 14px;
   }
 }
 .audit-structure > p {
@@ -780,13 +703,24 @@
 .audit-anchors {
   border-top: 1px solid var(--line);
 }
-.audit-anchors > summary {
+.audit-anchors {
+  display: flex;
+  flex-direction: column;
+}
+.audit-anchors > h2 {
+  margin: 0;
   padding: 12px 16px;
   font-size: 14px;
   font-weight: 520;
-  cursor: pointer;
 }
-.audit-anchors > summary .sub {
+/* The rows stretch to the card height set by its neighbour. */
+.audit-anchors-rows {
+  flex: 1 1 auto;
+}
+.audit-anchors-rows > table {
+  height: 100%;
+}
+.audit-anchors > h2 .sub {
   font-size: 12.5px;
   font-weight: 450;
   font-variant-numeric: tabular-nums;
@@ -889,13 +823,7 @@
   .audit-pair {
     grid-template-columns: 1fr;
   }
-  .audit-screen > .tabs {
-    gap: 0 14px;
-  }
-  .audit-screen > .tabs .btn.ghost {
-    font-size: 13px;
-    gap: 5px;
-  }
+
   .audit-table tr > th,
   .audit-table tr > td {
     padding-inline: 8px;
@@ -947,20 +875,7 @@
   .audit-vitals {
     grid-template-columns: minmax(0, 1fr);
   }
-  .audit-screen > .page-heading .actions {
-    width: 100%;
-    gap: 8px;
-  }
-  .audit-screen > .page-heading .actions > .btn {
-    flex: 1 1 auto;
-  }
-  .audit-screen > .tabs {
-    gap: 0 14px;
-  }
-  .audit-screen > .tabs .btn.ghost {
-    min-height: 39px;
-    font-size: 12.5px;
-  }
+
   .audit-screen .audit-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1977,7 +1892,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: 2px;
 }
 .ax-page-figures {
   grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
@@ -2174,59 +2089,6 @@
   .ax-tree-row > :nth-child(6) {
     display: none;
   }
-}
-
-/* Page detail: compact heading with breadcrumb, title, actions and stepper. */
-.ax-detail .audit-detail-heading {
-  align-items: flex-start;
-  justify-content: space-between;
-  row-gap: 12px;
-}
-.ax-detail .audit-detail-heading > div:first-child {
-  flex: 1 1 28rem;
-  min-width: 0;
-}
-.ax-detail .audit-trail {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-.ax-detail .audit-trail .btn.link {
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
-  min-height: 0;
-}
-.ax-detail .audit-trail nav svg {
-  width: 14px;
-  height: 14px;
-}
-.ax-detail .audit-trail h1 {
-  font-size: 22px;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-}
-.ax-detail .audit-trail h1 bdi {
-  font: inherit;
-  letter-spacing: inherit;
-}
-.ax-detail .audit-detail-heading .audit-tags {
-  margin-top: 6px;
-  font-size: 12.5px;
-}
-.ax-detail .audit-detail-heading > .actions {
-  justify-content: flex-end;
-}
-.ax-detail .ax-stepper {
-  gap: 4px;
-  padding-left: 6px;
-  border-left: 1px solid var(--line);
-  margin-left: 2px;
-}
-.ax-detail .ax-stepper .sub {
-  font-size: 12.5px;
-  padding-inline: 4px;
-  white-space: nowrap;
 }
 
 /* Key figures of one page as one connected strip. */
@@ -2499,18 +2361,7 @@
 .audit-screen {
   gap: 14px;
 }
-.audit-screen > .page-heading {
-  min-height: 39px;
-}
-.audit-screen > .page-heading .actions {
-  gap: 8px;
-}
-.audit-screen > .page-heading + .tabs {
-  margin-top: -6px;
-}
-.audit-screen > .tabs .btn.ghost {
-  min-height: 40px;
-}
+
 .audit-screen .toolbar.audit-filterbar {
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -2666,15 +2517,46 @@
   min-height: 26px;
   padding-block: 2px;
 }
+/* Six check groups in three balanced columns: long and short groups are
+   paired so the columns end at nearly the same height. */
 .ax-groups {
-  columns: 3 17rem;
-  column-gap: 12px;
-  padding: 12px 16px 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 16px;
+}
+.ax-group-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* The last group of a column takes its remaining height. */
+.ax-group-column > .ax-group:last-child {
+  flex: 1;
+}
+@container (max-width: 760px) {
+  .ax-groups {
+    grid-template-columns: 1fr;
+  }
+}
+.ax-changes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.ax-changes .btn.link {
+  min-height: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--blue);
 }
 .ax-group {
   --tone: var(--teal);
-  break-inside: avoid;
-  margin: 0 0 12px;
+  margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -3039,10 +2921,22 @@
 .ax-series .as-chart {
   margin-top: 2px;
 }
+/* Trend cards in rows of three. */
 .ax-trends .ax-chart-grid {
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 12px 20px;
-  padding: 4px 16px 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+.ax-trends .ax-series {
+  gap: 6px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+@container audit (max-width: 760px) {
+  .ax-trends .ax-chart-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .ax-focus-bar {
   display: grid;
@@ -3225,4 +3119,254 @@
   z-index: 1;
   background: var(--surface);
   border-radius: 0 0 var(--radius) var(--radius);
+}
+
+/* Run choice, live counter and stop button in the page head. */
+.run-picker {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.run-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.run-face {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 9px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.run-face svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.run-picker:focus-within .run-face {
+  outline: 2px solid var(--focus, var(--teal));
+  outline-offset: 2px;
+}
+.run-picker:hover .run-face {
+  border-color: var(--sub);
+}
+.run-score {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  background: var(--hover);
+}
+.run-score.teal {
+  color: var(--teal);
+  background: var(--teal-bg);
+}
+.run-score.amber {
+  color: var(--amber);
+  background: var(--amber-bg);
+}
+.run-score.red {
+  color: var(--red);
+  background: var(--red-bg);
+}
+.audit-run-counter {
+  display: inline-flex;
+  align-items: stretch;
+}
+.audit-run-counter > .btn {
+  font-variant-numeric: tabular-nums;
+}
+.audit-run-counter > .btn:first-child:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.audit-run-counter > .btn.audit-stop {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.audit-stop-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--red);
+}
+.page-status > .audit-live-line {
+  height: 3px;
+  border-radius: 2px;
+}
+.page-status > .audit-live-line.pending {
+  background: var(--hover);
+}
+.ax-kpi-wait {
+  display: inline-block;
+  width: 3.2em;
+  height: 0.8em;
+  border-radius: 4px;
+  background: var(--hover);
+  animation: ax-wait 1.2s ease-in-out infinite alternate;
+}
+@keyframes ax-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ax-kpi-wait {
+    animation: none;
+  }
+}
+
+/* Severity groups in the findings list: each group has its own coloured head
+   and a coloured edge so a rule's level is visible at a glance. */
+.audit-groups section.audit-sev {
+  --sev: var(--sub);
+  --sev-bg: var(--hover);
+  border-left: 3px solid var(--sev);
+}
+.audit-groups section.audit-sev + section.audit-sev {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.audit-groups section.audit-sev.red {
+  --sev: var(--red);
+  --sev-bg: var(--red-bg);
+}
+.audit-groups section.audit-sev.amber {
+  --sev: var(--amber);
+  --sev-bg: var(--amber-bg);
+}
+.audit-groups section.audit-sev.blue {
+  --sev: var(--blue);
+  --sev-bg: var(--blue-bg);
+}
+.audit-groups section.audit-sev > h3.toolbar.audit-chips {
+  padding: 8px 13px;
+  background: var(--sev-bg);
+  color: var(--sev);
+  font-size: 13px;
+  font-weight: 650;
+}
+.audit-groups section.audit-sev > h3 span:last-child {
+  color: var(--sev);
+  font-weight: 600;
+}
+.audit-groups section.audit-sev > .toolbar.audit-url-issue {
+  padding-left: 13px;
+}
+.audit-groups section.audit-sev > .toolbar.audit-url-issue > .audit-dot {
+  display: none;
+}
+
+/* Finding detail: facts in one row, What, Why and Fix side by side, the
+   affected URLs in full width below. No column stays empty. */
+.audit-rule > .audit-explanation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.audit-rule > .audit-explanation > * {
+  grid-column: 1 / -1;
+}
+.audit-rule > .audit-explanation > .audit-explain-core {
+  grid-column: auto;
+  border-top: 1px solid var(--line);
+}
+.audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
+  border-left: 1px solid var(--line);
+}
+.audit-rule-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 36px;
+  margin: 0;
+  padding: 13px 16px;
+}
+.audit-rule-facts dt {
+  font-size: 12px;
+  color: var(--sub);
+}
+.audit-rule-facts dd {
+  margin: 3px 0 0;
+  font-size: 14px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+@container audit (max-width: 760px) {
+  .audit-rule > .audit-explanation {
+    grid-template-columns: 1fr;
+  }
+  .audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
+    border-left: 0;
+  }
+}
+
+/* Export dialog: one choice of what, one of the format. */
+.export-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.export-choice legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.export-choice .check-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+/* Vocabulary types of a run as a dense grid of filter buttons. */
+.ax-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px 16px;
+  list-style: none;
+}
+.btn.ax-type {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.btn.ax-type.active {
+  border-color: var(--teal);
+}
+.btn.ax-type strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.btn.ax-type span {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.cr-figures :is(.btn, div).ax-figure strong.cr-worded {
+  font-size: 15px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
 }

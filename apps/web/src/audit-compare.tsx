@@ -1,4 +1,14 @@
-import { Badge, Button, DataTable, Dialog, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+  State,
+} from '@crawlfoundry/ui'
 import { AuditId } from '@crawlfoundry/contracts/access'
 import {
   ChangeState,
@@ -9,6 +19,7 @@ import {
 } from '@crawlfoundry/contracts/audit-stats'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { usePage, type Search } from './context.ts'
+import { runEnd } from './audit-crawl.tsx'
 import type { Label } from './messages.ts'
 import { auditTime } from './audit-runs.tsx'
 import { auditRule } from './audit-issues.tsx'
@@ -112,12 +123,26 @@ function Section({
   const { t, locale } = usePage()
   const update = useAuditSearch()
   const number = (value: number | null) => (value === null ? '–' : value.toLocaleString(locale))
-  const delta = (value: number | undefined, good: boolean) =>
-    value ? (
-      <span className={'as-delta ' + (good ? 'teal' : 'red')}>{value.toLocaleString(locale)}</span>
-    ) : (
-      '–'
+  // One signed change per row. Green when it helps the site, red when it hurts.
+  const change = (row: Row) => (row.more ?? 0) - (row.fewer ?? 0)
+  const difference = (row: Row) => {
+    if (row.fewer === undefined || row.more === undefined) return '–'
+    const value = change(row)
+    const detail =
+      row.rule && row.fewer && row.more
+        ? t('asDifferenceDetail', {
+            more: row.more.toLocaleString(locale),
+            fewer: row.fewer.toLocaleString(locale),
+          })
+        : undefined
+    if (!value) return <span title={detail}>{detail ? '±0' : '0'}</span>
+    const good = row.positive ? value > 0 : value < 0
+    return (
+      <span className={'as-delta ' + (good ? 'teal' : 'red')} title={detail}>
+        {(value > 0 ? '+' : '−') + Math.abs(value).toLocaleString(locale)}
+      </span>
     )
+  }
   const detailed = data.pages !== null
   if (!items.length) return null
   return (
@@ -162,20 +187,12 @@ function Section({
             display: (row) => number(row.after),
           },
           {
-            id: 'fewer',
-            title: t('asFewer'),
+            id: 'difference',
+            title: t('asDifference'),
             numeric: true,
             mobile: true,
-            sort: (row) => row.fewer ?? 0,
-            display: (row) => delta(row.fewer, !row.positive),
-          },
-          {
-            id: 'more',
-            title: t('asMore'),
-            numeric: true,
-            mobile: true,
-            sort: (row) => row.more ?? 0,
-            display: (row) => delta(row.more, !!row.positive),
+            sort: change,
+            display: difference,
           },
         ]}
       />
@@ -223,7 +240,7 @@ function RulePages({ data, rule }: { data: Compared; rule: Rule }) {
               caption={t(stateLabels[state])}
               rows={listing.data.rows}
               identify={(row) => row.urlId}
-              empty={<Notice title={t('asNoPages')} />}
+              empty={<State title={t('asNoPages')} />}
               columns={[
                 {
                   id: 'path',
@@ -284,15 +301,59 @@ function RulePages({ data, rule }: { data: Compared; rule: Rule }) {
 }
 
 function Table({ before, after }: { before: AuditId; after: AuditId }) {
-  const { t, search } = usePage()
+  const { t, search, locale } = usePage()
   const query = useAuditStats({ part: 'compare', before, after })
   if (!query.data) return query.status
   const data = query.data
   const sections = rows(data, t)
+  // Runs of different size compare fairly only over the pages both checked.
+  const differs =
+    data.before.pageLimit !== data.after.pageLimit ||
+    data.before.extent?.end.code !== data.after.extent?.end.code
+  const shared = differs ? data.common : null
+  const size = (run: RunDetail) =>
+    run.extent
+      ? runEnd(run.extent, t, locale).text
+      : t('asPageLimit', { limit: run.pageLimit.toLocaleString(locale) })
+  const common = shared && {
+    pages: shared.pages,
+    rows: (
+      [
+        ['asHealth', 'health', true],
+        ['asFindings', 'findings', false],
+        ['warnings', 'warnings', false],
+        ['asErrorPages', 'errorPages', false],
+        ['auWithFindings', 'affected', false],
+      ] as const
+    ).map(([key, field, positive]) =>
+      split({
+        key: 'common-' + field,
+        label: t(key),
+        before: shared.before[field],
+        after: shared.after[field],
+        positive,
+      }),
+    ),
+  }
   const rule = Rule.safeParse(search.rule)
   return (
     <>
       {data.pages === null && <Notice tone="amber" icon="warning" title={t('asCompareCounts')} />}
+      {differs && (
+        <Notice
+          tone="blue"
+          icon="warning"
+          title={t('asCompareScope', { before: size(data.before), after: size(data.after) })}
+        />
+      )}
+      {common && (
+        <Section
+          title={t('asCommon', { count: common.pages.toLocaleString(locale) })}
+          tone="neutral"
+          items={common.rows}
+          data={data}
+        />
+      )}
       <Section title={t('asGeneral')} tone="neutral" items={sections.general} data={data} />
       <Section title={t('errors')} tone="red" items={sections.errors} data={data} />
       <Section title={t('warnings')} tone="amber" items={sections.warnings} data={data} />
@@ -309,7 +370,7 @@ export function AuditCompare() {
   if (runs.length < 2)
     return (
       <Panel>
-        <Notice icon="history" tone="teal" title={t('asCompareNeedsTwo')} />
+        <State icon="history" title={t('asCompareNeedsTwo')} />
       </Panel>
     )
   const pick = (value: string | undefined, fallback: AuditId) => {

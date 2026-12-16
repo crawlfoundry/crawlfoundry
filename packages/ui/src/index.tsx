@@ -1,5 +1,7 @@
 import {
+  createContext,
   Fragment,
+  useContext,
   useLayoutEffect,
   useId,
   useMemo,
@@ -65,6 +67,7 @@ import {
   Compass,
   Download,
   Link2,
+  ExternalLink,
   Bot,
   BookMarked,
   Target,
@@ -144,6 +147,7 @@ const icons = {
   tools: Compass,
   download: Download,
   link: Link2,
+  external: ExternalLink,
   bot: Bot,
   book: BookMarked,
   target: Target,
@@ -235,22 +239,103 @@ export function Badge({
     </span>
   )
 }
-export function Heading({
+type TabItem<T extends string> = { id: T; label: string; icon?: SymbolName; count?: string }
+export type HeaderTabs<T extends string> = {
+  label: string
+  items: TabItem<T>[]
+  selected: T
+  change: (id: T) => void
+}
+// An area with its own sections (the organization) hands its tabs to the head
+// of whichever page it shows.
+const AreaTabs = createContext<HeaderTabs<string> | undefined>(undefined)
+export function PageTabs<T extends string>({
+  tabs,
+  children,
+}: {
+  tabs: HeaderTabs<T> | undefined
+  children: ReactNode
+}) {
+  return <AreaTabs.Provider value={tabs as unknown as HeaderTabs<string>}>{children}</AreaTabs.Provider>
+}
+const fits = ['full', 'compact', 'wrap'] as const
+// Picks the first layout in which nothing in the head is cut or scrolls:
+// one row, then one row without the visible title, then tabs in a second row.
+function fitHead(bar: HTMLElement) {
+  const tabs = bar.querySelector(':scope > .tabs')
+  for (const fit of fits) {
+    if (fit === 'compact' && !tabs) continue
+    bar.dataset.fit = fit
+    // The title is only visually hidden in the compact fit.
+    const parts = [bar, ...bar.children].filter((part) => fit !== 'compact' || part.tagName !== 'H1')
+    const over = parts.some((part) => part.scrollWidth > part.clientWidth + 1)
+    if (!over) return
+  }
+}
+// The one page head of every area: a 48 px row with title, optional tabs,
+// a context slot (run or period choice), actions with the primary one last and
+// a status slot drawn on the row's bottom line. Pages only fill the slots.
+export function PageHeader<T extends string>({
   title,
-  subtitle,
+  lead,
+  tabs,
+  context,
   actions,
+  status,
 }: {
   title: ReactNode
-  subtitle?: ReactNode
+  lead?: ReactNode
+  tabs?: HeaderTabs<T> | undefined
+  context?: ReactNode
   actions?: ReactNode
+  status?: ReactNode
 }) {
+  const area = useContext(AreaTabs)
+  const shown = tabs ?? (area as HeaderTabs<T> | undefined)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const bar = ref.current
+    if (!bar) return
+    let width = -1
+    const refit = () => fitHead(bar)
+    refit()
+    const size = new ResizeObserver(() => {
+      if (bar.clientWidth === width) return
+      width = bar.clientWidth
+      refit()
+    })
+    const content = new MutationObserver(refit)
+    size.observe(bar)
+    content.observe(bar, { childList: true, subtree: true, characterData: true })
+    return () => {
+      size.disconnect()
+      content.disconnect()
+    }
+  }, [])
   return (
-    <div className="page-heading">
-      <div>
+    <header className="page-head">
+      <div className="page-bar" ref={ref} data-fit="full">
+        {lead && <div className="page-lead">{lead}</div>}
         <h1 tabIndex={-1}>{title}</h1>
-        {subtitle && <div className="sub">{subtitle}</div>}
+        {shown && <Tabs {...shown} />}
+        {(context || actions) && (
+          <div className="page-actions">
+            {context}
+            {actions}
+          </div>
+        )}
+        {status && <div className="page-status">{status}</div>}
       </div>
-      {actions && <div className="actions">{actions}</div>}
+    </header>
+  )
+}
+// The one tool row below a page head: views as segments first, then search
+// and filters, extra actions at the end.
+export function PageTools({ children, end }: { children?: ReactNode; end?: ReactNode }) {
+  return (
+    <div className="toolbar page-tools">
+      {children}
+      {end && <div className="page-tools-end">{end}</div>}
     </div>
   )
 }
@@ -261,7 +346,7 @@ export function Tabs<T extends string>({
   change,
 }: {
   label: string
-  items: { id: T; label: string; icon?: SymbolName; count?: string }[]
+  items: TabItem<T>[]
   selected: T
   change: (id: T) => void
 }) {
@@ -357,6 +442,35 @@ export function Notice({
         {description && <div className="sub">{description}</div>}
       </div>
       {action}
+    </div>
+  )
+}
+// One calm state block for empty lists, passed checks and failures: icon,
+// title, one short sentence and at most one action, centred in the area.
+export function State({
+  kind = 'empty',
+  title,
+  description,
+  action,
+  icon,
+}: {
+  kind?: 'empty' | 'success' | 'error'
+  title: string
+  description?: ReactNode
+  action?: ReactNode
+  icon?: SymbolName
+}) {
+  const tone: Tone = kind === 'success' ? 'teal' : kind === 'error' ? 'amber' : 'neutral'
+  const symbol: SymbolName =
+    icon ?? (kind === 'success' ? 'done' : kind === 'error' ? 'warning' : 'search')
+  return (
+    <div className={'state ' + kind} role={kind === 'error' ? 'alert' : 'status'}>
+      <span className={'tile ' + tone}>
+        <Icon name={symbol} />
+      </span>
+      <strong>{title}</strong>
+      {description && <p className="sub">{description}</p>}
+      {action && <div className="state-action">{action}</div>}
     </div>
   )
 }
@@ -617,7 +731,8 @@ export function DataTable<T>({
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
     manualSorting: Boolean(serverSort),
-    enableSortingRemoval: !serverSort,
+    // A second click on the same column flips the direction, never clears it.
+    enableSortingRemoval: false,
     state: { sorting: serverSort ? [{ id: serverSort.column, desc: serverSort.descending }] : sorting },
     onSortingChange: serverSort
       ? (update) => {

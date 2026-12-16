@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import { DepthBucket, ReachFilter } from '@crawlfoundry/contracts/audit-insights'
-import { Button, DataTable, Notice } from '@crawlfoundry/ui'
+import { Button, DataTable, State } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { AuditPages, AuditUnavailable, useAuditSearch, useInsights } from './audit-state.tsx'
 
@@ -71,7 +71,7 @@ function DepthRows({
       </>
     )
   const stats = query.data.distribution
-  if (!stats) return <Notice title={t('auDepthUnavailable')} />
+  if (!stats) return <State kind="error" title={t('auDepthUnavailable')} />
   const number = (value: number) => value.toLocaleString(locale)
   const candidates = stats.orphanCandidates
   const rated = stats.authorityPages
@@ -220,7 +220,7 @@ function DepthRows({
         caption={t('auDepth')}
         rows={stats.rows}
         identify={(row) => row.urlId}
-        empty={<Notice title={t('noHits')} />}
+        empty={<State title={t('noHits')} />}
         columns={[
           {
             id: 'path',

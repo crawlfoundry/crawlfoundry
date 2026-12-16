@@ -318,6 +318,7 @@ export async function read<S extends z.ZodType>(
   return parsed.data
 }
 
+import type { ExportQuery } from '@crawlfoundry/contracts/audit-export'
 import type { AccountApi } from '@crawlfoundry/server/account'
 import { AccountState, AccountResult, type AccountChange } from '@crawlfoundry/contracts/account'
 const account = hc<AccountApi>('/').api.v1.account
@@ -771,6 +772,20 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         performance['audit-performance'].$put({ param: { workspaceId }, json: { labPages } }),
         PerformanceSettings,
       ),
+    // Streamed file of one run: the whole audit or one rule, as CSV or an agent brief.
+    exportAudit: async (auditId: AuditId, query: ExportQuery, signal: AbortSignal) => {
+      const params = new URLSearchParams()
+      if (query.format) params.set('format', query.format)
+      if (query.rule) params.set('rule', query.rule)
+      const response = await fetch(
+        `/api/v1/workspaces/${workspaceId}/audits/${auditId}/export?${params}`,
+        { headers, signal },
+      ).catch(() => {
+        throw new RequestError('network')
+      })
+      if (!response.ok) return read(Promise.resolve(response), Problem).then(() => '')
+      return response.text()
+    },
     insights: (auditId: AuditId, query: AuditInsightQuery, signal: AbortSignal) =>
       read(
         insights.$get({ param: { workspaceId, auditId }, query }, { init: { signal } }),

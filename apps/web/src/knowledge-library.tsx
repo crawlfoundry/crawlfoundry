@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { documentPage, type DocumentInfo } from '@crawlfoundry/contracts/documents'
-import { Button, Dialog, Field, Heading, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, PageHeader, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
@@ -143,11 +143,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
   const open = (id: string) => navigate(view, page, id)
   return (
     <div className="stack">
-      <Heading
-        title={t('knTitle')}
-        subtitle={t('knIntro', { domain: site.domain })}
-        actions={empty ? null : add}
-      />
+      <PageHeader title={t('knTitle')} actions={empty ? null : add} />
       <Panel className="kn-library">
         <div className="feature-toolbar">
           {empty ? (

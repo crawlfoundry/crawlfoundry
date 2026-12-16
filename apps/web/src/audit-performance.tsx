@@ -11,7 +11,7 @@ import {
   type PerformanceRow,
   type PerformanceSummary,
 } from '@crawlfoundry/contracts/audit-performance'
-import { Badge, Button, DataTable, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Notice, Panel, Segments, Select, State } from '@crawlfoundry/ui'
 import { displayVital, vitalRating } from './audit-vitals.ts'
 import { VitalDetailView, VitalStatus } from './visitor-vitals.tsx'
 import { coreMetrics, vitalLabels } from './visitor-vitals-data.ts'
@@ -158,8 +158,7 @@ function Lab({
   const { t, locale } = usePage()
   const lab = summary.lab
   // Sample and profile belong to the score card, the browser only to its hover text.
-  if (!lab.measured)
-    return lab.state === 'disabled' ? null : <Quiet text={t(`pfState_${lab.state}`)} />
+  if (!lab.measured) return lab.state === 'disabled' ? null : <Quiet text={t(`pfState_${lab.state}`)} />
   const format = (key: (typeof labMetrics)[number][0], value: number | null) =>
     key === 'cls' ? cls(value, locale) : duration(value, locale)
   return (
@@ -694,7 +693,7 @@ function PageTable({
           caption={t('pfByUrl')}
           rows={shown}
           identify={(row) => row.urlId}
-          empty={<Notice title={t('noHits')} />}
+          empty={<State title={t('noHits')} />}
           serverSort={{
             column: table.sort,
             descending: table.sort !== 'path',

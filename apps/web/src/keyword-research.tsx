@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Heading, Notice } from '@crawlfoundry/ui'
+import { Badge, Button, PageHeader, Notice } from '@crawlfoundry/ui'
 import { normalize, type ImportOrigin } from '@crawlfoundry/contracts/keywords'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { usePage } from './context.ts'
@@ -155,9 +155,7 @@ function Research({ defaults, audit }: { defaults?: Region; audit?: Observed }) 
         <>
           {(!global || active || opened.length > 0) && (
             <div className="kwr-top">
-              {!global && (
-                <Heading title={t('keywordResearch')} subtitle={!active ? t('krStart') : null} />
-              )}
+              {!global && <PageHeader title={t('keywordResearch')} />}
               {(active || opened.length > 0) && (
                 <div className="kwr-history" role="group" aria-label={t('krOpen')}>
                   {active?.example ? (

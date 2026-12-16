@@ -3,7 +3,17 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { approvedFeatures, MeasurementFeature, ReaderLifetime } from '@crawlfoundry/contracts/settings'
 import type { OAuthApprovals, OAuthRequestDecision } from '@crawlfoundry/contracts/oauth'
-import { Badge, Brand, Button, Check, Heading, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Brand,
+  Button,
+  Check,
+  PageHeader,
+  Loading,
+  Notice,
+  Panel,
+  Select,
+} from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
 import { Appearance } from './login.tsx'
@@ -195,7 +205,7 @@ export function OAuthConsentPage({
                 decide('approve').catch(feed.fail)
               }}
             >
-              <Heading title={t('oauthTitle')} />
+              <PageHeader title={t('oauthTitle')} />
               <Badge icon="shield" tone="teal">
                 {t('grantScope')}
               </Badge>

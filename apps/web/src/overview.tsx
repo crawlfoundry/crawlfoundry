@@ -1,7 +1,7 @@
 import { measuredWindow } from './monitor-report-data.ts'
 import { previousAccount } from './source-measurement.ts'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Badge, Button, Heading, Loading, Notice, Tabs } from '@crawlfoundry/ui'
+import { Badge, Button, Loading, Notice, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { exampleTraffic, exampleGoogle } from './analytics-examples.ts'
@@ -21,37 +21,41 @@ import { InstallScript, SourceTools, RemoveSource } from './source-install.tsx'
 import { GoogleIndex } from './google-index.tsx'
 import { BehaviorPanel } from './behavior.tsx'
 
+type OverviewTabs = HeaderTabs<Tab>
 function Header({
   sample = false,
   period,
   actions,
+  tabs,
 }: {
   sample?: boolean
   period?: string | undefined
   actions?: ReactNode
+  tabs: OverviewTabs
 }) {
-  const { t, site, go } = usePage()
+  const { t, go } = usePage()
   return (
-    <Heading
+    <PageHeader
       title={t('overview')}
-      subtitle={
-        <span className="ov-subtitle">
-          <span>
-            {site.displayName ? site.displayName + ' · ' + site.domain : site.domain}
-            {sample ? ' · ' + t('msRecent') : period ? ' · ' + period : null}
-          </span>
-          {sample && (
-            <Badge icon="eye" tone="blue">
-              {t('msExampleSite')}
-            </Badge>
-          )}
-        </span>
+      tabs={tabs}
+      context={
+        sample ? (
+          <Badge icon="eye" tone="blue">
+            {t('msExampleSite')}
+          </Badge>
+        ) : (
+          period && <span className="sub">{period}</span>
+        )
       }
       actions={
         <>
-          <Button className="ov-jobs" icon="jobs" onClick={() => go('/dashboard', { ansicht: 'jobs' })}>
-            {t('allJobs')}
-          </Button>
+          <Button
+            className="icon-only"
+            icon="jobs"
+            aria-label={t('allJobs')}
+            title={t('allJobs')}
+            onClick={() => go('/dashboard', { ansicht: 'jobs' })}
+          />
           {actions}
         </>
       }
@@ -59,7 +63,7 @@ function Header({
   )
 }
 
-function Board({ tabs }: { tabs: ReactNode }) {
+function Board({ tabs }: { tabs: OverviewTabs }) {
   const { site, t, locale } = usePage()
   const native = useOverviewData()
   const trafficWindow = useSourceWindow('monitoring', native.traffic, true)
@@ -87,8 +91,8 @@ function Board({ tabs }: { tabs: ReactNode }) {
               : undefined
         }
         actions={<Start state={start} />}
+        tabs={tabs}
       />
-      {tabs}
       {current && <Progress job={current} />}
       {trafficWindow.controls && (
         <div>
@@ -111,7 +115,7 @@ function Board({ tabs }: { tabs: ReactNode }) {
 type Popup =
   | { kind: 'choose' | 'install'; state: SourceState }
   | { kind: 'remove'; state: SourceState; source: Connection }
-function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: ReactNode }) {
+function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTabs }) {
   const { t, site, search, go, locale } = usePage()
   const google = kind === 'search'
   const query = useSource(google ? 'googleSearch' : 'monitoring')
@@ -171,8 +175,8 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: ReactNode 
             setup
           )
         }
+        tabs={tabs}
       />
-      {tabs}
       <ResultPanel query={query}>
         {(state) => {
           const { source } = state
@@ -255,14 +259,12 @@ export function Overview() {
   if (visitors) items.push({ id: 'besucher', label: t('monitoring') })
   if (google) items.push({ id: 'google', label: t('googleSearch') })
   if (visibility) items.push({ id: 'ki', label: t('visibility') })
-  const tabs = (
-    <Tabs
-      selected={selected}
-      label={t('overview')}
-      items={items}
-      change={(id) => openSite(site, '/uebersicht', { tab: id === 'overview' ? undefined : id })}
-    />
-  )
+  const tabs: OverviewTabs = {
+    selected,
+    label: t('overview'),
+    items,
+    change: (id) => openSite(site, '/uebersicht', { tab: id === 'overview' ? undefined : id }),
+  }
   if (selected === 'overview') return <Board tabs={tabs} />
   if ((selected === 'google' && google) || (selected === 'besucher' && visitors)) {
     return (
@@ -275,8 +277,7 @@ export function Overview() {
   }
   return (
     <div className="stack">
-      <Header />
-      {tabs}
+      <Header tabs={tabs} />
       {selected === 'ki' && visibility ? (
         <VisibilityList overview />
       ) : (

@@ -5,6 +5,7 @@ import { checkServerIdentity, rootCertificates } from 'node:tls'
 import {
   ImageType,
   imagePreviewBytes,
+  pageHtmlBytes,
   responseHeaders,
   responseValueLimit,
   sniffImage,
@@ -175,7 +176,8 @@ export async function readResponse(
 ): Promise<Reply> {
   const ttfb = sent === undefined ? undefined : performance.now() - sent
   const status = message.statusCode ?? 0
-  const maximum = verification ? 66 : 524288
+  // Only a page may exceed 512 KiB. Sitemaps, scripts and policies keep that bound.
+  const maximum = verification ? 66 : resource || policy ? 524288 : pageHtmlBytes
   try {
     // Status only. Close after the headers. Never read the body or a Location.
     if (resource === 'asset') {

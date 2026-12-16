@@ -4,7 +4,7 @@ import {
   Button,
   DataTable,
   Dialog,
-  Heading,
+  PageHeader,
   Notice,
   Panel,
   TextArea,
@@ -45,7 +45,7 @@ export function Batch({ selection, initial, close, save, audit }: Props) {
   }
   return (
     <>
-      <Heading title={t('krCheckList')} subtitle={t('krCheckHint', { count: pageSize })} />
+      <PageHeader title={t('krCheckList')} />
       <Panel className="feature-pad stack compact">
         <div className="feature-row feature-wrap split">
           <strong>

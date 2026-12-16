@@ -415,6 +415,9 @@ export async function startSiteCrawl(
   const input = AuditJobInput.parse({
     mode: 'http',
     pageLimit,
+    // A links crawl also reads the sitemaps. Pages found by links come first, listed
+    // pages without a link follow, so orphan and sitemap counts become measurable.
+    ...(!crawl && pageLimit > 1 && { sitemap: true }),
     ...(scope && { scope }),
     ...(crawl && { crawl }),
     ...(urls && { urls }),

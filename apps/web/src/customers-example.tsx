@@ -1,7 +1,7 @@
 import { PeriodHeader } from './period-header.tsx'
 import { periodName } from './dashboard-periods.tsx'
 import { useState } from 'react'
-import { Button, Heading, Segments, Select } from '@crawlfoundry/ui'
+import { Button, PageHeader, Segments, Select } from '@crawlfoundry/ui'
 import {
   sampleBoard,
   sampleLine,
@@ -106,9 +106,8 @@ export function Example({ page, leave }: { page: OrganizationPage; leave: () => 
     })
   return (
     <section className="stack cu-root" aria-label={t('dbExamples')}>
-      <Heading
+      <PageHeader
         title={rows[0]?.organization ?? ''}
-        subtitle={t('cuGroup', { count: rows.length }) + ' · ' + periodName(t, period)}
         actions={
           <>
             <span className="db-example">{t('dbExamples')}</span>

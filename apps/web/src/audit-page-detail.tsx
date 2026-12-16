@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react'
 import { DetailHeading } from './audit-detail-layout.tsx'
-import { auditSourceLabel } from './audit-source.ts'
 import { Rule, supportedProfiles, type AuditDetails } from '@crawlfoundry/contracts/evidence'
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
 import { useFindingActions } from './findings.tsx'
@@ -10,7 +9,7 @@ import { useAuditMonitoring } from './audit-performance.tsx'
 import { VisitorMeasurements } from './visitor-vitals-page.tsx'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import { Badge, Button, DataTable, Panel, Tabs, type Tone } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Panel, Tabs, type Tone, Icon, State } from '@crawlfoundry/ui'
 import { displayDate, usePage, type Search } from './context.ts'
 import { InspectionForPage } from './google-index-history.tsx'
 import { AuditFacts, FocusLinks, MarkupExplanation } from './audit-pages.tsx'
@@ -422,20 +421,19 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         parent={parent}
         run={summary}
         title={<bdi>{facts?.title ?? page.path}</bdi>}
-        info={
-          <>
-            <bdi>{address}</bdi> ·{' '}
-            {t(
-              auditSourceLabel(summary.source, site.origin, summary.publicHttps, summary.renderFallback),
-            )}{' '}
-            · {displayDate(summary.checkedAt, locale)}
-          </>
-        }
+        hint={address}
         actions={
           <>
             {pageOrigin && (
-              <a className="btn plain" href={address} target="_blank" rel="noopener noreferrer">
-                {t('axOpenUrl')}
+              <a
+                className="btn plain icon-only"
+                href={address}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={t('axOpenUrl')}
+                title={t('axOpenUrl')}
+              >
+                <Icon name="external" />
               </a>
             )}
             <CopyForAgent url={address} page={insight} checkedAt={summary.checkedAt} />
@@ -480,9 +478,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
           <PageFindings findings={page.findings} auditId={auditId} version={run.ruleVersion} />
         ) : (
           <Panel>
-            <p className="ax-empty">
-              <Badge tone="teal">{t('axCheckOk')}</Badge> {t('auUrlNone')}
-            </p>
+            <State kind="success" title={t('axCheckOk')} description={t('auUrlNone')} />
           </Panel>
         ))}
       {detail === 'links' && (

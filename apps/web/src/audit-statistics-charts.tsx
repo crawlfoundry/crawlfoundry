@@ -115,8 +115,7 @@ function useSeriesTip(
       const [vw] = view ?? viewOf(node, box)
       const ux = ((event.clientX - box.left) * vw) / box.width
       let best = 0
-      for (let i = 1; i < count; i++)
-        if (Math.abs(at(i)[0] - ux) < Math.abs(at(best)[0] - ux)) best = i
+      for (let i = 1; i < count; i++) if (Math.abs(at(i)[0] - ux) < Math.abs(at(best)[0] - ux)) best = i
       place(best)
     },
     onPointerLeave: clear,
@@ -180,61 +179,67 @@ export function RunChart({
   const active = hover.active === null ? null : points[hover.active]
   return (
     <div ref={hover.tip.host} className="as-tip-host">
-    <svg
-      ref={hover.svg}
-      className={'as-chart ' + tone}
-      viewBox={`0 0 ${w} ${h}`}
-      role="img"
-      aria-label={label}
-      {...hover.handlers}
-    >
-      <defs>
-        <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="currentColor" stopOpacity="0.28" />
-          <stop offset="1" stopColor="currentColor" stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-      {scale.map((v) => (
-        <g key={v} className="as-gridline">
-          <line x1={left} x2={w - right} y1={y(v)} y2={y(v)} />
-          <text x={left - 6} y={y(v) + 3} textAnchor="end">
-            {v.toLocaleString(locale, { notation: 'compact' })}
-          </text>
-        </g>
-      ))}
-      <polygon
-        points={`${x(0)},${y(0)} ${line} ${x(points.length - 1)},${y(0)}`}
-        fill={`url(#${gradient})`}
-      />
-      <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.8" />
-      {active && (
-        <line className="as-guide" x1={x(hover.active!)} x2={x(hover.active!)} y1={6} y2={h - bottom} />
-      )}
-      {points.map((p, i) => (
-        <circle
-          key={p.time + '/' + i}
-          className={i === hover.active ? 'as-point active' : 'as-point'}
-          cx={x(i)}
-          cy={y(p.value)}
-          r={i === hover.active ? 4 : 2.4}
-          fill="currentColor"
-        />
-      ))}
-      {[0, middle, points.length - 1]
-        .filter((i, n, all) => all.indexOf(i) === n)
-        .map((i) => (
-          <text
-            key={i}
-            className="as-axis"
-            x={x(i)}
-            y={h - 3}
-            textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
-          >
-            {mark(points[i]!.time)}
-          </text>
+      <svg
+        ref={hover.svg}
+        className={'as-chart ' + tone}
+        viewBox={`0 0 ${w} ${h}`}
+        role="img"
+        aria-label={label}
+        {...hover.handlers}
+      >
+        <defs>
+          <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="currentColor" stopOpacity="0.28" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        {scale.map((v) => (
+          <g key={v} className="as-gridline">
+            <line x1={left} x2={w - right} y1={y(v)} y2={y(v)} />
+            <text x={left - 6} y={y(v) + 3} textAnchor="end">
+              {v.toLocaleString(locale, { notation: 'compact' })}
+            </text>
+          </g>
         ))}
-    </svg>
-    <ChartTip tip={hover.tip} />
+        <polygon
+          points={`${x(0)},${y(0)} ${line} ${x(points.length - 1)},${y(0)}`}
+          fill={`url(#${gradient})`}
+        />
+        <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.8" />
+        {active && (
+          <line
+            className="as-guide"
+            x1={x(hover.active!)}
+            x2={x(hover.active!)}
+            y1={6}
+            y2={h - bottom}
+          />
+        )}
+        {points.map((p, i) => (
+          <circle
+            key={p.time + '/' + i}
+            className={i === hover.active ? 'as-point active' : 'as-point'}
+            cx={x(i)}
+            cy={y(p.value)}
+            r={i === hover.active ? 4 : 2.4}
+            fill="currentColor"
+          />
+        ))}
+        {[0, middle, points.length - 1]
+          .filter((i, n, all) => all.indexOf(i) === n)
+          .map((i) => (
+            <text
+              key={i}
+              className="as-axis"
+              x={x(i)}
+              y={h - 3}
+              textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
+            >
+              {mark(points[i]!.time)}
+            </text>
+          ))}
+      </svg>
+      <ChartTip tip={hover.tip} />
     </div>
   )
 }
@@ -364,7 +369,8 @@ export function Donut({
                     rows: [
                       {
                         label: row.label,
-                        value: row.value.toLocaleString(locale) + ' · ' + percent(row.value, total, locale),
+                        value:
+                          row.value.toLocaleString(locale) + ' · ' + percent(row.value, total, locale),
                         tone: row.tone,
                       },
                     ],
@@ -373,10 +379,13 @@ export function Donut({
               )
             })}
         </svg>
+        {/* Only the figure sits in the ring; its caption is below, always whole. */}
         <span className="as-donut-centre" aria-hidden="true">
           <strong>{figure}</strong>
-          <small>{caption}</small>
         </span>
+        <small className="as-donut-caption" aria-hidden="true">
+          {caption}
+        </small>
       </div>
       <Breakdown rows={rows} total={total} links={links} />
       <ChartTip tip={tip} />
@@ -466,67 +475,72 @@ export function StackedBars({ rows, label }: { rows: StackedRow[]; label: string
   const tip = useTip()
   return (
     <div ref={tip.host} className="as-tip-host">
-    <ul className="as-stacked" aria-label={label}>
-      {rows.map((row) => {
-        const total = sum(row)
-        let x = 0
-        return (
-          <li key={row.key}>
-            {row.open ? (
-              <Button variant="link" className="as-label" title={row.label} onClick={row.open}>
-                {row.label}
-              </Button>
-            ) : (
-              <span className="as-label" title={row.label}>
-                {row.label}
-              </span>
-            )}
-            <svg className="as-stacked-bar" viewBox="0 0 100 10" preserveAspectRatio="none">
-              <rect className="track" width="100" height="10" rx="2" />
-              {row.parts
-                .filter((part) => part.value > 0)
-                .map((part) => {
-                  const width = Math.max(0.8, (100 * part.value) / top)
-                  const left = x
-                  x += width
-                  const text = row.label + ' · ' + part.label + ' · ' + part.value.toLocaleString(locale)
-                  const open = part.open
-                  return (
-                    <rect
-                      key={part.key}
-                      className={'as-stacked-part ' + part.tone + (open ? ' open' : '')}
-                      x={left}
-                      width={width}
-                      height="10"
-                      tabIndex={0}
-                      {...tip.target({
-                        title: row.label,
-                        rows: [
-                          { label: part.label, value: part.value.toLocaleString(locale), tone: part.tone },
-                        ],
-                      })}
-                      {...(open
-                        ? {
-                            role: 'button',
-                            'aria-label': text,
-                            onClick: open,
-                            onKeyDown: (event: KeyboardEvent) => {
-                              if (event.key !== 'Enter' && event.key !== ' ') return
-                              event.preventDefault()
-                              open()
+      <ul className="as-stacked" aria-label={label}>
+        {rows.map((row) => {
+          const total = sum(row)
+          let x = 0
+          return (
+            <li key={row.key}>
+              {row.open ? (
+                <Button variant="link" className="as-label" title={row.label} onClick={row.open}>
+                  {row.label}
+                </Button>
+              ) : (
+                <span className="as-label" title={row.label}>
+                  {row.label}
+                </span>
+              )}
+              <svg className="as-stacked-bar" viewBox="0 0 100 10" preserveAspectRatio="none">
+                <rect className="track" width="100" height="10" rx="2" />
+                {row.parts
+                  .filter((part) => part.value > 0)
+                  .map((part) => {
+                    const width = Math.max(0.8, (100 * part.value) / top)
+                    const left = x
+                    x += width
+                    const text =
+                      row.label + ' · ' + part.label + ' · ' + part.value.toLocaleString(locale)
+                    const open = part.open
+                    return (
+                      <rect
+                        key={part.key}
+                        className={'as-stacked-part ' + part.tone + (open ? ' open' : '')}
+                        x={left}
+                        width={width}
+                        height="10"
+                        tabIndex={0}
+                        {...tip.target({
+                          title: row.label,
+                          rows: [
+                            {
+                              label: part.label,
+                              value: part.value.toLocaleString(locale),
+                              tone: part.tone,
                             },
-                          }
-                        : { 'aria-label': text })}
-                    />
-                  )
-                })}
-            </svg>
-            <span className="as-count">{total.toLocaleString(locale)}</span>
-          </li>
-        )
-      })}
-    </ul>
-    <ChartTip tip={tip} />
+                          ],
+                        })}
+                        {...(open
+                          ? {
+                              role: 'button',
+                              'aria-label': text,
+                              onClick: open,
+                              onKeyDown: (event: KeyboardEvent) => {
+                                if (event.key !== 'Enter' && event.key !== ' ') return
+                                event.preventDefault()
+                                open()
+                              },
+                            }
+                          : { 'aria-label': text })}
+                      />
+                    )
+                  })}
+              </svg>
+              <span className="as-count">{total.toLocaleString(locale)}</span>
+            </li>
+          )
+        })}
+      </ul>
+      <ChartTip tip={tip} />
     </div>
   )
 }
@@ -748,72 +762,72 @@ export function LineSeries({
   )
   return (
     <div ref={box} className="as-line-box" style={{ minHeight: height }}>
-    <div ref={hover.tip.host} className="as-tip-host as-fill-host">
-      {size && (
-      <svg
-        ref={hover.svg}
-        className="as-chart as-multi"
-        width={w}
-        height={h}
-        viewBox={`0 0 ${w} ${h}`}
-        role="img"
-        aria-label={label}
-        {...hover.handlers}
-      >
-        {[scale[0]!, scale[2]!, scale[4]!].map((v) => (
-          <g key={v} className="as-gridline">
-            <line x1={left} x2={w - right} y1={y(v)} y2={y(v)} />
-            <text x={left - 5} y={y(v) + 3} textAnchor="end">
-              {format(v)}
-            </text>
-          </g>
-        ))}
-        {series.map((s) => {
-          const line = points(s)
-          if (!line.length) return null
-          return (
-            <g key={s.key} className={'as-series ' + s.tone}>
-              {s.area && line.length > 1 && (
-                <polygon
-                  className="as-series-area"
-                  points={`${line[0]!.split(',')[0]},${y(0)} ${line.join(' ')} ${line.at(-1)!.split(',')[0]},${y(0)}`}
-                />
-              )}
-              <polyline className="as-series-line" points={line.join(' ')} />
-            </g>
-          )
-        })}
-        {active !== null && (
-          <>
-            <line className="as-guide" x1={x(active)} x2={x(active)} y1={6} y2={h - bottom} />
-            {series.map((s) =>
-              s.values[active] == null ? null : (
-                <circle
-                  key={s.key}
-                  className={'as-series-dot ' + s.tone}
-                  cx={x(active)}
-                  cy={y(s.values[active]!)}
-                  r="3.6"
-                />
-              ),
-            )}
-          </>
-        )}
-        {marks.map((i) => (
-          <text
-            key={i}
-            className="as-axis"
-            x={x(i)}
-            y={h - 3}
-            textAnchor={i === 0 ? 'start' : i === times.length - 1 ? 'end' : 'middle'}
+      <div ref={hover.tip.host} className="as-tip-host as-fill-host">
+        {size && (
+          <svg
+            ref={hover.svg}
+            className="as-chart as-multi"
+            width={w}
+            height={h}
+            viewBox={`0 0 ${w} ${h}`}
+            role="img"
+            aria-label={label}
+            {...hover.handlers}
           >
-            {mark(times[i]!)}
-          </text>
-        ))}
-      </svg>
-      )}
-      <ChartTip tip={hover.tip} />
-    </div>
+            {[scale[0]!, scale[2]!, scale[4]!].map((v) => (
+              <g key={v} className="as-gridline">
+                <line x1={left} x2={w - right} y1={y(v)} y2={y(v)} />
+                <text x={left - 5} y={y(v) + 3} textAnchor="end">
+                  {format(v)}
+                </text>
+              </g>
+            ))}
+            {series.map((s) => {
+              const line = points(s)
+              if (!line.length) return null
+              return (
+                <g key={s.key} className={'as-series ' + s.tone}>
+                  {s.area && line.length > 1 && (
+                    <polygon
+                      className="as-series-area"
+                      points={`${line[0]!.split(',')[0]},${y(0)} ${line.join(' ')} ${line.at(-1)!.split(',')[0]},${y(0)}`}
+                    />
+                  )}
+                  <polyline className="as-series-line" points={line.join(' ')} />
+                </g>
+              )
+            })}
+            {active !== null && (
+              <>
+                <line className="as-guide" x1={x(active)} x2={x(active)} y1={6} y2={h - bottom} />
+                {series.map((s) =>
+                  s.values[active] == null ? null : (
+                    <circle
+                      key={s.key}
+                      className={'as-series-dot ' + s.tone}
+                      cx={x(active)}
+                      cy={y(s.values[active]!)}
+                      r="3.6"
+                    />
+                  ),
+                )}
+              </>
+            )}
+            {marks.map((i) => (
+              <text
+                key={i}
+                className="as-axis"
+                x={x(i)}
+                y={h - 3}
+                textAnchor={i === 0 ? 'start' : i === times.length - 1 ? 'end' : 'middle'}
+              >
+                {mark(times[i]!)}
+              </text>
+            ))}
+          </svg>
+        )}
+        <ChartTip tip={hover.tip} />
+      </div>
     </div>
   )
 }

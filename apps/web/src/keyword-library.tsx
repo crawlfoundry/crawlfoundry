@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Heading, Icon, Notice, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, PageHeader, Icon, Notice, Panel } from '@crawlfoundry/ui'
 import {
   Intent as IntentSchema,
   PositionBand,
@@ -30,15 +30,8 @@ import {
 } from './keyword-library-examples.ts'
 import { FilterBar, focusFor } from './keyword-library-filters.tsx'
 import { LibrarySummary, LibraryTable } from './keyword-library-view.tsx'
-import {
-  SavedViewsControl,
-  useKeywordViews,
-} from './keyword-library-views.tsx'
-import {
-  ListManagerDialog,
-  useKeywordLists,
-  type ListChangeEvent,
-} from './keyword-lists-dialogs.tsx'
+import { SavedViewsControl, useKeywordViews } from './keyword-library-views.tsx'
+import { ListManagerDialog, useKeywordLists, type ListChangeEvent } from './keyword-lists-dialogs.tsx'
 import { MatrixView, toBulkFilter } from './keyword-library-matrix.tsx'
 import { RankingOverview } from './ranking.tsx'
 import { rankingFilter } from './ranking-data.ts'
@@ -184,8 +177,7 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
           !(r.position !== null && r.position >= 11 && r.position <= 20)
         )
           return false
-        if (q.positionBand === 'pos21_plus' && !(r.position !== null && r.position > 20))
-          return false
+        if (q.positionBand === 'pos21_plus' && !(r.position !== null && r.position > 20)) return false
         if (q.positionBand === 'unranked' && r.position !== null) return false
         return true
       })
@@ -433,17 +425,21 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
     />
   )
   const pageAllChecked = rows.length > 0 && rows.every((r) => selected.some((s) => s.id === r.id))
-  const canSelectAllMatching = !example && canEdit && pageAllChecked && total > selected.length && total <= bulkLimit
+  const canSelectAllMatching =
+    !example && canEdit && pageAllChecked && total > selected.length && total <= bulkLimit
   return (
     <div className={'stack kl' + (tracking ? ' kl-ranked' : ' kl-db kl-' + preset)}>
-      <Heading
+      <PageHeader
         title={t(tracking ? 'rankings' : 'keywordLibrary')}
-        subtitle={
-          tracking && base.total > 0
-            ? !example && search.zeit && search.zeit !== 'all'
-              ? t('klTracked', { count: base.total })
-              : trackingSummary
-            : undefined
+        context={
+          tracking &&
+          base.total > 0 && (
+            <span className="sub">
+              {!example && search.zeit && search.zeit !== 'all'
+                ? t('klTracked', { count: base.total })
+                : trackingSummary}
+            </span>
+          )
         }
         actions={
           <>
@@ -463,13 +459,17 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
               </Button>
             )}
             {!example && <KeywordOrderHistory status={orders} />}
-            {(!tracking || !example) && ready && rows.length > 0 && !selected.length && mode === 'table' && (
-              <ExportKeywords
-                rows={rows}
-                tracking={tracking}
-                scope={pages > 1 && source && !example ? { data: source, filter: q } : undefined}
-              />
-            )}
+            {(!tracking || !example) &&
+              ready &&
+              rows.length > 0 &&
+              !selected.length &&
+              mode === 'table' && (
+                <ExportKeywords
+                  rows={rows}
+                  tracking={tracking}
+                  scope={pages > 1 && source && !example ? { data: source, filter: q } : undefined}
+                />
+              )}
             {canEdit && !example && !tracking && base.total === 0 && (
               <Button variant="ghost" icon="folder" onClick={() => setManageLists(true)}>
                 {t('klManageLists')}
@@ -570,11 +570,13 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
             }}
           />
         )}
-        {mode === 'matrix' && !tracking
-          ? matrixNode
-          : example || !active
-            ? table
-            : <ResultPanel query={result}>{() => table}</ResultPanel>}
+        {mode === 'matrix' && !tracking ? (
+          matrixNode
+        ) : example || !active ? (
+          table
+        ) : (
+          <ResultPanel query={result}>{() => table}</ResultPanel>
+        )}
       </Panel>
       {selected.length > 0 && ready && mode === 'table' && (
         <BulkActions

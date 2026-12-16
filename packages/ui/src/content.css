@@ -1,10 +1,7 @@
 .ct-page {
   container: content / inline-size;
 }
-.ct-page .page-heading .sub {
-  font-size: 13.5px;
-  line-height: 1.45;
-}
+
 .ct-inventory .ct-toolbar {
   padding: 10px 16px;
   justify-content: space-between;
@@ -392,9 +389,7 @@
   .ct-example .ct-empty {
     min-height: 58px;
   }
-  .ct-page .page-heading .sub {
-    line-height: 1.55;
-  }
+
   .ct-page:lang(en) .tabs {
     column-gap: 8px;
   }
@@ -402,10 +397,7 @@
     font-size: 12px;
     letter-spacing: -0.02em;
   }
-  .ct-page .page-heading > .actions,
-  .ct-page .page-heading > .actions > .btn {
-    width: 100%;
-  }
+
   .ct-toolbar .actions,
   .ct-empty-copy {
     display: none;

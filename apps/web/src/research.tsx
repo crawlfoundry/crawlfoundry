@@ -1,7 +1,7 @@
 import { BacklinkTool } from './backlinks.tsx'
 import { PromptExplorer } from './visibility-explorer.tsx'
 import { BrandCheck } from './brand-check.tsx'
-import { Button, Heading, Tabs, Notice } from '@crawlfoundry/ui'
+import { Button, PageHeader, Notice } from '@crawlfoundry/ui'
 import { useSessionPage, type Search } from './context.ts'
 import { KeywordResearch } from './keyword-research.tsx'
 import { KeywordLibrary } from './keyword-library.tsx'
@@ -30,15 +30,9 @@ function Tools() {
     )
   return (
     <div className="stack">
-      <Heading
+      <PageHeader
         title={t('tools')}
-        subtitle={t(selected === 'keywords' ? 'kwToolsInfo' : 'kwQuickTools')}
-      />
-      <Tabs
-        label={t('tools')}
-        items={items}
-        selected={selected}
-        change={(tool) => go('/tools', { tool })}
+        tabs={{ label: t('tools'), items, selected, change: (tool) => go('/tools', { tool }) }}
       />
       {selected === 'check' ? (
         <BrandCheck />

@@ -4,6 +4,7 @@ import {
   FetchJob,
   Challenge,
   HttpsProfile,
+  pageHtmlBytes,
   PublicHttpsProfile,
   type BrowserStatus,
   type FetchPage,
@@ -75,7 +76,8 @@ function exchange(
           res.resume()
           return failed()
         }
-        boundedText(res, status === 202 ? 128 : 4 * 1024 * 1024)
+        // JSON escaping may grow the largest page several times over.
+        boundedText(res, status === 202 ? 128 : 6 * pageHtmlBytes)
           .then((text) => resolve({ status, data: JSON.parse(text) as unknown }))
           .catch(failed)
       },

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Badge, Button, Notice, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, Panel, State } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import {
   runHealth,
@@ -112,18 +112,28 @@ function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: 
     return value === null ? [] : [{ time: r.checkedAt, value }]
   })
   const action = open(trend.open)
-  const figure = current === null ? '–' : current.toLocaleString(locale)
+  // Link structure figures of a partial run do not describe the whole website.
+  const unassessable = trend.key === 'asWeak' && run.extent?.linkMetrics === 'not_assessable'
+  const figure = unassessable
+    ? t('crNotAssessable')
+    : current === null
+      ? '–'
+      : current.toLocaleString(locale)
   return (
     <Panel className="as-trend" title={t(trend.key)}>
       <div className="as-trend-figure">
-        {action && current ? (
+        {unassessable ? (
+          <strong className="as-unassessable" title={t('crNotAssessableHint')}>
+            {figure}
+          </strong>
+        ) : action && current ? (
           <Button variant="link" className="as-figure-link" onClick={action}>
             {figure}
           </Button>
         ) : (
           <strong>{figure}</strong>
         )}
-        {current !== null && before !== null && (
+        {!unassessable && current !== null && before !== null && (
           <Change value={current - before} positive={trend.positive} />
         )}
       </div>
@@ -417,7 +427,7 @@ function RunDistributions({ run }: { run: RunDetail }) {
   const { t, locale } = usePage()
   const open = useOpen(run)
   const stats = run.stats
-  if (!stats) return <Notice tone="amber" icon="warning" title={t('asNoStats')} />
+  if (!stats) return <State kind="error" title={t('asNoStats')} />
   const { checked } = stats
   const crit = (value: AuditCriterion) => open(criterion(value))
   const markupOpen = (filter: string) => open({ ansicht: 'daten', filter })

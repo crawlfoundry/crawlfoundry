@@ -1,5 +1,15 @@
 import { useState } from 'react'
-import { Badge, Button, Dialog, Field, Heading, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  Field,
+  PageHeader,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+} from '@crawlfoundry/ui'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
   promptLimit,
@@ -81,9 +91,8 @@ function PromptDetail({
     )
   return (
     <div className="stack visibility-report">
-      <Heading
+      <PageHeader
         title={t('visQuestion')}
-        subtitle={site.domain}
         actions={
           <Button variant="link" icon="left" onClick={back}>
             {t('docBack')}
@@ -383,9 +392,8 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
   return (
     <div className="stack visibility-report">
       {!overview && (
-        <Heading
+        <PageHeader
           title={t(tracking ? 'aiTracking' : 'aiPrompts')}
-          subtitle={t(tracking ? 'visTrackerIntro' : 'visPromptIntro')}
           actions={
             site.canStart && (
               <Button

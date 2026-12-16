@@ -25,6 +25,9 @@ export function liveDashboard(queries: QueryClient) {
   let connected = false
   let authorization: string | undefined
   let requiredOrgRevision: string | undefined
+  // A rejected feature read first re-reads the session once; only the session
+  // read itself or a repeated rejection shows the login.
+  let recheckedAt = 0
   const latest = new Map<string, number>()
   const listeners = new Set<() => void>()
   const emit = (next: LiveState) => {
@@ -70,8 +73,13 @@ export function liveDashboard(queries: QueryClient) {
         3000 + Math.floor(Math.random() * 2000),
       )
   }
-  function fail(error: unknown) {
+  function fail(error: unknown, session = false) {
     if (error instanceof RequestError && error.code === 'unauthorized') {
+      if (!session && state.phase === 'ready' && Date.now() - recheckedAt > 15000) {
+        recheckedAt = Date.now()
+        restart()
+        return
+      }
       clear('login')
       return
     }
@@ -99,7 +107,7 @@ export function liveDashboard(queries: QueryClient) {
         gcTime: 0,
       })
       .then((data) => {
-        if (!active || serial !== sequence || expected !== generation || document.hidden) return
+        if (!active || serial !== sequence || expected !== generation) return
         reading = false
         const signature = scopeKey(data.identity.session, data.sites, data.orgAccess)
         if (authorization && signature !== authorization) {
@@ -119,7 +127,7 @@ export function liveDashboard(queries: QueryClient) {
         if (!stream) connect()
       })
       .catch((error: unknown) => {
-        if (serial === sequence && active) fail(error)
+        if (serial === sequence && active) fail(error, true)
       })
   }
   function connect() {

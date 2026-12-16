@@ -10,7 +10,7 @@ import {
   Button,
   DataTable,
   Field,
-  Heading,
+  PageHeader,
   Icon,
   Notice,
   Panel,
@@ -261,9 +261,8 @@ function TeamPage(page: Props) {
   }
   return (
     <div className="stack tm-page">
-      <Heading
+      <PageHeader
         title={t('tmTitle')}
-        subtitle={canAdminister(organization) ? t('tmIntro') : t('tmMine', { org: organization.name })}
         actions={
           <>
             {organization.role !== 'owner' && (

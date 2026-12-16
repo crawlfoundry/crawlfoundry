@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { AuditId, UrlId } from '@crawlfoundry/contracts/access'
-import { Button, Heading, Notice } from '@crawlfoundry/ui'
+import { Button, PageHeader, Notice } from '@crawlfoundry/ui'
 import { TextCheck } from './content-check.tsx'
 import { Examples, Inventory } from './content-inventory.tsx'
 import { GoogleInventory } from './content-landings.tsx'
@@ -22,10 +22,11 @@ export function Content() {
   }, [search.url, landings])
   return (
     <div ref={heading} className="stack ct-page">
-      <Heading
-        title={t(search.url !== undefined ? 'ctPageReview' : 'ctTitle')}
-        subtitle={
-          audit.success && page.success && page.data ? (
+      <PageHeader
+        lead={
+          audit.success &&
+          page.success &&
+          page.data && (
             <Button
               icon="left"
               variant="link"
@@ -40,10 +41,9 @@ export function Content() {
             >
               {t('ctBack')}
             </Button>
-          ) : (
-            t('ctSubtitle', { domain: site.domain })
           )
         }
+        title={t(search.url !== undefined ? 'ctPageReview' : 'ctTitle')}
         actions={
           <>
             {google && list && !empty && (

@@ -292,7 +292,9 @@ await test('bad XML preserves verified HTML and a sitemap is requested only once
     }).run(randomUUID(), { mode: 'http', pageLimit: 3, sitemap: true }, signal(), target, approval)
     assert.ok(result && 'details' in result && result.details)
     assert.equal(result.details.pages[0]?.facts?.sitemap, 'unavailable')
-    assert.equal(result.metrics.coverage, 'partial')
+    // A links run that checked every linked page stays complete. Without a
+    // readable sitemap only its orphan pages remain unassessed.
+    assert.equal(result.metrics.coverage, 'complete')
     assert.deepEqual(paths, ['/', '/sitemap.xml'])
   }
   const paths: string[] = []

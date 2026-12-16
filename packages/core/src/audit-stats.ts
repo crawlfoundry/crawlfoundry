@@ -42,6 +42,7 @@ export async function getAuditStats(
         before,
         after,
         pages: detailed ? await auditStats.ruleChanges(tx, s, query.before, query.after) : null,
+        common: detailed ? await auditStats.commonPages(tx, s, query.before, query.after) : null,
       }
     if (!detailed) throw new Fault('detail_expired')
     const page = Number(query.page ?? 1)

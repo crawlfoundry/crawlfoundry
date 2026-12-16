@@ -13,7 +13,7 @@ import {
   Notice,
   Select,
   SiteMark,
-  Tabs,
+  PageHeader,
   type Column,
 } from '@crawlfoundry/ui'
 import { displayDate, jobCount, statusTone, usePage, type Search } from './context.ts'
@@ -368,76 +368,17 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   )
   return (
     <div className="db-board">
-      <header className="db-title">
-        <div>
-          <h1>{organization ? site.organization : t(jobs ? 'allJobs' : 'dashboard')}</h1>
-          <p>{t('count', { sites: scope.length, orgs: groupsOf(scope).length })}</p>
-        </div>
-        <div className="db-controls">
-          {!organization && (
-            <Select
-              label={t('selectOrg')}
-              value={search.org ?? ''}
-              options={[
-                { value: '', label: t('orgs') },
-                ...organizations.map((g) => ({ label: g.name, value: g.id })),
-              ]}
-              change={(value) => change({ org: value || undefined, filter: undefined }, true)}
-            />
-          )}
-          {sample ? (
-            <Select
-              label={t('dbOwner')}
-              value={sample.own ? 'mine' : ''}
-              options={[
-                { value: '', label: t('allSites') },
-                { value: 'mine', label: t('dbOwn') },
-              ]}
-              change={(value) => change({ filter: undefined }, true, { own: !!value })}
-            />
-          ) : (
-            !jobs && control
-          )}
-          {showPeriod && (
-            <PeriodHeader>
-              {sample ? (
-                <Select
-                  label={t('dbRange')}
-                  value={String(samplePeriod)}
-                  options={samplePeriods.map((n) => ({
-                    value: String(n),
-                    label: periodName(t, n),
-                  }))}
-                  change={(value) =>
-                    setSample({
-                      ...sample,
-                      period: samplePeriods.find((n) => String(n) === value) ?? 30,
-                    })
-                  }
-                />
-              ) : (
-                <Select
-                  label={t('dbRange')}
-                  value={period}
-                  options={periodOptions(t)}
-                  change={(zeit) => change({ zeit })}
-                />
-              )}
-            </PeriodHeader>
-          )}
-        </div>
-      </header>
-      {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
-      <div className="db-navigation">
-        <Tabs
-          label={t('dashboard')}
-          items={[
+      <PageHeader
+        title={organization ? site.organization : t(jobs ? 'allJobs' : 'dashboard')}
+        tabs={{
+          label: t('dashboard'),
+          items: [
             { id: 'websites', label: t('sites'), icon: 'globe' },
             { id: 'jobs', label: t('jobs'), icon: 'jobs' },
             { id: 'services', label: t('services'), icon: 'dashboard' },
-          ]}
-          selected={view}
-          change={(ansicht) =>
+          ],
+          selected: view,
+          change: (ansicht) =>
             change(
               {
                 ansicht,
@@ -449,16 +390,74 @@ export function DashboardPage({ organization = false }: { organization?: boolean
               },
               true,
               { service: '', agent: '' },
-            )
-          }
-        />
-        {!preview && !organization && (
-          <div className="db-mode">
-            {badge}
-            {switchExamples}
-          </div>
-        )}
-      </div>
+            ),
+        }}
+        context={
+          <>
+            {!organization && (
+              <Select
+                label={t('selectOrg')}
+                value={search.org ?? ''}
+                options={[
+                  { value: '', label: t('orgs') },
+                  ...organizations.map((g) => ({ label: g.name, value: g.id })),
+                ]}
+                change={(value) => change({ org: value || undefined, filter: undefined }, true)}
+              />
+            )}
+            {sample ? (
+              <Select
+                label={t('dbOwner')}
+                value={sample.own ? 'mine' : ''}
+                options={[
+                  { value: '', label: t('allSites') },
+                  { value: 'mine', label: t('dbOwn') },
+                ]}
+                change={(value) => change({ filter: undefined }, true, { own: !!value })}
+              />
+            ) : (
+              !jobs && control
+            )}
+          </>
+        }
+        actions={
+          !preview &&
+          !organization && (
+            <>
+              {badge}
+              {switchExamples}
+            </>
+          )
+        }
+      />
+      {showPeriod && (
+        <PeriodHeader>
+          {sample ? (
+            <Select
+              label={t('dbRange')}
+              value={String(samplePeriod)}
+              options={samplePeriods.map((n) => ({
+                value: String(n),
+                label: periodName(t, n),
+              }))}
+              change={(value) =>
+                setSample({
+                  ...sample,
+                  period: samplePeriods.find((n) => String(n) === value) ?? 30,
+                })
+              }
+            />
+          ) : (
+            <Select
+              label={t('dbRange')}
+              value={period}
+              options={periodOptions(t)}
+              change={(zeit) => change({ zeit })}
+            />
+          )}
+        </PeriodHeader>
+      )}
+      {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
       {preview ? (
         <section className="db-preview" aria-label={t('dbExamples')}>
           <div className="db-mode">

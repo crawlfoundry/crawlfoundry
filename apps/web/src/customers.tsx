@@ -1,15 +1,14 @@
 import { PeriodHeader } from './period-header.tsx'
 import { OrganizationAudits } from './organization-audits.tsx'
 import { useState } from 'react'
-import { Button, Field, Heading, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { Button, Field, PageHeader, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
 import { canWork } from '@crawlfoundry/contracts/organization'
 import type { OrganizationPage } from './organization-context.ts'
-import { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
 import type { Search } from './context.ts'
 import { useEditor } from './customers-dialog.tsx'
 import { customerLabels, groups, indicator, matches, siteRows, websites } from './customers-data.ts'
 import { Example } from './customers-example.tsx'
-import { periodName, periodOptions, useDashboardPeriods } from './dashboard-periods.tsx'
+import { periodOptions, useDashboardPeriods } from './dashboard-periods.tsx'
 import { openJobs, SiteButton, SiteOverview, Views } from './customers-sites.tsx'
 
 function useSelection(page: OrganizationPage) {
@@ -79,9 +78,8 @@ export function Customers(page: OrganizationPage) {
   )
   return (
     <div className="stack cu-root">
-      <Heading
+      <PageHeader
         title={t('cuTitle')}
-        subtitle={organization.name}
         actions={
           editor.allowed && (
             <Button
@@ -207,13 +205,8 @@ export function OrganizationSites(page: OrganizationPage) {
   const filters = showFilters || !!filter || !!query
   return (
     <div className="stack cu-root">
-      <Heading
+      <PageHeader
         title={organization.name}
-        subtitle={
-          t('cuGroup', { count: shown.length }) +
-          ' · ' +
-          periodName(t, DashboardSpan.parse(Number(period)))
-        }
         actions={
           <>
             {showExample && (

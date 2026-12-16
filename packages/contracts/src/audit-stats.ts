@@ -195,6 +195,7 @@ export const RunPoint = AuditSummary.pick({
   warningCount: true,
   coverage: true,
   source: true,
+  extent: true,
 }).extend({
   // Page details are still stored for this run.
   details: z.boolean(),
@@ -213,6 +214,23 @@ export type ChangeState = z.infer<typeof ChangeState>
 const ruleChange = z.strictObject({ new: amount, fixed: amount, unchanged: amount })
 export const RunDetail = RunPoint.extend({ stats: RunStats.nullable() })
 export type RunDetail = z.infer<typeof RunDetail>
+// Counts over the pages both runs checked, so runs of different size compare
+// fairly. errorPages have at least one error, affected at least one finding.
+// health is the 0-100 score of runHealth over these pages only.
+export const CommonCounts = z.strictObject({
+  findings: amount,
+  warnings: amount,
+  errorPages: amount,
+  affected: amount,
+  health: share.nullable(),
+})
+export type CommonCounts = z.infer<typeof CommonCounts>
+export const CommonPages = z.strictObject({
+  pages: amount,
+  before: CommonCounts,
+  after: CommonCounts,
+})
+export type CommonPages = z.infer<typeof CommonPages>
 export const AuditCompare = z.strictObject({
   workspaceId: WorkspaceId,
   before: RunDetail,
@@ -220,6 +238,8 @@ export const AuditCompare = z.strictObject({
   // Page level changes per rule. Null unless both runs keep details and
   // identify pages the same way.
   pages: z.record(RuleKey, ruleChange).nullable(),
+  // Null when either run lost its details or the URL normalization differs.
+  common: CommonPages.nullable().optional(),
 })
 export type AuditCompare = z.infer<typeof AuditCompare>
 export const ruleChangeLimit = 20

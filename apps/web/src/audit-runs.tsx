@@ -1,12 +1,13 @@
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { RunSnapshot } from '@crawlfoundry/contracts/audit-insights'
-import { Badge, Button, DataTable, Notice, type Column } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, type Column, State } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { Jobs, Status } from './dashboard.tsx'
 import type { useJobList } from './job-list.tsx'
 import { useInsights } from './audit-state.tsx'
+import { useAuditStats } from './audit-statistics-data.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
-import { span, useCrawlHistory, useCrawlLog } from './audit-crawl.tsx'
+import { runEnd, span, useCrawlHistory, useCrawlLog } from './audit-crawl.tsx'
 import { duration } from './audit-performance-charts.tsx'
 
 type List = Pick<ReturnType<typeof useJobList>, 'rows' | 'paged'>
@@ -29,6 +30,7 @@ function MedianResponse({ auditId }: { auditId: AuditId }) {
 function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: string }) {
   const { t, locale, site, openSite, search } = usePage()
   const query = useInsights(target, { part: 'runs', ids })
+  const series = useAuditStats({ part: 'series' })
   const history = useCrawlHistory()
   // Keep the basic job list usable with servers that predate the batch route.
   if (!query.data) return <Jobs rows={rows} paged={paged} />
@@ -37,6 +39,12 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
     const result = results.get(job.operationId)
     return { job, run: result?.auditId === job.auditId ? result : undefined }
   })
+  // Runs with another page limit than the newest one count a different scope.
+  const newestLimit = jobs.find((row) => row.run)?.run?.pageLimit
+  // How each run ended, from the stored run sizes of the series.
+  const ends = new Map(
+    (series.data?.runs ?? []).flatMap((point) => (point.extent ? [[point.auditId, point.extent]] : [])),
+  )
   const open = (job: Job) =>
     openSite(site, '/lauf', { from: 'history', job: job.operationId, position: search.position })
   const stored = (job: Job) => (job.auditId ? history.get(job.auditId) : undefined)
@@ -84,6 +92,16 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
               </Badge>
             )}
             {run?.crawlLimits && <Badge>{t('faScoped')}</Badge>}
+            {run && ends.has(run.auditId) && (
+              <Badge tone={runEnd(ends.get(run.auditId)!, t, locale).tone}>
+                {runEnd(ends.get(run.auditId)!, t, locale).text}
+              </Badge>
+            )}
+            {run && newestLimit !== undefined && run.pageLimit !== newestLimit && (
+              <Badge tone="blue">
+                {t('auOtherScope', { limit: run.pageLimit.toLocaleString(locale) })}
+              </Badge>
+            )}
             {run && !run.available && <Badge>{t('expired')}</Badge>}
           </div>
         )
@@ -142,7 +160,7 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
       caption={t('auAuditHistory')}
       identify={(row) => row.job.operationId}
       rows={jobs}
-      empty={<Notice title={t('emptyJobs')} />}
+      empty={<State icon="history" title={t('emptyJobs')} />}
     />
   )
 }

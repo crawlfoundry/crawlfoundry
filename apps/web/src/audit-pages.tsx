@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { Badge, Button, DataTable, Panel, Segments, Select, type Column } from '@crawlfoundry/ui'
 import { StructureFilter, AuditFolder, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import type { StructuredFacts } from '@crawlfoundry/contracts/evidence'
+import { StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
+import { useAuditStats } from './audit-statistics-data.tsx'
 import { UrlOrder } from '@crawlfoundry/contracts/reader'
 import { usePage, type Search } from './context.ts'
 import { NoRows } from './audit-inventory.tsx'
@@ -62,6 +63,69 @@ export function InventoryLens({ lens, sample = false }: { lens: Lens; sample?: b
           ...(auditLens === 'directory' ? { auditFolder: undefined } : {}),
         })
       }
+    />
+  )
+}
+
+// Vocabulary types of the run: pages carrying each type and its typed
+// entities. A type filters the list below.
+function TypeOverview({ auditId }: { auditId: AuditId }) {
+  const { t, locale, search } = usePage()
+  const update = useAuditSearch()
+  const run = useAuditStats({ part: 'run', auditId })
+  const types = run.data?.run.stats?.structuredTypes
+  if (!types) return null
+  const rows = Object.entries(types)
+    .map(([type, value]) => ({ type, ...value }))
+    .sort((a, b) => b.pages - a.pages || a.type.localeCompare(b.type))
+  return (
+    <Panel title={t('auMarkupType')}>
+      <ul className="ax-types">
+        {rows.map((row) => {
+          const parsed = StructuredType.safeParse(row.type)
+          const active = parsed.success && search.markup === parsed.data
+          return (
+            <li key={row.type}>
+              <Button
+                variant="ghost"
+                className="ax-type"
+                active={active}
+                aria-pressed={active}
+                disabled={!parsed.success}
+                onClick={() => update({ markup: active ? undefined : parsed.data, term: undefined })}
+              >
+                <strong>{row.type}</strong>
+                <span>
+                  {row.pages.toLocaleString(locale)} {t('auTypePages')}
+                  {row.occurrences !== null &&
+                    ' · ' + row.occurrences.toLocaleString(locale) + ' ' + t('auTypeOccurrences')}
+                </span>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
+  )
+}
+
+function TypeSelector({ auditId }: { auditId: AuditId }) {
+  const { t, search } = usePage()
+  const update = useAuditSearch()
+  const run = useAuditStats({ part: 'run', auditId })
+  const types = Object.keys(run.data?.run.stats?.structuredTypes ?? {})
+    .filter((type) => StructuredType.safeParse(type).success)
+    .sort()
+  if (!types.length) return null
+  return (
+    <Select
+      label={t('auMarkupType')}
+      value={search.markup ?? ''}
+      options={[
+        { value: '', label: t('auAllTypes') },
+        ...types.map((type) => ({ value: type, label: type })),
+      ]}
+      change={(value) => update({ markup: StructuredType.safeParse(value).data })}
     />
   )
 }
@@ -333,10 +397,12 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
   return (
     <>
       <StructuredStats auditId={auditId} />
+      <TypeOverview auditId={auditId} />
       <Panel className="audit-table audit-inventory lens-structure ax-fit">
         <div className="toolbar audit-controls">
           <div className="actions audit-filters">
             <StructureSelector profiles={fieldSupport} />
+            <TypeSelector auditId={auditId} />
           </div>
           <AuditSearch key={search.term ?? ''} label={t('auPathSearch')} />
         </div>

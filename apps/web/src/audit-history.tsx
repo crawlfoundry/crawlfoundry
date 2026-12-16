@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { AuditSelection } from './audit-selection.tsx'
 import { ComparisonMode, LinkChanges } from './audit-link-changes.tsx'
-import { Badge, Button, DataTable, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Loading, Panel, Select, State } from '@crawlfoundry/ui'
 import { AuditId } from '@crawlfoundry/contracts/access'
 import { Cursor } from '@crawlfoundry/contracts/reader'
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
@@ -266,7 +266,7 @@ function Comparison({ before, after }: { before: AuditId; after: AuditId }) {
           <DataTable
             caption={t('auComparison')}
             rows={data.changes}
-            empty={<Notice title={t('auNoChanges')} />}
+            empty={<State kind="success" title={t('auNoChanges')} />}
             identify={(row) =>
               [row.before?.urlId, row.after?.urlId, row.before?.rule, row.after?.rule].join('/')
             }

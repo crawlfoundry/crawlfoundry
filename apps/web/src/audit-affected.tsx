@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Rule, ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { UrlId } from '@crawlfoundry/contracts/access'
 import type { FindingPage } from '@crawlfoundry/contracts/reader'
-import { Button, Check, DataTable, Notice, Panel, type Column } from '@crawlfoundry/ui'
+import { Button, Check, DataTable, Panel, type Column, State } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { range } from './analytics-labels.ts'
 import { useSearchData } from './content-source.tsx'
@@ -70,7 +70,7 @@ export function AffectedUrls({ result, rule, embedded = false }: Props) {
             embedded={embedded}
           />
         ) : (
-          <Notice title={t('noHits')} />
+          <State title={t('noHits')} />
         )}
         {(search.cursor || result.nextCursor) && (
           <div className="toolbar audit-pagination">

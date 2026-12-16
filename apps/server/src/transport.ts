@@ -58,6 +58,43 @@ export function respondImage(c: Context, type: ImageType, bytes: Uint8Array, max
   })
   return response
 }
+// A streamed download the browser saves and never renders. The file name holds
+// only IDs, rule codes and an extension.
+export function respondDownload(
+  c: Context,
+  file: { name: string; type: string; body: AsyncIterable<string> },
+) {
+  if (!/^[a-z0-9_.-]{1,120}$/.test(file.name)) throw new Fault('internal_error')
+  // Pulls the next parts only when the client reads, so a slow reader holds one batch.
+  const parts = file.body[Symbol.asyncIterator]()
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let text = ''
+      while (text.length < 65536) {
+        const next = await parts.next()
+        if (next.done) {
+          if (text) controller.enqueue(encoder.encode(text))
+          controller.close()
+          return
+        }
+        text += next.value
+      }
+      controller.enqueue(encoder.encode(text))
+    },
+    async cancel() {
+      await parts.return?.()
+    },
+  })
+  const response: Response = c.body(body, 200, {
+    'Content-Type': file.type,
+    'Content-Disposition': 'attachment; filename="' + file.name + '"',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-store',
+  })
+  return response
+}
 export function codeFor(error: unknown): ErrorCode {
   if (error instanceof Fault || error instanceof StorageError) return error.code
   if (error instanceof HTTPException && error.status === 400) return 'invalid_request'

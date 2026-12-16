@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Brand, Button, Field, Heading, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Brand, Button, Field, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
 import { Appearance } from './login.tsx'
@@ -114,7 +114,7 @@ export function InvitationPage({
                 submit(e.currentTarget).catch(feed.fail)
               }}
             >
-              <Heading title={t('orgInvitationFor', { name: preview.organization })} />
+              <PageHeader title={t('orgInvitationFor', { name: preview.organization })} />
               <p>
                 {t('orgInvitationMail', {
                   email: preview.email,

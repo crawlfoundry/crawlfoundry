@@ -41,6 +41,7 @@ export { visibility, browseDocuments, readDocument, storeDocument, deleteDocumen
 export { visibilityService, type VisibilityService } from './visibility-runs.ts'
 export { getAuditInsights } from './audit-insights.ts'
 export { getAuditStats, organizationAudits } from './audit-stats.ts'
+export { exportAudit } from './audit-export.ts'
 export { getAuditCrawlLog } from './audit-crawl-log.ts'
 export * as auditPerformance from './audit-performance.ts'
 export { websiteContext, auditUrls, urlEvidence, auditFindings, compareAudits } from './reader.ts'

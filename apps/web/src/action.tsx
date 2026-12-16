@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Badge, Button, Heading, Icon, Segments, Select, Tabs } from '@crawlfoundry/ui'
+import { Badge, Button, Icon, PageHeader, PageTools, Segments, Select } from '@crawlfoundry/ui'
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { ActionPackage, DataSource, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { usePackages } from './use-packages.ts'
@@ -223,47 +223,52 @@ function WorkspaceActions({
   const open = lanes.filter((lane) => lane !== 'done' && lanesWithData(lane) > 0)
   return (
     <div className="stack ac-center">
-      <Heading
+      <PageHeader
         title={t('acTitle')}
-        subtitle={
+        tabs={{
+          label: t('acTabs'),
+          selected: active,
+          change: (action) => openSite(site, '/action', { action }),
+          items: [
+            { id: 'plan', label: t('acPlan'), ...(review ? { count: String(review) } : {}) },
+            { id: 'wirkung', label: t('acImpact') },
+            { id: 'laeufe', label: t('acRuns') },
+            { id: 'agenten', label: t('acAgents') },
+          ],
+        }}
+        context={
           active === 'plan' &&
-          (preview ? (
+          preview && (
             <Badge icon="eye" tone="blue">
               {t('msExampleSite')}
             </Badge>
-          ) : (
-            open.length > 0 && (
-              <div className="ac-pulse">
-                {open.map((lane) => (
-                  <Button variant="ghost" key={lane} onClick={() => focusLane(lane)}>
-                    {t(columns[lane][0])} · {lanesWithData(lane)}
-                  </Button>
-                ))}
-              </div>
-            )
-          ))
+          )
         }
         actions={
           <>
-            <Button icon="jobs" onClick={() => go('/dashboard', { ansicht: 'jobs' })}>
-              {t('allJobs')}
-            </Button>
+            <Button
+              icon="jobs"
+              className="icon-only"
+              aria-label={t('allJobs')}
+              title={t('allJobs')}
+              onClick={() => go('/dashboard', { ansicht: 'jobs' })}
+            />
             {active === 'plan' && !preview && <CreateDataWork />}
             {active !== 'agenten' && <Start state={start} />}
           </>
         }
       />
-      <Tabs
-        label={t('acTabs')}
-        selected={active}
-        change={(action) => openSite(site, '/action', { action })}
-        items={[
-          { id: 'plan', label: t('acPlan'), ...(review ? { count: String(review) } : {}) },
-          { id: 'wirkung', label: t('acImpact') },
-          { id: 'laeufe', label: t('acRuns') },
-          { id: 'agenten', label: t('acAgents') },
-        ]}
-      />
+      {active === 'plan' && !preview && open.length > 0 && (
+        <PageTools>
+          <div className="ac-pulse">
+            {open.map((lane) => (
+              <Button variant="ghost" key={lane} onClick={() => focusLane(lane)}>
+                {t(columns[lane][0])} · {lanesWithData(lane)}
+              </Button>
+            ))}
+          </div>
+        </PageTools>
+      )}
       {active === 'plan' ? (
         <Plan
           groups={groups}

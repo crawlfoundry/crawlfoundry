@@ -4,7 +4,8 @@ import { Button, Dialog, Notice } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 
-export function CancelAuditAction({ job }: { job: Operation }) {
+// compact: a square stop button for the page head, labelled for screen readers.
+export function CancelAuditAction({ job, compact = false }: { job: Operation; compact?: boolean }) {
   const { t, site, feed, generation, client, locale } = usePage()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -46,9 +47,21 @@ export function CancelAuditAction({ job }: { job: Operation }) {
   }
   return (
     <>
-      <Button onClick={() => setOpen(true)} disabled={busy}>
-        {t('cancelAudit')}
-      </Button>
+      {compact ? (
+        <Button
+          className="audit-stop"
+          aria-label={t('cancelAudit')}
+          title={t('cancelAudit')}
+          onClick={() => setOpen(true)}
+          disabled={busy}
+        >
+          <span className="audit-stop-mark" aria-hidden="true" />
+        </Button>
+      ) : (
+        <Button onClick={() => setOpen(true)} disabled={busy}>
+          {t('cancelAudit')}
+        </Button>
+      )}
       {open && (
         <Dialog title={t('cancelAuditQuestion')} close={close} closeLabel={t('close')}>
           <div className="stack">

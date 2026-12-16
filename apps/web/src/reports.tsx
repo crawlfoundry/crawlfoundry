@@ -4,7 +4,7 @@ import {
   Button,
   DataTable,
   Field,
-  Heading,
+  PageHeader,
   Loading,
   Notice,
   Panel,
@@ -278,9 +278,8 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
   }))
   return (
     <div className="stack">
-      <Heading
+      <PageHeader
         title={t('rpTitle')}
-        subtitle={t('rpSubtitle')}
         actions={
           <>
             {hasMeasurements(site.modules) && (
@@ -424,7 +423,7 @@ export function Reports() {
       <div>
         <ReportsBack />
       </div>
-      <Heading title={t('rpTitle')} />
+      <PageHeader title={t('rpTitle')} />
       <Notice title={t('forbidden')} />
     </div>
   )

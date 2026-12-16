@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { ActivityFilter, type ActivityRow, type TimelineCursor } from '@crawlfoundry/contracts/activity'
-import { Button, DataTable, Field, Heading, Notice, Panel, Select, type Column } from '@crawlfoundry/ui'
+import {
+  Button,
+  DataTable,
+  Field,
+  PageHeader,
+  Notice,
+  Panel,
+  Select,
+  type Column,
+} from '@crawlfoundry/ui'
 import { displayDate } from './context.ts'
 import { websites } from './customers-data.ts'
 import { activityLabel, detail, exportActivity } from './organization-activity.ts'
@@ -192,7 +201,7 @@ export function OrganizationHistory(page: OrganizationPage) {
   const filtered = category !== 'all' || selected || term
   return (
     <div className="stack">
-      <Heading title={t('orgActivity')} subtitle={t('orgLogRecent', { name: o.name })} />
+      <PageHeader title={t('orgActivity')} />
       <Panel className="table-panel org-history">
         <div className="toolbar">
           <Select

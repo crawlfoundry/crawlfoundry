@@ -318,6 +318,36 @@ export const JobPage = z.strictObject({
   next: JobCursor.nullable(),
 })
 export type JobPage = z.infer<typeof JobPage>
+// Why a public HTML run ended, as a stable code for labels and comparisons.
+// site_complete: every page found by links and the read sitemaps was checked.
+// pages_skipped: complete, but robots.txt, size or trap rules skipped paths.
+// page_limit: the page limit was reached. time_limit: the run time ran out.
+// rate_limited: the host kept answering 429 or 503. unreachable: the host
+// stopped answering. interrupted: published from progress saved before the
+// worker stopped.
+export const RunEnd = z.enum([
+  'site_complete',
+  'pages_skipped',
+  'page_limit',
+  'time_limit',
+  'rate_limited',
+  'unreachable',
+  'interrupted',
+])
+export type RunEnd = z.infer<typeof RunEnd>
+// The size of a run, so runs of different reach are labelled and compared fairly.
+// `value` explains the end with a number where one exists: the limit for
+// page_limit, rate limited answers for rate_limited, robots.txt refusals for
+// pages_skipped and checked pages for site_complete. Click depth, incoming
+// links and weak, orphan and unlinked pages describe the whole website only
+// when linkMetrics is 'assessable': a complete links run without a selection.
+export const CrawlExtent = z.strictObject({
+  pageLimit: PageLimit,
+  pagesChecked: z.int().nonnegative(),
+  end: z.strictObject({ code: RunEnd, value: z.int().nonnegative().optional() }),
+  linkMetrics: z.enum(['assessable', 'not_assessable']),
+})
+export type CrawlExtent = z.infer<typeof CrawlExtent>
 export const AuditSummary = z.strictObject({
   auditId: AuditId,
   workspaceId: WorkspaceId,
@@ -342,6 +372,8 @@ export const AuditSummary = z.strictObject({
   // Present only for a partial public HTML audit published from progress
   // saved before its worker stopped. Readers omit it in every other case.
   interrupted: z.literal(true).optional(),
+  // Present for a public HTML run with a request log. Older runs omit it.
+  extent: CrawlExtent.optional(),
   nextAction: z.enum(['review_findings', 'repeat_audit']),
 })
 export type AuditSummary = z.infer<typeof AuditSummary>
