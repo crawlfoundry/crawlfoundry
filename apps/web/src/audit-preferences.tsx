@@ -77,15 +77,17 @@ export function RuleVisibility({ rule }: { rule: Rule }) {
   const { t } = usePage()
   const { hidden, write, error } = useAuditPreferences()
   const muted = hidden.includes(rule)
+  // Hiding is no longer offered. Rules hidden earlier can still be shown again.
+  if (!muted) return null
   return (
     <>
       <Button
         variant="ghost"
         title={t('auHideNote')}
         aria-description={t('auHideNote')}
-        onClick={() => write({ hidden: muted ? hidden.filter((r) => r !== rule) : [...hidden, rule] })}
+        onClick={() => write({ hidden: hidden.filter((r) => r !== rule) })}
       >
-        {t(muted ? 'auUnhideRule' : 'auHideRule')}
+        {t('auUnhideRule')}
       </Button>
       {error && <Notice tone="amber" title={t('auStorageUnavailable')} />}
     </>

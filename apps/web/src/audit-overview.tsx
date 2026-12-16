@@ -1,3 +1,4 @@
+import { useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
 import { Button, Panel } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -668,42 +669,40 @@ function FixFirst({
   )
 }
 
+const categoryTones = ['amber', 'red', 'blue', 'purple', 'teal', 'neutral'] as const
+
+// Findings per category as a donut. Each slice opens the findings of its category.
 function CategoryGrid({ run, rows }: { run: Live; rows: IssueRow[] }) {
   const { t, locale, site, openSite } = usePage()
   const groups = categories(rows)
-  if (!groups.length) return null
+  const total = groups.reduce((sum, group) => sum + group.findings, 0)
   return (
     <Panel className="as-card" title={t('asCategories')}>
-      <ul className="as-categories">
-        {groups.map((group) => (
-          <li key={group.kind}>
-            <Button
-              variant="row"
-              disabled={!run.details}
-              onClick={() =>
-                openSite(site, '/audit', {
-                  ansicht: 'findings',
-                  report: run.auditId,
-                  filter: group.kind.replace(/^auCat_/, ''),
-                })
-              }
-            >
-              <strong>{percent(group.top, run.stats.checked, locale)}</strong>
-              <span className="as-label">
-                {t(group.kind)}
-                <small className="sub">
-                  {t('asCategoryMeta', { findings: group.findings, types: group.rules.length })}
-                </small>
-              </span>
-              <Meter
-                value={group.top}
-                total={run.stats.checked}
-                tone={group.rules.some((r) => r.severity === 'error') ? 'red' : 'amber'}
-              />
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {groups.length ? (
+        <Donut
+          label={t('asCategories')}
+          figure={total.toLocaleString(locale)}
+          caption={t('findings')}
+          total={total}
+          links
+          rows={groups.map((group, i) => ({
+            key: group.kind,
+            label: t(group.kind),
+            value: group.findings,
+            tone: categoryTones[i % categoryTones.length] ?? 'neutral',
+            open: run.details
+              ? () =>
+                  openSite(site, '/audit', {
+                    ansicht: 'findings',
+                    report: run.auditId,
+                    filter: group.kind.replace(/^auCat_/, ''),
+                  })
+              : undefined,
+          }))}
+        />
+      ) : (
+        <p className="as-empty sub">{t('asNoIssues')}</p>
+      )}
     </Panel>
   )
 }
@@ -720,19 +719,19 @@ function LiveOverview({
   previous: RunPoint | undefined
 }) {
   const rows = ruleRows(run.stats)
+  const since = useSince()
+  const charted = runs.filter((r) => r.checkedAt >= since)
   return (
     <div className="stack as-root">
-      <div className="as-grid four cards">
-        <HealthCard run={run} runs={runs} next={rows[0]} />
+      <div className="as-grid mosaic">
+        <HealthCard run={run} runs={charted} next={rows[0]} />
         <PagesCard result={result} run={run} />
         <IssuesCard run={run} previous={previous} />
         <DepthCard run={run} previous={previous} />
-      </div>
-      <div className="as-grid split">
-        <RunsCard run={run} runs={runs} />
+        <CategoryGrid run={run} rows={rows} />
+        <RunsCard run={run} runs={charted} />
         <FixFirst run={run} rows={rows} previous={previous} />
       </div>
-      <CategoryGrid run={run} rows={rows} />
     </div>
   )
 }

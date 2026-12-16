@@ -233,6 +233,7 @@ export const files = [
   'audit_data_gaps.sql',
   'audit_live_template.sql',
   'audit_crawl_extent.sql',
+  'audit_keep_complete.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

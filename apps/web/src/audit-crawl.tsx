@@ -1,3 +1,4 @@
+import { useSince } from './audit-period.tsx'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AuditId, OperationId } from '@crawlfoundry/contracts/access'
@@ -72,6 +73,9 @@ export function runEnd(
       : code === 'page_limit' || code === 'pages_skipped'
         ? 'neutral'
         : 'amber'
+  // Without a count of blocked paths a run with skipped paths reads as complete.
+  if (code === 'pages_skipped' && value === undefined)
+    return { text: t('crRunEnd_site_complete', { count }), tone: 'teal' }
   return { text: t(`crRunEnd_${code}`, { count }), tone }
 }
 
@@ -108,6 +112,7 @@ function Figures({ items }: { items: [string, string, Tone?, string?][] }) {
 // The stored run figures keep these cards equal to the overview and the run table.
 export function CrawlTrends() {
   const { t, locale, site, openSite } = usePage()
+  const since = useSince()
   const series = useAuditStats({ part: 'series' })
   if (!series.data) return series.status ?? null
   const runs = series.data.runs.toSorted((a, b) => a.checkedAt - b.checkedAt)
@@ -163,13 +168,13 @@ export function CrawlTrends() {
     },
   ]
   return (
-    <div className="as-grid four as-root cr-trends">
+    <div className="as-grid two as-root cr-trends">
       {cards.map((card) => {
         const current = card.value(latest)
         const previous = before ? card.value(before) : null
         const points = runs.flatMap((run) => {
           const value = card.value(run)
-          return value === null ? [] : [{ time: run.checkedAt, value }]
+          return value === null || run.checkedAt < since ? [] : [{ time: run.checkedAt, value }]
         })
         const figure = current === null ? '–' : current.toLocaleString(locale)
         return (
@@ -237,6 +242,17 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
   const time = data.startedAt && data.endedAt ? data.endedAt - data.startedAt : null
   const perMinute = time && time > 0 ? (data.logged * 60000) / time : null
   const crawl = data.crawl
+  // Cumulative flow after the run. The timeline keeps answers per slot, not the
+  // planned pages or requests without an answer of the live series.
+  let sum = { checked: 0, ok: 0, errors: 0 }
+  const flow = points.map((p) => {
+    sum = {
+      checked: sum.checked + p.pages,
+      ok: sum.ok + p.ok + p.redirected,
+      errors: sum.errors + p.clientError + p.serverError,
+    }
+    return { at: p.at + data.bucket, ...sum }
+  })
   const perColumn: Slice[] = points.map((p) => ({
     key: String(p.at),
     label: pointTime(p, locale),
@@ -309,7 +325,7 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
         ]}
       />
       {points.length > 0 && (
-        <div className="as-grid three as-root">
+        <div className="as-grid two as-root">
           <Panel className="as-distribution" title={t('crPagesPerMinute')}>
             <Columns rows={perColumn} total={data.logged} label={t('crPagesPerMinute')} />
           </Panel>
@@ -341,6 +357,50 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
                 { key: 'server', label: t('auHttpServer'), value: server, tone: 'red' },
               ]}
             />
+          </Panel>
+          <Panel className="as-distribution cr-flow" title={t('crFlow')}>
+            {flow.length > 1 ? (
+              <LineSeries
+                label={t('crFlow')}
+                height={170}
+                times={flow.map((x) => x.at)}
+                series={[
+                  {
+                    key: 'checked',
+                    name: t('crChecked'),
+                    tone: 'blue',
+                    values: flow.map((x) => x.checked),
+                    area: true,
+                  },
+                  { key: 'ok', name: t('crOk'), tone: 'teal', values: flow.map((x) => x.ok) },
+                  {
+                    key: 'errors',
+                    name: t('crHttpErrors'),
+                    tone: 'red',
+                    values: flow.map((x) => x.errors),
+                  },
+                ]}
+                format={(v) => Math.round(v).toLocaleString(locale)}
+                mark={(time) => clock(time, locale, shortSpan(flow.map((x) => x.at)))}
+                title={(time) => clock(time, locale)}
+              />
+            ) : (
+              <p className="as-empty sub">{t('crOneSlot')}</p>
+            )}
+            <div className="as-legend small" aria-hidden="true">
+              <span>
+                <span className="as-dot blue" />
+                {t('crChecked')} {sum.checked.toLocaleString(locale)}
+              </span>
+              <span>
+                <span className="as-dot teal" />
+                {t('crOk')} {sum.ok.toLocaleString(locale)}
+              </span>
+              <span>
+                <span className="as-dot red" />
+                {t('crHttpErrors')} {sum.errors.toLocaleString(locale)}
+              </span>
+            </div>
           </Panel>
         </div>
       )}

@@ -15,6 +15,11 @@ import { StorageError } from './connection.ts'
 
 // Project only counts and depth from manual selection rules. Never return the
 // operator's excluded paths or raw job inputs on a dashboard or in a report.
+// Whether page details of the run are still stored. The one expression behind
+// RunInfo.details, RunSnapshot.available and RunPoint.details. Columns of the
+// outer row are qualified, since drizzle renders bare names inside subqueries.
+export const hasDetails = sql<boolean>`exists(select from ${pages} p
+  where p.workspace_id=${a}.workspace_id and p.audit_id=${a}.id)`
 type CaptureInfo = Pick<
   AuditSummary,
   'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted' | 'extent'
@@ -102,7 +107,7 @@ export async function runIndex(
       // return it in RunInfo or expose the underlying selection.
       selection: sql<string | null>`case when ${a.source}='export' and ${a.coverage}='partial'
          then data.export_selection(${a.workspaceId},${a.id}) end`,
-      available: sql<boolean>`exists(select from ${pages} p where p.workspace_id=${a.workspaceId} and p.audit_id=${a.id})`,
+      available: hasDetails,
     })
     .from(a)
     .where(

@@ -58,6 +58,7 @@ export const searchSchema = z.object({
   auditCriterion: AuditCriterion.optional().catch(undefined),
   auditFolder: z.string().max(600).optional().catch(undefined),
   auditMap: z.enum(['graph', 'depth']).optional().catch(undefined),
+  auditSpan: z.enum(['7d', '30d', '90d', '6m', '12m', '16m']).optional().catch(undefined),
   auditSide: z.enum(['in', 'out']).optional().catch(undefined),
   auditArea: z.enum(['navigation', 'footer', 'content']).optional().catch(undefined),
   auditSeverity: z.enum(['error', 'warning', 'info']).optional().catch(undefined),

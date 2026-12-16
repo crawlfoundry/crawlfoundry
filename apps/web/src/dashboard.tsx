@@ -16,7 +16,7 @@ import {
   PageHeader,
   type Column,
 } from '@crawlfoundry/ui'
-import { displayDate, jobCount, statusTone, usePage, type Search } from './context.ts'
+import { displayDate, jobCount, statusTone, underway, usePage, type Search } from './context.ts'
 
 import { useMemo, useState } from 'react'
 import { useLocation } from '@tanstack/react-router'
@@ -111,6 +111,7 @@ export function Jobs({ rows, paged = false }: { rows: Row[]; paged?: boolean }) 
   return (
     <DataTable
       rows={rows}
+      marked={(row) => underway(row.status)}
       columns={
         paged
           ? columns.map((column) => {

@@ -37,7 +37,7 @@ function bootstrap() {
       const decoded = decodeURIComponent(path)
       if (
         !/^\/[\p{L}\p{M}\p{N}._~/-]*$/u.test(decoded) ||
-        /[a-zA-Z0-9_-]{40}|[0-9]{12}|[a-f0-9]{20}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(
+        /[a-zA-Z0-9]{40}|eyJ[\w-]+\.[\w-]+\.|[0-9]{12}|[a-f0-9]{20}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(
           decoded,
         )
       )

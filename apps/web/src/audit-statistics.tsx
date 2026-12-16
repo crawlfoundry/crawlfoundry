@@ -1,3 +1,4 @@
+import { useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
 import { Badge, Button, Panel, State } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -104,12 +105,13 @@ const criterion = (value: AuditCriterion): Search => ({
 function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: RunDetail }) {
   const { t, locale } = usePage()
   const open = useOpen(run)
+  const since = useSince()
   const index = runs.findIndex((r) => r.auditId === run.auditId)
   const current = run.stats ? trend.value(run.stats) : null
   const before = index > 0 ? trend.value(runs[index - 1]!.stats) : null
   const points = runs.slice(0, index + 1).flatMap((r) => {
     const value = trend.value(r.stats)
-    return value === null ? [] : [{ time: r.checkedAt, value }]
+    return value === null || r.checkedAt < since ? [] : [{ time: r.checkedAt, value }]
   })
   const action = open(trend.open)
   // Link structure figures of a partial run do not describe the whole website.
@@ -711,7 +713,7 @@ export function AuditStatistics({ result }: { result: AuditSummary }) {
   if (run.stats && !runs.some((r) => r.auditId === run.auditId)) runs.push({ ...run, stats: run.stats })
   return (
     <div className="stack as-root">
-      <div className="as-grid four">
+      <div className="as-grid trio">
         {shownTrends(run.stats).map((trend) => (
           <TrendCard key={trend.key} trend={trend} runs={runs} run={run} />
         ))}

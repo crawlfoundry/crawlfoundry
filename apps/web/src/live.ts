@@ -217,17 +217,31 @@ export function liveDashboard(queries: QueryClient) {
     connect()
     refresh()
   }
+  // Leaving the page drops everything. A hidden tab only pauses the stream
+  // and keeps the screen, so a background tab never falls back to the start
+  // screen and simply re-validates when it is shown again.
   function hidden() {
     document.documentElement.dataset.hidden = 'true'
     clear('loading')
   }
+  function pause() {
+    disconnect()
+    if (state.phase === 'ready') emit({ ...state, connected: false })
+  }
   function resume() {
     delete document.documentElement.dataset.hidden
-    restart()
+    if (state.phase !== 'ready') {
+      restart()
+      return
+    }
+    connect()
+    refresh()
   }
-  const visibility = () => (document.hidden ? hidden() : resume())
+  const visibility = () => (document.hidden ? pause() : resume())
+  // A missed visibility event must not leave the start screen standing.
   const focus = () => {
     if (state.phase === 'ready') refresh()
+    else if (state.phase === 'loading' && !document.hidden) restart()
   }
   function subscribe(listener: () => void) {
     listeners.add(listener)

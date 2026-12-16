@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Badge,
   Button,
@@ -109,17 +110,23 @@ function rows(data: Compared, t: ReturnType<typeof usePage>['t']) {
   }
 }
 
+// A row changed when its count moved or pages came and went at an equal count.
+const changed = (row: Row) => row.before !== row.after || (row.more ?? 0) > 0 || (row.fewer ?? 0) > 0
+
 function Section({
   title,
   tone,
-  items,
+  items: all,
   data,
+  only,
 }: {
   title: string
   tone: 'neutral' | 'red' | 'amber'
   items: Row[]
   data: Compared
+  only: boolean
 }) {
+  const items = only ? all.filter(changed) : all
   const { t, locale } = usePage()
   const update = useAuditSearch()
   const number = (value: number | null) => (value === null ? '–' : value.toLocaleString(locale))
@@ -155,6 +162,7 @@ function Section({
         caption={title}
         rows={items}
         identify={(row) => row.key}
+        marked={changed}
         empty={null}
         columns={[
           {
@@ -300,7 +308,7 @@ function RulePages({ data, rule }: { data: Compared; rule: Rule }) {
   )
 }
 
-function Table({ before, after }: { before: AuditId; after: AuditId }) {
+function Table({ before, after, only }: { before: AuditId; after: AuditId; only: boolean }) {
   const { t, search, locale } = usePage()
   const query = useAuditStats({ part: 'compare', before, after })
   if (!query.data) return query.status
@@ -352,11 +360,16 @@ function Table({ before, after }: { before: AuditId; after: AuditId }) {
           tone="neutral"
           items={common.rows}
           data={data}
+          only={only}
         />
       )}
-      <Section title={t('asGeneral')} tone="neutral" items={sections.general} data={data} />
-      <Section title={t('errors')} tone="red" items={sections.errors} data={data} />
-      <Section title={t('warnings')} tone="amber" items={sections.warnings} data={data} />
+      <Section title={t('asGeneral')} tone="neutral" items={sections.general} data={data} only={only} />
+      <Section title={t('errors')} tone="red" items={sections.errors} data={data} only={only} />
+      <Section title={t('warnings')} tone="amber" items={sections.warnings} data={data} only={only} />
+      {only &&
+        ![...sections.general, ...sections.errors, ...sections.warnings, ...(common?.rows ?? [])].some(
+          changed,
+        ) && <State icon="history" title={t('asNoChanges')} />}
       {rule.success && data.pages && <RulePages key={rule.data} data={data} rule={rule.data} />}
     </>
   )
@@ -364,6 +377,7 @@ function Table({ before, after }: { before: AuditId; after: AuditId }) {
 
 export function AuditCompare() {
   const { t, locale, search, site, openSite } = usePage()
+  const [only, setOnly] = useState(false)
   const series = useAuditStats({ part: 'series' })
   if (!series.data) return series.status
   const runs = series.data.runs
@@ -408,8 +422,19 @@ export function AuditCompare() {
           change={(report) => choose({ report })}
         />
         {before === ordered[1] && <Badge tone="amber">{t('asSwapped')}</Badge>}
+        <span className="page-tools-end">
+          <Segments<'all' | 'changed'>
+            label={t('asOnlyChanges')}
+            value={only ? 'changed' : 'all'}
+            options={[
+              { value: 'all', label: t('asAllRows') },
+              { value: 'changed', label: t('asOnlyChanges') },
+            ]}
+            change={(next) => setOnly(next === 'changed')}
+          />
+        </span>
       </div>
-      <Table key={ordered.join('/')} before={ordered[0]} after={ordered[1]} />
+      <Table key={ordered.join('/')} before={ordered[0]} after={ordered[1]} only={only} />
     </Panel>
   )
 }

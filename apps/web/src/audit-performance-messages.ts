@@ -52,6 +52,7 @@ export const auditPerformanceMessages = {
     '{count, plural, one {# page} other {# pages}}',
   ],
   pfState_pending: ['Labormessung läuft', 'Lab measurement running'],
+  pfLabProgress: ['Seiten im Labor gemessen', 'Pages measured in the lab'],
   pfState_measured: ['Labormessung', 'Lab measurement'],
   pfState_partial: ['Labormessung teilweise', 'Lab measurement partial'],
   pfState_failed: ['Labormessung fehlgeschlagen', 'Lab measurement failed'],

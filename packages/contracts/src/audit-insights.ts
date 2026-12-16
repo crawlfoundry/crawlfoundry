@@ -332,6 +332,7 @@ export const RunSnapshot = AuditSummary.pick({
   warningCount: true,
   coverage: true,
   interrupted: true,
+  extent: true,
 }).extend({ operationId: OperationId, available: z.boolean() })
 export type RunSnapshot = z.infer<typeof RunSnapshot>
 export const AuditInsights = z.discriminatedUnion('part', [

@@ -58,4 +58,21 @@ export const auditCheckMessages = {
   axCheckReachableFail: ['Von der Startseite nicht erreichbar', 'Not reachable from the start page'],
   axCheckContentLinksFail: ['Kein Link aus dem Inhaltsbereich', 'No link from the content area'],
   axChangesSince: ['Seit dem letzten Lauf', 'Since the last crawl'],
+  asOnlyChanges: ['Nur Änderungen', 'Changes only'],
+  asAllRows: ['Alle Zeilen', 'All rows'],
+  asNoChanges: [
+    'Zwischen beiden Läufen hat sich nichts geändert',
+    'Nothing changed between the two runs',
+  ],
+  axAssetNotKept: [
+    'Für diese Seite sind keine Beispiele gespeichert',
+    'No examples are stored for this page',
+  ],
+  auSpan: ['Zeitraum der Verläufe', 'Period of the trends'],
+  auSpan_7d: ['7 Tage', '7 days'],
+  auSpan_30d: ['30 Tage', '30 days'],
+  auSpan_90d: ['3 Monate', '3 months'],
+  auSpan_6m: ['6 Monate', '6 months'],
+  auSpan_12m: ['12 Monate', '12 months'],
+  auSpan_16m: ['16 Monate', '16 months'],
 } as const

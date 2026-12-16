@@ -79,6 +79,7 @@ export function useInsights<Q extends AuditInsightQuery>(auditId: AuditId, param
     }
   if (expired || query.isError)
     return {
+      failed: true as const,
       status: (
         <LoadProblem error={expired ? new RequestError('detail_expired') : query.error} retry={retry} />
       ),

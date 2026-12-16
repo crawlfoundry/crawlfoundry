@@ -1,3 +1,4 @@
+import { useSince } from './audit-period.tsx'
 import { Badge, Button, Panel, Trend, type Tone } from '@crawlfoundry/ui'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -456,9 +457,13 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
   const series = useAuditStats({ part: 'series' })
   const selected = useAuditStats({ part: 'run', auditId })
   const stats = selected.data?.run.stats
-  const measured = measuredRuns((series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt))
+  const since = useSince()
+  const measured = measuredRuns(
+    (series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt && r.checkedAt >= since),
+  )
+  const charted = runs.filter((r) => r.summary.checkedAt >= since)
   const detailCharts = measures.filter(
-    (measure) => runs.filter((r) => measure.value(r) !== null).length > 1,
+    (measure) => charted.filter((r) => measure.value(r) !== null).length > 1,
   )
   const seriesCharts = seriesMeasures.flatMap((measure) => {
     const points = measured.flatMap((r) => {
@@ -486,7 +491,7 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
             key={measure.key}
             runs={runs}
             measure={measure}
-            pending={!current?.links || !current.depth}
+            pending={!overview.failed && (!current?.links || !current.depth)}
             unassessable={
               selected.data?.run.extent?.linkMetrics === 'not_assessable' &&
               (measure.key === 'orphans' || measure.key === 'noSources')
@@ -503,7 +508,7 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
         <Panel className="ax-trends" title={t('axTrend')}>
           <div className="ax-chart-grid">
             {detailCharts.map((measure) => (
-              <DetailChart key={measure.key} runs={runs} measure={measure} />
+              <DetailChart key={measure.key} runs={charted} measure={measure} />
             ))}
             {seriesCharts.map(({ measure, points }) => (
               <figure key={measure.key} className="ax-series">

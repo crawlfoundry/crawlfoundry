@@ -15,7 +15,7 @@ import {
 import type { CrawlExtent } from '@crawlfoundry/contracts/audit'
 import { Rule, ruleLevel, ruleSeverity } from '@crawlfoundry/contracts/evidence'
 import { results as a, pages } from './schema.ts'
-import { captureInfo } from './audit.ts'
+import { captureInfo, hasDetails } from './audit.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -31,11 +31,17 @@ const point = {
   warningCount: a.warningCount,
   coverage: a.coverage,
   source: a.source,
-  details: sql<boolean>`exists(select from ${pages} p where p.workspace_id=${a.workspaceId} and p.audit_id=${a.id})`,
+  details: hasDetails,
   extent: sql<CrawlExtent | null>`(${captureInfo})->'extent'`,
 }
-// The contract omits an absent extent instead of sending null.
-function withExtent<T extends { extent: CrawlExtent | null }>({ extent, ...row }: T) {
+// The contract omits an absent extent instead of sending null. Counts from
+// before links.orphans still know it when no page lacked a referring page.
+function withExtent<
+  T extends { extent: CrawlExtent | null; stats: Pick<RunStats, 'links' | 'sitemap'> | null },
+>({ extent, ...row }: T) {
+  const links = row.stats?.links
+  if (links && row.stats?.sitemap && links.orphans === undefined && links.noSources === 0)
+    links.orphans = 0
   return { ...row, ...(extent ? { extent } : {}) }
 }
 

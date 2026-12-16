@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { files } from './history.ts'
 import { results, operations, pages, urls } from './schema.ts'
-import { captureInfo, withOrigin } from './audit.ts'
+import { captureInfo, hasDetails, withOrigin } from './audit.ts'
 import { z } from 'zod'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import {
@@ -59,7 +59,7 @@ export async function runs(tx: Tx, s: Scope, ids: AuditId[]): Promise<RunSnapsho
       findingCount: results.findingCount,
       warningCount: results.warningCount,
       coverage: results.coverage,
-      available: sql<boolean>`exists(select from ${pages} p where p.workspace_id=${results.workspaceId} and p.audit_id=${results.id})`,
+      available: hasDetails,
     })
     .from(results)
     .innerJoin(

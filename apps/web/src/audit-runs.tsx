@@ -1,7 +1,7 @@
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { RunSnapshot } from '@crawlfoundry/contracts/audit-insights'
 import { Badge, Button, DataTable, type Column, State } from '@crawlfoundry/ui'
-import { usePage } from './context.ts'
+import { underway, usePage } from './context.ts'
 import { Jobs, Status } from './dashboard.tsx'
 import type { useJobList } from './job-list.tsx'
 import { useInsights } from './audit-state.tsx'
@@ -159,6 +159,7 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
       columns={columns}
       caption={t('auAuditHistory')}
       identify={(row) => row.job.operationId}
+      marked={(row) => underway(row.job.status)}
       rows={jobs}
       empty={<State icon="history" title={t('emptyJobs')} />}
     />

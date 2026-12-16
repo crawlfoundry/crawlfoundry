@@ -3051,10 +3051,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ax-all-links .ax-figures {
-  margin: 0 16px 12px;
-}
-.ax-all-links > .ax-filters {
-  padding: 12px 16px;
+  margin: 16px 16px 12px;
 }
 /* The depth chart and its second chart share the left column, the notes
    stay on the right, the table runs below both. */

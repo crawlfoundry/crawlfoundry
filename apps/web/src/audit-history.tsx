@@ -17,45 +17,6 @@ import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { RequestError } from './api.ts'
 
-type Crawl = { id: AuditId; time: number }
-function ChooseRuns({ runs }: { runs: Crawl[] }) {
-  const { t, locale, site, openSite, search } = usePage()
-  const options = runs.map((r, i) => ({
-    value: r.id,
-    label: auditTime(r.time, locale) + ' · ' + (runs.length - i),
-  }))
-  const [before, setBefore] = useState(options[1]?.value)
-  const [after, setAfter] = useState(options[0]?.value)
-  const start = runs.find((r) => r.id === before)
-  const end = runs.find((r) => r.id === after)
-  const canCompare = start && end && start.time < end.time
-  if (!start || !end) return null
-  return (
-    <Panel title={t('auCompare')}>
-      <div className="toolbar">
-        <span>{t('auBefore')}</span>
-        <Select label={t('auBefore')} value={start.id} options={options} change={setBefore} />
-        <span>{t('auAfter')}</span>
-        <Select label={t('auAfter')} value={end.id} options={options} change={setAfter} />
-        <Button
-          icon="history"
-          disabled={!canCompare}
-          onClick={() =>
-            openSite(site, '/audit', {
-              ansicht: 'history',
-              entry: start.id,
-              report: end.id,
-              position: search.position,
-            })
-          }
-        >
-          {t('auCompare')}
-        </Button>
-      </div>
-    </Panel>
-  )
-}
-
 type Totals = Extract<AuditInsights, { part: 'overview' }>['totals']
 type Metric = {
   key: Exclude<(typeof StructureFilter)['options'][number], 'all'>
@@ -369,15 +330,11 @@ function Comparison({ before, after }: { before: AuditId; after: AuditId }) {
 }
 
 export function AuditHistory() {
-  const { site, t, search } = usePage()
+  const { t, search } = usePage()
   const jobs = useJobList(true)
   const selected = search.entry !== undefined
   const before = AuditId.safeParse(search.entry),
     after = AuditId.safeParse(search.report)
-  const runs = new Map<AuditId, number>()
-  for (const job of [...site.operations, ...jobs.rows])
-    if (job.status === 'completed' && job.auditId) runs.set(job.auditId, job.createdAt)
-  const choices = [...runs].map(([id, time]) => ({ id, time })).sort((a, b) => b.time - a.time)
   return (
     <>
       {!selected && <CrawlTrends />}
@@ -394,8 +351,6 @@ export function AuditHistory() {
         ) : (
           <AuditUnavailable />
         )
-      ) : choices.length >= 2 ? (
-        <ChooseRuns key={choices.map((c) => c.id).join('/')} runs={choices} />
       ) : null}
       <Panel className="table-panel audit-table audit-runs ax-fit" title={t('auAuditHistory')}>
         {jobs.status ?? (

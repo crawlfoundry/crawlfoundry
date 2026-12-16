@@ -133,7 +133,8 @@ export function PageAssets({
           />
         }
         tools={
-          total[view] !== undefined && shown[view] < (total[view] ?? 0) ? (
+          // Hreflang keeps only alternates that need attention, so no share of all is shown.
+          view !== 'hreflang' && shown[view] > 0 && shown[view] < (total[view] ?? 0) ? (
             <span className="sub">
               {t('axAssetExamples', { shown: shown[view], total: total[view] ?? 0 })}
             </span>
@@ -162,7 +163,7 @@ export function PageAssets({
               ))}
             </ul>
           ) : (
-            <p className="audit-foot sub">{t('noHits')}</p>
+            <p className="audit-foot sub">{t(total[view] ? 'axAssetNotKept' : 'noHits')}</p>
           ))}
         {view === 'resources' &&
           (others.length ? (
@@ -181,7 +182,7 @@ export function PageAssets({
               ))}
             </ul>
           ) : (
-            <p className="audit-foot sub">{t('noHits')}</p>
+            <p className="audit-foot sub">{t(total[view] ? 'axAssetNotKept' : 'noHits')}</p>
           ))}
         {view === 'hreflang' && (
           <>

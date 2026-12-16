@@ -700,8 +700,11 @@ export function DataTable<T>({
   empty,
   detail,
   serverSort,
+  marked,
 }: {
   detail?: (row: T) => ReactNode
+  // A row that needs attention now, such as a running job.
+  marked?: (row: T) => boolean
   serverSort?: {
     column: string
     descending: boolean
@@ -792,7 +795,7 @@ export function DataTable<T>({
           const extra = detail?.(row.original)
           return (
             <Fragment key={row.id}>
-              <tr>
+              <tr className={marked?.(row.original) ? 'row-marked' : undefined}>
                 {row.getVisibleCells().map((cell, i) => (
                   <td key={cell.id} className={styles(i)}>
                     {columns[i]?.display(row.original)}

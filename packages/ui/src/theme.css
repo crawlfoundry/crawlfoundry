@@ -1009,6 +1009,12 @@ th:last-child {
 tr:hover td {
   background: var(--inset);
 }
+tr.row-marked td {
+  background: var(--teal-bg);
+}
+tr.row-marked td:first-child {
+  box-shadow: inset 3px 0 0 var(--teal);
+}
 tbody tr:last-child td:first-child {
   border-bottom-left-radius: var(--radius);
 }
@@ -1717,6 +1723,7 @@ dialog .nav-section {
    title, then tabs in a second row. Pages never style their head. */
 .page-head {
   min-width: 0;
+  margin-bottom: 12px;
 }
 .page-bar {
   position: relative;

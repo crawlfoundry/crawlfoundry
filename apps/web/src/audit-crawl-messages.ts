@@ -100,6 +100,7 @@ export const auditCrawlMessages = {
   ],
   crShare: ['Fortschritt', 'Progress'],
   crFlow: ['Abrufverlauf', 'Request flow'],
+  crOneSlot: ['Der Lauf dauerte unter einer Minute.', 'The run took less than a minute.'],
   crOk: ['Erfolgreich', 'Successful'],
   crFailedAll: ['Fehlgeschlagen', 'Failed'],
   crPerMinuteShort: ['Seiten/Min.', 'pages/min'],

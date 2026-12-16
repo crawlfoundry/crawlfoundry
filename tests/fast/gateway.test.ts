@@ -84,8 +84,21 @@ await test('only the configured host, safe paths and an entirely public pinned a
     '/a#tag',
     '/hello world',
     '/' + 'f'.repeat(48),
+    // One piece of 40 or more letters and digits without a separator is a token.
+    '/download/' + 'Xk3pQ9'.repeat(7),
+    '/blog/guide-' + 'Zq7Wm2'.repeat(7) + '.html',
+    '/s/' + 'AbCdEfGhIj'.repeat(4) + '_tail',
+    '/d/9f86d081884c7d659a2feaa0c55ad015a3bf4f1b',
+    '/a/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig-nat_ure',
   ])
     assert.equal(PagePath.safeParse(invalid).success, false, invalid)
+  // Long slugs of hyphenated words are ordinary articles.
+  for (const valid of [
+    '/de/blog/ga4-bigquery-consent-mode-modellierung-export',
+    '/blog/ein-sehr-langer-artikel-ueber-gartenpflege-im-herbst-und-winter-fuer-einsteiger',
+    '/de/glossar/suchmaschinenoptimierung_fuer_lokale_unternehmen-im-vergleich.html',
+  ])
+    assert.equal(PagePath.safeParse(valid).success, true, valid)
   assert.equal(localLink('über-uns#team', origin, '/de/'), '/de/%C3%BCber-uns')
   assert.equal(localLink('https://studio.example:8080', origin, '/'), undefined)
   assert.equal(localLink('https://a@studio.example', origin, '/'), undefined)

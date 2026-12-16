@@ -177,6 +177,8 @@ await test('runs of different size are labelled, compared on common pages and ex
     const stats = await getAuditStats(t.app, actor, { workspaceId: a }, { part: 'run', auditId: whole })
     assert.ok(stats.part === 'run')
     assert.deepEqual(stats.run.stats?.sitemap, { listed: 3, outside: size - 1 })
+    // The link summary keeps the orphan count after details are removed.
+    assert.equal(stats.run.stats?.links?.orphans, 1)
     assert.equal(stats.run.extent?.end.code, 'site_complete')
 
     // A comparison counts only the pages both runs checked.
@@ -283,11 +285,13 @@ await test('a crawl that reached every page below its limit is complete despite 
   const worker = await t.worker()
   try {
     const profile = await approve(t, worker)
-    // A slug of 40 or more letters, digits and hyphens is never requested (PagePath).
-    const long = '/blog/' + 'ein-sehr-langer-artikel-ueber-gartenpflege-im-herbst'
+    // A long slug of hyphenated words is an ordinary article and gets checked.
+    // One piece of 40 or more letters and digits is a token and is never requested (PagePath).
+    const long = '/de/blog/ga4-bigquery-consent-mode-modellierung-export'
+    const token = '/download/' + 'Xk3pQ9'.repeat(7)
     const listed =
       '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
-      [origin + '/', origin + orphan, origin + long, 'https://andere.example/seite']
+      [origin + '/', origin + orphan, origin + long, origin + token, 'https://andere.example/seite']
         .map((url) => '<url><loc>' + url + '</loc></url>')
         .join('') +
       '</urlset>'
@@ -304,7 +308,7 @@ await test('a crawl that reached every page below its limit is complete despite 
       const reply: Fetched =
         path === '/'
           ? { ok: true, path, status: 200, redirects: 0, html: html('Gartenpflege', links) }
-          : path === '/artikel/1' || path === orphan
+          : path === '/artikel/1' || path === orphan || path === long
             ? { ok: true, path, status: 200, redirects: 0, html: html('Seite ' + path, ['/']) }
             : { ok: true, path, status: 404, redirects: 0, html: '' }
       return Promise.resolve(reply)
@@ -317,7 +321,7 @@ await test('a crawl that reached every page below its limit is complete despite 
     assert.equal(summary.coverage, 'complete')
     assert.deepEqual(summary.extent, {
       pageLimit: 5000,
-      pagesChecked: 3,
+      pagesChecked: 4,
       end: { code: 'pages_skipped' },
       linkMetrics: 'assessable',
     })
@@ -328,8 +332,15 @@ await test('a crawl that reached every page below its limit is complete despite 
         [id],
       )
     ).rows[0]
-    // Two listed URLs cannot be requested. They count as unchecked sitemap entries.
+    // The foreign URL and the token path cannot be requested. They count as unchecked
+    // sitemap entries. The long article is checked and stored with its own row.
     assert.deepEqual(stored, { crawl_stop: 'skipped', crawl_sitemap_unchecked: 2, sitemap: 'added' })
+    const article = await t.admin.query<{ status: number }>(
+      `SELECT p.status FROM data.audit_page p JOIN data.url_ref u ON u.id=p.url_id
+       WHERE p.audit_id=$1 AND u.path=$2`,
+      [id, long],
+    )
+    assert.deepEqual(article.rows, [{ status: 200 }])
     const depth = await getAuditInsights(
       t.app,
       actor,
@@ -337,7 +348,74 @@ await test('a crawl that reached every page below its limit is complete despite 
       { part: 'depth' },
     )
     assert.ok(depth.part === 'depth' && depth.distribution)
-    assert.equal(depth.distribution.orphanCandidates, 1)
+    // The orphan and the article are both listed only in the sitemap.
+    assert.equal(depth.distribution.orphanCandidates, 2)
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('the newest complete run keeps its details after newer partial runs, and run lists show expired runs', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const worker = await t.worker()
+  try {
+    const profile = await approve(t, worker)
+    const whole = await run(t, worker, profile, 100)
+    const partial = []
+    for (let i = 0; i < 4; i++) partial.push(await run(t, worker, profile, 5))
+    const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+    assert.ok(scope)
+    const actor = { ...owner, expectedAccess: scope.stamp }
+    const rows = async (id: AuditId) =>
+      Number(
+        (
+          await t.admin.query<{ n: string }>(
+            'SELECT count(*) AS n FROM data.audit_page WHERE audit_id=$1',
+            [id],
+          )
+        ).rows[0]?.n,
+      )
+    // Three newest runs plus the newest complete one keep details. The oldest partial run loses them.
+    assert.equal(await rows(whole), size + 2)
+    assert.equal(await rows(partial[0]!), 0)
+    for (const id of partial.slice(1)) assert.equal(await rows(id), 5)
+
+    // Trends and run lists agree on which runs keep details.
+    const series = await getAuditStats(t.app, actor, { workspaceId: a }, { part: 'series' })
+    assert.ok(series.part === 'series')
+    const details = new Map(series.runs.map((point) => [point.auditId, point.details]))
+    assert.deepEqual(
+      [whole, ...partial].map((id) => details.get(id)),
+      [true, false, true, true, true],
+    )
+    const latest = partial.at(-1)!
+    const listed = await getAuditInsights(
+      t.app,
+      actor,
+      { workspaceId: a, auditId: latest },
+      { part: 'runs', ids: [latest, ...partial.slice(0, 3), whole].join(',') },
+    )
+    assert.ok(listed.part === 'runs')
+    const available = new Map(listed.runs.map((r) => [r.auditId, r.available]))
+    assert.deepEqual(
+      [whole, ...partial].map((id) => available.get(id)),
+      [true, false, true, true, true],
+    )
+    assert.equal(listed.runs.find((r) => r.auditId === whole)?.extent?.end.code, 'site_complete')
+    assert.equal(listed.runs.find((r) => r.auditId === latest)?.extent?.end.code, 'page_limit')
+    // The expired run answers as expired, the complete one still has insights.
+    await assert.rejects(
+      getAuditInsights(t.app, actor, { workspaceId: a, auditId: partial[0]! }, { part: 'depth' }),
+      /detail_expired/,
+    )
+    const depth = await getAuditInsights(
+      t.app,
+      actor,
+      { workspaceId: a, auditId: whole },
+      { part: 'depth' },
+    )
+    assert.ok(depth.part === 'depth' && depth.distribution)
   } finally {
     await worker.close()
   }

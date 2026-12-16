@@ -23,7 +23,7 @@ import { useSiteQuery } from './feature-state.tsx'
 import { PerformanceGroups } from './audit-performance-groups.tsx'
 import { previousAccount } from './source-measurement.ts'
 import { measuredWindow } from './monitor-report-data.ts'
-import { Columns, type Slice, type Tone } from './audit-statistics-charts.tsx'
+import { Columns, Meter, type Slice, type Tone } from './audit-statistics-charts.tsx'
 import {
   distributionColumns,
   duration,
@@ -80,17 +80,20 @@ export function AuditPerformance({
   return (
     <div className="stack as-root pf-root">
       {missing || (data && !data.recorded && !data.lab.measured) ? (
-        <Quiet text={t('pfNoData')} />
+        <>
+          <Quiet text={t('pfNoData')} />
+          <FieldData source={source} canRefresh={canRefresh} />
+        </>
       ) : !data ? (
         <QueryState query={summary} />
       ) : (
         <>
           <Lab auditId={run.auditId} summary={data} show={setTable} />
+          <FieldData source={source} canRefresh={canRefresh} />
           <AllPages summary={data} />
           <PageTable auditId={run.auditId} summary={data} table={table} change={setTable} />
         </>
       )}
-      <FieldData source={source} canRefresh={canRefresh} />
     </div>
   )
 }
@@ -158,7 +161,33 @@ function Lab({
   const { t, locale } = usePage()
   const lab = summary.lab
   // Sample and profile belong to the score card, the browser only to its hover text.
-  if (!lab.measured) return lab.state === 'disabled' ? null : <Quiet text={t(`pfState_${lab.state}`)} />
+  // Until the first page is measured the lab cards keep their place and show the progress.
+  if (!lab.measured)
+    return lab.state === 'disabled' ? null : (
+      <div className="ax-figures ax-page-figures pf-kpis pf-waiting">
+        <div className={'ax-figure ' + (lab.state === 'pending' ? 'blue' : 'amber')}>
+          <strong>
+            {lab.state === 'pending'
+              ? (lab.measured + lab.failed).toLocaleString(locale) +
+                ' / ' +
+                lab.pages.toLocaleString(locale)
+              : '–'}
+          </strong>
+          <span>{t(lab.state === 'pending' ? 'pfLabProgress' : `pfState_${lab.state}`)}</span>
+          {lab.state === 'pending' && (
+            <Meter value={lab.measured + lab.failed} total={lab.pages} tone="blue" />
+          )}
+        </div>
+        {labMetrics.map(([key, label]) => (
+          <div key={key} className="ax-figure neutral">
+            <strong>–</strong>
+            <span>
+              {label} · {t('pfMedian')}
+            </span>
+          </div>
+        ))}
+      </div>
+    )
   const format = (key: (typeof labMetrics)[number][0], value: number | null) =>
     key === 'cls' ? cls(value, locale) : duration(value, locale)
   return (
@@ -850,11 +879,21 @@ function FieldData({ source, canRefresh }: { source: SourceState['source']; canR
   const vitals = data?.vitals
   const metrics = vitals?.details ? VitalMetric.options : coreMetrics
   const first = vitals ? metrics.find((metric) => recorded(vitals, metric)) : undefined
-  if (!data || !vitals || !first || source?.restored || previousAccount(source)) return null
+  if (!data || !vitals || !first || source?.restored || previousAccount(source))
+    return site.modules?.includes('monitoring') ? (
+      <Panel className="pf-quiet" title={t('auBrowserData')}>
+        <p className="sub">
+          {t(data ? 'auVitNoSamples' : 'auVitNoneHint')}{' '}
+          <Button variant="link" onClick={() => openSite(site, '/uebersicht', { tab: 'besucher' })}>
+            {t(data ? 'auVitShow' : 'msMonitorSetup')}
+          </Button>
+        </p>
+      </Panel>
+    ) : null
   const selected = VitalMetric.safeParse(search.filter).data ?? first
   const period = measuredWindow(data.current)
   return (
-    <details className="panel pf-field">
+    <details className="panel pf-field" open>
       <summary className="panel-title">
         <h2>{t('pfField')}</h2>
         <span className="sub">

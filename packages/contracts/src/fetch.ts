@@ -87,6 +87,10 @@ export const verificationDigest = z.string().regex(/^[0-9a-f]{64}$/)
 
 // Scope one audit to clean public paths. Exclude query strings, encoded separators,
 // credentials and long opaque path segments from stored and displayed evidence.
+// A token is one piece of 40 or more ASCII letters and digits between separators
+// (- / . _ ~) or a dotted JWT. Long slugs of hyphenated words stay valid. Digit,
+// hex and UUID segments below remain blocked. apps/server/src/tracker.ts mirrors this.
+const opaquePiece = /[a-zA-Z0-9]{40}|eyJ[\w-]+\.[\w-]+\./
 export const PagePath = z
   .string()
   .max(600)
@@ -95,7 +99,7 @@ export const PagePath = z
       return false
     try {
       const path = decodeURIComponent(value)
-      if (!/^\/[\p{L}\p{M}\p{N}._~/-]*$/u.test(path) || /[a-zA-Z0-9_-]{40}/.test(path)) return false
+      if (!/^\/[\p{L}\p{M}\p{N}._~/-]*$/u.test(path) || opaquePiece.test(path)) return false
       if (
         path
           .split('/')

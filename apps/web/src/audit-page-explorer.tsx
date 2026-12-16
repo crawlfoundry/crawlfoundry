@@ -282,6 +282,19 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
     ...filters,
     ...(graph ? { graph: 'yes' as const } : {}),
   })
+  // The figures always count the whole run. Only the table follows the filter.
+  const narrowed = Object.values({
+    ...filters,
+    kind: filters.kind === 'all' ? undefined : filters.kind,
+    order: undefined,
+    direction: undefined,
+  }).some((v) => v !== undefined)
+  const totals = useInsights(
+    auditId,
+    { part: 'inventory', page: '1', kind: 'all', order: 'path', direction: 'asc' },
+    narrowed,
+  ).data?.stats
+  const figures = narrowed ? totals : query.data?.stats
   const open = (row: PageInsight, auditDetail?: Search['auditDetail']) =>
     openSite(site, '/audit', { ...search, report: auditId, url: row.urlId, auditDetail })
   const number = (value: number | null | undefined) =>
@@ -472,7 +485,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       </div>
       {query.data ? (
         <>
-          {query.data.stats && <SelectionFigures stats={query.data.stats} />}
+          {figures && <SelectionFigures stats={figures} />}
           <DataTable
             caption={t('auditPages')}
             rows={query.data.rows}

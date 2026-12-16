@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { Button, Notice, Panel, Segments, Select, PageTools } from '@crawlfoundry/ui'
 import { UrlId, type AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -161,18 +160,14 @@ function LinkViews({ auditId, view }: { auditId: AuditId; view: View }) {
 function Filters({
   rel,
   distribution,
-  lead,
 }: {
   rel: LinkFilter
   distribution: Insight<'links'>['distribution']
-  // The link views lead the filter row instead of taking a row of their own.
-  lead?: ReactNode
 }) {
   const { t, search } = usePage()
   const update = useAuditSearch()
   return (
     <div className="toolbar ax-filters">
-      {lead}
       <Select
         label={t('auPlacement')}
         value={search.auditArea ?? ''}
@@ -217,15 +212,18 @@ export function AuditLinks({
   const filters = linkFilters(search, focus.data)
   return (
     <div className="stack ax-links">
-      {view !== 'all' && (
-        <PageTools
-          end={
+      {/* Every link view keeps the same tool row: views first, filters at the end. */}
+      <PageTools
+        end={
+          view === 'all' ? (
+            <AllLinkFilters auditId={auditId} />
+          ) : (
             view === 'explorer' && focus.data && <Filters rel={filters.rel} distribution={undefined} />
-          }
-        >
-          <LinkViews auditId={auditId} view={view} />
-        </PageTools>
-      )}
+          )
+        }
+      >
+        <LinkViews auditId={auditId} view={view} />
+      </PageTools>
       {view === 'overview' && <LinkOverview auditId={auditId} run={run} />}
       {view === 'depth' && (
         <Panel className="audit-table audit-depth-panel ax-depth-panel">
@@ -246,9 +244,7 @@ export function AuditLinks({
           />
         </>
       )}
-      {view === 'all' && (
-        <AllLinks auditId={auditId} views={<LinkViews auditId={auditId} view={view} />} />
-      )}
+      {view === 'all' && <AllLinks auditId={auditId} />}
     </div>
   )
 }
@@ -323,9 +319,8 @@ function DepthRuns({ auditId, run }: { auditId: AuditId; run: AuditSummary }) {
 
 // Every stored internal link of the run. Search, filters and paging run on the
 // server over the complete set, never only over the rows already loaded.
-function AllLinks({ auditId, views }: { auditId: AuditId; views: ReactNode }) {
-  const { site, t, openSite, search } = usePage()
-  const update = useAuditSearch()
+function useAllLinks(auditId: AuditId) {
+  const { search } = usePage()
   const page = search.page ?? 1
   const { area, term, rel } = linkFilters(search, undefined)
   const query = useInsights(auditId, {
@@ -335,10 +330,21 @@ function AllLinks({ auditId, views }: { auditId: AuditId; views: ReactNode }) {
     ...(area ? { area } : {}),
     ...(rel !== 'all' ? { rel } : {}),
   })
+  return { query, page, rel }
+}
+
+function AllLinkFilters({ auditId }: { auditId: AuditId }) {
+  const { query, rel } = useAllLinks(auditId)
+  return <Filters rel={rel} distribution={query.data?.distribution} />
+}
+
+function AllLinks({ auditId }: { auditId: AuditId }) {
+  const { site, t, openSite } = usePage()
+  const update = useAuditSearch()
+  const { query, page, rel } = useAllLinks(auditId)
   const result = query.data
   return (
     <Panel className="audit-table ax-all-links ax-fit">
-      <Filters rel={rel} distribution={result?.distribution} lead={views} />
       {result ? (
         <>
           <LinkStats result={result} rel={rel} />

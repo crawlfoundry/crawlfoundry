@@ -20,6 +20,63 @@
 .as-grid.split {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
 }
+.as-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* Trend cards in rows of three, two wider, three. */
+.as-grid.trio {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.as-grid.trio > * {
+  grid-column: span 2;
+}
+.as-grid.trio > :nth-child(5n + 4),
+.as-grid.trio > :nth-child(5n + 5) {
+  grid-column: span 3;
+}
+@container audit (max-width:1100px) {
+  .as-grid.trio > *,
+  .as-grid.trio > :nth-child(5n + 4),
+  .as-grid.trio > :nth-child(5n + 5) {
+    grid-column: span 3;
+  }
+}
+@container audit (max-width:620px) {
+  .as-grid.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .as-grid.trio > *,
+  .as-grid.trio > :nth-child(5n + 4),
+  .as-grid.trio > :nth-child(5n + 5) {
+    grid-column: 1 / -1;
+  }
+}
+/* Overview rows of two, three and two cards: six tracks, spans per position. */
+.as-grid.mosaic {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.as-grid.mosaic > * {
+  grid-column: span 3;
+}
+.as-grid.mosaic > :nth-child(3),
+.as-grid.mosaic > :nth-child(4),
+.as-grid.mosaic > :nth-child(5) {
+  grid-column: span 2;
+}
+@container audit (max-width:1100px) {
+  .as-grid.mosaic > :nth-child(3),
+  .as-grid.mosaic > :nth-child(4) {
+    grid-column: span 3;
+  }
+  .as-grid.mosaic > :nth-child(5) {
+    grid-column: 1 / -1;
+  }
+}
+@container audit (max-width:800px) {
+  .as-grid.mosaic > * {
+    grid-column: 1 / -1;
+  }
+}
 @container audit (max-width:1100px) {
   .as-grid.four {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1450,4 +1507,16 @@
   font-size: 15px;
   font-weight: 520;
   cursor: help;
+}
+
+/* Run comparison: changed rows stand out, unchanged rows step back. */
+.as-compare-section tbody tr:not(.row-marked) td {
+  color: var(--sub);
+}
+.as-compare-section tr.row-marked td {
+  background: none;
+  font-weight: 560;
+}
+.as-compare-section tr.row-marked td:first-child {
+  box-shadow: inset 3px 0 0 var(--blue);
 }

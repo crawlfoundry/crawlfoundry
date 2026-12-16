@@ -85,8 +85,17 @@ export const RunStats = z.strictObject({
     .optional(),
   sitemap: z.strictObject({ listed: amount, outside: amount }).nullable(),
   // Distinct other referring pages per checked page, never the entry page.
+  // orphans (audit_keep_complete.sql): pages listed in an evaluated sitemap
+  // without a referring page, null without one, absent for runs counted before.
+  // These counts are lower bounds unless CrawlExtent.linkMetrics is assessable.
   links: z
-    .strictObject({ noSources: amount, oneSource: amount, noContent: amount, weak: amount })
+    .strictObject({
+      noSources: amount,
+      oneSource: amount,
+      noContent: amount,
+      weak: amount,
+      orphans: amount.nullable().optional(),
+    })
     .nullable(),
   depth: z
     .strictObject({
