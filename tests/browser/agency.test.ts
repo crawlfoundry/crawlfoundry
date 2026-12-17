@@ -89,7 +89,7 @@ await test('an editor flags an actual page, the owner verifies the fix and a cus
   const decide = editing.getByRole('button', { name: 'Manuell umgesetzt', exact: true })
   await decide.waitFor()
   const taskLink = editing.url()
-  assert.ok(taskLink.includes(task.packageId))
+  assert.match(new URL(taskLink).pathname, /\/actions\/packages\/\d+$/)
   await grant(editor.subject, 'read')
   await decide.waitFor({ state: 'hidden', timeout: 22000 })
   await page.goto(taskLink)

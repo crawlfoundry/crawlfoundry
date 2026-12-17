@@ -14,6 +14,7 @@ import {
   type AssetProof,
   type PageRelations,
 } from '@crawlfoundry/contracts/page-relations'
+import { keyPrefix } from '@crawlfoundry/contracts/site-hosts'
 import { digest } from './digest.ts'
 
 type TextValues = readonly (string | undefined)[]
@@ -42,6 +43,8 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     nofollow: [] as [string, number][],
     // Rule set 10. Requestable external link targets for the run's status check.
     external: [] as string[],
+    // Rule set 12. Plain http addresses of the site the page links (httpLinkLimit).
+    http: [] as string[],
   }
 }
 export type PageSignals = ReturnType<typeof pageSignals>
@@ -210,7 +213,8 @@ export function applyPageRelations(
     if (indexable(facts)) duplicates(path, input, groups, result)
     const canonical = facts.technical?.canonicalPath
     if (canonical) {
-      const requested = resolve(canonical)
+      // A page of another host of the run declares a path of its own host (plan 13a).
+      const requested = resolve(keyPrefix(path) + canonical)
       const target = lookup(requested)
       if (target) result.canonical = status(target, requested)
     }

@@ -29,15 +29,17 @@ export async function assetStatus(
   const window = Math.max(0, Math.min(assetRequestWindow, (stopAt ?? Infinity) - Date.now()))
   const until = Date.now() + window
   const budget = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, window))])
-  const pages = new Map(details.pages.map((page) => [page.path, page.status]))
+  // Files of further hosts (plan 13a) stay unchecked: the checks ask the run's origin.
+  const own = details.pages.filter((page) => !page.host)
+  const pages = new Map(own.map((page) => [page.path, page.status]))
   // The gateway admits one request per decoded NFC file. A visited page or an earlier
   // request under another spelling blocks a further request, which then stays unknown.
-  const claimed = new Set(details.pages.map((page) => assetKey(page.path)))
+  const claimed = new Set(own.map((page) => assetKey(page.path)))
   const statuses = new Map<string, number | null>()
   let requested = 0
   let stopped = false
   let misses = 0
-  for (const page of details.pages)
+  for (const page of own)
     for (const { path } of page.facts?.relations?.assets ?? []) {
       if (statuses.has(path)) continue
       let status: number | null = null
@@ -78,7 +80,7 @@ export async function assetStatus(
     ...details,
     pages: details.pages.map((page) => {
       const relations = page.facts?.relations
-      if (!page.facts || !relations?.assets) return page
+      if (!page.facts || !relations?.assets || page.host) return page
       const assets = relations.assets.map((asset) => ({
         ...asset,
         httpStatus: statuses.get(asset.path) ?? null,

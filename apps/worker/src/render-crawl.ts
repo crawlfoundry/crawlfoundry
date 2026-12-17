@@ -332,7 +332,9 @@ export function renderCrawl(options: RenderCrawlOptions) {
   }
   const page: FetchPage = async (job, jobSignal, authorize) => {
     const reply = await options.fetch(job, jobSignal, authorize)
-    if (job.resource || !reply.ok || reply.status !== 200 || !reply.html) return reply
+    // Pages of further hosts (plan 13a) keep their HTML: rendering samples the run's origin.
+    if (job.resource || job.origin !== origin || !reply.ok || reply.status !== 200 || !reply.html)
+      return reply
     let signals
     try {
       signals = rawSignals(reply.html)
@@ -377,9 +379,9 @@ export function renderCrawl(options: RenderCrawlOptions) {
     signal.throwIfAborted()
     if (denied) throw new RenderDenied()
     planner.finish()
-    const known = new Set(details.pages.map((p) => p.path))
+    const known = new Set(details.pages.filter((p) => !p.host).map((p) => p.path))
     const pages = details.pages.map((record) => {
-      const result = results.get(record.path)
+      const result = record.host ? undefined : results.get(record.path)
       if (!record.facts || !result) return record
       const unknown = result.added.filter((path) => !known.has(path)).length
       // A value outside the contract drops the comparison of this page, never the run.

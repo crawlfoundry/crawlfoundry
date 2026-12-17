@@ -54,6 +54,7 @@ import { organizationMessages } from './organization-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
 import { automationMessages } from './automation-messages.ts'
+import { addressMessages } from './address-messages.ts'
 export const messages = {
   ...refreshMessages,
   ...automationMessages,
@@ -111,6 +112,7 @@ export const messages = {
   rxNotFound: ['Nicht gefunden (Top {n})', 'Not found (top {n})'],
   ...rankFeatureMessages,
   ...researchMessages,
+  ...addressMessages,
   dashboard: ['Dashboard', 'Dashboard'],
   jobs: ['Aufträge', 'Jobs'],
   allJobs: ['Alle Aufträge', 'All jobs'],

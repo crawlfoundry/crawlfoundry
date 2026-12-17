@@ -3,7 +3,7 @@ import type { AuditSummary, SiteCrawl } from '@crawlfoundry/contracts/audit'
 import { exportPageLimit } from '@crawlfoundry/contracts/audit'
 import { auditPageLimit, defaultPageLimit } from '@crawlfoundry/contracts/fetch'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Dialog, Icon, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
+import { Badge, Button, Check, Dialog, Icon, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
@@ -121,6 +121,8 @@ function NewCrawl({ state }: { state: State }) {
   const [scope, setScope] = useState(unrestricted)
   const [files, selectFiles] = useState<ExportSelection>()
   const [rendering, setRendering] = useState<NonNullable<SiteCrawl['rendering']>>('auto')
+  // Plan 13a. Off by default: the workspace host and its www twin only.
+  const [subdomains, setSubdomains] = useState(false)
   const status = useSiteQuery(['site-crawl'], (signal) => client.crawlStatus(signal), site.canStart)
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const origin = status.data?.origin ?? null
@@ -151,6 +153,7 @@ function NewCrawl({ state }: { state: State }) {
           ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
           ...(crawl?.ok && 'urls' in crawl && { urls: crawl.urls }),
           ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
+          ...(mode === 'links' && subdomains && { subdomains: true as const }),
         } satisfies SiteCrawl)
     pending
       .then(() => {
@@ -282,6 +285,17 @@ function NewCrawl({ state }: { state: State }) {
                       <Notice tone="red" alert title={t('faCrawlInvalid', { limit: pageLimit })} />
                     )}
                   </>
+                )}
+                {mode === 'links' && (
+                  <Check
+                    label={t('crSubdomains', { domain: site.domain.replace(/^www\./, '') })}
+                    checked={subdomains}
+                    disabled={busy}
+                    change={(next) => {
+                      setSubdomains(next)
+                      setKey(crypto.randomUUID())
+                    }}
+                  />
                 )}
                 {mode === 'links' && (
                   <ScopeFields

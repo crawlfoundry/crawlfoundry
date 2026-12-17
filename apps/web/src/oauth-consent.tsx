@@ -19,18 +19,21 @@ import { displayDate, type Shell } from './context.ts'
 import { Appearance } from './login.tsx'
 import type { Feed } from './live.ts'
 import type { Label } from './messages.ts'
+import { readLegacyHash } from './paths.ts'
 
 // Consume OAuth authorization fragments before router caches or history entries retain them.
 let requestToken = ''
 let version = 0
 const listeners = new Set<() => void>()
 
+// New redirects read /oauth/consent#<request>. Old ones read #/oauth/authorize?request=.
 function readRequestFragment() {
-  if (!location.hash.startsWith('#/oauth/authorize?')) return
-  const values = new URLSearchParams(location.hash.split('?')[1]).getAll('request')
-  history.replaceState(null, '', location.pathname + '#/oauth/authorize')
-  requestToken =
-    values.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(values[0] ?? '') ? (values[0] ?? '') : ''
+  const legacy = readLegacyHash(location.hash)
+  const fresh = location.pathname === '/oauth/consent' && location.hash.length > 1 && !legacy
+  if (!fresh && legacy?.kind !== 'consent') return
+  const value = fresh ? location.hash.slice(1) : legacy?.kind === 'consent' ? legacy.request : ''
+  history.replaceState(null, '', '/oauth/consent')
+  requestToken = /^[A-Za-z0-9_-]{43}$/.test(value) ? value : ''
   version++
   for (const listener of listeners) listener()
 }
@@ -117,7 +120,7 @@ export function OAuthConsentPage({
 
   const back = () => {
     oauthConsentLink.clear()
-    navigate({ to: '/dashboard', replace: true }).catch(feed.fail)
+    navigate({ to: '/', replace: true }).catch(feed.fail)
   }
 
   async function decide(decision: 'approve' | 'deny') {

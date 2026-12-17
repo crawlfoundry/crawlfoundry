@@ -231,10 +231,11 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     new URL('../../packages/database/migrations/audit_rule_template.sql', import.meta.url),
     'utf8',
   )
-  assert.equal(ruleVersion, 11)
+  assert.equal(ruleVersion, 12)
   // Rule set 9 adds rules from hsts_missing on (rule_set_nine.sql, audit-rules-nine.test.ts),
   // rule set 10 from external_link_broken on (rule_set_ten.sql, audit-rules-ten.test.ts),
-  // rule set 11 from rendered_content_delta on (rule_set_eleven.sql, render-sampling.test.ts).
+  // rule set 11 from rendered_content_delta on (rule_set_eleven.sql, render-sampling.test.ts),
+  // rule set 12 from http_redirect_missing on (rule_set_twelve.sql, site-hosts.test.ts).
   const before = Rules.options.slice(0, Rules.options.indexOf('hsts_missing'))
   assert.match(template, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
   assert.match(template, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,6,/)

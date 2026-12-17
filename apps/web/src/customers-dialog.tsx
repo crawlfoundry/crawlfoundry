@@ -6,6 +6,7 @@ import { DomainHint, revealAddedSite } from './first-audit.tsx'
 import type { OrganizationPage } from './organization-context.ts'
 import { AssignmentPreview, PendingAssignmentJobs } from './customers-access.tsx'
 import { assignmentPaused, customerLabels, type Customer, type Website } from './customers-data.ts'
+import { currentAddress } from './paths.ts'
 
 type Edit =
   | { action: 'addCustomer' | 'addSite' }
@@ -109,7 +110,7 @@ function Editor({
   }
   function send() {
     if (!valid || !command.success || busy || !canAdminister(organization)) return
-    const previousHash = location.hash
+    const previousHash = currentAddress()
     working(true)
     warn(undefined)
     page

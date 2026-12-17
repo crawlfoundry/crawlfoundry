@@ -229,6 +229,8 @@ await test('sitemaps fill free slots without fabricating links, expanding scope 
     name +
     '>'
   const fetch: FetchPage = ({ path, resource }) => {
+    // The http check of rule set 12 (http-probe.ts) is not part of these runs.
+    if (resource === 'probe') return Promise.resolve({ ok: false, reason: 'unsupported' })
     paths.push(path)
     assert.equal(
       resource,
@@ -306,6 +308,8 @@ await test('bad XML preserves verified HTML and a sitemap is requested only once
   ]) {
     const paths: string[] = []
     const result = await samples(undefined, ({ path, resource }) => {
+      // The http check of rule set 12 (http-probe.ts) is not part of these runs.
+      if (resource === 'probe') return Promise.resolve({ ok: false, reason: 'unsupported' })
       paths.push(path)
       return Promise.resolve(document(path, resource ? xml : '<title>Valid</title>'))
     }).run(randomUUID(), { mode: 'http', pageLimit: 3, sitemap: true }, signal(), target, approval)

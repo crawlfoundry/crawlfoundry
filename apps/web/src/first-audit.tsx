@@ -2,6 +2,7 @@ import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Button, Notice } from '@crawlfoundry/ui'
 import type { Page } from './context.ts'
 import { auditSourceLabel } from './audit-source.ts'
+import { currentAddress } from './paths.ts'
 
 export function auditSource(site: WorkspaceOverview) {
   return site.offline ? 'faExport' : site.origin ? auditSourceLabel('http', site.origin) : null
@@ -18,7 +19,7 @@ export function revealAddedSite(
   }: Pick<WorkspaceOverview, 'organizationId' | 'workspaceId' | 'domain'>,
   previousHash: string,
 ) {
-  const active = () => !document.hidden && location.hash === previousHash
+  const active = () => !document.hidden && currentAddress() === previousHash
   const snapshot = feed.getSnapshot()
   if (
     !active() ||

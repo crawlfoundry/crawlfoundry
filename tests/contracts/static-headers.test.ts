@@ -79,7 +79,8 @@ await test('the shell, bundled files and API answers keep their cache, compressi
         '/jobs/schedules',
         '/o/agentur/w/kunde-de/audit/runs/17/findings/title_missing',
         '/o/agentur/w/kunde-de/audit/page/%2Fblog%2F',
-        '/r/abcdefghijkl',
+        '/invite',
+        '/oauth/consent',
         '/apiary',
       ]) {
         const response = await get(path)
@@ -99,6 +100,21 @@ await test('the shell, bundled files and API answers keep their cache, compressi
       const head = await get('/audit', {}, 'HEAD')
       assert.equal(head.status, 200)
       assert.equal(await head.text(), '')
+    })
+
+    await suite.test('a public report link gets the shell without caching or indexing', async () => {
+      const response = await get('/r/abcdefghijkl')
+      assert.equal(response.status, 200)
+      assert.equal(response.headers.get('Cache-Control'), 'private, no-store')
+      assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow')
+      assert.equal(response.headers.get('ETag'), null)
+      assert.equal(await response.text(), shellHtml)
+      secured(response)
+      // Other lengths are ordinary app addresses, never the public view.
+      assert.equal((await get('/r/abc')).headers.get('X-Robots-Tag'), null)
+      const robots = await get('/robots.txt')
+      assert.equal(robots.status, 200)
+      assert.match(await robots.text(), /^User-agent: \*\nDisallow: \/\n$/)
     })
 
     await suite.test('reserved paths never fall back to the shell', async () => {

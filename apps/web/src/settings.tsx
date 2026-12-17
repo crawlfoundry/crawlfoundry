@@ -14,6 +14,8 @@ import { useSiteOptions } from './site-options.ts'
 import { CustomerSettings } from './site-settings-customer.tsx'
 import { TransferPanel } from './site-transfer.tsx'
 import { PreferencesPanel } from './site-settings-preferences.tsx'
+import { slugApi } from './address-book.ts'
+import { SlugPanel } from './slug-dialog.tsx'
 import { AgentPermissions, WebsiteNotifications } from './site-settings-status.tsx'
 
 function Selection() {
@@ -114,6 +116,12 @@ function SectionContent({
             {pending}
             <PreferencesPanel current={prefs} crawler={false} reload={refresh} />
             {org && canAdminister(org) && prefs.canManage && !paused && <CustomerSettings org={org} />}
+            <SlugPanel
+              kind="workspace"
+              slug={site.slug}
+              canManage={!!org && canAdminister(org) && prefs.canManage && !paused}
+              save={(value) => slugApi(data.identity.session).renameWorkspace(site, value)}
+            />
             <Selection />
           </>
         )

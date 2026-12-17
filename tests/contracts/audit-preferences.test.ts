@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
-import { Accepted, Operation, PublicStatus } from '@crawlfoundry/contracts/audit'
+import { Accepted, Operation, PublicStatus, renderPageLimit } from '@crawlfoundry/contracts/audit'
 import { AuditPreferences, SaveAuditPreferences } from '@crawlfoundry/contracts/audit-preferences'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { bind, listScopes, publicSchedules } from '@crawlfoundry/database'
@@ -56,7 +56,8 @@ await test('private crawl templates and live notices respect site access, roles 
   for (const invalid of [
     { profiles: [profile, { ...profile, name: ' artikel ' }] },
     { profiles: Array.from({ length: 6 }, (_, i) => ({ ...profile, name: String(i) })) },
-    { profiles: [{ ...profile, pageLimit: 11 }] },
+    // A rendered template stays within the JavaScript audit limit (ADR 0006).
+    { profiles: [{ ...profile, pageLimit: renderPageLimit + 1 }] },
     { profiles: [{ ...profile, pageLimit: 1 }] },
     { profiles: [{ ...profile, scope: { include: ['/shop?query=1'] } }] },
     { profiles: [{ ...profile, confirmed: true }] },

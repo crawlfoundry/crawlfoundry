@@ -35,6 +35,8 @@ import { contentStats } from './content-stats.ts'
 import { structuredData } from './structured.ts'
 import { attr, technicalFacts } from './technical.ts'
 import { eleven } from './render-rules.ts'
+import { twelve } from './host-rules.ts'
+import { siteLinkKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
 
 function children(node: Tree.Node, stack: Tree.Node[]) {
   if ('childNodes' in node)
@@ -350,6 +352,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (version >= 9) nine(f, add, version)
   if (version >= 10) ten(f, add)
   if (version >= 11) eleven(f, add)
+  if (version >= 12) twelve(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
@@ -380,12 +383,28 @@ export function scriptPaths(html: string, origin: string, path: string): string[
   return [...scripts]
 }
 
+// Plan 13a. A crawl across subdomains analyzes a page of another host with that
+// host's origin. Its links then carry crawl keys (site-hosts.ts): a plain path on the
+// run's origin, '//host/path' on a further host the run includes.
+export type SiteScope = {
+  // The key prefix of the analyzed page: '' on the run's origin, '//host' elsewhere.
+  prefix: string
+  // The run's own origin.
+  origin: string
+  // Whether the run crawls this further host.
+  includes: (host: string) => boolean
+}
+// Rule set 12. Plain http addresses of the site a page links, kept per page for the
+// run's http check (http-probe.ts).
+export const httpLinkLimit = 20
+
 export function analyze(
   html: string,
   origin: string,
   path: string,
   headers?: { noindex: boolean; nofollow: boolean },
   scope?: CrawlScope,
+  site?: SiteScope,
 ) {
   const document = parse(html)
   const nodes = elements(document)
@@ -449,25 +468,45 @@ export function analyze(
   let limited = !resolved
   const outside = externalTargets()
   let self = 0
+  const own = site ? site.prefix + path : path
+  // Rule set 12. Distinct links to the site itself over plain http and the addresses
+  // the run's http check may request.
+  const http = new Set<string>()
+  const plain: string[] = []
+  const runHost = new URL(site?.origin ?? origin).hostname.replace(/^www\./, '')
+  const siteHost = (host: string) =>
+    host.replace(/^www\./, '') === runHost || new URL(origin).hostname === host || !!site?.includes(host)
   for (const node of nodes) {
     if (!resolved || node.tagName !== 'a') continue
     const href = attr(node, 'href')
     if (!href || href.startsWith('#')) continue
     // Rule set 10: links to other origins feed the external status check.
     const away = externalLink(href, origin, resolved)
-    if (away) {
+    // Plan 13a: a link to another host of the run is an internal link with its key.
+    const inside =
+      away && site ? siteLinkKey(href, origin + resolved, site.origin, site.includes) : undefined
+    if (away && !inside) {
+      const target = URL.parse(away.key)
+      if (away.insecure && !away.environment && target && siteHost(target.hostname)) {
+        if (http.size < pageLinkLimit) http.add(away.key)
+        const request = !target.port && pageLink(href, target.origin, '/')
+        if (request && plain.length < httpLinkLimit && !plain.includes(target.origin + request))
+          plain.push(target.origin + request)
+        continue
+      }
       outside.add(away, () => !words(node, true) && !labelled(node))
       continue
     }
     // Rule set 8: a link keeps its normalized query (pageLink).
-    const link = pageLink(href, origin, resolved)
+    const local = inside ?? pageLink(href, origin, resolved)
+    const link = local && !inside && site ? site.prefix + local : local
     if (
       !link ||
       /\.(?:png|webp|pdf|svg|jpe?g|woff2?|zip|css|m?js|gif|mp4|xml|json)$/i.test(pathOnly(link))
     )
       continue
     // Out-of-scope targets must not consume the page's evidence budget.
-    if (!withinCrawl(scope, link)) continue
+    if (!withinCrawl(scope, splitKey(link).path)) continue
     // When the page budget fills, prefer evidence for a new target over another identical URL.
     let index = links.length
     if (index >= pageLinkLimit) {
@@ -484,7 +523,7 @@ export function analyze(
     const label = words(node, true)
     const empty = !label && !labelled(node)
     const area = placement(node)
-    if (link === path && area === 'content') self++
+    if (link === own && area === 'content') self++
     links[index] = {
       path: link,
       placement: area,
@@ -495,11 +534,13 @@ export function analyze(
   }
   facts.links = linkFacts(links, limited)
   if (self) facts.links.self = Math.min(self, pageLinkLimit)
+  if (http.size) facts.links.http = http.size
   const external = outside.facts()
   if (Object.keys(external).length > 1 || external.links) facts.external = external
   signals.external = outside.urls
+  signals.http = plain
   // Rule set 9. Only a complete list of an unscoped run proves a dead end.
-  if (!limited && !scope && !links.some((link) => link.path !== path)) facts.links.none = true
+  if (!limited && !scope && !links.some((link) => link.path !== own)) facts.links.none = true
   // A cut list cannot prove a missing link to another page. Per address: a
   // content occurrence and the number of nofollow occurrences.
   const areas = new Map<string, { content: boolean; nofollow: number }>()

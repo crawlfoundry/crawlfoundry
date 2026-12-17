@@ -9,9 +9,10 @@ async function copyOnce(page: Page) {
   await dialog.getByRole('button', { name: 'Link kopieren' }).click()
   await dialog.getByRole('button', { name: 'Kopiert' }).waitFor()
   const url = await page.evaluate(() => navigator.clipboard.readText())
-  const token = new URL(url).hash.split('invite=')[1]
-  assert.ok(token && /^[A-Za-z0-9_-]{43}$/.test(token))
-  assert.ok(url === new URL('/#/einladung?invite=' + token, page.url()).href)
+  // The token lives only in the fragment of /invite (ADR 0010).
+  const token = new URL(url).hash.slice(1)
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(token))
+  assert.ok(url === new URL('/invite#' + token, page.url()).href)
   await dialog.getByRole('button', { name: 'Verstanden' }).click()
   await dialog.waitFor({ state: 'hidden' })
   const persisted = await page.evaluate(() =>
@@ -179,7 +180,7 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     await dialog.getByRole('textbox').fill('Studio Nord')
     await leave.click()
     await dialog.waitFor({ state: 'detached' })
-    await page.waitForURL(/#\/dashboard$/)
+    await page.waitForURL((url) => url.pathname === '/' && !url.hash)
     await main.getByRole('button', { name: 'Leave organization' }).waitFor({ state: 'hidden' })
     await successor.reload()
     await successor.getByText('Du bist noch allein', { exact: true }).waitFor()

@@ -136,6 +136,9 @@ const why = {
   rendered_links_delta: 'auWhy_rendered_links_delta',
   render_script_error: 'auWhy_render_script_error',
   render_resource_blocked: 'auWhy_render_resource_blocked',
+  http_redirect_missing: 'auWhy_http_redirect_missing',
+  http_redirect_temporary: 'auWhy_http_redirect_temporary',
+  link_http_internal: 'auWhy_link_http_internal',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const

@@ -204,8 +204,9 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
     )
     assert.equal(authRes.status, 303)
     const locationHeader = authRes.headers.get('location') ?? ''
-    assert.ok(locationHeader.startsWith('/#/oauth/authorize?request='))
-    const requestToken = new URLSearchParams(locationHeader.split('?')[1]).get('request')!
+    // The request token travels only in the fragment of the consent page.
+    assert.ok(locationHeader.startsWith('/oauth/consent#'))
+    const requestToken = decodeURIComponent(locationHeader.slice('/oauth/consent#'.length))
 
     // Consent preview requires authenticated session.
     const unauthPreview = await fetch(t.origin + '/api/v1/oauth/request/preview', {
@@ -520,7 +521,7 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
         }).toString(),
       { redirect: 'manual' },
     )
-    const req3 = new URLSearchParams((auth3.headers.get('location') ?? '').split('?')[1]).get('request')!
+    const req3 = decodeURIComponent((auth3.headers.get('location') ?? '').split('#')[1] ?? '')
     const dec3 = OAuthDecisionResult.parse(
       await ok(
         await fetch(t.origin + '/api/v1/oauth/request/decide', {
@@ -619,9 +620,7 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
         }).toString(),
       { redirect: 'manual' },
     )
-    const reqDeny = new URLSearchParams((authDeny.headers.get('location') ?? '').split('?')[1]).get(
-      'request',
-    )!
+    const reqDeny = decodeURIComponent((authDeny.headers.get('location') ?? '').split('#')[1] ?? '')
     const denied = OAuthDecisionResult.parse(
       await ok(
         await fetch(t.origin + '/api/v1/oauth/request/decide', {
@@ -674,7 +673,7 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
         }).toString(),
       { redirect: 'manual' },
     )
-    const req4 = new URLSearchParams((auth4.headers.get('location') ?? '').split('?')[1]).get('request')!
+    const req4 = decodeURIComponent((auth4.headers.get('location') ?? '').split('#')[1] ?? '')
     const dec4 = OAuthDecisionResult.parse(
       await ok(
         await fetch(t.origin + '/api/v1/oauth/request/decide', {

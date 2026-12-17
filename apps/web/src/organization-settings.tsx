@@ -12,6 +12,8 @@ import type { OrganizationPage } from './organization-context.ts'
 import { Instance } from './instance.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { TransferPanel } from './site-transfer.tsx'
+import { slugApi } from './address-book.ts'
+import { SlugPanel } from './slug-dialog.tsx'
 
 export function CreateGroup() {
   const { t, data, feed, go, path } = useSessionPage()
@@ -239,6 +241,18 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
           ) : (
             <>
               <General page={page} transferActive={transferActive} />
+              <SlugPanel
+                kind="organization"
+                slug={o.slug}
+                canManage={admin}
+                save={(value) =>
+                  slugApi(data.identity.session).renameOrganization(
+                    o.organizationId,
+                    o.accessRevision,
+                    value,
+                  )
+                }
+              />
               {o.role === 'owner' && <TransferPanel org={o} dialogActive={setTransferActive} />}
             </>
           )}

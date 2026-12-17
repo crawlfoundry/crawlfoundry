@@ -58,7 +58,9 @@ await test('one approved agent recheck links the supplied export, run, task and 
   await card.getByText(/Gib der Seite im HTML-Kopf/).waitFor()
   await screens('agent-plans-open')
   await click('Zum Arbeitspaket')
-  assert.ok(page.url().includes(packageId))
+  // The number of a new package loads once before the address changes.
+  await page.waitForURL(/\/actions\/packages\/\d+$/)
+  assert.ok(!page.url().includes(packageId))
   const member = page.getByRole('combobox', { name: 'Zuständig' })
   await member.selectOption({ label: owner.name })
   await click('Zuweisen')

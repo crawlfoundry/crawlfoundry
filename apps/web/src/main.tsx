@@ -13,14 +13,12 @@ import {
 } from 'react'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import {
+  createBrowserHistory,
   createRootRoute,
   createRoute,
   createRouter,
   RouterProvider,
-  createHashHistory,
-  defaultStringifySearch,
   useLocation,
-  useNavigate,
 } from '@tanstack/react-router'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
@@ -33,7 +31,6 @@ import {
   type SessionPage,
   pageTitles,
   optionalPages,
-  routes,
   searchSchema,
   type Go,
   type Page,
@@ -47,6 +44,8 @@ import type { InvitationPage } from './invitation.tsx'
 import { Login } from './login.tsx'
 import { Layout, AccountLayout } from './navigation.tsx'
 import { translator, type Locale } from './messages.ts'
+import { currentAddress, fromPath, pendingView, readLegacyHash, toPath } from './paths.ts'
+import { addressBook, addressStore, load } from './address-book.ts'
 
 function MissingModule({ t }: Pick<Shell, 't'>) {
   return (
@@ -201,8 +200,21 @@ function Personal({
 }) {
   const { t } = shell
   const location = useLocation()
-  const navigate = useNavigate()
-  const candidate = routes.find((item) => item === location.pathname)
+  // The version changes whenever a number table or a slug lookup arrives.
+  const addresses = useSyncExternalStore(
+    (listener) => addressStore.subscribe(listener),
+    () => addressStore.version(),
+  )
+  const pending = useSyncExternalStore(
+    (listener) => pendingView.subscribe(listener),
+    () => pendingView.read(),
+  )
+  const book = useMemo(() => addressBook(data, addresses), [data, addresses])
+  const reading = useMemo(
+    () => fromPath(location.pathname, new URLSearchParams(location.searchStr), book),
+    [location.pathname, location.searchStr, book],
+  )
+  const candidate = reading.state?.route
   const initial = !candidate || candidate === '/' ? '/dashboard' : candidate
   const organizations =
     data.directory?.organizations.filter((o) => o.scope !== 'none' || o.billing) ?? []
@@ -215,7 +227,7 @@ function Personal({
         ? '/org/guthaben'
         : '/org'
     : initial
-  const search = searchSchema.parse(location.search)
+  const search = reading.state?.search ?? {}
   const capabilities = useQuery({
     queryKey: ['capabilities'],
     queryFn: api.capabilities,
@@ -227,7 +239,31 @@ function Personal({
         ([, v]) => v !== undefined,
       ),
     )
-    navigate({ to: target, search: next, replace }).catch(feed.fail)
+    visit(target, next, replace)
+  }
+  // Every address comes from the address table. A missing number loads once, then
+  // the navigation completes. Nothing else costs a request.
+  function visit(target: Route, next: Search, replace: boolean) {
+    const fallback = { site: chosen?.workspaceId, org: chosen?.organizationId }
+    const attempt = () => toPath(target, next, book, fallback)
+    const commit = (href: string) => (replace ? router.history.replace(href) : router.history.push(href))
+    const first = attempt()
+    if (!first.missing.length) return commit(first.href)
+    load(data, first.missing)
+      .then(() => commit(attempt().href))
+      .catch(feed.fail)
+  }
+  // A link shows its final address once the numbers of its workspace are loaded.
+  const href = (target: Route, options: Search = {}) => {
+    const address = toPath(target, searchSchema.parse(options), book, {
+      site: chosen?.workspaceId,
+      org: chosen?.organizationId,
+    })
+    if (address.missing.length)
+      queueMicrotask(() => {
+        load(data, address.missing).catch(feed.fail)
+      })
+    return address.href
   }
   const key = 'cf.site.' + data.identity.subject
   const isOrg = path === '/org' || path.startsWith('/org/')
@@ -259,6 +295,7 @@ function Personal({
       target || direct ? website?.accessRevision : '',
     ].join('/')
   const feature = optionalPages[path]
+  const loading = !reading.state && (reading.missing.length > 0 || !!reading.moved)
   const forbidden =
     !candidate ||
     Boolean(direct && requested !== undefined && !active) ||
@@ -267,6 +304,55 @@ function Personal({
     (path === '/betreiber' && !data.directory?.operator) ||
     (creating && !data.directory?.canCreate) ||
     Boolean(feature && !chosen?.modules?.includes(feature))
+  useEffect(() => {
+    if (reading.missing.length) load(data, reading.missing).catch(feed.fail)
+  }, [reading.missing, data])
+  // An old slug of a target the caller may open, a translated hash address and a
+  // non-canonical form all replace the address without a new history entry.
+  useEffect(() => {
+    if (pending) {
+      const next = toPath(pending.route, pending.search, book, {
+        site: chosen?.workspaceId,
+        org: chosen?.organizationId,
+      })
+      if (next.missing.length) {
+        load(data, next.missing)
+          .then(() => {
+            pendingView.clear()
+            router.history.replace(toPath(pending.route, pending.search, book).href)
+          })
+          .catch(feed.fail)
+        return undefined
+      }
+      // A target of a session that is still loading (an accepted invitation, a new
+      // organization) gets a short grace period before the view falls back to /.
+      const waiting = pendingView.age()
+      if (
+        next.href === '/' &&
+        pending.route !== '/dashboard' &&
+        pending.route !== '/' &&
+        waiting < 4000
+      ) {
+        const timer = setTimeout(() => pendingView.retry(), 4000 - waiting)
+        return () => clearTimeout(timer)
+      }
+      pendingView.clear()
+      router.history.replace(next.href)
+      return undefined
+    }
+    if (reading.moved) {
+      const parts = location.pathname.split('/')
+      parts[2] = reading.moved.org
+      if (reading.moved.ws && parts[3] === 'w') parts[4] = reading.moved.ws
+      router.history.replace(parts.join('/') + location.searchStr)
+      return undefined
+    }
+    if (!reading.state || reading.missing.length) return undefined
+    const canonical = toPath(reading.state.route, reading.state.search, book)
+    if (!canonical.missing.length && canonical.href !== currentAddress())
+      router.history.replace(canonical.href)
+    return undefined
+  }, [pending, reading, book, data, chosen, location.pathname, location.searchStr])
   useLayoutEffect(() => {
     if (!chosen || forbidden) return
     const previous = (sessionStorage.getItem(key + '.recent') ?? '')
@@ -296,6 +382,7 @@ function Personal({
     connected,
     openSite,
     sample: capabilities.data?.sample ?? false,
+    href,
   }
   const screen = (
     <Suspense fallback={<Loading label={t('loading')} />}>
@@ -317,6 +404,12 @@ function Personal({
       )}
     </Suspense>
   )
+  if (loading || pending)
+    return (
+      <div className="entry">
+        <Loading label={t('loading')} />
+      </div>
+    )
   if (!chosen && standalone && !forbidden)
     return (
       <SessionContext.Provider value={common}>
@@ -391,15 +484,18 @@ function App() {
   const shell = useShell(state.phase === 'ready' ? state.data : undefined)
   const { t } = shell
   const path = useLocation({ select: (location) => location.pathname })
+  useEffect(() => {
+    if (state.phase !== 'ready') addressStore.clear()
+  }, [state.phase])
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
   const oauthVersion = useSyncExternalStore(oauthConsentLink.subscribe, oauthConsentLink.getVersion)
   useLayoutEffect(() => {
-    if (path !== '/einladung') invitationLink.clear()
-    if (path !== '/oauth/authorize') oauthConsentLink.clear()
-    if (path === '/einladung') document.title = t('orgInvitation') + ' · Crawl Foundry'
-    else if (path === '/oauth/authorize') document.title = t('oauthTitle') + ' · Crawl Foundry'
+    if (path !== '/invite') invitationLink.clear()
+    if (path !== '/oauth/consent') oauthConsentLink.clear()
+    if (path === '/invite') document.title = t('orgInvitation') + ' · Crawl Foundry'
+    else if (path === '/oauth/consent') document.title = t('oauthTitle') + ' · Crawl Foundry'
   }, [path, t])
-  if (path === '/oauth/authorize' && state.phase === 'ready')
+  if (path === '/oauth/consent' && state.phase === 'ready')
     return (
       <OAuthConsentPage
         key={oauthVersion}
@@ -411,7 +507,7 @@ function App() {
         generation={state.generation}
       />
     )
-  if (path === '/einladung' && (state.phase === 'login' || state.phase === 'ready'))
+  if (path === '/invite' && (state.phase === 'login' || state.phase === 'ready'))
     return (
       <Suspense fallback={<Loading label={t('loading')} />}>
         <Invitation
@@ -466,33 +562,35 @@ function App() {
   }
 }
 
-const rootRoute = createRootRoute({
-  component: App,
-  notFoundComponent: App,
-  validateSearch: searchSchema,
-})
-const routeTree = rootRoute.addChildren(
-  routes.map((path) => createRoute({ getParentRoute: () => rootRoute, path })),
-)
-// The hash history appends a page query to the last hash parameter, so
-// "/?x=1#/audit?site=id" read the site as "id?x=1" and every view of that
-// document, also after going back to it, reported an unavailable target.
-// All app state lives in the hash, so the page query is dropped once on boot.
-if (window.location.search)
-  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash)
-const router = createRouter({
-  routeTree,
-  history: createHashHistory(),
-  defaultPreload: false,
-  stringifySearch: (query) =>
-    defaultStringifySearch(
-      typeof query.zeit === 'string' && /^\d+$/.test(query.zeit)
-        ? { ...query, zeit: Number(query.zeit) }
-        : query,
-    ),
-})
+// Real paths with browser history (ADR 0010). paths.ts owns every address, so the
+// router only reports the location and keeps the history.
+const rootRoute = createRootRoute({ component: App, notFoundComponent: App })
+const routeTree = rootRoute.addChildren([
+  createRoute({ getParentRoute: () => rootRoute, path: '$', component: () => null }),
+])
+// Old hash addresses from bookmarks, e-mails and MCP answers. Invitation and OAuth
+// tokens were consumed by their modules before this point.
+// A same-document jump to an old address (a pasted link, an old bookmark on an open
+// tab) arrives as a hash change and is translated the same way.
+function translateLegacyHash() {
+  const legacy = readLegacyHash(window.location.hash)
+  if (legacy?.kind !== 'view') return
+  window.history.replaceState(null, '', '/')
+  pendingView.set(legacy.route, legacy.search)
+}
+translateLegacyHash()
+window.addEventListener('hashchange', translateLegacyHash)
+const router = createRouter({ routeTree, history: createBrowserHistory(), defaultPreload: false })
 const root = document.getElementById('root')
-if (root)
+// A public report link renders on its own: no session, no router, no live data.
+const PublicReport = lazy(() => import('./public-report.tsx').then((m) => ({ default: m.PublicReport })))
+if (root && /^\/r\/[A-Za-z0-9_-]{12}$/.test(window.location.pathname))
+  createRoot(root).render(
+    <Suspense fallback={null}>
+      <PublicReport />
+    </Suspense>,
+  )
+else if (root)
   createRoot(root).render(
     <QueryClientProvider client={queries}>
       <RouterProvider router={router} />

@@ -16,6 +16,7 @@ import { ResultPanel } from './feature-state.tsx'
 import type { Label } from './messages.ts'
 import { orgApi } from './organization-api.ts'
 import { TransferBlocks, TransferReview, type Review } from './site-transfer-review.tsx'
+import { currentAddress } from './paths.ts'
 
 type Props = { org: Organization; site?: Site; dialogActive: (open: boolean) => void }
 type Issued = Extract<SiteTransferResult, { action: 'issue' }>
@@ -110,7 +111,7 @@ function TransferList({
   }
   async function run(change: SiteTransferChange) {
     if (busy) return
-    const origin = location.hash
+    const origin = currentAddress()
     working(true)
     warn(undefined)
     try {
@@ -129,7 +130,8 @@ function TransferList({
       } else select()
       refresh()
       if (answer.action !== 'issue') feed.refresh()
-      if (answer.action === 'accept' && location.hash === origin) go('/org', { org: org.organizationId })
+      if (answer.action === 'accept' && currentAddress() === origin)
+        go('/org', { org: org.organizationId })
     } catch (e) {
       if (feed.getSnapshot().generation !== generation) return
       if (e instanceof RequestError && e.code === 'unauthorized') {

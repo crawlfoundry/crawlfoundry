@@ -113,14 +113,16 @@ await test('the parser counts external targets once and stores no development ho
   const external = ExternalFacts.parse(facts.external)
   assert.equal(external.links, 2)
   assert.equal(external.environment, 3)
-  // The site itself over HTTP counts as insecure, never as a target.
-  assert.equal(external.insecure, 2)
+  // Rule set 12. The site itself over HTTP is an internal http link, never a target.
+  assert.equal(external.insecure, 1)
+  assert.equal(facts.links?.http, 1)
   assert.equal(external.empty, 1)
   assert.equal(external.checked, undefined)
   assert.ok(!JSON.stringify(facts).includes('localhost'))
   assert.ok(!JSON.stringify(facts).includes('staging'))
   assert.ok(!JSON.stringify(facts).includes('10.1.2.3'))
   only(facts, 'external_link_insecure', 'external_anchor_empty', 'link_environment')
+  assert.ok(check(facts).some((issue) => issue.rule === 'link_http_internal'))
   assert.equal(environmentHost('dev.garden.auditfixture', 'www.garden.auditfixture'), true)
   assert.equal(environmentHost('docs.garden.auditfixture', 'garden.auditfixture'), false)
   assert.equal(environmentHost('192.168.0.4', 'garden.auditfixture'), true)

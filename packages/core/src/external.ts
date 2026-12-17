@@ -1,4 +1,9 @@
-import { CrawlData, type ExternalFacts, type ExternalProof } from '@crawlfoundry/contracts/evidence'
+import {
+  CrawlData,
+  type ExternalFacts,
+  type ExternalProof,
+  type HttpFacts,
+} from '@crawlfoundry/contracts/evidence'
 import { ExternalUrl } from '@crawlfoundry/contracts/fetch'
 import { proofLimit } from '@crawlfoundry/contracts/page-relations'
 import { check } from './rules.ts'
@@ -70,6 +75,18 @@ export function applyExternal(
     }
     const next = { ...facts, external }
     return { ...page, facts: next, issues: check(next, details.ruleVersion) }
+  })
+  return CrawlData.parse({ ...details, pages })
+}
+// Rule set 12. Writes the http probe outcome (host-rules.ts) into the facts of each probed page (by report index) and
+// derives its issues again. Other pages stay unchanged.
+export function applyHttp(details: CrawlData, results: ReadonlyMap<number, HttpFacts>): CrawlData {
+  if (!results.size) return details
+  const pages = details.pages.map((page, index) => {
+    const result = results.get(index)
+    if (!result || !page.facts) return page
+    const facts = { ...page.facts, http: result }
+    return { ...page, facts, issues: check(facts, details.ruleVersion) }
   })
   return CrawlData.parse({ ...details, pages })
 }

@@ -27,8 +27,9 @@ import {
   type FetchPage,
   type Fetched,
 } from '@crawlfoundry/contracts/fetch'
+import { hostKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
 import { applyPageRelations, type PageSignals, type Redirect } from './page-relations.ts'
-import { analyze, check, PageBudgetExceeded, ruleVersion } from './rules.ts'
+import { analyze, check, PageBudgetExceeded, ruleVersion, type SiteScope } from './rules.ts'
 
 export { ruleVersion }
 export const normalization = 1
@@ -154,6 +155,9 @@ export type Discovery = {
   // Receives the live state about every crawlPulseEvery ms while the crawl runs.
   // A slow or failed write is skipped and never stops the crawl.
   pulse?: ((state: CrawlPulse) => Promise<unknown>) | undefined
+  // Plan 13a. Further https hosts the run follows links to (subdomainOf). Their pages
+  // are crawl keys '//host/path' inside the crawl and the report numbers the hosts.
+  hosts?: ((host: string) => boolean) | undefined
 }
 // [fetched at (UTC ms), duration (ms), redirects, tries] of each report page in order.
 // Null for a page replayed from a journal written before the log existed.
@@ -187,6 +191,9 @@ export const failedExamples = 50
 export const externalInternLimit = 20_000
 // Network failures in a row that end a run. A single slow or broken page never does.
 export const failureStreakLimit = 20
+// Plan 13a. Network failures in a row on a further host before the run stops asking it.
+// They never end the run: one dead subdomain says nothing about the website.
+export const hostFailureLimit = 3
 // Retries of a page without an answer, after these pauses in milliseconds.
 export const retryPauses = [2_000, 5_000] as const
 // Rate limited answers of one path before it is stored with that status.
@@ -358,7 +365,16 @@ function finalize(
       placement: edge.placement,
       occurrences: [],
     }
-    const requested = pages[to]?.path === edge.path ? null : edge.path
+    // A requested key of another host keeps its path when the target lies on that host.
+    const target = pages[to]?.path
+    const requested =
+      target === edge.path
+        ? null
+        : !edge.path.startsWith('//')
+          ? edge.path
+          : target && splitKey(target).host === splitKey(edge.path).host
+            ? splitKey(edge.path).path
+            : null
     current.occurrences.push({
       flags: edge.flags,
       anchor: edge.anchor,
@@ -376,7 +392,21 @@ function finalize(
   applyPageRelations(pages, signals, visited, resolve, redirects, whole, looped)
   // Relations exist only after every page was measured. The worker repeats this check.
   for (const page of pages) if (page.facts) page.issues = check(page.facts)
-  return CrawlData.parse({ pages, links: [...unique.values()], ruleVersion, normalization })
+  // Plan 13a. A key of another host becomes its path and a small host number.
+  const hosts: string[] = []
+  const stored = pages.map((page) => {
+    const { host, path } = splitKey(page.path)
+    if (!host) return page
+    const known = hosts.indexOf(host) + 1
+    return { ...page, path, host: known || hosts.push(host) }
+  })
+  return CrawlData.parse({
+    ...(hosts.length && { hosts }),
+    pages: stored,
+    links: [...unique.values()],
+    ruleVersion,
+    normalization,
+  })
 }
 // Rule set 10. Pages missing from complete sitemaps, listed paths that redirect, and
 // on the homepage the listed paths that failed or robots.txt blocks and the sitemap
@@ -428,7 +458,19 @@ export async function collect(
   resolve: (path: string) => string = (path) => path,
 ) {
   const discovery: Discovery = Symbol.iterator in included ? {} : included
-  const { scope, sitemap, progress, journal, stopAt, fallback } = discovery
+  const { scope, sitemap, progress, journal, stopAt, fallback, hosts } = discovery
+  // Plan 13a. The analysis scope of a page key: its own origin and how links map to keys.
+  const located = (key: string) => {
+    const { host, path } = splitKey(key)
+    const site: SiteScope | undefined = hosts && {
+      prefix: host ? '//' + host : '',
+      origin,
+      includes: hosts,
+    }
+    return { origin: host ? 'https://' + host : origin, path, host, site }
+  }
+  const failedHosts = new Map<string, number>()
+  const deadHosts = new Set<string>()
   const pauses = discovery.retries ?? retryPauses
   const list = discovery.mode === 'list' ? (discovery.urls ?? []) : undefined
   // A sitemap entry is one step from the homepage. Redirects do not add a click.
@@ -671,11 +713,15 @@ export async function collect(
   const request = (path: string) => {
     const at = Date.now()
     const started = performance.now()
-    const pending = fetch({ origin, run, path }, requestSignal).then((reply) => ({
-      reply,
-      at,
-      ms: Math.round(performance.now() - started),
-    }))
+    // A page of another host asks that host. Its answer keeps the key form.
+    const target = located(path)
+    const pending = fetch({ origin: target.origin, run, path: target.path }, requestSignal).then(
+      (reply) => ({
+        reply: reply.ok && target.host ? { ...reply, path: hostKey(target.host, reply.path) } : reply,
+        at,
+        ms: Math.round(performance.now() - started),
+      }),
+    )
     active.set(pending, { path, at })
     pending.finally(() => active.delete(pending)).catch(() => undefined)
     return pending
@@ -735,6 +781,12 @@ export async function collect(
       }
       if (dropped.has(path) || visited.has(path)) {
         inflight.delete(path)
+        continue
+      }
+      const away = splitKey(path).host
+      if (away && deadHosts.has(away)) {
+        inflight.delete(path)
+        note('skipped')
         continue
       }
       if (pages.length >= limit || count++ >= requestCap) {
@@ -819,9 +871,16 @@ export async function collect(
         else {
           let analysis: Analysis | 'oversize' | undefined
           let resources: unknown
-          if (reply.status === 200 && withinCrawl(scope, reply.path) && !visited.has(reply.path)) {
+          const page = located(reply.path)
+          if (reply.status === 200 && withinCrawl(scope, page.path) && !visited.has(reply.path)) {
             try {
-              analysis = analyze(reply.html, origin, reply.path, reply.robots, scope)
+              analysis = analyze(reply.html, page.origin, page.path, reply.robots, scope, page.site)
+              // Language alternates of another host are paths of that host (plan 13a).
+              const alternates = analysis.signals.alternates
+              if (page.host && alternates)
+                analysis.signals.alternates = new Map(
+                  [...alternates].map(([url, lang]) => [hostKey(page.host, url), lang]),
+                )
               // Response time and security headers belong to the measured page.
               const technical = analysis.facts.technical
               if (technical) {
@@ -829,7 +888,8 @@ export async function collect(
                 if (reply.headers !== undefined) technical.headers = reply.headers
                 if (reply.response) technical.response = reply.response
               }
-              resources = discovery.measure?.(reply.path, reply.html)
+              // Resource counts belong to pages of the run's own origin (audit_performance.sql).
+              if (!page.host) resources = discovery.measure?.(reply.path, reply.html)
             } catch (error) {
               if (!(error instanceof PageBudgetExceeded)) throw error
               analysis = 'oversize'
@@ -887,7 +947,12 @@ export async function collect(
       signal.throwIfAborted()
       const reply = observed
       const network = !reply.ok && ['unreachable', 'busy', 'dns'].includes(reply.reason)
-      failures = network ? failures + 1 : 0
+      // Plan 13a. A further host that keeps failing is left out, never the run.
+      if (away) {
+        const misses = network ? (failedHosts.get(away) ?? 0) + 1 : 0
+        failedHosts.set(away, misses)
+        if (misses >= hostFailureLimit) deadHosts.add(away)
+      } else failures = network ? failures + 1 : 0
       if (!reply.ok) {
         // Keep verified pages if a later document is unavailable. A failed
         // start, cancellation or loss of permission still stops publication.
@@ -897,7 +962,7 @@ export async function collect(
           failed++
           failedAll.add(path)
           if (reply.reason === 'redirect') looped.add(path)
-          if (failedPages.length < failedExamples)
+          if (!away && failedPages.length < failedExamples)
             failedPages.push({
               path,
               reason:
@@ -920,13 +985,13 @@ export async function collect(
           (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
         ) {
           if (reply.reason === 'robots') blockedAll.add(path)
-          if (reply.reason === 'robots' && ++blocked <= blockedExamples) blockedPaths.push(path)
+          if (reply.reason === 'robots' && ++blocked <= blockedExamples && !away) blockedPaths.push(path)
           note('skipped')
           continue
         }
         return { ok: false, reason: reply.reason } as const
       }
-      if (!withinCrawl(scope, reply.path)) return { ok: false, reason: 'denied' } as const
+      if (!withinCrawl(scope, splitKey(reply.path).path)) return { ok: false, reason: 'denied' } as const
       if (reply.redirects && reply.path !== path) {
         const known = redirects.get(reply.path) ?? []
         known.push({ path, hops: reply.redirects })
@@ -1080,8 +1145,20 @@ export async function collect(
   }
   // Rule set 10. The requestable external targets of each report page, for the
   // worker's status check (see externalStatus). Not part of the report.
-  const external = details.pages.map((page) => signals.get(page.path)?.external ?? [])
-  return { ok: true, details, coverage: limited ? 'partial' : 'complete', crawl, external } as const
+  const external = pages.map((page) => signals.get(page.path)?.external ?? [])
+  // Rule set 12. The crawl key of each report page and the plain http addresses of the
+  // site the pages link, for the worker's http check (http-probe.ts).
+  const keys = pages.map((page) => page.path)
+  const http = [...new Set(pages.flatMap((page) => signals.get(page.path)?.http ?? []))]
+  return {
+    ok: true,
+    details,
+    coverage: limited ? 'partial' : 'complete',
+    crawl,
+    external,
+    keys,
+    http,
+  } as const
 }
 export function summarize(details: CrawlData, coverage: 'complete' | 'partial') {
   const issues = details.pages.flatMap((p) => p.issues)

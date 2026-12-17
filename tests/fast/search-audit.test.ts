@@ -33,7 +33,7 @@ function windowFor(page: string) {
   return UrlWindow.parse({
     run: {
       summary,
-      view: '/#/lauf?site=' + summary.workspaceId + '&job=' + randomUUID() + '&from=history',
+      view: '/o/studio-nord/w/garten-example/audit/runs/7',
       details: 'available',
       expiresAt,
       ruleVersion: 3,

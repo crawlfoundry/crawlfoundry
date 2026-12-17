@@ -11,7 +11,14 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
 import type { Database } from '@crawlfoundry/database'
-import { admitMarketSeries, admitRankings, digest, Fault, needsSetup } from '@crawlfoundry/core'
+import {
+  addresses,
+  admitMarketSeries,
+  admitRankings,
+  digest,
+  Fault,
+  needsSetup,
+} from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
 import { codeFor, problem } from './transport.ts'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
@@ -42,6 +49,8 @@ import { mcp } from './mcp.ts'
 import { oauthEndpoints } from './oauth.ts'
 import { oauthApiRoutes } from './routes/oauth.ts'
 import { webFiles } from './static.ts'
+import { addressRoutes } from './routes/addresses.ts'
+import { publicReportRoutes } from './routes/public-reports.ts'
 
 export type ServerOptions = {
   db: Database
@@ -230,6 +239,8 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   app.route('/', sharedReportRoutes(services))
+  app.route('/', publicReportRoutes(services))
+  app.route('/', addressRoutes(services))
   app.route('/', accountRoutes(services, Boolean(demo)))
   app.route('/', auditRoutes(services))
   app.route('/', auditInsightsRoutes(services))
@@ -265,9 +276,8 @@ export async function createApp(options: ServerOptions) {
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
   app.route(
     '/',
-    automationRoutes(
-      services,
-      () => (connect?.side === 'local' ? connect.rates : options.providers?.keywordRates),
+    automationRoutes(services, () =>
+      connect?.side === 'local' ? connect.rates : options.providers?.keywordRates,
     ),
   )
   app.get('/api/v1/google/callback', async (c) => {
@@ -282,20 +292,18 @@ export async function createApp(options: ServerOptions) {
           (args.getAll('iss').length !== 1 || args.get('iss') !== 'https://accounts.google.com'))
       )
         throw new Fault('invalid_request')
-      const outcome = await google.finish(
-        await auth.actor(c.req.raw.headers),
-        args.get('state') ?? '',
-        args.get('code'),
+      const person = await auth.actor(c.req.raw.headers)
+      const outcome = await google.finish(person, args.get('state') ?? '', args.get('code'))
+      const view = outcome.provider === 'gsc' ? 'search' : 'visitors'
+      const target = await addresses.workspacePath(
+        db,
+        person,
+        outcome.site,
+        '/overview/' + view + '?' + new URLSearchParams({ google: outcome.status }).toString(),
       )
-      const target = new URLSearchParams({
-        site: outcome.site,
-        tab: outcome.provider === 'gsc' ? 'google' : 'besucher',
-        google: outcome.status,
-      })
-      return c.redirect('/#/uebersicht?' + target.toString(), 303)
+      return c.redirect(target, 303)
     } catch (error) {
-      if (c.req.header('sec-fetch-mode') === 'navigate')
-        return c.redirect('/#/dashboard?google=failed', 303)
+      if (c.req.header('sec-fetch-mode') === 'navigate') return c.redirect('/?google=failed', 303)
       throw error
     }
   })
@@ -316,6 +324,8 @@ export async function createApp(options: ServerOptions) {
     c.header('Allow', 'POST')
     return c.body(null, 405)
   })
+  // The app is private. Public report links must never be crawled either.
+  app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'))
   app.get('/health', async (c) => {
     await needsSetup(db)
     return c.body(null, 204)

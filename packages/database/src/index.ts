@@ -35,6 +35,8 @@ export * as settings from './settings.ts'
 export * as marketReader from './market-reader.ts'
 export * as measurementReader from './measurement-reader.ts'
 export * as installation from './installation.ts'
+export * as addresses from './addresses.ts'
+export * as reportLinks from './report-links.ts'
 
 export { readBalance, readFunds } from './funds.ts'
 export { monthlyUsage } from './billing-report.ts'

@@ -1,0 +1,100 @@
+import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  RenamedOrganization,
+  RenamedWorkspace,
+  RenameSlug,
+  Resolved,
+  ResolveQuery,
+  WorkspaceNumbers,
+} from '@crawlfoundry/contracts/addresses'
+import { addresses, listScopes, type Database, type Principal } from '@crawlfoundry/database'
+import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
+
+// Readable addresses select. Every resolved identifier is authorized again by the
+// owning helpers, and unknown, foreign and deleted targets all answer not_found.
+function session(actor: Principal) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+}
+
+export function workspaceNumbers(db: Database, actor: Principal, id: WorkspaceId) {
+  session(actor)
+  return workspaceQuery(db, actor, WorkspaceId.parse(id), WorkspaceNumbers, (tx, s) =>
+    addresses.numbers(tx, s),
+  )
+}
+
+// Per process and caller: 120 lookups a minute are far above what one browser
+// needs, because the session payload already carries every current slug.
+const windows = new Map<string, { until: number; used: number }>()
+function admit(key: string, now = Date.now()) {
+  if (windows.size > 10000)
+    for (const [name, entry] of windows) if (entry.until <= now) windows.delete(name)
+  const entry = windows.get(key)
+  if (!entry || entry.until <= now) {
+    windows.set(key, { until: now + 60_000, used: 1 })
+    return
+  }
+  if (entry.used >= 120) throw new Fault('limit_reached')
+  entry.used += 1
+}
+
+export async function resolveAddress(db: Database, actor: Principal, query: ResolveQuery) {
+  session(actor)
+  if (actor.kind === 'session') admit(actor.subject)
+  const request = ResolveQuery.parse(query)
+  const value = await db.read(actor, (tx) => addresses.resolve(tx, request))
+  if (!value) throw new Fault('not_found')
+  return Resolved.parse(value)
+}
+
+export async function renameOrganization(
+  db: Database,
+  actor: Principal,
+  organization: OrganizationId,
+  input: RenameSlug,
+) {
+  session(actor)
+  const team = OrganizationId.parse(organization)
+  const { slug } = RenameSlug.parse(input)
+  const result = await db.write(actor, (tx) => addresses.renameOrganization(tx, team, slug))
+  if (result !== 'ok') throw new Fault(result)
+  return RenamedOrganization.parse({ organizationId: team, slug })
+}
+
+export function renameWorkspace(db: Database, actor: Principal, id: WorkspaceId, input: RenameSlug) {
+  session(actor)
+  const { slug } = RenameSlug.parse(input)
+  return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
+    const result = await addresses.renameWorkspace(tx, s, slug)
+    if (result !== 'ok') throw new Fault(result)
+    return RenamedWorkspace.parse({ workspaceId: s.site, slug })
+  })
+}
+
+// The single place where servers build links into the app for e-mails, exports and
+// MCP. Paths stay identical on every domain, so a later custom domain only changes
+// the origin chosen here.
+export function appUrl(origin: string, path: string) {
+  if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\'))
+    throw new Fault('internal_error')
+  return new URL(path, origin).href
+}
+export const appPaths = {
+  dashboard: () => '/',
+  invitation: (token: string) => '/invite#' + token,
+  consent: (request: string) => '/oauth/consent#' + request,
+  workspace: (org: string, ws: string, rest = '') => '/o/' + org + '/w/' + ws + rest,
+  job: (org: string, job: number) => '/o/' + org + '/jobs/' + job,
+  run: (org: string, ws: string, run: number) => '/o/' + org + '/w/' + ws + '/audit/runs/' + run,
+}
+
+// Readable address of an authorized workspace, or the dashboard when it is not visible.
+export async function workspacePath(db: Database, actor: Principal, id: WorkspaceId, rest = '') {
+  const target = WorkspaceId.parse(id)
+  const names = await db.read(actor, async (tx) => {
+    const [scope] = await listScopes(tx, target)
+    const slugs = await addresses.slugs(tx)
+    return { org: scope && slugs.organizations[scope.org], ws: slugs.sites[target] }
+  })
+  return names.org && names.ws ? appPaths.workspace(names.org, names.ws, rest) : appPaths.dashboard()
+}

@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Badge, Button, Check, Dialog, Notice } from '@crawlfoundry/ui'
+import { Badge, Button, Check, Dialog, Field, Notice, Select } from '@crawlfoundry/ui'
 import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
-import type { ReleaseState } from '@crawlfoundry/contracts/shared-reports'
+import type { PublicLinkExpiry, ReleaseState } from '@crawlfoundry/contracts/shared-reports'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { releaseApi } from './shared-reports-api.ts'
+import { publicLinkApi, releaseApi } from './shared-reports-api.ts'
 import { CustomerCopy } from './shared-reports-document.tsx'
 
 export type ShowRelease = (state: ReleaseState) => void
@@ -177,6 +177,180 @@ export function ReportRelease({ record, preview }: { record: DocumentInfo; previ
                 }
               >
                 {t(publishing ? 'rpReleaseConfirm' : 'rpWithdrawConfirm')}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+const expiries = ['30d', '90d', '1y', 'never'] as const satisfies readonly PublicLinkExpiry[]
+const expiryLabel = {
+  '30d': 'plExpiry30d',
+  '90d': 'plExpiry90d',
+  '1y': 'plExpiry1y',
+  never: 'plExpiryNever',
+} as const
+
+// Public read-only link of one report: created, copied once and revoked in one modal.
+export function PublicReportLinks({ record }: { record: DocumentInfo }) {
+  const { site, t, data, locale } = usePage()
+  const options = useSiteOptions()
+  const canManage = !!options.data?.canManage && !options.isError && site.canStart
+  const client = publicLinkApi(data.identity.session, site)
+  const [open, setOpen] = useState(false)
+  const links = useSiteQuery(
+    ['report-links', record.id],
+    (signal) => client.list(record.id, signal),
+    canManage && open,
+  )
+  const [expiry, setExpiry] = useState<PublicLinkExpiry>('90d')
+  const [password, setPassword] = useState('')
+  const [created, setCreated] = useState<string>()
+  const [copied, setCopied] = useState(false)
+  const { run, pending, problem, retryable, clear } = useCommand()
+  if (!canManage) return null
+  const close = () => {
+    if (pending) return
+    setOpen(false)
+    setCreated(undefined)
+    setPassword('')
+    setCopied(false)
+    clear()
+  }
+  const passwordValid = !password || (password.length >= 8 && password.length <= 200)
+  const now = Date.now()
+  return (
+    <>
+      <Button icon="link" onClick={() => setOpen(true)}>
+        {t('plOpen')}
+      </Button>
+      {open && (
+        <Dialog close={close} closeLabel={t('close')} title={t('plTitle')}>
+          <div className="stack rp-release">
+            <p>{t('plIntro')}</p>
+            {created ? (
+              <div className="stack compact">
+                <Notice title={t('plCreated')} tone="amber" />
+                <code className="break">{created}</code>
+                <div className="actions">
+                  <Button
+                    icon={copied ? 'check' : 'copy'}
+                    onClick={() =>
+                      void navigator.clipboard.writeText(created).then(
+                        () => setCopied(true),
+                        () => undefined,
+                      )
+                    }
+                  >
+                    {t(copied ? 'copied' : 'plCopy')}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="stack compact">
+                <Select
+                  label={t('plExpiry')}
+                  value={expiry}
+                  options={expiries.map((value) => ({
+                    value,
+                    label: t('plExpiry') + ': ' + t(expiryLabel[value]),
+                  }))}
+                  change={setExpiry}
+                  disabled={pending}
+                />
+                <Field
+                  type="password"
+                  name="public-link-password"
+                  label={t('plPassword')}
+                  value={password}
+                  change={setPassword}
+                  autoComplete="new-password"
+                  optional
+                  minLength={8}
+                  maxLength={200}
+                  disabled={pending}
+                />
+                <span className="sub">{t('plPasswordHint')}</span>
+                <div className="actions">
+                  <Button
+                    icon="link"
+                    disabled={pending || retryable || !passwordValid}
+                    onClick={() =>
+                      run(
+                        () =>
+                          client.create(record.id, {
+                            expiry,
+                            ...(password ? { password } : {}),
+                            confirmed: true,
+                          }),
+                        (link) => {
+                          setCreated(new URL('/r/' + link.id + '#' + link.secret, location.origin).href)
+                          setPassword('')
+                          links.refetch().catch(() => undefined)
+                        },
+                      )
+                    }
+                  >
+                    {t('plCreate')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {problem}
+            <ResultPanel query={links}>
+              {(value) =>
+                value.items.length === 0 ? (
+                  <span className="sub">{t('plNone')}</span>
+                ) : (
+                  <ul className="stack compact">
+                    {value.items.map((link) => {
+                      const state = link.revokedAt
+                        ? 'plRevoked'
+                        : link.expiresAt !== null && link.expiresAt <= now
+                          ? 'plExpired'
+                          : 'plActive'
+                      return (
+                        <li key={link.id} className="feature-row split">
+                          <span>
+                            <Badge {...(state === 'plActive' ? { tone: 'teal' as const } : {})}>
+                              {t(state)}
+                            </Badge>{' '}
+                            {displayDate(link.createdAt, locale)}
+                            {link.expiresAt !== null &&
+                              ' · ' + t('plUntil', { date: displayDate(link.expiresAt, locale) })}
+                            {' · ' + t('plViews', { count: link.views })}
+                            {link.password && ' · ' + t('plProtected')}
+                          </span>
+                          {state === 'plActive' && (
+                            <Button
+                              icon="close"
+                              className="danger"
+                              disabled={pending}
+                              onClick={() =>
+                                run(
+                                  () => client.revoke(record.id, link.id),
+                                  () => {
+                                    links.refetch().catch(() => undefined)
+                                  },
+                                )
+                              }
+                            >
+                              {t('plRevoke')}
+                            </Button>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )
+              }
+            </ResultPanel>
+            <div className="actions">
+              <Button onClick={close} disabled={pending}>
+                {t('close')}
               </Button>
             </div>
           </div>

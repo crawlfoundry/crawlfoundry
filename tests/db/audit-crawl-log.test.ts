@@ -109,8 +109,9 @@ await test('after a hard process loss another worker finishes the audit from the
     // The lease of the lost process ends. Another worker continues.
     await t.admin.query('UPDATE jobs.operation SET lease_until=0 WHERE id=$1', [id])
     const before = requested.length
-    const second: FetchPage = ({ path }) => {
-      requested.push(path)
+    // The rule set 12 http probe of the homepage is no page request.
+    const second: FetchPage = ({ path, resource }) => {
+      if (resource !== 'probe') requested.push(path)
       return Promise.resolve(page(path, 600))
     }
     await processAudit(next, samples(undefined, second), id, Date.now)

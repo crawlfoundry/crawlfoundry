@@ -299,4 +299,16 @@ export const ruleGuidance: Record<Rule, readonly [title: string, guidance: strin
     'robots.txt blocks scripts needed for rendering',
     'Allow crawlers to fetch the JavaScript files of the website in robots.txt.',
   ],
+  http_redirect_missing: [
+    'HTTP address does not redirect to HTTPS',
+    'Redirect every http:// address permanently (301 or 308) to the same page over https://.',
+  ],
+  http_redirect_temporary: [
+    'HTTP address redirects to HTTPS only temporarily',
+    'Change the redirect from http:// to https:// to a permanent 301 or 308.',
+  ],
+  link_http_internal: [
+    'Internal links over HTTP',
+    'Link pages of your own website with https:// or with relative addresses.',
+  ],
 }

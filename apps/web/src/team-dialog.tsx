@@ -86,7 +86,7 @@ function InviteLink({
   const [copy, setCopy] = useState<Label>('tmCopy')
   const text = useRef<HTMLElement>(null)
   const expired = useExpired(link.expiresAt)
-  const url = new URL(location.pathname + '#/einladung?invite=' + link.token, location.origin).href
+  const url = new URL('/invite#' + link.token, location.origin).href
   const copyLink = async () => {
     await navigator.clipboard.writeText(url)
     setCopy('copied')

@@ -6,6 +6,8 @@
   "license": "AGPL-3.0-only",
   "exports": {
     "./shared-reports": "./src/routes/shared-reports.ts",
+    "./addresses": "./src/routes/addresses.ts",
+    "./public-reports": "./src/routes/public-reports.ts",
     "./organizations": "./src/routes/organizations.ts",
     "./account": "./src/routes/account.ts",
     "./google": "./src/routes/google.ts",

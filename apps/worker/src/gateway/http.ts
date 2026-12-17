@@ -285,7 +285,8 @@ export async function readResponse(
         : pageHtmlBytes
   try {
     // Rule set 10. Status and a single Location only. Close after the headers.
-    if (resource === 'link') {
+    // Rule set 12. A plain http probe of a crawled host reads the same, with GET.
+    if (resource === 'link' || resource === 'probe') {
       if (status < 100 || status > 599) throw new Refused('unsupported')
       const location =
         redirectCodes.has(status) && message.headersDistinct.location?.length === 1

@@ -72,9 +72,13 @@ await test('a weakly linked page suggests matching source pages from the same au
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
   const show = (text: string | RegExp) =>
     page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor()
-  const hash = () => {
-    const { hash } = new URL(page.url())
-    return new URLSearchParams(hash.slice(hash.indexOf('?') + 1))
+  // Readable address of the current view: run number and page in the path (ADR 0010).
+  const address = () => {
+    const { pathname } = new URL(page.url())
+    return {
+      run: /\/audit\/runs\/(\d+)\//.exec(pathname)?.[1],
+      page: /\/page\/~([0-9a-f-]{36})$/.exec(pathname)?.[1],
+    }
   }
   const fact = (name: string) =>
     page
@@ -105,10 +109,11 @@ await test('a weakly linked page suggests matching source pages from the same au
   // Only requests caused by the URL evidence count from here on.
   inventory = 0
   await button('Beleg ansehen · ' + target).click()
-  await page.waitForURL(/auditDetail=links/)
+  await page.waitForURL(/[?&]detail=links/)
   await page.getByRole('heading', { level: 1, name: target }).waitFor()
-  assert.equal(hash().get('report'), auditId)
-  const targetId = hash().get('url')
+  const run = address().run
+  assert.ok(run, 'the run number of ' + auditId + ' is in the path')
+  const targetId = address().page
   assert.ok(targetId)
   assert.equal(await fact('Andere Quellseiten').innerText(), '1')
   assert.equal(await fact('Klicktiefe').innerText(), '2')
@@ -123,10 +128,10 @@ await test('a weakly linked page suggests matching source pages from the same au
   await accessibility(page)
 
   await table.getByRole('button', { name: '/rosen-schnitt/' }).click()
-  await page.waitForURL((url) => !url.hash.includes('url=' + targetId))
+  await page.waitForURL((url) => !url.pathname.includes('~' + targetId))
   await page.getByRole('heading', { level: 1, name: '/rosen-schnitt/' }).waitFor()
-  assert.equal(hash().get('report'), auditId)
-  assert.ok(hash().get('url'))
-  assert.equal(new URL(page.url()).hash.startsWith('#/audit?'), true)
+  assert.equal(address().run, run)
+  assert.ok(address().page)
+  assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\/audit\//)
   assert.deepEqual(errors, [])
 })

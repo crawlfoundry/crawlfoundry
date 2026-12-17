@@ -13,6 +13,7 @@ import {
   auditPageLimit,
   pageHtmlBytes,
 } from './fetch.ts'
+import { siteHostLimit } from './site-hosts.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -112,6 +113,12 @@ export const Rule = z.enum([
   'rendered_links_delta',
   'render_script_error',
   'render_resource_blocked',
+  // Rule set 12. Plain http pages of the crawled hosts (host-rules.ts): the http
+  // address answers or leads elsewhere instead of redirecting to https, the redirect
+  // is temporary, and links to the site's own pages over http.
+  'http_redirect_missing',
+  'http_redirect_temporary',
+  'link_http_internal',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
@@ -126,7 +133,10 @@ export type Rule = z.infer<typeof Rule>
 // judges a page that fell back from rendering by its delivered HTML.
 // Rule set 11 adds the rules from rendered_content_delta on (rule_set_eleven.sql).
 // They compare only between runs of rule set 11. Every other rule stays comparable.
-export const ruleVersion = 11
+// Rule set 12 adds the rules from http_redirect_missing on (rule_set_twelve.sql) and
+// counts http links to the site itself as link_http_internal instead of
+// external_link_insecure. Those three compare only between runs of rule set 12.
+export const ruleVersion = 12
 // Rule set 10. Clicks from the homepage from which a page counts as deep. Common
 // guidance keeps important pages within three clicks.
 export const deepClicks = 4
@@ -173,6 +183,7 @@ const notices = new Set<Rule>([
   'depth_high',
   'hreflang_default',
   'dom_large',
+  'http_redirect_temporary',
 ])
 export const RuleCategory = z.enum([
   'reach',
@@ -269,6 +280,9 @@ const categories: Record<Rule, RuleCategory> = {
   rendered_links_delta: 'links',
   render_script_error: 'reach',
   render_resource_blocked: 'reach',
+  http_redirect_missing: 'security',
+  http_redirect_temporary: 'security',
+  link_http_internal: 'security',
 }
 export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
@@ -562,6 +576,8 @@ export const LinkFacts = z.strictObject({
   loops: linkCount.optional(),
   self: linkCount.optional(),
   navigationOnly: z.literal(true).optional(),
+  // Rule set 12. Distinct links to pages of the site itself over plain http.
+  http: linkCount.optional(),
 })
 export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.
@@ -655,7 +671,18 @@ export const RenderFacts = z.strictObject({
   unserved: renderCount.optional(),
 })
 export type RenderFacts = z.infer<typeof RenderFacts>
+// Rule set 12. The plain http address of a page, checked once per run (http-probe.ts)
+// for the homepage of each crawled host and for pages other pages link over http.
+// 'redirect': a permanent redirect (301, 308) to https of the site. 'temporary': a
+// 302, 303 or 307 to https. 'served': the http address answers itself. 'elsewhere':
+// it leads to another http address or another website. 'unverified': no usable answer.
+export const HttpFacts = z.strictObject({
+  state: z.enum(['redirect', 'temporary', 'served', 'elsewhere', 'unverified']),
+  status: z.int().min(100).max(599).optional(),
+})
+export type HttpFacts = z.infer<typeof HttpFacts>
 export const Observations = z.strictObject({
+  http: HttpFacts.optional(),
   // Absent means captured with an older parser. An empty set is an observation.
   relations: PageRelations.optional(),
   renderFailure: RenderFailure.optional(),
@@ -709,6 +736,9 @@ export type Observations = z.infer<typeof Observations>
 export const PageRecord = z
   .strictObject({
     path: CrawlPath,
+    // Plan 13a. The page lies on CrawlData.hosts[host - 1], absent on the run's own
+    // origin. Paths inside the facts of such a page are paths of that host.
+    host: z.int().min(1).max(siteHostLimit).optional(),
     status: z.int().min(200).max(599),
     facts: Observations.nullable(),
     outgoing: z.int().min(0).max(pageLinkLimit),
@@ -747,12 +777,25 @@ export const CrawlData = z
     rendering: z.enum(['rendered', 'fallback']).optional(),
     ruleVersion: z.int().positive(),
     normalization: z.int().positive(),
+    // Plan 13a. Further hosts of a crawl across subdomains, numbered from 1.
+    hosts: z
+      .array(
+        z
+          .string()
+          .max(253)
+          .regex(/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/),
+      )
+      .min(1)
+      .max(siteHostLimit - 1)
+      .optional(),
     pages: z.array(PageRecord).min(1).max(auditPageLimit),
     links: z.array(Edge).max(runLinkLimit),
   })
   .refine(
     (d) =>
-      new Set(d.pages.map((p) => p.path)).size === d.pages.length &&
+      new Set(d.pages.map((p) => (p.host ?? 0) + ' ' + p.path)).size === d.pages.length &&
+      new Set(d.hosts).size === (d.hosts?.length ?? 0) &&
+      d.pages.every((p) => p.host === undefined || p.host <= (d.hosts?.length ?? 0)) &&
       d.links.reduce((total, e) => total + e.occurrences.length, 0) <= runLinkLimit &&
       new Set(d.links.map((e) => e.from + '/' + e.to + '/' + e.placement)).size === d.links.length &&
       d.links.every((e) => e.from < d.pages.length && e.to < d.pages.length),

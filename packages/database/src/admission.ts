@@ -89,6 +89,11 @@ export async function siteCrawlStatus(tx: Tx, s: Scope) {
 export async function pinPublic(tx: Tx, lease: string) {
   await tx.execute(sql`SELECT set_config('cf.public_lease',${lease},true)`)
 }
+// Plan 13a. Records that a just admitted public HTML crawl includes subdomains. The
+// function refuses any other job (crawl_hosts.sql).
+export async function includeSubdomains(tx: Tx, operationId: string) {
+  await tx.execute(sql`SELECT jobs.include_subdomains(${operationId}::uuid)`)
+}
 const BudgetState = z.strictObject({
   price: Cents,
   priceVersion: z.int().positive(),

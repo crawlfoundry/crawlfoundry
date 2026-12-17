@@ -1,14 +1,21 @@
 import { hc } from 'hono/client'
 import type { SharedReportApi } from '@crawlfoundry/server/shared-reports'
+import type { PublicReportApi } from '@crawlfoundry/server/public-reports'
 import type { Site } from '@crawlfoundry/contracts/access'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
+  CreatedPublicLink,
+  PublicLinkInfo,
+  PublicLinks,
+  PublicReportResult,
   ReportPreview,
   ReportSchedule,
   ReleaseState,
   SharedReport,
   SharedReportIndex,
+  type CreatePublicLink,
+  type OpenPublicReport,
   type ReleaseCommand,
   type ScheduleCommand,
 } from '@crawlfoundry/contracts/shared-reports'
@@ -32,6 +39,30 @@ export function releaseApi(session: string, { workspaceId, accessRevision }: Sit
       read(route[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), ReleaseState),
     change: (json: ReleaseCommand) => read(route.$post({ param: { workspaceId }, json }), ReleaseState),
   }
+}
+
+// Public read-only links of one report (ADR 0010). The secret only exists in the
+// answer that created it and in the link fragment.
+export function publicLinkApi(session: string, { workspaceId, accessRevision }: Site) {
+  const route = hc<PublicReportApi>('/', {
+    headers: { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision },
+  }).api.v1.workspaces[':workspaceId']['report-links'][':id']
+  return {
+    list: (id: DocumentId, signal: AbortSignal) =>
+      read(route.$get({ param: { workspaceId, id } }, { init: { signal } }), PublicLinks),
+    create: (id: DocumentId, json: CreatePublicLink) =>
+      read(route.$post({ param: { workspaceId, id }, json }), CreatedPublicLink),
+    revoke: (id: DocumentId, link: string) =>
+      read(route.revoke[':link'].$post({ param: { workspaceId, id, link } }), PublicLinkInfo),
+  }
+}
+export function openPublicReport(json: OpenPublicReport) {
+  return read(
+    hc<PublicReportApi>('/', { init: { referrerPolicy: 'no-referrer' } }).api.v1.public.reports.$post({
+      json,
+    }),
+    PublicReportResult,
+  )
 }
 
 export function scheduleApi(session: string, { workspaceId, accessRevision }: Site) {

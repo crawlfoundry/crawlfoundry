@@ -236,7 +236,7 @@ async function admit(
     access: string
     result: Awaited<ReturnType<typeof analyzeExport>>
   },
-  publicProof?: { lease: string; hash: string; access: string },
+  publicProof?: { lease: string; hash: string; access: string; subdomains?: true },
 ) {
   if ((input.mode === 'export') !== !!imported) throw new Fault('invalid_request')
   const hash = fingerprint(id, input, consent, imported?.hash ?? publicProof?.hash)
@@ -285,6 +285,8 @@ async function admit(
     }
     const operationId = await admissions.record(tx, queue, current, key, input, now, state)
     if (imported) await admissions.stage(tx, current, operationId, imported.result)
+    // Plan 13a. The database checks the job again before it records the choice.
+    if (publicProof?.subdomains) await admissions.includeSubdomains(tx, operationId)
     return operationId
   })
   if (!operationId) throw new Fault('limit_reached')
@@ -413,7 +415,7 @@ export async function startSiteCrawl(
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const id = WorkspaceId.parse(site)
   const request = RequestKey.parse(key)
-  const { pageLimit, scope, crawl, urls, rendering } = SiteCrawl.parse(body)
+  const { pageLimit, scope, crawl, urls, rendering, subdomains } = SiteCrawl.parse(body)
   // Rule set 11. Samples per template unless the member chose every page or none.
   if (rendering === 'all' && !renderingEnabled()) throw new Fault('unavailable')
   const input = AuditJobInput.parse({
@@ -428,7 +430,9 @@ export async function startSiteCrawl(
     ...(rendering && rendering !== 'auto' && { rendering }),
   })
   const consent = { maximum: 0, priceVersion: 1 }
-  const hash = digest('site-crawl')
+  // Plan 13a. The choice of subdomains lives beside the job (crawl_hosts.sql), so it
+  // joins the fingerprint: a retry with another choice is a conflict.
+  const hash = digest(subdomains ? 'site-crawl:subdomains' : 'site-crawl')
   const proof = await workspaceCommand(db, actor, id, async (tx, s) => {
     const prior = await admissions.replayImport(tx, s, request, fingerprint(id, input, consent, hash))
     if (prior?.conflict) throw new Fault('conflict')
@@ -439,7 +443,7 @@ export async function startSiteCrawl(
     if (claim === 'limit') throw new Fault('limit_reached')
     if (claim === 'busy') throw new Fault('conflict')
     if (typeof claim === 'string') throw new Fault('unavailable')
-    return { lease: claim.lease, hash, access: s.stamp }
+    return { lease: claim.lease, hash, access: s.stamp, ...(subdomains && { subdomains }) }
   })
   if ('prior' in proof) return accepted(id, proof.prior)
   // An unused lease expires after one minute and the next start replaces it.

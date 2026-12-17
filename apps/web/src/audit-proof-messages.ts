@@ -285,6 +285,15 @@ export const auditProofMessages = {
   ],
   render_script_error: ['Skriptfehler beim Rendern', 'Script errors while rendering'],
   render_resource_blocked: ['robots.txt sperrt nötige Skripte', 'robots.txt blocks required scripts'],
+  http_redirect_missing: [
+    'HTTP-Adresse ohne Umleitung auf HTTPS',
+    'HTTP address without redirect to HTTPS',
+  ],
+  http_redirect_temporary: [
+    'Nur vorübergehende Umleitung auf HTTPS',
+    'Only a temporary redirect to HTTPS',
+  ],
+  link_http_internal: ['Interne Links über HTTP', 'Internal links over HTTP'],
   auWhy_title_long: [
     'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
     'Long titles are often cut in search results. Important terms at the end are then lost.',
@@ -528,6 +537,18 @@ export const auditProofMessages = {
   auWhy_render_resource_blocked: [
     'Suchmaschinen halten sich auch beim Rendern an robots.txt. Gesperrte Skripte fehlen ihnen, und die Seite kann für sie leer oder kaputt aussehen.',
     'Search engines follow robots.txt while rendering too. Blocked scripts are missing for them, and the page can look empty or broken.',
+  ],
+  auWhy_http_redirect_missing: [
+    'Alte Links und Lesezeichen führen weiter auf die HTTP-Adresse. Ohne Umleitung bleiben zwei Fassungen erreichbar, Signale teilen sich auf und Besucher landen ungeschützt.',
+    'Old links and bookmarks still lead to the HTTP address. Without a redirect two versions stay reachable, signals split and visitors land unprotected.',
+  ],
+  auWhy_http_redirect_temporary: [
+    'Eine vorübergehende Umleitung sagt Suchmaschinen, dass die HTTP-Adresse zurückkommt. Sie behalten sie dann länger im Index als nötig.',
+    'A temporary redirect tells search engines that the HTTP address will return. They then keep it in the index longer than needed.',
+  ],
+  auWhy_link_http_internal: [
+    'Jeder Klick auf einen HTTP-Link kostet eine Umleitung, und Crawler folgen erst der alten Adresse. Ohne Umleitung landen Besucher auf der unsicheren Fassung.',
+    'Every click on an HTTP link costs a redirect, and crawlers follow the old address first. Without a redirect visitors land on the insecure version.',
   ],
   auWhat_title_long: [
     'Der Seitentitel hat mehr als {titleMax, number} Zeichen. Die Zeichenzahl allein beweist keine Kürzung.',
@@ -773,6 +794,18 @@ export const auditProofMessages = {
     'robots.txt verbietet den Abruf eigener Skripte, die die Seite einbindet.',
     'robots.txt forbids fetching own scripts the page includes.',
   ],
+  auWhat_http_redirect_missing: [
+    'Die Adresse dieser Seite mit http:// antwortet selbst oder führt auf eine andere HTTP-Adresse oder Website statt auf HTTPS.',
+    'The http:// address of this page answers itself or leads to another HTTP address or website instead of HTTPS.',
+  ],
+  auWhat_http_redirect_temporary: [
+    'Die Adresse dieser Seite mit http:// leitet mit 302, 303 oder 307 auf HTTPS um.',
+    'The http:// address of this page redirects to HTTPS with 302, 303 or 307.',
+  ],
+  auWhat_link_http_internal: [
+    'Die Seite verlinkt Seiten der eigenen Website mit http://.',
+    'The page links pages of its own website with http://.',
+  ],
   fix_title_long: [
     'Kürze den Titel und stelle die wichtigsten Begriffe an den Anfang.',
     'Shorten the title and put the most important terms first.',
@@ -1011,6 +1044,18 @@ export const auditProofMessages = {
     'Erlaube Crawlern in robots.txt den Abruf der JavaScript-Dateien der Website.',
     'Allow crawlers to fetch the JavaScript files of the website in robots.txt.',
   ],
+  fix_http_redirect_missing: [
+    'Leite jede http://-Adresse dauerhaft (301 oder 308) auf dieselbe Seite mit https:// um.',
+    'Redirect every http:// address permanently (301 or 308) to the same page over https://.',
+  ],
+  fix_http_redirect_temporary: [
+    'Stelle die Umleitung von http:// auf https:// auf ein dauerhaftes 301 oder 308 um.',
+    'Change the redirect from http:// to https:// to a permanent 301 or 308.',
+  ],
+  fix_link_http_internal: [
+    'Verlinke eigene Seiten mit https:// oder mit relativen Adressen.',
+    'Link pages of your own website with https:// or with relative addresses.',
+  ],
   auObsTitleChars: ['Zeichen im Titel', 'Characters in title'],
   auObsDescriptionChars: ['Zeichen in der Beschreibung', 'Characters in description'],
   auObsTitleHeading: ['Titel gleich H1', 'Title equals H1'],
@@ -1068,6 +1113,9 @@ export const auditProofMessages = {
   auObsRenderLinks: ['Links erst nach Rendern', 'Links only after rendering'],
   auObsRenderErrors: ['Skriptfehler', 'Script errors'],
   auObsRenderBlocked: ['Gesperrte Skripte', 'Blocked scripts'],
+  auObsHttpServed: ['HTTP ohne Umleitung auf HTTPS', 'HTTP without redirect to HTTPS'],
+  auObsHttpTemporary: ['Vorübergehende Umleitung', 'Temporary redirect'],
+  auObsHttpLinks: ['Interne Ziele über HTTP', 'Internal targets over HTTP'],
   auMilliseconds: ['{count, number} ms', '{count, number} ms'],
   auExternalTitle: ['Externe Linkziele', 'External link targets'],
   auExternal_broken: ['Defekt', 'Broken'],

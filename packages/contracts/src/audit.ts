@@ -120,8 +120,11 @@ export const SiteCrawl = z
     crawl: publicOptions.crawl,
     urls: publicOptions.urls,
     rendering: z.enum(['auto', 'all', 'off']).optional(),
+    // Plan 13a. Follow links to subdomains of the website (subdomainOf). Absent: the
+    // workspace host and its www twin only. Only a crawl that follows links uses it.
+    subdomains: z.literal(true).optional(),
   })
-  .refine(withinScope)
+  .refine((input) => withinScope(input) && (!input.subdomains || !input.crawl))
 export type SiteCrawl = z.infer<typeof SiteCrawl>
 // origin is null when the workspace has no public HTTPS website. online tells
 // whether the fetch service accepts site crawls. ownerConfirmed marks a current

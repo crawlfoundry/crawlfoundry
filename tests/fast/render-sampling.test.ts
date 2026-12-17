@@ -24,7 +24,10 @@ import {
 import { files } from '../../packages/database/src/history.ts'
 
 const origin = 'https://render.auditfixture'
-const eleven = Rule.options.slice(Rule.options.indexOf('rendered_content_delta'))
+const eleven = Rule.options.slice(
+  Rule.options.indexOf('rendered_content_delta'),
+  Rule.options.indexOf('http_redirect_missing'),
+)
 const migration = (name: string) =>
   readFile(new URL('../../packages/database/migrations/' + name, import.meta.url), 'utf8')
 
@@ -299,7 +302,7 @@ const rules = (render: unknown, version = ruleVersion) =>
     .map((i) => i.rule)
     .filter((rule) => eleven.includes(rule))
 await test('rule set 11 judges only rendered pages and never older runs', () => {
-  assert.equal(ruleVersion, 11)
+  assert.ok(ruleVersion >= 11)
   assert.deepEqual(eleven, [
     'rendered_content_delta',
     'rendered_metadata_delta',
@@ -340,7 +343,8 @@ await test('rule set 11 is registered: comparisons, proofs, fixes and migration 
   // Every earlier rule compares with rule set 11, the new ones only among themselves.
   assert.deepEqual(
     [...withEleven].toSorted(),
-    Rule.options.filter((rule) => !eleven.includes(rule)).toSorted(),
+    // Rule set 12 adds rules from http_redirect_missing on (site-hosts.test.ts).
+    Rule.options.slice(0, Rule.options.indexOf('rendered_content_delta')).toSorted(),
   )
   assert.match(sql, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,11,/)
   assert.doesNotMatch(sql, /FUNCTION data\.notice_rules/)

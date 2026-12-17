@@ -56,7 +56,8 @@ export {
   RenderPlanner,
   type RawSignals,
 } from './render-sampling.ts'
-export { applyExternal, type ExternalResult } from './external.ts'
+export { applyExternal, applyHttp, type ExternalResult } from './external.ts'
+export { httpStep, type HttpHop } from './host-rules.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
 // How the crawl went: its final mode, the first reason for unchecked pages, the
 // time spent waiting for a rate limited host and one request entry per report page.
@@ -115,7 +116,7 @@ export type AuditTarget = Pick<
   | 'origin'
   | 'sampleTitle'
   | 'sampleDescription'
-> & { approvalId?: string | null; publicApprovalId?: string | null }
+> & { approvalId?: string | null; publicApprovalId?: string | null; subdomains?: boolean }
 export type AuditSource = {
   run: (
     effectId: string,
@@ -227,6 +228,12 @@ function rejected(
           page.facts?.listing ||
           page.facts?.listedRedirects,
       )) ||
+    // Plan 13a. Further hosts come only from a public HTML crawl of links.
+    (details?.hosts &&
+      (input.mode !== 'http' || !!input.render || !!input.packageId || !!input.crawl)) ||
+    // Rule set 12. http facts come only from a public HTML site crawl.
+    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
+      details?.pages.some((page) => page.facts?.http)) ||
     // Rule set 10. External link statuses come only from a public HTML site crawl.
     ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
       details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
@@ -372,8 +379,10 @@ function target(job: work.LeasedJob): AuditTarget {
     publicApprovalId,
     sampleTitle,
     sampleDescription,
+    subdomains,
   } = job
   return {
+    subdomains,
     workspaceId,
     organizationId,
     domain,

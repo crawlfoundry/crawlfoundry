@@ -278,6 +278,9 @@ export type Page = Shell & {
   connected: boolean
   sample: boolean
   openSite: (site: WorkspaceOverview, path?: Route, query?: Search) => void
+  // The readable address of a view for real links (paths.ts). Use it for href,
+  // copy and new-tab targets. go and openSite remain the way to navigate.
+  href: (path: Route, search?: Search) => string
 }
 export type SessionPage = Omit<Page, 'client' | 'site' | 'filterText' | 'setFilterText'> & {
   site?: WorkspaceOverview

@@ -7,7 +7,7 @@ import {
   ProtectedResourceMetadata,
   type OAuthTokenAuthMethod,
 } from '@crawlfoundry/contracts/oauth'
-import { oauth } from '@crawlfoundry/core'
+import { addresses, oauth } from '@crawlfoundry/core'
 import type { Services } from './services.ts'
 import { checked, codeFor } from './transport.ts'
 
@@ -146,7 +146,7 @@ export function oauthEndpoints({ db }: Services, origin: string) {
           result.status,
         )
       }
-      return c.redirect('/#/oauth/authorize?request=' + encodeURIComponent(result.requestToken), 303)
+      return c.redirect(addresses.appPaths.consent(encodeURIComponent(result.requestToken)), 303)
     })
     .all('/oauth/authorize', (c) => {
       c.header('Allow', 'GET')

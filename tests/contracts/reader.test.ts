@@ -264,7 +264,7 @@ await test('one owner, two clients of the agency and separate grants keep pagina
   const view = WebsiteContext.parse(await rest(context))
   assert.equal(view.recent[0]?.summary.auditId, last.auditId)
   assert.equal(view.recent[1]?.summary.auditId, first.auditId)
-  assert.ok(view.recent[1]?.view.includes(a))
+  assert.match(view.recent[1]?.view ?? '', /^\/o\/studio-nord\/w\/garten-example\/audit\/runs\/\d+$/)
   const readOnly = async () =>
     (
       await admin.query<{ jobs: string; money: string; packages: string; revisions: string }>(`SELECT

@@ -13,6 +13,7 @@ import {
 } from '@crawlfoundry/contracts/reader'
 import { ListTarget, type Rule } from '@crawlfoundry/contracts/evidence'
 import {
+  addresses,
   auditQueries,
   evidence,
   type Database,
@@ -21,25 +22,34 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { workspaceQuery, Fault, digest } from './access.ts'
+import { appPaths } from './addresses.ts'
 
-function runInfo(row: Awaited<ReturnType<typeof auditQueries.runIndex>>[number]) {
-  const { summary, operationId, normalization, ruleVersion, expiresAt, available } = row
-  return RunInfo.parse({
-    summary,
-    normalization,
-    ruleVersion,
-    expiresAt: available && ruleVersion ? expiresAt : null,
-    rendering: summary.source === 'rendered',
-    details: available ? 'available' : 'expired',
-    view: operationId
-      ? '/#/lauf?site=' + summary.workspaceId + '&job=' + operationId + '&from=history'
-      : '/#/audit?site=' + summary.workspaceId + '&report=' + summary.auditId,
-  })
+type RunRow = Awaited<ReturnType<typeof auditQueries.runIndex>>[number]
+// Readable run addresses (ADR 0010). The UUIDs stay in the summary for agents.
+async function runViews(tx: Tx, s: Scope) {
+  const names = await addresses.slugs(tx)
+  const table = new Map((await addresses.numbers(tx, s)).runs)
+  const org = names.organizations[s.org]
+  const ws = names.sites[s.site]
+  return (row: RunRow) => {
+    const { summary, normalization, ruleVersion, expiresAt, available } = row
+    const run = table.get(summary.auditId)
+    if (!org || !ws || !run) throw new Fault('internal_error')
+    return RunInfo.parse({
+      summary,
+      normalization,
+      ruleVersion,
+      expiresAt: available && ruleVersion ? expiresAt : null,
+      rendering: summary.source === 'rendered',
+      details: available ? 'available' : 'expired',
+      view: appPaths.run(org, ws, run),
+    })
+  }
 }
 async function load(tx: Tx, s: Scope, id: AuditId) {
   const [row] = await auditQueries.runIndex(tx, s, id)
   if (!row) throw new Fault('not_found')
-  return runInfo(row)
+  return (await runViews(tx, s))(row)
 }
 function canCompare(recent: RunInfo[], latest: RunInfo) {
   return recent.some(
@@ -59,6 +69,7 @@ function canCompare(recent: RunInfo[], latest: RunInfo) {
 export function websiteContext(db: Database, actor: Principal, workspaceId: WorkspaceId) {
   const site = ListTarget.parse({ workspaceId })
   return workspaceQuery(db, actor, site.workspaceId, WebsiteContext, async (tx, s) => {
+    const runInfo = await runViews(tx, s)
     const recent = (await auditQueries.runIndex(tx, s)).map(runInfo)
     const { origin, offline } = await evidence.origin(tx, s)
     const latest = recent[0]

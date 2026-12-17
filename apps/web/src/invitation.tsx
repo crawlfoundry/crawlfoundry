@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { pendingView } from './paths.ts'
 import { Brand, Button, Field, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
@@ -40,7 +41,7 @@ export function InvitationPage({
   })
   const preview = query.data
   const back = () => {
-    navigate({ to: '/dashboard', replace: true }).catch(feed.fail)
+    navigate({ to: '/', replace: true }).catch(feed.fail)
   }
   async function submit(form: HTMLFormElement) {
     if (!preview || busy) return
@@ -67,9 +68,13 @@ export function InvitationPage({
         if (
           invitationLink.getVersion() === version &&
           invitationLink.read() === token &&
-          location.hash === '#/einladung'
-        )
-          await navigate({ to, search: { org: result.organizationId }, replace: true })
+          location.pathname === '/invite'
+        ) {
+          // The organization address needs the session data, so the view waits in
+          // the address module until the next session has loaded (paths.ts).
+          pendingView.set(to, { org: result.organizationId })
+          await navigate({ to: '/', replace: true })
+        }
       }
       feed.restart()
     } catch (e) {

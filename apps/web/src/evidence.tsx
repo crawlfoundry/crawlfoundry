@@ -90,6 +90,9 @@ export const observation = {
   rendered_links_delta: 'auObsRenderLinks',
   render_script_error: 'auObsRenderErrors',
   render_resource_blocked: 'auObsRenderBlocked',
+  http_redirect_missing: 'auObsHttpServed',
+  http_redirect_temporary: 'auObsHttpTemporary',
+  link_http_internal: 'auObsHttpLinks',
 } as const satisfies Record<Rule, Label>
 export const advice = (rule: Rule) => `fix_${rule}` as const
 const yesNo = new Set<Rule>([
@@ -108,6 +111,8 @@ const yesNo = new Set<Rule>([
   'sitemap_missing',
   'links_dead_end',
   'rendered_metadata_delta',
+  'http_redirect_missing',
+  'http_redirect_temporary',
 ])
 // Rule set 9 stores the time to the first byte as the count of a slow answer.
 const milliseconds = new Set<Rule>(['response_slow', 'response_very_slow'])

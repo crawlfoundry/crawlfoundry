@@ -14,6 +14,8 @@ import {
   hostRate,
   includeExempt,
   LinkOrigin,
+  PlainHttpOrigin,
+  externalLinkRate,
   throttlePauseLimit,
   localLink,
   pageLink,
@@ -181,17 +183,22 @@ export function siteGateway(
   }
   const select = (answers: string[]) => selectPublicAddress(network.own, answers)
   // One pool and robots cache per host, shared by all runs of that host. Idle hosts leave.
-  // External link targets (rule set 10) get their own pools: one request at a time
-  // and one per second per host, shared by all runs, never mixed with a site crawl.
+  // External link targets (rule set 10) get their own pools: one request at a time,
+  // shared by all runs, never mixed with a site crawl. A pool starts at one request
+  // per second and rises like the crawl rate up to externalLinkRate while the host
+  // answers fast and without server errors (see hostPool).
   const hosts = new Map<string, { fetchPage: FetchPage; used: number }>()
   const links = new Map<string, { fetchPage: FetchPage; used: number }>()
   const linkScope: Scope = { ...scope, links: true }
   const fetchPage: FetchPage = (job, signal, authorize) => {
     const parsed = FetchJob.safeParse(job)
     const link = parsed.data?.resource === 'link'
+    // Rule set 12. A plain http probe of a crawled host has its own pool and robots.txt.
+    const probe = parsed.data?.resource === 'probe'
     if (
       !parsed.success ||
-      !(link ? LinkOrigin : PublicHttpsOrigin).safeParse(parsed.data.origin).success
+      !(link ? LinkOrigin : probe ? PlainHttpOrigin : PublicHttpsOrigin).safeParse(parsed.data.origin)
+        .success
     )
       return Promise.resolve({ ok: false, reason: 'denied' })
     const { origin } = parsed.data
@@ -202,7 +209,7 @@ export function siteGateway(
       for (const [key, entry] of pools) if (entry.used < now - 900_000) pools.delete(key)
       host = {
         fetchPage: link
-          ? guarded(origin, select, resolve, send, linkScope, 1, { start: 1, ceiling: 1 })
+          ? guarded(origin, select, resolve, send, linkScope, 1, { start: 1, ceiling: externalLinkRate })
           : guarded(origin, select, resolve, send, scope),
         used: now,
       }
@@ -339,8 +346,14 @@ export function hostPool(
       refilled = pausedUntil
       return pausedUntil - now
     },
-    // elapsed: milliseconds from sending the request to the response.
-    answered(elapsed?: number) {
+    // A timeout or a refused connection (no answer) returns the rate to its start.
+    slowed() {
+      perSecond = Math.min(perSecond, rate.start)
+      fast = 0
+    },
+    // elapsed: milliseconds from sending the request to the response. failed: a
+    // server error, which returns the rate to its start like a slow answer.
+    answered(elapsed?: number, failed = false) {
       strikes = 0
       if (capacity < limit && ++streak >= 20) {
         capacity++
@@ -348,7 +361,7 @@ export function hostPool(
         wake()
       }
       if (elapsed === undefined || !external) return
-      const slow = elapsed > 2000 && usual > 0 && elapsed > 2 * usual
+      const slow = failed || (elapsed > 2000 && usual > 0 && elapsed > 2 * usual)
       usual = usual ? usual * 0.8 + elapsed * 0.2 : elapsed
       if (slow) {
         perSecond = Math.min(perSecond, rate.start)
@@ -516,9 +529,20 @@ function guarded(
       // The host asks for less load. Pause it for every run and let the crawl decide.
       if (external && (response.status === 429 || response.status === 503))
         throw new Throttled(pool.throttled(response.retryAfter), false, response.status)
-      if (external) pool.answered(performance.now() - sent)
+      if (external) pool.answered(performance.now() - sent, response.status >= 500)
       // An asset reports its own status, a redirect included. Never follow it.
       if (resource === 'asset') return { path, redirects, status: response.status, html: '' }
+      // Rule set 12. A probe reports its status and Location. The worker decides the next hop.
+      if (resource === 'probe')
+        return {
+          path,
+          redirects,
+          status: response.status,
+          html: '',
+          ...(response.location &&
+            response.location.length <= 2048 &&
+            redirectCodes.has(response.status) && { location: response.location }),
+        }
       // A link target reports its status and, for a redirect, where it leads. The
       // worker checks the next hop as a new job with its own validation.
       if (resource === 'link')
@@ -707,8 +731,11 @@ function guarded(
           parsed.data.scope,
         )),
         ...(asset && { asset: true as const }),
+        ...(resource === 'probe' && { probe: true as const }),
       }
     } catch (error) {
+      // A link target that gave no answer stops the rise of its host's rate.
+      if (scope?.links && !(error instanceof Throttled)) pool.slowed()
       if (error instanceof Throttled && !signal.aborted)
         return {
           ok: false,

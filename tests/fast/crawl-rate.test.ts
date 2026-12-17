@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { crawlConnections, hostConnections, hostRate } from '@crawlfoundry/contracts/fetch'
+import {
+  crawlConnections,
+  externalLinkRate,
+  hostConnections,
+  hostRate,
+} from '@crawlfoundry/contracts/fetch'
 import { hostPool } from '@crawlfoundry/worker/gateway'
 
 await test('operators choose start rate, ceiling and connections within bounds', () => {
@@ -56,4 +61,23 @@ await test('a lab gateway and the former call keep their fixed pace', () => {
   const fixed = hostPool(true, 3)
   for (let i = 0; i < 50; i++) fixed.answered(10)
   assert.equal(fixed.rate, 3)
+})
+
+await test('an external link host starts at one request per second and rises only while it stays fast', async () => {
+  const pool = hostPool(true, 1, { start: 1, ceiling: externalLinkRate })
+  assert.equal(pool.rate, 1)
+  // One request at a time.
+  const signal = AbortSignal.timeout(5000)
+  await pool.token(signal)
+  assert.ok(pool.due() > 500)
+  for (let i = 0; i < 10; i++) pool.answered(400)
+  assert.equal(pool.rate, 2)
+  for (let i = 0; i < 100; i++) pool.answered(400)
+  assert.equal(pool.rate, externalLinkRate)
+  // A server error or a request without an answer returns it to one.
+  pool.answered(300, true)
+  assert.equal(pool.rate, 1)
+  for (let i = 0; i < 20; i++) pool.answered(300)
+  pool.slowed()
+  assert.equal(pool.rate, 1)
 })

@@ -9,7 +9,10 @@ import { Fault } from '@crawlfoundry/core'
 
 // Paths the server answers itself (ADR 0010). Every other GET is an app address and
 // receives the shell, without a database call. Unknown reserved paths stay JSON 404.
-const reserved = /^\/(?:api|assets|mcp|oauth|\.well-known|health)(?:\/|$)/
+// The OAuth consent page is the one app address below /oauth.
+const reserved = /^\/(?:api|assets|mcp|oauth(?!\/consent$)|\.well-known|health)(?:\/|$)/
+// Public report links get their own small entry and never enter caches or indexes.
+const publicReport = /^\/r\/[A-Za-z0-9_-]{12}$/
 // Vite writes a flat assets folder. Dots only separate non-empty parts, so no `..`.
 const assetPath = /^\/assets\/([\w-]+(?:\.[\w-]+)*\.[a-z0-9]+)$/
 // Vite names every bundled file with an eight character content hash.
@@ -121,9 +124,16 @@ export function webFiles(webRoot: string, assetRoot = webRoot) {
   // it on every start, so a release takes effect at the next load.
   async function shell(c: Context): Promise<Response> {
     if (reserved.test(c.req.path)) throw new Fault('not_found')
+    const shared = publicReport.test(c.req.path)
     const html = await readFile(join(webRoot, 'index.html')).catch(() => undefined)
     if (!html) throw new Fault('not_found')
     const etag = '"' + createHash('sha256').update(html).digest('base64url').slice(0, 32) + '"'
+    if (shared) {
+      c.header('Cache-Control', 'private, no-store')
+      c.header('X-Robots-Tag', 'noindex, nofollow')
+      c.header('Content-Type', 'text/html; charset=utf-8')
+      return c.body(html)
+    }
     c.header('Cache-Control', 'no-cache')
     c.header('ETag', etag)
     c.header('Content-Type', 'text/html; charset=utf-8')

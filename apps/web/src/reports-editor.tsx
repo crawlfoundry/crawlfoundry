@@ -212,7 +212,7 @@ function ReportLanguage({
 }
 
 function WebsiteReport() {
-  const { site, t, locale, search } = usePage()
+  const { site, t, locale, search, href } = usePage()
   const sources = useReportReadings()
   const [language, setLanguage] = useState<Locale>(locale)
   const [changes, setChanges] = useState(false)
@@ -294,16 +294,15 @@ function WebsiteReport() {
                       <summary>{t('rpEvidence')}</summary>
                       {reportWork(site, sources.readings).map(
                         ({ task, source, applied, checked }, index) => {
-                          const params = new URLSearchParams({
-                            site: site.workspaceId,
-                            task: task.packageId,
-                            zeit: search.zeit ?? '30',
-                          })
                           const date = checked ?? applied
                           return (
                             <a
                               key={task.packageId}
-                              href={'#/action?' + params.toString()}
+                              href={href('/action', {
+                                site: site.workspaceId,
+                                task: task.packageId,
+                                zeit: search.zeit ?? '30',
+                              })}
                               target="_blank"
                               rel="noopener noreferrer"
                             >

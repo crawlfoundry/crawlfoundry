@@ -7,7 +7,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AvailableBalance } from '@crawlfoundry/contracts/funds'
-import { ReportSchedule } from '@crawlfoundry/contracts/shared-reports'
+import {
+  CreatedPublicLink,
+  PublicLinks,
+  PublicReportResult,
+  ReportSchedule,
+} from '@crawlfoundry/contracts/shared-reports'
+import { Resolved, WorkspaceNumbers } from '@crawlfoundry/contracts/addresses'
+import { Client as Postgres } from 'pg'
 import { Dashboard, SiteCrawlStatus } from '@crawlfoundry/contracts/audit'
 import { local, type Local } from '../../tools/local.ts'
 import { ok } from '../features.ts'
@@ -248,5 +255,314 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
     assert.equal(view.schedule, null)
     // No site of the agency changed its revision or gained a crawl.
     assert.deepEqual(await revisions(), untouched)
+  })
+
+  // Readable addresses (ADR 0010): a slug only selects. A foreign or guessed slug,
+  // number or link answers exactly like a missing one.
+  const get = (client: Client, path: string, access?: string) =>
+    fetch(root + path, {
+      headers: {
+        cookie: client.cookie,
+        'X-Crawl-Session': client.data.identity.session,
+        ...(access ? { 'X-Crawl-Access': access } : {}),
+      },
+    })
+  const post = (client: Client, path: string, body: unknown, access?: string) =>
+    fetch(root + path, {
+      method: 'POST',
+      headers: {
+        cookie: client.cookie,
+        origin: t.origin,
+        'content-type': 'application/json',
+        'X-Crawl-Session': client.data.identity.session,
+        ...(access ? { 'X-Crawl-Access': access } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  const resolve = (client: Client, query: Record<string, string>) =>
+    get(client, '/resolve?' + new URLSearchParams(query).toString())
+  const orgStamp = (client: Client, organization: string) =>
+    client.data.directory?.organizations.find((row) => row.organizationId === organization)
+      ?.accessRevision ??
+    client.data.directory?.organizations[0]?.accessRevision ??
+    'missing'
+
+  await suite.test('slugs resolve only for members and foreign slugs look missing', async () => {
+    const own = owner.data.sites.find((row) => row.workspaceId === a)
+    assert.equal(own?.slug, 'garten-example')
+    assert.equal(own?.orgSlug, 'studio-nord')
+    assert.equal(
+      owner.data.directory?.organizations.find((row) => row.organizationId === org)?.slug,
+      'studio-nord',
+    )
+    const found = Resolved.parse(
+      await ok(await resolve(owner, { org: 'studio-nord', ws: 'garten-example' })),
+    )
+    assert.equal(found.workspaceId, a)
+    await alike(
+      'resolve foreign org',
+      await resolve(other, { org: 'studio-nord' }),
+      await resolve(other, { org: 'studio-nirgends' }),
+    )
+    await alike(
+      'resolve foreign site',
+      await resolve(other, { org: 'studio-nord', ws: 'garten-example' }),
+      await resolve(other, { org: 'studio-nord', ws: 'nirgends-example' }),
+    )
+    // Another customer of the same agency neither sees nor resolves site b.
+    await alike(
+      'resolve other customer',
+      await resolve(editor, { org: 'studio-nord', ws: 'radhaus-example' }),
+      await resolve(editor, { org: 'studio-nord', ws: 'nirgends-example' }),
+    )
+    await alike(
+      'resolve foreign operation',
+      await resolve(other, { operation: randomUUID() }),
+      await resolve(other, { operation: randomUUID() }),
+    )
+    await alike(
+      'resolve foreign job number',
+      await resolve(other, { org: 'studio-nord', job: '1' }),
+      await resolve(other, { org: 'studio-nirgends', job: '1' }),
+    )
+    await expectProblem(await fetch(root + '/resolve?org=studio-nord'), 401)
+  })
+
+  await suite.test(
+    'workspace numbers and slug changes deny foreign callers like unknown targets',
+    async () => {
+      WorkspaceNumbers.parse(
+        await ok(await get(owner, '/workspaces/' + a + '/numbers', revision(owner, a))),
+      )
+      await alike(
+        'numbers foreign org',
+        await get(other, '/workspaces/' + a + '/numbers', revision(other, c)),
+        await get(other, '/workspaces/' + randomUUID() + '/numbers', revision(other, c)),
+      )
+      await alike(
+        'numbers other customer',
+        await get(editor, '/workspaces/' + b + '/numbers', revision(editor, a)),
+        await get(editor, '/workspaces/' + randomUUID() + '/numbers', revision(editor, a)),
+      )
+      await alike(
+        'rename foreign site',
+        await post(other, '/workspaces/' + a + '/slug', { slug: 'fremd' }, revision(other, c)),
+        await post(
+          other,
+          '/workspaces/' + randomUUID() + '/slug',
+          { slug: 'fremd' },
+          revision(other, c),
+        ),
+      )
+      await alike(
+        'rename foreign org',
+        await post(
+          other,
+          '/organizations/' + org + '/slug',
+          { slug: 'fremd-org' },
+          orgStamp(other, org),
+        ),
+        await post(
+          other,
+          '/organizations/' + randomUUID() + '/slug',
+          { slug: 'fremd-org' },
+          orgStamp(other, org),
+        ),
+      )
+      // Only owners and admins change addresses.
+      const denied = await post(
+        reader,
+        '/workspaces/' + a + '/slug',
+        { slug: 'leser' },
+        revision(reader, a),
+      )
+      assert.ok([403, 404].includes(denied.status), 'reader rename: ' + denied.status)
+      await expectProblem(denied, denied.status)
+      // A reserved word and a taken slug are refused.
+      await expectProblem(
+        await post(owner, '/organizations/' + org + '/slug', { slug: 'api' }, orgStamp(owner, org)),
+        400,
+      )
+      await expectProblem(
+        await post(owner, '/workspaces/' + a + '/slug', { slug: 'radhaus-example' }, revision(owner, a)),
+        409,
+      )
+    },
+  )
+
+  await suite.test('an old slug redirects members only', async () => {
+    await ok(
+      await post(
+        owner,
+        '/organizations/' + org + '/slug',
+        { slug: 'studio-nord-neu' },
+        orgStamp(owner, org),
+      ),
+    )
+    const moved = Resolved.parse(
+      await ok(await resolve(owner, { org: 'studio-nord', ws: 'garten-example' })),
+    )
+    assert.equal(moved.org, 'studio-nord-neu')
+    assert.equal(moved.workspaceId, a)
+    await alike(
+      'old slug for a foreign caller',
+      await resolve(other, { org: 'studio-nord' }),
+      await resolve(other, { org: 'studio-nirgends' }),
+    )
+    // The old slug stays reserved, so no other organization can take it over.
+    const taken = await post(
+      other,
+      '/organizations/' + t.fixture.foreignOrg + '/slug',
+      { slug: 'studio-nord' },
+      orgStamp(other, t.fixture.foreignOrg),
+    )
+    await expectProblem(taken, 409)
+    // The owner can return to the old slug.
+    await ok(
+      await post(
+        owner,
+        '/organizations/' + org + '/slug',
+        { slug: 'studio-nord' },
+        orgStamp(owner, org),
+      ),
+    )
+  })
+
+  await suite.test('a public report link opens one frozen report and nothing else', async () => {
+    const admin = new Postgres({ connectionString: t.urls.migrate })
+    await admin.connect()
+    try {
+      const manage = (client: Client, workspace: string, path: string, body?: unknown) =>
+        body === undefined
+          ? get(
+              client,
+              '/workspaces/' + workspace + '/report-links/' + path,
+              revision(client, workspace) ?? revision(client, client.data.sites[0]?.workspaceId ?? ''),
+            )
+          : post(
+              client,
+              '/workspaces/' + workspace + '/report-links/' + path,
+              body,
+              revision(client, workspace) ?? revision(client, client.data.sites[0]?.workspaceId ?? ''),
+            )
+      const open = (body: unknown) =>
+        fetch(root + '/public/reports', {
+          method: 'POST',
+          headers: { origin: t.origin, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      const created = CreatedPublicLink.parse(
+        await ok(await manage(owner, a, reportId, { expiry: '90d', confirmed: true })),
+      )
+      assert.ok(created.expiresAt !== null && created.expiresAt > Date.now() + 89 * 86_400_000)
+      // The server stores only the hash of the secret.
+      const stored = await admin.query<{ secret_hash: string }>(
+        'SELECT secret_hash FROM app.public_report_link WHERE id=$1',
+        [created.id],
+      )
+      assert.notEqual(stored.rows[0]?.secret_hash, created.secret)
+      assert.doesNotMatch(JSON.stringify(stored.rows), new RegExp(created.secret))
+
+      const ready = await open({ id: created.id, secret: created.secret })
+      assert.equal(ready.headers.get('referrer-policy'), 'no-referrer')
+      assert.match(ready.headers.get('x-robots-tag') ?? '', /noindex/)
+      assert.match(ready.headers.get('cache-control') ?? '', /no-store/)
+      const body = PublicReportResult.parse(await ok(ready))
+      assert.equal(body.state, 'ready')
+      const text = JSON.stringify(body)
+      assert.doesNotMatch(text, /private-source/)
+      assert.doesNotMatch(text, new RegExp(a + '|' + org + '|' + reportId))
+
+      // Wrong secret, unknown link and another link's secret all look the same.
+      const second = CreatedPublicLink.parse(
+        await ok(await manage(owner, a, reportId, { expiry: '30d', confirmed: true })),
+      )
+      const missing = async (label: string, response: Response) => {
+        assert.equal(response.status, 404, label)
+        assert.equal(response.headers.get('referrer-policy'), 'no-referrer', label)
+        return (JSON.parse(await response.text()) as { error?: unknown }).error
+      }
+      const wrong = await missing('wrong secret', await open({ id: created.id, secret: second.secret }))
+      const unknown = await missing(
+        'unknown link',
+        await open({ id: 'AAAAAAAAAAAA', secret: created.secret }),
+      )
+      assert.equal(wrong, unknown)
+
+      // Management of links is site-bound like every other report route.
+      PublicLinks.parse(await ok(await manage(owner, a, reportId)))
+      await alike(
+        'links foreign org',
+        await manage(other, a, reportId),
+        await manage(other, randomUUID(), randomUUID()),
+      )
+      await alike(
+        'links of another site',
+        await manage(owner, b, reportId),
+        await manage(owner, b, randomUUID()),
+      )
+      await alike(
+        'create link other customer',
+        await manage(editor, b, reportId, { expiry: '30d', confirmed: true }),
+        await manage(editor, randomUUID(), randomUUID(), { expiry: '30d', confirmed: true }),
+      )
+      await alike(
+        'revoke foreign link',
+        await manage(other, c, reportId + '/revoke/' + created.id, {}),
+        await manage(other, c, reportId + '/revoke/AAAAAAAAAAAA', {}),
+      )
+      const readerCreate = await manage(reader, a, reportId, { expiry: '30d', confirmed: true })
+      assert.ok([403, 404].includes(readerCreate.status), 'reader creates link: ' + readerCreate.status)
+
+      // Revoked and expired links answer like missing ones.
+      await ok(await manage(owner, a, reportId + '/revoke/' + second.id, {}))
+      assert.equal(
+        await missing('revoked', await open({ id: second.id, secret: second.secret })),
+        unknown,
+      )
+      await admin.query(
+        'UPDATE app.public_report_link SET created_at=created_at-86400000,expires_at=created_at-60000 WHERE id=$1',
+        [created.id],
+      )
+      assert.equal(
+        await missing('expired', await open({ id: created.id, secret: created.secret })),
+        unknown,
+      )
+
+      // A password guards the report without revealing it.
+      const guarded = CreatedPublicLink.parse(
+        await ok(
+          await manage(owner, a, reportId, { expiry: 'never', password: 'geheim-123', confirmed: true }),
+        ),
+      )
+      assert.equal(guarded.expiresAt, null)
+      assert.deepEqual(
+        PublicReportResult.parse(await ok(await open({ id: guarded.id, secret: guarded.secret }))),
+        {
+          state: 'password',
+          retry: false,
+        },
+      )
+      assert.deepEqual(
+        PublicReportResult.parse(
+          await ok(await open({ id: guarded.id, secret: guarded.secret, password: 'falsch' })),
+        ),
+        { state: 'password', retry: true },
+      )
+      assert.equal(
+        PublicReportResult.parse(
+          await ok(await open({ id: guarded.id, secret: guarded.secret, password: 'geheim-123' })),
+        ).state,
+        'ready',
+      )
+      // Only the successful opening counted as a view.
+      const count = await admin.query<{ views: number }>(
+        'SELECT views FROM app.public_report_link WHERE id=$1',
+        [guarded.id],
+      )
+      assert.equal(count.rows[0]?.views, 1)
+    } finally {
+      await admin.end()
+    }
   })
 })

@@ -161,7 +161,7 @@ await test('backlinks keep the free example separate from website history, filte
   await click('Gespeicherte Stände')
   await dialog.getByRole('button', { name: 'Erste Auswahl' }).click()
   await visible('Erste Auswahl')
-  assert.ok(page.url().includes(earlier))
+  assert.match(new URL(page.url()).pathname, /\/backlinks\/analyses\/\d+$/, earlier)
   await visible('21 von 21 Links')
   const top = page.getByRole('table').locator('tbody tr').first().getByRole('button')
   assert.equal(await top.innerText(), 'https://verein.example/artikel-21')

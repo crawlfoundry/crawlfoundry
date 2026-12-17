@@ -46,11 +46,8 @@ export const UrlInput = AuditInput.extend({ urlId: UrlId })
 export type UrlInput = z.infer<typeof UrlInput>
 export const RunInfo = z.strictObject({
   summary: AuditSummary,
-  view: z
-    .string()
-    .regex(
-      /^\/#\/(?:lauf\?site=[a-f0-9-]{36}&job=[a-f0-9-]{36}&from=history|audit\?site=[a-f0-9-]{36}&report=[a-f0-9-]{36})$/,
-    ),
+  // Readable app path of the run (ADR 0010), relative to the installation's origin.
+  view: z.string().regex(/^\/o\/[a-z][a-z0-9-]{2,39}\/w\/[a-z0-9-]{1,100}\/audit\/runs\/[1-9]\d{0,9}$/),
   details: z.enum(['available', 'expired']),
   expiresAt: z.int().positive().nullable(),
   ruleVersion: z.int().positive().nullable(),

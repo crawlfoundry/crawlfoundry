@@ -33,10 +33,10 @@ await test('received HTML findings retain their identity and provenance without 
     await ok(await author.call('audits/' + before + '/details', undefined, site)),
   )
   const sourceHistory = WebsiteContext.parse(await ok(await author.call('context', undefined, site)))
-  assert.equal(
-    sourceHistory.recent[0]?.view,
-    '/#/lauf?site=' + site + '&job=' + recentJob + '&from=history',
+  const run = /^\/o\/studio-nord\/w\/[a-z0-9-]+\/audit\/runs\/(\d+)$/.exec(
+    sourceHistory.recent[0]?.view ?? '',
   )
+  assert.ok(run, sourceHistory.recent[0]?.view)
   const preview = await source.preview(ticket.code, site)
   assert.deepEqual(preview.blockers, [])
   assert.equal(preview.inventory.audits, 2)
@@ -60,7 +60,11 @@ await test('received HTML findings retain their identity and provenance without 
   const read = async (path: string) => ok(await direct(path))
   const context = WebsiteContext.parse(await read('context'))
   assert.equal(context.recent.length, 2)
-  assert.equal(context.recent[0]?.view, '/#/audit?site=' + site + '&report=' + after)
+  // The run keeps its number and now lives under the receiving organization.
+  assert.match(
+    context.recent[0]?.view ?? '',
+    new RegExp('^/o/atelier-west/w/[a-z0-9-]+/audit/runs/' + run[1] + '$'),
+  )
   const history = 'audits/' + before
   const outcome = AuditDetails.parse(await read(history + '/details'))
   assert.deepEqual(outcome, report)
@@ -68,7 +72,10 @@ await test('received HTML findings retain their identity and provenance without 
   const links = await read(history + '/insights?part=links')
   const findings = await read(history + '/findings')
   const urls = await read(history + '/urls')
-  const compared = Comparison.parse(await read(history + '/compare/' + after))
+  // One page holds every change. The order follows random url ids, so a default page
+  // of ten may end before a given finding.
+  const compared = Comparison.parse(await read(history + '/compare/' + after + '?limit=20'))
+  assert.equal(compared.changes.length, compared.total)
   assert.ok(compared.changes.some((c) => c.before?.rule === 'title_missing' && c.state === 'fixed'))
   const examined = JSON.stringify([current, context, outcome, overview, links, findings, urls, compared])
   for (const secret of [

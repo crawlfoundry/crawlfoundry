@@ -247,6 +247,10 @@ export const files = [
   'render_sampling.sql',
   'rule_set_eleven.sql',
   'session_lifetime.sql',
+  'address_slugs.sql',
+  'public_report_links.sql',
+  'crawl_hosts.sql',
+  'rule_set_twelve.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

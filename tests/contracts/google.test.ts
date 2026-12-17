@@ -59,7 +59,12 @@ await test('Google authorization is single-use, scoped and separate from the web
     const response = await owner.callback(query)
     assert.equal(response.status, 303)
     const redirect = response.headers.get('location') ?? ''
-    assert.ok(redirect.startsWith('/#/uebersicht?site=' + a))
+    // The readable overview address of site a (ADR 0010), never its UUID.
+    assert.match(
+      redirect,
+      /^\/o\/studio-nord\/w\/garten-example\/overview\/(?:search|visitors)\?google=/,
+    )
+    assert.ok(!redirect.includes(a))
     assert.doesNotMatch(redirect, /state|code|private|fixture/)
     return new URLSearchParams(redirect.split('?')[1]).get('google')
   }

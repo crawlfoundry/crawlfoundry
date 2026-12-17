@@ -787,3 +787,43 @@ export function workPart(
     },
   }
 }
+
+// Public report links (ADR 0010): /r/<id>#<secret>. The secret travels only in the
+// fragment and in a POST body. The server stores its SHA-256 digest.
+export const PublicLinkId = z.string().regex(/^[A-Za-z0-9_-]{12}$/)
+export const PublicLinkSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+export const PublicLinkExpiry = z.enum(['30d', '90d', '1y', 'never'])
+export type PublicLinkExpiry = z.infer<typeof PublicLinkExpiry>
+export const publicLinkDays = { '30d': 30, '90d': 90, '1y': 365, never: null } as const
+export const PublicLinkPassword = z.string().min(8).max(200)
+export const PublicLinkInfo = z.strictObject({
+  id: PublicLinkId,
+  createdAt: z.int().positive(),
+  expiresAt: z.int().positive().nullable(),
+  revokedAt: z.int().positive().nullable(),
+  views: z.int().nonnegative(),
+  lastViewedAt: z.int().positive().nullable(),
+  password: z.boolean(),
+})
+export type PublicLinkInfo = z.infer<typeof PublicLinkInfo>
+export const PublicLinks = z.strictObject({ items: z.array(PublicLinkInfo).max(50) })
+export const CreatePublicLink = z.strictObject({
+  expiry: PublicLinkExpiry,
+  password: PublicLinkPassword.optional(),
+  confirmed: z.literal(true),
+})
+export type CreatePublicLink = z.infer<typeof CreatePublicLink>
+export const CreatedPublicLink = PublicLinkInfo.extend({ secret: PublicLinkSecret })
+export type CreatedPublicLink = z.infer<typeof CreatedPublicLink>
+export const OpenPublicReport = z.strictObject({
+  id: PublicLinkId,
+  secret: PublicLinkSecret,
+  password: z.string().min(1).max(200).optional(),
+})
+export type OpenPublicReport = z.infer<typeof OpenPublicReport>
+// Unknown, revoked, expired, foreign and wrong secrets all answer not_found.
+export const PublicReportResult = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('password'), retry: z.boolean() }),
+  z.strictObject({ state: z.literal('ready'), report: ReportPreview }),
+])
+export type PublicReportResult = z.infer<typeof PublicReportResult>

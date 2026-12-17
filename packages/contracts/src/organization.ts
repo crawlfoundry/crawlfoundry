@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { OrganizationId, WorkspaceId, Identity, Site, Revision } from './access.ts'
 import { Setup } from './session.ts'
 import { WebsiteDomain } from './settings.ts'
+import { OrgSlug } from './slugs.ts'
 
 const Name = Setup.shape.organization
 const Access = Site.shape.accessRevision
@@ -21,6 +22,7 @@ export const Organization = z.strictObject({
   level: Level,
   billing: z.boolean(),
   solo: z.boolean(),
+  slug: OrgSlug.optional(),
 })
 export type Organization = z.infer<typeof Organization>
 export const Directory = z.strictObject({

@@ -94,6 +94,8 @@ export { admitRankings } from './rank-campaigns.ts'
 export { keywordOrderService } from './keyword-orders.ts'
 export * as pricing from './pricing.ts'
 export * as sharedReports from './shared-reports.ts'
+export * as addresses from './addresses.ts'
+export * as reportLinks from './report-links.ts'
 
 export { organizationService } from './organizations.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'

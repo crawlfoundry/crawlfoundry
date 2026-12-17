@@ -48,7 +48,8 @@ const publicHost = (host: string) =>
 export const PublicHttpsOrigin = siteOrigin('https:', publicHost)
 // Rule set 10. The origin of an external link target a status check may request:
 // a public name over HTTPS or HTTP on the default port. Never an IP literal.
-export const LinkOrigin = z.union([PublicHttpsOrigin, siteOrigin('http:', publicHost)])
+export const PlainHttpOrigin = siteOrigin('http:', publicHost)
+export const LinkOrigin = z.union([PublicHttpsOrigin, PlainHttpOrigin])
 export const Slot = z.int().min(0).max(31)
 export function previewNetwork(slot: number) {
   const ip = (n: number) => '93.184.216.' + (Slot.parse(slot) * 8 + n)
@@ -225,15 +226,25 @@ export const assetRequestWindow = 600_000
 
 // Rule set 10. Status checks of external link targets. Each distinct target is
 // requested at most once per run (HEAD, then a GET closed after the headers),
-// without robots.txt, at one request per second and host, ten hosts at a time.
-// The checks run as their own phase after the page crawl and before publication.
-// A typical site links a few hundred distinct external targets on many hosts.
-// 2,000 covers large sites and fits the ten minute window. Each host still gets
-// one request per second at most. Further targets stay unchecked and are counted.
+// without robots.txt, one request at a time per host, sixteen hosts at a time and
+// the hosts with the most targets first. The checks run as their own phase after the
+// page crawl and before publication. A typical site links a few hundred distinct
+// external targets on many hosts, often a few hundred on one documentation host.
+// Each host starts at one request per second and rises like the crawl rate up to
+// externalLinkRate while it answers within a second and without server errors. A
+// slow answer, a timeout or a 5xx returns it to one, a 429 or 503 pauses it. A
+// target first gets externalLinkTimeout per hop, targets without an answer are asked
+// once more at the end with externalLinkRetryTimeout. The phase ends after
+// externalLinkWindow, further targets stay unchecked and are counted.
 export const externalLinkLimit = 2000
-export const externalLinkWindow = 600_000
-export const externalLinkHosts = 10
-export const externalLinkTimeout = 10_000
+export const externalLinkWindow = 240_000
+export const externalLinkHosts = 16
+export const externalLinkRate = 3
+export const externalLinkTimeout = 5_000
+export const externalLinkRetryTimeout = 15_000
+// Definite answers (ok, broken, permanent redirect) are reused by later runs of the
+// same organization for this long (external-links.ts, in the worker's memory only).
+export const externalLinkReuse = 86_400_000
 // Redirects followed per target. Every hop is a new, separately validated request.
 export const externalLinkHops = 3
 // Distinct external targets the parser keeps per page for the check. Addresses
@@ -411,7 +422,9 @@ export function withinCrawl(scope: CrawlScope | undefined, path: string, resourc
 // 'robots' returns the Sitemap lines of the robots.txt the gateway already read.
 // 'link' (rule set 10) reads only the status of one external link target, see
 // externalLinkLimit. Its origin is the target's, never the audited site.
-const Resource = z.enum(['script', 'sitemap', 'asset', 'image', 'robots', 'link']).optional()
+// 'probe' (rule set 12) reads the status and Location of one page of a crawled host
+// over plain http, within that origin's robots.txt, never followed (http-probe.ts).
+const Resource = z.enum(['script', 'sitemap', 'asset', 'image', 'robots', 'link', 'probe']).optional()
 // Only renderer scripts, sitemaps and the robots.txt sitemap list may lie outside
 // the include rules. Pages and asset status requests stay within them.
 export function includeExempt(resource: z.infer<typeof Resource>) {
@@ -443,27 +456,34 @@ export const FetchJob = z
         linkPath(path, origin) === path
       : !CrawlPath.safeParse(path).success
         ? false
-        : (!resource && !scope) ||
-          (!!binding &&
+        : resource === 'probe'
+          ? !!binding &&
             'kind' in binding &&
             !verification &&
-            PublicHttpsOrigin.safeParse(origin).success &&
-            (!resource ||
-              (resource === 'asset'
-                ? AssetRequestPath.safeParse(path).success
-                : resource === 'image'
-                  ? ImageRequestPath.safeParse(path).success && !scope
-                  : resource === 'script'
-                    ? /\.m?js$/i.test(pathOnly(path))
-                    : resource === 'robots'
-                      ? path === '/robots.txt'
-                      : // A sitemap may have any local path robots.txt names.
-                        path !== '/robots.txt')) &&
-            // Pages and renderer scripts may carry a normalized query (pageQuery).
-            (resource && resource !== 'script'
-              ? localLink(path, origin, '/')
-              : pageLink(path, origin, '/')) === path &&
-            withinCrawl(scope, path, includeExempt(resource))),
+            !scope &&
+            PlainHttpOrigin.safeParse(origin).success &&
+            pageLink(path, origin, '/') === path
+          : (!resource && !scope) ||
+            (!!binding &&
+              'kind' in binding &&
+              !verification &&
+              PublicHttpsOrigin.safeParse(origin).success &&
+              (!resource ||
+                (resource === 'asset'
+                  ? AssetRequestPath.safeParse(path).success
+                  : resource === 'image'
+                    ? ImageRequestPath.safeParse(path).success && !scope
+                    : resource === 'script'
+                      ? /\.m?js$/i.test(pathOnly(path))
+                      : resource === 'robots'
+                        ? path === '/robots.txt'
+                        : // A sitemap may have any local path robots.txt names.
+                          path !== '/robots.txt')) &&
+              // Pages and renderer scripts may carry a normalized query (pageQuery).
+              (resource && resource !== 'script'
+                ? localLink(path, origin, '/')
+                : pageLink(path, origin, '/')) === path &&
+              withinCrawl(scope, path, includeExempt(resource))),
   )
 export type FetchJob = z.infer<typeof FetchJob>
 export const FetchFailure = z.enum([
@@ -575,6 +595,9 @@ export const Fetched = z.discriminatedUnion('ok', [
       // Rule set 10. Only the status of an external link target and, for a redirect,
       // its Location for the next separately checked hop. Never stored.
       link: z.literal(true).optional(),
+      // Rule set 12. Only the status and Location of one plain http page of a crawled
+      // host (resource 'probe'). The service never follows it and reads no body.
+      probe: z.literal(true).optional(),
       location: z.string().min(1).max(2048).optional(),
       // Milliseconds of the final request. Security headers of a page as a bit mask:
       // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
@@ -601,11 +624,12 @@ export const Fetched = z.discriminatedUnion('ok', [
             v.headers === undefined)) &&
         (v.headers === undefined || (v.status === 200 && !v.asset)) &&
         (v.response === undefined || (v.headers !== undefined && !v.image)) &&
-        (!v.location || (!!v.link && v.status >= 300 && v.status < 400)) &&
+        (!v.location || ((!!v.link || !!v.probe) && v.status >= 300 && v.status < 400)) &&
+        (!v.probe || (!v.link && !v.asset && v.headers === undefined && !v.image)) &&
         (v.link
           ? !v.asset && v.headers === undefined && !v.image
           : CrawlPath.safeParse(v.path).success) &&
-        (v.asset || v.link
+        (v.asset || v.link || v.probe
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200
             ? new TextEncoder().encode(v.html).byteLength <= pageHtmlBytes

@@ -17,7 +17,12 @@ import { Pages, RemoveDocument, useDocument, useBrowse } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { useOverviewData } from './overview-sources.ts'
 import { ReportPage } from './shared-reports-document.tsx'
-import { ReleasedPreview, ReportRelease, type ShowRelease } from './shared-reports-manage.tsx'
+import {
+  PublicReportLinks,
+  ReleasedPreview,
+  ReportRelease,
+  type ShowRelease,
+} from './shared-reports-manage.tsx'
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
 import { periodLabel } from './reports-data.ts'
 import { examples, exampleReport, type Example } from './reports-examples.ts'
@@ -347,6 +352,7 @@ function Actions({
         </Button>
       )}
       {!draft && <ReportRelease record={record} preview={preview} />}
+      {!draft && <PublicReportLinks record={record} />}
       <ScheduleButton record={record} />
       <RemoveDocument record={record} done={() => openSite(site, '/berichte')} />
       <Button variant="primary" onClick={() => window.print()}>

@@ -37,7 +37,7 @@ await test('personal profile, security, language and theme work across two indep
     const main = page.getByRole('main')
     const click = (name: string) => main.getByRole('button', { name, exact: true }).click()
     const text = (value: string) => main.getByText(value, { exact: true }).waitFor()
-    await page.goto(t.origin + '/#/konto')
+    await page.goto(t.origin + '/account')
     await text(credentials.email)
     await verifyLayout(page, 'Account profile')
     await accessibility(page)
@@ -73,10 +73,14 @@ await test('personal profile, security, language and theme work across two indep
       const submitted = page.waitForRequest(address)
       await click('Speichern')
       await submitted
-      await page.goto(t.origin + '/#/dashboard')
+      // Readable paths load a new document on goto, so leave and return inside the app.
+      await page.getByRole('button', { name: 'Crawl Foundry', exact: true }).click()
       await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
-      await page.goto(t.origin + '/#/konto')
+      assert.equal(new URL(page.url()).pathname, '/')
+      // Browser history returns without a new document as well.
+      await page.goBack()
       await name.waitFor()
+      assert.equal(new URL(page.url()).pathname, '/account')
       assert.equal(await name.inputValue(), 'Mareike')
     } finally {
       reopened.resolve()

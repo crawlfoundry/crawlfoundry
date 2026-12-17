@@ -15,8 +15,9 @@ import { local } from '../../tools/local.ts'
 // A synthetic public site. Listed paths wait until the run is stopped.
 function site(hang: ReadonlySet<string>) {
   const requests: string[] = []
-  const fetch: FetchPage = ({ path }, signal) => {
-    requests.push(path)
+  // The rule set 12 http probe of the homepage is no page request.
+  const fetch: FetchPage = ({ path, resource }, signal) => {
+    if (resource !== 'probe') requests.push(path)
     if (hang.has(path))
       return new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })

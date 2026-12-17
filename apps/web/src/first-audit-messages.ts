@@ -355,6 +355,7 @@ export const firstAuditMessages = {
   crRenderAuto: ['Automatisch je Vorlage', 'Automatic per template'],
   crRenderAll: ['Alle Seiten', 'All pages'],
   crRenderOff: ['Aus', 'Off'],
+  crSubdomains: ['Subdomains von {domain} einbeziehen', 'Include subdomains of {domain}'],
   crOwner: ['Inhaber bestätigt', 'Owner confirmed'],
   crOffline: ['Der Abrufdienst ist nicht erreichbar.', 'The fetch service is unavailable.'],
   crNoSite: [

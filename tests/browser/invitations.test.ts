@@ -136,12 +136,14 @@ await test('invitation links open privately and end at the appropriate organizat
     )
     assert.deepEqual(leaks, [])
   }
+  // Organization pages live under the readable organization address (ADR 0010).
+  const orgPaths: Record<string, string> = {
+    '/org': '/o/studio-nord',
+    '/org/berichte': '/o/studio-nord/reports',
+    '/org/guthaben': '/o/studio-nord/funds',
+  }
   async function destination(page: Page, path: string, heading: string | RegExp) {
-    await page.waitForURL(
-      (url) =>
-        url.hash.split('?')[0] === '#' + path &&
-        new URLSearchParams(url.hash.split('?')[1]).get('org') === t.fixture.org,
-    )
+    await page.waitForURL((url) => url.pathname === orgPaths[path] && !url.hash)
     await page.getByRole('heading', { name: heading, exact: true }).waitFor()
     await privatePage(page)
     await verifyLayout(page, path)
@@ -155,7 +157,8 @@ await test('invitation links open privately and end at the appropriate organizat
         const page = await recipient(true)
         await page.goto(link(token))
         await button(page, 'Konto wechseln').waitFor()
-        assert.equal(new URL(page.url()).hash, '#/einladung')
+        // An old invitation link lands on /invite with the token gone from the address.
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/invite')
         assert.equal(await button(page, 'Einladung annehmen').count(), 0)
         assert.equal(await page.locator('input').count(), 0)
         await privatePage(page)
@@ -295,7 +298,8 @@ await test('invitation links open privately and end at the appropriate organizat
         try {
           await register(page, 'Zweites Konto', password)
           await submit.requested
-          await page.goto(link(first))
+          // A new link in the same tab: same document, so the earlier request still completes.
+          await page.goto(t.origin + '/invite#' + first)
           await page.getByText(/Eingeladen ist first@invites/).waitFor()
         } finally {
           submit.release()
@@ -306,7 +310,8 @@ await test('invitation links open privately and end at the appropriate organizat
           .or(page.getByRole('heading', { name: 'Studio Nord', exact: true }))
           .first()
           .waitFor()
-        assert.equal(new URL(page.url()).hash, '#/einladung')
+        // An old invitation link lands on /invite with the token gone from the address.
+        assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, '/invite')
         await button(page, 'Konto wechseln').waitFor()
         await page.getByText(/Eingeladen ist first@invites/).waitFor()
         await privatePage(page)

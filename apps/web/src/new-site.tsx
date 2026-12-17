@@ -5,6 +5,7 @@ import { errorLabel, RequestError, workspaceApi } from './api.ts'
 import { DomainHint, revealAddedSite } from './first-audit.tsx'
 import { groups, usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
+import { currentAddress } from './paths.ts'
 
 export function NewSite() {
   const page = usePage()
@@ -35,7 +36,7 @@ export function NewSite() {
     if (!normalized.success || !target || busy || existing) return
     setBusy(true)
     setError(undefined)
-    const previousHash = location.hash
+    const previousHash = currentAddress()
     const { session } = data.identity
     workspaceApi(session, target)
       .register({ organizationId: target.organizationId, domain: normalized.data, confirmed: true })

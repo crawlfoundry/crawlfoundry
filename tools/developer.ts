@@ -243,5 +243,8 @@ run().catch((error: unknown) => {
     'Local development stopped.',
     error instanceof Error ? error.name : 'Check the private data directory.',
   )
+  // The message can name private data, so it stays opt-in for the person at the keyboard.
+  if (process.env.CF_DEV_TRACE === '1') console.error(error
+  )
   process.exitCode = 1
 })

@@ -66,6 +66,8 @@ async function inspect(tx: Tx, lease: Lease) {
       publicApprovalId: operations.publicHttpsApprovalId,
       sampleTitle: workspaces.sampleTitle,
       sampleDescription: workspaces.sampleDescription,
+      // Plan 13a. The member chose to include subdomains (crawl_hosts.sql).
+      subdomains: sql<boolean>`coalesce(jobs.crawl_subdomains(${operations.id}), false)`,
       organizationId: operations.organizationId,
       accessRevision: operations.accessRevision,
       resultId: operations.resultId,
@@ -91,7 +93,16 @@ async function inspect(tx: Tx, lease: Lease) {
     (!(input.render || input.sitemap || input.scope || input.assets) ||
       (job.publicApprovalId !== null && job.approvalId === null)) &&
     // Resource status runs only for a free, owner-confirmed single public run.
-    (!input.assets || job.price === 0)
+    (!input.assets || job.price === 0) &&
+    // Subdomains belong only to a free, owner-confirmed public HTML crawl of links.
+    (!job.subdomains ||
+      (job.publicApprovalId !== null &&
+        job.approvalId === null &&
+        job.price === 0 &&
+        input.mode === 'http' &&
+        !input.render &&
+        !input.packageId &&
+        !input.crawl))
   return { ...job, allowed: permitted, started: job.started, input }
 }
 export type LeasedJob = Awaited<ReturnType<typeof inspect>>

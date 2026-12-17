@@ -27,6 +27,8 @@ import type { Renderer } from '@crawlfoundry/contracts/render'
 import { crawlPulseEvery, type CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { assetStatus } from './asset-status.ts'
 import { externalStatus } from './external-links.ts'
+import { httpStatus } from './http-probe.ts'
+import { siteHostLimit, subdomainOf } from '@crawlfoundry/contracts/site-hosts'
 import { sitemapDiscovery } from './sitemap.ts'
 import { collectRendered } from './render-run.ts'
 import { RenderDenied, renderCrawl } from './render-crawl.ts'
@@ -145,6 +147,37 @@ export function samples(
             : !PreviewOrigin.safeParse(origin).success)
         )
           return { id, effectId, failure: 'denied' }
+        // Plan 13a. Further https hosts below the workspace host, at most siteHostLimit
+        // with the run's own host. Only a confirmed public HTML crawl of links includes
+        // them, and the gateway still resolves each name to public addresses only.
+        const subdomains =
+          !!target.subdomains &&
+          approved &&
+          approvalId == null &&
+          !input.render &&
+          !input.packageId &&
+          !input.crawl
+        const included = new Set<string>()
+        const includes = (host: string) => {
+          if (!subdomains || !subdomainOf(host, target.domain)) return false
+          if (included.has(host)) return true
+          if (included.size >= siteHostLimit - 1) return false
+          included.add(host)
+          return true
+        }
+        // Every request names an origin of this website: the workspace host or its www
+        // twin over https, an included subdomain, or the plain http twin of one of
+        // them for the rule set 12 check.
+        const bare = target.domain.replace(/^www\./, '')
+        const ownHost = (host: string) => host === bare || host === 'www.' + bare
+        const allowedOrigin = (value: string, resource?: string) => {
+          if (!approved) return value === origin
+          const url = URL.parse(value)
+          if (!url || url.port || url.pathname !== '/') return false
+          // A journal replay continues with hosts an earlier attempt found.
+          const known = ownHost(url.hostname) || includes(url.hostname)
+          return url.protocol === (resource === 'probe' ? 'http:' : 'https:') && known
+        }
         // A series of network failures in a row means the host is gone. It also stops
         // optional resources and the remaining requests of a sitemap fallback. A
         // single slow page never does (the crawl retries and stores it as failed).
@@ -152,15 +185,21 @@ export function samples(
         const permitted: FetchPage = async (request, signal) => {
           if (!(await canFetch())) return { ok: false, reason: 'denied' }
           signal.throwIfAborted()
+          if (!allowedOrigin(request.origin, request.resource)) return { ok: false, reason: 'denied' }
           if (failures >= failureStreakLimit * (retryPauses.length + 1))
             return { ok: false, reason: 'unreachable' }
           if (!withinCrawl(input.scope, request.path, includeExempt(request.resource)))
             return { ok: false, reason: 'unsupported' }
+          const probe = request.resource === 'probe'
           const response = await fetch(
-            binding ? { ...request, binding, ...(input.scope && { scope: input.scope }) } : request,
+            binding
+              ? { ...request, binding, ...(input.scope && !probe && { scope: input.scope }) }
+              : request,
             signal,
             canFetch,
           )
+          // A further host or an http probe never ends the run (crawl.ts drops a failing host).
+          if (approved && (probe || !ownHost(new URL(request.origin).hostname))) return response
           failures =
             !response.ok &&
             (response.reason === 'unreachable' ||
@@ -241,6 +280,7 @@ export function samples(
                     stopAt: crawl?.stopAt,
                     pulse,
                   }),
+                ...(subdomains && { hosts: includes }),
                 // A confirmed public host gets parallel requests within the gateway pool.
                 ...(approved && {
                   parallel: hostConnections(process.env.CF_CRAWL_CONNECTIONS),
@@ -298,6 +338,18 @@ export function samples(
           if (!checked) return { id, effectId, failure: 'denied' }
           details = checked
         }
+        // Rule set 12. The plain http addresses of the crawled hosts, once per run.
+        if (own && !input.render && !input.packageId && 'http' in result && result.http) {
+          details = await httpStatus(
+            effectId,
+            crawlOrigin,
+            details,
+            result.http,
+            permitted,
+            signal,
+            crawl?.stopAt,
+          )
+        }
         // Rule set 10. Every confirmed public HTML crawl checks its external links once.
         if (own && !input.render && !input.packageId && 'external' in result && result.external) {
           // A stop during the checks keeps the HTML result as a checkpoint.
@@ -331,6 +383,7 @@ export function samples(
             signal,
             crawl?.stopAt,
             phase,
+            target.organizationId,
           )
           await writing
           details = checked

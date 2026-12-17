@@ -104,7 +104,9 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   assert.equal(await page.getByText(sample, { exact: true }).count(), 0)
   await screens('action-impact')
   await page.locator('.ac-evidence').click()
-  assert.ok(page.url().includes(task.packageId))
+  // The package appears by its number in the readable address.
+  await page.waitForURL(/\/actions\/packages\/\d+$/)
+  assert.ok(!page.url().includes(task.packageId))
   await visible('Pflanzen im Sommer')
   await page.goBack()
   await visible('Wochenblatt')

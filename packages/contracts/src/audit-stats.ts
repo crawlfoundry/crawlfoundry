@@ -290,7 +290,6 @@ const comparableRules: [first: number, last: number, rules: string[]][] = [
     [
       'external_link_broken',
       'external_link_redirect',
-      'external_link_insecure',
       'external_anchor_empty',
       'link_environment',
       'link_redirect_broken',
@@ -306,6 +305,19 @@ const comparableRules: [first: number, last: number, rules: string[]][] = [
       'hreflang_canonical',
       'dom_large',
       'sitemap_missing',
+    ],
+  ],
+  // Rule set 12 counts links to the site itself over http as link_http_internal.
+  [10, 11, ['external_link_insecure']],
+  [
+    11,
+    ruleVersion,
+    [
+      'rendered_content_delta',
+      'rendered_metadata_delta',
+      'rendered_links_delta',
+      'render_script_error',
+      'render_resource_blocked',
     ],
   ],
 ]

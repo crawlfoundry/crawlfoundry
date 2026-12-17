@@ -4,6 +4,7 @@ import { StoredAppearance } from '@crawlfoundry/contracts/account'
 import { Directory } from '@crawlfoundry/contracts/organization'
 import { Site, WorkspaceId, OrganizationId } from '@crawlfoundry/contracts/access'
 import { StorageError, identifier, type Tx } from './connection.ts'
+import { Slugs } from './addresses.ts'
 
 const scopeShape = z.strictObject({
   actor: identifier,
@@ -16,6 +17,9 @@ const scopeShape = z.strictObject({
   stamp: Site.shape.accessRevision,
   writable: z.boolean(),
   revision: Site.shape.revision,
+  // Readable address parts. Only the session payload carries them (ADR 0010).
+  slug: Site.shape.slug,
+  orgSlug: Site.shape.orgSlug,
 })
 export type Scope = z.infer<typeof scopeShape>
 export function site(scope: Scope): Site {
@@ -27,6 +31,8 @@ export function site(scope: Scope): Site {
     revision: scope.revision,
     accessRevision: scope.stamp,
     canStart: scope.writable,
+    ...(scope.slug && { slug: scope.slug }),
+    ...(scope.orgSlug && { orgSlug: scope.orgSlug }),
   }
 }
 export async function listScopes(tx: Tx, id?: WorkspaceId) {
@@ -41,12 +47,27 @@ export async function sessionScope(tx: Tx) {
   const result =
     await tx.execute(sql`SELECT app.directory() AS directory,app.personal_appearance() AS appearance,
     coalesce((SELECT jsonb_agg(s ORDER BY s.organization,s.domain,s.site)
-      FROM app.sites(NULL) s),'[]'::jsonb) AS scopes`)
+      FROM app.sites(NULL) s),'[]'::jsonb) AS scopes,app.address_slugs() AS slugs`)
   const row = result.rows[0]
   if (!row?.directory) throw new StorageError('forbidden')
+  const names = Slugs.parse(row.slugs)
+  const directory = Directory.parse(row.directory)
   return {
-    directory: Directory.parse(row.directory),
-    scopes: z.array(scopeShape).parse(row.scopes),
+    directory: {
+      ...directory,
+      organizations: directory.organizations.map((o) => {
+        const slug = names.organizations[o.organizationId]
+        return slug ? { ...o, slug } : o
+      }),
+    },
+    scopes: z
+      .array(scopeShape)
+      .parse(row.scopes)
+      .map((s) => {
+        const slug = names.sites[s.site]
+        const orgSlug = names.organizations[s.org]
+        return { ...s, ...(slug && { slug }), ...(orgSlug && { orgSlug }) }
+      }),
     appearance: StoredAppearance.nullable().parse(row.appearance),
   }
 }
