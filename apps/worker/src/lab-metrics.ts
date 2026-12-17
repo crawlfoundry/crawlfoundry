@@ -85,13 +85,25 @@ export async function storePerformance(
       const reused = await auditPerformance.startLab(db, operationId, effectId, sample)
       if (!reused) return
       const missing = sample.filter((path) => !reused.includes(path))
+      // Rule set 13. Desktop after mobile for the pages this run measures. Reused mobile
+      // results keep their own run's desktop values.
       const lab = missing.length
         ? await measureLabRun(labClient, capture.origin, missing, signal, {
             contact: process.env.CF_CRAWL_CONTACT,
             onPage: (path, page) => auditPerformance.storeLabPage(db, operationId, effectId, path, page),
+            desktop: true,
+            onDesktop: (path, page) =>
+              auditPerformance.storeLabPage(db, operationId, effectId, path, page, 'desktop'),
           })
         : { browser: null, state: 'measured' as const, pages: [] }
-      await auditPerformance.storeLab(db, operationId, effectId, lab)
+      // The desktop state is stored while the run still counts as running.
+      if ('desktop' in lab && lab.desktop)
+        await auditPerformance.storeDesktopLab(db, operationId, effectId, lab.desktop.state)
+      await auditPerformance.storeLab(db, operationId, effectId, {
+        browser: lab.browser,
+        state: lab.state,
+        pages: lab.pages,
+      })
     })().catch(onError)
     running.add(task)
     void task.finally(() => running.delete(task)).catch(() => undefined)

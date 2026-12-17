@@ -257,7 +257,8 @@ const scoreBuckets = [
 ] as const
 
 function useLabDetails(auditId: AuditId, rows: PerformanceRow[]) {
-  const { client, site, generation } = usePage()
+  const { client, site, generation, search } = usePage()
+  const device = search.device === 'desktop' ? { device: 'desktop' as const } : {}
   return useQueries({
     queries: rows.map((row) => ({
       queryKey: [
@@ -268,10 +269,10 @@ function useLabDetails(auditId: AuditId, rows: PerformanceRow[]) {
         site.revision,
         'audit-performance',
         auditId,
-        { part: 'page', urlId: row.urlId },
+        { part: 'page', urlId: row.urlId, ...device },
       ],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        client.performance(auditId, { part: 'page', urlId: row.urlId }, signal),
+        client.performance(auditId, { part: 'page', urlId: row.urlId, ...device }, signal),
       gcTime: 0,
       retry: false,
     })),
@@ -279,7 +280,7 @@ function useLabDetails(auditId: AuditId, rows: PerformanceRow[]) {
 }
 
 function LabCharts({ auditId }: { auditId: AuditId }) {
-  const { t, locale, site, openSite } = usePage()
+  const { t, locale, site, openSite, search } = usePage()
   const pages = usePerformance(auditId, { part: 'pages', lab: '1', sort: 'score' })
   const summary = usePerformance(auditId, { part: 'summary' })
   const rows = (pages.data?.rows ?? []).filter((row) => row.lab?.state === 'measured')
@@ -358,8 +359,13 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
         }))
         .sort((a, b) => b.value - a.value)
     : []
+  // Rule set 13. A desktop view without a full desktop pass says so once.
+  const desktopState = search.device === 'desktop' ? summary.data?.summary.lab.desktop : undefined
   return (
     <>
+      {desktopState && desktopState !== 'measured' && (
+        <Notice icon="audit" tone="amber" title={t(`dvLabDesktop_${desktopState}`)} />
+      )}
       <div className="as-grid three">
         <Panel className="as-distribution" title={t('pfScoreSpread')}>
           <Columns rows={scores} total={rows.length} label={t('pfScoreSpread')} />

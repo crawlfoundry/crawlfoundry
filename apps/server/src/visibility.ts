@@ -1,11 +1,11 @@
 import { visibilityService } from '@crawlfoundry/core'
-import type { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Database } from '@crawlfoundry/database'
 
 type VisibilityConfig = Parameters<typeof visibilityService>[1]
 
 // Scheduled visibility runner for configured local or operator-licensed AI providers.
-export function visibilityJobs(db: Database, config?: VisibilityConfig, supplier?: MarketSupplier) {
+export function visibilityJobs(db: Database, config?: VisibilityConfig, supplier?: SupplierSource) {
   const service = visibilityService(db, config, supplier)
   const halt = new AbortController()
   let running: Promise<void> | undefined
@@ -27,9 +27,14 @@ export function visibilityJobs(db: Database, config?: VisibilityConfig, supplier
 
   return {
     ...service,
-    attachSupplier(next?: MarketSupplier) {
+    attachSupplier(next?: SupplierSource) {
       service.attachSupplier(next)
       if (next) ensureTimer()
+    },
+    // Installation settings change without a restart.
+    configure(...args: Parameters<typeof service.configure>) {
+      service.configure(...args)
+      ensureTimer()
     },
     async close() {
       halt.abort()

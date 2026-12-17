@@ -1,9 +1,10 @@
-// Permanent cross-tenant matrix (ADR 0010). Thirty foreign accesses through the core
+// Permanent cross-tenant matrix (ADR 0010). Forty-three foreign accesses through the core
 // functions on a real RLS database: a foreign organization, another site of the same
-// agency, restricted members, a site-bound durable grant and a stale access stamp.
+// agency, restricted members, a site-bound durable grant, a stale access stamp, shared
+// schedules (run now, quota) and the installation providers.
 // Foreign and random IDs must give the same denial, so no answer reveals existence.
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import {
   startSiteCrawl,
@@ -18,10 +19,15 @@ import {
   organizationAudits,
   getOperation,
   sharedReports,
+  automationService,
+  storeDocument,
 } from '@crawlfoundry/core'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { ScheduleId } from '@crawlfoundry/contracts/automation'
 import { processAudit } from '@crawlfoundry/core/worker'
+import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { auditImagePreview, imagePreviewGuard } from '@crawlfoundry/core/audit-image'
-import { work, type Principal } from '@crawlfoundry/database'
+import { listScopes, work, type Principal } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { AuditId, type UrlId, type WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -186,13 +192,92 @@ await test('cross-tenant matrix: foreign org, foreign site within agency, object
     // 5. Stale view stamp (expectedAccess from an older authorization)
     const owner2 = { ...(owner as Extract<Principal, { kind: 'session' }>), expectedAccess: 'stale' }
     await denied('owner with stale access stamp → context a', () => websiteContext(t.app, owner2, a))
+    // 6. Shared schedules: a scheduled report of a and of b, started only by their members.
+    type Session = Extract<Principal, { kind: 'session' }>
+    const stamped = async (who: Session, site: WorkspaceId) => {
+      const [scope] = await t.app.read(who, (tx) => listScopes(tx, site))
+      assert.ok(scope)
+      return { ...who, expectedAccess: scope.stamp }
+    }
+    const svc = automationService(t.app)
+    const scheduled = async (site: WorkspaceId) => {
+      const who = await stamped(owner, site)
+      const id = DocumentId.parse(randomUUID())
+      await storeDocument(t.app, who, site, {
+        id,
+        title: 'Plan',
+        version: null,
+        maximumCents: 0,
+        body: {
+          kind: 'report',
+          language: 'de',
+          layout: 'ledger',
+          period: { from: '2026-01-01', to: '2026-01-31' },
+          intro: 'Plan',
+          sections: [{ heading: 'Audit', date: '2026-01-31', source: 'Audit', text: 'OK' }],
+        },
+      })
+      return (
+        await svc.createSchedule(who, site, {
+          toolKind: 'reports',
+          name: 'Plan',
+          scope: { kind: 'reports', reportId: id },
+          rhythm: {
+            frequency: 'weekly',
+            weekdays: [1],
+            timeOfDay: '06:00',
+            timezone: 'UTC',
+            startDate: '2026-01-01',
+          },
+        })
+      ).id
+    }
+    const SA = await scheduled(a)
+    const SB = await scheduled(b)
+    const randomSchedule = randomUUID() as ScheduleId
+    const otherC = await stamped(other, c)
+    const ownerA = await stamped(owner, a)
+    await denied('other → run now a/SA', () => svc.runNow(otherC, a, SA))
+    await denied('other → run now c with SA (IDOR)', () => svc.runNow(otherC, c, SA))
+    await denied('other → run now c/random', () => svc.runNow(otherC, c, randomSchedule))
+    await denied('owner → run now in a with SB', () => svc.runNow(ownerA, a, SB))
+    await denied('editor → run now b/SB', () => svc.runNow(editor, b, SB))
+    await denied('reader → run now a/SA', () => svc.runNow(reader, a, SA))
+    await denied('grant(a) → run now a/SA', () => svc.runNow(key, a, SA))
+    await denied('other → change automation quota', () =>
+      svc.savePolicy(otherC, { version: 0, siteRuns: 999, accountRuns: 9999 }),
+    )
+    assert.equal(
+      (await t.admin.query('SELECT FROM jobs.automation_run WHERE schedule_id = ANY($1)', [[SA, SB]]))
+        .rowCount,
+      0,
+    )
+
+    // 6. Installation providers belong to the operator only, never to an
+    // organization owner, a member or a durable grant.
+    const providerKey = randomBytes(32)
+    const providers = providerSettingsService(t.app, providerKey, providerHub(t.app, providerKey))
+    const openai = {
+      kind: 'openai',
+      version: 0,
+      settings: { models: ['gpt-6-luna'], eurPerUsd: '0.92', monthlyLimitCents: 100 },
+      secret: 'sk-foreign-000000000000',
+    }
+    await denied('other → read providers', () => providers.view(other))
+    await denied('owner (no operator) → save provider', () => providers.save(owner, openai))
+    await denied('editor → save provider', () => providers.save(editor, openai))
+    await denied('reader → test provider', () => providers.test(reader, { kind: 'openai', version: 1 }))
+    await denied('grant(a) → read providers', () => providers.view(key))
+    assert.equal((await t.admin.query('SELECT FROM app.provider_setting')).rowCount, 0)
+
     // Every case ran. A foreign and a random run ID give the same denial.
-    assert.equal(results.length, 30)
+    assert.equal(results.length, 43)
     const code = (label: string) => results.find(([l]) => l === label)?.[1]
     assert.equal(code('other → findings a/A'), code('other → findings c/random'))
     assert.equal(code('other → path c, audit A (IDOR)'), code('other → findings c/random'))
     assert.equal(code('other → insights c/A'), code('other → insights c/random'))
     assert.equal(code('other → crawl log c with A'), code('other → crawl log c with random'))
+    assert.equal(code('other → run now c with SA (IDOR)'), code('other → run now c/random'))
   } finally {
     await worker.close()
   }

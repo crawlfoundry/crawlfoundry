@@ -49,6 +49,9 @@ export const RenderInput = z
     html: body,
     csp: ContentSecurityPolicies.optional(),
     scope: RenderScope.optional(),
+    // Rule set 13. The viewport the page renders in: mobile (absent) as Google indexes
+    // it, desktop for the desktop version of a template whose versions differ.
+    device: z.literal('desktop').optional(),
     scripts: z
       .array(RenderScript)
       .max(scriptLimit)

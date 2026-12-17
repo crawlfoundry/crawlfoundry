@@ -45,6 +45,16 @@ export const LabPages = z.int().min(labPages.minimum).max(labPages.maximum)
 // One mobile profile: 412x823 at 1.75x, 4x CPU slowdown, 562 ms request latency,
 // 1.47 Mbit/s down and 0.68 Mbit/s up (DevTools applied slow 4G as in Lighthouse).
 export const labProfile = 'mobile-slow4g-v1'
+// Rule set 13. The desktop profile measured after every mobile page when instances
+// and budget allow: 1350x940 at 1x, no CPU slowdown, 40 ms request latency, 10 Mbit/s
+// down and up (Lighthouse desktop preset). Scored with the desktop curves.
+export const desktopLabProfile = 'desktop-dense4g-v1'
+export const LabProfile = z.enum([labProfile, desktopLabProfile])
+export type LabProfile = z.infer<typeof LabProfile>
+// Whether the desktop profile of a lab run was measured, cut by the run budget, or
+// not measured (no instance, or a run before rule set 13).
+export const DesktopLabState = z.enum(['measured', 'partial', 'budget', 'none'])
+export type DesktopLabState = z.infer<typeof DesktopLabState>
 
 export const ResourceType = z.enum([
   'document',
@@ -215,6 +225,10 @@ const Lab = z.strictObject({
   // Mean bytes per measured page by resource type over the lab sample. Null
   // without a measured page that recorded them.
   transfer: LabMeasurement.shape.transfer.nullable(),
+  // Rule set 13. The profile these values belong to (absent: mobile) and how far the
+  // run's desktop pass got. Without a desktop pass the desktop view shows 'none'.
+  profile: LabProfile.optional(),
+  desktop: DesktopLabState.optional(),
 })
 
 export const PerformanceSummary = z.strictObject({
@@ -245,8 +259,10 @@ export const performanceSorts = [
 ] as const
 export const PerformanceSort = z.enum(performanceSorts)
 export const performancePageSize = 100
+// device: the desktop lab values (rule set 13). Absent means mobile.
+const device = z.literal('desktop').optional()
 export const AuditPerformanceQuery = z.discriminatedUnion('part', [
-  z.strictObject({ part: z.literal('summary') }),
+  z.strictObject({ part: z.literal('summary'), device }),
   z.strictObject({
     part: z.literal('pages'),
     sort: PerformanceSort.optional(),
@@ -255,8 +271,9 @@ export const AuditPerformanceQuery = z.discriminatedUnion('part', [
       .regex(/^(?:[1-9][0-9]?)$/)
       .optional(),
     lab: z.literal('1').optional(),
+    device,
   }),
-  z.strictObject({ part: z.literal('page'), urlId: UrlId }),
+  z.strictObject({ part: z.literal('page'), urlId: UrlId, device }),
 ])
 export type AuditPerformanceQuery = z.infer<typeof AuditPerformanceQuery>
 

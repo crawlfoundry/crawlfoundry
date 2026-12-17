@@ -16,7 +16,12 @@ import {
 import { digest, Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { terms, unavailable, validateMarketPlan } from './market-plan.ts'
-import { supplierScope, type MarketSupplier } from './providers/market-supplier.ts'
+import {
+  supplierFor,
+  supplierScope,
+  type MarketSupplier,
+  type SupplierSource,
+} from './providers/market-supplier.ts'
 
 const feature = ownerOf.domainSnapshot
 
@@ -36,9 +41,10 @@ function profile(c: MarketSupplier) {
   )
 }
 
-export function marketSeriesService(db: Database, supplier?: MarketSupplier) {
+export function marketSeriesService(db: Database, source?: SupplierSource) {
   async function available(tx: Tx, s: Scope) {
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+    const supplier = supplierFor(source, s)
     if (
       supplier?.workspaceId === s.site &&
       supplier.organizationId === s.org &&

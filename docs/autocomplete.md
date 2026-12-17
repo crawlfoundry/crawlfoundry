@@ -4,6 +4,8 @@
 
 Autocomplete is off by default. Choose one source for the installation. Opening keyword research, typing and opening the dialog do not send a query. Review the search term, country, language and destination, then choose **Get suggestions**. Only people with write access to the site and access to the Keywords module can request suggestions.
 
+The operator can also choose the source under **Settings → Instance → Providers** ([Providers](providers.md)). A saved setting takes precedence over the file below and applies after the next restart.
+
 ## Local development
 
 Stop the persistent app with `corepack pnpm dev:stop` if it is running. Put a private `autocomplete.json` in the developer data directory, beside the `postgres` folder. On Windows this is `%LOCALAPPDATA%\CrawlFoundry\developer`. On other systems use `~/.local/share/CrawlFoundry/developer`.

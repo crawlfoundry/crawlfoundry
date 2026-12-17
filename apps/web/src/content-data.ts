@@ -142,6 +142,12 @@ const rank: Record<Rule, number> = {
   http_redirect_missing: 83,
   link_http_internal: 84,
   http_redirect_temporary: 85,
+  device_metadata_delta: 86,
+  device_content_delta: 87,
+  device_structured_missing: 88,
+  device_links_missing: 89,
+  mobile_alternate_invalid: 90,
+  viewport_fixed: 91,
 }
 
 export function firstIssue(issues: Rule[]) {

@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AutomationMember,
+  AutomationPolicy,
+  type AutomationPolicyCommand,
   AutomationRunId,
   AutomationRunRecord,
   AutomationSchedule,
@@ -27,9 +29,10 @@ import { MailMessage } from '@crawlfoundry/contracts/mail'
 
 const MailJobPayload = z.strictObject({ v: z.literal(1), id: z.uuid() })
 import type { Scope } from './access.ts'
-import type { Database, Tx } from './connection.ts'
+import type { Database, Principal, Tx } from './connection.ts'
 import * as keywordOrders from './keyword-orders.ts'
 import { automationQueue, enqueue as enqueueAudit, mailQueue } from './queue.ts'
+import { enqueueEdition } from './shared-reports.ts'
 
 export const AuditQuotaSnapshot = z.strictObject({
   siteUsedThisMonth: z.int().nonnegative(),
@@ -133,6 +136,15 @@ const ClaimResult = z.discriminatedUnion('decision', [
     decision: z.literal('admit_tracking'),
     runId: AutomationRunId,
     delivery: KeywordDelivery,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  // A scheduled report. The claim created its edition in the same transaction.
+  z.strictObject({
+    decision: z.literal('admit_report'),
+    runId: AutomationRunId,
+    delivery: z.uuid(),
     workspaceId: WorkspaceId,
     organizationId: OrganizationId,
     scheduleName: z.string(),
@@ -423,8 +435,36 @@ export async function claimAndAdmitSlot(
     await enqueueAudit(tx, queue, parsed.operationId, true)
   } else if (parsed.decision === 'admit_tracking') {
     await keywordOrders.enqueue(tx, queue, parsed.delivery)
+  } else if (parsed.decision === 'admit_report') {
+    await enqueueEdition(tx, queue, parsed.delivery)
   }
   return parsed
+}
+
+// Records the member who pressed "Run now" on the run this transaction just claimed.
+export async function recordRequester(tx: Tx, runId: AutomationRunId) {
+  await tx.execute(sql`SELECT jobs.set_automation_run_requester(${runId})`)
+}
+
+export function policy(db: Database, actor: Principal) {
+  return db.read(actor, async (tx) =>
+    AutomationPolicy.parse(
+      (await tx.execute(sql`SELECT app.automation_policy_view() AS value`)).rows[0]?.value,
+    ),
+  )
+}
+
+export function savePolicy(db: Database, actor: Principal, command: AutomationPolicyCommand) {
+  return db.write(actor, async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT app.save_automation_policy(${command.version},${command.siteRuns},${command.accountRuns}) AS value`,
+    )
+    const issue = z.enum(['ok', 'conflict', 'invalid_request']).parse(result.rows[0]?.value)
+    const current = AutomationPolicy.parse(
+      (await tx.execute(sql`SELECT app.automation_policy_view() AS value`)).rows[0]?.value,
+    )
+    return { issue, policy: current }
+  })
 }
 
 export async function advanceSchedule(

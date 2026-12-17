@@ -4,7 +4,7 @@ import { VisibilityOffer, type VisibilityProvider } from '@crawlfoundry/contract
 import { digest } from '../access.ts'
 import { decimal, scale, units } from '../amount.ts'
 import { Fault } from '../fault.ts'
-import { ceilingCents, usdCostCents } from '../pricing.ts'
+import { ceilingCents, quotePrice, usdCostCents } from '../pricing.ts'
 
 // Maintained consumer-default model registry. Changing a provider's default
 // model ID or tariff is a single-line update in this configuration map.
@@ -197,6 +197,8 @@ export function buildProviderOffer(params: {
   eurPerUsd?: string | null
   priceVersion?: number | null
   profileInput: unknown
+  // The installation operator's own key. Same rule as a direct DataForSEO account.
+  payer?: 'operator'
 }): VisibilityOffer {
   const spec = VISIBILITY_MODEL_DEFAULTS[params.provider]
   const model = ModelId.parse(params.model ?? spec.defaultModel)
@@ -226,7 +228,19 @@ export function buildProviderOffer(params: {
   if (units(eurPerUsd) === 0n) throw new Fault('invalid_request')
   const maximumUsd = DecimalAmount.parse(params.maximumUsd ?? spec.maximumUsd ?? '0.05')
   const estimatedUsd = DecimalAmount.parse(params.estimatedUsd ?? spec.estimatedUsd ?? maximumUsd)
-  const maximumCents = usdToMaximumCents(maximumUsd, eurPerUsd)
+  const externalCents = usdToMaximumCents(maximumUsd, eurPerUsd)
+  // The self-hosting channel charges no wallet (pricing.ts). The external
+  // maximum still binds the operator limit and the receipt.
+  const maximumCents =
+    params.payer === 'operator'
+      ? quotePrice({
+          channel: 'selfhost',
+          priceVersion: params.priceVersion ?? 1,
+          currency: 'EUR',
+          eurPerUnit: '1',
+          lines: [{ id: 'answer', quantity: 1, unitPrice: decimal(BigInt(externalCents), 100n) }],
+        }).maximumCents
+      : externalCents
   const pv = params.priceVersion ?? 1
 
   return VisibilityOffer.parse({
@@ -243,6 +257,7 @@ export function buildProviderOffer(params: {
         maximumUsd,
         eurPerUsd,
         params.profileInput,
+        ...(params.payer ? [params.payer] : []),
       ]),
     ),
     webSearch,
@@ -254,5 +269,6 @@ export function buildProviderOffer(params: {
     unitFeeUsd: spec.unitFeeUsd,
     priceVersion: pv,
     outputTokens,
+    ...(params.payer && { payer: params.payer, externalMaximumCents: externalCents }),
   })
 }

@@ -13,6 +13,8 @@ export {
   VisibilityProviders,
   createVisibilityRegistry,
   type VisibilityConfig,
+  type InstallationVisibility,
+  type VisibilityMeter,
 } from './visibility-providers.ts'
 export { OpenAiVisibilityConfig } from './visibility-openai.ts'
 export { GeminiVisibilityConfig } from './visibility-gemini.ts'

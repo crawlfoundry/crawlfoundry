@@ -190,7 +190,8 @@ await test('A finite public audit series requires matching operator and interact
         0,
       )
       assert.ok((await read()).schedule?.slots.some((s) => s.state === 'completed'))
-      assert.deepEqual(grant.received, ['/robots.txt', verificationPath, '/robots.txt', '/'])
+      // Rule set 13: the desktop sample of the homepage passes the same gateway.
+      assert.deepEqual(grant.received, ['/robots.txt', verificationPath, '/robots.txt', '/', '/'])
       grant.contents.file = 'f'.repeat(64)
       const mismatch = await due(input)
       await tick()

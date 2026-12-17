@@ -51,6 +51,14 @@ Ein Lauf rendert höchstens `CF_RENDER_PARALLEL` Seiten gleichzeitig (Standard 4
 
 Gemessen auf einem Entwicklerrechner mit vier Tabs und den gespeicherten Korpora von crawlfoundry.com (57 Seiten) und matthiasramahi.de (60 Seiten): Beim Rendern aller Seiten schaffte der Dienst 275 bis 500 Seiten pro Minute ohne Fehlschlag. Mit den bisherigen Skriptregeln scheiterten 17,5 % und 100 %. Im automatischen Modus wurden 33 und 27 Seiten gerendert. Bei eingebauten Abweichungen in einer Vorlage verpasste er 1 von 19 geänderten Seiten, bei einzelnen geänderten Seiten verteilt über Vorlagen 3 von 6.
 
+## Mobil und Desktop
+
+Seit Regelsatz 13 fragt jeder Crawl seine Seiten als mobiler Browser ab, so wie Google sie indexiert. Der User-Agent ist eine Android-Chrome-Kennung mit dem Zusatz `(compatible; CrawlFoundry/0.1; +mailto:<Kontakt>)`. Er gibt sich nie als Googlebot aus. Vor Regelsatz 13 sendete der Crawler nur `CrawlFoundry/0.1 (+mailto:<Kontakt>)`. Der Renderer nutzt standardmäßig einen mobilen Viewport von 412 × 823 Pixeln und für Desktop-Aufträge 1350 × 940.
+
+Ein bestätigter öffentlicher HTML-Crawl holt die Desktop-Fassung nur dort, wo sie abweichen kann: bei Seiten mit `Vary: User-Agent`, bei einer mobilen Anfrage, die auf einen anderen Host weiterleitet (eigene Mobil-Website), und als Stichproben je Vorlage mit demselben Planer wie beim Rendern (drei Stichproben, eine abweichende holt die ganze Vorlage, dazu eine Kontrollstichprobe). Stimmen zweimal acht Seiten überein und weicht keine ab oder sendet `Vary: User-Agent`, gelten weitere Vorlagen als gleich und nur die Kontrollstichprobe prüft sie. Seiten ohne Abweichung speichern keine Desktop-Werte, die mobilen Werte gelten für beide. Eine abweichende Seite speichert nur die abweichenden Desktop-Werte, der Lauf eine Zusammenfassung je Vorlage. Das Site Audit wechselt im Kopf zwischen **Mobil** und **Desktop**, die Adresse trägt `?device=desktop`.
+
+Gemessen mit 200 Seiten: crawlfoundry.com brauchte 25 zusätzliche Anfragen zu 202 (+12 %) und 14,6 statt 13,5 Sekunden, matthiasramahi.de (138 Seiten) 17 zusätzliche Anfragen zu 166 (+10 %) ohne messbare Mehrzeit. Keine der beiden Websites wich ab.
+
 ## Kapazität, Fairness und mehrere Instanzen
 
 Der Dienst rendert `CF_RENDER_TABS` Seiten gleichzeitig in einem Browser. Ohne die Variable richtet sich die Zahl der Reiter nach dem Container: ein Reiter je CPU, ab drei CPUs bleibt eine frei, höchstens 16 Reiter und nur so viele, wie das Speicherlimit mit etwa 300 MB je Reiter plus 400 MB trägt. Gemessen mit abgespielten Seiten braucht ein Reiter 120 bis 260 MB, Browser und Dienst zusammen etwa 400 MB. Der Skriptspeicher jeder Seite ist auf 512 MB begrenzt (`CF_RENDER_TAB_HEAP_MB`).

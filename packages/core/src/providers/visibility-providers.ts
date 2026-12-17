@@ -6,7 +6,8 @@ import type { Scope } from '@crawlfoundry/database'
 import type { Transport } from './provider-http.ts'
 import { ProviderResponse } from './provider-http.ts'
 import { ProviderError } from '../fault.ts'
-import type { MarketSupplier } from './market-supplier.ts'
+import type { SupplierSource } from './market-supplier.ts'
+import { usdCostCents } from '../pricing.ts'
 import { AnthropicVisibilityConfig, askAnthropicVisibility } from './visibility-anthropic.ts'
 import {
   DataForSeoVisibilityConfig,
@@ -53,10 +54,11 @@ function isLocalOnly(config: VisibilityConfig): config is LocalVisibility {
 }
 
 function supplierToDataForSeo(
-  supplier: MarketSupplier | undefined,
+  source: SupplierSource | undefined,
   scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
   now = Date.now(),
 ): DataForSeoVisibilityConfig | undefined {
+  const supplier = typeof source === 'function' ? scope && source(scope) : source
   if (!supplier || supplier.validUntil <= now || !supplier.dataforseo) return undefined
   if (
     scope &&
@@ -73,9 +75,25 @@ function supplierToDataForSeo(
   }
 }
 
-export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupplier?: MarketSupplier) {
+// Operator-paid providers from the installation settings. The meter
+// reserves each request's maximum against the operator's limit before it is
+// sent and records the actual cost afterwards.
+export type InstallationVisibility = Pick<
+  VisibilityProviders,
+  'openai' | 'gemini' | 'perplexity' | 'anthropic' | 'dataforseo'
+>
+export type VisibilityMeter = {
+  reserve: (kind: string, ref: string, maximumCents: number) => Promise<string>
+  settle: (ref: string, costCents: number) => Promise<unknown>
+}
+const meterKind = (provider: VisibilityProvider) =>
+  provider === 'google_ai_overview' || provider === 'google_ai_mode' ? 'dataforseo' : provider
+
+export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupplier?: SupplierSource) {
   let supplier = initialSupplier
-  const normalized: VisibilityProviders & {
+  let operator: InstallationVisibility = {}
+  let meter: VisibilityMeter | undefined
+  const base: VisibilityProviders & {
     transports?: Partial<Record<VisibilityProvider, Transport>> | undefined
   } =
     initial === undefined
@@ -90,9 +108,23 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
             }
           })()
 
-  const localRunner = normalized.local ? localVisibility(normalized.local) : null
+  const localRunner = base.local ? localVisibility(base.local) : null
+  // Installation settings replace a provider configured at startup.
+  let normalized = base
+  const paidByOperator = new Set<VisibilityProvider>()
+  function configure(next: InstallationVisibility, nextMeter?: VisibilityMeter) {
+    operator = next
+    if (nextMeter) meter = nextMeter
+    paidByOperator.clear()
+    for (const key of ['openai', 'gemini', 'perplexity', 'anthropic'] as const)
+      if (next[key]) paidByOperator.add(key)
+    if (next.dataforseo) paidByOperator.add('google_ai_overview').add('google_ai_mode')
+    normalized = { ...base, ...operator }
+  }
+  const payer = (provider: VisibilityProvider) =>
+    paidByOperator.has(provider) ? ({ payer: 'operator' } as const) : {}
 
-  function setSupplier(next?: MarketSupplier) {
+  function setSupplier(next?: SupplierSource) {
     if (next) supplier = next
   }
 
@@ -122,6 +154,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       const spec = VISIBILITY_MODEL_DEFAULTS.openai
       offers.push(
         buildProviderOffer({
+          ...payer('openai'),
           provider: 'openai',
           model: c.model ?? spec.defaultModel,
           outputTokens: c.maxOutputTokens ?? spec.outputTokens,
@@ -144,6 +177,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       const spec = VISIBILITY_MODEL_DEFAULTS.gemini
       offers.push(
         buildProviderOffer({
+          ...payer('gemini'),
           provider: 'gemini',
           model: c.model ?? spec.defaultModel,
           outputTokens: c.maxOutputTokens ?? spec.outputTokens,
@@ -166,6 +200,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       const spec = VISIBILITY_MODEL_DEFAULTS.perplexity
       offers.push(
         buildProviderOffer({
+          ...payer('perplexity'),
           provider: 'perplexity',
           model: c.model ?? spec.defaultModel,
           outputTokens: c.maxOutputTokens ?? spec.outputTokens,
@@ -189,6 +224,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       const spec = VISIBILITY_MODEL_DEFAULTS.anthropic
       offers.push(
         buildProviderOffer({
+          ...payer('anthropic'),
           provider: 'anthropic',
           model: c.model ?? spec.defaultModel,
           outputTokens: c.maxOutputTokens ?? spec.outputTokens,
@@ -214,6 +250,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         const model = dfs.overviewModel ?? spec.defaultModel
         offers.push(
           buildProviderOffer({
+            ...payer('google_ai_overview'),
             provider: 'google_ai_overview',
             model,
             outputTokens: spec.outputTokens,
@@ -234,6 +271,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         const model = dfs.aiModeModel ?? spec.defaultModel
         offers.push(
           buildProviderOffer({
+            ...payer('google_ai_mode'),
             provider: 'google_ai_mode',
             model,
             outputTokens: spec.outputTokens,
@@ -259,6 +297,37 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
   }
 
   async function ask(
+    provider: VisibilityProvider,
+    prompt: Prompt,
+    requestId: string,
+    authorize: () => Promise<boolean>,
+    scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+  ): Promise<ProviderOutcome> {
+    if (!paidByOperator.has(provider)) return dispatch(provider, prompt, requestId, authorize, scope)
+    const offer = offersForScope(scope).find((item) => item.provider === provider)
+    const cap = offer?.externalMaximumCents
+    if (!meter || !offer?.eurPerUsd || cap === undefined)
+      return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
+    const decision = await meter.reserve(meterKind(provider), requestId, cap)
+    if (decision !== 'ok')
+      return {
+        kind: 'failed',
+        issue: 'unavailable',
+        confirmedUnbilled: true,
+        receipt: { payer: 'operator', limit: decision },
+      }
+    const outcome = await dispatch(provider, prompt, requestId, authorize, scope)
+    if (outcome.kind === 'completed') {
+      // Without a usage figure the reserved maximum stays the recorded cost.
+      const costCents = outcome.actualUsd ? usdCostCents(outcome.actualUsd, offer.eurPerUsd) : cap
+      await meter.settle(requestId, costCents)
+      return { ...outcome, receipt: { ...outcome.receipt, payer: 'operator', costCents } }
+    }
+    if (outcome.confirmedUnbilled) await meter.settle(requestId, 0)
+    return { ...outcome, receipt: { ...outcome.receipt, payer: 'operator' } }
+  }
+
+  async function dispatch(
     provider: VisibilityProvider,
     prompt: Prompt,
     requestId: string,
@@ -384,6 +453,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         localRunner,
       ),
     setSupplier,
+    configure,
     offersForScope,
     ask,
     reconcile,

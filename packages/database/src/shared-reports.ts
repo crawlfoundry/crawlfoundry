@@ -231,18 +231,20 @@ export const EditionParts = z.strictObject({
 export type EditionParts = z.infer<typeof EditionParts>
 
 const Delivery = z.strictObject({ v: z.literal(1), id: z.uuid() })
+// The job of one edition, sent in the transaction that created the edition.
+export async function enqueueEdition(tx: Tx, queue: Database['queue'], id: string) {
+  const job = await queue.send(editionQueue, Delivery.parse({ v: 1, id }), {
+    id,
+    db: fromDrizzle(tx, sql),
+  })
+  if (job !== id) throw new Error('Report edition delivery was not recorded')
+}
+
 // Due slots become editions and jobs in one transaction. A slot exists once.
 export async function dispatchEditions(db: Database) {
   await db.process(async (tx) => {
     const rows = await tx.execute(sql`SELECT delivery_id FROM app.due_report_editions()`)
-    for (const row of rows.rows) {
-      const id = z.uuid().parse(row.delivery_id)
-      const job = await db.queue.send(editionQueue, Delivery.parse({ v: 1, id }), {
-        id,
-        db: fromDrizzle(tx, sql),
-      })
-      if (job !== id) throw new Error('Report edition delivery was not recorded')
-    }
+    for (const row of rows.rows) await enqueueEdition(tx, db.queue, z.uuid().parse(row.delivery_id))
   })
 }
 

@@ -228,3 +228,22 @@ export async function resumeKeywordOrders(db: Database, source?: KeywordSource, 
     await processKeywordOrder(db, job, source, stop)
   }
 }
+
+// One installation account serves several workspaces. Every due order runs
+// with the source of its own workspace, never with another workspace grant.
+export async function resumeAccountOrders(
+  db: Database,
+  sources: KeywordSource[],
+  resolve: (job: KeywordDelivery) => Promise<KeywordSource | undefined>,
+  stop?: AbortSignal,
+) {
+  const seen = new Set<string>()
+  for (const source of sources) {
+    for (const job of await work.due(db, source.rates)) {
+      if (stop?.aborted) return
+      if (seen.has(job.id)) continue
+      seen.add(job.id)
+      await processKeywordOrder(db, job, await resolve(job), stop)
+    }
+  }
+}

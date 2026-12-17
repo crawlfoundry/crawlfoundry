@@ -58,7 +58,8 @@ await test('A fixed HTTPS ownership file authorizes one operation without Google
     assert.equal(replay.status, 202)
     assert.equal(Accepted.parse(await replay.json()).operationId, operationId)
     await processAudit(worker, samples(undefined, first.fetch), operationId)
-    assert.deepEqual(first.received, ['/robots.txt', verificationPath, '/robots.txt', '/'])
+    // Rule set 13: the desktop sample of the homepage passes the same gateway.
+    assert.deepEqual(first.received, ['/robots.txt', verificationPath, '/robots.txt', '/', '/'])
     const dashboard = await owner.dashboard()
     const report = dashboard.sites.find((s) => s.workspaceId === t.fixture.a)?.latest
     assert.ok(report?.publicHttps)

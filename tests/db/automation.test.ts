@@ -261,37 +261,38 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
       }
     })
 
-    await suite.test(
-      'unified read model returns both legacy schedules and new automation schedules',
-      async () => {
-        const docId = DocumentId.parse(randomUUID())
-        await storeDocument(t.app, manager, a, {
-          id: docId,
-          title: 'Legacy Bericht',
-          version: null,
-          maximumCents: 0,
-          body: {
-            kind: 'report',
-            language: 'de',
-            layout: 'ledger',
-            period: { from: '2026-01-01', to: '2026-01-31' },
-            intro: 'Monatsbericht',
-            sections: [{ heading: 'Audit', date: '2026-01-31', source: 'Audit', text: 'OK' }],
-          },
-        })
-        await sharedReports.changeSchedule(t.app, manager, a, {
-          id: docId,
-          version: null,
-          action: 'save',
-          cadence: 'weekly',
-          day: 2,
-        })
+    await suite.test('unified read model returns report schedules as shared schedules', async () => {
+      const docId = DocumentId.parse(randomUUID())
+      await storeDocument(t.app, manager, a, {
+        id: docId,
+        title: 'Legacy Bericht',
+        version: null,
+        maximumCents: 0,
+        body: {
+          kind: 'report',
+          language: 'de',
+          layout: 'ledger',
+          period: { from: '2026-01-01', to: '2026-01-31' },
+          intro: 'Monatsbericht',
+          sections: [{ heading: 'Audit', date: '2026-01-31', source: 'Audit', text: 'OK' }],
+        },
+      })
+      await sharedReports.changeSchedule(t.app, manager, a, {
+        id: docId,
+        version: null,
+        action: 'save',
+        cadence: 'weekly',
+        day: 2,
+      })
 
-        const combined = await svc.listWorkspaceSchedules(viewer, a)
-        assert.ok(combined.items.some((i) => i.source === 'automation' && i.id === created.id))
-        assert.ok(combined.items.some((i) => i.source === 'legacy_report_schedule' && i.isLegacy))
-      },
-    )
+      const combined = await svc.listWorkspaceSchedules(viewer, a)
+      assert.ok(combined.items.some((i) => i.source === 'automation' && i.id === created.id))
+      // A report schedule is a shared schedule now (automation_legacy.sql).
+      assert.ok(
+        combined.items.some((i) => i.source === 'automation' && i.toolKind === 'reports' && !i.isLegacy),
+      )
+      assert.ok(!combined.items.some((i) => i.source === 'legacy_report_schedule'))
+    })
 
     await suite.test(
       'planner idempotency never starts two runs for one due slot and advances month-end dates',

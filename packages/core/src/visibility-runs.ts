@@ -21,7 +21,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import type { MarketSupplier } from './providers/market-supplier.ts'
+import type { SupplierSource } from './providers/market-supplier.ts'
 import {
   createVisibilityRegistry,
   sumDecimalAmounts,
@@ -66,11 +66,11 @@ function matchOffer(
 export function visibilityService(
   db: Database,
   config?: VisibilityConfig,
-  initialSupplier?: MarketSupplier,
+  initialSupplier?: SupplierSource,
 ) {
   const registry = createVisibilityRegistry(config, initialSupplier)
 
-  function attachSupplier(supplier?: MarketSupplier) {
+  function attachSupplier(supplier?: SupplierSource) {
     if (supplier) registry.setSupplier(supplier)
   }
 
@@ -483,7 +483,7 @@ export function visibilityService(
     site: WorkspaceId,
     raw: VisibilityAction,
     signal: AbortSignal,
-    supplier?: MarketSupplier,
+    supplier?: SupplierSource,
   ) {
     if (!visibilityRuns.supported) throw new Fault('not_found')
     if (supplier) attachSupplier(supplier)
@@ -664,6 +664,6 @@ export function visibilityService(
     if (ticket && typeof ticket !== 'string') await measure(ticket, signal)
   }
 
-  return { change, runDue, attachSupplier }
+  return { change, runDue, attachSupplier, configure: registry.configure }
 }
 export type VisibilityService = ReturnType<typeof visibilityService>

@@ -154,7 +154,9 @@ await test('Public HTTPS requires an operator grant, a fresh siteOwner and a mat
       assert.equal((await start(body)).status, 429)
       assert.equal(count(), before + 1)
       await processAudit(worker, client, op)
-      assert.deepEqual(received, ['/robots.txt', '/', '/detail'])
+      // Rule set 13: the desktop samples pass the same gateway next to the mobile pages.
+      assert.equal(received[0], '/robots.txt')
+      assert.deepEqual(received.toSorted(), ['/', '/', '/detail', '/detail', '/robots.txt'])
       const site = (await owner.dashboard()).sites.find((s) => s.workspaceId === a)
       assert.equal(site?.latest?.publicHttps, true)
       assert.equal(site?.offline, true)

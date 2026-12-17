@@ -153,16 +153,23 @@ export const VisibilityOffer = z
     unitFeeUsd: DecimalAmount.nullable(),
     priceVersion: priceVersion.nullable(),
     outputTokens: z.int().min(1).max(8192),
+    // The installation operator pays with an own account. The wallet is not
+    // charged, and the external maximum is shown and checked against the
+    // operator's limit instead.
+    payer: z.literal('operator').optional(),
+    externalMaximumCents: cents.optional(),
   })
   .refine((o) =>
     o.paid
-      ? o.maximumCents > 0 &&
+      ? (o.payer === 'operator'
+          ? o.maximumCents === 0 && (o.externalMaximumCents ?? 0) > 0
+          : o.maximumCents > 0 && o.externalMaximumCents === undefined) &&
         o.provider !== 'local' &&
         o.estimatedUsd !== null &&
         o.maximumUsd !== null &&
         o.eurPerUsd !== null &&
         o.priceVersion !== null
-      : o.maximumCents === 0 && o.provider === 'local',
+      : o.maximumCents === 0 && o.provider === 'local' && o.payer === undefined,
   )
 export type VisibilityOffer = z.infer<typeof VisibilityOffer>
 

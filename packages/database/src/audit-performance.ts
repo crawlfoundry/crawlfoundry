@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
 import {
+  DesktopLabState,
   LabPages,
   LabResult,
   LabState,
@@ -13,6 +14,19 @@ import type { Scope } from './access.ts'
 // See audit_performance.sql. Reads run as the bound session, writes as the
 // worker that published the run. Every function checks scope again in SQL.
 const Count = z.int().min(0).max(32767)
+const Lab = z
+  .tuple([
+    z.enum(['measured', 'failed']),
+    z.int().nullable(),
+    z.int().nullable(),
+    z.number().nullable(),
+    z.int().nullable(),
+    z.int().nullable(),
+    z.int().nullable(),
+  ])
+  // Transferred bytes by type since audit_live_template.sql, null otherwise.
+  .rest(z.unknown())
+  .nullable()
 const Row = z.tuple([
   z.uuid(),
   z.string(),
@@ -20,22 +34,19 @@ const Row = z.tuple([
   z.int().nullable(),
   z.int().nullable(),
   z.array(Count).length(11).nullable(),
-  z
-    .tuple([
-      z.enum(['measured', 'failed']),
-      z.int().nullable(),
-      z.int().nullable(),
-      z.number().nullable(),
-      z.int().nullable(),
-      z.int().nullable(),
-      z.int().nullable(),
-    ])
-    // Transferred bytes by type since audit_live_template.sql, null otherwise.
-    .rest(z.unknown())
-    .nullable(),
+  Lab,
+  // The desktop profile since audit_devices.sql (rule set 13), null when not measured.
+  Lab.optional(),
 ])
 const Rows = z.strictObject({
-  run: z.strictObject({ state: LabState, pages: LabPages, browser: z.string().nullable() }).nullable(),
+  run: z
+    .strictObject({
+      state: LabState,
+      pages: LabPages,
+      browser: z.string().nullable(),
+      desktop: DesktopLabState.optional(),
+    })
+    .nullable(),
   setting: LabPages.nullable(),
   rows: z.array(Row),
 })
@@ -50,6 +61,21 @@ export async function rows(tx: Tx, s: Scope, auditId: AuditId) {
 export async function lab(tx: Tx, s: Scope, auditId: AuditId, urlId: UrlId) {
   const result = await tx.execute(
     sql`SELECT data.performance_lab(${s.site},${auditId},${urlId}) AS value`,
+  )
+  const value = result.rows[0]?.value
+  return value == null ? null : LabResult.parse(value)
+}
+
+// The desktop view of one run (audit_devices.sql). Parsed by the core reader.
+export async function devices(tx: Tx, s: Scope, auditId: AuditId): Promise<unknown> {
+  const result = await tx.execute(sql`SELECT data.audit_devices(${s.site},${auditId}) AS value`)
+  return result.rows[0]?.value ?? undefined
+}
+
+// The desktop lab result of one page (audit_devices.sql), or null.
+export async function labDesktop(tx: Tx, s: Scope, auditId: AuditId, urlId: UrlId) {
+  const result = await tx.execute(
+    sql`SELECT data.performance_lab_desktop(${s.site},${auditId},${urlId}) AS value`,
   )
   const value = result.rows[0]?.value
   return value == null ? null : LabResult.parse(value)
@@ -156,11 +182,31 @@ export async function storeLabPage(
   effectId: string,
   path: string,
   result: LabResult,
+  profile: 'mobile' | 'desktop' = 'mobile',
+) {
+  if (!z.uuid().safeParse(effectId).success) return false
+  const doc = JSON.stringify(LabResult.parse(result))
+  return db.process(async (tx) => {
+    const stored = await tx.execute(
+      profile === 'desktop'
+        ? sql`SELECT data.store_audit_lab_desktop(${operationId},${effectId},${path},${doc}::jsonb) AS value`
+        : sql`SELECT data.store_audit_lab_page(${operationId},${effectId},${path},${doc}::jsonb) AS value`,
+    )
+    return stored.rows[0]?.value === true
+  })
+}
+
+// The state of the desktop pass, stored while the lab still runs (audit_devices.sql).
+export async function storeDesktopLab(
+  db: Database,
+  operationId: OperationId,
+  effectId: string,
+  state: DesktopLabState,
 ) {
   if (!z.uuid().safeParse(effectId).success) return false
   return db.process(async (tx) => {
     const stored = await tx.execute(
-      sql`SELECT data.store_audit_lab_page(${operationId},${effectId},${path},${JSON.stringify(LabResult.parse(result))}::jsonb) AS value`,
+      sql`SELECT data.store_audit_lab_desktop_state(${operationId},${effectId},${DesktopLabState.parse(state)}) AS value`,
     )
     return stored.rows[0]?.value === true
   })

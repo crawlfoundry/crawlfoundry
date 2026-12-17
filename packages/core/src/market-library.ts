@@ -1,5 +1,5 @@
 import { purchasing } from './market-orders.ts'
-import type { MarketSupplier } from './providers/market-supplier.ts'
+import type { SupplierSource } from './providers/market-supplier.ts'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { SaveDocument, ownerOf, sameMarket, documentPage } from '@crawlfoundry/contracts/documents'
 import { z } from 'zod'
@@ -30,7 +30,7 @@ async function options(
   s: Scope,
   query: MarketSelection,
   library?: MarketLibrary,
-  supplier?: MarketSupplier,
+  supplier?: SupplierSource,
 ) {
   if (!s.writable) throw new Fault('forbidden')
   const allowed = library?.(s, query.kind) ?? []
@@ -63,7 +63,7 @@ export function marketOffers(
   workspace: WorkspaceId,
   raw: MarketSelection,
   library?: MarketLibrary,
-  supplier?: MarketSupplier,
+  supplier?: SupplierSource,
 ) {
   const input = MarketSelection.parse(raw)
   return moduleQuery(ownerOf[input.kind], db, actor, workspace, MarketOffers, (tx, s) =>

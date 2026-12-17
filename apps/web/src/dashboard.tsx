@@ -65,20 +65,17 @@ export function Status({ value }: { value: OperationState | undefined }) {
 
 type Row = Operation & { site: WorkspaceOverview }
 export function Jobs({ rows, paged = false }: { rows: Row[]; paged?: boolean }) {
-  const { t, locale, search, openSite } = usePage()
-  const open = (job: Row) =>
-    openSite(job.site, '/lauf', {
-      ...search,
-      from: 'history',
-      job: job.operationId,
-    })
+  const { t, locale, search, openSite, href } = usePage()
+  const target = (job: Row) => ({ ...search, from: 'history' as const, job: job.operationId })
+  const open = (job: Row) => openSite(job.site, '/lauf', target(job))
+  const address = (job: Row) => href('/lauf', { ...target(job), site: job.site.workspaceId })
   const columns: Column<Row>[] = [
     {
       id: 'order',
       title: t('job'),
       mobile: true,
       display: (j) => (
-        <Button className="site-link" variant="link" onClick={() => open(j)}>
+        <Button className="site-link" variant="link" href={address(j)} onClick={() => open(j)}>
           <span className="tile teal">
             <SiteMark domain={j.site.domain} />
           </span>
@@ -112,7 +109,7 @@ export function Jobs({ rows, paged = false }: { rows: Row[]; paged?: boolean }) 
       id: 'open',
       title: t('run'),
       display: (r) => (
-        <Button variant="link" onClick={() => open(r)}>
+        <Button variant="link" href={address(r)} onClick={() => open(r)}>
           {t('openRun')}
         </Button>
       ),

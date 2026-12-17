@@ -26,7 +26,7 @@ export const hasDetails = sql<boolean>`exists(select from ${pages} p
 export const retention = sql<RunRetention>`coalesce(data.link_retention(${a}.workspace_id,${a}.id),'none')`
 type CaptureInfo = Pick<
   AuditSummary,
-  'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted' | 'extent' | 'render'
+  'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted' | 'extent' | 'render' | 'device'
 >
 // The reach of a run with a request log (audit_crawl_log.sql) for CrawlExtent.
 // Evaluated inside captureInfo, where `jobs` is the publishing job. Without a
@@ -61,7 +61,8 @@ export const captureInfo = sql<CaptureInfo | null>`case when ${a.source} in ('ht
       and jobs.input->>'mode'='http' and jobs.https_approval_id is null and jobs.price=0
       and not jobs.input ?| array['render','packageId'] then true end,
     'extent',${extent},
-    'render',${a}.render
+    'render',${a}.render,
+    'device',${a}.device
   )) from ${j} jobs where jobs.workspace_id=${a}.workspace_id and jobs.result_id=${a}.id
     and jobs.public_https_approval_id is not null
 ) end`

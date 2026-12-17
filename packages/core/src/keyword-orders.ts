@@ -25,17 +25,29 @@ import { rankCampaignService } from './rank-campaigns.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { breakdown, preparePlan, purchaseKey, rateScope, validatePlan } from './keyword-quote.ts'
 
-export function keywordOrderService(base: Database, policy?: RateCard) {
-  const rates = policy ? RateCard.parse(policy) : undefined
-  // An expired tariff blocks purchases. Removing the profile also blocks
-  // delivery of its stored results, without hiding accounting receipts.
-  const enabled =
-    rates &&
+// An installation profile derives a card for each workspace. All cards of
+// one account share the reading profile, so keyword results stay visible.
+export type KeywordPolicy = {
+  profile: () => { scope: string; channel: RateCard['channel']; grant?: string } | undefined
+  rates: (s: Pick<Scope, 'org' | 'site' | 'customer'>) => RateCard | undefined
+}
+function usable(rates: RateCard | undefined) {
+  return (
+    !!rates &&
     (rates.simulated
       ? !rates.direct
-      : rates.direct && rates.channel === 'selfhost' && !rates.connectTest)
-  const db =
-    rates && enabled
+      : !!rates.direct && rates.channel === 'selfhost' && !rates.connectTest)
+  )
+}
+export function keywordOrderService(base: Database, policy?: RateCard | KeywordPolicy) {
+  const dynamic = policy && 'profile' in policy ? policy : undefined
+  const rates = policy && !dynamic ? RateCard.parse(policy) : undefined
+  // An expired tariff blocks purchases. Removing the profile also blocks
+  // delivery of its stored results, without hiding accounting receipts.
+  const enabled = usable(rates)
+  const db = dynamic
+    ? orders.withDynamicProfile(base, dynamic.profile)
+    : rates && enabled
       ? orders.withProfile(
           base,
           rateScope(rates),
@@ -43,8 +55,12 @@ export function keywordOrderService(base: Database, policy?: RateCard) {
           rates.connectTest ? rates.accountId : undefined,
         )
       : base
+  function card(s: Scope) {
+    return dynamic ? dynamic.rates(s) : rates
+  }
   function current(s: Scope) {
-    if (!rates || !enabled || rates.validUntil <= Date.now()) return undefined
+    const rates = card(s)
+    if (!rates || !usable(rates) || rates.validUntil <= Date.now()) return undefined
     const grant = rates.direct
     if (
       grant &&
@@ -56,6 +72,7 @@ export function keywordOrderService(base: Database, policy?: RateCard) {
   function list(actor: Principal, site: WorkspaceId) {
     return moduleQuery('keywords', db, actor, site, KeywordOrders, async (tx, s) => {
       const canOrder = s.writable && (await settings.preferences(tx, s)).canManage
+      const rates = card(s)
       const active = !rates?.connectTest || (await connect.active(tx, s.org, rates.accountId))
       return {
         workspaceId: site,

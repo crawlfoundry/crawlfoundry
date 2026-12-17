@@ -92,6 +92,12 @@ const reasons = {
   paused: 'autoReasonPaused',
   start_error: 'autoReasonStartError',
   selection: 'autoReasonSelection',
+  report_missing: 'autoReasonReportMissing',
+  report_rhythm: 'autoReasonReportRhythm',
+  report_busy: 'autoReasonReportBusy',
+  report_skipped: 'autoReasonReportSkipped',
+  report_removed: 'autoReasonReportMissing',
+  edition_exists: 'autoReasonEditionExists',
 } as const
 export function runReason(reason: string, t: Translate): string {
   const key = reasons[reason as keyof typeof reasons]
@@ -153,6 +159,7 @@ export function formatScope(scope: ScheduleScope, locale: Locale): string {
             : `${scope.keywordIds?.length ?? 0} Keywords`
     return `${src} · Top ${scope.depth}`
   }
+  if (scope.kind === 'reports') return locale === 'de' ? 'Berichtsausgabe' : 'Report edition'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

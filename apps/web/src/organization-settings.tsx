@@ -174,6 +174,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
     go,
     search,
     data,
+    href,
   } = page
   const org = o.organizationId
   const admin = canAdminister(o)
@@ -193,6 +194,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
               variant="row"
               icon="org"
               active={section === 'general'}
+              href={href('/org/einstellungen', { org })}
               onClick={() => go('/org/einstellungen', { org })}
             >
               {t('orgGeneral')}
@@ -203,18 +205,29 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
               variant="row"
               icon="plug"
               active={section === 'connections'}
+              href={href('/org/einstellungen', { org, s: 'connections' })}
               onClick={() => go('/org/einstellungen', { org, s: 'connections' })}
             >
               {t('orgContact')}
             </Button>
           )}
           {admin && (
-            <Button variant="row" icon="team" onClick={() => go('/org/kunden', { org })}>
+            <Button
+              variant="row"
+              icon="team"
+              href={href('/org/kunden', { org })}
+              onClick={() => go('/org/kunden', { org })}
+            >
               {t('orgClients')}
             </Button>
           )}
           {o.billing && (
-            <Button variant="row" icon="wallet" onClick={() => go('/org/guthaben', { org })}>
+            <Button
+              variant="row"
+              icon="wallet"
+              href={href('/org/guthaben', { org })}
+              onClick={() => go('/org/guthaben', { org })}
+            >
               {t('orgUsage')}
             </Button>
           )}
@@ -223,6 +236,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
               variant="row"
               icon="plus"
               active={section === 'account'}
+              href={href('/org/einstellungen', { org, s: 'account' })}
               onClick={() => go('/org/einstellungen', { org, s: 'account' })}
             >
               {t('orgNew')}
@@ -243,7 +257,10 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
               <General page={page} transferActive={transferActive} />
               <SlugPanel
                 kind="organization"
-                slug={o.slug}
+                slug={
+                  // The organization view carries no slug, the session directory does.
+                  data.directory?.organizations.find((x) => x.organizationId === org)?.slug ?? o.slug
+                }
                 canManage={admin}
                 save={(value) =>
                   slugApi(data.identity.session).renameOrganization(

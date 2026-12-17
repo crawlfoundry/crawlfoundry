@@ -236,6 +236,8 @@ type Group = {
   reasons: Set<RenderReason>
   rendered: number
   failed: number
+  // Pages whose outcome named a difference.
+  differing: number
 }
 // late: a control page chosen by finish(), because its template closed after it was crawled.
 type Page = { group: number; why?: RenderWhy; done?: boolean; quick?: RenderReason[]; late?: true }
@@ -245,6 +247,9 @@ export type PlannerOptions = {
   seed: string
   samples?: number
   control?: number
+  // Quick rules from the raw HTML (quickReasons). The device check (rule set 13) turns
+  // them off and passes its own hint per page instead.
+  quick?: boolean
 }
 // Decides page by page in crawl order which pages to render, and closes the templates
 // as their samples come back. finish() lists the pages of templates that turned out
@@ -257,7 +262,7 @@ export class RenderPlanner {
   #control = 0
   #controlHits = 0
   constructor(options: PlannerOptions) {
-    this.#options = { samples: samplesPerTemplate, control: controlShare, ...options }
+    this.#options = { samples: samplesPerTemplate, control: controlShare, quick: true, ...options }
   }
   // Assigns a crawled page to its template and returns the template's index.
   observe(path: string, signals: RawSignals) {
@@ -280,6 +285,7 @@ export class RenderPlanner {
         reasons: new Set(),
         rendered: 0,
         failed: 0,
+        differing: 0,
       })
       this.#byPattern.set(pattern, [...candidates, index])
     }
@@ -288,18 +294,27 @@ export class RenderPlanner {
     this.#pages.set(path, { group: index })
     return index
   }
-  // Why this page should be rendered now, or undefined to keep its raw HTML.
-  want(path: string, signals: RawSignals): RenderWhy | undefined {
+  // Why this page should be rendered now, or undefined to keep its raw HTML. `eager`
+  // is a hint of the caller, such as Vary: User-Agent: the page is checked at once like
+  // a quick rule while its template is still open, and counts as one of its samples.
+  want(path: string, signals: RawSignals, eager = false): RenderWhy | undefined {
     const page = this.#pages.get(path)
     const group = page && this.#groups[page.group]
     if (!page || !group) return undefined
     if (page.why) return undefined
     let why: RenderWhy | undefined
-    const quick = quickReasons(signals)
+    const quick = this.#options.quick ? quickReasons(signals) : []
     if (this.#options.mode === 'all') why = 'all'
     else if (quick.length) {
       page.quick = quick
       why = 'quick'
+    } else if (eager && !group.decision) why = 'quick'
+    else if (!group.decision && !this.#options.samples && !group.results.length && !group.open) {
+      group.decision = 'html'
+      if (this.#chance(path)) {
+        this.#control++
+        why = 'control'
+      }
     } else if (group.decision === 'render') why = 'template'
     else if (!group.decision && group.samples < this.#options.samples) {
       group.samples++
@@ -320,6 +335,7 @@ export class RenderPlanner {
     page.done = true
     if (outcome.failed) group.failed++
     else group.rendered++
+    if (!outcome.failed && outcome.reasons.length) group.differing++
     // A quick rule renders its template only when the page really changed.
     if (page.why === 'quick' && !outcome.failed && outcome.reasons.length) {
       group.decision = 'render'
@@ -341,6 +357,26 @@ export class RenderPlanner {
       for (const reason of outcome.reasons) group.reasons.add(reason)
     }
     if (this.#options.mode === 'all') group.decision = 'render'
+  }
+  // Fewer samples per template from now on, never more. Templates whose answered
+  // samples already reach the new count are decided at once. With 0 a new template
+  // starts as HTML and only the control sample checks it. The device check (rule set
+  // 13) narrows once many templates of a site matched.
+  narrow(samples: number) {
+    if (samples < 0 || samples >= this.#options.samples) return
+    this.#options.samples = samples
+    for (const group of this.#groups)
+      if (!group.decision && !group.open && group.results.length >= samples) this.#decide(group)
+  }
+  // How many templates were decided, and how many of them differ.
+  decided() {
+    let decided = 0
+    let differing = 0
+    for (const group of this.#groups) {
+      if (group.decision) decided++
+      if (group.decision === 'render') differing++
+    }
+    return { decided, differing }
   }
   // A page handed out but never rendered, because the budget ended or the run stopped.
   cancel(path: string) {
@@ -409,6 +445,20 @@ export class RenderPlanner {
   group(path: string) {
     const page = this.#pages.get(path)
     return page ? this.#groups[page.group] : undefined
+  }
+  // Every template with its counts, decision and reasons, largest first.
+  templates() {
+    return this.#groups
+      .map((group) => ({
+        pattern: group.pattern,
+        pages: group.pages,
+        checked: group.rendered,
+        failed: group.failed,
+        differing: group.differing,
+        decision: group.decision ?? ('open' as const),
+        reasons: [...group.reasons] as string[],
+      }))
+      .sort((a, b) => b.pages - a.pages || (a.pattern < b.pattern ? -1 : 1))
   }
   summary(stop: RenderSummary['stop'], ms: number): RenderSummary {
     let rendered = 0,

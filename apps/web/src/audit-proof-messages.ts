@@ -294,6 +294,18 @@ export const auditProofMessages = {
     'Only a temporary redirect to HTTPS',
   ],
   link_http_internal: ['Interne Links über HTTP', 'Internal links over HTTP'],
+  device_content_delta: ['Mobilfassung zeigt weniger Inhalt', 'Mobile version shows less content'],
+  device_metadata_delta: [
+    'Metadaten mobil und Desktop verschieden',
+    'Metadata differs on mobile and desktop',
+  ],
+  device_structured_missing: ['Strukturierte Daten fehlen mobil', 'Structured data missing on mobile'],
+  device_links_missing: ['Interne Links fehlen mobil', 'Internal links missing on mobile'],
+  mobile_alternate_invalid: [
+    'Mobile Adresse ohne Verweis',
+    'Separate mobile address without annotation',
+  ],
+  viewport_fixed: ['Viewport ohne Gerätebreite', 'Viewport without device width'],
   auWhy_title_long: [
     'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
     'Long titles are often cut in search results. Important terms at the end are then lost.',
@@ -545,6 +557,30 @@ export const auditProofMessages = {
   auWhy_http_redirect_temporary: [
     'Eine vorübergehende Umleitung sagt Suchmaschinen, dass die HTTP-Adresse zurückkommt. Sie behalten sie dann länger im Index als nötig.',
     'A temporary redirect tells search engines that the HTTP address will return. They then keep it in the index longer than needed.',
+  ],
+  auWhy_device_content_delta: [
+    'Google bewertet die Mobilfassung. Text, der nur am Desktop steht, zählt für das Ranking nicht.',
+    'Google ranks the mobile version. Text shown only on desktop does not count for ranking.',
+  ],
+  auWhy_device_metadata_delta: [
+    'Google liest Titel, robots und canonical der Mobilfassung. Abweichende Werte am Desktop täuschen über das, was im Index landet.',
+    'Google reads title, robots and canonical of the mobile version. Different desktop values hide what ends up in the index.',
+  ],
+  auWhy_device_structured_missing: [
+    'Google liest strukturierte Daten nur aus der Mobilfassung. Fehlen sie dort, entfallen Rich Results.',
+    'Google reads structured data from the mobile version only. Missing there, rich results are lost.',
+  ],
+  auWhy_device_links_missing: [
+    'Google folgt den Links der Mobilfassung. Seiten, die nur am Desktop verlinkt sind, werden schwächer gefunden und gewichtet.',
+    'Google follows the links of the mobile version. Pages linked only on desktop are found and weighted less.',
+  ],
+  auWhy_mobile_alternate_invalid: [
+    'Ohne gegenseitige Verweise erkennt Google mobile und Desktopadresse nicht als dieselbe Seite. Signale teilen sich auf.',
+    'Without mutual annotations Google does not see the mobile and desktop address as one page. Signals split.',
+  ],
+  auWhy_viewport_fixed: [
+    'Ohne width=device-width zeigt das Smartphone die Desktopansicht verkleinert. Texte werden zu klein und Ziele schwer tippbar.',
+    'Without width=device-width phones show the desktop layout scaled down. Text gets too small and targets hard to tap.',
   ],
   auWhy_link_http_internal: [
     'Jeder Klick auf einen HTTP-Link kostet eine Umleitung, und Crawler folgen erst der alten Adresse. Ohne Umleitung landen Besucher auf der unsicheren Fassung.',
@@ -802,6 +838,30 @@ export const auditProofMessages = {
     'Die Adresse dieser Seite mit http:// leitet mit 302, 303 oder 307 auf HTTPS um.',
     'The http:// address of this page redirects to HTTPS with 302, 303 or 307.',
   ],
+  auWhat_device_content_delta: [
+    'Die Desktopfassung dieser Seite hat deutlich mehr Wörter oder eine H1, die mobil fehlt.',
+    'The desktop version of this page has clearly more words or an H1 missing on mobile.',
+  ],
+  auWhat_device_metadata_delta: [
+    'Status, Titel, Beschreibung, robots oder canonical unterscheiden sich zwischen mobilem und Desktop-Abruf.',
+    'Status, title, description, robots or canonical differ between the mobile and the desktop request.',
+  ],
+  auWhat_device_structured_missing: [
+    'Die Desktopfassung enthält mehr strukturierte Objekte als die Mobilfassung.',
+    'The desktop version contains more structured items than the mobile version.',
+  ],
+  auWhat_device_links_missing: [
+    'Die Desktopfassung verlinkt interne Ziele, die mobil fehlen.',
+    'The desktop version links internal targets that are missing on mobile.',
+  ],
+  auWhat_mobile_alternate_invalid: [
+    'Der mobile Abruf wird auf einen anderen Host umgeleitet, die Desktopseite nennt aber keine mobile Alternative.',
+    'The mobile request is redirected to another host, but the desktop page names no mobile alternate.',
+  ],
+  auWhat_viewport_fixed: [
+    'Das Viewport-Tag setzt eine feste Breite statt width=device-width.',
+    'The viewport tag sets a fixed width instead of width=device-width.',
+  ],
   auWhat_link_http_internal: [
     'Die Seite verlinkt Seiten der eigenen Website mit http://.',
     'The page links pages of its own website with http://.',
@@ -1052,6 +1112,30 @@ export const auditProofMessages = {
     'Stelle die Umleitung von http:// auf https:// auf ein dauerhaftes 301 oder 308 um.',
     'Change the redirect from http:// to https:// to a permanent 301 or 308.',
   ],
+  fix_device_content_delta: [
+    'Zeige auf dem Smartphone denselben Hauptinhalt wie am Desktop. Einklappen ist erlaubt, Weglassen nicht.',
+    'Show the same main content on phones as on desktop. Collapsing is fine, leaving it out is not.',
+  ],
+  fix_device_metadata_delta: [
+    'Liefere Titel, Beschreibung, robots und canonical für beide Geräte gleich aus.',
+    'Serve the same title, description, robots and canonical to both devices.',
+  ],
+  fix_device_structured_missing: [
+    'Gib die strukturierten Daten auch in der Mobilfassung aus.',
+    'Output the structured data in the mobile version too.',
+  ],
+  fix_device_links_missing: [
+    'Verlinke wichtige Seiten auch in der Mobilfassung, etwa im Menü oder im Inhalt.',
+    'Link important pages in the mobile version too, for example in the menu or the content.',
+  ],
+  fix_mobile_alternate_invalid: [
+    'Ergänze auf der Desktopseite link rel=alternate mit media auf die mobile Adresse und dort ein canonical zurück, oder nutze eine responsive Seite.',
+    'Add link rel=alternate with media to the mobile address on the desktop page and a canonical back there, or use one responsive page.',
+  ],
+  fix_viewport_fixed: [
+    'Setze im Viewport-Tag content auf width=device-width, initial-scale=1.',
+    'Set the content of the viewport tag to width=device-width, initial-scale=1.',
+  ],
   fix_link_http_internal: [
     'Verlinke eigene Seiten mit https:// oder mit relativen Adressen.',
     'Link pages of your own website with https:// or with relative addresses.',
@@ -1116,6 +1200,12 @@ export const auditProofMessages = {
   auObsHttpServed: ['HTTP ohne Umleitung auf HTTPS', 'HTTP without redirect to HTTPS'],
   auObsHttpTemporary: ['Vorübergehende Umleitung', 'Temporary redirect'],
   auObsHttpLinks: ['Interne Ziele über HTTP', 'Internal targets over HTTP'],
+  auObsDeviceWords: ['Wörter nur am Desktop', 'Words only on desktop'],
+  auObsDeviceMeta: ['Abweichende Metadaten', 'Differing metadata'],
+  auObsDeviceStructured: ['Objekte nur am Desktop', 'Items only on desktop'],
+  auObsDeviceLinks: ['Ziele nur am Desktop', 'Targets only on desktop'],
+  auObsMobileAlternate: ['Mobile Alternative fehlt', 'Mobile alternate missing'],
+  auObsViewportFixed: ['Feste Viewport-Breite', 'Fixed viewport width'],
   auMilliseconds: ['{count, number} ms', '{count, number} ms'],
   auExternalTitle: ['Externe Linkziele', 'External link targets'],
   auExternal_broken: ['Defekt', 'Broken'],

@@ -44,6 +44,13 @@ import { settingsRoutes } from './routes/settings.ts'
 import { mailRoutes } from './routes/mail.ts'
 import { automationRoutes } from './routes/automation.ts'
 import { mailKey } from '@crawlfoundry/core/mail'
+import {
+  installationMeter,
+  installationVisibility,
+  providerHub,
+  providerSettingsService,
+} from '@crawlfoundry/core/provider-settings'
+import { providerRoutes } from './routes/providers.ts'
 import { events } from './events.ts'
 import { mcp } from './mcp.ts'
 import { oauthEndpoints } from './oauth.ts'
@@ -120,6 +127,13 @@ export async function createApp(options: ServerOptions) {
     },
   }
   const sourceKey = options.connectionKey ?? randomBytes(32)
+  // Providers saved by the installation operator replace the file profile while set.
+  const hub = providerHub(db, sourceKey, {
+    marketSupplier: options.providers?.marketSupplier,
+    keywordRates: options.providers?.keywordRates,
+    autocomplete: options.providers?.suggestionsEnabled === true,
+  })
+  await hub.refresh().catch(() => console.error('Provider settings could not be loaded'))
   const google = googleAccounts(db, origin, sourceKey, options.providers ?? {})
   const sources = websiteSources(db, {
     origin,
@@ -255,30 +269,31 @@ export async function createApp(options: ServerOptions) {
     keywordRoutes(
       services,
       options.providers?.suggestionsEnabled === true ? options.providers.suggestionSet : undefined,
-      connect?.side === 'local' ? connect.rates : options.providers?.keywordRates,
+      connect?.side === 'local'
+        ? connect.rates
+        : { profile: () => hub.keywordProfile(), rates: hub.rates },
       options.providers?.suggestionDirect,
     ),
   )
   const visibility = visibilityJobs(db, options.providers?.visibility)
+  const meter = installationMeter(db)
+  const ai = hub.profile()
+  if (Object.keys(ai.ai).length || ai.dataforseo?.settings.aiSearch)
+    visibility.configure(installationVisibility(ai), meter)
+  hub.subscribe((next) => visibility.configure(installationVisibility(next), meter))
   app.route(
     '/',
-    documentRoutes(
-      services,
-      visibility,
-      options.providers?.marketLibrary,
-      options.providers?.marketSupplier,
-    ),
+    documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),
   )
   app.route('/', marketReaderRoutes(services))
   app.route('/', measurementReaderRoutes(services))
   app.route('/', sourceRoutes(services, sources))
   app.route('/', googleRoutes(services, google))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
+  app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub)))
   app.route(
     '/',
-    automationRoutes(services, () =>
-      connect?.side === 'local' ? connect.rates : options.providers?.keywordRates,
-    ),
+    automationRoutes(services, (s) => (connect?.side === 'local' ? connect.rates : hub.lookupRates(s))),
   )
   app.get('/api/v1/google/callback', async (c) => {
     try {
@@ -364,45 +379,68 @@ export async function createApp(options: ServerOptions) {
             })
         }, 5000)
       : undefined
-  const rates = options.providers?.keywordRates
+  // Settings saved in another process apply here within seconds.
+  let reloading: Promise<unknown> | undefined
+  const providerTimer = setInterval(() => {
+    reloading ??= hub
+      .refresh()
+      .catch(() => console.error('Provider settings could not be loaded'))
+      .finally(() => {
+        reloading = undefined
+      })
+  }, 10000)
+  // A file profile has one card. An installation profile derives one card
+  // for each workspace, and each card admits only its own schedules.
+  async function cards() {
+    if (!hub.installation()) {
+      const card = options.providers?.keywordRates
+      return card && (card.simulated || card.direct) ? [card] : []
+    }
+    return (await hub.scopes()).flatMap((scope) => hub.rates(scope) ?? [])
+  }
   async function checkDue() {
-    if (!rates || (!rates.simulated && !rates.direct)) return
-    // Keep transactions independent and allow a burst at the same UTC minute.
-    for (let i = 0; i < 20 && !halt.signal.aborted; i++) {
-      if (!(await admitRankings(db, rates))) return
+    for (const card of await cards()) {
+      // Keep transactions independent and allow a burst at the same UTC minute.
+      for (let i = 0; i < 20 && !halt.signal.aborted; i++) {
+        if (!(await admitRankings(db, card))) break
+      }
     }
   }
   let checkRankings: Promise<void> | undefined
-  const rankTimer =
-    rates?.simulated || rates?.direct
-      ? setInterval(() => {
-          checkRankings ??= checkDue()
-            .catch(() => console.error('Scheduled ranking check failed'))
-            .finally(() => {
-              checkRankings = undefined
-            })
-        }, 3000)
-      : undefined
-  const supplier = options.providers?.marketSupplier
-  const seriesSupplier =
-    supplier?.domainSnapshot && (!supplier.simulated || options.simulateMarketSeries === true)
-      ? supplier
-      : undefined
-  async function admitSeries(c: NonNullable<typeof seriesSupplier>) {
-    for (let i = 0; i < 20 && !halt.signal.aborted; i++) {
-      if (!(await admitMarketSeries(db, c))) return
+  const rankTimer = setInterval(() => {
+    checkRankings ??= checkDue()
+      .catch(() => console.error('Scheduled ranking check failed'))
+      .finally(() => {
+        checkRankings = undefined
+      })
+  }, 3000)
+  async function suppliers() {
+    if (!hub.installation()) {
+      const supplier = options.providers?.marketSupplier
+      return supplier?.domainSnapshot && (!supplier.simulated || options.simulateMarketSeries === true)
+        ? [supplier]
+        : []
+    }
+    return (await hub.scopes()).flatMap((scope) => {
+      const found = hub.supplier(scope)
+      return found?.domainSnapshot ? [found] : []
+    })
+  }
+  async function admitSeries() {
+    for (const c of await suppliers()) {
+      for (let i = 0; i < 20 && !halt.signal.aborted; i++) {
+        if (!(await admitMarketSeries(db, c))) break
+      }
     }
   }
   let checkSeries: Promise<void> | undefined
-  const seriesTimer = seriesSupplier
-    ? setInterval(() => {
-        checkSeries ??= admitSeries(seriesSupplier)
-          .catch(() => console.error('Scheduled domain analysis check failed'))
-          .finally(() => {
-            checkSeries = undefined
-          })
-      }, 5000)
-    : undefined
+  const seriesTimer = setInterval(() => {
+    checkSeries ??= admitSeries()
+      .catch(() => console.error('Scheduled domain analysis check failed'))
+      .finally(() => {
+        checkSeries = undefined
+      })
+  }, 5000)
   return {
     app,
     async close() {
@@ -412,7 +450,9 @@ export async function createApp(options: ServerOptions) {
       clearInterval(dailyTimer)
       clearInterval(rankTimer)
       clearInterval(seriesTimer)
+      clearInterval(providerTimer)
       await Promise.all([
+        reloading,
         checkSeries,
         updates.close(),
         protocol.close(),

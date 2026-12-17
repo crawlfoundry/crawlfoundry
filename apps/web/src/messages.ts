@@ -46,12 +46,14 @@ import { auditAlertMessages } from './audit-alert-messages.ts'
 import { auditPerformanceMessages } from './audit-performance-messages.ts'
 import { auditCrawlMessages } from './audit-crawl-messages.ts'
 import { auditCheckMessages } from './audit-check-messages.ts'
+import { auditDeviceMessages } from './audit-device-messages.ts'
 import { marketSeriesMessages } from './market-series-messages.ts'
 import { firstAuditMessages } from './first-audit-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
 import { siteTransferMessages } from './site-transfer-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
+import { providerMessages } from './provider-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
 import { automationMessages } from './automation-messages.ts'
 import { addressMessages } from './address-messages.ts'
@@ -59,6 +61,7 @@ export const messages = {
   ...refreshMessages,
   ...automationMessages,
   ...operatorMessages,
+  ...providerMessages,
   ...organizationMessages,
   ...overviewMessages,
   ...dashboardMessages,
@@ -68,6 +71,7 @@ export const messages = {
   ...auditPerformanceMessages,
   ...auditCrawlMessages,
   ...auditCheckMessages,
+  ...auditDeviceMessages,
   ...auditProofMessages,
   ...firstAuditMessages,
   ...siteSettingsMessages,

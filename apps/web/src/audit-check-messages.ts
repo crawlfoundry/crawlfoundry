@@ -88,6 +88,18 @@ export const auditCheckMessages = {
   ck_http_redirect_missing: ['HTTP leitet auf HTTPS um', 'HTTP redirects to HTTPS'],
   ck_http_redirect_temporary: ['HTTPS-Umleitung dauerhaft', 'HTTPS redirect permanent'],
   ck_link_http_internal: ['Interne Links über HTTPS', 'Internal links over HTTPS'],
+  ck_device_content_delta: ['Gleicher Inhalt mobil und Desktop', 'Same content on mobile and desktop'],
+  ck_device_metadata_delta: [
+    'Gleiche Metadaten mobil und Desktop',
+    'Same metadata on mobile and desktop',
+  ],
+  ck_device_structured_missing: ['Strukturierte Daten auch mobil', 'Structured data on mobile too'],
+  ck_device_links_missing: ['Interne Links auch mobil', 'Internal links on mobile too'],
+  ck_mobile_alternate_invalid: [
+    'Mobile Adresse korrekt verknüpft',
+    'Mobile address correctly annotated',
+  ],
+  ck_viewport_fixed: ['Viewport mit Gerätebreite', 'Viewport with device width'],
   axCheckIncomingFail: ['Keine eingehenden internen Links', 'No incoming internal links'],
   axCheckOutgoingFail: ['Keine ausgehenden internen Links', 'No outgoing internal links'],
   axCheckReachableFail: ['Von der Startseite nicht erreichbar', 'Not reachable from the start page'],

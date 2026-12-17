@@ -96,8 +96,15 @@ await test('the stored severity lists match the rule levels of the contracts', (
     new URL('../../packages/database/migrations/rule_set_twelve.sql', import.meta.url),
     'utf8',
   )
+  // Rule set 13 adds viewport_fixed.
+  const thirteen = readFileSync(
+    new URL('../../packages/database/migrations/rule_set_thirteen.sql', import.meta.url),
+    'utf8',
+  )
   const list = (name: string) => {
-    const sql = [twelve, ten, nine].find((text) => text.includes('FUNCTION data.' + name + '()'))!
+    const sql = [thirteen, twelve, ten, nine].find((text) =>
+      text.includes('FUNCTION data.' + name + '()'),
+    )!
     const start = sql.indexOf('ARRAY[', sql.indexOf('FUNCTION data.' + name + '()')) + 6
     return sql
       .slice(start, sql.indexOf(']', start))

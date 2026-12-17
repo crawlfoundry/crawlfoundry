@@ -43,6 +43,8 @@
     "./fetch": "./src/fetch.ts",
     "./site-hosts": "./src/site-hosts.ts",
     "./evidence": "./src/evidence.ts",
+    "./devices": "./src/devices.ts",
+    "./audit-devices": "./src/audit-devices.ts",
     "./audit-insights": "./src/audit-insights.ts",
     "./audit-stats": "./src/audit-stats.ts",
     "./audit-export": "./src/audit-export.ts",
@@ -56,6 +58,7 @@
     "./oauth": "./src/oauth.ts",
     "./session": "./src/session.ts",
     "./mail": "./src/mail.ts",
+    "./provider-settings": "./src/provider-settings.ts",
     "./automation": "./src/automation.ts"
   },
   "dependencies": {

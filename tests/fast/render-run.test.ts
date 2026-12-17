@@ -228,9 +228,11 @@ await test('sitemaps fill free slots without fabricating links, expanding scope 
     '</' +
     name +
     '>'
-  const fetch: FetchPage = ({ path, resource }) => {
+  const fetch: FetchPage = ({ path, resource, device }) => {
     // The http check of rule set 12 (http-probe.ts) is not part of these runs.
     if (resource === 'probe') return Promise.resolve({ ok: false, reason: 'unsupported' })
+    // The desktop check of rule set 13 (device-crawl.ts) neither.
+    if (device) return Promise.resolve({ ok: false, reason: 'unsupported' })
     paths.push(path)
     assert.equal(
       resource,
@@ -307,9 +309,11 @@ await test('bad XML preserves verified HTML and a sitemap is requested only once
     '<urlset>' + '<url>'.repeat(30) + '</url>'.repeat(30) + '</urlset>',
   ]) {
     const paths: string[] = []
-    const result = await samples(undefined, ({ path, resource }) => {
+    const result = await samples(undefined, ({ path, resource, device }) => {
       // The http check of rule set 12 (http-probe.ts) is not part of these runs.
       if (resource === 'probe') return Promise.resolve({ ok: false, reason: 'unsupported' })
+      // The desktop check of rule set 13 (device-crawl.ts) neither.
+      if (device) return Promise.resolve({ ok: false, reason: 'unsupported' })
       paths.push(path)
       return Promise.resolve(document(path, resource ? xml : '<title>Valid</title>'))
     }).run(randomUUID(), { mode: 'http', pageLimit: 3, sitemap: true }, signal(), target, approval)
@@ -426,8 +430,10 @@ await test('scope limits apply before the frontier and sitemap fill and survive 
     const paths: string[] = []
     const adapter = samples(
       undefined,
-      ({ path, scope: sent }) => {
+      ({ path, scope: sent, device }) => {
         assert.deepEqual(sent, scope)
+        // The desktop check of rule set 13 (device-crawl.ts) is not part of this run.
+        if (device) return Promise.resolve({ ok: false, reason: 'unsupported' })
         paths.push(path)
         return Promise.resolve(
           document(

@@ -30,7 +30,24 @@ export type RenderPage = {
   html: string
   csp?: string[] | undefined
   scripts: { path: string; source?: string | undefined }[]
+  // Rule set 13. Mobile (absent) as Google indexes the page, or the desktop version.
+  device?: 'desktop' | undefined
 }
+// The viewports of both versions: a mid-range phone, as the lab profile, and a laptop.
+export const viewports = {
+  mobile: {
+    viewport: { width: 412, height: 823 },
+    deviceScaleFactor: 1.75,
+    isMobile: true,
+    hasTouch: true,
+  },
+  desktop: {
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1,
+    isMobile: false,
+    hasTouch: false,
+  },
+} as const
 export type RenderTiming = { quietMs: number; softMs: number }
 
 // The slim headless shell first, the full browser as a fallback. The service keeps the
@@ -254,7 +271,7 @@ export async function renderPage(
     acceptDownloads: false,
     permissions: [],
     offline: true,
-    viewport: { width: 1280, height: 800 },
+    ...viewports[input.device ?? 'mobile'],
   })
   const cancel = () => {
     void context.close().catch(() => undefined)

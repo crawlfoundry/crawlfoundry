@@ -199,7 +199,8 @@ export function readResults(
   if (
     normalize(data.keyword) !== normalize(target.phrase) ||
     data.language_code !== target.language ||
-    data.location_code !== target.locationCode ||
+    // A local search resolves the named place to its own location code.
+    (target.locationName === undefined && data.location_code !== target.locationCode) ||
     (data.device !== undefined && data.device !== target.device)
   )
     return { state: 'failed' }

@@ -3,6 +3,8 @@ import { z } from 'zod'
 import type { Cents, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AutomationMember,
+  type AutomationPolicy,
+  AutomationPolicyCommand,
   type AutomationRunRecord,
   AutomationSchedule,
   type AutomationToolKind,
@@ -25,6 +27,7 @@ import {
   type UnifiedScheduleRow,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { type Keyword, normalize } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import {
@@ -32,6 +35,7 @@ import {
   bind,
   listScopes,
   readBalance,
+  sharedReports,
   type Database,
   type Principal,
   type Scope,
@@ -345,7 +349,10 @@ async function emitForDecision(
 function runStatus(
   decision: Exclude<automation.ClaimResult['decision'], 'duplicate' | 'paused' | 'deferred'>,
 ) {
-  return decision === 'admit_audit' || decision === 'admit_site_crawl' || decision === 'admit_tracking'
+  return decision === 'admit_audit' ||
+    decision === 'admit_site_crawl' ||
+    decision === 'admit_tracking' ||
+    decision === 'admit_report'
     ? 'started'
     : decision
 }
@@ -383,7 +390,39 @@ async function checkScheduleInput(
   if (rules.some((r) => r.recipients.some((id) => !members.has(id)))) throw new Fault('invalid_request')
 }
 
-export function automationService(db: Database, getRates?: () => RateCard | undefined) {
+// A scheduled report names one report of the website and issues weekly or monthly
+// editions. One schedule per report, so two schedules never issue the same slot twice.
+async function checkReportSchedule(
+  tx: Tx,
+  scope: Scope,
+  scheduleScope: ScheduleScope,
+  rhythm: ScheduleRhythm,
+  except: ScheduleId | null,
+  monthStart: number,
+  monthEnd: number,
+) {
+  if (scheduleScope.kind !== 'reports') return
+  if (!('reportId' in scheduleScope) || !scheduleScope.reportId) throw new Fault('invalid_request')
+  if (rhythm.frequency !== 'weekly' && rhythm.frequency !== 'monthly') throw new Fault('invalid_request')
+  if (rhythm.frequency === 'weekly' && (rhythm.weekdays?.length ?? 1) !== 1)
+    throw new Fault('invalid_request')
+  if (rhythm.frequency === 'monthly' && (rhythm.monthDay ?? 1) > 28) throw new Fault('invalid_request')
+  const reportId = DocumentId.parse(scheduleScope.reportId)
+  if (!(await sharedReports.schedule(tx, scope, reportId))) throw new Fault('not_found')
+  const taken = (await automation.listSchedules(tx, scope, monthStart, monthEnd)).some(
+    (other) =>
+      other.id !== except &&
+      other.scope.kind === 'reports' &&
+      'reportId' in other.scope &&
+      other.scope.reportId === reportId,
+  )
+  if (taken) throw new Fault('conflict')
+}
+
+// The rates for one workspace. Installation profiles derive a card per workspace.
+export type RateLookup = (s?: { site: string; org?: string; customer?: string }) => RateCard | undefined
+
+export function automationService(db: Database, getRates?: RateLookup) {
   const now = () => Date.now()
   const monthBounds = (ms = now()) => monthWindowMs(ms, 'Europe/Berlin')
 
@@ -570,7 +609,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
         }
       }
 
-      const rates = getRates?.()
+      const rates = getRates?.(scope)
       const [est, balance, unified, snap] = await Promise.all([
         estimateScopeCost(tx, scope, req.toolKind, req.scope, rates, n),
         readBalance(tx, scope.org),
@@ -644,7 +683,9 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
         },
         input.rules,
       )
-      const est = await estimateScopeCost(tx, scope, input.toolKind, input.scope, getRates?.(), n)
+      if (input.scope.kind !== input.toolKind) throw new Fault('invalid_request')
+      await checkReportSchedule(tx, scope, input.scope, input.rhythm, null, startMs, endMs)
+      const est = await estimateScopeCost(tx, scope, input.toolKind, input.scope, getRates?.(scope), n)
       const rules = defaultRulesForCreator(input.rules, scope.actor)
       return automation.createSchedule(
         tx,
@@ -704,10 +745,11 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       const nextRhythm = input.rhythm ?? existing.rhythm
       const nextState = input.state ?? existing.state
       const nextScope = input.scope ?? existing.scope
+      await checkReportSchedule(tx, scope, nextScope, nextRhythm, scheduleId, startMs, endMs)
       const nextRunAt =
         nextState === 'active' ? computeNextRunAt(nextRhythm, n, true) : existing.nextRunAt
       const est = input.scope
-        ? (await estimateScopeCost(tx, scope, existing.toolKind, nextScope, getRates?.(), n))
+        ? (await estimateScopeCost(tx, scope, existing.toolKind, nextScope, getRates?.(scope), n))
             .estimatedRunCents
         : existing.estimatedRunCents
 
@@ -791,7 +833,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     nowMs: number,
   ) {
     if (schedule.toolKind !== 'tracking' || schedule.scope.kind !== 'tracking') return null
-    const rates = getRates?.()
+    const rates = getRates?.(scope)
     if (!rates || rates.validUntil <= nowMs) return null
     const keywords = await automation.loadTrackingKeywordsForSchedule(
       tx,
@@ -945,6 +987,8 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
         if (decision.decision === 'duplicate' || decision.decision === 'paused')
           throw new Fault('conflict')
         if (decision.decision === 'deferred') throw new Fault('unavailable')
+        // The member who pressed the button, recorded after the unchanged claim.
+        await automation.recordRequester(tx, decision.runId)
         return { claim: decision, existing: found }
       },
     )
@@ -1206,7 +1250,26 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     )
   }
 
+  // The automation quota of the installation. The database checks the operator again.
+  async function policy(actor: Principal): Promise<AutomationPolicy> {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+    return automation.policy(db, actor)
+  }
+
+  async function savePolicy(actor: Principal, raw: unknown): Promise<AutomationPolicy> {
+    if (actor.kind !== 'session') throw new Fault('forbidden')
+    const { issue, policy: current } = await automation.savePolicy(
+      db,
+      actor,
+      AutomationPolicyCommand.parse(raw),
+    )
+    if (issue !== 'ok') throw new Fault(issue)
+    return current
+  }
+
   return {
+    policy,
+    savePolicy,
     listWorkspaceSchedules,
     listOrganizationSchedules,
     getSchedule,
@@ -1246,7 +1309,7 @@ function thresholdBreached(
 
 export async function runAutomationPlannerTick(
   db: Database,
-  getRates?: () => RateCard | undefined,
+  getRates?: RateLookup,
   clock: () => number = Date.now,
 ) {
   const n = clock()
@@ -1269,7 +1332,7 @@ async function plannerSlot(
   db: Database,
   item: automation.DueSchedule,
   n: number,
-  getRates?: () => RateCard | undefined,
+  getRates?: RateLookup,
 ) {
   {
     await db.process(async (tx) => {
@@ -1277,7 +1340,7 @@ async function plannerSlot(
       const { startMs, endMs } = monthWindowMs(item.nextRunAt, item.rhythm.timezone)
       let trackingPlan = null
       if (item.toolKind === 'tracking' && item.scope.kind === 'tracking') {
-        const rates = getRates?.()
+        const rates = getRates?.({ site: item.workspaceId })
         if (rates && rates.validUntil > n) {
           const keywords = await automation.loadTrackingKeywordsForSchedule(
             tx,
@@ -1393,7 +1456,7 @@ export async function enqueueDueAutomationDeliveries(db: Database, clock: () => 
 export async function processAutomationDelivery(
   db: Database,
   delivery: automation.AutomationDelivery,
-  getRates?: () => RateCard | undefined,
+  getRates?: RateLookup,
   clock: () => number = Date.now,
 ) {
   // Executes idempotently under the DB unique (schedule_id, slot_at) barrier.

@@ -98,10 +98,7 @@ await test('lists, rule-based lists, bulk actions, inline fields, matrix, and sa
     await editor.call('keywords/lists', { mode: 'manual', name: 'Kampagne Ostern' }),
     409,
   )
-  await expectProblem(
-    await viewer.call('keywords/lists', { mode: 'manual', name: 'ReaderDenied' }),
-    403,
-  )
+  await expectProblem(await viewer.call('keywords/lists', { mode: 'manual', name: 'ReaderDenied' }), 403)
   await expectProblem(
     await stranger.call('keywords/lists', { mode: 'manual', name: 'StrangerDenied' }),
     404,
@@ -379,23 +376,19 @@ await test('lists, rule-based lists, bulk actions, inline fields, matrix, and sa
   )
   assert.equal(savedView.view.name, 'Quick Wins Fokus')
   assert.equal(SavedViews.parse(await ok(await viewer.call('keywords/views'))).views.length, 1)
-  assert.equal(SavedViews.parse(await ok(await manager.call('keywords/views', undefined, b))).views.length, 0)
-  await expectProblem(
-    await sendMethod(viewerAuth, 'DELETE', 'keywords/views/' + savedView.view.id),
-    403,
+  assert.equal(
+    SavedViews.parse(await ok(await manager.call('keywords/views', undefined, b))).views.length,
+    0,
   )
+  await expectProblem(await sendMethod(viewerAuth, 'DELETE', 'keywords/views/' + savedView.view.id), 403)
   const delView = DeleteSavedViewResult.parse(
-    await ok(
-      await sendMethod(editorAuth, 'DELETE', 'keywords/views/' + savedView.view.id),
-    ),
+    await ok(await sendMethod(editorAuth, 'DELETE', 'keywords/views/' + savedView.view.id)),
   )
   assert.equal(delView.deleted, true)
 
   // Delete manual list leaves keywords intact.
   const delList = DeleteListResult.parse(
-    await ok(
-      await sendMethod(editorAuth, 'DELETE', 'keywords/lists/' + createdManual.list.id),
-    ),
+    await ok(await sendMethod(editorAuth, 'DELETE', 'keywords/lists/' + createdManual.list.id)),
   )
   assert.equal(delList.deleted, true)
   assert.equal(

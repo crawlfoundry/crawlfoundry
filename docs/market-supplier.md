@@ -8,6 +8,8 @@ Crawl Foundry uses **DataForSEO** for purchased SEO data. Domain overview and co
 
 ### Approve the account
 
+The simplest way is **Settings → Instance → Providers** ([Providers](providers.md)). The operator enters the API login, password, enabled areas and limits there, without a file or restart. The file profile below stays the fallback.
+
 1. Use the organization's authorized self-hosted API account. Verify that the customer and workspace may retain the results. Keep Cloud and Connect operator accounts separate. Do not collect customer API credentials in hosted UI, MCP calls, tickets or chat.
 2. Check the [account rates](https://docs.dataforseo.com/v3/appendix/user_data/) against the table below. Supply the API login and [API password](https://docs.dataforseo.com/v3/auth/) only in a private file. The native integration fixes the HTTPS origin and paths. It never needs a proxy URL or bearer token.
 3. For `corepack pnpm dev:local`, use `%LOCALAPPDATA%\CrawlFoundry\developer\dataforseo.json` on Windows. Local development allows at most 500 euro cents per UTC day. The disposable demo never loads this file. For a self-hosted installation, save the same JSON as `DIR/market-supplier.json` and enable `external` and `marketSupplier` in the [complete selection](../deploy/templates/providers.md). Use UTF-8, up to 16 KiB, mode 0600 or a private Windows ACL. Keep files outside the repository. Restart after a local change. In Docker reapply the selection and check the market service.
@@ -32,6 +34,8 @@ Open **All orders** after an interruption. Reuse the original order ID. The work
 Crawl Foundry bezieht alle eingekauften SEO-Daten von **DataForSEO**. Domain-Übersicht und Wettbewerb nutzen gemeinsam einen Stand aus Ranked Keywords. Backlinks haben einen eigenen Auftrag. Einzelne Module in Domain-Übersicht und Backlinks nutzen die Labs- und Backlinks-Endpunkte aus der Tabelle und werden als `domainReport` oder `linkReport` gespeichert. Anzeigen-Keywords stammen aus Ranked Keywords mit bezahlten Treffern und bilden einen eigenen `domainSnapshot`. Keyword Overview liefert Keyword-Kennzahlen. Suchergebnisse und Rankings kommen aus der organischen Google-Suche. Für Webanalyse, Search Console, eigene Importe und lokale Vorschläge gelten die jeweiligen eigenen Datenquellen.
 
 ### Konto freigeben
+
+Am einfachsten geht es unter **Einstellungen → Instanz → Anbieter** ([Anbieter](providers.md)). Der Betreiber trägt dort API-Login, Passwort, freigegebene Bereiche und Limits ein, ohne Datei und ohne Neustart. Das Dateiprofil unten bleibt der Rückfall.
 
 1. Verwende im Eigenbetrieb das autorisierte API-Konto der Organisation. Kläre vorab, ob der Kunde und der Workspace die Ergebnisse speichern dürfen. Cloud und Connect verwenden getrennte Betreiberkonten. Kundenzugänge gehören weder in die gehostete Oberfläche noch in MCP-Anfragen, Tickets oder Chats.
 2. Vergleiche den [Kontotarif](https://docs.dataforseo.com/v3/appendix/user_data/) mit der Tabelle unten. Trage den API-Login und das [API-Passwort](https://docs.dataforseo.com/v3/auth/) ausschließlich in die private Datei ein. Die direkte Anbindung verwendet feste HTTPS-Adressen. Ein Proxy oder ein Bearer-Token ist dafür überflüssig.

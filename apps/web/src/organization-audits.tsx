@@ -13,7 +13,7 @@ type Row = Audits['rows'][number]
 // Audit state of every readable website in this organization. A row opens
 // the website's audit. The table replaces a separate audit domain list.
 export function OrganizationAudits({ page }: { page: OrganizationPage }) {
-  const { t, locale, data, generation, view, openSite } = page
+  const { t, locale, data, generation, view, openSite, href } = page
   const { organizationId, accessRevision } = view.organization
   const session = data.identity.session
   const query = useQuery({
@@ -52,7 +52,12 @@ export function OrganizationAudits({ page }: { page: OrganizationPage }) {
             mobile: true,
             sort: (row) => row.domain,
             display: (row) => (
-              <Button variant="link" className="site-link" onClick={() => open(row)}>
+              <Button
+                variant="link"
+                className="site-link"
+                href={href('/audit', { site: row.workspaceId })}
+                onClick={() => open(row)}
+              >
                 <SiteMark domain={row.domain} />
                 <bdi>{row.domain}</bdi>
               </Button>

@@ -3,6 +3,8 @@ import { automationWorker } from './automation.ts'
 import { marketWorker } from './market.ts'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { simulatedMarket, type MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import type { ProviderHub } from '@crawlfoundry/core/provider-settings'
+import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { JobMessage } from '@crawlfoundry/contracts/audit'
 import {
   verificationPath,
@@ -12,6 +14,9 @@ import {
 import { localFetch } from './fetch-client.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
 import {
+  processKeywordOrder,
+  reconcileKeywordReceipt,
+  resumeAccountOrders,
   fillLinkMetrics,
   processAudit,
   type AuditSource,
@@ -21,6 +26,7 @@ import type { OperationId } from '@crawlfoundry/contracts/access'
 import { sharedReports } from '@crawlfoundry/core'
 import {
   auditPerformance,
+  keywordQueue,
   queueName,
   type Database,
   installation,
@@ -72,6 +78,66 @@ export async function runSupplierWorker(db: Database, config: MarketSupplier) {
     return async () => {
       shutdown.abort()
       await Promise.all([stopMarket(), stopKeywords?.()])
+      await db.close()
+    }
+  } catch (error) {
+    shutdown.abort()
+    await db.close()
+    throw error
+  }
+}
+
+// Serves the DataForSEO account from the installation settings. Each order
+// runs with the profile derived for its own workspace. A changed profile
+// applies at the next order without restarting this worker.
+export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
+  const shutdown = new AbortController()
+  const onError = () => console.error('Supplier reconciliation failed. Retrying.')
+  const sources = new WeakMap<MarketSupplier, KeywordSource | null>()
+  const sourceOf = (config: MarketSupplier | undefined) => {
+    if (!config) return undefined
+    let found = sources.get(config)
+    if (found === undefined) {
+      found = keywordSource(config) ?? null
+      sources.set(config, found)
+    }
+    return found ?? undefined
+  }
+  const resolve = async (job: Pick<KeywordDelivery, 'workspaceId' | 'organizationId'>) => {
+    const scope = await hub.scopeOf(job.workspaceId)
+    return scope?.org === job.organizationId ? sourceOf(hub.supplier(scope)) : undefined
+  }
+  try {
+    const market = await marketWorker(
+      db,
+      shutdown.signal,
+      { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
+      'defer',
+    )
+    await db.queue.work(
+      keywordQueue,
+      { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
+      async (jobs) => {
+        for (const entry of jobs) {
+          const job = KeywordDelivery.parse(entry.data)
+          if (entry.id !== job.id) throw new Error('Unexpected keyword delivery identity')
+          if (!shutdown.signal.aborted)
+            await processKeywordOrder(db, job, await resolve(job), shutdown.signal)
+        }
+      },
+    )
+    const keywords = async () => {
+      await hub.refresh()
+      const all = (await hub.scopes()).flatMap((scope) => sourceOf(hub.supplier(scope)) ?? [])
+      await resumeAccountOrders(db, all, resolve, shutdown.signal)
+      const first = all[0]
+      if (first) await reconcileKeywordReceipt(db, first, shutdown.signal)
+    }
+    const stopMarket = poll(market, 3000, onError, 'now')
+    const stopKeywords = poll(keywords, 10000, onError, 'now')
+    return async () => {
+      shutdown.abort()
+      await Promise.all([stopMarket(), stopKeywords()])
       await db.close()
     }
   } catch (error) {

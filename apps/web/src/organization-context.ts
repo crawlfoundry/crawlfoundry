@@ -13,6 +13,7 @@ export type OrganizationPage<T extends OrgView = OrgView> = Pick<
   | 'generation'
   | 'go'
   | 'openSite'
+  | 'href'
   | 'search'
   | 'path'
   | 'connected'

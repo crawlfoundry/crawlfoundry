@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import { readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 
@@ -155,8 +156,13 @@ await test('an edition repeats the template sections from stored workspace data 
       day: 1,
     })
     const edition = async (due: number) => {
-      await t.admin.query('UPDATE app.report_schedule SET next_at=$1 WHERE document_id=$2', [due, id])
-      await sharedReports.issueEditions(worker)
+      // A report schedule runs on the shared schedule system (automation_legacy.sql).
+      await reconcileAutomationCompletions(worker)
+      await t.admin.query(
+        "UPDATE jobs.automation_schedule SET next_run_at=$1 WHERE tool_kind='reports' AND scope->>'reportId'=$2",
+        [due, id],
+      )
+      await runAutomationPlannerTick(worker, undefined, () => Date.now())
       const { rows } = await t.admin.query<{ delivery: string }>(
         'SELECT delivery FROM app.report_edition WHERE due_at=$1',
         [due],

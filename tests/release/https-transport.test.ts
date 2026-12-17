@@ -45,7 +45,10 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     assert.equal(req.headers.authorization, undefined)
     assert.equal(req.headers.cookie, undefined)
     if (req.headers.host === 'garden.auditfixture')
-      assert.equal(req.headers['user-agent'], 'CrawlFoundry/0.1 (+mailto:crawler@garden.auditfixture)')
+      assert.equal(
+        req.headers['user-agent'],
+        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; CrawlFoundry/0.1; +mailto:crawler@garden.auditfixture)',
+      )
     assert.equal(req.headers['accept-encoding'], 'identity')
     if (req.url === '/robots.txt' || req.url === verificationPath) {
       assert.equal(req.headers.accept, 'text/plain')

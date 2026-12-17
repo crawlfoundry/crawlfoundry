@@ -139,6 +139,12 @@ const why = {
   http_redirect_missing: 'auWhy_http_redirect_missing',
   http_redirect_temporary: 'auWhy_http_redirect_temporary',
   link_http_internal: 'auWhy_link_http_internal',
+  device_content_delta: 'auWhy_device_content_delta',
+  device_metadata_delta: 'auWhy_device_metadata_delta',
+  device_structured_missing: 'auWhy_device_structured_missing',
+  device_links_missing: 'auWhy_device_links_missing',
+  mobile_alternate_invalid: 'auWhy_mobile_alternate_invalid',
+  viewport_fixed: 'auWhy_viewport_fixed',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const

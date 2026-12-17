@@ -6,6 +6,11 @@ import { automationApi, useJobBackref } from './automation-api.ts'
 import { RunChain } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
 
+// The tool page that shows the schedules of a tool.
+function toolRoute(tool: string | undefined): '/rankings' | '/berichte' | '/audit' {
+  return tool === 'tracking' ? '/rankings' : tool === 'reports' ? '/berichte' : '/audit'
+}
+
 export function JobScheduleBackrefButton({
   workspaceId,
   jobId,
@@ -28,9 +33,7 @@ export function JobScheduleBackrefButton({
       return
     }
     if (targetSite) {
-      openSite(targetSite, backref.toolKind === 'tracking' ? '/rankings' : '/audit', {
-        ansicht: 'automation',
-      })
+      openSite(targetSite, toolRoute(backref.toolKind), { ansicht: 'automation' })
     }
   }
 
@@ -46,6 +49,9 @@ export function JobScheduleBackrefButton({
           })}
           {backref.nextRunAt
             ? ` · ${t('autoNextShort', { date: displayDate(backref.nextRunAt, locale) })}`
+            : ''}
+          {backref.requestedByName
+            ? ` · ${t('autoRequestedBy', { name: backref.requestedByName })}`
             : ''}
         </span>
       </span>
@@ -127,9 +133,7 @@ export function JobScheduleCell({
     <Button
       variant="link"
       icon="clock"
-      onClick={() =>
-        openSite(site, link?.toolKind === 'tracking' ? '/rankings' : '/audit', { ansicht: 'automation' })
-      }
+      onClick={() => openSite(site, toolRoute(link?.toolKind), { ansicht: 'automation' })}
     >
       {label}
     </Button>

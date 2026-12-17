@@ -23,6 +23,7 @@ import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
 import { CrawlLive, CrawlRun, LiveLine } from './audit-crawl.tsx'
 import { RenderRun } from './audit-page-render.tsx'
+import { DeviceRun, DeviceToggle } from './audit-devices.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 import { AutomationHeadControl } from './automation-tool.tsx'
 
@@ -168,6 +169,7 @@ function AuditSummaryView({ result }: { result: AuditSummary }) {
       {coverageLabel(result) === 'auInterrupted' && <InterruptedNotice result={result} />}
       <AuditOverview result={result} />
       {result.render && <RenderRun summary={result.render} />}
+      {result.device && <DeviceRun auditId={result.auditId} summary={result.device} />}
     </div>
   )
 }
@@ -189,6 +191,12 @@ function Report({ selected, result }: { selected: Section; result: AuditSummary 
       return <AuditSummaryView result={result} />
     case 'findings':
     case 'urls':
+      return (
+        <>
+          {result.device && <DeviceRun auditId={result.auditId} summary={result.device} />}
+          <AuditExplorer large={result.pagesChecked > 100} />
+        </>
+      )
     case 'daten':
       return <AuditExplorer large={result.pagesChecked > 100} />
     case 'links':
@@ -255,6 +263,7 @@ export function AuditPage() {
   }, [start.busy, start.error, site, openSite, search.report, search.auditExample, selected])
   const change = (id: Section) =>
     openSite(site, '/audit', {
+      device: search.device,
       ansicht: id === 'summary' ? undefined : id,
       report:
         id === 'history' || id === 'index' || id === 'vergleich'
@@ -344,6 +353,7 @@ export function AuditPage() {
           }}
           actions={
             <>
+              <DeviceToggle />
               <AutomationHeadControl tool="audit" compactOnly />
               <AuditActions state={start} result={result} />
             </>

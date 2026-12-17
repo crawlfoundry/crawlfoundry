@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import type { ScheduleCommand } from '@crawlfoundry/contracts/shared-reports'
 import { readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes, type Principal } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 
@@ -101,6 +102,16 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
     const created = await sharedReports.changeSchedule(t.app, manager, a, save)
     assert.equal(created.schedule?.state, 'active')
     assert.ok((created.schedule?.nextAt ?? 0) > Date.now())
+    // Report schedules run on the shared schedule system (automation_legacy.sql). A due
+    // slot becomes one edition through the worker's planner.
+    const due = async (at: number) => {
+      await reconcileAutomationCompletions(worker)
+      await t.admin.query(
+        "UPDATE jobs.automation_schedule SET next_run_at=$1 WHERE tool_kind='reports' AND scope->>'reportId'=$2",
+        [at, id],
+      )
+      await runAutomationPlannerTick(worker, undefined, () => Date.now())
+    }
     const jobs = async () =>
       (
         await t.admin.query(
@@ -109,18 +120,18 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       ).rows.map((row: { id: string }) => row.id)
 
     await suite.test('a slot creates exactly one edition, even when repeated', async () => {
-      const due = Date.now() - 1000
-      await t.admin.query('UPDATE app.report_schedule SET next_at=$1 WHERE document_id=$2', [due, id])
-      await sharedReports.issueEditions(worker)
+      const slot = Date.now() - 1000
+      await due(slot)
+      await runAutomationPlannerTick(worker, undefined, () => Date.now())
+      // The old dispatcher no longer issues anything for this report.
       await sharedReports.issueEditions(worker)
       const [delivery, ...rest] = await jobs()
       assert.ok(delivery)
       assert.deepEqual(rest, [])
       assert.equal(await sharedReports.processEdition(worker, delivery), 'ready')
       assert.equal(await sharedReports.processEdition(worker, delivery), 'same')
-      // The same slot queued again is rejected by its primary key.
-      await t.admin.query('UPDATE app.report_schedule SET next_at=$1 WHERE document_id=$2', [due, id])
-      await sharedReports.issueEditions(worker)
+      // The same slot queued again is rejected by the run's unique slot.
+      await due(slot)
       assert.equal((await jobs()).length, 1)
       const view = await sharedReports.schedule(t.app, manager, a, id)
       assert.equal(view.editions.length, 1)
@@ -162,11 +173,7 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
         version: current.schedule.version,
         action: 'resume',
       })
-      await t.admin.query('UPDATE app.report_schedule SET next_at=$1 WHERE document_id=$2', [
-        Date.now() - 500,
-        id,
-      ])
-      await sharedReports.issueEditions(worker)
+      await due(Date.now() - 500)
       const queued = (await jobs())[1]
       assert.ok(queued && current.schedule)
       await sharedReports.changeSchedule(t.app, manager, a, {

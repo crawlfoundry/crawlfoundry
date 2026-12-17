@@ -32,7 +32,9 @@ import { siteHostLimit, subdomainOf } from '@crawlfoundry/contracts/site-hosts'
 import { sitemapDiscovery } from './sitemap.ts'
 import { collectRendered } from './render-run.ts'
 import { RenderDenied, renderCrawl } from './render-crawl.ts'
+import { deviceCrawl } from './device-crawl.ts'
 import type { RenderSummary } from '@crawlfoundry/contracts/evidence'
+import type { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import { localRenderer } from './render-client.ts'
 import { localFetch } from './fetch-client.ts'
 import { capturePerformance, dropPerformance } from './lab-metrics.ts'
@@ -231,7 +233,22 @@ export function samples(
         const crawlRenderer =
           renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined)
         let rendering: ReturnType<typeof renderCrawl> | undefined
+        // Rule set 13. Every confirmed public HTML crawl fetches its pages as mobile and
+        // the desktop version where it can differ (device-crawl.ts).
+        let devices: ReturnType<typeof deviceCrawl> | undefined
         const crawlSite = (site: string) => {
+          devices =
+            own && !input.render && !input.packageId
+              ? deviceCrawl({
+                  origin: site,
+                  run: effectId,
+                  fetch: permitted,
+                  signal,
+                  scope: input.scope,
+                  stopAt: crawl?.stopAt,
+                })
+              : undefined
+          const pageFetch = devices?.page ?? permitted
           rendering =
             own && !input.render && !input.packageId && input.rendering !== 'off' && crawlRenderer
               ? renderCrawl({
@@ -240,7 +257,7 @@ export function samples(
                   mode: input.rendering === 'all' ? 'all' : 'auto',
                   pageLimit: input.pageLimit,
                   renderer: crawlRenderer,
-                  fetch: permitted,
+                  fetch: pageFetch,
                   signal,
                   scope: input.scope,
                   stopAt: crawl?.stopAt,
@@ -269,7 +286,7 @@ export function samples(
                 renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined),
                 discovery,
               )
-            : collect(site, effectId, input.pageLimit, rendering?.page ?? permitted, signal, {
+            : collect(site, effectId, input.pageLimit, rendering?.page ?? pageFetch, signal, {
                 ...discovery,
                 // Interim reports and the crawl journal exist only for confirmed public HTML audits.
                 ...(approved &&
@@ -322,6 +339,14 @@ export function samples(
             if (error instanceof RenderDenied) return { id, effectId, failure: 'denied' }
             throw error
           }
+        }
+        // Rule set 13. Desktop versions of templates decided late, and the differing
+        // desktop values on the pages.
+        let device: DeviceSummary | undefined
+        if (devices) {
+          const compared = await devices.finish(details)
+          details = compared.details
+          device = compared.summary
         }
         if (input.assets) {
           // A stop during the optional checks keeps the complete HTML result as a checkpoint.
@@ -396,6 +421,7 @@ export function samples(
           details,
           ...('crawl' in result && result.crawl && { crawl: result.crawl }),
           ...(render && { render }),
+          ...(device && { device }),
         }
       }
       signal.throwIfAborted()

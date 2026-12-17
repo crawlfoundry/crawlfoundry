@@ -61,6 +61,8 @@ export const OperatorStatus = z.strictObject({
           'user_created',
           'update_started',
           'update_finished',
+          'provider_saved',
+          'provider_removed',
         ]),
         at: z.int().positive(),
       }),

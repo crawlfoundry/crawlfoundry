@@ -36,6 +36,7 @@ import { structuredData } from './structured.ts'
 import { attr, technicalFacts } from './technical.ts'
 import { eleven } from './render-rules.ts'
 import { twelve } from './host-rules.ts'
+import { thirteen } from './device-rules.ts'
 import { siteLinkKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
 
 function children(node: Tree.Node, stack: Tree.Node[]) {
@@ -353,6 +354,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (version >= 10) ten(f, add)
   if (version >= 11) eleven(f, add)
   if (version >= 12) twelve(f, add)
+  if (version >= 13) thirteen(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.

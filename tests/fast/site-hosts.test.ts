@@ -384,9 +384,13 @@ await test('external link checks retry silent targets once and reuse answers per
 })
 
 await test('rule set 12 is registered: levels, comparisons, proofs, fixes and migration order', async () => {
-  const twelve = Rule.options.slice(Rule.options.indexOf('http_redirect_missing'))
+  const twelve = Rule.options.slice(
+    Rule.options.indexOf('http_redirect_missing'),
+    Rule.options.indexOf('device_content_delta'),
+  )
   assert.deepEqual(twelve, ['http_redirect_missing', 'http_redirect_temporary', 'link_http_internal'])
-  assert.equal(ruleVersion, 12)
+  // Rule set 13 keeps them comparable (device-crawl.test.ts).
+  assert.ok(ruleVersion >= 12)
   assert.deepEqual(
     twelve.map((rule) => ruleLevel(rule)),
     ['warning', 'info', 'warning'],

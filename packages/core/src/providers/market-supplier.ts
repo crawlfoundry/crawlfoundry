@@ -35,6 +35,9 @@ const supplier = z
     origin: MarketGateway.shape.origin,
     bearer: MarketGateway.shape.bearer.optional(),
     dataforseo: directSettings.optional(),
+    // Set only for a workspace grant derived from the installation profile.
+    // One account scope then covers every workspace of the installation.
+    account: z.uuid().optional(),
     simulated: z.boolean(),
     validUntil: z.int().positive(),
     dailyBudgetCents: z.int().positive().max(100_000_000),
@@ -44,6 +47,14 @@ const supplier = z
   .refine((value) => !!value.domainSnapshot || !!value.marketLinks || !!value.dataforseo?.keywords)
 export type MarketSupplier = z.infer<typeof supplier>
 export const MarketSupplier = supplier.refine(validNative)
+
+// An installation profile derives one supplier per workspace. A file profile
+// is a single fixed supplier that only serves its own workspace.
+export type SupplierScope = { org: string; site: string; customer: string }
+export type SupplierSource = MarketSupplier | ((s: SupplierScope) => MarketSupplier | undefined)
+export function supplierFor(source: SupplierSource | undefined, s: SupplierScope) {
+  return typeof source === 'function' ? source(s) : source
+}
 
 export function supplierScope(config: MarketSupplier) {
   const source = MarketSupplier.parse(config)

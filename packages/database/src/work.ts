@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { ExportAnalysis, CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
+import { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import { OperationId } from '@crawlfoundry/contracts/access'
 import { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -278,6 +279,8 @@ export async function publish(
   links?: DeriveLinks,
   // Rule set 11. How the site crawl rendered its pages. See data.store_render.
   render?: RenderSummary,
+  // Rule set 13. Which pages the site crawl also fetched as desktop. See data.store_device.
+  device?: DeviceSummary,
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
@@ -330,6 +333,13 @@ export async function publish(
     await tx
       .transaction((inner) =>
         inner.execute(sql`SELECT data.store_render(${lease.id},${JSON.stringify(summary)}::jsonb)`),
+      )
+      .catch(() => undefined)
+  const devices = device && DeviceSummary.safeParse(device).data
+  if (details && devices && !interrupted)
+    await tx
+      .transaction((inner) =>
+        inner.execute(sql`SELECT data.store_device(${lease.id},${JSON.stringify(devices)}::jsonb)`),
       )
       .catch(() => undefined)
   await tx.execute(

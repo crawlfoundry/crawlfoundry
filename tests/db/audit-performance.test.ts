@@ -296,6 +296,48 @@ await test('lab runs queue, store each page at once, reuse fresh results, supers
     )
     // A forged effect writes nothing.
     assert.equal(await labStore.storeLabPage(worker, first.id, randomUUID(), '/', measured(now)), false)
+    // Rule set 13. The desktop profile follows the mobile pages while the run lasts.
+    assert.equal(
+      await labStore.storeLabPage(worker, first.id, first.effect, '/', measured(now - 500), 'desktop'),
+      true,
+    )
+    assert.equal(
+      await labStore.storeLabPage(worker, first.id, randomUUID(), '/', measured(now), 'desktop'),
+      false,
+    )
+    assert.equal(await labStore.storeDesktopLab(worker, first.id, first.effect, 'partial'), true)
+    assert.equal(await labStore.storeDesktopLab(worker, first.id, randomUUID(), 'measured'), false)
+    {
+      const { auditId } = await getOperation(t.app, owner, a, first.id)
+      assert.ok(auditId)
+      const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+      assert.ok(scope)
+      const actor = { ...owner, expectedAccess: scope.stamp }
+      const target = { workspaceId: a, auditId }
+      const desktop = await auditPerformance.getAuditPerformance(t.app, actor, target, {
+        part: 'pages',
+        lab: '1',
+        device: 'desktop',
+      })
+      assert.ok(desktop.part === 'pages')
+      assert.deepEqual(
+        desktop.rows.map((row) => [row.path, row.lab?.measuredAt]),
+        [['/', now - 500]],
+      )
+      const summary = await auditPerformance.getAuditPerformance(t.app, actor, target, {
+        part: 'summary',
+        device: 'desktop',
+      })
+      assert.ok(summary.part === 'summary')
+      assert.equal(summary.summary.lab.profile, 'desktop-dense4g-v1')
+      assert.equal(summary.summary.lab.desktop, 'partial')
+      const mobile = await auditPerformance.getAuditPerformance(t.app, actor, target, {
+        part: 'summary',
+      })
+      assert.ok(mobile.part === 'summary')
+      assert.equal(mobile.summary.lab.profile, undefined)
+      assert.equal(mobile.summary.lab.measured, 2)
+    }
     assert.equal(
       await labStore.storeLab(worker, first.id, first.effect, {
         state: 'measured',

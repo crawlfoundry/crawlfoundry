@@ -136,6 +136,9 @@ export function technicalFacts(
     descriptionChars: characters(description),
   }
   let refresh = false,
+    // Rule set 13. A viewport without width=device-width and a separate mobile address.
+    viewportFixed = false,
+    mobileAlternate = false,
     selfAlternate = false,
     mixed = 0,
     forms = 0,
@@ -180,6 +183,12 @@ export function technicalFacts(
         )
           mixed++
         const code = attr(node, 'hreflang')
+        if (
+          rel.has('alternate') &&
+          attr(node, 'href') &&
+          /\bhandheld\b|max-(?:device-)?width/i.test(attr(node, 'media') ?? '')
+        )
+          mobileAlternate = true
         if (!rel.has('alternate') || code === undefined) break
         const href = attr(node, 'href')
         const url = href && href.length <= 900 ? URL.parse(href, base ? origin + base : undefined) : null
@@ -216,7 +225,10 @@ export function technicalFacts(
       case 'meta': {
         const name = attr(node, 'name')?.toLowerCase()
         const content = attr(node, 'content')
-        if (name === 'viewport' && content) values.viewport = true
+        if (name === 'viewport' && content) {
+          values.viewport = true
+          viewportFixed = !/(?:^|[,;\s])width\s*=\s*device-width\b/i.test(content)
+        }
         // A delayed reload and a client-side redirect are both reported.
         if (attr(node, 'http-equiv')?.toLowerCase() === 'refresh' && content) refresh = true
         if (name === 'robots' && content) {
@@ -260,6 +272,8 @@ export function technicalFacts(
     ...canonical(canonicals, origin, path, base, scope),
     alternates: alternates.size,
     ...(refresh ? { refresh: true as const } : {}),
+    ...(viewportFixed ? { viewportFixed: true as const } : {}),
+    ...(mobileAlternate ? { mobileAlternate: true as const } : {}),
     ...(selfAlternate ? { selfAlternate: true as const } : {}),
     ...(mixed ? { mixed } : {}),
     ...(forms ? { forms } : {}),

@@ -3,6 +3,7 @@ import { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AuditPerformance,
   AuditPerformanceQuery,
+  desktopLabProfile,
   PerformanceSettings,
   PerformanceSettingsInput,
   labPages,
@@ -16,6 +17,7 @@ import {
   type PerformanceSummary,
 } from '@crawlfoundry/contracts/audit-performance'
 import { pathOnly } from '@crawlfoundry/contracts/fetch'
+import { AuditDevices } from '@crawlfoundry/contracts/audit-devices'
 import { auditPerformance as stored, type Database, type Principal } from '@crawlfoundry/database'
 import { workspaceCommand, workspaceQuery, Fault } from './access.ts'
 
@@ -418,6 +420,19 @@ export function sortRows(rows: PerformanceRow[], sort: keyof typeof sorters) {
     .map(({ row }) => row)
 }
 
+// The desktop lab values in place of the mobile ones (rule set 13). The crawl values
+// stay: the crawl fetched every page as mobile.
+function desktopView(data: Loaded): Loaded {
+  return {
+    ...data,
+    rows: data.rows.map((row) => {
+      const copy = [...row] as Loaded['rows'][number]
+      copy[6] = row[7] ?? null
+      return copy
+    }),
+  }
+}
+
 // Signed-in session reads of one run. The database checks scope and publication again.
 export async function getAuditPerformance(
   db: Database,
@@ -430,11 +445,17 @@ export async function getAuditPerformance(
   const auditId = AuditId.parse(target.auditId)
   const query = AuditPerformanceQuery.parse(params)
   return workspaceQuery(db, actor, workspaceId, AuditPerformance, async (tx, s) => {
-    const data = await stored.rows(tx, s, auditId)
-    if (!data) return undefined
+    const loaded = await stored.rows(tx, s, auditId)
+    if (!loaded) return undefined
+    const desktop = query.device === 'desktop'
+    const data = desktop ? desktopView(loaded) : loaded
     const rows = toRows(data)
-    if (query.part === 'summary')
-      return { part: query.part, workspaceId, auditId, summary: summarize(data, rows) }
+    if (query.part === 'summary') {
+      const summary = summarize(data, rows)
+      if (desktop) summary.lab = { ...summary.lab, profile: desktopLabProfile }
+      if (loaded.run) summary.lab.desktop = loaded.run.desktop ?? 'none'
+      return { part: query.part, workspaceId, auditId, summary }
+    }
     if (query.part === 'page') {
       const row = rows.find((candidate) => candidate.urlId === query.urlId)
       if (!row) return undefined
@@ -443,7 +464,7 @@ export async function getAuditPerformance(
         workspaceId,
         auditId,
         row,
-        detail: await stored.lab(tx, s, auditId, row.urlId),
+        detail: await (desktop ? stored.labDesktop : stored.lab)(tx, s, auditId, row.urlId),
       }
     }
     const page = Number(query.page ?? 1)
@@ -451,6 +472,22 @@ export async function getAuditPerformance(
     const slice = listed.slice((page - 1) * performancePageSize, page * performancePageSize)
     if (!slice.length && page > 1) return undefined
     return { part: query.part, workspaceId, auditId, page, total: listed.length, rows: slice }
+  })
+}
+
+// The desktop view of one run for the Site Audit (rule set 13): the device summary,
+// per rule how many pages differ on desktop and the differing desktop values.
+export async function getAuditDevices(
+  db: Database,
+  actor: Principal,
+  target: { workspaceId: string; auditId: string },
+) {
+  if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
+  const workspaceId = WorkspaceId.parse(target.workspaceId)
+  const auditId = AuditId.parse(target.auditId)
+  return workspaceQuery(db, actor, workspaceId, AuditDevices, async (tx, s) => {
+    const value = await stored.devices(tx, s, auditId)
+    return value == null ? undefined : AuditDevices.parse(value)
   })
 }
 

@@ -117,6 +117,7 @@ import type { AuditInsightsApi } from '@crawlfoundry/server/audit-insights'
 import type { AuditStatsApi } from '@crawlfoundry/server/audit-stats'
 import type { AuditCrawlLogApi } from '@crawlfoundry/server/audit-crawl-log'
 import type { AuditPerformanceApi } from '@crawlfoundry/server/audit-performance'
+import { AuditDevices } from '@crawlfoundry/contracts/audit-devices'
 import { AuditCrawlLog, type CrawlLogQuery } from '@crawlfoundry/contracts/audit-crawl-log'
 import {
   AuditPerformance,
@@ -761,6 +762,15 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
           { init: { signal } },
         ),
         AuditPerformance,
+      ),
+    // Rule set 13. The desktop view of one run.
+    devices: (auditId: AuditId, signal: AbortSignal) =>
+      read(
+        performance.audits[':auditId'].devices.$get(
+          { param: { workspaceId, auditId } },
+          { init: { signal } },
+        ),
+        AuditDevices,
       ),
     performanceSettings: (signal: AbortSignal) =>
       read(

@@ -4,6 +4,8 @@ import { z } from 'zod'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AutomationMember,
+  AutomationPolicy,
+  type AutomationPolicyCommand,
   AutomationRunRecord,
   AutomationSchedule,
   AutomationToolKind,
@@ -66,6 +68,16 @@ export function siteAccess(
 }
 
 export const automationApi = {
+  policy: (session: string, signal?: AbortSignal) =>
+    read(
+      client.automation.policy.$get(undefined, {
+        ...(signal ? { init: { signal } } : {}),
+        headers: hdr(session),
+      }),
+      AutomationPolicy,
+    ),
+  savePolicy: (session: string, json: AutomationPolicyCommand) =>
+    read(client.automation.policy.$post({ json }, { headers: hdr(session) }), AutomationPolicy),
   listWorkspace: (session: string, workspaceId: WorkspaceId, signal?: AbortSignal) =>
     read(
       client.workspaces[':workspaceId'].automation.schedules.$get(
@@ -339,6 +351,16 @@ export function useOrganizationNotifications(organizationId?: OrganizationId, en
     queryFn: ({ signal }) =>
       automationApi.notificationsOrg(data.identity.session, organizationId, true, signal),
     staleTime: 10_000,
+  })
+}
+
+export function useAutomationPolicy(enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-policy', generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) => automationApi.policy(data.identity.session, signal),
+    staleTime: 30_000,
   })
 }
 

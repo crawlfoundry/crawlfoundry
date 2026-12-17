@@ -7,7 +7,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type MouseEvent,
   type ReactNode,
 } from 'react'
 import {
@@ -180,6 +182,9 @@ type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: SymbolName | undefined
   variant?: 'primary' | 'plain' | 'ghost' | 'link' | 'row'
   active?: boolean
+  // A destination makes it a real link with the same look: middle click, a modified
+  // click and "open in new tab" use the address, a plain click runs onClick.
+  href?: string | undefined
 }
 export function Button({
   icon,
@@ -187,8 +192,30 @@ export function Button({
   variant = 'plain',
   className = '',
   active = false,
+  href,
   ...props
 }: ActionProps) {
+  if (href !== undefined && !props.disabled) {
+    const { onClick, ...rest } = props
+    const follow = onClick as ((event: MouseEvent<HTMLElement>) => void) | undefined
+    return (
+      <a
+        href={href}
+        className={['btn', variant, className, active ? 'active' : ''].join(' ')}
+        aria-current={active ? 'page' : undefined}
+        {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+            return
+          event.preventDefault()
+          follow?.(event)
+        }}
+      >
+        {icon && <Icon name={icon} />}
+        {children}
+      </a>
+    )
+  }
   return (
     <button
       type="button"
@@ -200,7 +227,7 @@ export function Button({
     </button>
   )
 }
-export function Brand({ home }: { home?: () => void }) {
+export function Brand({ home, href }: { home?: () => void; href?: string }) {
   const contents = (
     <>
       <span className="brand-mark" aria-hidden="true" />
@@ -208,7 +235,7 @@ export function Brand({ home }: { home?: () => void }) {
     </>
   )
   return home ? (
-    <Button variant="ghost" className="brand" onClick={home}>
+    <Button variant="ghost" className="brand" href={href} onClick={home}>
       {contents}
     </Button>
   ) : (
@@ -245,6 +272,8 @@ export type HeaderTabs<T extends string> = {
   items: TabItem<T>[]
   selected: T
   change: (id: T) => void
+  // Tabs that lead to their own address render as real links.
+  href?: ((id: T) => string) | undefined
 }
 // An area with its own sections (the organization) hands its tabs to the head
 // of whichever page it shows.
@@ -339,17 +368,7 @@ export function PageTools({ children, end }: { children?: ReactNode; end?: React
     </div>
   )
 }
-export function Tabs<T extends string>({
-  label,
-  items,
-  selected,
-  change,
-}: {
-  label: string
-  items: TabItem<T>[]
-  selected: T
-  change: (id: T) => void
-}) {
+export function Tabs<T extends string>({ label, items, selected, change, href }: HeaderTabs<T>) {
   return (
     <nav className="tabs" aria-label={label}>
       {items.map((row) => (
@@ -359,6 +378,7 @@ export function Tabs<T extends string>({
           active={row.id === selected}
           icon={row.icon}
           aria-current={row.id === selected ? 'page' : undefined}
+          href={href?.(row.id)}
           onClick={() => change(row.id)}
         >
           {row.label}

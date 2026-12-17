@@ -177,4 +177,28 @@ export const auditStatisticsMessages = {
   asSizeUnder: ['Unter {size} KB', 'Below {size} KB'],
   asSizeRange: ['{from} bis {to} KB', '{from} to {to} KB'],
   asSizeLarge: ['Ab 500 KB', '500 KB and more'],
+  // Health Score card of the overview.
+  asVsPrevious: ['zum Vorlauf', 'vs. prior run'],
+  asBaseline: ['Basis', 'Baseline'],
+  asGoalBefore: ['noch', 'Still'],
+  asGoalPoints: ['{count, number} Pkt.', '{count, number} pts'],
+  asGoalAfter: ['bis Gut', 'to Good'],
+  asGoalReached: ['Zielbereich erreicht', 'Target range reached'],
+  asTrendHeading: [
+    'Verlauf · {count, plural, one {# Lauf} other {# Läufe}}',
+    'Trend · {count, plural, one {# run} other {# runs}}',
+  ],
+  asTrendSinceRun: ['{delta} seit Lauf {run, number}', '{delta} since run {run, number}'],
+  asHealthTrendAria: [
+    'Health Score über {count, plural, one {# Lauf} other {# Läufe}}, mit Pfeiltasten Läufe wählen',
+    'Health score over {count, plural, one {# run} other {# runs}}, use the arrow keys to pick a run',
+  ],
+  asPagesCount: [
+    '{count, plural, one {# Seite} other {# Seiten}}',
+    '{count, plural, one {# page} other {# pages}}',
+  ],
+  asErrorPagesShort: ['Fehlerseiten', 'Error pages'],
+  asWithFindingsShort: ['mit Befund', 'with findings'],
+  asPriorityOne: ['Priorität 1', 'Priority 1'],
+  asCheckNow: ['Jetzt prüfen', 'Check now'],
 } as const

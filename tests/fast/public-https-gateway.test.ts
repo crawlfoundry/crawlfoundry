@@ -275,6 +275,12 @@ await test('the worker checks the same approval before DNS and every GET, and ke
     'check',
     '/home',
     'check',
+    // Rule set 13. The desktop request of the template sample passes the same checks.
+    'check',
+    'check',
+    'DNS ' + domain,
+    'check',
+    '/home',
   ])
   assert.deepEqual(
     result.details.pages.map(({ path }) => path),

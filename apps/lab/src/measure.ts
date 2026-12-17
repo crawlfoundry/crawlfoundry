@@ -7,6 +7,7 @@ import type { Readable, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AssetPath } from '@crawlfoundry/contracts/fetch'
 import {
+  desktopLabProfile,
   LabResult,
   type LabFailure,
   type LabMeasurement,
@@ -375,6 +376,7 @@ async function measurePage(
   timeout: number,
   signal: AbortSignal,
   agent: string,
+  desktop = false,
 ): Promise<LabResult> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)])
   const host = new URL(origin).host
@@ -458,21 +460,32 @@ async function measurePage(
       send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }),
       send('Network.setCacheDisabled', { cacheDisabled: true }),
       send('Network.setBypassServiceWorker', { bypass: true }),
-      send('Emulation.setDeviceMetricsOverride', {
-        width: 412,
-        height: 823,
-        deviceScaleFactor: 1.75,
-        mobile: true,
-      }),
-      send('Emulation.setTouchEmulationEnabled', { enabled: true }),
+      // mobile-slow4g-v1 or desktop-dense4g-v1 (audit-performance.ts).
+      send(
+        'Emulation.setDeviceMetricsOverride',
+        desktop
+          ? { width: 1350, height: 940, deviceScaleFactor: 1, mobile: false }
+          : { width: 412, height: 823, deviceScaleFactor: 1.75, mobile: true },
+      ),
+      send('Emulation.setTouchEmulationEnabled', { enabled: !desktop }),
       send('Emulation.setUserAgentOverride', { userAgent: agent }),
-      send('Emulation.setCPUThrottlingRate', { rate: 4 }),
-      send('Network.emulateNetworkConditions', {
-        offline: false,
-        latency: 562.5,
-        downloadThroughput: (1474.56 * 1024) / 8,
-        uploadThroughput: (675 * 1024) / 8,
-      }),
+      send('Emulation.setCPUThrottlingRate', { rate: desktop ? 1 : 4 }),
+      send(
+        'Network.emulateNetworkConditions',
+        desktop
+          ? {
+              offline: false,
+              latency: 40,
+              downloadThroughput: (10240 * 1024) / 8,
+              uploadThroughput: (10240 * 1024) / 8,
+            }
+          : {
+              offline: false,
+              latency: 562.5,
+              downloadThroughput: (1474.56 * 1024) / 8,
+              uploadThroughput: (675 * 1024) / 8,
+            },
+      ),
       send('Page.addScriptToEvaluateOnNewDocument', { source: observer }),
     ])
     const before = await send('Performance.getMetrics')
@@ -555,7 +568,7 @@ async function measurePage(
     const result: LabMeasurement = {
       state: 'measured',
       measuredAt: Date.now(),
-      score: labScore({ fcp, lcp, tbt, cls }),
+      score: labScore({ fcp, lcp, tbt, cls }, desktop),
       ttfb,
       fcp,
       lcp,
@@ -801,10 +814,16 @@ export class LabBrowserRunner {
         return fail(signal.aborted ? 'interrupted' : 'unavailable')
       }
     }
+    const desktop = input.profile === desktopLabProfile
     const agent =
-      'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' +
-      session.productVersion +
-      ' Mobile Safari/537.36 CrawlFoundry/0.1 (' +
+      (desktop
+        ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' +
+          session.productVersion +
+          ' Safari/537.36'
+        : 'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' +
+          session.productVersion +
+          ' Mobile Safari/537.36') +
+      ' CrawlFoundry/0.1 (' +
       (input.contact ? '+mailto:' + input.contact : 'owner-initiated site audit') +
       ')'
     const result = await measurePage(
@@ -814,6 +833,7 @@ export class LabBrowserRunner {
       input.timeout ?? this.#defaultTimeoutMs,
       signal,
       agent,
+      desktop,
     )
     session.pages++
     if (session.child.exitCode !== null || session.pages >= this.#recycleAfter) await this.retire()

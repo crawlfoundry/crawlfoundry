@@ -51,6 +51,14 @@ A run renders at most `CF_RENDER_PARALLEL` pages at once (default 4) and at most
 
 Measured on a developer machine with four tabs and the stored corpora of crawlfoundry.com (57 pages) and matthiasramahi.de (60 pages): rendering every page reached 275 to 500 pages per minute and no page failed, against 17.5 % and 100 % failures with the previous script rules. Automatic mode rendered 33 and 27 pages. With deviations built into one template, it missed 1 of 19 changed pages. With single changed pages spread over templates, it missed 3 of 6.
 
+## Mobile and desktop
+
+Since rule set 13 every crawl requests its pages as a mobile browser, as Google indexes them. The user agent is an Android Chrome string followed by `(compatible; CrawlFoundry/0.1; +mailto:<contact>)`. It never claims to be Googlebot. Before rule set 13 the crawler sent only `CrawlFoundry/0.1 (+mailto:<contact>)`. The renderer uses a mobile viewport of 412 × 823 pixels by default and a desktop viewport of 1350 × 940 for desktop jobs.
+
+A confirmed public HTML crawl fetches the desktop version only where it can differ: pages that answer `Vary: User-Agent`, a mobile request that redirects to another host (a separate mobile site) and samples per template with the same planner as rendering (three samples, a differing sample pulls in the whole template, plus a control sample). Once twice eight pages matched and no page differed or sent `Vary: User-Agent`, further templates start as identical and only the control sample checks them. Pages without a difference keep no desktop values, the mobile values stand for both. A page with a difference stores only the differing desktop values, the run stores a summary per template. The Site Audit switches between **Mobile** and **Desktop** in its header, the address carries `?device=desktop`.
+
+Measured with 200 pages: crawlfoundry.com needed 25 extra requests on 202 (+12 %) and 14.6 instead of 13.5 seconds, matthiasramahi.de (138 pages) 17 extra requests on 166 (+10 %) with no measurable extra time. Neither site differed.
+
 ## Capacity, fairness and several instances
 
 The service renders `CF_RENDER_TABS` pages at once in one browser. Without the variable the tab count follows the container: one tab per CPU, one CPU kept free from three CPUs on, at most 16 tabs and only as many as the memory limit holds at about 300 MB per tab plus 400 MB. Measured with replayed pages, one tab needs 120 to 260 MB and the browser with the service about 400 MB. Each page's script heap is capped at 512 MB (`CF_RENDER_TAB_HEAP_MB`).

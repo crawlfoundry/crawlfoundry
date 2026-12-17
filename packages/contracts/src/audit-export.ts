@@ -311,4 +311,28 @@ export const ruleGuidance: Record<Rule, readonly [title: string, guidance: strin
     'Internal links over HTTP',
     'Link pages of your own website with https:// or with relative addresses.',
   ],
+  device_content_delta: [
+    'Mobile version shows less content',
+    'Show the same main content on phones as on desktop. Collapsing is fine, leaving it out is not.',
+  ],
+  device_metadata_delta: [
+    'Metadata differs on mobile and desktop',
+    'Serve the same title, description, robots and canonical to both devices.',
+  ],
+  device_structured_missing: [
+    'Structured data missing on mobile',
+    'Output the structured data in the mobile version too.',
+  ],
+  device_links_missing: [
+    'Internal links missing on mobile',
+    'Link important pages in the mobile version too, for example in the menu or the content.',
+  ],
+  mobile_alternate_invalid: [
+    'Separate mobile address without annotation',
+    'Add link rel=alternate with media to the mobile address on the desktop page and a canonical back there, or use one responsive page.',
+  ],
+  viewport_fixed: [
+    'Viewport without device width',
+    'Set <meta name="viewport" content="width=device-width, initial-scale=1">.',
+  ],
 }

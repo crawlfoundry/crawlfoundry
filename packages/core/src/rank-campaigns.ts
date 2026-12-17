@@ -82,6 +82,15 @@ export function rankCampaignService(db: Database, current: (scope: Scope) => Rat
         if (cap.totalCents !== command.totalCents || cap.totalExternalUsd !== command.totalExternalUsd)
           throw new Fault('conflict')
       }
+      // Campaigns measure nationally. Local searches are single orders for now.
+      if ('targets' in command && command.targets) {
+        const rows = await keywords.selected(
+          tx,
+          s,
+          command.targets.map((target) => target.id),
+        )
+        if (rows.some((row) => row.location !== null)) throw new Fault('invalid_request')
+      }
       const result = await campaigns.change(tx, s, command, rates)
       if (result === 'invalid_start') throw new Fault('invalid_request')
       if (!result) {

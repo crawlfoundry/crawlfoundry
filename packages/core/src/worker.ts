@@ -12,6 +12,7 @@ import {
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
 import { CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
+import { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import type { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import {
   AssetRequestPath,
@@ -56,6 +57,7 @@ export {
   RenderPlanner,
   type RawSignals,
 } from './render-sampling.ts'
+export { compareDevices, desktopFacts, deviceRules, type DeviceView } from './device-rules.ts'
 export { applyExternal, applyHttp, type ExternalResult } from './external.ts'
 export { httpStep, type HttpHop } from './host-rules.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
@@ -99,6 +101,8 @@ const Receipt = z.strictObject({
   crawl: CrawlReport.optional(),
   // Rule set 11. How the site crawl rendered its pages.
   render: RenderSummary.optional(),
+  // Rule set 13. Which pages the site crawl also fetched as desktop.
+  device: DeviceSummary.optional(),
   metrics: AuditSummary.pick({
     pagesChecked: true,
     coverage: true,
@@ -238,6 +242,9 @@ function rejected(
     ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
       details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
     (details?.pages.some((page) => page.facts?.renderFailure) && details.rendering !== 'fallback') ||
+    // Rule set 13. Desktop versions come only from a public HTML site crawl.
+    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
+      details?.pages.some((page) => page.facts?.device)) ||
     // Rule set 11. Render facts come only from a public HTML crawl that renders.
     ((input.mode !== 'http' ||
       !!input.render ||
@@ -448,7 +455,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       await work.defer(tx, lease, now, schedule.next, schedule.alert && !intent.alerted)
       return
     }
-    const { metrics, charge, id, details, crawl, render } = parsed.data
+    const { metrics, charge, id, details, crawl, render, device } = parsed.data
     if (job.cancelRequested) {
       await work.stop(tx, lease, now, 'cancelled', null, id, charge)
       return
@@ -483,6 +490,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       crawlLog(details, crawl),
       deriveLinks,
       details && render && !job.input.render ? render : undefined,
+      details && device && !job.input.render && !job.input.packageId ? device : undefined,
     )
   })
 }
@@ -675,6 +683,7 @@ export async function reconcile(db: Database, source: AuditSource, clock: () => 
 export {
   processKeywordOrder,
   resumeKeywordOrders,
+  resumeAccountOrders,
   checkedSource,
   type KeywordSource,
 } from './keyword-worker.ts'

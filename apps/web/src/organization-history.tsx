@@ -28,7 +28,7 @@ const filters = {
 } as const
 
 export function OrganizationHistory(page: OrganizationPage) {
-  const { t, view, data, generation, search, locale, go, feed } = page
+  const { t, view, data, generation, search, locale, go, feed, href } = page
   const o = view.organization
   const org = o.organizationId
   const rows = websites(view, data.sites)
@@ -116,6 +116,12 @@ export function OrganizationHistory(page: OrganizationPage) {
     const label = activityLabel(t, row)
     const site = row.workspaceId ? sites.get(row.workspaceId) : undefined
     const context = { from: 'activity' as const, status: search.status, filter: search.filter }
+    const address =
+      site && row.kind === 'audit'
+        ? href('/lauf', { ...context, job: row.id, site: site.workspaceId })
+        : site && (row.kind === 'task' || row.kind === 'decision')
+          ? href('/action', { ...context, task: row.id, site: site.workspaceId })
+          : undefined
     const open =
       site && row.kind === 'audit'
         ? () => page.openSite(site, '/lauf', { ...context, job: row.id })
@@ -125,7 +131,7 @@ export function OrganizationHistory(page: OrganizationPage) {
     return (
       <div className="org-change">
         {open ? (
-          <Button variant="link" onClick={open}>
+          <Button variant="link" href={address} onClick={open}>
             {label}
           </Button>
         ) : (
@@ -181,7 +187,11 @@ export function OrganizationHistory(page: OrganizationPage) {
       display: (row) => {
         const site = row.workspaceId ? sites.get(row.workspaceId) : undefined
         return site ? (
-          <Button variant="link" onClick={() => page.openSite(site)}>
+          <Button
+            variant="link"
+            href={href('/uebersicht', { site: site.workspaceId })}
+            onClick={() => page.openSite(site)}
+          >
             {site.domain}
           </Button>
         ) : (
@@ -263,7 +273,9 @@ export function OrganizationHistory(page: OrganizationPage) {
                         filtered ? (
                           reset
                         ) : (
-                          <Button onClick={() => go('/org', { org })}>{t('orgAllSites')}</Button>
+                          <Button href={href('/org', { org })} onClick={() => go('/org', { org })}>
+                            {t('orgAllSites')}
+                          </Button>
                         )
                       }
                     />

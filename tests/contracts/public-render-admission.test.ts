@@ -177,9 +177,10 @@ await test('rendering and resource status require public proof and stay single-r
   const observed: string[] = []
   await processAudit(
     worker,
-    samples(undefined, ({ path, scope }) => {
+    samples(undefined, ({ path, scope, device }) => {
+      // Rule set 13: desktop requests keep the same selection.
       assert.deepEqual(scope, selection)
-      observed.push(path)
+      observed.push((device ? 'desktop ' : '') + path)
       return Promise.resolve({
         ok: true,
         path,
@@ -193,7 +194,14 @@ await test('rendering and resource status require public proof and stay single-r
     }),
     restricted,
   )
-  assert.deepEqual(observed, ['/', '/garden'])
+  assert.deepEqual(
+    observed.filter((path) => !path.startsWith('desktop ')),
+    ['/', '/garden'],
+  )
+  assert.deepEqual(observed.filter((path) => path.startsWith('desktop ')).toSorted(), [
+    'desktop /',
+    'desktop /garden',
+  ])
   const { auditId } = Operation.parse(await ok(await owner.call('operations/' + restricted)))
   assert.ok(auditId)
   const summary = AuditDetails.parse(

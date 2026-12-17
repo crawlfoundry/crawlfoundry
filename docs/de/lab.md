@@ -27,6 +27,10 @@ image=$(docker image inspect --format '{{.Id}}' crawl-foundry-lab:local)
 
 Bevor der Dienst den HTTP-Port öffnet, prüft er den Start von Chromium und die CDP-Pipe offline (`Browser.getVersion` und ein frischer Browserkontext). Scheitert die Prüfung, beendet sich der Dienst innerhalb von 90 Sekunden.
 
+## Mobil- und Desktop-Profil
+
+Jede Seite wird zuerst mit dem mobilen Profil `mobile-slow4g-v1` gemessen. Solange das Lab-Budget des Laufs reicht, misst das Lab danach das Desktop-Profil `desktop-dense4g-v1` (1350 × 940, keine CPU-Drosselung, 40 ms Latenz, 10 Mbit/s). Wird das Budget knapp, entfällt zuerst Desktop. Der Lauf speichert den Desktop-Zustand als `measured`, `partial`, `budget` oder `none`, und die Performance-Ansicht nennt ihn, wenn der Ansicht **Desktop** Werte fehlen. Ein Lauf, der Lab-Ergebnisse eines früheren Laufs wiederverwendet, übernimmt keine Desktop-Werte.
+
 ## Skalierung, Warteschlange und Ausfälle
 
 - **Null Instanzen (`CF_LAB_URLS` leer):** Das Labor bleibt ausgeschaltet. Crawls laufen normal durch, und die Leistungsansicht zeigt wie bisher an, dass Labormessungen in dieser Installation nicht verfügbar sind. Lass `CF_LAB_URLS` leer, solange `CF_LAB_REPLICAS=0` gilt, sonst wird jede Stichprobenseite als nicht gemessen gespeichert.

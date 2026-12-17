@@ -49,7 +49,7 @@ type Section = NonNullable<Search['s']>
 type Link = { id: Section; icon: SymbolName }
 
 function Navigation({ current, prefs }: { current: Section; prefs?: SettingsData | undefined }) {
-  const { t, site, go, openSite } = usePage()
+  const { t, site, go, openSite, href } = usePage()
   const main: Link[] = [
     { id: 'general', icon: 'sliders' },
     { id: 'notifications', icon: 'mail' },
@@ -69,6 +69,9 @@ function Navigation({ current, prefs }: { current: Section; prefs?: SettingsData
       icon={icon}
       active={current === id}
       aria-current={current === id ? 'page' : undefined}
+      href={
+        id === 'account' ? href('/konto') : href('/einstellungen', { s: id, site: site.workspaceId })
+      }
       onClick={() => (id === 'account' ? go('/konto') : openSite(site, '/einstellungen', { s: id }))}
     >
       {t(id)}
@@ -92,7 +95,7 @@ function SectionContent({
   prefs: SettingsData
   refresh: () => void
 }) {
-  const { site, data, t, openSite } = usePage()
+  const { site, data, t, openSite, href } = usePage()
   const [transferActive, setTransferActive] = useState(false)
   const org = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   if (prefs.workspaceId === site.workspaceId) {
@@ -102,7 +105,10 @@ function SectionContent({
         title={t('stPaused')}
         action={
           prefs.owner ? (
-            <Button onClick={() => openSite(site, '/einstellungen', { s: 'access' })}>
+            <Button
+              href={href('/einstellungen', { s: 'access', site: site.workspaceId })}
+              onClick={() => openSite(site, '/einstellungen', { s: 'access' })}
+            >
               {t('stStatus')}
             </Button>
           ) : null

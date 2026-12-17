@@ -189,6 +189,11 @@ export const AutomationRunRecord = z.strictObject({
   finishedAt: z.int().nonnegative().nullable(),
   // Position in the schedule's chain of runs, starting at 1.
   runNumber: z.int().positive().optional(),
+  // The edition of a scheduled report run. It is an ordinary report document.
+  reportDocumentId: z.uuid().nullable().optional(),
+  // The member who pressed "Run now". Planned runs have none.
+  requestedBy: UserId.nullable().optional(),
+  requestedByName: z.string().nullable().optional(),
 })
 export type AutomationRunRecord = z.infer<typeof AutomationRunRecord>
 
@@ -223,6 +228,9 @@ export const AutomationSchedule = z.strictObject({
       summary: z.record(z.string(), z.unknown()).nullable().optional(),
       finishedAt: z.int().nonnegative().nullable().optional(),
       runNumber: z.int().positive().optional(),
+      reportDocumentId: z.uuid().nullable().optional(),
+      requestedBy: UserId.nullable().optional(),
+      requestedByName: z.string().nullable().optional(),
     })
     .nullable(),
   capPerRunCents: Cents.nullable(),
@@ -483,7 +491,7 @@ export type AutomationMember = z.infer<typeof AutomationMember>
 
 export const JobScheduleBackref = z.strictObject({
   jobId: z.uuid(),
-  jobKind: z.enum(['audit', 'keyword']),
+  jobKind: z.enum(['audit', 'keyword', 'report']),
   scheduleId: ScheduleId,
   scheduleName: z.string(),
   toolKind: AutomationToolKind,
@@ -492,6 +500,8 @@ export const JobScheduleBackref = z.strictObject({
   runNumber: z.int().nonnegative(),
   totalScheduledRuns: z.int().nonnegative(),
   nextRunAt: z.int().nonnegative().nullable(),
+  requestedBy: UserId.nullable(),
+  requestedByName: z.string().nullable(),
   recentRuns: z.array(
     z.strictObject({
       runId: AutomationRunId,
@@ -499,6 +509,7 @@ export const JobScheduleBackref = z.strictObject({
       status: AutomationRunStatus,
       costCents: Cents.nullable(),
       finishedAt: z.int().nonnegative().nullable(),
+      requestedBy: UserId.nullable(),
     }),
   ),
 })
@@ -510,3 +521,22 @@ export const BulkActionResult = z.strictObject({
   failed: z.array(z.strictObject({ id: ScheduleId, reason: z.string() })),
 })
 export type BulkActionResult = z.infer<typeof BulkActionResult>
+
+// Automation quota of the installation: scheduled Site Audit runs per website and per
+// organization and month. Every member reads it. Only the installation operator changes it.
+export const AutomationPolicy = z.strictObject({
+  siteRuns: z.int().min(1).max(1000),
+  accountRuns: z.int().min(1).max(100000),
+  version: z.int().nonnegative(),
+  canChange: z.boolean(),
+})
+export type AutomationPolicy = z.infer<typeof AutomationPolicy>
+
+export const AutomationPolicyCommand = z
+  .strictObject({
+    version: z.int().nonnegative(),
+    siteRuns: z.int().min(1).max(1000),
+    accountRuns: z.int().min(1).max(100000),
+  })
+  .refine((value) => value.accountRuns >= value.siteRuns, { path: ['accountRuns'] })
+export type AutomationPolicyCommand = z.infer<typeof AutomationPolicyCommand>

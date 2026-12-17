@@ -31,6 +31,8 @@ type Props = {
   saved?: (schedule: AutomationSchedule) => void
   // Offered when the dialog opens outside a website, such as in "Planned".
   choices?: Array<{ workspaceId: WorkspaceId; domain: string; label: string }>
+  // A scheduled report issues editions of this report.
+  reportId?: string
 }
 
 const WEEKDAYS: Array<{ n: WeekdayNumber; de: string; en: string }> = [
@@ -95,6 +97,7 @@ export function AutomationModal({
   close,
   saved,
   choices,
+  reportId,
 }: Props) {
   const { data, locale, site, t } = usePage()
   const qc = useQueryClient()
@@ -108,16 +111,24 @@ export function AutomationModal({
 
   const effectiveTool = existing?.toolKind ?? tool
   const isQuotaTool = effectiveTool === 'audit'
+  // Report editions are composed from stored data. They cost nothing and need no ceilings.
+  const isReport = effectiveTool === 'reports'
+  const isFree = isQuotaTool || isReport
+  const scheduledReport =
+    existing?.scope.kind === 'reports' && 'reportId' in existing.scope
+      ? existing.scope.reportId
+      : reportId
 
   const [customName, setCustomName] = useState(existing?.name ?? '')
   const name = customName || `${toolLabel(effectiveTool, t)} · ${domain ?? site.domain}`
   const setName = setCustomName
   // Site Audit defaults to one crawl a week, so a new schedule stays inside the monthly quota.
   const [frequency, setFrequency] = useState<ScheduleFrequency>(
-    existing?.rhythm.frequency ?? (toolKind === 'audit' ? 'weekly' : 'daily'),
+    existing?.rhythm.frequency ?? (toolKind === 'audit' || toolKind === 'reports' ? 'weekly' : 'daily'),
   )
   const [weekdays, setWeekdays] = useState<WeekdayNumber[]>(
-    existing?.rhythm.weekdays ?? (toolKind === 'audit' ? [1] : [1, 2, 3, 4, 5]),
+    existing?.rhythm.weekdays ??
+      (toolKind === 'audit' || toolKind === 'reports' ? [1] : [1, 2, 3, 4, 5]),
   )
   const [monthDay, setMonthDay] = useState<number>(existing?.rhythm.monthDay ?? 1)
   const [timeOfDay, setTimeOfDay] = useState(existing?.rhythm.timeOfDay ?? '06:00')
@@ -214,8 +225,12 @@ export function AutomationModal({
         ...(trackingFilter === 'tag' && trackingTag.trim() ? { tag: trackingTag.trim() } : {}),
       }
     }
+    if (effectiveTool === 'reports') {
+      return { kind: 'reports', ...(scheduledReport ? { reportId: scheduledReport } : {}) }
+    }
     return defaultScope(effectiveTool, domain ?? site.domain)
   }, [
+    scheduledReport,
     effectiveTool,
     auditMode,
     maxPages,
@@ -226,8 +241,8 @@ export function AutomationModal({
     site.domain,
   ])
 
-  const capPerRunCents = isQuotaTool ? null : parseEurInput(capPerRunRaw)
-  const capPerMonthCents = isQuotaTool ? null : parseEurInput(capPerMonthRaw)
+  const capPerRunCents = isFree ? null : parseEurInput(capPerRunRaw)
+  const capPerMonthCents = isFree ? null : parseEurInput(capPerMonthRaw)
 
   useEffect(() => {
     let active = true
@@ -339,6 +354,10 @@ export function AutomationModal({
   }
 
   const toggleWeekday = (d: WeekdayNumber) => {
+    if (isReport) {
+      setWeekdays([d])
+      return
+    }
     setWeekdays((prev) =>
       prev.includes(d)
         ? prev.length > 1
@@ -359,10 +378,10 @@ export function AutomationModal({
   const monthCap = capPerMonthCents ?? 0
   const submitLabel = existing
     ? t('autoSaveSchedule')
-    : isQuotaTool
+    : isFree
       ? t('autoActivateFree', { amount: euroCents(0, locale) })
       : t('autoActivatePaid', { amount: euroCents(monthCap, locale) })
-  const missingCaps = !isQuotaTool && (capPerRunCents === null || capPerMonthCents === null)
+  const missingCaps = !isFree && (capPerRunCents === null || capPerMonthCents === null)
   const dateChips = (dates: number[]) => (
     <span className="auto-date-chips">
       {dates.length > 0
@@ -440,12 +459,19 @@ export function AutomationModal({
               <Segments<ScheduleFrequency>
                 label={t('autoFrequency')}
                 value={frequency}
-                options={[
-                  { value: 'once', label: t('autoFreqOnce') },
-                  { value: 'daily', label: t('autoFreqDaily') },
-                  { value: 'weekly', label: t('autoFreqWeekly') },
-                  { value: 'monthly', label: t('autoFreqMonthly') },
-                ]}
+                options={
+                  isReport
+                    ? [
+                        { value: 'weekly', label: t('autoFreqWeekly') },
+                        { value: 'monthly', label: t('autoFreqMonthly') },
+                      ]
+                    : [
+                        { value: 'once', label: t('autoFreqOnce') },
+                        { value: 'daily', label: t('autoFreqDaily') },
+                        { value: 'weekly', label: t('autoFreqWeekly') },
+                        { value: 'monthly', label: t('autoFreqMonthly') },
+                      ]
+                }
                 change={setFrequency}
               />
             </div>
@@ -473,7 +499,7 @@ export function AutomationModal({
                 <Select<string>
                   label={t('autoMonthDay')}
                   value={String(monthDay)}
-                  options={Array.from({ length: 31 }, (_, i) => ({
+                  options={Array.from({ length: isReport ? 28 : 31 }, (_, i) => ({
                     value: String(i + 1),
                     label: `${i + 1}.`,
                   }))}
@@ -513,7 +539,7 @@ export function AutomationModal({
             </div>
 
             <h3 className="auto-sec-split">
-              <Icon name={effectiveTool === 'audit' ? 'audit' : 'trend'} />
+              <Icon name={effectiveTool === 'audit' ? 'audit' : isReport ? 'chart' : 'trend'} />
               {t('autoSectionScope')}
             </h3>
             {effectiveTool === 'audit' && (
@@ -539,6 +565,12 @@ export function AutomationModal({
                   <span>{t('autoAuditModeSite')}</span>
                 </div>
               </>
+            )}
+            {isReport && (
+              <div className="auto-form-row">
+                <span>{t('autoReportEdition')}</span>
+                <span>{t(frequency === 'monthly' ? 'autoReportMonthly' : 'autoReportWeekly')}</span>
+              </div>
             )}
             {effectiveTool === 'tracking' && (
               <>
@@ -693,7 +725,8 @@ export function AutomationModal({
           </section>
         </div>
 
-        {(shown || previewError || missingCaps) && (
+        {isReport && <Notice tone="teal" icon="wallet" title={t('autoReportFree')} />}
+        {!isReport && (shown || previewError || missingCaps) && (
           <section className="auto-modal-cost" aria-label={t('autoSectionCostsQuota')}>
             <h3>
               <Icon name="wallet" />

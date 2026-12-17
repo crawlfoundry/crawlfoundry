@@ -320,6 +320,13 @@ const comparableRules: [first: number, last: number, rules: string[]][] = [
       'render_resource_blocked',
     ],
   ],
+  // Rule set 13 keeps the rule set 12 rules comparable. Its own rules compare only
+  // between runs of rule set 13 (earlier === later).
+  [
+    12,
+    ruleVersion,
+    ['http_redirect_missing', 'http_redirect_temporary', 'link_http_internal', 'external_link_insecure'],
+  ],
 ]
 export function ruleComparable(
   earlier: number | null | undefined,

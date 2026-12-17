@@ -49,6 +49,13 @@ function hasOperator(key: string) {
   return operator.test(decoded)
 }
 
+// DataForSEO location names list the place, its region and its country,
+// separated by commas, for example "Munich,Bavaria,Germany".
+export const locationName = z
+  .string()
+  .regex(/^[^,]+(?:,[^,]+){1,4}$/u)
+  .refine((value) => !/\p{Cc}/u.test(value) && value.split(',').every((part) => /\p{L}/u.test(part)))
+
 function invalid(): never {
   throw new ProviderError('invalid')
 }
@@ -59,7 +66,13 @@ function targetsFor(request: KeywordDataRequest) {
   const ids = new Set<KeywordId>()
   return request.keywords.map((keyword) => {
     const { id, phrase, language, market, device, location, tracked } = keyword
-    if (location !== null || ids.has(id) || (request.kind === 'tracking' && !tracked)) invalid()
+    // Keyword data is national. Search results and rankings can be local.
+    if (
+      (location !== null && (request.kind === 'metrics' || !locationName.safeParse(location).success)) ||
+      ids.has(id) ||
+      (request.kind === 'tracking' && !tracked)
+    )
+      invalid()
     const key = normalize(phrase)
     const metrics = request.kind === 'metrics'
     if (metrics) {
@@ -71,11 +84,18 @@ function targetsFor(request: KeywordDataRequest) {
       )
         invalid()
     } else if (hasOperator(key)) invalid()
-    const identity = metrics ? key : JSON.stringify([key, market, language, device])
+    const identity = metrics ? key : JSON.stringify([key, market, language, device, location])
     if (phrases.has(identity)) invalid()
     phrases.add(identity)
     ids.add(id)
-    return { id, phrase, language, device, locationCode: locationCodes[market] }
+    return {
+      id,
+      phrase,
+      language,
+      device,
+      locationCode: locationCodes[market],
+      ...(location !== null && { locationName: location }),
+    }
   })
 }
 
@@ -152,7 +172,9 @@ export function prepareKeywordData(input: KeywordDataRequest) {
       ]
     : targets.map((t) => ({
         keyword: encodePhrase(t.phrase),
-        location_code: t.locationCode,
+        ...(t.locationName === undefined
+          ? { location_code: t.locationCode }
+          : { location_name: t.locationName }),
         language_code: t.language,
         device: t.device,
         depth,

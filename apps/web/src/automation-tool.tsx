@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AutomationSchedule, AutomationToolKind } from '@crawlfoundry/contracts/automation'
-import { Button, Icon, Notice, PageHeader, Panel, Table } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Icon, Notice, PageHeader, Panel, Table } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import {
   automationApi,
   siteAccess,
   useAutomationCalendar,
+  useAutomationPolicy,
   useWorkspaceSchedules,
 } from './automation-api.ts'
 import {
@@ -42,6 +43,8 @@ export function AutomationHeadControl({
   const activeSchedule = items.find((s) => s.state === 'active') ?? items[0]
   const hasActive = items.some((s) => s.state === 'active')
   const isViewOpen = activeView || search.ansicht === 'automation'
+  // A scheduled report needs its report. Without one there is nothing to set up here.
+  const needsReport = tool === 'reports' && !hasSchedule
 
   useEffect(() => {
     if (compactOnly) {
@@ -73,6 +76,7 @@ export function AutomationHeadControl({
     }
   }
 
+  if (needsReport) return null
   return (
     <span ref={wrapRef} className="auto-ctl-wrap">
       <Button
@@ -97,6 +101,86 @@ export function AutomationHeadControl({
         />
       )}
     </span>
+  )
+}
+
+// The installation operator sets the monthly Site Audit runs per website and organization.
+function PolicyDialog({ close, saved }: { close: () => void; saved: () => void }) {
+  const { data, t } = usePage()
+  const qc = useQueryClient()
+  const policy = useAutomationPolicy()
+  const current = policy.data
+  const [site, setSite] = useState<string | null>(null)
+  const [account, setAccount] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const siteValue = site ?? String(current?.siteRuns ?? '')
+  const accountValue = account ?? String(current?.accountRuns ?? '')
+  const siteRuns = Number.parseInt(siteValue, 10)
+  const accountRuns = Number.parseInt(accountValue, 10)
+  const valid =
+    Number.isInteger(siteRuns) &&
+    Number.isInteger(accountRuns) &&
+    siteRuns >= 1 &&
+    siteRuns <= 1000 &&
+    accountRuns >= siteRuns &&
+    accountRuns <= 100000
+  async function save() {
+    if (!current || !valid) return
+    setPending(true)
+    setProblem(null)
+    try {
+      await automationApi.savePolicy(data.identity.session, {
+        version: current.version,
+        siteRuns,
+        accountRuns,
+      })
+      await qc.invalidateQueries({ queryKey: ['automation-policy'] })
+      await qc.invalidateQueries({ queryKey: ['automation-schedules'] })
+      saved()
+      close()
+    } catch (err) {
+      setProblem(t(errorLabel(err)))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog title={t('autoPolicyTitle')} close={close} closeLabel={t('close')} dismissible>
+      <div className="stack">
+        <p className="sub">{t('autoPolicyIntro')}</p>
+        {problem && <Notice tone="red" icon="error" title={problem} />}
+        <Field
+          type="text"
+          label={t('autoPolicySite')}
+          value={siteValue}
+          maxLength={4}
+          change={setSite}
+        />
+        <Field
+          type="text"
+          label={t('autoPolicyAccount')}
+          value={accountValue}
+          maxLength={6}
+          change={setAccount}
+        />
+        {current && !valid && <Notice tone="amber" icon="warning" title={t('autoPolicyInvalid')} />}
+        <div className="actions">
+          <Button variant="plain" onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={pending || !current || !valid}
+            onClick={() => {
+              save().catch(() => undefined)
+            }}
+          >
+            {t('autoSaveSchedule')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   )
 }
 
@@ -131,11 +215,13 @@ function shortDate(at: number, locale: string, time = false) {
 
 // Three widgets behind the clock symbol: schedules, recent scheduled runs and notifications.
 export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
-  const { site, data, locale, t, go, path, search } = usePage()
+  const { site, data, locale, t, go, path, search, openSite } = usePage()
   const qc = useQueryClient()
   const [editing, setEditing] = useState<AutomationSchedule | null>(null)
   const [creating, setCreating] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [policyOpen, setPolicyOpen] = useState(false)
+  const policy = useAutomationPolicy(tool === 'audit')
   // The outcome of a row action stays at its row.
   const [rowNote, setRowNote] = useState<{ id: string; failed: boolean; text: string } | null>(null)
 
@@ -160,6 +246,8 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
   const cap = schedules.reduce((sum, s) => sum + (s.capPerMonthCents ?? 0), 0)
   const canEdit = site.canStart
   const first = schedules[0]
+  // Reports are scheduled from the report itself, which names the report.
+  const canCreate = canEdit && tool !== 'reports'
 
   async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
     setRowNote(null)
@@ -203,14 +291,18 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                 {t('autoEditSchedule')}
               </Button>
             ) : (
-              <Button variant="plain" icon="plus" onClick={() => setCreating(true)}>
-                {t('autoNewSchedule')}
-              </Button>
+              canCreate && (
+                <Button variant="plain" icon="plus" onClick={() => setCreating(true)}>
+                  {t('autoNewSchedule')}
+                </Button>
+              )
             ))
           }
         >
           {schedules.length === 0 ? (
-            <p className="auto-widget-empty sub">{t('autoNoSchedulesDesc')}</p>
+            <p className="auto-widget-empty sub">
+              {t(tool === 'reports' ? 'autoNoReportSchedules' : 'autoNoSchedulesDesc')}
+            </p>
           ) : (
             <div className="auto-table-wrap is-flush">
               <Table caption={t('autoSchedules')}>
@@ -219,7 +311,13 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                     <th>{t('autoColScope')}</th>
                     <th>{t('autoColRhythm')}</th>
                     <th>{t('autoColNextRun')}</th>
-                    <th>{tool === 'audit' ? t('autoQuotaShort') : t('autoColMonthCost')}</th>
+                    <th>
+                      {tool === 'audit'
+                        ? t('autoQuotaShort')
+                        : tool === 'reports'
+                          ? t('autoCosts')
+                          : t('autoColMonthCost')}
+                    </th>
                     <th className="auto-col-actions">
                       <span className="sr">{t('autoColActions')}</span>
                     </th>
@@ -258,6 +356,11 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                               <>
                                 <b>{t('autoQuotaShort')}</b>
                                 <small>{t('autoIncludedTariff')}</small>
+                              </>
+                            ) : s.toolKind === 'reports' ? (
+                              <>
+                                <b>{euroCents(0, locale)}</b>
+                                <small>{t('autoReportStored')}</small>
                               </>
                             ) : (
                               <>
@@ -381,9 +484,21 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                   limit: quota.accountLimit,
                 })}
               </b>
+              {policy.data?.canChange && (
+                <Button variant="plain" icon="sliders" onClick={() => setPolicyOpen(true)}>
+                  {t('autoPolicyEdit')}
+                </Button>
+              )}
             </div>
           )}
-          {tool !== 'audit' && schedules.length > 0 && (
+          {tool === 'audit' && schedules.length === 0 && policy.data?.canChange && (
+            <div className="auto-widget-next">
+              <Button variant="plain" icon="sliders" onClick={() => setPolicyOpen(true)}>
+                {t('autoPolicyEdit')}
+              </Button>
+            </div>
+          )}
+          {tool !== 'audit' && tool !== 'reports' && schedules.length > 0 && (
             <div className="auto-widget-meters">
               <span className="sub">{t('autoMonthBudget')}</span>
               <AutoMeter used={spent} planned={0} limit={cap} />
@@ -435,7 +550,20 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                         ? ' · ' + t('autoPagesChecked', { count: r.summary.pagesChecked })
                         : ''}
                       {r.reason ? ` · ${runReason(r.reason, t)}` : ''}
+                      {r.requestedByName
+                        ? ' · ' + t('autoRequestedBy', { name: r.requestedByName })
+                        : ''}
                     </small>
+                    {r.reportDocumentId && r.summary?.reportState === 'ready' && (
+                      <Button
+                        variant="link"
+                        onClick={() =>
+                          openSite(site, '/berichte', { entry: r.reportDocumentId ?? undefined })
+                        }
+                      >
+                        {t('autoOpenEdition')}
+                      </Button>
+                    )}
                   </span>
                   <RunStatusBadge status={r.status} t={t} />
                   <b className="auto-widget-num">
@@ -496,6 +624,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
         </Panel>
       </div>
 
+      {policyOpen && (
+        <PolicyDialog close={() => setPolicyOpen(false)} saved={() => setNotice(t('autoPolicySaved'))} />
+      )}
       {(creating || editing) && (
         <AutomationModal
           workspaceId={site.workspaceId}

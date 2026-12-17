@@ -273,4 +273,45 @@ export const automationMessages = {
   ],
   autoMaxTotal: ['Höchstbetrag', 'Maximum'],
   autoEdit: ['Bearbeiten', 'Edit'],
+  autoReportEdition: ['Ausgabe', 'Edition'],
+  autoReportWeekly: ['Letzte volle Woche, Montag bis Sonntag', 'Last full week, Monday to Sunday'],
+  autoReportMonthly: ['Letzter voller Kalendermonat', 'Last full calendar month'],
+  autoReportFree: [
+    'Berichtsausgaben entstehen aus gespeicherten Daten. Sie kosten nichts und rufen nichts neu ab.',
+    'Report editions are built from stored data. They cost nothing and fetch nothing new.',
+  ],
+  autoNoReportSchedules: [
+    'Noch kein geplanter Bericht. Öffne einen Bericht und wähle „Zeitplan“.',
+    'No scheduled report yet. Open a report and choose “Schedule”.',
+  ],
+  autoReportStored: ['Aus gespeicherten Daten', 'From stored data'],
+  autoRequestedBy: ['gestartet von {name}', 'started by {name}'],
+  autoOpenEdition: ['Ausgabe öffnen', 'Open edition'],
+  autoReasonReportMissing: ['Der Bericht existiert nicht mehr', 'The report no longer exists'],
+  autoReasonReportRhythm: [
+    'Berichte laufen nur wöchentlich oder monatlich',
+    'Reports run only weekly or monthly',
+  ],
+  autoReasonReportBusy: [
+    'Für diesen Bericht gibt es schon einen aktiven Zeitplan',
+    'This report already has an active schedule',
+  ],
+  autoReasonReportSkipped: ['Die Ausgabe wurde übersprungen', 'The edition was skipped'],
+  autoReasonEditionExists: [
+    'Für diesen Termin gibt es schon eine Ausgabe',
+    'An edition already exists for this date',
+  ],
+  autoPolicyTitle: ['Automatisierungs-Kontingent', 'Automation quota'],
+  autoPolicyEdit: ['Kontingent ändern', 'Change quota'],
+  autoPolicyIntro: [
+    'Geplante Site-Audit-Läufe je Monat. Gilt für diese Installation.',
+    'Scheduled Site Audit runs per month. Applies to this installation.',
+  ],
+  autoPolicySite: ['Läufe je Website', 'Runs per website'],
+  autoPolicyAccount: ['Läufe je Organisation', 'Runs per organization'],
+  autoPolicyInvalid: [
+    'Die Organisation braucht mindestens so viele Läufe wie eine Website.',
+    'The organization needs at least as many runs as one website.',
+  ],
+  autoPolicySaved: ['Kontingent gespeichert', 'Quota saved'],
 } as const

@@ -137,6 +137,37 @@ await test('the address upgrade numbers and names existing data and keeps its gu
         [ws, at],
       )
     }
+    // Rule set 13 (audit_devices.sql, rule_set_thirteen.sql): a crawled page with a
+    // lab result, stored before the device columns existed.
+    const page = { url: randomUUID(), audit: ops[0]!.result }
+    const performance = [
+      'data.url_ref',
+      'data.audit_page',
+      'data.audit_performance',
+      'data.audit_page_performance',
+    ]
+    for (const table of performance) await db.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`)
+    await db.query(
+      `INSERT INTO data.url_ref(workspace_id,id,normalization,path) VALUES ($1,$2,1,'/beete')`,
+      [f.a, page.url],
+    )
+    await db.query(
+      `INSERT INTO data.audit_page(workspace_id,audit_id,url_id,ordinal,status,facts,issues,incoming,outgoing)
+       VALUES ($1,$2,$3,0,200,'{"title":"Beete","headings":1,"technical":{"viewport":true}}','{}',0,0)`,
+      [f.a, page.audit, page.url],
+    )
+    await db.query(
+      `INSERT INTO data.audit_performance(workspace_id,audit_id,stored_at,lab_pages,lab_state,lab_at)
+       VALUES ($1,$2,$3,3,'measured',$3)`,
+      [f.a, page.audit, now],
+    )
+    await db.query(
+      `INSERT INTO data.audit_page_performance(workspace_id,audit_id,ordinal,scripts,inline_scripts,stylesheets,
+         inline_styles,images,fonts,iframes,third_party,blocking_scripts,blocking_styles,preloads,lab)
+       VALUES ($1,$2,0,1,0,1,0,2,0,0,0,0,1,0,'{"state":"failed","reason":"timeout"}')`,
+      [f.a, page.audit],
+    )
+    for (const table of performance) await db.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`)
     await db.query(
       `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
        VALUES ($1,gen_random_uuid(),'note','Notiz','{"kind":"note"}',repeat('b',64),$2,$2)`,
@@ -186,6 +217,31 @@ await test('the address upgrade numbers and names existing data and keeps its gu
       ],
     )
     assert.deepEqual(await one('SELECT number FROM data.document'), [{ number: 1 }])
+    // Rule set 13. Existing runs and lab results stay as they were, without device values.
+    assert.deepEqual(await one('SELECT device FROM data.audit WHERE device IS NOT NULL'), [])
+    assert.deepEqual(
+      await one(
+        `SELECT f.lab->>'state' AS lab,f.lab_desktop,r.lab_desktop AS run FROM data.audit_page_performance f
+         JOIN data.audit_performance r ON r.workspace_id=f.workspace_id AND r.audit_id=f.audit_id`,
+      ),
+      [{ lab: 'failed', lab_desktop: null, run: null }],
+    )
+    assert.deepEqual(
+      await one(
+        `SELECT data.rule_matches(12,13,'link_http_internal') AS kept,
+           data.rule_matches(12,13,'device_content_delta') AS older,
+           data.rule_matches(13,13,'device_content_delta') AS same,
+           data.rule_matches(11,13,'external_link_insecure') AS insecure`,
+      ),
+      [{ kept: true, older: false, same: true, insecure: false }],
+    )
+    // The desktop readers answer only the bound app session.
+    assert.deepEqual(await one('SELECT data.audit_devices($1,$2) AS v', [f.a, ops[0]?.result]), [
+      { v: null },
+    ])
+    assert.deepEqual(await one('SELECT data.performance_rows($1,$2) AS v', [f.a, ops[0]?.result]), [
+      { v: null },
+    ])
     assert.deepEqual(
       await one(
         `SELECT owner,kind,last FROM app.address_counter WHERE owner = ANY($1) ORDER BY kind,last`,

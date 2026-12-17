@@ -30,7 +30,7 @@ function status(row: Website, kind: MetricSource) {
 
 const amount = 20
 export function WebsiteConnections({ page }: { page: OrganizationPage }) {
-  const { t, view, data, locale, openSite, feed } = page
+  const { t, view, data, locale, openSite, feed, href } = page
   const [text, search] = useState('')
   const [filter, select] = useState('')
   const [offset, move] = useState(0)
@@ -65,6 +65,10 @@ export function WebsiteConnections({ page }: { page: OrganizationPage }) {
         <Button
           variant="link"
           aria-label={name + ' · ' + title + ' · ' + domain}
+          href={href('/uebersicht', {
+            tab: kind === 'g' ? 'google' : 'besucher',
+            site: row.site.workspaceId,
+          })}
           onClick={() =>
             openSite(row.site, '/uebersicht', { tab: kind === 'g' ? 'google' : 'besucher' })
           }
@@ -152,6 +156,7 @@ export function WebsiteConnections({ page }: { page: OrganizationPage }) {
                 <Button
                   variant="link"
                   aria-label={t('gcViewWebsite', { domain: site.domain })}
+                  href={href('/einstellungen', { s: 'connections', site: site.workspaceId })}
                   onClick={() => openSite(site, '/einstellungen', { s: 'connections' })}
                 >
                   {site.domain}

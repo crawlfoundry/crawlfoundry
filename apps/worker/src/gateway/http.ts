@@ -43,7 +43,28 @@ export type Send = (
   resource?: FetchJob['resource'],
   // A link status check asks with HEAD first. False repeats it as GET.
   head?: boolean,
+  // Rule set 13. The desktop version of a page. Every other request is mobile.
+  device?: 'desktop',
 ) => Promise<Reply>
+// Rule set 13. The crawler asks like a smartphone, as Google indexes pages mobile
+// first, and names itself and the operator's contact. It never claims to be Googlebot,
+// so robots.txt groups for Googlebot and bot checks for Google's addresses stay apart.
+const chrome = 'Chrome/131.0.0.0'
+export function crawlerAgent(contact?: string, device?: 'desktop') {
+  const self =
+    '(compatible; CrawlFoundry/0.1; ' +
+    (contact ? '+mailto:' + contact : 'owner-initiated site audit') +
+    ')'
+  return device === 'desktop'
+    ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+        chrome +
+        ' Safari/537.36 ' +
+        self
+    : 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+        chrome +
+        ' Mobile Safari/537.36 ' +
+        self
+}
 export class Refused extends Error {
   readonly reason: 'denied' | 'oversize' | 'unsupported' | 'robots' | 'unreachable' | 'dns' | 'redirect'
   constructor(reason: Refused['reason']) {
@@ -405,7 +426,7 @@ async function gunzipBounded(bytes: Buffer, max: number) {
 
 // Use the validated literal directly for the connection. Preserve the approved
 // HTTP Host and TLS name. No cookies, proxy environment or inherited credentials.
-export const pinnedRequest: Send = (target, address, policy, signal, contact, resource, head) =>
+export const pinnedRequest: Send = (target, address, policy, signal, contact, resource, head, device) =>
   new Promise((resolve, reject) => {
     const sent = performance.now()
     const secure = target.protocol === 'https:'
@@ -438,9 +459,7 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
                         ? 'text/plain'
                         : 'text/html',
           'Accept-Encoding': 'identity',
-          'User-Agent': contact
-            ? 'CrawlFoundry/0.1 (+mailto:' + contact + ')'
-            : 'CrawlFoundry/0.1 (owner-initiated site audit)',
+          'User-Agent': crawlerAgent(contact, device),
           Connection: 'close',
         },
         ...(secure

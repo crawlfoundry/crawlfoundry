@@ -444,7 +444,11 @@ export const FetchJob = z
     // bytes of one stored raster image for a preview. Public routes only.
     resource: Resource,
     scope: CrawlScope.optional(),
+    // Rule set 13. Pages are requested with a mobile user agent. 'desktop' asks for the
+    // desktop version of one page of a confirmed public crawl, never a resource.
+    device: z.literal('desktop').optional(),
   })
+  .refine(({ device, resource, binding }) => !device || (!resource && !!binding && 'kind' in binding))
   .refine(({ resource, scope, binding, verification, origin, path }) =>
     resource === 'link'
       ? !!binding &&
@@ -564,6 +568,8 @@ export const responseHeaders = {
   frame: 'x-frame-options',
   nosniff: 'x-content-type-options',
   referrer: 'referrer-policy',
+  // Rule set 13. Vary: User-Agent says the page may differ between mobile and desktop.
+  vary: 'vary',
 } as const
 export const PageResponse = z.strictObject({
   ttfb: z.int().min(0).max(86_400_000),
@@ -577,8 +583,12 @@ export const PageResponse = z.strictObject({
   frame: headerValue.optional(),
   nosniff: headerValue.optional(),
   referrer: headerValue.optional(),
+  vary: headerValue.optional(),
 })
 export type PageResponse = z.infer<typeof PageResponse>
+// Rule set 13. Whether a page answer may change with the user agent.
+export const variesByAgent = (response: PageResponse | undefined) =>
+  !!response?.vary && /(?:^|,)\s*(?:user-agent|\*)\s*(?=,|$)/i.test(response.vary)
 export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({

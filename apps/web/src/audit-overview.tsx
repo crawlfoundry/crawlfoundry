@@ -1,12 +1,11 @@
 import { useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
-import { Button, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, Panel } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { usePage, type Search } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-runs.tsx'
-import { Badge, Trend } from '@crawlfoundry/ui'
 import {
   levelCounts,
   runHealth,
@@ -23,13 +22,17 @@ import {
   categories,
   comparison,
   gradeTone,
-  healthParts,
   httpErrors,
   measuredRuns,
   ruleRows,
   useAuditStats,
 } from './audit-statistics-data.tsx'
 import { DepthRows } from './audit-statistics.tsx'
+import { HealthCard } from './audit-health-card.tsx'
+import { useDevice } from './audit-devices.tsx'
+import type { DeviceSummary } from '@crawlfoundry/contracts/devices'
+
+type DeviceShift = NonNullable<DeviceSummary['desktop']>
 
 function Ring({ value }: { value: number }) {
   const { t } = usePage()
@@ -337,70 +340,145 @@ function healthLevel(value: number) {
   return value >= 90 ? 'good' : value >= 70 ? 'fair' : 'weak'
 }
 
-function HealthCard({ run, runs, next }: { run: Live; runs: RunPoint[]; next: IssueRow | undefined }) {
-  const { t, locale, site, openSite } = usePage()
-  const health = runHealth(run.stats) ?? 0
-  const level = healthLevel(health)
-  const history = measuredRuns(runs).flatMap((r) => runHealth(r.stats) ?? [])
-  const open = (patch: Search) => openSite(site, '/audit', { report: run.auditId, ...patch })
-  const { checked } = run.stats
+// The stored counts of the run in the selected device view. Desktop adds the page
+// counts that change on desktop (rule set 13), otherwise both views show the same.
+function deviceStats(stats: RunStats, shift: DeviceShift | undefined): RunStats {
+  if (!shift) return stats
+  const clamp = (value: number) => Math.min(Math.max(value, 0), stats.checked)
+  const noindex = clamp(stats.noindex + shift.noindex)
+  return {
+    ...stats,
+    errors: clamp(stats.errors + shift.errors),
+    affected: clamp(stats.affected + shift.affected),
+    noindex,
+    indexable: clamp(stats.indexable - (noindex - stats.noindex)),
+    http: { ...stats.http, clientError: clamp(stats.http.clientError + shift.broken) },
+  }
+}
+
+function HealthOverview({
+  run,
+  runs,
+  previous,
+  next,
+  shift,
+}: {
+  run: Live
+  runs: RunPoint[]
+  previous: RunPoint | undefined
+  next: IssueRow | undefined
+  shift: DeviceShift | undefined
+}) {
+  const { t, locale, site, openSite, search } = usePage()
+  const stats = deviceStats(run.stats, shift)
+  const score = runHealth(stats) ?? 0
+  const level = healthLevel(score)
+  const { checked } = stats
+  const broken = httpErrors(stats)
+  const share = (value: number) => (checked > 0 ? Math.round((100 * value) / checked) : 0)
+  const n = (value: number) => value.toLocaleString(locale)
+  // Runs carry their number where the server sends it, otherwise their position.
+  const history = measuredRuns(runs).flatMap((entry, index) => {
+    const value = entry.auditId === run.auditId ? score : runHealth(entry.stats)
+    const number = 'number' in entry && typeof entry.number === 'number' ? entry.number : index + 1
+    return value === null
+      ? []
+      : [
+          {
+            runNumber: number,
+            checkedAt: entry.checkedAt,
+            score: value,
+            affectedPages: entry.stats.affected,
+          },
+        ]
+  })
+  const prior = previous?.stats ? runHealth(previous.stats) : null
   return (
-    <Panel
-      className="as-card"
-      title={t('asHealth')}
-      tools={
-        <Badge tone={gradeTone[level]}>
-          {t(level === 'good' ? 'asGood' : level === 'fair' ? 'asFair' : 'asWeakLevel')}
-        </Badge>
+    <HealthCard
+      score={score}
+      statusLabel={t(level === 'good' ? 'asGood' : level === 'fair' ? 'asFair' : 'asWeakLevel')}
+      statusTone={gradeTone[level]}
+      previousScore={prior}
+      locale={locale}
+      facts={{ crawled: checked, httpErrors: broken, errorPages: stats.errors }}
+      breakdown={[
+        {
+          key: 'reachable',
+          label: t('asPartReachable'),
+          percent: share(checked - broken),
+          count: broken,
+          countLabel: `${n(broken)} ${t('auFailedRequests')}`,
+        },
+        {
+          key: 'indexable',
+          label: t('asPartIndexable'),
+          percent: share(stats.indexable),
+          count: stats.noindex,
+          countLabel: `${n(stats.noindex)} ${t('axNoindex')}`,
+        },
+        {
+          key: 'errors',
+          label: t('asPartNoErrors'),
+          percent: share(checked - stats.errors),
+          count: stats.errors,
+          countLabel: `${n(stats.errors)} ${t('asErrorPagesShort')}`,
+        },
+        {
+          key: 'clean',
+          label: t('asPartClean'),
+          percent: share(checked - stats.affected),
+          count: stats.affected,
+          countLabel: `${n(stats.affected)} ${t('asWithFindingsShort')}`,
+        },
+      ]}
+      history={history}
+      fixFirst={
+        next?.rule
+          ? {
+              label: t(next.title),
+              count: next.count,
+              countLabel: t('asPagesCount', { count: next.count }),
+              tone: next.severity === 'error' ? 'red' : next.severity === 'warning' ? 'amber' : 'blue',
+              onClick: run.details
+                ? () =>
+                    openSite(site, '/audit', {
+                      report: run.auditId,
+                      ansicht: 'findings',
+                      rule: next.rule,
+                      device: search.device,
+                    })
+                : undefined,
+            }
+          : undefined
       }
-    >
-      <div className="as-health">
-        <div className="as-score">
-          <strong>{health}</strong>
-          <small>/ 100</small>
-          <Meter value={health} total={100} tone={gradeTone[level]} />
-        </div>
-        <dl className="as-facts">
-          <div>
-            <dt>{t('asCrawled')}</dt>
-            <dd>{checked.toLocaleString(locale)}</dd>
-          </div>
-          <div>
-            <dt>{t('asBroken')}</dt>
-            <dd>{httpErrors(run.stats).toLocaleString(locale)}</dd>
-          </div>
-          <div>
-            <dt>{t('asErrorPages')}</dt>
-            <dd>{run.stats.errors.toLocaleString(locale)}</dd>
-          </div>
-        </dl>
-      </div>
-      <ul className="as-parts">
-        {healthParts(run.stats).map((part) => (
-          <li key={part.key}>
-            <span>{t(part.key)}</span>
-            <Meter value={part.value} total={checked} tone="teal" />
-            <span className="as-share">{percent(part.value, checked, locale)}</span>
-          </li>
-        ))}
-        {history.length > 1 && (
-          <li>
-            <span>{t('asHealthTrend')}</span>
-            <span className="as-spark">
-              <Trend label={t('asTrendLabel', { metric: t('asHealth') })} values={history} />
-            </span>
-            <span className="as-share">{history.length}</span>
-          </li>
-        )}
-      </ul>
-      {next?.rule && run.details && (
-        <p className="as-foot">
-          <Button variant="link" onClick={() => open({ ansicht: 'findings', rule: next.rule })}>
-            {t('asNextStep', { issue: t(next.title) })}
-          </Button>
-        </p>
-      )}
-    </Panel>
+      labels={{
+        title: t('asHealth'),
+        scoreScale: '/ 100',
+        vsPrevious: t('asVsPrevious'),
+        tooltipDelta: t('auDeltaShort'),
+        baseline: t('asBaseline'),
+        goalBefore: t('asGoalBefore'),
+        goalPoints: (count) => t('asGoalPoints', { count }),
+        goalAfter: t('asGoalAfter'),
+        goalReached: t('asGoalReached'),
+        zones: { weak: t('asWeakLevel'), fair: t('asFair'), good: t('asGood') },
+        trendHeading: (count) => t('asTrendHeading', { count }),
+        trendDelta: (delta, first) => t('asTrendSinceRun', { delta, run: first }),
+        trendEmpty: t('asOneRun'),
+        trendAriaLabel: (count) => t('asHealthTrendAria', { count }),
+        tooltipScore: t('asHealth'),
+        tooltipAffected: t('auWithFindings'),
+        runLabel: (count) => t('asRunNumber', { count }),
+        pagesCount: (count) => t('asPagesCount', { count }),
+        kpis: {
+          crawled: t('asCrawled'),
+          httpErrors: t('auFailedRequests'),
+          errorPages: t('asErrorPagesShort'),
+        },
+        fixFirstKicker: t('asPriorityOne'),
+        fixFirstAction: t('asCheckNow'),
+      }}
+    />
   )
 }
 
@@ -752,10 +830,11 @@ function LiveOverview({
   const rows = ruleRows(run.stats)
   const since = useSince()
   const charted = runs.filter((r) => r.checkedAt >= since)
+  const shift = useDevice() === 'desktop' ? result.device?.desktop : undefined
   return (
     <div className="stack as-root">
       <div className="as-grid mosaic">
-        <HealthCard run={run} runs={charted} next={rows[0]} />
+        <HealthOverview run={run} runs={charted} previous={previous} next={rows[0]} shift={shift} />
         <PagesCard result={result} run={run} />
         <IssuesCard run={run} previous={previous} />
         <DepthCard run={run} previous={previous} />

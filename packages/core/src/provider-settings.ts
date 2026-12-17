@@ -1,0 +1,455 @@
+import { hkdfSync } from 'node:crypto'
+import { z } from 'zod'
+import {
+  AiSettings,
+  AutocompleteSettings,
+  DataForSeoSettings,
+  ProviderSettingsInput,
+  RemoveProviderSettings,
+  TestProviderSettings,
+  type AiProviderKind,
+  type ProviderKind,
+  type ProviderResult,
+  type ProviderSettings,
+  type ProviderTest,
+  type ProviderTestOutcome,
+} from '@crawlfoundry/contracts/provider-settings'
+import { providerSettings as store, type Database, type Principal } from '@crawlfoundry/database'
+import { Fault, ProviderError } from './fault.ts'
+import { digest } from './digest.ts'
+import { openSealed, seal } from './sources.ts'
+import { AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
+import { nativeConfig } from './providers/dataforseo-config.ts'
+import { apiRoot } from './providers/dataforseo-products.ts'
+import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
+import { keywordRates } from './providers/dataforseo-config.ts'
+import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { rateScope } from './keyword-quote.ts'
+import type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
+
+// A separate key for installation provider secrets, derived like the mail key.
+export function providerKey(connectionKey: Buffer) {
+  return Buffer.from(hkdfSync('sha256', connectionKey, '', 'crawl-foundry/providers/v1', 32))
+}
+// The sealed secret is bound to its kind and account. Moving it to another
+// kind, login or gateway address fails authentication when it is opened.
+function binding(kind: ProviderKind, settings: Record<string, unknown>) {
+  const identity =
+    kind === 'dataforseo' ? settings.login : kind === 'autocomplete' ? settings.address : kind
+  return Buffer.from(JSON.stringify(['crawl-foundry/provider-secret/v1', kind, identity ?? null]))
+}
+function hint(secret: string) {
+  return secret.length >= 16 ? secret.slice(-4) : null
+}
+
+export type DataForSeoProfile = {
+  settings: DataForSeoSettings
+  password: string
+  grantId: string
+  priceVersion: number
+  validUntil: number
+  version: number
+}
+export type AiProfile = { settings: AiSettings; apiKey: string; version: number }
+export type InstallationProfile = {
+  dataforseo?: DataForSeoProfile
+  autocomplete?: AutocompleteConfig
+  ai: Partial<Record<AiProviderKind, AiProfile>>
+}
+export type ProviderScope = { org: string; site: string; customer: string }
+
+const Secret = z.string().min(1).max(4096)
+export function openProfile(rows: store.RuntimeRow[], key: Buffer): InstallationProfile {
+  const profile: InstallationProfile = { ai: {} }
+  for (const row of rows) {
+    // A row that cannot be opened, for example after a key change, stays off.
+    try {
+      const secret = row.sealed
+        ? Secret.parse(openSealed(key, row.sealed, binding(row.kind, row.settings)))
+        : null
+      if (row.kind === 'dataforseo' && secret && row.priceVersion && row.validUntil)
+        profile.dataforseo = {
+          settings: DataForSeoSettings.parse(row.settings),
+          password: secret,
+          grantId: row.grantId,
+          priceVersion: row.priceVersion,
+          validUntil: row.validUntil,
+          version: row.version,
+        }
+      else if (row.kind === 'autocomplete') {
+        const settings = AutocompleteSettings.parse(row.settings)
+        profile.autocomplete = AutocompleteConfig.parse(
+          settings.mode === 'direct'
+            ? { direct: 'google-web' }
+            : { address: settings.address, token: secret },
+        )
+      } else if (row.kind !== 'dataforseo' && secret)
+        profile.ai[row.kind] = {
+          settings: AiSettings.parse(row.settings),
+          apiKey: secret,
+          version: row.version,
+        }
+    } catch {
+      console.error('A provider setting could not be opened. Save it again.')
+    }
+  }
+  return profile
+}
+
+function uuid8(hash: string) {
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    '8' + hash.slice(13, 16),
+    'a' + hash.slice(17, 20),
+    hash.slice(20, 32),
+  ].join('-')
+}
+// Each workspace receives its own grant of the installation account. The
+// purchase path, budgets and receipts stay bound to that workspace exactly as
+// with a file profile. Removing and re-adding the provider starts new grants.
+export const workspaceCeilingCents = 100_000_000
+export function workspaceSupplier(profile: DataForSeoProfile, s: ProviderScope): MarketSupplier {
+  const { settings } = profile
+  return MarketSupplier.parse({
+    ...nativeConfig.parse({
+      provider: 'dataforseo',
+      organizationId: s.org,
+      workspaceId: s.site,
+      customerId: s.customer,
+      grantId: uuid8(
+        digest(
+          JSON.stringify([
+            'crawl-foundry/provider-grant/v1',
+            profile.grantId,
+            s.org,
+            s.site,
+            s.customer,
+          ]),
+        ),
+      ),
+      keepCopy: true,
+      validUntil: profile.validUntil,
+      priceVersion: profile.priceVersion,
+      // The installation limits are checked live in SQL. This ceiling stays
+      // constant so that a changed limit keeps existing approvals valid.
+      dailyBudgetCents: workspaceCeilingCents,
+      login: settings.login,
+      password: profile.password,
+      eurPerUsd: settings.eurPerUsd,
+      keywords: settings.keywords,
+      ...(settings.domainRows && { domainSnapshot: { rows: settings.domainRows } }),
+      ...(settings.linkRows && { marketLinks: { rows: settings.linkRows } }),
+    }),
+    account: profile.grantId,
+  })
+}
+
+// Free, read-only checks. None of them starts a billable request.
+const accountReply = z.object({ status_code: z.int(), tasks_error: z.int().optional() })
+export async function probeProvider(
+  kind: ProviderKind,
+  profile: InstallationProfile,
+  send: Transport = providerHttp(),
+): Promise<ProviderTestOutcome> {
+  try {
+    if (kind === 'dataforseo') {
+      const account = profile.dataforseo
+      if (!account) return 'invalid'
+      const authorization =
+        'Basic ' + Buffer.from(account.settings.login + ':' + account.password).toString('base64')
+      const raw = await send({
+        method: 'GET',
+        url: apiRoot + 'appendix/user_data',
+        headers: { authorization },
+      })
+      const reply = accountReply.parse(JSON.parse(raw))
+      return reply.status_code === 20000 ? 'ok' : reply.status_code === 40100 ? 'auth' : 'unavailable'
+    }
+    if (kind === 'autocomplete') {
+      const config = profile.autocomplete
+      if (!config) return 'invalid'
+      await autocomplete(config, send).suggest({
+        ...('direct' in config ? { direct: config.direct } : {}),
+        phrase: 'crawl foundry',
+        language: 'en',
+        market: 'US',
+        vertical: 'web',
+      })
+      return 'ok'
+    }
+    const ai = profile.ai[kind]
+    if (!ai) return 'invalid'
+    const request = {
+      openai: {
+        url: 'https://api.openai.com/v1/models',
+        headers: { authorization: 'Bearer ' + ai.apiKey },
+      },
+      gemini: {
+        url: 'https://generativelanguage.googleapis.com/v1beta/models',
+        headers: { 'x-goog-api-key': ai.apiKey },
+      },
+      anthropic: {
+        url: 'https://api.anthropic.com/v1/models',
+        headers: { 'x-api-key': ai.apiKey, 'anthropic-version': '2023-06-01' },
+      },
+      // No free listing. An empty request is refused after authentication and never billed.
+      perplexity: {
+        url: 'https://api.perplexity.ai/v1/agent',
+        headers: { authorization: 'Bearer ' + ai.apiKey, 'content-type': 'application/json' },
+        body: '{}',
+      },
+    }[kind]
+    let raw: string
+    try {
+      raw = await send({ method: 'body' in request ? 'POST' : 'GET', ...request })
+    } catch (error) {
+      if (
+        kind === 'perplexity' &&
+        error instanceof ProviderResponse &&
+        [400, 422].includes(error.status)
+      )
+        return 'ok'
+      throw error
+    }
+    z.object({}).passthrough().parse(JSON.parse(raw))
+    return 'ok'
+  } catch (error) {
+    if (error instanceof ProviderError) return error.issue === 'access' ? 'auth' : 'unavailable'
+    return 'unavailable'
+  }
+}
+
+function operator(actor: Principal) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  return actor
+}
+
+export type ProviderHub = ReturnType<typeof providerHub>
+// Holds the opened installation profile in the processes that own the key.
+// Settings saved here apply immediately. Other processes poll for changes.
+// While no installation profile exists, a file profile keeps working.
+export function providerHub(
+  db: Database,
+  connectionKey: Buffer,
+  fallback: {
+    marketSupplier?: MarketSupplier | undefined
+    keywordRates?: RateCard | undefined
+    autocomplete?: boolean
+  } = {},
+) {
+  const key = providerKey(connectionKey)
+  let profile: InstallationProfile = { ai: {} }
+  let signature = ''
+  let derived = new Map<string, { supplier: MarketSupplier; rates: RateCard | undefined } | null>()
+  let sites = new Map<string, ProviderScope>()
+  let loadedAt = 0
+  let loading: Promise<void> | undefined
+  const listeners = new Set<(next: InstallationProfile) => void>()
+  async function refresh() {
+    const rows = await store.runtime(db)
+    const next = JSON.stringify(rows.map((row) => [row.kind, row.version, row.sealed]))
+    if (next === signature) return false
+    profile = openProfile(rows, key)
+    signature = next
+    derived = new Map()
+    for (const listen of listeners) listen(profile)
+    return true
+  }
+  function loadSites() {
+    loading ??= store
+      .scopes(db)
+      .then((rows) => {
+        sites = new Map(rows.map((row) => [row.site, row]))
+        loadedAt = Date.now()
+      })
+      .catch(() => console.error('Workspace list for providers failed'))
+      .finally(() => {
+        loading = undefined
+      })
+    return loading
+  }
+  function forScope(s: ProviderScope) {
+    const account = profile.dataforseo
+    if (!account || account.validUntil <= Date.now()) return undefined
+    const id = [s.org, s.site, s.customer].join(':')
+    let entry = derived.get(id)
+    if (entry === undefined) {
+      try {
+        const supplier = workspaceSupplier(account, s)
+        entry = { supplier, rates: keywordRates(supplier) }
+      } catch {
+        // No purchasable module is enabled.
+        entry = null
+      }
+      derived.set(id, entry)
+    }
+    return entry ?? undefined
+  }
+  const supplier = (s: ProviderScope) =>
+    profile.dataforseo ? forScope(s)?.supplier : fallback.marketSupplier
+  const rates = (s: ProviderScope) => (profile.dataforseo ? forScope(s)?.rates : fallback.keywordRates)
+  return {
+    refresh,
+    loadSites,
+    profile: () => profile,
+    subscribe(listen: (next: InstallationProfile) => void) {
+      listeners.add(listen)
+      return () => listeners.delete(listen)
+    },
+    installation: () => !!profile.dataforseo,
+    supplier,
+    rates,
+    // All workspace grants of the installation account share this scope.
+    marketScope() {
+      const found = profile.dataforseo && forScope({ org: nil, site: nil, customer: nil })?.supplier
+      return found ? supplierScope(found) : undefined
+    },
+    // The workspaces known to this process, reloaded on demand.
+    async scopes() {
+      if (Date.now() - loadedAt > 60000) await loadSites()
+      return [...sites.values()]
+    },
+    async scopeOf(site: string) {
+      if (!sites.has(site)) await loadSites()
+      return sites.get(site)
+    },
+    // Market orders name the derived workspace grant. A grant of a changed
+    // or removed profile resolves to nothing.
+    async supplierByGrant(grantId: string) {
+      if (!profile.dataforseo) return undefined
+      for (const attempt of [0, 1]) {
+        if (attempt) await loadSites()
+        for (const scope of sites.values()) {
+          const found = forScope(scope)?.supplier
+          if (found?.grantId === grantId) return found
+        }
+      }
+      return undefined
+    },
+    // For callers that only know the workspace. A new workspace is found
+    // after the next reload, which a miss starts.
+    lookupRates(s?: { site?: string; org?: string; customer?: string }) {
+      if (!profile.dataforseo) return fallback.keywordRates
+      if (!s?.site) return undefined
+      const known =
+        s.org && s.customer ? { site: s.site, org: s.org, customer: s.customer } : sites.get(s.site)
+      if (!known) {
+        loadSites().catch(() => undefined)
+        return undefined
+      }
+      return rates(known)
+    },
+    // The keyword reading profile of the account, shared by all workspaces.
+    keywordProfile(): { scope: string; channel: RateCard['channel']; grant?: string } | undefined {
+      const card = profile.dataforseo
+        ? forScope({ org: nil, site: nil, customer: nil })?.rates
+        : fallback.keywordRates
+      if (!card) return undefined
+      return {
+        scope: rateScope(card),
+        channel: card.channel,
+        ...(card.connectTest && { grant: card.accountId }),
+      }
+    },
+    fallback(): ProviderKind[] {
+      return [
+        ...(fallback.marketSupplier || fallback.keywordRates ? (['dataforseo'] as const) : []),
+        ...(fallback.autocomplete ? (['autocomplete'] as const) : []),
+      ]
+    },
+  }
+}
+const nil = '00000000-0000-4000-8000-000000000000'
+
+export function providerSettingsService(
+  db: Database,
+  connectionKey: Buffer,
+  hub: ProviderHub,
+  send?: Transport,
+) {
+  const key = providerKey(connectionKey)
+  const fallback = () => hub.fallback()
+  async function view(actor: Principal): Promise<ProviderSettings> {
+    const { items } = await store.settings(db, operator(actor))
+    return { items, fallback: fallback() }
+  }
+  async function save(actor: Principal, raw: unknown): Promise<ProviderResult> {
+    const input = ProviderSettingsInput.parse(raw)
+    if (
+      input.kind === 'autocomplete' &&
+      input.settings.mode === 'gateway' &&
+      !AutocompleteConfig.safeParse({
+        address: input.settings.address,
+        token: input.secret ?? 'x'.repeat(32),
+      }).success
+    )
+      return { ok: false, issue: 'invalid' }
+    const settings = input.settings as Record<string, unknown>
+    const secret =
+      input.kind === 'autocomplete' && input.settings.mode === 'direct' ? undefined : input.secret
+    const { issue, settings: stored } = await store.save(db, operator(actor), {
+      kind: input.kind,
+      version: input.version,
+      settings: input.settings,
+      sealed: secret === undefined ? null : seal(key, secret, binding(input.kind, settings)),
+      hint: secret === undefined ? null : hint(secret),
+    })
+    if (issue !== 'ok') return { ok: false, issue }
+    await hub.refresh()
+    return { ok: true, settings: { items: stored.items, fallback: fallback() } }
+  }
+  async function remove(actor: Principal, raw: unknown): Promise<ProviderResult> {
+    const input = RemoveProviderSettings.parse(raw)
+    const { issue, settings } = await store.remove(db, operator(actor), input.kind, input.version)
+    if (issue !== 'ok') return { ok: false, issue }
+    await hub.refresh()
+    return { ok: true, settings: { items: settings.items, fallback: fallback() } }
+  }
+  async function test(actor: Principal, raw: unknown): Promise<ProviderTest> {
+    const input = TestProviderSettings.parse(raw)
+    const who = operator(actor)
+    // Authorizes the operator before any secret is opened or sent.
+    const { items } = await store.settings(db, who)
+    if (!items.some((item) => item.kind === input.kind && item.version === input.version))
+      throw new Fault('conflict')
+    const rows = (await store.runtime(db)).filter(
+      (row) => row.kind === input.kind && row.version === input.version,
+    )
+    const outcome = await probeProvider(input.kind, openProfile(rows, key), send)
+    const { settings } = await store.recordTest(db, who, input.kind, input.version, outcome)
+    return { outcome, settings: { items: settings.items, fallback: fallback() } }
+  }
+  return { view, save, remove, test }
+}
+
+// The AI providers of the installation for prompt runs, the Prompt Explorer
+// and AI tracking. The first allowed model is the one in use.
+export function installationVisibility(profile: InstallationProfile): InstallationVisibility {
+  const result: InstallationVisibility = {}
+  for (const kind of ['openai', 'gemini', 'perplexity', 'anthropic'] as const) {
+    const entry = profile.ai[kind]
+    if (!entry) continue
+    result[kind] = {
+      apiKey: entry.apiKey,
+      ...(entry.settings.models[0] && { model: entry.settings.models[0] }),
+      eurPerUsd: entry.settings.eurPerUsd,
+    }
+  }
+  const account = profile.dataforseo
+  if (account?.settings.aiSearch)
+    result.dataforseo = {
+      login: account.settings.login,
+      password: account.password,
+      eurPerUsd: account.settings.eurPerUsd,
+    }
+  return result
+}
+
+export function installationMeter(db: Database): VisibilityMeter {
+  return {
+    reserve: (kind, ref, maximumCents) => store.reserve(db, kind, ref, maximumCents),
+    settle: (ref, costCents) => store.settle(db, ref, costCents),
+  }
+}

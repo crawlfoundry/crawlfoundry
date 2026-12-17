@@ -391,11 +391,15 @@ export const AuditSummary = z.strictObject({
   // Rule set 11. How a public HTML site crawl rendered its pages. Runs without
   // rendering omit it.
   render: RenderSummary.optional(),
+  // Rule set 13. Which pages a public HTML site crawl also fetched as desktop and how
+  // many differ. Older runs omit it.
+  device: DeviceSummary.optional(),
   nextAction: z.enum(['review_findings', 'repeat_audit']),
 })
 export type AuditSummary = z.infer<typeof AuditSummary>
 import { Feature } from './modules.ts'
 import { RenderSummary } from './render.ts'
+import { DeviceSummary } from './devices.ts'
 const captured = z.strictObject({
   management: z
     .strictObject({

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { LabResult } from './audit-performance.ts'
+import { LabProfile, LabResult } from './audit-performance.ts'
 import { CrawlPath, PublicHttpsOrigin } from './fetch.ts'
 
 // Only public website targets and bounded metrics cross the lab boundary.
@@ -18,6 +18,8 @@ export const LabMeasureInput = z.strictObject({
   path: CrawlPath,
   timeout: z.int().min(labTimeoutBounds.min).max(labTimeoutBounds.max).optional(),
   contact: z.email().max(254).optional(),
+  // Absent means the mobile profile (mobile-slow4g-v1).
+  profile: LabProfile.optional(),
 })
 export type LabMeasureInput = z.infer<typeof LabMeasureInput>
 

@@ -5,7 +5,16 @@ import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
 import { scale, units } from '../amount.ts'
 import { invoiceJson, keywordTag, taskId } from './dataforseo-protocol.ts'
 
-export type Target = Pick<Keyword, 'id' | 'phrase' | 'device' | 'language'> & { locationCode: number }
+// A local search names a DataForSEO location such as "Munich,Bavaria,Germany".
+// The country code then only selects the market and the result.
+export type Target = Pick<Keyword, 'id' | 'phrase' | 'device' | 'language'> & {
+  locationCode: number
+  locationName?: string
+}
+export const sameLocation = (target: Target, code: number | null | undefined, name?: string) =>
+  target.locationName === undefined
+    ? code === target.locationCode && name === undefined
+    : name?.toLowerCase() === target.locationName.toLowerCase()
 
 export const ticket = z.strictObject({
   id: KeywordId,
@@ -28,7 +37,8 @@ const task = z
       keywords: z.array(z.string().max(800)).max(100).optional(),
       keyword: z.string().max(800).optional(),
       language_code: z.string(),
-      location_code: z.int(),
+      location_code: z.int().optional(),
+      location_name: z.string().max(200).optional(),
       device: z.string().optional(),
       depth: z.int().optional(),
       max_crawl_pages: z.int().optional(),
@@ -101,7 +111,11 @@ export function matches(
 ) {
   const first = targets[0]
   const data = t.data
-  if (!first || first.locationCode !== data.location_code || first.language !== data.language_code)
+  if (
+    !first ||
+    !sameLocation(first, data.location_code, data.location_name) ||
+    first.language !== data.language_code
+  )
     return false
   if (stage === 'metrics') {
     if (

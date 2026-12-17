@@ -334,7 +334,13 @@ async function start<T>(
     resources.defer(() => db.close())
     const auth = await sessions(urls.auth, origin, signing, epoch, prefix)
     resources.defer(() => auth.close())
-    const config = options.autocomplete
+    const key = connectionKey(signing, epoch)
+    // Settings saved by the installation operator take precedence over the
+    // developer files. Autocomplete changes apply after a restart.
+    const { providerHub } = await import('@crawlfoundry/core/provider-settings')
+    const installed = providerHub(db, key)
+    await installed.refresh().catch(() => console.error('Provider settings could not be loaded'))
+    const config = installed.profile().autocomplete ?? options.autocomplete
     const rates = demo ? options.simulatedRates : undefined
     const marketSupplier = demo ? options.marketDemo?.config : options.providers?.marketSupplier
     const profile = config
@@ -344,7 +350,6 @@ async function start<T>(
           ...('direct' in config ? { suggestionDirect: config.direct } : {}),
         }
       : undefined
-    const key = connectionKey(signing, epoch)
     // The worker and the image previews share one local site crawl service.
     const fetchSocket =
       options.worker !== false && options.siteCrawl
@@ -366,7 +371,7 @@ async function start<T>(
         : {}),
       connectionKey: key,
       ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
-      ...(options.providers || options.autocomplete || options.marketLibrary || marketSupplier || rates
+      ...(options.providers || config || options.marketLibrary || marketSupplier || rates
         ? {
             providers: {
               ...options.providers,
@@ -398,11 +403,42 @@ async function start<T>(
       resources.defer(() => worker.close())
       await mailWorker(worker, mailKey(key), options.mail)
     }
-    if (marketSupplier && !options.marketDemo?.manual) {
-      const { runSupplierWorker } = await import('@crawlfoundry/worker/run')
+    // Saving the DataForSEO account for the first time, or removing it,
+    // switches the supplier worker within 15 seconds.
+    const { runSupplierWorker, runInstallationSupplier } = await import('@crawlfoundry/worker/run')
+    const fileSupplier = marketSupplier && !options.marketDemo?.manual ? marketSupplier : undefined
+    let stopSupplier: (() => Promise<void>) | undefined
+    let supplierMode: 'file' | 'installation' | undefined
+    async function alignSupplier() {
+      const want = installed.installation() ? 'installation' : fileSupplier ? 'file' : undefined
+      if (want === supplierMode) return
+      await stopSupplier?.()
+      stopSupplier = undefined
+      supplierMode = undefined
+      if (!want) return
       const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
-      resources.defer(await runSupplierWorker(worker, marketSupplier))
+      stopSupplier =
+        want === 'installation'
+          ? await runInstallationSupplier(worker, providerHub(worker, key))
+          : await runSupplierWorker(worker, fileSupplier!)
+      supplierMode = want
     }
+    await alignSupplier()
+    let aligning: Promise<void> | undefined
+    const supplierTimer = setInterval(() => {
+      aligning ??= installed
+        .refresh()
+        .then(alignSupplier)
+        .catch(() => console.error('Supplier worker could not switch. Retrying.'))
+        .finally(() => {
+          aligning = undefined
+        })
+    }, 15000)
+    resources.defer(async () => {
+      clearInterval(supplierTimer)
+      await aligning
+      await stopSupplier?.()
+    })
     const server = serve({ fetch: service.app.fetch, port, hostname: '127.0.0.1' })
     await once(server, 'listening')
     resources.defer(async () => {

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { locationName } from './providers/keyword-data.ts'
 import { Cents } from '@crawlfoundry/contracts/access'
 import { type Keyword, type KeywordId, normalize } from '@crawlfoundry/contracts/keywords'
 import {
@@ -29,6 +30,8 @@ export function purchaseKey(site: Scope['site'], kind: QuoteRequest['kind'], ter
       term.language,
       kind === 'metrics' ? null : term.device,
       normalize(term.phrase),
+      // Local searches are separate purchases. National keys stay unchanged.
+      ...(kind !== 'metrics' && term.location !== null ? [term.location.toLowerCase()] : []),
     ]),
   )
 }
@@ -101,8 +104,11 @@ export function preparePlan(
   const items = targets.map((target) => {
     const term = terms.get(target.id)
     if (!term || term.version !== target.version) throw new Fault('conflict')
+    // Keyword data is national. Search results and rankings measure the
+    // named place through the same purchase path.
     if (
-      term.location !== null ||
+      (term.location !== null &&
+        (kind === 'metrics' || !locationName.safeParse(term.location).success)) ||
       (kind === 'tracking' && !term.tracked) ||
       (kind === 'metrics' && (term.market !== first.market || term.language !== first.language))
     )

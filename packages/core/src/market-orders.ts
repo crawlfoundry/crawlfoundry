@@ -15,9 +15,10 @@ import {
 import { digest, Fault, workspaceCommand, resolveScope } from './access.ts'
 import { moduleCommand } from './modules.ts'
 import { canVary, receiptKeys, terms, unavailable, validateMarketPlan } from './market-plan.ts'
-import type { MarketSupplier } from './providers/market-supplier.ts'
+import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
-function current(s: Scope, selection: MarketSelection, c?: MarketSupplier) {
+function current(s: Scope, selection: MarketSelection, source?: SupplierSource) {
+  const c = supplierFor(source, s)
   return c &&
     c.organizationId === s.org &&
     c.customerId === s.customer &&
@@ -31,7 +32,7 @@ export async function purchasing(
   tx: Tx,
   s: Scope,
   selection: MarketSelection,
-  supplier?: MarketSupplier,
+  supplier?: SupplierSource,
 ) {
   if (!(await settings.preferences(tx, s)).canManage) return {}
   const c = current(s, selection, supplier)
@@ -56,7 +57,7 @@ export function quoteMarket(
   actor: Principal,
   site: WorkspaceId,
   input: QuoteMarket,
-  supplier?: MarketSupplier,
+  supplier?: SupplierSource,
 ) {
   const request = QuoteMarket.parse(input)
   return moduleCommand(ownerOf[request.selection.kind], db, actor, site, async (tx, s) => {
@@ -76,7 +77,7 @@ export async function buyMarket(
   actor: Principal,
   site: WorkspaceId,
   input: ConfirmMarket,
-  supplier?: MarketSupplier,
+  supplier?: SupplierSource,
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const consent = ConfirmMarket.parse(input)

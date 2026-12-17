@@ -5,24 +5,43 @@ import type { Transport } from '@crawlfoundry/core/providers'
 import { marketOrders, marketQueue, type Database } from '@crawlfoundry/database'
 
 type MarketSource = { config: MarketSupplier; send?: Transport }
+// An installation account serves every workspace under one scope. Each order
+// names its derived workspace grant, which selects the workspace profile.
+export type MarketAccount = {
+  scope: () => string | undefined
+  resolve: (grantId: string) => Promise<MarketSupplier | undefined>
+}
+type Identity = { workspaceId: string; organizationId: string }
 
-export function marketProcessor(db: Database, stop: AbortSignal, source: MarketSource) {
-  const config = MarketSupplier.parse(source.config)
-  const { send } = source
-  if (config.simulated && !send) throw new Error('Missing market simulation')
-  const scope = supplierScope(config)
-  const { organizationId, workspaceId, customerId, grantId, keepCopy, validUntil } = config
-  const grant = { organizationId, workspaceId, customerId, grantId, keepCopy, expiresAt: validUntil }
+export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSource | MarketAccount) {
+  const fixed = 'config' in input ? MarketSupplier.parse(input.config) : undefined
+  const send = 'config' in input ? input.send : undefined
+  if (fixed?.simulated && !send) throw new Error('Missing market simulation')
+  const fixedScope = fixed && supplierScope(fixed)
+  const current = () => fixedScope ?? (input as MarketAccount).scope()
 
-  async function deliver(id: string, late: boolean) {
-    if (stop.aborted) return
+  async function deliver(id: string, late: boolean, expected?: Identity) {
+    const scope = current()
+    if (stop.aborted || !scope) return
     const claim = late
       ? await marketOrders.review(db, id, scope)
       : await marketOrders.claim(db, id, scope)
     if (!claim) return
     const { plan, sentAt, generation, lookup } = claim
+    const resolved = fixed ?? (await (input as MarketAccount).resolve(plan.grantId))
+    if (!resolved) {
+      // The workspace grant no longer exists. Like a changed tariff, it
+      // cannot fund the order.
+      if (!lookup && generation !== null) await marketOrders.finish(db, id, generation, 'failed')
+      return
+    }
+    const config = fixed ?? MarketSupplier.parse(resolved)
+    const { organizationId, workspaceId, customerId, grantId, keepCopy, validUntil } = config
+    const grant = { organizationId, workspaceId, customerId, grantId, keepCopy, expiresAt: validUntil }
     if (claim.id !== id || plan.scope !== scope || plan.grantId !== grantId)
       throw new Error('Invalid market order')
+    if (expected && (expected.workspaceId !== workspaceId || expected.organizationId !== organizationId))
+      throw new Error('Unexpected market delivery identity')
     // A changed tariff cannot fund an old quote. It must not prevent a
     // read-only lookup against the same account and grant.
     if (!lookup && (!validateMarketPlan(plan, config) || unavailableMarket(plan.selection, config))) {
@@ -58,27 +77,29 @@ export function marketProcessor(db: Database, stop: AbortSignal, source: MarketS
     else await marketOrders.finish(db, id, generation, result.state, proof)
   }
 
-  const processOrder = (id: string) => deliver(id, false)
+  const processOrder = (id: string, expected?: Identity) => deliver(id, false, expected)
   const reviewOrder = (id: string) => deliver(id, true)
   let nextReview = 0
   async function tick() {
     if (stop.aborted) return
     for (const { id } of await marketOrders.due(db)) await processOrder(id)
-    if (Date.now() >= nextReview && !stop.aborted) {
+    const scope = current()
+    if (scope && Date.now() >= nextReview && !stop.aborted) {
       nextReview = Date.now() + 60000
       for (const { id } of await marketOrders.reviews(db, scope)) await reviewOrder(id)
     }
   }
-  return { tick, processOrder, reviewOrder, workspaceId, organizationId }
+  return { tick, processOrder, reviewOrder }
 }
 
 export async function marketWorker(
   db: Database,
   stop: AbortSignal,
-  source: MarketSource,
+  source: MarketSource | MarketAccount,
   startup: 'reconcile' | 'defer' = 'reconcile',
 ) {
-  const { tick, processOrder, workspaceId, organizationId } = marketProcessor(db, stop, source)
+  const { tick, processOrder } = marketProcessor(db, stop, source)
+  const fixed = 'config' in source ? MarketSupplier.parse(source.config) : undefined
   if (startup === 'reconcile') await tick()
   await db.queue.work(
     marketQueue,
@@ -88,11 +109,11 @@ export async function marketWorker(
         const job = marketOrders.Message.parse(entry.data)
         if (
           entry.id !== job.id ||
-          job.workspaceId !== workspaceId ||
-          job.organizationId !== organizationId
+          (fixed &&
+            (job.workspaceId !== fixed.workspaceId || job.organizationId !== fixed.organizationId))
         )
           throw new Error('Unexpected market delivery identity')
-        await processOrder(job.id)
+        await processOrder(job.id, job)
       }
     },
   )

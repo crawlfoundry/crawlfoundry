@@ -6,6 +6,13 @@ const curves = {
   tbt: { p10: 200, median: 600, weight: 30 },
   cls: { p10: 0.1, median: 0.25, weight: 25 },
 } as const
+// Rule set 13. Lighthouse 10 desktop curves with the same weights.
+const desktopCurves = {
+  fcp: { p10: 934, median: 1600, weight: 10 },
+  lcp: { p10: 1200, median: 2400, weight: 25 },
+  tbt: { p10: 150, median: 350, weight: 30 },
+  cls: { p10: 0.1, median: 0.25, weight: 25 },
+} as const
 
 function erf(x: number) {
   const sign = Math.sign(x)
@@ -16,20 +23,23 @@ function erf(x: number) {
   return sign * (1 - y * Math.exp(-v * v))
 }
 
-export function curveScore(metric: keyof typeof curves, value: number) {
+export function curveScore(metric: keyof typeof curves, value: number, desktop = false) {
   if (value <= 0) return 1
-  const { p10, median } = curves[metric]
+  const { p10, median } = (desktop ? desktopCurves : curves)[metric]
   const standardized = (Math.log(value / median) * 0.9061938024368232) / -Math.log(p10 / median)
   return Math.min(1, Math.max(0, (1 - erf(standardized)) / 2))
 }
 
-export function labScore(values: { fcp: number | null; lcp: number | null; tbt: number; cls: number }) {
+export function labScore(
+  values: { fcp: number | null; lcp: number | null; tbt: number; cls: number },
+  desktop = false,
+) {
   let total = 0
   let weights = 0
   for (const metric of ['fcp', 'lcp', 'tbt', 'cls'] as const) {
     const value = values[metric]
     if (value === null) continue
-    total += curveScore(metric, value) * curves[metric].weight
+    total += curveScore(metric, value, desktop) * curves[metric].weight
     weights += curves[metric].weight
   }
   return weights ? Math.round((total / weights) * 100) : 0

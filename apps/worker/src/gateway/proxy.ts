@@ -446,6 +446,7 @@ function guarded(
     verification = false,
     resource?: FetchJob['resource'],
     selection?: FetchJob['scope'],
+    device?: FetchJob['device'],
   ) {
     const visited = new Set<string>()
     for (let redirects = 0; redirects <= 5; redirects++) {
@@ -493,7 +494,16 @@ function guarded(
         if (authorize && !(await authorize())) throw new Refused('denied')
         limit.throwIfAborted()
         checkScope()
-        return send(target, address, !allowed || verification, limit, scope?.contact, resource, head)
+        return send(
+          target,
+          address,
+          !allowed || verification,
+          limit,
+          scope?.contact,
+          resource,
+          head,
+          device,
+        )
       }
       // Only a failed TCP connect is known to have sent no HTTP request. Never
       // repeat a GET after a response, TLS error, timeout or unknown outcome.
@@ -729,6 +739,7 @@ function guarded(
           false,
           resource,
           parsed.data.scope,
+          parsed.data.device,
         )),
         ...(asset && { asset: true as const }),
         ...(resource === 'probe' && { probe: true as const }),

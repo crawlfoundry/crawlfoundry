@@ -12,7 +12,13 @@ import {
   labTimeoutBounds,
   labUrls,
 } from '@crawlfoundry/contracts/lab'
-import type { LabFailure, LabResult, LabState } from '@crawlfoundry/contracts/audit-performance'
+import {
+  desktopLabProfile,
+  type DesktopLabState,
+  type LabFailure,
+  type LabResult,
+  type LabState,
+} from '@crawlfoundry/contracts/audit-performance'
 import { boundedText } from './gateway/http.ts'
 
 type Reply =
@@ -234,6 +240,9 @@ export type LabRun = {
   browser: string | null
   state: Exclude<LabState, 'pending' | 'queued' | 'running' | 'disabled'>
   pages: [string, LabResult][]
+  // Rule set 13. The desktop profile, measured after every mobile page while the run's
+  // budget lasts. 'budget': the budget ended before a desktop page could start.
+  desktop?: { state: DesktopLabState; pages: [string, LabResult][] }
 }
 
 export async function measureLabRun(
@@ -246,6 +255,10 @@ export async function measureLabRun(
     contact?: string | undefined
     concurrency?: number
     onPage?: ((path: string, result: LabResult) => Promise<unknown>) | undefined
+    // Rule set 13. Measure the desktop profile after the mobile pages.
+    desktop?: boolean
+    onDesktop?: ((path: string, result: LabResult) => Promise<unknown>) | undefined
+    now?: () => number
   } = {},
 ): Promise<LabRun> {
   if (!paths.length) return { browser: null, state: 'measured', pages: [] }
@@ -266,40 +279,41 @@ export async function measureLabRun(
     path,
     { state: 'failed', reason: 'unavailable' },
   ])
-  const deadline = Date.now() + labRunPerPage * paths.length
+  const now = options.now ?? Date.now
+  const deadline = now() + labRunPerPage * paths.length
   const workers = Math.max(1, Math.min(options.concurrency ?? client.urls.length, paths.length, 16))
   let next = 0
   let cut = false
   let browser: string | null = null
+  const measure = async (path: string, desktop: boolean): Promise<LabResult> => {
+    // A page never fails the run. An unexpected client error counts as unavailable.
+    const output = await client
+      .measure(
+        {
+          origin: targetOrigin,
+          path,
+          ...(options.timeout !== undefined && { timeout: options.timeout }),
+          ...(contact !== undefined && { contact }),
+          ...(desktop && { profile: desktopLabProfile }),
+        },
+        signal,
+      )
+      .catch((): LabMeasureOutput => ({
+        browser: null,
+        result: { state: 'failed', reason: 'unavailable' },
+      }))
+    if (!browser && output.browser) browser = output.browser.slice(0, 80)
+    return output.result
+  }
 
   async function worker() {
     while (next < paths.length) {
       const index = next++
       const path = paths[index]
       if (path === undefined) return
-      cut ||= Date.now() >= deadline
-      let result: LabResult
-      if (signal.aborted || cut) {
-        result = { state: 'failed', reason: 'interrupted' }
-      } else {
-        // A page never fails the run. An unexpected client error counts as unavailable.
-        const output = await client
-          .measure(
-            {
-              origin: targetOrigin,
-              path,
-              ...(options.timeout !== undefined && { timeout: options.timeout }),
-              ...(contact !== undefined && { contact }),
-            },
-            signal,
-          )
-          .catch((): LabMeasureOutput => ({
-            browser: null,
-            result: { state: 'failed', reason: 'unavailable' },
-          }))
-        if (!browser && output.browser) browser = output.browser.slice(0, 80)
-        result = output.result
-      }
+      cut ||= now() >= deadline
+      const result: LabResult =
+        signal.aborted || cut ? { state: 'failed', reason: 'interrupted' } : await measure(path, false)
       pages[index] = [path, result]
       await options.onPage?.(path, result)?.catch(() => undefined)
     }
@@ -307,7 +321,38 @@ export async function measureLabRun(
 
   await Promise.all(Array.from({ length: workers }, () => worker()))
   const measured = pages.filter(([, r]) => r.state === 'measured').length
+  // Rule set 13. Desktop after mobile, for the pages measured on mobile. A desktop page
+  // starts only while a whole page still fits the run's budget, so a tight budget
+  // leaves desktop out first and never cuts a mobile page.
+  let desktop: LabRun['desktop']
+  if (options.desktop) {
+    const wanted = pages.filter(([, r]) => r.state === 'measured').map(([path]) => path)
+    const done: [string, LabResult][] = []
+    let index = 0
+    const desktopWorker = async () => {
+      while (index < wanted.length && !signal.aborted && deadline - now() >= labRunPerPage) {
+        const path = wanted[index++]
+        if (path === undefined) return
+        const result = await measure(path, true)
+        done.push([path, result])
+        await options.onDesktop?.(path, result)?.catch(() => undefined)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(workers, wanted.length) }, () => desktopWorker()))
+    const ok = done.filter(([, r]) => r.state === 'measured').length
+    desktop = {
+      state: !wanted.length
+        ? 'none'
+        : !done.length
+          ? 'budget'
+          : ok === wanted.length
+            ? 'measured'
+            : 'partial',
+      pages: done,
+    }
+  }
   return {
+    ...(desktop && { desktop }),
     browser,
     state: signal.aborted
       ? 'interrupted'

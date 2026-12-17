@@ -4,6 +4,7 @@ import { Badge, Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { InstanceMail } from './instance-mail.tsx'
+import { InstanceProviders } from './instance-providers.tsx'
 
 const help = [
   'node dist/cf.mjs status --home "$HOME/crawl/instance"',
@@ -160,6 +161,7 @@ export function Instance() {
           ))}
         </ul>
       </Panel>
+      <InstanceProviders />
       <InstanceMail />
     </>
   )

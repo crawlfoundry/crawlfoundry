@@ -251,6 +251,13 @@ export const files = [
   'public_report_links.sql',
   'crawl_hosts.sql',
   'rule_set_twelve.sql',
+  'automation_tools.sql',
+  'automation_legacy.sql',
+  'automation_requested_by.sql',
+  'audit_devices.sql',
+  'rule_set_thirteen.sql',
+  'provider_settings.sql',
+  'local_rankings.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

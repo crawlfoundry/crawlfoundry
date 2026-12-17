@@ -1,7 +1,7 @@
 import { ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { keywordRates } from '@crawlfoundry/core/dataforseo'
-import type { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import type { SupplierScope, SupplierSource } from '@crawlfoundry/core/market-supplier'
 import {
   MarketOffers,
   MarketReceipt,
@@ -70,13 +70,17 @@ export function documentRoutes(
   { db, actor }: Services,
   runs: VisibilityService,
   library?: MarketLibrary,
-  supplier?: MarketSupplier,
-  rates?: RateCard,
+  supplier?: SupplierSource,
+  rates?: RateCard | ((s: SupplierScope) => RateCard | undefined),
 ) {
   if (supplier) runs.attachSupplier?.(supplier)
   const series = marketSeriesService(db, supplier)
-  const resolvedRates = rates ?? (supplier ? keywordRates(supplier) : undefined)
-  const areas = areaScheduleService(db, () => resolvedRates)
+  // An installation profile resolves rates for each workspace. A file profile has one card.
+  const fixedRates =
+    typeof rates === 'function'
+      ? undefined
+      : (rates ?? (supplier && typeof supplier !== 'function' ? keywordRates(supplier) : undefined))
+  const areas = areaScheduleService(db, typeof rates === 'function' ? rates : () => fixedRates)
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/documents')
     .use('*', async (c, next) => {

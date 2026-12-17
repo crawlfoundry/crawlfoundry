@@ -106,7 +106,14 @@ export async function serve(socket: string, pool: RenderPool, options: ServeOpti
         else scripts.push({ path: item.path, source })
       }
       if (missing.length) return finish(409, {}, { missing })
-      page = { origin: input.origin, path: input.path, html: input.html, csp: input.csp, scripts }
+      page = {
+        origin: input.origin,
+        path: input.path,
+        html: input.html,
+        csp: input.csp,
+        scripts,
+        device: input.device,
+      }
       scope = input.scope ?? 'shared'
     } finally {
       buffered -= size

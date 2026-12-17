@@ -107,7 +107,7 @@ export const nativeConfig = z
 
 export function validNative(config: MarketSupplier) {
   const direct = config.dataforseo
-  if (!direct) return config.bearer !== undefined && config.origin !== apiOrigin
+  if (!direct) return config.bearer !== undefined && config.origin !== apiOrigin && !config.account
   if (
     config.bearer !== undefined ||
     config.simulated ||
@@ -127,6 +127,10 @@ export function validNative(config: MarketSupplier) {
 }
 
 export function accountScope(config: MarketSupplier) {
+  if (config.account)
+    return digest(
+      JSON.stringify(['dataforseo/installation/v1', config.account, config.dataforseo?.login]),
+    )
   const { organizationId, workspaceId, customerId, grantId } = config
   return digest(
     JSON.stringify([

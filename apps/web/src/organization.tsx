@@ -90,7 +90,7 @@ function ClientReports(page: OrganizationPage) {
 export function OrganizationHub({ organization: o }: { organization: Organization }) {
   const page = useSessionPage()
   const website = useContext(PageContext)
-  const { data, t, generation, feed, go, path } = page
+  const { data, t, generation, feed, go, path, href } = page
   const org = o.organizationId
   const customer = o.role === 'member' && o.level === 'customer'
   type OrgRoute = Extract<Route, '/org' | `/org/${string}`>
@@ -146,7 +146,13 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
       <PageTabs
         tabs={
           tabs.length > 1
-            ? { label: o.name, items: tabs, selected, change: (route) => go(route, { org }) }
+            ? {
+                label: o.name,
+                items: tabs,
+                selected,
+                change: (route) => go(route, { org }),
+                href: (route) => href(route, { org }),
+              }
             : undefined
         }
       >

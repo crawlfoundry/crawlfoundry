@@ -6,6 +6,7 @@
 @import './dashboard.css';
 @import './audit.css';
 @import './audit-statistics.css';
+@import './audit-health-card.css';
 @import './first-audit.css';
 @import './site-settings.css';
 @import './site-transfer.css';
@@ -258,6 +259,14 @@ html[data-hidden='true'] .shell {
   line-height: 1.35;
   font-weight: 520;
   max-width: 100%;
+}
+/* Navigation buttons that are real links keep the button look. Zero specificity so
+   every author rule for .btn and its variants still wins over these resets. */
+:where(a.btn) {
+  color: inherit;
+  text-decoration: none;
+  text-align: center;
+  touch-action: manipulation;
 }
 .btn.plain,
 .select select,

@@ -119,6 +119,15 @@ export const Rule = z.enum([
   'http_redirect_missing',
   'http_redirect_temporary',
   'link_http_internal',
+  // Rule set 13. The mobile version Google indexes against the desktop version of the
+  // same page (device-rules.ts). Only pages the crawl also fetched as desktop carry
+  // device facts, the viewport rule reads the page itself.
+  'device_content_delta',
+  'device_metadata_delta',
+  'device_structured_missing',
+  'device_links_missing',
+  'mobile_alternate_invalid',
+  'viewport_fixed',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
@@ -136,7 +145,10 @@ export type Rule = z.infer<typeof Rule>
 // Rule set 12 adds the rules from http_redirect_missing on (rule_set_twelve.sql) and
 // counts http links to the site itself as link_http_internal instead of
 // external_link_insecure. Those three compare only between runs of rule set 12.
-export const ruleVersion = 12
+// Rule set 13 fetches pages with a mobile user agent and adds the rules from
+// device_content_delta on (rule_set_thirteen.sql). They compare only between runs of
+// rule set 13. Every other rule stays comparable.
+export const ruleVersion = 13
 // Rule set 10. Clicks from the homepage from which a page counts as deep. Common
 // guidance keeps important pages within three clicks.
 export const deepClicks = 4
@@ -184,6 +196,7 @@ const notices = new Set<Rule>([
   'hreflang_default',
   'dom_large',
   'http_redirect_temporary',
+  'viewport_fixed',
 ])
 export const RuleCategory = z.enum([
   'reach',
@@ -283,6 +296,12 @@ const categories: Record<Rule, RuleCategory> = {
   http_redirect_missing: 'security',
   http_redirect_temporary: 'security',
   link_http_internal: 'security',
+  device_content_delta: 'content',
+  device_metadata_delta: 'index',
+  device_structured_missing: 'structured',
+  device_links_missing: 'links',
+  mobile_alternate_invalid: 'index',
+  viewport_fixed: 'meta',
 }
 export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
@@ -520,6 +539,10 @@ export const TechnicalFacts = z
     // the number of elements in the document, stored only above largeDomElements.
     duplicateAlternates: count.positive().optional(),
     elements: z.int().min(0).max(400_000).optional(),
+    // Rule set 13. A viewport meta tag without width=device-width, and a link
+    // rel=alternate with a media query naming the separate mobile address of the page.
+    viewportFixed: z.literal(true).optional(),
+    mobileAlternate: z.literal(true).optional(),
   })
   .refine(
     (f) =>
@@ -681,8 +704,43 @@ export const HttpFacts = z.strictObject({
   status: z.int().min(100).max(599).optional(),
 })
 export type HttpFacts = z.infer<typeof HttpFacts>
+// Rule set 13. Why the crawl also fetched the desktop version of a page: a sample
+// of its template, its template differed, a control sample, the page answered with
+// Vary: User-Agent, or the mobile request was redirected to another host (a separate
+// mobile address) and the page facts are those of the desktop version.
+export const DeviceWhy = z.enum(['sample', 'template', 'control', 'vary', 'separate'])
+export type DeviceWhy = z.infer<typeof DeviceWhy>
+// Rule set 13. The desktop version of one page against the mobile version the page
+// facts describe. Only differing desktop values are kept, like RenderFacts, so a page
+// whose versions agree stores a few bytes and both devices read the same facts.
+// `added`: internal link targets only the desktop version has (missing on mobile).
+// `gained`/`lost`: rules the desktop version raises or clears against the mobile one,
+// for the desktop view of counts. `failure`: the desktop request gave no page.
+export const DeviceFacts = z.strictObject({
+  why: DeviceWhy,
+  failure: z.enum(['unreachable', 'redirect', 'robots', 'oversize', 'unsupported']).optional(),
+  status: z.int().min(200).max(599).optional(),
+  title: snippet.nullable().optional(),
+  titles: z.int().min(0).max(1000).optional(),
+  description: snippet.nullable().optional(),
+  noindex: z.boolean().optional(),
+  canonical: z.enum(['none', 'self', 'internal', 'external', 'multiple', 'unresolved']).optional(),
+  canonicalPath: CrawlPath.nullable().optional(),
+  headings: z.int().min(0).max(50_000).optional(),
+  words: z.int().min(0).max(10_000_000).optional(),
+  links: z.int().min(0).max(pageLinkLimit).optional(),
+  added: linkCount.optional(),
+  addedPaths: z.array(ProofPath).min(1).max(proofLimit).optional(),
+  structured: z.int().min(0).max(8192).optional(),
+  viewport: z.boolean().optional(),
+  gained: z.array(Rule).min(1).max(Rule.options.length).optional(),
+  lost: z.array(Rule).min(1).max(Rule.options.length).optional(),
+})
+export type DeviceFacts = z.infer<typeof DeviceFacts>
 export const Observations = z.strictObject({
   http: HttpFacts.optional(),
+  // Rule set 13. Present only for a page the crawl also fetched as desktop.
+  device: DeviceFacts.optional(),
   // Absent means captured with an older parser. An empty set is an observation.
   relations: PageRelations.optional(),
   renderFailure: RenderFailure.optional(),

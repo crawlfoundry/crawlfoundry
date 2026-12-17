@@ -23,12 +23,18 @@ export function usePerformance<Q extends AuditPerformanceQuery>(
   query: Q,
   enabled = true,
 ) {
-  const { client, site } = usePage()
+  const { client, site, search } = usePage()
+  // Rule set 13. The lab values of the device in the address.
+  const asked = search.device === 'desktop' ? { ...query, device: 'desktop' as const } : query
   return useSiteQuery(
-    ['audit-performance', auditId, query],
+    ['audit-performance', auditId, asked],
     async (signal) => {
-      const value = await client.performance(auditId, query, signal)
-      if (value.workspaceId !== site.workspaceId || value.auditId !== auditId || value.part !== query.part)
+      const value = await client.performance(auditId, asked, signal)
+      if (
+        value.workspaceId !== site.workspaceId ||
+        value.auditId !== auditId ||
+        value.part !== query.part
+      )
         throw new RequestError('not_found')
       return value as Perf<Q['part']>
     },
@@ -71,7 +77,16 @@ export const metricTone = (key: keyof typeof labBounds, value: number | null | u
 export const cls = (value: number | null | undefined, locale: string) =>
   value == null ? '–' : value.toLocaleString(locale, { maximumFractionDigits: 3 })
 
-const transferKeys = ['document', 'script', 'stylesheet', 'image', 'font', 'media', 'fetch', 'other'] as const
+const transferKeys = [
+  'document',
+  'script',
+  'stylesheet',
+  'image',
+  'font',
+  'media',
+  'fetch',
+  'other',
+] as const
 const transferTone: Record<(typeof transferKeys)[number], Tone> = {
   document: 'blue',
   script: 'amber',
@@ -108,7 +123,10 @@ export function TransferRows({ rows, total }: { rows: ReturnType<typeof transfer
   )
 }
 
-export function phaseRows(phases: NonNullable<LabMeasurement['lcpPhases']>, t: ReturnType<typeof usePage>['t']) {
+export function phaseRows(
+  phases: NonNullable<LabMeasurement['lcpPhases']>,
+  t: ReturnType<typeof usePage>['t'],
+) {
   return [
     { key: 'ttfb', label: t('pfPhaseTtfb'), value: phases.ttfb, tone: 'blue' as const },
     { key: 'loadDelay', label: t('pfPhaseDelay'), value: phases.loadDelay, tone: 'purple' as const },
@@ -151,7 +169,8 @@ function Diagnostics({ detail }: { detail: LabMeasurement }) {
     ...renderBlocking.map((item, i) => ({
       key: 'b' + i,
       title: path(item.path),
-      info: t(`pfKind_${item.type}`) + ' · ' + duration(item.ms, locale) + ' · ' + size(item.bytes, locale),
+      info:
+        t(`pfKind_${item.type}`) + ' · ' + duration(item.ms, locale) + ' · ' + size(item.bytes, locale),
       tone: 'red' as const,
       mark: t('pfRenderBlocking'),
     })),
@@ -224,7 +243,11 @@ export function LabDetail({ detail }: { detail: LabMeasurement }) {
           [t('pfTransfer'), size(detail.transfer.total, locale), 'neutral'],
           [t('pfRequests'), detail.requests.toLocaleString(locale), 'neutral'],
           [t('pfDom'), detail.domElements.toLocaleString(locale), 'neutral'],
-          [t('pfLongTasks'), detail.longTasks.toLocaleString(locale), detail.longTasks ? 'amber' : 'neutral'],
+          [
+            t('pfLongTasks'),
+            detail.longTasks.toLocaleString(locale),
+            detail.longTasks ? 'amber' : 'neutral',
+          ],
         ]}
       />
       <div className="pf-page-body">
@@ -251,7 +274,9 @@ export function LabDetail({ detail }: { detail: LabMeasurement }) {
           <p className="sub pf-note">
             {[
               t('pfMainScript', { time: duration(detail.mainThread.script, locale) }),
-              t('pfMainLayout', { time: duration(detail.mainThread.layout + detail.mainThread.style, locale) }),
+              t('pfMainLayout', {
+                time: duration(detail.mainThread.layout + detail.mainThread.style, locale),
+              }),
               detail.document.protocol,
               detail.document.encoding,
               detail.blocked ? t('pfBlocked', { count: detail.blocked }) : null,

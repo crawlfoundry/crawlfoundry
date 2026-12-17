@@ -7,6 +7,7 @@ import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import { PagePerformance } from './audit-performance-lab.tsx'
 import { RenderComparison } from './audit-page-render.tsx'
+import { DeviceComparison } from './audit-devices.tsx'
 
 // OK: measured and no rule fired. Review: a rule fired for this value.
 // Missing: absent on the page or not recorded. Tracked: recorded without a rating.
@@ -209,6 +210,7 @@ export function PageTechnical({
     <>
       <PagePerformance auditId={auditId} urlId={page.urlId} />
       <RenderComparison facts={f} />
+      <DeviceComparison auditId={auditId} urlId={page.urlId} facts={f} />
       <div className="ax-tech-grid">
         {/* Without recorded headers the HTTP facts join the performance block. */}
         {tech?.headers === undefined ? (

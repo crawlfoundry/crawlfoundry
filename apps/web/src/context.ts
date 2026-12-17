@@ -67,6 +67,8 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   auditExample: z.string().max(40).optional().catch('invalid'),
+  // Rule set 13. The Site Audit's desktop view. Absent means mobile (ADR 0010).
+  device: z.enum(['desktop']).optional().catch(undefined),
   quelle: z.enum(['b', 'g', 'a']).optional().catch(undefined),
   ansicht: z
     .enum([

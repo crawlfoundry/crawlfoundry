@@ -1,5 +1,6 @@
 // Cross-tenant HTTP coverage for routes without an earlier denial test (ADR 0010):
-// site crawls, crawl status, sample edits, organization balance and report schedules.
+// site crawls, crawl status, sample edits, organization balance, report schedules and
+// shared schedules (read, run now, pause, quota).
 // Each target is checked for a foreign organization, another customer of the same
 // agency, a missing session and a read-only member. A foreign ID answers exactly
 // like a random ID, so the answer never reveals whether a target exists.
@@ -14,6 +15,7 @@ import {
   ReportSchedule,
 } from '@crawlfoundry/contracts/shared-reports'
 import { Resolved, WorkspaceNumbers } from '@crawlfoundry/contracts/addresses'
+import { AutomationPolicy, AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import { Client as Postgres } from 'pg'
 import { Dashboard, SiteCrawlStatus } from '@crawlfoundry/contracts/audit'
 import { local, type Local } from '../../tools/local.ts'
@@ -109,6 +111,39 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
   )
   const schedule = { id: reportId, version: null, action: 'save', cadence: 'weekly', day: 1 }
   const unknownSchedule = { ...schedule, id: randomUUID() }
+  // A shared schedule of a second report, for the automation routes.
+  const plannedReport = randomUUID()
+  await ok(
+    await site(owner, a, {
+      method: 'POST',
+      path: 'documents/save',
+      body: { id: plannedReport, title: 'Planbericht', version: null, maximumCents: 0, body: report },
+    }),
+  )
+  const planned = AutomationSchedule.parse(
+    await ok(
+      await site(owner, a, {
+        method: 'POST',
+        path: 'automation/schedules',
+        body: {
+          toolKind: 'reports',
+          name: 'Planbericht',
+          scope: { kind: 'reports', reportId: plannedReport },
+          rhythm: {
+            frequency: 'weekly',
+            weekdays: [1],
+            timeOfDay: '06:00',
+            timezone: 'UTC',
+            startDate: '2026-01-01',
+          },
+        },
+      }),
+    ),
+  )
+  const runsOf = async () =>
+    AutomationSchedule.parse(
+      await ok(await site(owner, a, { method: 'GET', path: 'automation/schedules/' + planned.id })),
+    ).runCount
   const revisions = async () =>
     (await owner.dashboard()).sites.map((row) => [row.workspaceId, row.revision, row.operations.length])
   const untouched = await revisions()
@@ -144,6 +179,26 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       'POST report schedule',
       (id) => ({ method: 'POST', path: 'report-schedules', body: { ...schedule, id } }),
       () => ({ method: 'POST', path: 'report-schedules', body: unknownSchedule }),
+    ],
+    [
+      'GET shared schedule',
+      () => ({ method: 'GET', path: 'automation/schedules/' + planned.id }),
+      () => ({ method: 'GET', path: 'automation/schedules/' + randomUUID() }),
+    ],
+    [
+      'POST shared schedule run now',
+      () => ({ method: 'POST', path: 'automation/schedules/' + planned.id + '/run' }),
+      () => ({ method: 'POST', path: 'automation/schedules/' + randomUUID() + '/run' }),
+    ],
+    [
+      'POST shared schedule pause',
+      () => ({ method: 'POST', path: 'automation/schedules/' + planned.id + '/pause' }),
+      () => ({ method: 'POST', path: 'automation/schedules/' + randomUUID() + '/pause' }),
+    ],
+    [
+      'GET shared schedule job link',
+      () => ({ method: 'GET', path: 'automation/job/' + plannedReport }),
+      () => ({ method: 'GET', path: 'automation/job/' + randomUUID() }),
     ],
   ]
 
@@ -203,12 +258,74 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       await site(reader, a, { method: 'POST', path: 'report-schedules', body: schedule }),
       403,
     )
+    await expectProblem(
+      await site(reader, a, { method: 'POST', path: 'automation/schedules/' + planned.id + '/run' }),
+      403,
+    )
     // Reading stays possible and shows that the schedule is not changeable.
     const view = ReportSchedule.parse(
       await ok(await site(reader, a, { method: 'GET', path: 'report-schedules/' + reportId })),
     )
     assert.equal(view.canChange, false)
     assert.equal(view.schedule, null)
+  })
+
+  await suite.test('only the installation operator changes the automation quota', async () => {
+    const policy = (client: Client, body?: unknown) =>
+      fetch(root + '/automation/policy', {
+        headers: {
+          cookie: client.cookie,
+          origin: t.origin,
+          'content-type': 'application/json',
+          'X-Crawl-Session': client.data.identity.session,
+        },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      })
+    const seen = AutomationPolicy.parse(await ok(await policy(other)))
+    assert.equal(seen.canChange, false)
+    const change = { version: seen.version, siteRuns: 99, accountRuns: 999 }
+    for (const client of [other, editor, reader]) await expectProblem(await policy(client, change), 403)
+    const anonymousPolicy = await fetch(root + '/automation/policy', {
+      method: 'POST',
+      headers: { origin: t.origin, 'content-type': 'application/json' },
+      body: JSON.stringify(change),
+    })
+    assert.ok([401, 403].includes(anonymousPolicy.status))
+    assert.deepEqual([AutomationPolicy.parse(await ok(await policy(reader))).siteRuns], [seen.siteRuns])
+  })
+
+  await suite.test('only the installation operator reads, changes or tests the providers', async () => {
+    const providers = (client: Client | null, suffix: string, body?: unknown) =>
+      fetch(root + '/operator/providers' + suffix, {
+        headers: {
+          origin: t.origin,
+          'content-type': 'application/json',
+          ...(client && { cookie: client.cookie, 'X-Crawl-Session': client.data.identity.session }),
+        },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      })
+    const save = {
+      kind: 'openai',
+      version: 0,
+      settings: { models: ['gpt-6-luna'], eurPerUsd: '0.92', monthlyLimitCents: 100 },
+      secret: 'sk-attacker-000000000000',
+    }
+    for (const client of [owner, editor, reader, other]) {
+      await expectProblem(await providers(client, ''), 403)
+      await expectProblem(await providers(client, '', save), 403)
+      await expectProblem(await providers(client, '/test', { kind: 'openai', version: 1 }), 403)
+      await expectProblem(
+        await providers(client, '/remove', { kind: 'openai', version: 1, confirmed: true }),
+        403,
+      )
+    }
+    for (const [suffix, body] of [
+      ['', undefined],
+      ['', save],
+    ] as const) {
+      const anonymous = await providers(null, suffix, body)
+      assert.ok([401, 403].includes(anonymous.status))
+    }
   })
 
   await suite.test('GET balance denies a foreign organization like an unknown one', async () => {
@@ -253,6 +370,12 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       await ok(await site(owner, a, { method: 'GET', path: 'report-schedules/' + reportId })),
     )
     assert.equal(view.schedule, null)
+    // No denied call started or paused the shared schedule.
+    assert.equal(await runsOf(), 0)
+    const kept = AutomationSchedule.parse(
+      await ok(await site(owner, a, { method: 'GET', path: 'automation/schedules/' + planned.id })),
+    )
+    assert.equal(kept.state, 'active')
     // No site of the agency changed its revision or gained a crawl.
     assert.deepEqual(await revisions(), untouched)
   })

@@ -60,6 +60,7 @@ import {
 import {
   Fault,
   keywordOrderService,
+  type KeywordPolicy,
   comparison,
   contentRankings,
   suggest,
@@ -79,7 +80,7 @@ import { input, respond, type FailureStatus } from '../transport.ts'
 export function keywordRoutes(
   { db: base, actor }: Services,
   set?: string,
-  rates?: RateCard,
+  rates?: RateCard | KeywordPolicy,
   direct?: DirectAutocomplete,
 ) {
   const orders = keywordOrderService(base, rates)

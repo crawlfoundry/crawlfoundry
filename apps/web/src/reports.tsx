@@ -23,6 +23,8 @@ import {
   ReportRelease,
   type ShowRelease,
 } from './shared-reports-manage.tsx'
+import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
+import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
 import { periodLabel } from './reports-data.ts'
 import { examples, exampleReport, type Example } from './reports-examples.ts'
@@ -287,6 +289,7 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
         title={t('rpTitle')}
         actions={
           <>
+            {!example && <AutomationHeadControl tool="reports" />}
             {hasMeasurements(site.modules) && (
               <Button
                 icon="activity"
@@ -311,7 +314,20 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
           </>
         }
       />
-      {query.isError ? (
+      {search.ansicht === 'automation' ? (
+        <>
+          <div>
+            <Button
+              variant="link"
+              icon="left"
+              onClick={() => openSite(site, '/berichte', { page, filter: search.filter })}
+            >
+              {t('back')} · {t('rpTitle')}
+            </Button>
+          </div>
+          <AutomationToolView tool="reports" />
+        </>
+      ) : query.isError ? (
         <ResultPanel query={query}>{() => null}</ResultPanel>
       ) : !valid ? (
         <Notice title={t('notAvailable')} />
@@ -354,6 +370,7 @@ function Actions({
       {!draft && <ReportRelease record={record} preview={preview} />}
       {!draft && <PublicReportLinks record={record} />}
       <ScheduleButton record={record} />
+      <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
       <RemoveDocument record={record} done={() => openSite(site, '/berichte')} />
       <Button variant="primary" onClick={() => window.print()}>
         {t('rpPrintInternal')}
