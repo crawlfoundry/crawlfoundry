@@ -69,6 +69,13 @@ await test('order agents capture connection identity, filter cleanly, preserve s
     origin,
   )
 
+  // The dashboard names the current order view of a member.
+  const viewOf = async (who: Principal) => {
+    const { view } = await dashboard(t.app, who)
+    assert.ok(view)
+    return view
+  }
+
   let now = 1_760_000_000_000
   const tick = () => ++now
 
@@ -119,7 +126,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
       const spoofId = randomUUID()
       await assert.rejects(
         t.app.write(owner, async (tx) => {
-          await bind(tx, scopeA, 'write')
+          await bind(tx, scopeA, 'start')
           await tx.execute(sql`
           INSERT INTO jobs.operation (
             id, organization_id, workspace_id, customer_id, actor, input, created_at,
@@ -137,7 +144,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
 
       await assert.rejects(
         t.app.write(owner, async (tx) => {
-          await bind(tx, scopeA, 'write')
+          await bind(tx, scopeA, 'start')
           await tx.execute(
             sql`UPDATE jobs.operation SET grant_client='tampered' WHERE id=${mcpOp.operationId}::uuid`,
           )
@@ -186,7 +193,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
     },
   )
 
-  const ownerView = (await dashboard(t.app, owner)).view
+  const ownerView = await viewOf(owner)
 
   await suite.test(
     'ordersPage exposes connection snapshots, facets, filters, cursor checks and preserves revoked grants',
@@ -231,7 +238,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
       assert.equal(byTerm.rows[0]?.operationId, apiOp.operationId)
 
       await revokeReader(t.app, owner, a, mcpKey.id)
-      const afterRevokeView = (await dashboard(t.app, owner)).view
+      const afterRevokeView = await viewOf(owner)
       const afterRevoke = await ordersPage(t.app, owner, { view: afterRevokeView, agent: mcpKey.id })
       assert.equal(afterRevoke.total, 1)
       assert.deepEqual(afterRevoke.rows[0]?.agent, {
@@ -248,7 +255,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
       for (let i = 0; i < jobsPerPage; i++) {
         await startAudit(t.app, owner, a, randomUUID(), standard, undefined, tick)
       }
-      const currentView = (await dashboard(t.app, owner)).view
+      const currentView = await viewOf(owner)
       const first = await ordersPage(t.app, owner, { view: currentView })
       assert.ok(first.next)
       await assert.rejects(
@@ -256,7 +263,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
         (error: unknown) => error instanceof Fault && error.code === 'conflict',
       )
 
-      const readerView = (await dashboard(t.app, reader)).view
+      const readerView = await viewOf(reader)
       const readerOrders = await ordersPage(t.app, reader, { view: readerView })
       assert.ok(readerOrders.rows.every((row) => row.workspaceId === a))
       assert.deepEqual(
@@ -265,7 +272,7 @@ await test('order agents capture connection identity, filter cleanly, preserve s
       )
       assert.ok(!readerOrders.agents?.some((agent) => agent.id === grantB.id))
 
-      const otherView = (await dashboard(t.app, other)).view
+      const otherView = await viewOf(other)
       await assert.rejects(
         ordersPage(t.app, other, { view: otherView, workspaceId: a }),
         (error: unknown) => error instanceof Fault && error.code === 'not_found',

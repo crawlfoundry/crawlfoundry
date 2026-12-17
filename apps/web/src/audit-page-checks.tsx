@@ -4,7 +4,13 @@ import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import type { Insight } from './audit-state.tsx'
-import { checkGroupRules, pageChanges, severityCounts, type CheckGroup } from './audit-page-facts.ts'
+import {
+  checkGroupRules,
+  pageChanges,
+  ruleChecked,
+  severityCounts,
+  type CheckGroup,
+} from './audit-page-facts.ts'
 
 // label names the passed check, issue the failed one.
 type Check = { label: string; issue: string; failed: boolean; tone: Tone }
@@ -68,21 +74,25 @@ function Group({ title, checks, open }: { title: string; checks: Check[]; open: 
 export function PageChecks({
   data,
   page,
+  version,
   go,
 }: {
   data: Insight<'page'> | undefined
   page: PageInsight
+  version: number | null
   go: (detail: Search['auditDetail']) => void
 }) {
   const { t, locale } = usePage()
   const { error, warning } = severityCounts(page.issues)
   const ruleChecks = (rules: readonly Rule[]): Check[] =>
-    rules.map((rule) => ({
-      label: t(`ck_${rule}`),
-      issue: t(rule),
-      failed: page.issues.includes(rule),
-      tone: ruleSeverity(rule) === 'error' ? 'red' : 'amber',
-    }))
+    rules
+      .filter((rule) => ruleChecked(rule, version))
+      .map((rule) => ({
+        label: t(`ck_${rule}`),
+        issue: t(rule),
+        failed: page.issues.includes(rule),
+        tone: ruleSeverity(rule) === 'error' ? 'red' : 'amber',
+      }))
   const graph = page.graph
   const linkChecks: Check[] = [
     {
@@ -91,12 +101,17 @@ export function PageChecks({
       failed: page.incoming === 0,
       tone: 'amber',
     },
-    {
-      label: t('axCheckOutgoing'),
-      issue: t('axCheckOutgoingFail'),
-      failed: page.outgoing === 0 && page.status === 200,
-      tone: 'amber',
-    },
+    // Rule set 9 checks outgoing links as links_dead_end.
+    ...(version !== null && version >= 9
+      ? []
+      : [
+          {
+            label: t('axCheckOutgoing'),
+            issue: t('axCheckOutgoingFail'),
+            failed: page.outgoing === 0 && page.status === 200,
+            tone: 'amber' as const,
+          },
+        ]),
     ...(graph
       ? [
           {

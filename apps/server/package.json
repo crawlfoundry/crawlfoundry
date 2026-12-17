@@ -22,7 +22,8 @@
     "./app": "./src/app.ts",
     "./auth": "./src/auth.ts",
     "./mail": "./src/routes/mail.ts",
-    "./oauth": "./src/routes/oauth.ts"
+    "./oauth": "./src/routes/oauth.ts",
+    "./automation": "./src/routes/automation.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

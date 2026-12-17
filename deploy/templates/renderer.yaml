@@ -1,4 +1,7 @@
 # Only the worker can reach the renderer. Never share the fetch socket with it.
+# One browser renders CF_RENDER_TABS pages at once, each in its own context. Without
+# the variable the tab count follows the CPU quota and memory limit below. Keep about
+# 300 MB per tab plus 400 MB and 128 + 48 processes per tab (docs/renderer.md).
 services:
   renderer:
     image: ${CF_RENDER_IMAGE:?}
@@ -11,11 +14,13 @@ services:
     read_only: true
     security_opt: ['no-new-privileges:true', 'seccomp=./renderer.seccomp']
     cap_drop: [ALL]
-    pids_limit: 192
-    cpus: 1
-    mem_limit: 1g
-    shm_size: 256m
-    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777']
+    pids_limit: ${CF_RENDER_PIDS:-256}
+    cpus: ${CF_RENDER_CPUS:-2}
+    mem_limit: ${CF_RENDER_MEMORY:-1g}
+    shm_size: ${CF_RENDER_SHM:-512m}
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777']
+    environment:
+      CF_RENDER_TABS: ${CF_RENDER_TABS:-}
     volumes: [render:/srv/crawl/render]
     logging: { driver: none }
     healthcheck:

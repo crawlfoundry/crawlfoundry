@@ -241,7 +241,7 @@ export const reportsMessages = {
     'Prüfe Titel, Einleitung und die Texte der Abschnitte.',
     'Check the title, introduction and section text.',
   ],
-  rpNoData: ['Noch keine Messungen verfügbar', 'No measurements available yet'],
+  rpNoMeasurements: ['Noch keine Messungen verfügbar', 'No measurements available yet'],
   rpStart: [
     'Prüfe deine Website im Site Audit oder verbinde eine Datenquelle. Beispieldaten bleiben außerhalb des Berichts.',
     'Run a site audit or connect a data source. Reports exclude sample data.',

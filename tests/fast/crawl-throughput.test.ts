@@ -215,7 +215,9 @@ await test('sitemap mode checks only sitemap URLs and a list only its paths', as
 await test('robots refusals are counted with four example paths', async () => {
   const { page } = site(20)
   const fetch: FetchPage = ({ path }) =>
-    /^\/artikel\/(?:[2-9]|1\d)$/.test(path) ? Promise.resolve({ ok: false, reason: 'robots' }) : page(path)
+    /^\/artikel\/(?:[2-9]|1\d)$/.test(path)
+      ? Promise.resolve({ ok: false, reason: 'robots' })
+      : page(path)
   const result = await collect(origin, randomUUID(), 20, fetch, AbortSignal.timeout(20_000), {})
   assert.ok(result.ok)
   assert.equal(result.crawl.blocked, 3)
@@ -240,8 +242,15 @@ await test('crawl choices belong to single public HTML runs', () => {
     { pageLimit: 5, crawl: 'sitemap', sitemap: true },
     { pageLimit: 5, crawl: 'sitemap', render: true },
   ])
-    assert.equal(PublicAudit.safeParse({ ...approval, ...invalid }).success, false, JSON.stringify(invalid))
-  assert.equal(AuditJobInput.safeParse({ mode: 'sample', pageLimit: 5, crawl: 'sitemap' }).success, false)
+    assert.equal(
+      PublicAudit.safeParse({ ...approval, ...invalid }).success,
+      false,
+      JSON.stringify(invalid),
+    )
+  assert.equal(
+    AuditJobInput.safeParse({ mode: 'sample', pageLimit: 5, crawl: 'sitemap' }).success,
+    false,
+  )
   assert.equal(hostConnections(undefined), 3)
   assert.equal(hostConnections('4'), 4)
   assert.equal(hostConnections('8'), 3)
@@ -271,8 +280,10 @@ await test('a 429 halves the gateway pool and pauses the host for its Retry-Afte
       resolve: () => Promise.resolve([ip]),
       send: (url) => {
         sent.push(url.pathname)
-        if (url.pathname === '/robots.txt') return Promise.resolve({ status: 200, body: 'User-agent: *\nDisallow:' })
-        if (url.pathname === '/busy') return Promise.resolve({ status: 429, body: '', retryAfter: 30_000 })
+        if (url.pathname === '/robots.txt')
+          return Promise.resolve({ status: 200, body: 'User-agent: *\nDisallow:' })
+        if (url.pathname === '/busy')
+          return Promise.resolve({ status: 429, body: '', retryAfter: 30_000 })
         return Promise.resolve({ status: 200, body: '<title>Garten</title>', security: 3 })
       },
     },
@@ -283,7 +294,12 @@ await test('a 429 halves the gateway pool and pauses the host for its Retry-Afte
     service.fetchPage({ run, origin, path, binding }, AbortSignal.timeout(10_000), allow)
   const page = await at('/')
   assert.ok(page.ok && page.headers === 3 && page.elapsed !== undefined)
-  assert.deepEqual(await at('/busy'), { ok: false, reason: 'throttled', retryAfter: 30_000 })
+  assert.deepEqual(await at('/busy'), {
+    ok: false,
+    reason: 'throttled',
+    retryAfter: 30_000,
+    status: 429,
+  })
   // While the host pauses, a request is answered at once and nothing is sent.
   const paused = await at('/other')
   assert.ok(!paused.ok && paused.reason === 'throttled' && (paused.retryAfter ?? 0) > 29_000)

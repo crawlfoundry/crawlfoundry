@@ -2,7 +2,6 @@
   container-type: inline-size;
   min-width: 0;
   overflow-wrap: anywhere;
-  margin-top: var(--space);
 }
 .brand-check .vis-explorer .actions > .sub {
   font-size: 13px;
@@ -131,11 +130,6 @@
 }
 .bc-note {
   padding: var(--pad);
-}
-@container (min-width:700px) {
-  .brand-check {
-    margin-top: calc(var(--space) + 8px);
-  }
 }
 @container (max-width:640px) {
   .bc-preview,

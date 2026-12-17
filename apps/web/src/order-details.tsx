@@ -11,6 +11,7 @@ import { channels } from './keyword-orders-history.tsx'
 import type { Label, Translate } from './messages.ts'
 import { BudgetAmounts, euro, usd } from './order-money.tsx'
 import { reportLink, reportNames, reportOwner } from './market-report-data.ts'
+import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
 
 const kinds = {
   audit: 'audit',
@@ -421,6 +422,14 @@ export function OrderDetails(props: Props) {
       closeLabel={t('close')}
     >
       <div className="stack">
+        {order.origin === 'schedule' && (
+          <div>
+            <JobScheduleBackrefButton
+              workspaceId={order.workspaceId}
+              jobId={order.operationId}
+            />
+          </div>
+        )}
         <div>
           <div className="feature-row split">
             <strong>

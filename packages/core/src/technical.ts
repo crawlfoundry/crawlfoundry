@@ -1,7 +1,12 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
 import type { TechnicalFacts } from '@crawlfoundry/contracts/evidence'
-import { localLink, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
-import { AssetPath, proofLimit, type AssetProof } from '@crawlfoundry/contracts/page-relations'
+import { localAsset, pageLink, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
+import {
+  AssetPath,
+  alternateProofLimit,
+  assetProofLimit,
+  type AssetProof,
+} from '@crawlfoundry/contracts/page-relations'
 import type { PageSignals } from './page-relations.ts'
 
 export const attr = (element: Tree.Element, key: string) =>
@@ -30,12 +35,13 @@ function canonical(
   const tag = tags[0]
   if (!tag) return only('none')
   const href = attr(tag, 'href')
-  if (!href || href.length > 900 || /[\p{Cc}\\?]/u.test(href)) return only('unresolved')
+  if (!href || href.length > 2048 || /[\p{Cc}\\]/u.test(href)) return only('unresolved')
   const url = URL.parse(href, base ? origin + base : undefined)
   if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password)
     return only('unresolved')
   if (url.origin !== origin) return only('external')
-  const target = localLink(url.href, origin, path)
+  // A canonical keeps its normalized query, so tracking parameters point to the page itself.
+  const target = pageLink(url.href, origin, path)
   if (!target || !withinCrawl(scope, target)) return only('unresolved')
   return target === path ? only('self') : { canonical: 'internal', canonicalPath: target }
 }
@@ -60,15 +66,17 @@ function priority(asset: AssetProof) {
 }
 
 // Store one representative declaration per file, preferring missing image metadata.
+// Each kind keeps its own allowance (rule set 7), so images never displace scripts.
 function remember(assets: AssetProof[], item: AssetProof) {
-  let index = assets.findIndex((a) => a.path === item.path)
+  let index = assets.findIndex((a) => a.path === item.path && a.kind === item.kind)
   if (index < 0) {
-    if (assets.length < proofLimit) {
+    const same = assets.filter((a) => a.kind === item.kind)
+    if (same.length < assetProofLimit) {
       assets.push(item)
       return
     }
-    const scores: number[] = assets.map(priority)
-    index = scores.indexOf(Math.min(...scores))
+    const weakest = same.reduce((low, a) => (priority(a) < priority(low) ? a : low))
+    index = assets.indexOf(weakest)
   }
   if (priority(item) > priority(assets[index]!)) assets[index] = item
 }
@@ -86,8 +94,9 @@ export function technicalFacts(
   function asset(node: Tree.Element, kind: AssetProof['kind']) {
     if (!signals || !base) return
     const raw = attr(node, kind === 'style' ? 'href' : 'src')
-    if (!raw || raw.includes('#')) return
-    const path = localLink(raw, origin, base)
+    if (!raw) return
+    // A cache-busting query (?v=, ?dpl=) is cut, the file path is kept (rule set 7).
+    const path = localAsset(raw, origin, base)
     if (!path || !AssetPath.safeParse(path).success || !withinCrawl(scope, path)) return
     if (kind !== 'image') {
       remember(signals.assets, { kind, path })
@@ -182,7 +191,7 @@ export function technicalFacts(
             values.invalidAlternates++
             break
           }
-          const target = localLink(url.href, origin, path)
+          const target = pageLink(url.href, origin, path)
           if (target === path) selfAlternate = true
           if (signals) {
             // Another origin or an excluded path is never fetched for this page.
@@ -190,7 +199,7 @@ export function technicalFacts(
             // Bound transient addresses. An incomplete list cannot prove a missing return link.
             else if (signals.alternates && !signals.alternates.has(target)) {
               signals.alternates.set(target, lang ?? 'x-default')
-              if (signals.alternates.size > 128) signals.alternates = null
+              if (signals.alternates.size > alternateProofLimit) signals.alternates = null
             }
           }
         }

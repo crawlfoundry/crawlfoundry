@@ -33,6 +33,7 @@ import { LibrarySummary, LibraryTable } from './keyword-library-view.tsx'
 import { SavedViewsControl, useKeywordViews } from './keyword-library-views.tsx'
 import { ListManagerDialog, useKeywordLists, type ListChangeEvent } from './keyword-lists-dialogs.tsx'
 import { MatrixView, toBulkFilter } from './keyword-library-matrix.tsx'
+import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { RankingOverview } from './ranking.tsx'
 import { rankingFilter } from './ranking-data.ts'
 import { RankCampaigns } from './rank-campaigns.tsx'
@@ -458,6 +459,7 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
                 <Icon name="close" />
               </Button>
             )}
+            {tracking && !example && <AutomationHeadControl tool="tracking" />}
             {!example && <KeywordOrderHistory status={orders} />}
             {(!tracking || !example) &&
               ready &&
@@ -498,110 +500,127 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
         />
       )}
       {inlineCmd.problem}
-      {!tracking &&
-        (!example && q.list ? (
-          <ResultPanel query={listTotal}>
-            {(value) => <LibrarySummary data={value} demand={demand} />}
-          </ResultPanel>
-        ) : (
-          group && <LibrarySummary data={group} demand={demand} />
-        ))}
-      {tracking && !example && data.total > 0 && <RankingOverview data={data} filter={defaults} />}
-      {tracking && !example && site.canStart && orders.data?.canOrder && (
-        <RankCampaigns enabled={orders.allowed} />
-      )}
-      <Panel
-        className="kl-table"
-        title={tracking && !example && data.total > 0 ? t('rnManagement') : undefined}
-      >
-        {tracking && !example && data.total > 0 && (
-          <div className="feature-pad sub">
-            {t('rnLatest')}{' '}
-            {t(
-              orders.allowed
-                ? 'rcAvailable'
-                : orders.data?.canOrder
-                  ? 'rcDisabled'
-                  : canEdit
-                    ? 'rnManual'
-                    : 'rnReadOnly',
-            )}
+      {tracking && !example && search.ansicht === 'automation' ? (
+        <>
+          <div>
+            <Button
+              variant="link"
+              icon="left"
+              onClick={() => navigate({ ansicht: undefined })}
+            >
+              {t('back')} · {t('rankings')}
+            </Button>
           </div>
-        )}
-        {base.total > 0 && (
-          <FilterBar
-            filter={q}
-            state={status}
-            preset={preset}
-            mode={mode}
-            changeMode={(nextMode) => {
-              setMode(nextMode)
-              clearSelection()
-            }}
-            data={filterSummary}
-            example={example}
-            canEdit={canEdit}
-            onManageLists={() => setManageLists(true)}
-            viewsControl={
-              viewsQuery.data ? (
-                <SavedViewsControl
-                  views={viewsQuery.data.views}
-                  activeId={activeViewId}
-                  currentState={currentViewState}
-                  canEdit={canEdit}
-                  onApply={applySavedView}
-                  onSaved={(view) => {
-                    setActiveViewId(view.id)
-                    inform(t('klViewSaved'))
-                  }}
-                  onDeleted={(id) => {
-                    if (activeViewId === id) setActiveViewId('')
-                    inform(t('klViewDeleted'))
-                  }}
-                />
-              ) : undefined
-            }
-            update={update}
-            reset={reset}
-            changePreset={(value) => {
-              if (value === 'ranking' && q.order === 'difficulty')
-                set({ ...filters, order: defaults.order, desc: defaults.desc })
-              navigate({ kwPreset: value === 'standard' ? undefined : value })
-            }}
-          />
-        )}
-        {mode === 'matrix' && !tracking ? (
-          matrixNode
-        ) : example || !active ? (
-          table
-        ) : (
-          <ResultPanel query={result}>{() => table}</ResultPanel>
-        )}
-      </Panel>
-      {selected.length > 0 && ready && mode === 'table' && (
-        <BulkActions
-          orders={orders}
-          rows={selected}
-          list={q.list}
-          lists={allListNames}
-          manualLists={manualLists}
-          topics={data.topics ?? []}
-          allMatching={allMatching}
-          totalMatching={total}
-          canSelectAllMatching={canSelectAllMatching}
-          onSelectAllMatching={() => setAllMatching(true)}
-          filter={toBulkFilter(q)}
-          tracking={tracking}
-          clear={clearSelection}
-          done={(message) => {
-            clearSelection()
-            if (q.page > 1) navigate({ page: undefined })
-            inform(message)
-          }}
-        />
+          <AutomationToolView tool="tracking" />
+        </>
+      ) : (
+        <>
+          {!tracking &&
+            (!example && q.list ? (
+              <ResultPanel query={listTotal}>
+                {(value) => <LibrarySummary data={value} demand={demand} />}
+              </ResultPanel>
+            ) : (
+              group && <LibrarySummary data={group} demand={demand} />
+            ))}
+          {tracking && !example && data.total > 0 && <RankingOverview data={data} filter={defaults} />}
+          {tracking && !example && site.canStart && orders.data?.canOrder && (
+            <RankCampaigns enabled={orders.allowed} />
+          )}
+          <Panel
+            className="kl-table"
+            title={tracking && !example && data.total > 0 ? t('rnManagement') : undefined}
+          >
+            {tracking && !example && data.total > 0 && (
+              <div className="feature-pad sub">
+                {t('rnLatest')}{' '}
+                {t(
+                  orders.allowed
+                    ? 'rcAvailable'
+                    : orders.data?.canOrder
+                      ? 'rcDisabled'
+                      : canEdit
+                        ? 'rnManual'
+                        : 'rnReadOnly',
+                )}
+              </div>
+            )}
+            {base.total > 0 && (
+              <FilterBar
+                filter={q}
+                state={status}
+                preset={preset}
+                mode={mode}
+                changeMode={(nextMode) => {
+                  setMode(nextMode)
+                  clearSelection()
+                }}
+                data={filterSummary}
+                example={example}
+                canEdit={canEdit}
+                onManageLists={() => setManageLists(true)}
+                viewsControl={
+                  viewsQuery.data ? (
+                    <SavedViewsControl
+                      views={viewsQuery.data.views}
+                      activeId={activeViewId}
+                      currentState={currentViewState}
+                      canEdit={canEdit}
+                      onApply={applySavedView}
+                      onSaved={(view) => {
+                        setActiveViewId(view.id)
+                        inform(t('klViewSaved'))
+                      }}
+                      onDeleted={(id) => {
+                        if (activeViewId === id) setActiveViewId('')
+                        inform(t('klViewDeleted'))
+                      }}
+                    />
+                  ) : undefined
+                }
+                update={update}
+                reset={reset}
+                changePreset={(value) => {
+                  if (value === 'ranking' && q.order === 'difficulty')
+                    set({ ...filters, order: defaults.order, desc: defaults.desc })
+                  navigate({ kwPreset: value === 'standard' ? undefined : value })
+                }}
+              />
+            )}
+            {mode === 'matrix' && !tracking ? (
+              matrixNode
+            ) : example || !active ? (
+              table
+            ) : (
+              <ResultPanel query={result}>{() => table}</ResultPanel>
+            )}
+          </Panel>
+          {selected.length > 0 && ready && mode === 'table' && (
+            <BulkActions
+              orders={orders}
+              rows={selected}
+              list={q.list}
+              lists={allListNames}
+              manualLists={manualLists}
+              topics={data.topics ?? []}
+              allMatching={allMatching}
+              totalMatching={total}
+              canSelectAllMatching={canSelectAllMatching}
+              onSelectAllMatching={() => setAllMatching(true)}
+              filter={toBulkFilter(q)}
+              tracking={tracking}
+              clear={clearSelection}
+              done={(message) => {
+                clearSelection()
+                if (q.page > 1) navigate({ page: undefined })
+                inform(message)
+              }}
+            />
+          )}
+          {tracking && !example && data.total > 0 && <div className="sub">{t('klRankNote')}</div>}
+          {!tracking && preset === 'potenzial' && <div className="sub">{t('klScenario')}</div>}
+        </>
       )}
-      {tracking && !example && data.total > 0 && <div className="sub">{t('klRankNote')}</div>}
-      {!tracking && preset === 'potenzial' && <div className="sub">{t('klScenario')}</div>}
       {adding && (
         <AddKeywords
           tracked={tracking}

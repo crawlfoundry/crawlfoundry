@@ -3,6 +3,8 @@ import { useOrders, OrderRows, OrderFilters } from './order-list.tsx'
 import { JobNavigation } from './job-list.tsx'
 import { NewSite } from './new-site.tsx'
 import { RefreshReports } from './report-refresh.tsx'
+import { AutomationCreateButton, AutomationPlannedView } from './automation-calendar.tsx'
+import { useOrganizationSchedules } from './automation-api.ts'
 import type { Operation, OperationState, WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import {
   Badge,
@@ -148,9 +150,20 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   const search = sample?.query ?? page.search
   const text = sample?.term ?? page.filterText
   const term = text.trim().toLowerCase()
-  const view = search.ansicht === 'jobs' || search.ansicht === 'services' ? search.ansicht : 'websites'
+  const view =
+    search.ansicht === 'jobs' ||
+    search.ansicht === 'planned' ||
+    search.ansicht === 'services'
+      ? search.ansicht
+      : 'websites'
   const jobs = view === 'jobs'
+  const planned = view === 'planned'
   const websites = view === 'websites'
+  const plannedQuery = useOrganizationSchedules(
+    organization ? site.organizationId : undefined,
+    !example,
+  )
+  const plannedCount = plannedQuery.data?.items.filter((i) => i.state === 'active').length ?? 0
   const all = useMemo(
     () =>
       organization ? data.sites.filter((row) => row.organizationId === site.organizationId) : data.sites,
@@ -370,12 +383,18 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   return (
     <div className="db-board">
       <PageHeader
-        title={organization ? site.organization : t(jobs ? 'allJobs' : 'dashboard')}
+        title={organization ? site.organization : t(jobs || planned ? 'allJobs' : 'dashboard')}
         tabs={{
           label: t('dashboard'),
           items: [
             { id: 'websites', label: t('sites'), icon: 'globe' },
             { id: 'jobs', label: t('jobs'), icon: 'jobs' },
+            {
+              id: 'planned',
+              label: t('autoPlanned'),
+              icon: 'clock',
+              ...(plannedCount > 0 ? { count: String(plannedCount) } : {}),
+            },
             { id: 'services', label: t('services'), icon: 'dashboard' },
           ],
           selected: view,
@@ -422,157 +441,169 @@ export function DashboardPage({ organization = false }: { organization?: boolean
           </>
         }
         actions={
-          !preview &&
-          !organization && (
-            <>
-              {badge}
-              {switchExamples}
-            </>
+          planned ? (
+            <AutomationCreateButton
+              {...(organization ? { organizationId: site.organizationId } : {})}
+            />
+          ) : (
+            !preview &&
+            !organization && (
+              <>
+                {badge}
+                {switchExamples}
+              </>
+            )
           )
         }
       />
-      {showPeriod && (
-        <PeriodHeader>
-          {sample ? (
-            <Select
-              label={t('dbRange')}
-              value={String(samplePeriod)}
-              options={samplePeriods.map((n) => ({
-                value: String(n),
-                label: periodName(t, n),
-              }))}
-              change={(value) =>
-                setSample({
-                  ...sample,
-                  period: samplePeriods.find((n) => String(n) === value) ?? 30,
-                })
-              }
-            />
-          ) : (
-            <Select
-              label={t('dbRange')}
-              value={period}
-              options={periodOptions(t)}
-              change={(zeit) => change({ zeit })}
-            />
-          )}
-        </PeriodHeader>
-      )}
-      {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
-      {preview ? (
-        <section className="db-preview" aria-label={t('dbExamples')}>
-          <div className="db-mode">
-            {badge}
-            {switchExamples}
-          </div>
-          {summary}
-        </section>
+      {planned ? (
+        <AutomationPlannedView organization={organization} organizationId={site.organizationId} />
       ) : (
-        summary
-      )}
-      {history.controls(
-        source,
-        visible.map((row) => row.id),
-      )}
-      <section
-        className="db-registry"
-        aria-label={t(example ? 'dbExamples' : jobs ? 'jobs' : 'dbYours')}
-      >
-        <div className="db-tools">
-          {preview && <h2>{t('dbYours')}</h2>}
-          <Field
-            label={t(jobs ? 'dbJobQuery' : 'searchSites')}
-            value={text}
-            autoComplete="off"
-            change={(value) => {
-              if (sample) setSample({ ...sample, term: value })
-              else {
-                page.setFilterText(value)
-                if (search.position) change({ position: undefined })
-              }
-            }}
-          />
-          {jobs && control}
-          {jobs &&
-            (sample ? (
-              <>
+        <>
+          {showPeriod && (
+            <PeriodHeader>
+              {sample ? (
                 <Select
-                  label={t('service')}
-                  value={sample.service}
-                  options={[
-                    { value: '', label: t('dbAnyService') },
-                    ...services.map((s) => ({ value: s, label: t(serviceLabel(s)) })),
-                  ]}
-                  change={(service) => setSample({ ...sample, service })}
+                  label={t('dbRange')}
+                  value={String(samplePeriod)}
+                  options={samplePeriods.map((n) => ({
+                    value: String(n),
+                    label: periodName(t, n),
+                  }))}
+                  change={(value) =>
+                    setSample({
+                      ...sample,
+                      period: samplePeriods.find((n) => String(n) === value) ?? 30,
+                    })
+                  }
                 />
+              ) : (
                 <Select
-                  label={t('dbAgent')}
-                  value={sample.agent}
-                  options={[
-                    { value: '', label: t('dbAnyAgent') },
-                    ...agents.map((s) => ({ value: s, label: t(s) })),
-                  ]}
-                  change={(agent) => setSample({ ...sample, agent })}
+                  label={t('dbRange')}
+                  value={period}
+                  options={periodOptions(t)}
+                  change={(zeit) => change({ zeit })}
                 />
-              </>
-            ) : (
-              <OrderFilters change={change} />
-            ))}
-          {websites && !examples && source !== 'a' && period === '30' && (
-            <RefreshReports
-              page={page}
-              sites={visible.flatMap((row) => row.site ?? [])}
-              source={source}
-            />
+              )}
+            </PeriodHeader>
           )}
-          {websites && !example && <NewSite />}
-          {filtered && (
-            <Button icon="refresh" variant="ghost" onClick={reset}>
-              {t('dbReset')}
-            </Button>
-          )}
-          {websites && fetchedAt !== undefined && (
-            <span className="db-muted">
-              {t('dbData', { date: displayDate(fetchedAt, page.locale) })}
-            </span>
-          )}
-          <span className="db-total" aria-live="polite">
-            {total === undefined ? t('loading') : t(jobs ? 'rows' : 'siteCount', { count: total })}
-          </span>
-        </div>
-        {jobs && !example && list.status ? (
-          list.status
-        ) : total === 0 ? (
-          <Notice
-            title={t(filtered ? 'noHits' : 'emptyJobs')}
-            description={t(filtered ? 'dbNoResults' : jobs && !example ? 'odEmpty' : 'emptyJobsText')}
-            icon={filtered ? 'search' : 'jobs'}
-            action={filtered ? <Button onClick={reset}>{t('clearFilters')}</Button> : undefined}
-          />
-        ) : jobs ? (
-          example ? (
-            <SampleJobs jobs={matches} />
+          {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
+          {preview ? (
+            <section className="db-preview" aria-label={t('dbExamples')}>
+              <div className="db-mode">
+                {badge}
+                {switchExamples}
+              </div>
+              {summary}
+            </section>
           ) : (
-            <>
-              <OrderRows rows={list.rows} />
-              <JobNavigation list={list} />
-            </>
-          )
-        ) : (
-          <WebsiteGrid
-            key={String(example) + view + source}
-            rows={visible}
-            source={source}
-            states={source === 'a' && websites ? columns : activeStates}
-            matrix={!websites}
-            status={search.status}
-            orders={orders}
-            visits={visits}
-            jobs={openJobs}
-            searching={!!term}
-          />
-        )}
-      </section>
+            summary
+          )}
+          {history.controls(
+            source,
+            visible.map((row) => row.id),
+          )}
+          <section
+            className="db-registry"
+            aria-label={t(example ? 'dbExamples' : jobs ? 'jobs' : 'dbYours')}
+          >
+            <div className="db-tools">
+              {preview && <h2>{t('dbYours')}</h2>}
+              <Field
+                label={t(jobs ? 'dbJobQuery' : 'searchSites')}
+                value={text}
+                autoComplete="off"
+                change={(value) => {
+                  if (sample) setSample({ ...sample, term: value })
+                  else {
+                    page.setFilterText(value)
+                    if (search.position) change({ position: undefined })
+                  }
+                }}
+              />
+              {jobs && control}
+              {jobs &&
+                (sample ? (
+                  <>
+                    <Select
+                      label={t('service')}
+                      value={sample.service}
+                      options={[
+                        { value: '', label: t('dbAnyService') },
+                        ...services.map((s) => ({ value: s, label: t(serviceLabel(s)) })),
+                      ]}
+                      change={(service) => setSample({ ...sample, service })}
+                    />
+                    <Select
+                      label={t('dbAgent')}
+                      value={sample.agent}
+                      options={[
+                        { value: '', label: t('dbAnyAgent') },
+                        ...agents.map((s) => ({ value: s, label: t(s) })),
+                      ]}
+                      change={(agent) => setSample({ ...sample, agent })}
+                    />
+                  </>
+                ) : (
+                  <OrderFilters change={change} />
+                ))}
+              {websites && !examples && source !== 'a' && period === '30' && (
+                <RefreshReports
+                  page={page}
+                  sites={visible.flatMap((row) => row.site ?? [])}
+                  source={source}
+                />
+              )}
+              {websites && !example && <NewSite />}
+              {filtered && (
+                <Button icon="refresh" variant="ghost" onClick={reset}>
+                  {t('dbReset')}
+                </Button>
+              )}
+              {websites && fetchedAt !== undefined && (
+                <span className="db-muted">
+                  {t('dbData', { date: displayDate(fetchedAt, page.locale) })}
+                </span>
+              )}
+              <span className="db-total" aria-live="polite">
+                {total === undefined ? t('loading') : t(jobs ? 'rows' : 'siteCount', { count: total })}
+              </span>
+            </div>
+            {jobs && !example && list.status ? (
+              list.status
+            ) : total === 0 ? (
+              <Notice
+                title={t(filtered ? 'noHits' : 'emptyJobs')}
+                description={t(filtered ? 'dbNoResults' : jobs && !example ? 'odEmpty' : 'emptyJobsText')}
+                icon={filtered ? 'search' : 'jobs'}
+                action={filtered ? <Button onClick={reset}>{t('clearFilters')}</Button> : undefined}
+              />
+            ) : jobs ? (
+              example ? (
+                <SampleJobs jobs={matches} />
+              ) : (
+                <>
+                  <OrderRows rows={list.rows} />
+                  <JobNavigation list={list} />
+                </>
+              )
+            ) : (
+              <WebsiteGrid
+                key={String(example) + view + source}
+                rows={visible}
+                source={source}
+                states={source === 'a' && websites ? columns : activeStates}
+                matrix={!websites}
+                status={search.status}
+                orders={orders}
+                visits={visits}
+                jobs={openJobs}
+                searching={!!term}
+              />
+            )}
+          </section>
+        </>
+      )}
     </div>
   )
 }

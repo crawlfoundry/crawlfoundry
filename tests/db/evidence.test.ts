@@ -100,10 +100,16 @@ await test('four daily audits keep the frozen observation after raw details expi
     assert.equal(current.after.snapshot?.count, 1)
     assert.equal(current.after.snapshot?.excerpt, edit.value)
     assert.equal(current.after.snapshot?.urlId, issue.urlId)
-    // Rule set 6 on the sample: the missing title is the only finding that the edit removes.
-    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 13)
-    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 12)
-    await assert.rejects(getAuditDetails(t.app, reader, first), { code: 'detail_expired' })
+    // Rule set 9 on the sample: the missing title is the only finding that the edit removes.
+    // Each of the three pages adds viewport_missing and content_short to rule set 6.
+    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 19)
+    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 18)
+    // The fourth newest run keeps pages and findings without single links (audit_retention_tiers.sql).
+    assert.equal((await getAuditDetails(t.app, reader, first)).pages.length, 3)
+    assert.equal(
+      (await t.admin.query('SELECT FROM data.audit_edge WHERE audit_id=$1', [first.auditId])).rowCount,
+      0,
+    )
     await assert.rejects(getAuditDetails(t.app, other, first), { code: 'not_found' })
     assert.deepEqual(await getPackage(t.app, grant.identity, target), current)
     assert.deepEqual((await workList(t.app, reader, a)).packages, [current])
@@ -119,7 +125,7 @@ await test('four daily audits keep the frozen observation after raw details expi
           "SELECT DISTINCT p.audit_id FROM data.audit_page p JOIN data.audit r ON r.id=p.audit_id WHERE r.coverage='complete'",
         )
       ).rowCount,
-      3,
+      4,
     )
     assert.equal((await t.admin.query('SELECT FROM data.evidence WHERE baseline')).rowCount, 1)
     assert.equal((await t.admin.query('SELECT FROM data.evidence WHERE NOT baseline')).rowCount, 4)
@@ -218,10 +224,18 @@ await test('an HTTP failure is not an HTML diagnosis, partial coverage and chang
     const details = await getAuditDetails(t.app, editor, { workspaceId: a, auditId: first.auditId })
     assert.equal(details.summary.source, 'http')
     // The 404 page has only the HTTP finding. The start page reports its link to it.
-    assert.equal(details.summary.findingCount, 6)
+    assert.equal(details.summary.findingCount, 8)
     assert.deepEqual(
       details.pages[0]?.findings.map((row) => row.rule),
-      ['canonical_missing', 'description_short', 'link_broken', 'title_heading_same', 'title_short'],
+      [
+        'canonical_missing',
+        'content_short',
+        'description_short',
+        'link_broken',
+        'title_heading_same',
+        'title_short',
+        'viewport_missing',
+      ],
     )
     assert.equal(details.pages[1]?.findings.length, 1)
     const issue = details.pages[1]?.findings[0]
@@ -416,8 +430,9 @@ await test('JSON-LD evidence counts failed blocks, retains no payload and cannot
     const auditId = await run(broken + broken + unknown)
     const details = await getAuditDetails(t.app, reader, { workspaceId: a, auditId })
     // Besides the malformed blocks the short sample page has four metadata notices.
-    assert.equal(details.summary.findingCount, 5)
-    assert.equal(details.summary.warningCount, 5)
+    // Rule set 9 adds viewport_missing, links_dead_end and content_short. Notices count as warnings here.
+    assert.equal(details.summary.findingCount, 8)
+    assert.equal(details.summary.warningCount, 8)
     const issue = details.pages[0]?.findings.find((row) => row.rule === 'jsonld_malformed')
     assert.equal(issue?.rule, 'jsonld_malformed')
     assert.equal(issue.count, 2)

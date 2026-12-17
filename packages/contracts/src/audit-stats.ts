@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
-import { AuditSummary } from './audit.ts'
-import { PagePath } from './fetch.ts'
+import { AuditSummary, RunRetention } from './audit.ts'
+import { CrawlPath } from './fetch.ts'
 import { RepeatedLink, Rule, ruleSeverity } from './evidence.ts'
 
 const amount = z.int().nonnegative()
@@ -208,6 +208,8 @@ export const RunPoint = AuditSummary.pick({
 }).extend({
   // Page details are still stored for this run.
   details: z.boolean(),
+  // full, reduced (no single links) or none. Absent before audit_retention_tiers.sql.
+  retention: RunRetention.optional(),
   stats: TrendStats.nullable(),
 })
 export type RunPoint = z.infer<typeof RunPoint>
@@ -255,7 +257,7 @@ export const ruleChangeLimit = 20
 export const AuditRuleChanges = z.strictObject({
   workspaceId: WorkspaceId,
   total: amount,
-  rows: z.array(z.strictObject({ urlId: UrlId, path: PagePath })).max(ruleChangeLimit),
+  rows: z.array(z.strictObject({ urlId: UrlId, path: CrawlPath })).max(ruleChangeLimit),
 })
 export type AuditRuleChanges = z.infer<typeof AuditRuleChanges>
 // Template links of one run with stored details: each problem target of a

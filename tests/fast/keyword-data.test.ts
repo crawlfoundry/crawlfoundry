@@ -441,11 +441,12 @@ await test('a capped, contiguous search page proves only its organic depth', asy
     ...[
       { page: 2 },
       { page: undefined },
-      { domain: 'other.example' },
+      // Digit ids are ordinary paths since rule set 7, so the indexed host no longer
+      // has to vouch for them. Sensitive segments and long tokens stay refused.
       { rank_group: 2 },
       { url: 'https://pages.example/token/9876543210987654/' },
       { url: 'https://pages.example/item/9876543210987654/token' },
-      { url: 'https://pages.example/item/abc9876543210987654/' },
+      { url: 'https://pages.example/item/' + 'abc9876543210987654'.repeat(3) + '/' },
     ].map((change) => page({ ...firstItem, ...change })),
   ]) {
     const missing = first((await poll(get(bad))).items)

@@ -14,7 +14,10 @@ import { verifyLayout } from './checks.ts'
 type ViteProxy = {
   on: (
     event: 'proxyReq',
-    cb: (req: { getHeader: (name: string) => unknown; setHeader: (name: string, val: string) => void }) => void,
+    cb: (req: {
+      getHeader: (name: string) => unknown
+      setHeader: (name: string, val: string) => void
+    }) => void,
   ) => void
 }
 type ViteModule = {
@@ -44,12 +47,10 @@ async function startBrowserSession() {
     const webPkg = resolve('apps/web/package.json')
     const req = createRequire(webPkg)
     const { createServer } = (await import(pathToFileURL(req.resolve('vite')).href)) as ViteModule
-    const reactPlugin = ((await import(
-      pathToFileURL(req.resolve('@vitejs/plugin-react')).href
-    )) as ReactPluginModule).default
-    const { browserBoundary } = (await import('../../tools/boundary.mjs')) as {
-      browserBoundary: () => unknown
-    }
+    const reactPlugin = (
+      (await import(pathToFileURL(req.resolve('@vitejs/plugin-react')).href)) as ReactPluginModule
+    ).default
+    const { browserBoundary } = await import('../../tools/boundary.mjs')
     const { freePort } = await import('../../tools/postgres.ts')
     const port = await freePort()
     const viteOrigin = 'http://127.0.0.1:' + port
@@ -276,16 +277,18 @@ await test('list manager, smart rules, cross-page bulk actions, inline editing, 
   await visible('Ansicht gespeichert')
   await click('Filter zurücksetzen')
   await visible('20 von 24 Keywords')
-  await page.getByRole('combobox', { name: 'Gespeicherte Ansichten' }).selectOption({ label: 'Meine Chancen' })
+  await page
+    .getByRole('combobox', { name: 'Gespeicherte Ansichten' })
+    .selectOption({ label: 'Meine Chancen' })
   await visible('12 von 12 Keywords')
   await page.getByRole('button', { name: 'Ansicht löschen: Meine Chancen', exact: true }).click()
   await dialog.getByRole('button', { name: 'Ansicht löschen', exact: true }).click()
   await visible('Ansicht gelöscht')
   await click('Filter zurücksetzen')
 
-  await verifyLayout(page)
+  await verifyLayout(page, 'Keyword organization')
   await page.setViewportSize({ width: 375, height: 815 })
-  await verifyLayout(page)
+  await verifyLayout(page, 'Keyword organization mobile')
   clean()
 })
 
@@ -295,7 +298,7 @@ await test('example keyword library, mobile details, and matrix view remain resp
   await click('Keyword-Datenbank')
   await visible('Beispiel · alpenrad.de')
   await visible('192.390')
-  await verifyLayout(page)
+  await verifyLayout(page, 'Keyword library example')
   await page.setViewportSize({ width: 375, height: 815 })
   await click('Details zu e-bike kaufen')
   await page.locator('.kl-more').getByText('Veröffentlicht', { exact: true }).waitFor()

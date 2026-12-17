@@ -66,7 +66,7 @@ function message(
 }
 
 await test('asset requests accept only stored safe static image, script and stylesheet paths', () => {
-  assert.equal(assetRequestLimit, 8)
+  assert.equal(assetRequestLimit, 500)
   assert.equal(RelationProofPath, ProofPath)
   assert.equal(RelationAssetPath, AssetPath)
   for (const path of [
@@ -186,8 +186,9 @@ await test('asset responses close after the headers and never expose a body or L
     await assert.rejects(readResponse(message('text/html', '', {}, status), false, 'asset'), {
       message: 'unsupported',
     })
-  // Unchanged for pages: a redirect without a single Location is refused.
-  await assert.rejects(readResponse(message('text/html', '', {}, 301), false), { message: 'denied' })
+  // For pages a redirect without a single Location is a broken redirect of that
+  // page (rule set 7), stored as a failed page instead of ending the run.
+  await assert.rejects(readResponse(message('text/html', '', {}, 301), false), { message: 'redirect' })
 })
 
 await test('asset jobs are denied before any contact without a valid approval or permit', async () => {
@@ -252,7 +253,12 @@ await test('the gateway reports one status per file, never follows a redirect or
     asset: true,
   })
   // Rate limiting stays unmeasured, never a success or a missing file. The host pauses.
-  assert.deepEqual(await at('/static/app.js'), { ok: false, reason: 'throttled', retryAfter: 2000 })
+  assert.deepEqual(await at('/static/app.js'), {
+    ok: false,
+    reason: 'throttled',
+    retryAfter: 2000,
+    status: 429,
+  })
   assert.deepEqual(calls, [
     { path: '/robots.txt' },
     { path: '/static/logo.png', resource: 'asset' },

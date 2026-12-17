@@ -34,10 +34,12 @@ export { auditPageLimit, unverifiedPageLimit, defaultPageLimit, pageLimitChoices
 // JavaScript rendering samples templates. Each page may take the full renderer
 // time limit plus its script requests at one per second, so keep it small.
 export const renderPageLimit = 10
-// One public request per second plus robots refreshes and analysis. The owner
-// window of a confirmed run covers this budget. Mirrored in jobs.run_budget().
+// Five minutes plus three seconds per page: enough for slow hosts, retries and a
+// robots.txt crawl delay of up to about three seconds (5,000 pages: 4 h 15 min).
+// The owner window of a confirmed run covers this budget. Mirrored in
+// jobs.run_budget() (crawl_leniency.sql).
 export function auditRunBudget(input: { pageLimit: number; render?: true | undefined }) {
-  return input.render ? 30_000 + 30_000 * input.pageLimit : 90_000 + 1_500 * input.pageLimit
+  return input.render ? 30_000 + 30_000 * input.pageLimit : 300_000 + 3_000 * input.pageLimit
 }
 const PageLimit = z.int().min(1).max(auditPageLimit)
 export const StartInput = z.strictObject({
@@ -433,3 +435,10 @@ export const Dashboard = z.strictObject({
   view: Site.shape.accessRevision.optional(),
 })
 export type Dashboard = z.infer<typeof Dashboard>
+
+// What a run still stores (audit_retention_tiers.sql). full: everything.
+// reduced: pages, findings and link metrics (depth, authority, linking pages),
+// but no single links, link labels or link comparisons. none: the run summary
+// for trend charts only. Absent from a server before that file.
+export const RunRetention = z.enum(['full', 'reduced', 'none'])
+export type RunRetention = z.infer<typeof RunRetention>

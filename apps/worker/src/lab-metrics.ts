@@ -110,8 +110,11 @@ export function labBrowser(value = process.env.CF_LAB_BROWSER) {
 // Per page, including load and the wait for a quiet main thread.
 export function labTimeout(value = process.env.CF_LAB_TIMEOUT) {
   const chosen = Number(value)
-  return Number.isInteger(chosen) && chosen >= 10_000 && chosen <= 120_000 ? chosen : 45_000
+  return Number.isInteger(chosen) && chosen >= 10_000 && chosen <= 120_000 ? chosen : 30_000
 }
+// A whole lab run ends after this much time per sampled page. Pages left over
+// are stored as interrupted and the run as partial.
+export const labRunPerPage = 35_000
 
 const observer = `(() => {
   const lab = { lcp: null, shifts: [], long: [], fcp: null }
@@ -534,7 +537,7 @@ async function measurePage(
 
 export type LabRun = {
   browser: string | null
-  state: Exclude<LabState, 'pending' | 'disabled'>
+  state: Exclude<LabState, 'pending' | 'queued' | 'running' | 'disabled'>
   pages: [string, LabResult][]
 }
 // Measures the paths one after another in fresh contexts of one browser. A failure
@@ -543,7 +546,14 @@ export async function measureLab(
   origin: string,
   paths: readonly string[],
   signal: AbortSignal,
-  options: { executable: string; timeout?: number; resolve?: Resolve; contact?: string | undefined },
+  options: {
+    executable: string
+    timeout?: number
+    resolve?: Resolve
+    contact?: string | undefined
+    // Receives each page result at once, so progress is visible while measuring.
+    onPage?: ((path: string, result: LabResult) => Promise<unknown>) | undefined
+  },
 ): Promise<LabRun> {
   const failAll = (reason: LabFailure): LabRun => ({
     browser: null,
@@ -604,11 +614,16 @@ export async function measureLab(
       (options.contact ? '+mailto:' + options.contact : 'owner-initiated site audit') +
       ')'
     const pages: [string, LabResult][] = []
+    const deadline = Date.now() + labRunPerPage * paths.length
+    let cut = false
     for (const path of paths) {
-      const result = signal.aborted
-        ? ({ state: 'failed', reason: 'interrupted' } as const)
-        : await measurePage(cdp, url.origin, path, options.timeout ?? labTimeout(), signal, agent)
+      cut ||= Date.now() >= deadline
+      const result =
+        signal.aborted || cut
+          ? ({ state: 'failed', reason: 'interrupted' } as const)
+          : await measurePage(cdp, url.origin, path, options.timeout ?? labTimeout(), signal, agent)
       pages.push([path, result])
+      await options.onPage?.(path, result)?.catch(() => undefined)
     }
     await cdp.send('Browser.close').catch(() => undefined)
     const measured = pages.filter(([, r]) => r.state === 'measured').length
@@ -616,7 +631,7 @@ export async function measureLab(
       browser: version.product.slice(0, 80),
       state: signal.aborted
         ? 'interrupted'
-        : measured === pages.length
+        : measured === pages.length && !cut
           ? 'measured'
           : measured
             ? 'partial'
@@ -686,10 +701,18 @@ export async function storePerformance(
     const sample = rules.labSample([...capture.pages.keys()], result.pages)
     const task = (queue = queue
       .then(async () => {
-        const lab = await measureLab(capture.origin, sample, signal, {
-          executable,
-          contact: process.env.CF_CRAWL_CONTACT,
-        })
+        // A newer run of the same website may have superseded this one while it waited.
+        const reused = await auditPerformance.startLab(db, operationId, effectId, sample)
+        if (!reused) return
+        const missing = sample.filter((path) => !reused.includes(path))
+        const lab = missing.length
+          ? await measureLab(capture.origin, missing, signal, {
+              executable,
+              contact: process.env.CF_CRAWL_CONTACT,
+              onPage: (path, page) =>
+                auditPerformance.storeLabPage(db, operationId, effectId, path, page),
+            })
+          : { browser: null, state: 'measured' as const, pages: [] }
         await auditPerformance.storeLab(db, operationId, effectId, lab)
       })
       .catch(onError))

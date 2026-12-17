@@ -273,6 +273,9 @@ export function LabDetail({ detail }: { detail: LabMeasurement }) {
 export function PagePerformance({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
   const { t } = usePage()
   const query = usePerformance(auditId, { part: 'page', urlId })
+  // Shared with the performance tab. Without a lab browser no page is sampled.
+  const summary = usePerformance(auditId, { part: 'summary' })
+  const disabled = summary.data?.summary.lab.state === 'disabled'
   // Runs before the performance record answer not found. They keep the other blocks.
   if (query.error instanceof RequestError && query.error.code === 'not_found') return null
   if (!query.data) return <QueryState query={query} />
@@ -287,7 +290,7 @@ export function PagePerformance({ auditId, urlId }: { auditId: AuditId; urlId: U
         detail?.state === 'failed' ? (
           <Badge tone="amber">{t(`pfFail_${detail.reason}`)}</Badge>
         ) : (
-          <span className="sub">{t('pfNotSampled')}</span>
+          <span className="sub">{t(disabled ? 'pfState_disabled' : 'pfNotSampled')}</span>
         )
       }
     >

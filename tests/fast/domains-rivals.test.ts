@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
-import { Comparison } from '@crawlfoundry/contracts/keywords'
+import { Comparison, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { matrixRows } from '../../apps/web/src/domains-matrix-data.ts'
 import { comparisonGroup, overviewRivals } from '../../apps/web/src/domains-rival-data.ts'
 import { snapshotComparison } from '../../apps/web/src/domains-snapshot-data.ts'
@@ -56,8 +56,13 @@ const previous = DomainSnapshot.parse({
   ],
 })
 
-await test('comparison links contain at most five distinct public hosts without nested scopes', () => {
-  const selection = [shop, guide, 'a.example', 'b.example', 'c.example']
+// A comparison link holds as many competitors as the page can show (rivalLimit).
+await test('comparison links contain at most rivalLimit distinct public hosts without nested scopes', () => {
+  const selection = [
+    shop,
+    guide,
+    ...Array.from({ length: rivalLimit - 2 }, (_, i) => 'rival' + i + '.example'),
+  ]
   assert.deepEqual(comparisonGroup(selection.join(',').toUpperCase(), own), selection)
   for (const invalid of [
     '',
@@ -65,7 +70,7 @@ await test('comparison links contain at most five distinct public hosts without 
     'blog.garten.example',
     shop + ',' + shop,
     shop + ',blog.' + shop,
-    selection.join(',') + ',d.example',
+    selection.join(',') + ',extra.example',
     '127.0.0.1',
     'intranet.internal',
     'https://shop.example/',

@@ -48,7 +48,7 @@ await test('stored run figures keep statistics and comparisons after page detail
   const ask = (query: Record<string, string>) =>
     getAuditStats(t.app, actor, { workspaceId: a }, AuditStatsQuery.parse(query))
 
-  // Every run keeps its figures. Only the last three complete runs keep pages.
+  // Every run keeps its figures. The fourth newest keeps pages without single links.
   const series = await ask({ part: 'series' })
   assert.ok(series.part === 'series')
   assert.deepEqual(
@@ -57,7 +57,7 @@ await test('stored run figures keep statistics and comparisons after page detail
       [fourth, true, 4],
       [third, true, 4],
       [second, true, 4],
-      [first, false, 4],
+      [first, true, 4],
     ],
   )
   const oldest = await ask({ part: 'run', auditId: first })
@@ -99,7 +99,23 @@ await test('stored run figures keep statistics and comparisons after page detail
     ['/c', '/d'],
   )
 
-  // Older runs compare by their stored counts only.
+  // A reduced run keeps its findings, so page level changes remain.
+  const reduced = await ask({ part: 'compare', before: first, after: fourth })
+  assert.ok(reduced.part === 'compare' && reduced.pages)
+  assert.equal(reduced.before.retention, 'reduced')
+  // Beyond ten runs only the stored counts remain. Simulate that for the oldest.
+  await t.admin.query('DELETE FROM data.audit_page WHERE audit_id=$1', [first])
+  const summary = await ask({ part: 'series' })
+  assert.ok(summary.part === 'series')
+  assert.deepEqual(
+    summary.runs.map((r) => [r.details, r.retention]),
+    [
+      [true, 'full'],
+      [true, 'full'],
+      [true, 'full'],
+      [false, 'none'],
+    ],
+  )
   const counts = await ask({ part: 'compare', before: first, after: fourth })
   assert.ok(counts.part === 'compare')
   assert.equal(counts.pages, null)

@@ -10,7 +10,6 @@ import { sourceRoutes } from './routes/sources.ts'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
-import { serveStatic } from '@hono/node-server/serve-static'
 import type { Database } from '@crawlfoundry/database'
 import { admitMarketSeries, admitRankings, digest, Fault, needsSetup } from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
@@ -36,11 +35,13 @@ import { connectTestRoutes } from './routes/connect-test.ts'
 import type { ConnectTest } from '@crawlfoundry/core'
 import { settingsRoutes } from './routes/settings.ts'
 import { mailRoutes } from './routes/mail.ts'
+import { automationRoutes } from './routes/automation.ts'
 import { mailKey } from '@crawlfoundry/core/mail'
 import { events } from './events.ts'
 import { mcp } from './mcp.ts'
 import { oauthEndpoints } from './oauth.ts'
 import { oauthApiRoutes } from './routes/oauth.ts'
+import { webFiles } from './static.ts'
 
 export type ServerOptions = {
   db: Database
@@ -256,6 +257,13 @@ export async function createApp(options: ServerOptions) {
   app.route('/', sourceRoutes(services, sources))
   app.route('/', googleRoutes(services, google))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
+  app.route(
+    '/',
+    automationRoutes(
+      services,
+      () => (connect?.side === 'local' ? connect.rates : options.providers?.keywordRates),
+    ),
+  )
   app.get('/api/v1/google/callback', async (c) => {
     try {
       const args = new URL(c.req.url).searchParams
@@ -307,10 +315,10 @@ export async function createApp(options: ServerOptions) {
     return c.body(null, 204)
   })
   if (webRoot) {
-    app.get('/assets/*', serveStatic({ root: options.assetRoot ?? webRoot }))
-    const index = serveStatic({ root: webRoot, path: 'index.html' })
-    app.get('/', index)
-    app.get('/index.html', index)
+    const web = webFiles(webRoot, options.assetRoot)
+    app.get('/assets/*', web.asset)
+    // Registered last: every other GET outside the reserved paths opens the app.
+    app.get('*', web.shell)
   }
   // Only this process holds the local encryption key and provider configuration.
   // The worker delivers opaque due IDs, never a user's credentials.

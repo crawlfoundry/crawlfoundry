@@ -175,4 +175,40 @@ export const ruleGuidance: Record<Rule, readonly [title: string, guidance: strin
     'Add the missing required fields to the JSON-LD.',
   ],
   structured_untyped: ['Structured data without type', 'Give each JSON-LD block a suitable @type.'],
+  hsts_missing: [
+    'HSTS header missing',
+    'Send Strict-Transport-Security with a max-age of at least six months, so browsers only use https://.',
+  ],
+  security_headers: [
+    'Security headers missing',
+    'Add Content-Security-Policy, X-Frame-Options or frame-ancestors, X-Content-Type-Options: nosniff and Referrer-Policy at the server or CDN.',
+  ],
+  response_slow: [
+    'Slow server response',
+    'The first byte took more than 800 ms. Check caching, the server load and slow database queries.',
+  ],
+  response_very_slow: [
+    'Very slow server response',
+    'The first byte took more than 1.8 seconds. Cache the page or speed up the server before other performance work.',
+  ],
+  viewport_missing: [
+    'Viewport missing',
+    'Add <meta name="viewport" content="width=device-width, initial-scale=1"> so the page fits mobile screens.',
+  ],
+  sitemap_missing: [
+    'Indexable page missing from the sitemap',
+    'Add the page to the XML sitemap, or set it to noindex if it should not be found.',
+  ],
+  links_dead_end: [
+    'Page without internal links',
+    'Link from this page to related pages, at least to a parent or overview page.',
+  ],
+  content_short: [
+    'Little text',
+    'Check whether the page answers its question. Add helpful text or merge it with a related page.',
+  ],
+  content_script_only: [
+    'Text only after JavaScript',
+    'Deliver the main text in the HTML, for example with server-side rendering, so search engines see it without scripts.',
+  ],
 }

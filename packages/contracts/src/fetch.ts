@@ -8,9 +8,14 @@ export const auditPageLimit = 5000
 export const unverifiedPageLimit = 100
 // A new crawl covers the whole website up to the instance limit.
 export const defaultPageLimit = auditPageLimit
-// The largest HTML document a crawl reads, in UTF-8 bytes. Larger answers are
-// skipped as oversize. Sitemaps, scripts and uploads keep their own 512 KiB bound.
-export const pageHtmlBytes = 2_097_152
+// The largest HTML document a crawl reads, in UTF-8 bytes after decompression.
+// Larger answers are skipped as oversize. Scripts and uploads keep 512 KiB.
+export const pageHtmlBytes = 8_388_608
+// A sitemap file may hold the protocol's 50 MiB uncompressed. The gateway passes
+// only its <loc> entries on, within pageHtmlBytes.
+export const sitemapBytes = 52_428_800
+// Bytes of status line, headers and body as received for one page.
+export const transferLimit = pageHtmlBytes + 65_536
 export const pageLimitChoices = [25, 50, 100, 250, 500, 1000, 2500, 5000] as const
 
 function siteOrigin(protocol: 'http:' | 'https:', hostAllowed: (host: string) => boolean) {
@@ -88,9 +93,13 @@ export const verificationDigest = z.string().regex(/^[0-9a-f]{64}$/)
 // Scope one audit to clean public paths. Exclude query strings, encoded separators,
 // credentials and long opaque path segments from stored and displayed evidence.
 // A token is one piece of 40 or more ASCII letters and digits between separators
-// (- / . _ ~) or a dotted JWT. Long slugs of hyphenated words stay valid. Digit,
-// hex and UUID segments below remain blocked. apps/server/src/tracker.ts mirrors this.
-const opaquePiece = /[a-zA-Z0-9]{40}|eyJ[\w-]+\.[\w-]+\./
+// (- / . _ ~ and the allowed punctuation) or a dotted JWT. Long slugs of hyphenated
+// words, digit runs (EAN, GTIN, dates), hex below 40 characters and UUIDs are normal
+// product and article ids and stay valid (rule set 7). Readable punctuation
+// + , : @ ( ) [ ] is allowed. apps/server/src/tracker.ts keeps the stricter
+// visitor rule on purpose, see there.
+export const opaquePiece = /[a-zA-Z0-9]{40}|eyJ[\w-]+\.[\w-]+\./
+const emailPiece = /[^/@]@[^/@]+\.[^/@]/u
 export const PagePath = z
   .string()
   .max(600)
@@ -99,15 +108,16 @@ export const PagePath = z
       return false
     try {
       const path = decodeURIComponent(value)
-      if (!/^\/[\p{L}\p{M}\p{N}._~/-]*$/u.test(path) || opaquePiece.test(path)) return false
+      if (!/^\/[\p{L}\p{M}\p{N}._~/+,:@()[\]-]*$/u.test(path) || opaquePiece.test(path)) return false
+      // @ is allowed for handles like /@team, never for an e-mail address.
+      if (emailPiece.test(path)) return false
       if (
         path
           .split('/')
-          .some(
-            (s) =>
-              /^(?:admin|wp-admin|wp-login\.php|login|logout|password|reset|reset[-_]password|invite|token|key|verify|auth|oauth|confirm|recover|unsubscribe|session|account|private|api|access[-_]token)$/i.test(
-                s,
-              ) || /\d{12}|[a-f0-9]{20}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(s),
+          .some((s) =>
+            /^(?:admin|wp-admin|wp-login\.php|login|logout|password|reset|reset[-_]password|invite|token|key|verify|auth|oauth|confirm|recover|unsubscribe|session|account|private|api|access[-_]token)$/i.test(
+              s,
+            ),
           )
       )
         return false
@@ -116,13 +126,78 @@ export const PagePath = z
       return false
     }
   })
+// Page URLs keep their query from rule set 8 on. The query is normalized: tracking
+// parameters (utm_*, gclid, fbclid, msclkid, mc_cid, mc_eid, _ga, ref) and session
+// ids (sid, session, sessionid, PHPSESSID, JSESSIONID) are
+// removed. Parameters that carry credentials (token, key, auth and similar names)
+// and values that look like a token, JWT, e-mail address or URL refuse the whole
+// URL, so it is never requested or stored. The rest is sorted by name and value
+// and percent-encoded, a fragment is dropped.
+export const queryVariantLimit = 50
+const trackingParameter = /^(?:utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid|_ga|ref)$/i
+const sessionParameter = /^(?:sid|session|sessionid|phpsessid|jsessionid)$/i
+const secretParameter =
+  /^(?:token|key|auth|(?:access|auth|api|csrf|xsrf|refresh|bearer|id)[-_]?tokens?|tokens|sessid|(?:api|access|private|secret)[-_]?keys?|secrets?|passw(?:or)?ds?|pwd|credentials?|signatures?|sig|jwt|code|state|nonce|email|e-mail|mail)$/i
+const queryBytes = 300
+const queryParameters = 20
+// '' without parameters, undefined when the URL must not be used.
+export function pageQuery(search: string): string | undefined {
+  const raw = search.startsWith('?') ? search.slice(1) : search
+  if (!raw) return ''
+  if (raw.length > 2048 || /\p{Cc}|#/u.test(raw)) return undefined
+  try {
+    const kept: [string, string][] = []
+    for (const [name, value] of new URLSearchParams(raw)) {
+      if (!name || trackingParameter.test(name) || sessionParameter.test(name)) continue
+      if (
+        secretParameter.test(name) ||
+        !name.isWellFormed() ||
+        !value.isWellFormed() ||
+        /\p{Cc}/u.test(name + value) ||
+        opaquePiece.test(name + ' ' + value) ||
+        emailPiece.test(value) ||
+        /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+      )
+        return undefined
+      kept.push([name, value])
+    }
+    if (kept.length > queryParameters) return undefined
+    kept.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0))
+    const query = kept
+      .map(([name, value]) => encodeURIComponent(name) + '=' + encodeURIComponent(value))
+      .join('&')
+    return query.length > queryBytes ? undefined : query
+  } catch {
+    return undefined
+  }
+}
+// A page of a crawl: a PagePath with an optional normalized query.
+// 600 characters in all, like a plain path, so every stored path keeps its bound.
+export const CrawlPath = z
+  .string()
+  .max(600)
+  .refine((value) => {
+    const at = value.indexOf('?')
+    if (at < 0) return PagePath.safeParse(value).success
+    const query = value.slice(at + 1)
+    return PagePath.safeParse(value.slice(0, at)).success && query !== '' && pageQuery(query) === query
+  })
+export type CrawlPath = z.infer<typeof CrawlPath>
+// The path part of a crawl path, for scope rules, folders and templates.
+export function pathOnly(path: string) {
+  const at = path.indexOf('?')
+  return at < 0 ? path : path.slice(0, at)
+}
 // Evidence contains only short local paths. Never truncate a URL into a different URL.
-export const ProofPath = PagePath.max(160).refine((path) => !/\/(?:\.|%2e|\/)/i.test(path))
+export const ProofPath = CrawlPath.refine(
+  (path) => path.length <= 160 && !/\/(?:\.|%2e|\/)/i.test(pathOnly(path)),
+)
 // New asset evidence also omits paths with a private, token, session or key word in
 // any decoded part between separators or path segments. Such a file is still counted.
 const sensitivePart =
   /^(?:private|(?:access|auth|api|csrf|xsrf|refresh|bearer)?tokens?|sessions?(?:id)?|sessid|(?:api|access|private|secret)?keys?|secrets?|passw(?:or)?ds?|credentials?|auth|signatures?|jwt)$/i
 export const AssetPath = ProofPath.refine((path) => {
+  if (path.includes('?')) return false
   try {
     return !decodeURIComponent(path)
       .split(/[/._~-]+/)
@@ -141,9 +216,11 @@ export type AssetRequestPath = z.infer<typeof AssetRequestPath>
 export function assetKey(path: string) {
   return decodeURIComponent(path).normalize('NFC')
 }
-// At most this many distinct files per run, all within one bounded window.
-export const assetRequestLimit = 8
-export const assetRequestWindow = 12_000
+// At most this many distinct files per run, all within one bounded window. The
+// requests share the host pool and its pace, so the window allows one per second
+// at the slowest polite rate plus a margin.
+export const assetRequestLimit = 500
+export const assetRequestWindow = 600_000
 
 // An image preview requests one stored raster image of a run. SVG is refused because
 // it can carry script and external references. The bytes pass through memory only.
@@ -196,8 +273,8 @@ export type CrawlScope = z.infer<typeof CrawlScope>
 // The homepage is the only seed. Include rules select HTML paths, exclusions
 // also cover optional resources. Never treat /shopper as a child of /shop.
 export function withinCrawl(scope: CrawlScope | undefined, path: string, resource = false) {
-  if (!scope || path === '/') return true
-  const local = decodeURIComponent(path).normalize('NFC')
+  if (!scope || pathOnly(path) === '/') return true
+  const local = decodeURIComponent(pathOnly(path)).normalize('NFC')
   if (local.includes('//')) return false
   const matches = (entry: string) => {
     const wanted = entry.normalize('NFC')
@@ -205,18 +282,20 @@ export function withinCrawl(scope: CrawlScope | undefined, path: string, resourc
   }
   return !scope.exclude?.some(matches) && (resource || !scope.include || scope.include.some(matches))
 }
-const Resource = z.enum(['script', 'sitemap', 'asset', 'image']).optional()
-// Only renderer scripts and sitemaps may lie outside the include rules. Pages and
-// asset status requests stay within them. Exclusions always apply.
+// 'robots' returns the Sitemap lines of the robots.txt the gateway already read.
+const Resource = z.enum(['script', 'sitemap', 'asset', 'image', 'robots']).optional()
+// Only renderer scripts, sitemaps and the robots.txt sitemap list may lie outside
+// the include rules. Pages and asset status requests stay within them.
 export function includeExempt(resource: z.infer<typeof Resource>) {
-  return resource === 'script' || resource === 'sitemap'
+  return resource === 'script' || resource === 'sitemap' || resource === 'robots'
 }
 
 export const FetchJob = z
   .strictObject({
     run: z.uuid(),
     origin: z.string().min(1).max(280),
-    path: PagePath,
+    // Pages may carry a normalized query. Resources never do.
+    path: CrawlPath,
     binding: z.union([HttpsBinding, PublicHttpsBinding]).optional(),
     verification: verificationDigest.optional(),
     // 'asset' reads only the HTTP status of one stored static file. 'image' reads the
@@ -238,8 +317,11 @@ export const FetchJob = z
               ? ImageRequestPath.safeParse(path).success && !scope
               : resource === 'script'
                 ? /\.m?js$/i.test(path)
-                : /\.xml$/i.test(path))) &&
-        localLink(path, origin, '/') === path &&
+                : resource === 'robots'
+                  ? path === '/robots.txt'
+                  : // A sitemap may have any local path robots.txt names.
+                    path !== '/robots.txt')) &&
+        (resource ? localLink(path, origin, '/') : pageLink(path, origin, '/')) === path &&
         withinCrawl(scope, path, includeExempt(resource))),
   )
 export type FetchJob = z.infer<typeof FetchJob>
@@ -265,10 +347,28 @@ export const ContentSecurityPolicies = z
   .min(1)
   .max(1024)
   .refine((fields) => fields.join('').length <= 16384)
-// Polite parallel requests to one approved public host. The gateway enforces the
-// pool and a token bucket of the same number of requests per second. Operators
-// choose 2 to 4 with CF_CRAWL_CONNECTIONS. Rate limits halve it at runtime.
-export const crawlConnections = { minimum: 2, standard: 3, maximum: 4 } as const
+// Polite parallel requests to one approved public host. Operators choose 2 to 6
+// with CF_CRAWL_CONNECTIONS. Rate limits halve it at runtime.
+export const crawlConnections = { minimum: 2, standard: 3, maximum: 6 } as const
+// Requests per second to one approved public host. A run starts at
+// CF_CRAWL_RATE (standard 3) and rises by one after a series of fast, error-free
+// answers up to CF_CRAWL_RATE_MAX (standard 5 for a self-hosted installation,
+// the hosted service sets 8). A 429 or 503 halves it, a slow answer returns it to
+// the start rate, and a Crawl-delay or Request-rate in robots.txt always binds.
+export const crawlRate = { minimum: 1, standard: 3, ceiling: 5, maximum: 10 } as const
+export function hostRate(start?: string, ceiling?: string) {
+  const pick = (value: string | undefined, fallback: number) => {
+    const chosen = Number(value)
+    return value &&
+      Number.isInteger(chosen) &&
+      chosen >= crawlRate.minimum &&
+      chosen <= crawlRate.maximum
+      ? chosen
+      : fallback
+  }
+  const first = pick(start, crawlRate.standard)
+  return { start: first, ceiling: Math.max(first, pick(ceiling, crawlRate.ceiling)) }
+}
 export function hostConnections(value?: string) {
   const chosen = Number(value)
   return Number.isInteger(chosen) &&
@@ -286,7 +386,7 @@ export const throttlePauseLimit = 120_000
 // ttfb: milliseconds from sending the request to the response headers, the
 // connection included. transferred: bytes of the status line, header block and
 // body as received. The gateway asks for identity encoding, so the body counts
-// as many bytes as the stored HTML size.
+// as many bytes as the stored HTML size unless the server compressed it anyway.
 export const responseValueLimit = 200
 const headerValue = z
   .string()
@@ -306,7 +406,7 @@ export const responseHeaders = {
 } as const
 export const PageResponse = z.strictObject({
   ttfb: z.int().min(0).max(86_400_000),
-  transferred: z.int().min(0).max(2_097_152),
+  transferred: z.int().min(0).max(transferLimit),
   type: headerValue.optional(),
   cache: headerValue.optional(),
   etag: headerValue.optional(),
@@ -322,7 +422,7 @@ export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({
       ok: z.literal(true),
-      path: PagePath,
+      path: CrawlPath,
       status: z.int().min(200).max(599),
       redirects: z.int().min(0).max(5),
       html: z.string().max(pageHtmlBytes),
@@ -371,9 +471,15 @@ export const Fetched = z.discriminatedUnion('ok', [
       retryAfter: z.int().min(0).max(throttlePauseLimit).optional(),
       // The wait comes from the host's pace, not from a rate limit answer.
       paced: z.literal(true).optional(),
+      // The rate limit answer of this path, so a path that keeps refusing can be
+      // stored as an error page instead of stopping the run.
+      status: z.union([z.literal(429), z.literal(503)]).optional(),
     })
     .refine(
-      (v) => (v.reason === 'throttled') === (v.retryAfter !== undefined) && (!v.paced || !!v.retryAfter),
+      (v) =>
+        (v.reason === 'throttled') === (v.retryAfter !== undefined) &&
+        (!v.paced || !!v.retryAfter) &&
+        (!v.status || (v.reason === 'throttled' && !v.paced)),
     ),
 ])
 export type Fetched = z.infer<typeof Fetched>
@@ -389,4 +495,24 @@ export function localLink(value: string, origin: string, base: string) {
     return undefined
   const path = PagePath.safeParse(parsed.pathname).data
   return path && decodeURIComponent(path).toLowerCase() !== verificationPath ? path : undefined
+}
+// A page of the same origin with its normalized query (pageQuery). Undefined for
+// another origin, credentials, private paths and queries with a secret.
+export function pageLink(value: string, origin: string, base: string) {
+  if (!value || value.length > 2048 || /\p{Cc}|\\/u.test(value)) return undefined
+  const parsed = URL.parse(value, origin + base)
+  if (!parsed || parsed.origin !== origin || parsed.username || parsed.password) return undefined
+  const path = PagePath.safeParse(parsed.pathname).data
+  if (!path || decodeURIComponent(path).toLowerCase() === verificationPath) return undefined
+  const query = pageQuery(parsed.search)
+  if (query === undefined) return undefined
+  return query ? path + '?' + query : path
+}
+// A script, stylesheet or image of the same origin. A cache-busting query such as
+// ?v=3 or ?dpl=… and a fragment are cut, the path stays. The query is never stored,
+// so a token in it never reaches evidence. Pages keep the strict localLink.
+export function localAsset(value: string, origin: string, base: string) {
+  if (!value || value.length > 2048 || /\p{Cc}|\\/u.test(value)) return undefined
+  const cut = value.search(/[?#]/)
+  return localLink(cut < 0 ? value : value.slice(0, cut), origin, base)
 }

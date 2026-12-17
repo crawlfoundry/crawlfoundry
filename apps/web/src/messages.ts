@@ -53,8 +53,10 @@ import { siteTransferMessages } from './site-transfer-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
+import { automationMessages } from './automation-messages.ts'
 export const messages = {
   ...refreshMessages,
+  ...automationMessages,
   ...operatorMessages,
   ...organizationMessages,
   ...overviewMessages,

@@ -1,12 +1,14 @@
-import { ruleSeverity, type Observations, type Rule } from '@crawlfoundry/contracts/evidence'
+import { Rule, ruleSeverity, type Observations } from '@crawlfoundry/contracts/evidence'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
+import { pathOnly } from '@crawlfoundry/contracts/fetch'
 
 // Derived page values for the page explorer, the page detail and the agent copy.
 // Everything here reads stored observations only and never guesses a value.
 
-// Path segments below the host. "/" is 0, "/a/" and "/a.html" are 1.
+// Path segments below the host. "/" is 0, "/a/" and "/a.html" are 1. A query
+// never adds a level.
 export function urlDepth(path: string) {
-  return path.split('/').filter(Boolean).length
+  return pathOnly(path).split('/').filter(Boolean).length
 }
 
 export type Indexability = 'indexable' | 'noindex' | 'canonicalized' | 'error' | 'unknown'
@@ -93,6 +95,15 @@ const ruleGroup = {
   jsonld_malformed: 'structured',
   structured_fields: 'structured',
   structured_untyped: 'structured',
+  hsts_missing: 'crawl',
+  security_headers: 'crawl',
+  response_slow: 'crawl',
+  response_very_slow: 'crawl',
+  sitemap_missing: 'crawl',
+  viewport_missing: 'content',
+  links_dead_end: 'links',
+  content_short: 'content',
+  content_script_only: 'content',
 } as const satisfies Record<Rule, string>
 export type CheckGroup = (typeof ruleGroup)[Rule]
 export const checkGroupOrder: readonly CheckGroup[] = [
@@ -103,6 +114,12 @@ export const checkGroupOrder: readonly CheckGroup[] = [
   'international',
   'structured',
 ]
+// Rule set 9 added the rules from hsts_missing on. An older run never checked them,
+// so they neither pass nor fail there.
+const ninth = Rule.options.indexOf('hsts_missing')
+export function ruleChecked(rule: Rule, version: number | null) {
+  return version === null || version >= 9 || Rule.options.indexOf(rule) < ninth
+}
 export function checkGroupRules(group: CheckGroup): Rule[] {
   return (Object.keys(ruleGroup) as Rule[]).filter((rule) => ruleGroup[rule] === group)
 }

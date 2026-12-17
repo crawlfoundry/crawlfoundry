@@ -55,6 +55,9 @@ await test('local language evidence distinguishes unresolved targets from measur
     { lang: 'de', path: '/old', state: 'redirect' },
     { lang: 'fr', path: '/fr', state: 'noindex', missingReturn: true },
     { lang: 'it', path: '/it', state: 'missing' },
+    // Rule set 7 lists every alternate, unmeasured ones after the failures.
+    { lang: 'es', path: '/missing', state: 'open' },
+    { lang: 'pt', path: '/absent', state: 'open' },
   ])
 })
 
@@ -101,7 +104,8 @@ await test('asset and language samples obey include and exclude paths, redact al
   assert.deepEqual(r?.assets, [
     { kind: 'style', path: '/docs/a.css' },
     { kind: 'script', path: '/docs/a.js' },
-    { kind: 'image', path: '/docs/a.png', alt: 'present', width: 100, height: 80, lazy: true },
+    // The cache query is cut, so ?q=private is the same file. Its missing alt text wins.
+    { kind: 'image', path: '/docs/a.png', alt: 'missing', width: null, height: null, lazy: false },
     { kind: 'image', path: '/docs/b.png', alt: 'missing', width: null, height: null, lazy: false },
   ])
   assert.doesNotMatch(
@@ -198,8 +202,11 @@ await test('legacy observations remain readable and invalid evidence is rejected
   ]) {
     assert.equal(PageRelations.safeParse({ assets: [{ kind: 'style', path }] }).success, false)
   }
-  assert.equal(
-    PageRelations.safeParse({ assets: Array(5).fill({ kind: 'script', path: '/a.js' }) }).success,
-    false,
-  )
+  // Rule set 7: 50 per kind. A 51st script is refused even beside other kinds.
+  const scripts = (n: number) => Array.from({ length: n }, () => ({ kind: 'script', path: '/a.js' }))
+  const styles = Array.from({ length: 50 }, () => ({ kind: 'style', path: '/a.css' }))
+  assert.ok(PageRelations.safeParse({ assets: [...scripts(50), ...styles] }).success)
+  assert.equal(PageRelations.safeParse({ assets: scripts(51) }).success, false)
+  assert.ok(PageRelations.safeParse({ alternates: [{ path: '/', lang: 'de', state: 'self' }] }).success)
+  assert.ok(PageRelations.safeParse({ alternates: [{ path: '/en', lang: 'en', state: 'ok' }] }).success)
 })

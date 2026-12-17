@@ -23,6 +23,7 @@ import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
 import { CrawlLive, CrawlRun, LiveLine } from './audit-crawl.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
+import { AutomationHeadControl } from './automation-tool.tsx'
 
 function AuditFindingList({ result }: { result: AuditSummary }) {
   const { t, site, openSite } = usePage()
@@ -339,7 +340,12 @@ export function AuditPage() {
             ],
             change,
           }}
-          actions={<AuditActions state={start} result={result} />}
+          actions={
+            <>
+              <AutomationHeadControl tool="audit" compactOnly />
+              <AuditActions state={start} result={result} />
+            </>
+          }
           status={current?.status === 'running' && <LiveLine job={current} />}
         />
       )}

@@ -162,21 +162,22 @@ function Lab({
   const lab = summary.lab
   // Sample and profile belong to the score card, the browser only to its hover text.
   // Until the first page is measured the lab cards keep their place and show the progress.
+  const working = lab.state === 'pending' || lab.state === 'queued' || lab.state === 'running'
   if (!lab.measured)
-    return lab.state === 'disabled' ? null : (
+    return (
       <div className="ax-figures ax-page-figures pf-kpis pf-waiting">
-        <div className={'ax-figure ' + (lab.state === 'pending' ? 'blue' : 'amber')}>
+        <div
+          className={'ax-figure ' + (working ? 'blue' : lab.state === 'disabled' ? 'neutral' : 'amber')}
+        >
           <strong>
-            {lab.state === 'pending'
+            {working
               ? (lab.measured + lab.failed).toLocaleString(locale) +
                 ' / ' +
                 lab.pages.toLocaleString(locale)
               : '–'}
           </strong>
-          <span>{t(lab.state === 'pending' ? 'pfLabProgress' : `pfState_${lab.state}`)}</span>
-          {lab.state === 'pending' && (
-            <Meter value={lab.measured + lab.failed} total={lab.pages} tone="blue" />
-          )}
+          <span>{t(working ? 'pfLabProgress' : `pfState_${lab.state}`)}</span>
+          {working && <Meter value={lab.measured + lab.failed} total={lab.pages} tone="blue" />}
         </div>
         {labMetrics.map(([key, label]) => (
           <div key={key} className="ax-figure neutral">
@@ -691,10 +692,15 @@ function PageTable({
           value={table.lab ? 'lab' : 'all'}
           options={[
             { value: 'all', label: t('pfAllPages', { count: summary.pages }) },
-            {
-              value: 'lab',
-              label: t('pfLabPages', { count: summary.lab.measured + summary.lab.failed }),
-            },
+            // An installation without a lab browser has no lab pages to filter.
+            ...(summary.lab.state === 'disabled'
+              ? []
+              : [
+                  {
+                    value: 'lab' as const,
+                    label: t('pfLabPages', { count: summary.lab.measured + summary.lab.failed }),
+                  },
+                ]),
           ]}
           change={(value) =>
             change({
@@ -785,7 +791,17 @@ function PageTable({
                 const value = lab(row)
                 if (row.lab?.state === 'failed') return <Badge tone="amber">{t('pfFailedShort')}</Badge>
                 return value?.score != null ? (
-                  <span className={'pf-score ' + scoreTone(value.score)}>{value.score}</span>
+                  <span
+                    className={'pf-score ' + scoreTone(value.score)}
+                    // A measurement taken over from an earlier run names its time.
+                    title={
+                      value.measuredAt
+                        ? t('pfMeasuredAt', { date: displayDate(value.measuredAt, locale) })
+                        : undefined
+                    }
+                  >
+                    {value.score}
+                  </span>
                 ) : (
                   '–'
                 )
@@ -879,17 +895,29 @@ function FieldData({ source, canRefresh }: { source: SourceState['source']; canR
   const vitals = data?.vitals
   const metrics = vitals?.details ? VitalMetric.options : coreMetrics
   const first = vitals ? metrics.find((metric) => recorded(vitals, metric)) : undefined
-  if (!data || !vitals || !first || source?.restored || previousAccount(source))
-    return site.modules?.includes('monitoring') ? (
-      <Panel className="pf-quiet" title={t('auBrowserData')}>
+  if (!data || !vitals || !first || source?.restored || previousAccount(source)) {
+    if (!site.modules?.includes('monitoring')) return null
+    // Three states: no source, a source without Web Vitals yet, measurements (below).
+    const connected = !!source && !source.restored && !previousAccount(source)
+    return (
+      <Panel
+        className="pf-quiet"
+        title={t('auBrowserData')}
+        tools={
+          <Badge tone={connected ? 'blue' : 'neutral'}>
+            {t(connected ? 'pfFieldConnected' : 'pfFieldDisconnected')}
+          </Badge>
+        }
+      >
         <p className="sub">
-          {t(data ? 'auVitNoSamples' : 'auVitNoneHint')}{' '}
+          {t(connected ? 'auVitNoSamples' : 'auVitNoneHint')}{' '}
           <Button variant="link" onClick={() => openSite(site, '/uebersicht', { tab: 'besucher' })}>
-            {t(data ? 'auVitShow' : 'msMonitorSetup')}
+            {t(connected ? 'auVitShow' : 'msMonitorSetup')}
           </Button>
         </p>
       </Panel>
-    ) : null
+    )
+  }
   const selected = VitalMetric.safeParse(search.filter).data ?? first
   const period = measuredWindow(data.current)
   return (

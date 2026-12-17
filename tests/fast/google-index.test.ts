@@ -61,7 +61,7 @@ await test('an unsafe line rejects the entire inspection before URL normalizatio
     '/a%3Fb',
     '/a%23b',
     '/a\tb',
-    '/123456789012',
+    '/' + 'x'.repeat(40),
   ]) {
     assert.equal(inspect(origin + '/safe\n' + origin + path), undefined, path)
   }

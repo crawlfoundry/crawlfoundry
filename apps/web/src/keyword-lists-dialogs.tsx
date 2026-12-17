@@ -202,9 +202,6 @@ export function ListManagerDialog({
                 )
               }
             </ResultPanel>
-            <div className="actions end">
-              <Button onClick={close}>{t('close')}</Button>
-            </div>
           </>
         )}
         {view.kind === 'create' && (

@@ -9,6 +9,7 @@ import {
   MutationResult,
   KeywordId,
   ImportKeywords,
+  rivalLimit,
 } from '@crawlfoundry/contracts/keywords'
 import { Modules } from '@crawlfoundry/contracts/modules'
 import { local } from '../../tools/local.ts'
@@ -439,7 +440,10 @@ await test('an imported library and SERP history belong to one explicitly chosen
     total: 0,
     suggestions: [],
   })
-  await expectProblem(await viewer.call(compare, { ...scope, domains: [...domains, 'd.example'] }), 400)
+  // One domain beyond the rival limit is refused.
+  const tooMany = Array.from({ length: rivalLimit + 1 }, (_, i) => 'rival' + i + '.example')
+  await expectProblem(await viewer.call(compare, { ...scope, domains: tooMany }), 400)
+  await expectProblem(await viewer.call(compare, { ...scope, domains: [...domains, 'a.example'] }), 400)
   await expectProblem(await viewer.call(compare, { ...scope, since: -1 }), 400)
   await expectProblem(await viewer.call(compare, { ...scope, domains, since: now }, c), 404)
   await expectProblem(await stranger.call(compare, scope, a), 404)

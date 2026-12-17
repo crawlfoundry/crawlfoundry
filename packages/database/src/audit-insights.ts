@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { files } from './history.ts'
 import { results, operations, pages, urls } from './schema.ts'
-import { captureInfo, hasDetails, withOrigin } from './audit.ts'
+import { captureInfo, hasDetails, retention, withOrigin } from './audit.ts'
 import { z } from 'zod'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import {
@@ -60,6 +60,7 @@ export async function runs(tx: Tx, s: Scope, ids: AuditId[]): Promise<RunSnapsho
       warningCount: results.warningCount,
       coverage: results.coverage,
       available: hasDetails,
+      retention,
     })
     .from(results)
     .innerJoin(
@@ -149,7 +150,7 @@ export async function route(tx: Tx, s: Scope, id: AuditId, ordinals: number[]) {
 // Distinct other targets per source page, sorted, the content subset and one
 // direct link weight per target. Eligible pages may receive relative authority.
 // Never more than 500000 logical links or 10000 pages. Overflow means unknown.
-const reachSchema = z.union([
+export const reachSchema = z.union([
   z.strictObject({ overflow: z.literal(true) }),
   z.strictObject({
     overflow: z.literal(false),
@@ -176,6 +177,53 @@ export async function reach(tx: Tx, s: Scope, id: AuditId) {
   if (value == null) return undefined
   const parsed = reachSchema.parse(value)
   return parsed.overflow ? null : parsed
+}
+
+// Link metrics stored at publication (audit_link_metrics.sql). missing: an
+// older run, read the network with reach(). overflow: too large to analyze.
+// Rows: [ordinal, depth, sources, destinations, contentSources, authority in
+// tenths, listed]. trail: the stored click path to the requested ordinal.
+const metricRow = z.tuple([
+  ordinal,
+  ordinal.nullable(),
+  ordinal,
+  ordinal,
+  ordinal,
+  z.int().min(0).max(1000).nullable(),
+  z.boolean(),
+])
+const metricsSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('missing') }),
+  z.strictObject({ state: z.literal('overflow') }),
+  z.strictObject({
+    state: z.literal('stored'),
+    sitemap: z.boolean(),
+    rows: z.array(metricRow).max(10000),
+    trail: z.array(ordinal).max(25).nullable(),
+  }),
+])
+export type StoredMetrics = Extract<z.infer<typeof metricsSchema>, { state: 'stored' }>
+export async function linkMetrics(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  ordinals: number[] | null,
+  trail: number | null = null,
+) {
+  const list =
+    ordinals === null
+      ? sql`NULL::int[]`
+      : ordinals.length
+        ? sql`ARRAY[${sql.join(
+            ordinals.map((i) => sql`${i}`),
+            sql`,`,
+          )}]::int[]`
+        : sql`'{}'::int[]`
+  const result = await tx.execute(
+    sql`SELECT data.insight_link_metrics(${s.site},${id},${list},${trail}::int) AS value`,
+  )
+  const value = result.rows[0]?.value
+  return value == null ? undefined : metricsSchema.parse(value)
 }
 
 export async function links(

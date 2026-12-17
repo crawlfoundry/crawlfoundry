@@ -140,6 +140,40 @@ function Research({ defaults, audit }: { defaults?: Region; audit?: Observed }) 
   const choose = (phrase: string, source?: Source) => show(phrase, false, source)
   const globalWrite =
     global && data.sites.some((item) => item.modules?.includes('keywords') && item.canStart)
+  const history = (
+    <div className="kwr-history" role="group" aria-label={t('krOpen')}>
+      {active?.example ? (
+        <Badge tone="teal">{t('krExample')}</Badge>
+      ) : (
+        opened.map((term) => (
+          <div key={term} className="kwr-chip">
+            <Button
+              variant="ghost"
+              aria-current={term === active?.phrase ? 'true' : undefined}
+              onClick={() => choose(term)}
+            >
+              <span className="truncate">{term}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              icon="close"
+              aria-label={t('krClose', { term })}
+              onClick={() => {
+                const remaining = opened.filter((item) => item !== term)
+                tabs(remaining)
+                if (active?.phrase === term) choose(remaining[0] ?? '')
+              }}
+            />
+          </div>
+        ))
+      )}
+      {active && (
+        <Button variant="ghost" icon="plus" onClick={() => choose('')}>
+          {t('krFresh')}
+        </Button>
+      )}
+    </div>
+  )
   return (
     <div className="stack kwr-area">
       {saved && <Notice tone="teal" icon="done" title={saved} />}
@@ -153,45 +187,14 @@ function Research({ defaults, audit }: { defaults?: Region; audit?: Observed }) 
         />
       ) : (
         <>
-          {(!global || active || opened.length > 0) && (
-            <div className="kwr-top">
-              {!global && <PageHeader title={t('keywordResearch')} />}
-              {(active || opened.length > 0) && (
-                <div className="kwr-history" role="group" aria-label={t('krOpen')}>
-                  {active?.example ? (
-                    <Badge tone="teal">{t('krExample')}</Badge>
-                  ) : (
-                    opened.map((term) => (
-                      <div key={term} className="kwr-chip">
-                        <Button
-                          variant="ghost"
-                          aria-current={term === active?.phrase ? 'true' : undefined}
-                          onClick={() => choose(term)}
-                        >
-                          <span className="truncate">{term}</span>
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          icon="close"
-                          aria-label={t('krClose', { term })}
-                          onClick={() => {
-                            const remaining = opened.filter((item) => item !== term)
-                            tabs(remaining)
-                            if (active?.phrase === term) choose(remaining[0] ?? '')
-                          }}
-                        />
-                      </div>
-                    ))
-                  )}
-                  {active && (
-                    <Button variant="ghost" icon="plus" onClick={() => choose('')}>
-                      {t('krFresh')}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
+          {/* The open terms sit in the head, so the space below the head stays the shared one. */}
+          {!global && (
+            <PageHeader
+              title={t('keywordResearch')}
+              context={(active || opened.length > 0) && history}
+            />
           )}
+          {global && (active || opened.length > 0) && <div className="kwr-top">{history}</div>}
           <Controls
             text={text}
             set={set}

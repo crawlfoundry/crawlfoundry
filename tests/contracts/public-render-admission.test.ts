@@ -203,7 +203,7 @@ await test('rendering and resource status require public proof and stay single-r
 
   // Resource status is an explicit, confirmed single run of the approved public site.
   const assets = { ...base, assets: true }
-  assert.equal(assetRequestLimit, 8)
+  assert.equal(assetRequestLimit, 500)
   assert.ok(AssetRequestPath.safeParse('/theme/site.css').success)
   for (const item of ['/shop', '/../app.js', '//other.example/app.js'])
     assert.equal(AssetRequestPath.safeParse(item).success, false)

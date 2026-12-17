@@ -7,6 +7,7 @@ import {
   type AuditSummary,
   type Operation,
 } from '@crawlfoundry/contracts/audit'
+import type { RunRetention } from '@crawlfoundry/contracts/audit'
 import { results as a, operations as j, pages, workspaces } from './schema.ts'
 import type { Tx } from './connection.ts'
 import { site, type Scope } from './access.ts'
@@ -20,6 +21,9 @@ import { StorageError } from './connection.ts'
 // outer row are qualified, since drizzle renders bare names inside subqueries.
 export const hasDetails = sql<boolean>`exists(select from ${pages} p
   where p.workspace_id=${a}.workspace_id and p.audit_id=${a}.id)`
+// full, reduced (pages and link metrics without single links) or none
+// (audit_retention_tiers.sql). Link lists and comparisons need full.
+export const retention = sql<RunRetention>`coalesce(data.link_retention(${a}.workspace_id,${a}.id),'none')`
 type CaptureInfo = Pick<
   AuditSummary,
   'publicHttps' | 'renderFallback' | 'crawlLimits' | 'interrupted' | 'extent'
@@ -108,6 +112,7 @@ export async function runIndex(
       selection: sql<string | null>`case when ${a.source}='export' and ${a.coverage}='partial'
          then data.export_selection(${a.workspaceId},${a.id}) end`,
       available: hasDetails,
+      retention,
     })
     .from(a)
     .where(

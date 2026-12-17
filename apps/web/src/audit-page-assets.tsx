@@ -28,21 +28,27 @@ function OpenAsset({ address }: { address: string | null }) {
 }
 
 // The server hands over a small stored image of the run (the app's CSP allows only
-// img-src 'self'). Lazy loaded. A failed or refused preview keeps the empty frame.
+// img-src 'self'). Lazy loaded. Without an address or after a failed or refused
+// preview the frame names the gap.
 function Preview({ src }: { src: string | null }) {
+  const { t } = usePage()
   const [failed, setFailed] = useState(false)
+  if (!src || failed)
+    return (
+      <span className="ax-asset-preview empty">
+        <span>{t('auImagePreviewUnavailable')}</span>
+      </span>
+    )
   return (
-    <span className={'ax-asset-preview' + (src && !failed ? '' : ' empty')} aria-hidden="true">
-      {src && !failed && (
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-        />
-      )}
+    <span className="ax-asset-preview" aria-hidden="true">
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
     </span>
   )
 }
@@ -133,8 +139,7 @@ export function PageAssets({
           />
         }
         tools={
-          // Hreflang keeps only alternates that need attention, so no share of all is shown.
-          view !== 'hreflang' && shown[view] > 0 && shown[view] < (total[view] ?? 0) ? (
+          shown[view] > 0 && shown[view] < (total[view] ?? 0) ? (
             <span className="sub">
               {t('axAssetExamples', { shown: shown[view], total: total[view] ?? 0 })}
             </span>
@@ -216,7 +221,15 @@ export function PageAssets({
                     <div className="ax-asset-main">
                       <bdi className="ax-asset-path">{path}</bdi>
                     </div>
-                    <Badge tone={state === 'open' ? 'neutral' : 'amber'}>
+                    <Badge
+                      tone={
+                        state === 'ok' || state === 'self'
+                          ? 'teal'
+                          : state === 'open'
+                            ? 'neutral'
+                            : 'amber'
+                      }
+                    >
                       {t(
                         state === 'missing'
                           ? 'auProofMissing'

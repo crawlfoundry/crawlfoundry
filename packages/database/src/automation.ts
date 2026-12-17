@@ -1,0 +1,561 @@
+import { sql } from 'drizzle-orm'
+import { fromDrizzle } from 'pg-boss'
+import { z } from 'zod'
+import { Cents, OperationId, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  AutomationMember,
+  AutomationRunId,
+  AutomationRunRecord,
+  AutomationSchedule,
+  AutomationToolKind,
+  JobScheduleBackref,
+  NotificationItem,
+  NotificationListResponse,
+  NotificationRule,
+  type NotificationRuleInput,
+  ScheduleId,
+  ScheduleRhythm,
+  type ScheduleState,
+  UnifiedScheduleRow,
+  type CreateScheduleInput,
+  type UpdateScheduleInput,
+} from '@crawlfoundry/contracts/automation'
+import { Accepted } from '@crawlfoundry/contracts/audit'
+import { Keyword } from '@crawlfoundry/contracts/keywords'
+import { KeywordDelivery, type OrderPlan } from '@crawlfoundry/contracts/keyword-orders'
+import { MailMessage } from '@crawlfoundry/contracts/mail'
+
+const MailJobPayload = z.strictObject({ v: z.literal(1), id: z.uuid() })
+import type { Scope } from './access.ts'
+import type { Database, Tx } from './connection.ts'
+import * as keywordOrders from './keyword-orders.ts'
+import { automationQueue, enqueue as enqueueAudit, mailQueue } from './queue.ts'
+
+export const AuditQuotaSnapshot = z.strictObject({
+  siteUsedThisMonth: z.int().nonnegative(),
+  accountUsedThisMonth: z.int().nonnegative(),
+  siteLimit: z.int().positive(),
+  accountLimit: z.int().positive(),
+  payerName: z.string(),
+})
+export type AuditQuotaSnapshot = z.infer<typeof AuditQuotaSnapshot>
+
+export const JobLinkSummary = z.strictObject({
+  jobId: z.uuid(),
+  scheduleId: ScheduleId,
+  scheduleName: z.string(),
+  toolKind: AutomationToolKind,
+})
+export type JobLinkSummary = z.infer<typeof JobLinkSummary>
+
+export const AutomationDelivery = z.strictObject({
+  v: z.literal(1),
+  scheduleId: ScheduleId,
+  slotAt: z.int().nonnegative(),
+  toolKind: AutomationToolKind,
+  estimatedRunCents: z.int().nonnegative(),
+})
+export type AutomationDelivery = z.infer<typeof AutomationDelivery>
+
+export const DueSchedule = z.strictObject({
+  id: ScheduleId,
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  toolKind: AutomationToolKind,
+  name: z.string(),
+  scope: AutomationSchedule.shape.scope,
+  rhythm: ScheduleRhythm,
+  nextRunAt: z.int().nonnegative(),
+  capPerRunCents: z.int().nonnegative().nullable(),
+  capPerMonthCents: z.int().nonnegative().nullable(),
+  estimatedRunCents: z.int().nonnegative(),
+})
+export type DueSchedule = z.infer<typeof DueSchedule>
+
+const ClaimResult = z.discriminatedUnion('decision', [
+  z.strictObject({ decision: z.literal('duplicate') }),
+  z.strictObject({ decision: z.literal('paused') }),
+  z.strictObject({ decision: z.literal('skipped'), runId: AutomationRunId, reason: z.string() }),
+  z.strictObject({
+    decision: z.literal('failed'),
+    runId: AutomationRunId,
+    reason: z.string(),
+    workspaceId: WorkspaceId.optional(),
+    organizationId: OrganizationId.optional(),
+    scheduleName: z.string().optional(),
+  }),
+  z.strictObject({
+    decision: z.literal('blocked_quota'),
+    runId: AutomationRunId,
+    reason: z.string(),
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  z.strictObject({
+    decision: z.literal('blocked_budget'),
+    runId: AutomationRunId,
+    reason: z.string(),
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  z.strictObject({
+    decision: z.literal('admit_audit'),
+    runId: AutomationRunId,
+    operationId: OperationId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+    accepted: Accepted,
+  }),
+  z.strictObject({
+    decision: z.literal('admit_tracking'),
+    runId: AutomationRunId,
+    delivery: KeywordDelivery,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  z.strictObject({
+    decision: z.literal('completed'),
+    runId: AutomationRunId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+    costCents: Cents,
+  }),
+])
+export type ClaimResult = z.infer<typeof ClaimResult>
+
+export const CompletedRunNotificationPayload = z.strictObject({
+  runId: AutomationRunId,
+  scheduleId: ScheduleId,
+  scheduleName: z.string(),
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  toolKind: AutomationToolKind,
+  createdBy: z.string(),
+  status: z.enum(['completed', 'failed']),
+  costCents: z.int().nonnegative().nullable(),
+  reason: z.string().nullable(),
+  summary: z.record(z.string(), z.unknown()).nullable(),
+  monthSpentCents: z.int().nonnegative(),
+  capPerMonthCents: z.int().nonnegative().nullable(),
+  availableCents: z.int().nonnegative().nullable(),
+  rules: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      event: NotificationItem.shape.event,
+      enabled: z.boolean(),
+      threshold: NotificationRule.shape.threshold,
+      channels: NotificationRule.shape.channels,
+      recipients: NotificationRule.shape.recipients,
+      bundling: NotificationRule.shape.bundling,
+    }),
+  ),
+})
+export type CompletedRunNotificationPayload = z.infer<typeof CompletedRunNotificationPayload>
+
+export const ScheduleNotificationContext = z.strictObject({
+  scheduleId: ScheduleId,
+  scheduleName: z.string(),
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  domain: z.string(),
+  toolKind: AutomationToolKind,
+  createdBy: z.string(),
+  rules: CompletedRunNotificationPayload.shape.rules,
+  memberEmails: z.record(z.string(), z.string()),
+})
+export type ScheduleNotificationContext = z.infer<typeof ScheduleNotificationContext>
+
+export const PendingDigestItem = z.strictObject({
+  id: z.uuid(),
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  domain: z.string(),
+  recipientUserId: z.string(),
+  recipientEmail: z.string(),
+  scheduleId: ScheduleId,
+  scheduleName: z.string(),
+  event: NotificationItem.shape.event,
+  title: z.string(),
+  message: z.string(),
+  createdAt: z.int().nonnegative(),
+})
+export type PendingDigestItem = z.infer<typeof PendingDigestItem>
+
+export async function listSchedules(
+  tx: Tx,
+  s: Scope,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AutomationSchedule[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_schedules(${s.site},${monthStart},${monthEnd}) AS value`,
+  )
+  return z.array(AutomationSchedule).parse(result.rows[0]?.value ?? [])
+}
+
+export async function getSchedule(
+  tx: Tx,
+  s: Scope,
+  id: ScheduleId,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AutomationSchedule | null> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_schedule_get(${s.site},${id},${monthStart},${monthEnd}) AS value`,
+  )
+  return AutomationSchedule.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function listUnifiedSchedules(
+  tx: Tx,
+  s: Scope,
+  monthStart: number,
+  monthEnd: number,
+): Promise<UnifiedScheduleRow[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.unified_schedules(${s.site},${monthStart},${monthEnd}) AS value`,
+  )
+  return z.array(UnifiedScheduleRow).parse(result.rows[0]?.value ?? [])
+}
+
+export async function listRunsInWindow(
+  tx: Tx,
+  s: Scope,
+  fromMs: number,
+  toMs: number,
+): Promise<AutomationRunRecord[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_runs_in_window(${s.site},${fromMs},${toMs}) AS value`,
+  )
+  return z.array(AutomationRunRecord).parse(result.rows[0]?.value ?? [])
+}
+
+export async function auditQuotaSnapshot(
+  tx: Tx,
+  s: Scope,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AuditQuotaSnapshot> {
+  const result = await tx.execute(
+    sql`SELECT jobs.audit_quota_snapshot(${s.site},${monthStart},${monthEnd}) AS value`,
+  )
+  return AuditQuotaSnapshot.parse(result.rows[0]?.value)
+}
+
+export async function jobBackref(
+  tx: Tx,
+  s: Scope,
+  jobId: string,
+): Promise<JobScheduleBackref | null> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_job_backref(${s.site},${jobId}) AS value`,
+  )
+  return JobScheduleBackref.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function jobLinks(
+  tx: Tx,
+  s: Scope,
+  jobIds: string[],
+): Promise<JobLinkSummary[]> {
+  if (jobIds.length === 0) return []
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_job_links(${s.site},${sql.param(jobIds)}::uuid[]) AS value`,
+  )
+  return z.array(JobLinkSummary).parse(result.rows[0]?.value ?? [])
+}
+
+export async function listNotifications(
+  tx: Tx,
+  s: Scope,
+  includeRead: boolean,
+): Promise<NotificationListResponse> {
+  const result = await tx.execute(
+    sql`SELECT app.automation_notifications(${s.site},${includeRead}) AS value`,
+  )
+  return NotificationListResponse.parse(result.rows[0]?.value)
+}
+
+export async function listMembers(tx: Tx, s: Scope): Promise<AutomationMember[]> {
+  const result = await tx.execute(sql`SELECT app.automation_members(${s.site}) AS value`)
+  return z.array(AutomationMember).parse(result.rows[0]?.value ?? [])
+}
+
+export async function createSchedule(
+  tx: Tx,
+  s: Scope,
+  input: CreateScheduleInput,
+  nextRunAt: number | null,
+  estimatedCents: number,
+  rules: NotificationRuleInput[],
+  monthStart: number,
+  monthEnd: number,
+): Promise<AutomationSchedule> {
+  const payload = {
+    toolKind: input.toolKind,
+    name: input.name,
+    scope: input.scope,
+    rhythm: input.rhythm,
+    state: input.state ?? 'active',
+    capPerRunCents: input.capPerRunCents ?? null,
+    capPerMonthCents: input.capPerMonthCents ?? null,
+  }
+  const result = await tx.execute(
+    sql`SELECT jobs.create_automation_schedule(${s.site},${JSON.stringify(payload)}::jsonb,${nextRunAt},${estimatedCents},${JSON.stringify(rules)}::jsonb,${monthStart},${monthEnd}) AS value`,
+  )
+  return AutomationSchedule.parse(result.rows[0]?.value)
+}
+
+export async function updateSchedule(
+  tx: Tx,
+  s: Scope,
+  id: ScheduleId,
+  input: UpdateScheduleInput,
+  nextRunAt: number | null,
+  estimatedCents: number | null,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AutomationSchedule | null> {
+  const payload: Record<string, unknown> = {}
+  if (input.name !== undefined) payload.name = input.name
+  if (input.scope !== undefined) payload.scope = input.scope
+  if (input.rhythm !== undefined) payload.rhythm = input.rhythm
+  if (input.state !== undefined) payload.state = input.state
+  if (input.capPerRunCents !== undefined) payload.capPerRunCents = input.capPerRunCents
+  if (input.capPerMonthCents !== undefined) payload.capPerMonthCents = input.capPerMonthCents
+  const hasRules = input.rules !== undefined
+  const rules = input.rules ?? []
+  const result = await tx.execute(
+    sql`SELECT jobs.update_automation_schedule(${s.site},${id},${JSON.stringify(payload)}::jsonb,${nextRunAt},${estimatedCents},${hasRules},${JSON.stringify(rules)}::jsonb,${monthStart},${monthEnd}) AS value`,
+  )
+  return AutomationSchedule.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function setScheduleState(
+  tx: Tx,
+  s: Scope,
+  id: ScheduleId,
+  state: ScheduleState,
+  nextRunAt: number | null,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AutomationSchedule | null> {
+  const result = await tx.execute(
+    sql`SELECT jobs.set_automation_state(${s.site},${id},${state},${nextRunAt},${monthStart},${monthEnd}) AS value`,
+  )
+  return AutomationSchedule.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function deleteSchedule(tx: Tx, s: Scope, id: ScheduleId): Promise<boolean> {
+  const result = await tx.execute(
+    sql`SELECT jobs.delete_automation_schedule(${s.site},${id}) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+
+export async function saveRules(
+  tx: Tx,
+  s: Scope,
+  id: ScheduleId,
+  rules: NotificationRuleInput[],
+): Promise<NotificationRule[] | null> {
+  const result = await tx.execute(
+    sql`SELECT app.save_automation_rules(${s.site},${id},${JSON.stringify(rules)}::jsonb) AS value`,
+  )
+  const val = result.rows[0]?.value
+  if (val === null || val === undefined) return null
+  return z.array(NotificationRule).parse(val)
+}
+
+export async function markNotificationsRead(
+  tx: Tx,
+  s: Scope,
+  ids: string[],
+): Promise<number> {
+  const result = await tx.execute(
+    sql`SELECT app.mark_automation_notifications_read(${s.site},${sql.param(ids)}::uuid[]) AS cnt`,
+  )
+  return z.int().nonnegative().parse(result.rows[0]?.cnt ?? 0)
+}
+
+export async function claimAndAdmitSlot(
+  tx: Tx,
+  queue: Database['queue'],
+  scheduleId: ScheduleId,
+  slotAt: number,
+  monthStart: number,
+  monthEnd: number,
+  estimatedCents: number,
+  trackingPlan: OrderPlan | null = null,
+): Promise<ClaimResult | null> {
+  const result = await tx.execute(
+    sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${monthStart},${monthEnd},${estimatedCents},${trackingPlan ? JSON.stringify(trackingPlan) : null}::jsonb) AS value`,
+  )
+  const parsed = ClaimResult.nullable().parse(result.rows[0]?.value ?? null)
+  if (!parsed) return null
+  if (parsed.decision === 'admit_audit') {
+    await enqueueAudit(tx, queue, parsed.operationId, false)
+  } else if (parsed.decision === 'admit_tracking') {
+    await keywordOrders.enqueue(tx, queue, parsed.delivery)
+  }
+  return parsed
+}
+
+export async function advanceSchedule(
+  tx: Tx,
+  scheduleId: ScheduleId,
+  nextRunAt: number | null,
+  lastRunAt: number | null,
+  lastResult: Record<string, unknown> | null,
+) {
+  await tx.execute(
+    sql`SELECT jobs.advance_automation_schedule(${scheduleId},${nextRunAt},${lastRunAt},${lastResult ? JSON.stringify(lastResult) : null}::jsonb)`,
+  )
+}
+
+// Closes a due slot that could not start, so the next schedule is not blocked.
+export async function failSlot(
+  db: Database,
+  scheduleId: ScheduleId,
+  slotAt: number,
+  nextRunAt: number | null,
+  reason: string,
+) {
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT jobs.fail_automation_slot(${scheduleId},${slotAt},${nextRunAt},${reason}) AS value`,
+    )
+    return result.rows[0]?.value === true
+  })
+}
+
+export async function dueSchedules(
+  db: Database,
+  atMs: number,
+  maxCount = 20,
+): Promise<DueSchedule[]> {
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT jobs.due_automation_schedules(${atMs},${maxCount}) AS value`,
+    )
+    return z.array(DueSchedule).parse(result.rows[0]?.value ?? [])
+  })
+}
+
+export async function enqueueSlotJob(
+  db: Database,
+  delivery: AutomationDelivery,
+): Promise<string | null> {
+  const jobKey = `${delivery.scheduleId}:${delivery.slotAt}`
+  const msg = AutomationDelivery.parse(delivery)
+  const sent = await db.queue.send(automationQueue, msg, { singletonKey: jobKey })
+  return sent
+}
+
+export async function completeRuns(
+  db: Database,
+  atMs: number,
+  monthStart: number,
+  monthEnd: number,
+): Promise<CompletedRunNotificationPayload[]> {
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT jobs.complete_automation_runs(${atMs},${monthStart},${monthEnd}) AS value`,
+    )
+    return z.array(CompletedRunNotificationPayload).parse(result.rows[0]?.value ?? [])
+  })
+}
+
+export async function notificationContext(
+  tx: Tx,
+  scheduleId: ScheduleId,
+): Promise<ScheduleNotificationContext | null> {
+  const result = await tx.execute(
+    sql`SELECT app.schedule_notification_context(${scheduleId}) AS value`,
+  )
+  return ScheduleNotificationContext.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function recordNotification(
+  tx: Tx,
+  params: {
+    workspaceId: WorkspaceId
+    organizationId: OrganizationId
+    scheduleId: ScheduleId
+    ruleId: string | null
+    recipientUserId: string
+    event: NotificationItem['event']
+    title: string
+    message: string
+    detail: Record<string, unknown> | null
+    deliveredInApp: boolean
+    deliveredEmail: boolean
+    emailDigestStatus: 'pending' | 'sent' | null
+    emailDigestDueAt: number | null
+  },
+): Promise<string> {
+  const result = await tx.execute(
+    sql`SELECT app.record_automation_notification(
+      ${params.workspaceId},${params.organizationId},${params.scheduleId},${params.ruleId},
+      ${params.recipientUserId},${params.event},${params.title},${params.message},
+      ${params.detail ? JSON.stringify(params.detail) : null}::jsonb,
+      ${params.deliveredInApp},${params.deliveredEmail},${params.emailDigestStatus},${params.emailDigestDueAt}
+    ) AS id`,
+  )
+  return z.uuid().parse(result.rows[0]?.id)
+}
+
+const OutboxEnqueueResult = z.union([
+  z.strictObject({ id: z.uuid(), created: z.boolean() }),
+  z.strictObject({ issue: z.literal('limit_reached') }),
+])
+
+export async function enqueueAutomationMail(
+  tx: Tx,
+  queue: Database['queue'],
+  m: MailMessage,
+): Promise<{ queued: boolean; id?: string }> {
+  const msg = MailMessage.parse(m)
+  const result = await tx.execute(
+    sql`SELECT app.enqueue_automation_mail(${msg.key},${msg.to},${msg.subject},${msg.text},${msg.html ?? null}) AS value`,
+  )
+  const raw = result.rows[0]?.value
+  if (raw === null || raw === undefined) return { queued: false }
+  const parsed = OutboxEnqueueResult.parse(raw)
+  if ('issue' in parsed) return { queued: false }
+  if (parsed.created) {
+    const body = MailJobPayload.parse({ v: 1, id: parsed.id })
+    await queue.send(mailQueue, body, { id: body.id, db: fromDrizzle(tx, sql) })
+  }
+  return { queued: true, id: parsed.id }
+}
+
+export async function pendingDigests(db: Database, atMs: number): Promise<PendingDigestItem[]> {
+  return db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT app.pending_automation_digests(${atMs}) AS value`)
+    return z.array(PendingDigestItem).parse(result.rows[0]?.value ?? [])
+  })
+}
+
+export async function markDigestSent(tx: Tx, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[])`)
+}
+
+export async function loadTrackingKeywordsForSchedule(
+  tx: Tx,
+  workspaceId: WorkspaceId,
+  filter: 'all' | 'starred' | 'tag' | 'selected',
+  tag?: string,
+  keywordIds?: string[],
+): Promise<Keyword[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_tracking_keywords(${workspaceId},${filter},${tag ?? null},${sql.param(keywordIds ?? [])}::uuid[]) AS value`,
+  )
+  return z.array(Keyword).parse(result.rows[0]?.value ?? [])
+}

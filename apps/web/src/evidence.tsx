@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { Badge, Button, Notice, Panel, type Tone } from '@crawlfoundry/ui'
-import type { Finding, Rule, ActionPackage } from '@crawlfoundry/contracts/evidence'
+import type { Finding, Rule, ActionPackage, Observations } from '@crawlfoundry/contracts/evidence'
 import { RequestError, errorLabel } from './api.ts'
 import { usePage, useSessionPage } from './context.ts'
 import { reloadPage } from './draft.ts'
@@ -59,6 +59,15 @@ export const observation = {
   link_script: 'auObsScriptLinks',
   structured_fields: 'auObsProfileFields',
   structured_untyped: 'auObsUntyped',
+  hsts_missing: 'auObsHstsMissing',
+  security_headers: 'auObsHeadersMissing',
+  response_slow: 'auObsTtfb',
+  response_very_slow: 'auObsTtfb',
+  viewport_missing: 'auObsViewportMissing',
+  sitemap_missing: 'auObsSitemapMissing',
+  links_dead_end: 'axCheckOutgoingFail',
+  content_short: 'observedMainWords',
+  content_script_only: 'observedMainWords',
 } as const satisfies Record<Rule, Label>
 export const advice = (rule: Rule) => `fix_${rule}` as const
 const yesNo = new Set<Rule>([
@@ -72,10 +81,31 @@ const yesNo = new Set<Rule>([
   'canonical_missing',
   'sitemap_noindex',
   'sitemap_canonical',
+  'hsts_missing',
+  'viewport_missing',
+  'sitemap_missing',
+  'links_dead_end',
 ])
+// Rule set 9 stores the time to the first byte as the count of a slow answer.
+const milliseconds = new Set<Rule>(['response_slow', 'response_very_slow'])
 export function measured({ rule, status, count }: Finding, t: Translate) {
   if (rule !== 'http_error' && status !== null && status !== 200) return '–'
+  if (milliseconds.has(rule)) return t('auMilliseconds', { count })
   return yesNo.has(rule) ? t(count ? 'yes' : 'no') : String(count)
+}
+// Browser protections besides HSTS that security_headers checks. The crawl log
+// stores them as bits: 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
+// A CSP frame-ancestors directive also protects against framing.
+export function missingSecurityHeaders(technical: Observations['technical']) {
+  if (technical?.headers === undefined) return []
+  const bits = technical.headers
+  const framed = !!(bits & 8) || /(?:^|;)\s*frame-ancestors\s/i.test(technical.response?.csp ?? '')
+  return [
+    !(bits & 2) && 'Content-Security-Policy',
+    !framed && 'X-Frame-Options',
+    !(bits & 4) && 'X-Content-Type-Options',
+    !(bits & 16) && 'Referrer-Policy',
+  ].filter((name) => name !== false)
 }
 // The compared page and the requested target carry a rule-specific meaning.
 const peerLabel: Partial<Record<Rule, Label>> = {
@@ -121,9 +151,16 @@ export function instructions(item: Finding & { domain: string }, t: Translate) {
     .filter(Boolean)
     .join('\n')
 }
-export function Measurement({ value }: { value: Finding }) {
+export function Measurement({
+  value,
+  technical,
+}: {
+  value: Finding
+  technical?: Observations['technical']
+}) {
   const { t } = usePage()
   const { rule, path, excerpt, status } = value
+  const headers = rule === 'security_headers' ? missingSecurityHeaders(technical) : []
   return (
     <div className="measure">
       <div className="actions">
@@ -134,6 +171,7 @@ export function Measurement({ value }: { value: Finding }) {
         {rule !== 'http_error' && status !== null && <span className="sub">HTTP {status}</span>}
       </div>
       {excerpt && <bdi className="excerpt">{excerpt}</bdi>}
+      {headers.length > 0 && <div className="sub">{headers.join(', ')}</div>}
       {proofLines(value, t).map(([label, detail]) => (
         <div className="sub" key={label}>
           {label} <bdi>{detail}</bdi>

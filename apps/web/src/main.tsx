@@ -67,6 +67,9 @@ const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
 )
 const AuditPage = screenModule(() => import('./audit.tsx').then((m) => m.AuditPage))
+const AuditAutomationScreen = screenModule(() =>
+  import('./automation-tool.tsx').then((m) => m.AuditAutomationScreen),
+)
 const RunPage = screenModule(() => import('./audit.tsx').then((m) => m.RunPage))
 const Overview = screenModule(() => import('./overview.tsx').then((m) => m.Overview))
 const ActionCenter = screenModule(() => import('./action.tsx').then((m) => m.ActionCenter))
@@ -126,7 +129,7 @@ function useShell(data?: Dashboard): Shell {
   }
 }
 
-function Screen({ path, t }: { path: Route; t: Shell['t'] }) {
+function Screen({ path, t, automation }: { path: Route; t: Shell['t']; automation?: boolean }) {
   switch (path) {
     case '/':
     case '/dashboard':
@@ -136,7 +139,7 @@ function Screen({ path, t }: { path: Route; t: Shell['t'] }) {
     case '/uebersicht':
       return <Overview t={t} />
     case '/audit':
-      return <AuditPage t={t} />
+      return automation ? <AuditAutomationScreen t={t} /> : <AuditPage t={t} />
     case '/action':
       return <ActionCenter t={t} />
     case '/lauf':
@@ -309,6 +312,7 @@ function Personal({
           key={[chosen?.workspaceId, path, search.task, search.tab, search.entry].join('-')}
           path={path}
           t={t}
+          automation={search.ansicht === 'automation'}
         />
       )}
     </Suspense>

@@ -7,6 +7,7 @@ import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/
 import type { Database, Tx } from './connection.ts'
 import { operations, intents, workspaces, results } from './schema.ts'
 import { changed } from './access.ts'
+import { reachSchema } from './audit-insights.ts'
 
 export type Lease = { id: OperationId; generation: number }
 export async function due(db: Database, now: number, skip: OperationId[] = []) {
@@ -202,11 +203,54 @@ export type CrawlLog = {
   throttled: number
   blocked: number
   blockedPaths: string[]
+  // Pages that failed after their retries, with up to 50 examples (crawl_leniency.sql).
+  failed: number
+  failedPages: { path: string; reason: 'unreachable' | 'dns' | 'redirect' }[]
+  // Query variants beyond 50 per path that were not checked (crawl_query.sql).
+  variantsSkipped: number
   sitemapUnchecked: number | null
   // [fetched at (UTC ms), duration (ms), redirects, tries, rendered 0 or 1] per page.
   pages: (number[] | null)[]
 }
 type Metrics = Pick<AuditSummary, 'coverage' | 'findingCount' | 'warningCount' | 'pagesChecked'>
+// The link network of a published run, null beyond 500,000 links or 10,000
+// pages, and the metrics the worker derives from it (audit_link_metrics.sql):
+// [ordinal, click depth, click path parent, authority in tenths] for pages
+// with a depth or an authority.
+export type LinkGraph = Extract<z.infer<typeof reachSchema>, { overflow: false }>
+export type LinkMetricsDoc = {
+  overflow: boolean
+  pages: [number, number | null, number | null, number | null][]
+}
+export type DeriveLinks = (graph: LinkGraph | null) => LinkMetricsDoc
+function network(value: unknown) {
+  const parsed = reachSchema.parse(value)
+  return parsed.overflow ? null : parsed
+}
+// Runs published before audit_link_metrics.sql, newest first, a few per call.
+// Each run is read and stored in its own transaction. Returns the stored count.
+export async function fillLinkMetrics(db: Database, derive: DeriveLinks, size = 3) {
+  const backlog = await db.process((tx) =>
+    tx.execute(sql`SELECT workspace_id AS w,audit_id AS a FROM data.link_backlog(${size})`),
+  )
+  let stored = 0
+  for (const row of backlog.rows) {
+    const { w, a } = z.object({ w: z.uuid(), a: z.uuid() }).parse(row)
+    const graph = await db.process((tx) =>
+      tx.execute(sql`SELECT data.backfill_link_graph(${w},${a}) AS value`),
+    )
+    const value = graph.rows[0]?.value
+    if (value == null) continue
+    const doc = derive(network(value))
+    const saved = await db.process((tx) =>
+      tx.execute(
+        sql`SELECT data.backfill_link_metrics(${w},${a},${JSON.stringify(doc)}::jsonb) AS saved`,
+      ),
+    )
+    if (saved.rows[0]?.saved === true) stored++
+  }
+  return stored
+}
 export async function publish(
   tx: Tx,
   lease: Lease,
@@ -219,9 +263,13 @@ export async function publish(
   interrupted = false,
   // Request log of the published pages in report order. See data.store_crawl.
   crawl?: CrawlLog,
+  // Derives click depth, click path and authority once per run.
+  links?: DeriveLinks,
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
+  // Large runs publish longer than a lease lasts. See jobs.hold_publication.
+  if (details) await tx.execute(sql`SELECT jobs.hold_publication(${lease.id},${lease.generation})`)
   const revision = await changed(tx, job.workspaceId)
   await tx.insert(results).values({
     id: job.resultId,
@@ -242,8 +290,20 @@ export async function publish(
     normalization: details?.normalization ?? null,
     interrupted,
   })
-  if (details)
+  if (details) {
     await tx.execute(sql`SELECT data.store_pages(${lease.id},${JSON.stringify(details)}::jsonb)`)
+    // Metrics are derived data. A failure leaves the run to the backfill.
+    if (links)
+      await tx
+        .transaction(async (inner) => {
+          const graph = await inner.execute(sql`SELECT data.link_graph(${lease.id}) AS value`)
+          const doc = links(network(graph.rows[0]?.value))
+          await inner.execute(
+            sql`SELECT data.store_link_metrics(${lease.id},${JSON.stringify(doc)}::jsonb)`,
+          )
+        })
+        .catch(() => undefined)
+  }
   // The log is secondary. A rejected log never blocks the report it describes.
   if (details && crawl && !interrupted)
     await tx

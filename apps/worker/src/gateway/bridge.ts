@@ -12,6 +12,8 @@ import {
 import { boundedText } from './http.ts'
 import type { HttpsGateway, SiteGateway } from './proxy.ts'
 
+// A fetch job ends here, before the client's bridgeDeadline of 75 seconds.
+const gatewayDeadline = 70_000
 export async function serveBridge(socket: string, source?: FetchPage | HttpsGateway | SiteGateway) {
   const site = typeof source === 'object' && 'site' in source ? source : undefined
   const https = typeof source === 'object' && 'profile' in source ? source : undefined
@@ -83,7 +85,7 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
     }
     const job = FetchJob.parse(raw)
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(gatewayDeadline)])
     let current: ServerResponse | undefined = res
     const watch = (response: ServerResponse) =>
       response.once('close', () => {
@@ -132,8 +134,8 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
       })
     },
   )
-  // Up to eight audit jobs with four connections each, plus probes and renders.
-  server.maxConnections = 40
+  // Up to eight audit jobs with six connections each, plus probes and renders.
+  server.maxConnections = 56
   server.listen(socket)
   await once(server, 'listening')
   if (unix) await chmod(socket, 0o600)

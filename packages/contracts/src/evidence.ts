@@ -3,7 +3,7 @@ import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access
 import { AuditSummary } from './audit.ts'
 import { PageRelations } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
-import { PagePath, PageResponse, ProofPath, auditPageLimit, pageHtmlBytes } from './fetch.ts'
+import { CrawlPath, PagePath, PageResponse, ProofPath, auditPageLimit, pageHtmlBytes } from './fetch.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -66,11 +66,33 @@ export const Rule = z.enum([
   'link_script',
   'structured_fields',
   'structured_untyped',
+  // Rule set 9. Response headers, answer time, viewport, sitemap membership,
+  // outgoing links and text amount of the stored observation. No additional request.
+  'hsts_missing',
+  'security_headers',
+  'response_slow',
+  'response_very_slow',
+  'viewport_missing',
+  'sitemap_missing',
+  'links_dead_end',
+  'content_short',
+  'content_script_only',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
 // Rule set 6 counts repeated links once and reports main text below 150 words.
-export const ruleVersion = 6
+// Rule set 7 keeps the rules and widens the evidence: id-like paths and punctuation,
+// assets with a cut query, 50 assets per kind and every language alternate.
+// Rule set 8 also checks page URLs with a normalized query (pageLink) and resolves
+// canonical and language links with a query. Every rule stays comparable.
+// Rule set 9 adds the rules from hsts_missing on. Earlier runs could not check them,
+// so a comparison leaves them out (rule_set_nine.sql). Every other rule stays comparable.
+export const ruleVersion = 9
+// Rule set 9. Time to the first byte of the HTML answer, measured by the crawler.
+// web.dev rates up to 800 ms good and above 1,800 ms poor.
+export const slowResponseMs = { warning: 800, error: 1800 } as const
+// Rule set 9. Indexable text below this many words is a notice when it is not thin.
+export const shortContentWords = 300
 // Review thresholds in Unicode code points and UTF-8 bytes. Character counts
 // alone do not prove a truncated search result.
 export const titleRange = { min: 10, max: 60 } as const
@@ -96,6 +118,9 @@ const notices = new Set<Rule>([
   'links_weak',
   'image_unsized',
   'link_script',
+  'security_headers',
+  'sitemap_missing',
+  'content_short',
 ])
 export const RuleCategory = z.enum([
   'reach',
@@ -161,6 +186,15 @@ const categories: Record<Rule, RuleCategory> = {
   mixed_content: 'security',
   form_insecure: 'security',
   link_script: 'security',
+  hsts_missing: 'security',
+  security_headers: 'security',
+  response_slow: 'reach',
+  response_very_slow: 'reach',
+  viewport_missing: 'meta',
+  sitemap_missing: 'index',
+  links_dead_end: 'links',
+  content_short: 'content',
+  content_script_only: 'content',
 }
 export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
@@ -197,7 +231,8 @@ export const ruleSeverity = (rule: Rule) =>
   rule === 'http_error' ||
   rule === 'canonical_target' ||
   rule === 'link_broken' ||
-  rule === 'form_insecure'
+  rule === 'form_insecure' ||
+  rule === 'response_very_slow'
     ? ('error' as const)
     : ('warning' as const)
 export const ruleLevel = (rule: Rule): RuleLevel => (notices.has(rule) ? 'info' : ruleSeverity(rule))
@@ -355,7 +390,7 @@ const count = z.int().min(0).max(50000)
 export const TechnicalFacts = z
   .strictObject({
     canonical: z.enum(['none', 'self', 'internal', 'external', 'multiple', 'unresolved']),
-    canonicalPath: PagePath.nullable(),
+    canonicalPath: CrawlPath.nullable(),
     lang: z
       .string()
       .regex(/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/)
@@ -440,6 +475,8 @@ export const LinkFacts = z.strictObject({
   canonical: linkCount.optional(),
   incoming: z.int().min(0).max(auditPageLimit).optional(),
   repeated: z.array(RepeatedLink).min(1).max(repeatedLinkLimit).optional(),
+  // Rule set 9. The complete link list of an unscoped run holds no link to another page.
+  none: z.literal(true).optional(),
 })
 export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.
@@ -454,6 +491,9 @@ export const Observations = z.strictObject({
   fromSitemap: z.literal(true).optional(),
   // The page or a path redirecting to it is listed in a sitemap the run read.
   inSitemap: z.literal(true).optional(),
+  // Rule set 9. The run read complete sitemaps with entries and neither this page nor a
+  // path redirecting to it is listed. Set by the crawl next to inSitemap.
+  unlisted: z.literal(true).optional(),
   structured: StructuredFacts.optional(),
   technical: TechnicalFacts.optional(),
   links: LinkFacts.optional(),
@@ -483,7 +523,7 @@ export const Observations = z.strictObject({
 export type Observations = z.infer<typeof Observations>
 export const PageRecord = z
   .strictObject({
-    path: PagePath,
+    path: CrawlPath,
     status: z.int().min(200).max(599),
     facts: Observations.nullable(),
     outgoing: z.int().min(0).max(pageLinkLimit),
@@ -507,7 +547,7 @@ export const Occurrence = z.strictObject({
   // Older observations conflate hidden and empty labels. Only the parser
   // can confirm the absence of both text and an alternative label.
   emptyAnchor: z.boolean().nullable().optional(),
-  requested: PagePath.nullable(),
+  requested: CrawlPath.nullable(),
 })
 export type Occurrence = z.infer<typeof Occurrence>
 export const Edge = z.strictObject({
@@ -540,12 +580,12 @@ export const ExportAnalysis = z.strictObject({
 export type ExportAnalysis = z.infer<typeof ExportAnalysis>
 export const Finding = issueData.extend({
   urlId: UrlId,
-  path: PagePath,
+  path: CrawlPath,
   // A static export establishes availability of a file, never a remote HTTP response.
   status: z.int().min(200).max(599).nullable(),
-  from: PagePath.nullable(),
+  from: CrawlPath.nullable(),
   fromUrlId: UrlId.nullable().default(null),
-  requested: PagePath.nullable().default(null),
+  requested: CrawlPath.nullable().default(null),
   placement: Placement.nullable(),
   count: z.int().nonnegative(),
   excerpt: snippet.nullable(),
@@ -553,7 +593,7 @@ export const Finding = issueData.extend({
 export type Finding = z.infer<typeof Finding>
 export const CheckedPage = z.strictObject({
   urlId: UrlId,
-  path: PagePath,
+  path: CrawlPath,
   status: Finding.shape.status,
   incoming: z.int().nonnegative(),
   outgoing: z.int().nonnegative(),

@@ -197,8 +197,8 @@ await test('live, template link and performance contracts accept the new fields'
     updatedAt: 1_800_000_009_200,
   }
   assert.ok(CrawlLive.safeParse(live).success)
-  // Five parallel requests exceed the gateway pool.
-  assert.equal(CrawlLive.safeParse({ ...live, active: Array(5).fill(live.active[0]) }).success, false)
+  // Seven parallel requests exceed the gateway pool.
+  assert.equal(CrawlLive.safeParse({ ...live, active: Array(7).fill(live.active[0]) }).success, false)
   assert.ok(AuditStatsQuery.safeParse({ part: 'repeated', auditId: run }).success)
   const link = { path: '/cancel', pages: 471, states: ['noindex'], urlId: run }
   assert.ok(

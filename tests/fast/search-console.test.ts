@@ -766,7 +766,8 @@ await test('long Search Console ranges stop at the current Pacific history bound
 await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 50000 in bounded batches', async () => {
   const windows = searchRowWindows(30, now)
   assert.deepEqual(windows.period, { from: '2026-02-13', to: '2026-03-12' })
-  assert.deepEqual(windows.previous, { from: '2026-01-13', to: '2026-02-12' })
+  // The previous window has the same length as the current one (rangeEnding).
+  assert.deepEqual(windows.previous, { from: '2026-01-16', to: '2026-02-12' })
   assert.equal(windows.clipped, false)
 
   const horizon = searchRowWindows(480, now)
@@ -840,7 +841,9 @@ await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 5000
 
   const analyticsCalls = calls.filter((c) => c.url !== sites).map(queryOf)
   const queryStartRows = analyticsCalls
-    .filter((q) => q.endDate === windows.period.to && q.dimensions.length === 1 && q.dimensions[0] === 'query')
+    .filter(
+      (q) => q.endDate === windows.period.to && q.dimensions.length === 1 && q.dimensions[0] === 'query',
+    )
     .map((q) => q.startRow ?? 0)
   assert.deepEqual(queryStartRows, [0, 25_000])
 })
@@ -888,7 +891,9 @@ await test('GSC streamRows sanitizes PII, marks partial limits and unavailable s
     onPreviousBatch: () => Promise.resolve(),
   })
 
-  assert.equal(batches.query?.length, 24_999)
+  // 25,000 delivered rows minus the row with the access token and the e-mail address.
+  assert.equal(batches.query?.length, 24_998)
+  assert.ok(!batches.query?.some((r) => r.key === token || r.key.includes('@')))
   assert.equal(batches.query?.[0]?.key, 'valid term')
   assert.deepEqual(
     batches.page?.map((r) => r.key),
@@ -908,7 +913,9 @@ await test('GSC streamRows sanitizes PII, marks partial limits and unavailable s
       if (item.url === sites) return catalog(grant)
       const q = queryOf(item)
       if (q.dimensions[0] === 'page') throw new ProviderResponse(status)
-      return q.dimensions.length ? { rows: [{ keys: ['ok'], ...values(1, 10, 2) }] } : { rows: [values(1)] }
+      return q.dimensions.length
+        ? { rows: [{ keys: ['ok'], ...values(1, 10, 2) }] }
+        : { rows: [values(1)] }
     })
     await assert.rejects(
       blocked.streamRows(grant, domain, windows, { onCurrentBatch: () => Promise.resolve() }),
@@ -916,7 +923,9 @@ await test('GSC streamRows sanitizes PII, marks partial limits and unavailable s
     )
   }
 
-  assert.throws(() => SearchRowQuery.parse({ dimension: 'query', pivot: { field: 'query', value: 'x' } }))
+  assert.throws(() =>
+    SearchRowQuery.parse({ dimension: 'query', pivot: { field: 'query', value: 'x' } }),
+  )
   assert.throws(() => SearchRowQuery.parse({ dimension: 'query', pageSize: 1001 }))
   assert.throws(() => SearchRowQuery.parse({ dimension: 'query', search: 'x'.repeat(201) }))
   assert.doesNotThrow(() =>

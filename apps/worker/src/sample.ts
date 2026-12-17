@@ -14,7 +14,9 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import {
   collect,
+  failureStreakLimit,
   normalization,
+  retryPauses,
   ruleVersion,
   summarize,
   type AuditSource,
@@ -138,11 +140,15 @@ export function samples(
             : !PreviewOrigin.safeParse(origin).success)
         )
           return { id, effectId, failure: 'denied' }
-        let stopRequests = false
+        // A series of network failures in a row means the host is gone. It also stops
+        // optional resources and the remaining requests of a sitemap fallback. A
+        // single slow page never does (the crawl retries and stores it as failed).
+        let failures = 0
         const permitted: FetchPage = async (request, signal) => {
           if (!(await canFetch())) return { ok: false, reason: 'denied' }
           signal.throwIfAborted()
-          if (stopRequests) return { ok: false, reason: 'unreachable' }
+          if (failures >= failureStreakLimit * (retryPauses.length + 1))
+            return { ok: false, reason: 'unreachable' }
           if (!withinCrawl(input.scope, request.path, includeExempt(request.resource)))
             return { ok: false, reason: 'unsupported' }
           const response = await fetch(
@@ -150,15 +156,13 @@ export function samples(
             signal,
             canFetch,
           )
-          // A rate limit or unavailable origin also stops optional resources
-          // and any remaining page requests during an HTML fallback.
-          if (
+          failures =
             !response.ok &&
             (response.reason === 'unreachable' ||
               response.reason === 'busy' ||
               response.reason === 'dns')
-          )
-            stopRequests = true
+              ? failures + 1
+              : 0
           return response
         }
         const crawlSite = (site: string) => {
@@ -234,6 +238,7 @@ export function samples(
             permitted,
             signal,
             input.scope,
+            crawl?.stopAt,
           )
           if (!checked) return { id, effectId, failure: 'denied' }
           details = checked
@@ -278,7 +283,8 @@ export function samples(
           signal,
         )
         if (!result.ok) throw new Error('Local sample unavailable')
-        report = result
+        // Only the report is cached. The crawl log is not part of a sample.
+        report = { ok: true, details: result.details, coverage: result.coverage }
         await cache?.put(key, JSON.stringify(report)).catch(() => undefined)
       }
       return {

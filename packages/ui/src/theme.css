@@ -35,6 +35,7 @@
 @import './content.css';
 @import './knowledge.css';
 @import './backlinks.css';
+@import './automation.css';
 @font-face {
   font-family: Geist;
   src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
@@ -849,10 +850,12 @@ dialog .nav-features {
   font-weight: 660;
   margin-left: 4px;
 }
+/* The bottom space matches the top, so a page that nearly fits does not scroll
+   by a few pixels. */
 main {
   max-width: 1512px;
   margin: 0 auto;
-  padding: 27px var(--gutter) 86px;
+  padding: 27px var(--gutter) 28px;
   min-width: 0;
 }
 
@@ -883,8 +886,13 @@ main {
   color: var(--primary);
   background: transparent;
 }
+/* Active and idle tabs and segments share one weight, so switching never shifts the row. */
+.segment .btn.active {
+  font-weight: 520;
+}
 .tabs .btn.active {
   border-bottom-color: var(--primary);
+  font-weight: 520;
 }
 .metrics {
   display: grid;
@@ -1721,9 +1729,19 @@ dialog .nav-section {
 /* The page head of every area. One 48 px row: title, tabs, context, actions.
    PageHeader picks data-fit so nothing is cut: full, then without the visible
    title, then tabs in a second row. Pages never style their head. */
+/* The only place that sets the space between the head line and the first content.
+   A head inside a stack cancels the stack gap, so every area keeps the same 12 px
+   as the dashboard. Areas never add their own space below the head. */
 .page-head {
+  --head-space: 12px;
   min-width: 0;
-  margin-bottom: 12px;
+  margin-bottom: var(--head-space);
+}
+.stack > .page-head {
+  margin-bottom: calc(var(--head-space) - var(--space));
+}
+.stack.compact > .page-head {
+  margin-bottom: calc(var(--head-space) - 8px);
 }
 .page-bar {
   position: relative;

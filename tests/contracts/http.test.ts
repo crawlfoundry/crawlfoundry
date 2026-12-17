@@ -139,8 +139,13 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     })
     assert.equal(rest.status, 200)
     const summary = AuditSummary.parse(await rest.json())
-    assert.equal(summary.warningCount, 1)
-    assert.equal(summary.findingCount, 2)
+    // The counts follow the current rule set. A new rule set changes only this subtest,
+    // so it can never stop the cross-tenant checks below.
+    await suite.test('the sample pages produce the findings of the current rule set', () => {
+      // Rule set 9 on the three sample pages, as in tests/db/evidence.test.ts: one error (title_missing).
+      assert.equal(summary.warningCount, 18)
+      assert.equal(summary.findingCount, 19)
+    })
     assert.equal(summary.revision, 3)
     const trace = (
       await admin.query<{ internal_trace: string }>(
@@ -151,9 +156,12 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     assert.ok(trace)
     assert.ok(!JSON.stringify(summary).includes(trace))
     assert.deepEqual(await (await fetch(link, { headers: readHeaders(apiKey) })).json(), summary)
-    await expectProblem(await fetch(link, { headers: readHeaders(grant) }), 401)
-    await expectProblem(await fetch(url(b) + '/' + status.auditId, { headers }), 404)
-    await expectProblem(await fetch(url(a) + '/' + randomUUID(), { headers }), 404)
+    await suite.test('a run is only visible under its own site', async () => {
+      await expectProblem(await fetch(link, { headers: readHeaders(grant) }), 401)
+      await expectProblem(await fetch(url(b) + '/' + status.auditId, { headers }), 404)
+      await expectProblem(await fetch(url(c) + '/' + status.auditId, { headers }), 404)
+      await expectProblem(await fetch(url(a) + '/' + randomUUID(), { headers }), 404)
+    })
     const api = await client.api.v1.dashboard.$get()
     assert.equal(api.status, 200)
     const next = Dashboard.parse(await api.json())

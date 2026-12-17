@@ -114,7 +114,7 @@ export async function storeLab(
   operationId: OperationId,
   effectId: string,
   doc: {
-    state: Exclude<LabState, 'pending' | 'disabled'>
+    state: Exclude<LabState, 'pending' | 'queued' | 'running' | 'disabled'>
     browser: string | null
     pages: [string, LabResult][]
   },
@@ -125,5 +125,50 @@ export async function storeLab(
       sql`SELECT data.store_audit_lab(${operationId},${effectId},${JSON.stringify(doc)}::jsonb) AS value`,
     )
     return result.rows[0]?.value === true
+  })
+}
+
+// Starts a queued lab run. Returns the sample paths that reused a measurement of
+// the same website younger than 24 hours, or null when the run was superseded,
+// interrupted or already started (crawl_leniency.sql).
+export async function startLab(
+  db: Database,
+  operationId: OperationId,
+  effectId: string,
+  paths: string[],
+) {
+  if (!z.uuid().safeParse(effectId).success) return null
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT data.start_audit_lab(${operationId},${effectId},${JSON.stringify(paths)}::jsonb) AS value`,
+    )
+    return z
+      .array(z.string())
+      .nullable()
+      .parse(result.rows[0]?.value ?? null)
+  })
+}
+
+// Stores one page result of a running lab at once, so progress is live.
+export async function storeLabPage(
+  db: Database,
+  operationId: OperationId,
+  effectId: string,
+  path: string,
+  result: LabResult,
+) {
+  if (!z.uuid().safeParse(effectId).success) return false
+  return db.process(async (tx) => {
+    const stored = await tx.execute(
+      sql`SELECT data.store_audit_lab_page(${operationId},${effectId},${path},${JSON.stringify(LabResult.parse(result))}::jsonb) AS value`,
+    )
+    return stored.rows[0]?.value === true
+  })
+}
+
+// Ends labs of lost worker processes. Called by every worker's cleanup.
+export async function expireLabs(db: Database) {
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT data.expire_audit_lab()`)
   })
 }

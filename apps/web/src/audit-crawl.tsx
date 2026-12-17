@@ -26,6 +26,7 @@ import { duration, size } from './audit-performance-charts.tsx'
 import { QueryState } from './audit-performance-lab.tsx'
 import { useAuditStats } from './audit-statistics-data.tsx'
 import { runHealth, type RunPoint } from '@crawlfoundry/contracts/audit-stats'
+import { queryVariantLimit } from '@crawlfoundry/contracts/fetch'
 
 type Log<K extends AuditCrawlLog['part']> = Extract<AuditCrawlLog, { part: K }>
 
@@ -295,6 +296,27 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
             (client + server).toLocaleString(locale),
             client + server ? 'red' : 'teal',
           ],
+          // Pages without an answer after the retries. Absent for older runs.
+          ...(crawl?.failed !== undefined
+            ? [
+                [
+                  t('crUnreachable'),
+                  crawl.failed.toLocaleString(locale),
+                  crawl.failed ? 'red' : 'teal',
+                ] as [string, string, Tone],
+              ]
+            : []),
+          // Query variants of one path beyond the checked ones. Only shown when some were left out.
+          ...(crawl?.variantsSkipped
+            ? [
+                [
+                  t('crVariantsSkipped'),
+                  crawl.variantsSkipped.toLocaleString(locale),
+                  'neutral',
+                  t('crVariantsLimit', { count: queryVariantLimit }),
+                ] as [string, string, Tone, string],
+              ]
+            : []),
           ...(crawl
             ? [
                 [
@@ -403,6 +425,28 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
             </div>
           </Panel>
         </div>
+      )}
+      {crawl?.failedPages && crawl.failedPages.length > 0 && (
+        <Panel
+          className="audit-table cr-failed"
+          title={t('crUnreachable')}
+          tools={
+            <span className="as-tools sub">
+              {(crawl.failed ?? crawl.failedPages.length).toLocaleString(locale)}
+            </span>
+          }
+        >
+          <ul className="ax-asset-list">
+            {crawl.failedPages.map((page) => (
+              <li key={page.path}>
+                <Badge tone="red">{t(`crFail_${page.reason}`)}</Badge>
+                <div className="ax-asset-main">
+                  <bdi className="ax-asset-path">{page.path}</bdi>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
       )}
     </>
   )

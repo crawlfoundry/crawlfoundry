@@ -6,11 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, errors, type BrowserContext, type BrowserContextOptions } from 'playwright'
 import { serve } from '@crawlfoundry/renderer/service'
-import { verifyRenderer } from '@crawlfoundry/renderer/browser'
+import { launchBrowser, verifyRenderer } from '@crawlfoundry/renderer/browser'
+import { poolOptions, RenderPool, type PoolBrowser } from '@crawlfoundry/renderer/pool'
+import { sha256 } from '@crawlfoundry/renderer/cache'
 import { localRenderer } from '@crawlfoundry/worker/render-client'
 import { samples } from '@crawlfoundry/worker/sample'
 import { HttpsBinding } from '@crawlfoundry/contracts/fetch'
-import { renderTimeoutMs, type RenderInput } from '@crawlfoundry/contracts/render'
+import { RenderResult, renderTimeoutMs, type RenderInput } from '@crawlfoundry/contracts/render'
 
 const domain = 'garden.auditfixture'
 const origin = 'https://' + domain
@@ -33,6 +35,32 @@ const address = () =>
     ? String.raw`\\.\pipe\cf-render-${randomUUID()}`
     : join(tmpdir(), 'render-' + randomUUID() + '.sock')
 const signal = () => AbortSignal.timeout(15000)
+const pool = (browser: PoolBrowser, stalled: () => void, slots = 2) => {
+  const value = new RenderPool(() => Promise.resolve(browser), { ...poolOptions({}, 4), slots }, stalled)
+  value.adopt(browser)
+  return value
+}
+// One raw protocol request, so tests can see status codes and headers.
+const post = (socket: string, input: unknown) =>
+  new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
+    const body = JSON.stringify(input)
+    const req = request(
+      {
+        socketPath: socket,
+        method: 'POST',
+        path: '/render',
+        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      },
+      (res) => {
+        let text = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk: string) => (text += chunk))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: text }))
+      },
+    )
+    req.once('error', reject)
+    req.end(body)
+  })
 
 await test('the worker measures JavaScript links and headings from offline replay in a fresh browser context', async (t) => {
   const browser = await chromium.launch()
@@ -41,7 +69,7 @@ await test('the worker measures JavaScript links and headings from offline repla
   assert.equal(browser.contexts().length, 0)
   const socket = address()
   const stalled = t.mock.fn()
-  const server = await serve(socket, browser, stalled)
+  const server = await serve(socket, pool(browser, stalled))
   t.after(() => {
     server.close()
     server.closeAllConnections()
@@ -126,10 +154,32 @@ await test('the worker measures JavaScript links and headings from offline repla
   ] satisfies [string, Partial<RenderInput>][]) {
     const result = await run(html, options)
     assert.equal(result.ok, false, html)
-    assert.doesNotMatch(JSON.stringify(result), /private-error/)
+    // Page errors reach the worker only as bounded diagnostics, never as stored evidence.
+    for (const text of [
+      ...(result.diagnostics?.errors ?? []),
+      ...(result.diagnostics?.console ?? []).map((c) => c.text),
+    ])
+      assert.ok(text.length <= 300)
   }
+  const thrown = await run('<script>throw new Error("private-error")</script>')
+  assert.ok(!thrown.ok && thrown.reason === 'script')
+  assert.match(thrown.diagnostics?.errors[0] ?? '', /private-error/)
+  const moved = await run('<script>location.href="/elsewhere?token=secret"</script>')
+  assert.ok(!moved.ok && moved.reason === 'unsupported')
+  assert.deepEqual(moved.diagnostics?.redirect, { to: origin + '/elsewhere', by: 'navigation' })
+  const fetched = await run('<script>fetch("/api/data?key=1").catch(()=>{})</script>')
+  assert.ok(!fetched.ok)
+  assert.deepEqual(fetched.diagnostics?.requests[0], {
+    url: origin + '/api/data',
+    type: 'connect-src',
+    reason: 'policy',
+  })
+  // A ticker never settles: the soft deadline returns the current DOM instead of an error.
   const timed = await run('<script>setInterval(()=>document.title=Date.now(),25)</script>')
-  assert.deepEqual(timed, { ok: false, reason: 'timeout' })
+  assert.ok(timed.ok && timed.settled === 'deadline' && /<title>\d+<\/title>/.test(timed.html))
+  assert.ok((timed.diagnostics?.renderMs ?? 0) >= 2900)
+  const quiet = await run('<script>document.title="Quiet"</script>')
+  assert.ok(quiet.ok && quiet.settled === 'quiet')
   const recovery = await run('<script>document.title="New page"</script>')
   assert.ok(recovery.ok && recovery.html.includes('<title>New page</title>'))
   assert.equal(browser.contexts().length, 0)
@@ -150,7 +200,8 @@ await test('a browser call that never settles stops the service after the render
   }
   const socket = address()
   const stalled = t.mock.fn()
-  const server = await serve(socket, browser, stalled)
+  const stub = { ...browser, close: () => Promise.resolve(), once: () => stub }
+  const server = await serve(socket, pool(stub, stalled))
   t.after(() => {
     server.close()
     server.closeAllConnections()
@@ -211,4 +262,103 @@ await test('the renderer self-check retries only one timeout in a fresh context'
   assert.deepEqual(await check((_, options) => failing(options, new Error('crashed'))), ['rejected', 1])
   assert.deepEqual(await check(() => Promise.reject(new Error('closed'))), ['rejected', 1])
   assert.equal(real.contexts().length, 0)
+})
+
+await test('scripts travel once per run scope, stay apart between runs and are checked by hash', async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const socket = address()
+  const server = await serve(socket, pool(browser, assert.fail))
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const source = 'document.body.insertAdjacentHTML("beforeend","<h1>Cached</h1>")'
+  const hash = sha256(source)
+  const page = { origin, path: '/', html: '<body><script src="/app.js"></script>' }
+  const scope = 'a'.repeat(24)
+  const full = await post(socket, {
+    ...page,
+    scope,
+    scripts: [{ path: '/app.js', source, sha256: hash }],
+  })
+  assert.equal(full.status, 200)
+  const reference = await post(socket, { ...page, scope, scripts: [{ path: '/app.js', sha256: hash }] })
+  const result = RenderResult.parse(JSON.parse(reference.body))
+  assert.ok(result.ok && result.html.includes('<h1>Cached</h1>'))
+  // Another run never resolves this hash, even for the same site.
+  const foreign = await post(socket, {
+    ...page,
+    scope: 'b'.repeat(24),
+    scripts: [{ path: '/app.js', sha256: hash }],
+  })
+  assert.equal(foreign.status, 409)
+  assert.deepEqual(JSON.parse(foreign.body), { missing: [hash] })
+  const forged = await post(socket, {
+    ...page,
+    scope,
+    scripts: [{ path: '/app.js', source: 'evil()', sha256: hash }],
+  })
+  assert.equal(forged.status, 400)
+  const unscoped = await post(socket, { ...page, scripts: [{ path: '/app.js', sha256: hash }] })
+  assert.equal(unscoped.status, 400)
+  // The worker client resends sources after a miss and then sends hashes only.
+  const client = localRenderer(socket)
+  const scoped = { ...page, scope: 'c'.repeat(24), scripts: [{ path: '/app.js', source }] }
+  for (let i = 0; i < 2; i++) {
+    const again = await client.render(scoped, signal())
+    assert.ok(again.ok && again.html.includes('<h1>Cached</h1>'))
+  }
+})
+
+await test('a crashing tab fails alone while other tabs render, and a full queue answers 429', async (t) => {
+  const browser = await launchBrowser(undefined, 64)
+  t.after(() => browser.close())
+  const socket = address()
+  const value = new RenderPool(
+    () => launchBrowser(undefined, 64),
+    { ...poolOptions({}, 4), slots: 2, queue: 1, scopeQueue: 1 },
+    assert.fail,
+  )
+  value.adopt(browser)
+  const server = await serve(socket, value)
+  t.after(async () => {
+    server.close()
+    server.closeAllConnections()
+    await value.close()
+  })
+  const client = localRenderer(socket)
+  const crash = client.render(
+    {
+      origin,
+      path: '/',
+      html: '<script>const a=[];for(;;)a.push(new Array(1e6).fill(1))</script>',
+      scripts: [],
+    },
+    signal(),
+  )
+  const fine = client.render({ origin, path: '/', html: '<title>Fine</title>', scripts: [] }, signal())
+  const [crashed, rendered] = await Promise.all([crash, fine])
+  assert.equal(crashed.ok, false)
+  assert.ok(rendered.ok && rendered.html.includes('Fine'))
+  // Two running pages and one waiting page fill this pool, the fourth is refused.
+  const slow = '<script>setInterval(()=>document.title=Date.now(),25)</script>'
+  const held = [1, 2, 3].map(() => post(socket, { origin, path: '/', html: slow, scripts: [] }))
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  const refused = await post(socket, { origin, path: '/', html: slow, scripts: [] })
+  assert.equal(refused.status, 429)
+  assert.ok(Number(refused.headers['retry-after']) >= 1)
+  assert.deepEqual(
+    (await Promise.all(held)).map((r) => r.status),
+    [200, 200, 200],
+  )
+  const metrics = await new Promise<string>((resolve) =>
+    request({ socketPath: socket, path: '/metrics' }, (res) => {
+      let text = ''
+      res.on('data', (c: Buffer) => (text += c.toString()))
+      res.on('end', () => resolve(text))
+    }).end(),
+  )
+  const parsed = JSON.parse(metrics) as { rendered: number; failed: number; rejected: number }
+  assert.deepEqual([parsed.rendered, parsed.failed, parsed.rejected], [4, 1, 1])
 })

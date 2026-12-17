@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { resolve } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { localLink, PagePath, Fetched, pageHtmlBytes } from '@crawlfoundry/contracts/fetch'
-import { collect } from '@crawlfoundry/core/worker'
+import { collect, parserNodeLimit } from '@crawlfoundry/core/worker'
 import { gateway } from '@crawlfoundry/worker/gateway'
 import { publicAddress, selectAddress, AllowedOrigin } from '@crawlfoundry/worker/targets'
 import { robots } from '@crawlfoundry/worker/robots'
@@ -112,8 +112,16 @@ await test('robots policy combines applicable groups and keeps the longest match
   assert.ok(permitted('/intern/start'))
   for (const target of ['/intern/start/here', '/x.pdf', '/privat', '/intern/'])
     assert.equal(permitted(target), false)
-  assert.throws(() => robots('<html>unexpected</html>'))
-  assert.throws(() => robots('User-agent: *\nDisallow: bad'))
+  // Lenient like Google: malformed lines are ignored, a pattern without a slash
+  // starts at the root, Sitemap lines are collected.
+  assert.ok(robots('<html>unexpected</html>')('/anything'))
+  const lenient = robots(
+    'Sitemap: https://studio.example/news.xml\nUser-agent: *\nDisallow: bad\nnonsense\nDisallow: *?s=\nDisallow: /%zz',
+  )
+  assert.equal(lenient('/bad'), false)
+  assert.equal(lenient('/search?s=x'), false)
+  assert.ok(lenient('/good'))
+  assert.deepEqual(lenient.sitemaps, ['https://studio.example/news.xml'])
 })
 
 await test('a change in DNS during redirects never reaches the protected endpoint or yields its contents', async () => {
@@ -191,7 +199,7 @@ await test('worker socket has no default route and the guarded channel denies fo
 })
 
 await test('too many HTML nodes are a size failure even below the byte limit', async () => {
-  const html = '<br>'.repeat(50001)
+  const html = '<br>'.repeat(parserNodeLimit + 1)
   const result = await collect(
     origin,
     randomUUID(),
@@ -205,19 +213,29 @@ await test('sensitive and ambiguous routes, invalid policies, over-budget bodies
   for (const route of [
     '/reset/DEMO-123',
     '/invite/abc',
-    '/member/00960013-00dc-4447-b9e0-c5673eada755',
     '/%72eset/tiny',
     '/verify/short',
     '/login',
-    '/1234567890123456',
+    '/a/' + 'x'.repeat(40),
+    '/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig',
   ]) {
     assert.equal(PagePath.safeParse(route).success, false)
     assert.equal(localLink(route, origin, '/'), undefined)
   }
-  assert.throws(() => robots('Disallow: /'))
-  assert.throws(() => robots('User-agent: *\nDisallow: /\nAllow: /%2A'))
-  // A page may hold up to 2 MiB of UTF-8. Each 'ä' takes two bytes.
-  assert.equal(pageHtmlBytes, 2_097_152)
+  // Product and article ids are ordinary paths since rule set 7.
+  for (const route of [
+    '/member/00960013-00dc-4447-b9e0-c5673eada755',
+    '/produkt-4006381333931',
+    '/1234567890123456',
+    '/build/0123456789abcdef0123/app.js',
+    '/c++/(neu)/a,b/@team/kategorie:x/[locale]',
+  ])
+    assert.equal(PagePath.safeParse(route).success, true, route)
+  // A rule without a group and an unreadable escape are ignored, not fatal.
+  assert.ok(robots('Disallow: /')('/x'))
+  assert.equal(robots('User-agent: *\nDisallow: /\nAllow: /%2A')('/x'), false)
+  // A page may hold up to 8 MiB of UTF-8. Each 'ä' takes two bytes.
+  assert.equal(pageHtmlBytes, 8_388_608)
   const data = { ok: true, status: 200, redirects: 0, path: '/', html: 'ä'.repeat(pageHtmlBytes / 2) }
   assert.ok(Fetched.safeParse(data).success)
   assert.equal(Fetched.safeParse({ ...data, html: data.html + 'a' }).success, false)

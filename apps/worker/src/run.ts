@@ -1,4 +1,5 @@
 import { keywordWorker } from './keyword-orders.ts'
+import { automationWorker } from './automation.ts'
 import { marketWorker } from './market.ts'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { simulatedMarket, type MarketSupplier } from '@crawlfoundry/core/market-supplier'
@@ -10,10 +11,23 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { localFetch } from './fetch-client.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
-import { processAudit, type AuditSource, type KeywordSource } from '@crawlfoundry/core/worker'
+import {
+  fillLinkMetrics,
+  processAudit,
+  type AuditSource,
+  type KeywordSource,
+} from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { sharedReports } from '@crawlfoundry/core'
-import { queueName, type Database, installation, work, suggestions, daily } from '@crawlfoundry/database'
+import {
+  auditPerformance,
+  queueName,
+  type Database,
+  installation,
+  work,
+  suggestions,
+  daily,
+} from '@crawlfoundry/database'
 
 export { keywordWorker }
 export { suggestionWorker } from './suggestions.ts'
@@ -191,8 +205,18 @@ export async function runWorker(
   await sharedReports.consumeEditions(db, shutdown.signal)
   // Only a worker with its own source may claim or reconcile keyword purchases.
   const reconcileOrders = orders && (await keywordWorker(db, shutdown.signal, orders))
+  const tickAutomation = await automationWorker(
+    db,
+    shutdown.signal,
+    orders ? () => orders.rates : undefined,
+    onError,
+  )
   async function cleanup() {
     await work.cleanup(db)
+    // Stores the link metrics of a few older runs per minute.
+    await fillLinkMetrics(db)
+    // Lab runs of a lost worker process end as interrupted (crawl_leniency.sql).
+    await auditPerformance.expireLabs(db)
     await suggestions.expire(db)
     await daily.dispatch(db)
     await sharedReports.issueEditions(db)
@@ -218,6 +242,7 @@ export async function runWorker(
   await pulse()
   const stopHeartbeat = poll(pulse, 10000, onError)
   const stopKeywords = reconcileOrders && poll(reconcileOrders, 10000, onError)
+  const stopAutomation = poll(tickAutomation, 5000, onError)
   const stopCleanup = poll(cleanup, 60000, onError)
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
@@ -236,7 +261,7 @@ export async function runWorker(
   return async () => {
     shutdown.abort()
     clearInterval(timer)
-    await Promise.all([stopKeywords?.(), stopHeartbeat(), stopCleanup(), pending, verifying])
+    await Promise.all([stopKeywords?.(), stopAutomation(), stopHeartbeat(), stopCleanup(), pending, verifying])
     await slots.idle()
     await labsIdle()
     await db.close()

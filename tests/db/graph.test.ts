@@ -199,11 +199,13 @@ await test('a replacement requires the original source, position and a single ma
     const replacement = '<nav><a href="/contact">Contact office</a></nav>'
     link = replacement
     for (let i = 0; i < 3; i++) assert.notEqual((await check()).state, 'fixed')
-    assert.equal(
-      (await t.admin.query('SELECT FROM data.audit_page WHERE audit_id=$1', [first.summary.auditId]))
-        .rowCount,
-      0,
-    )
+    // The fourth newest run keeps its pages but no single links (audit_retention_tiers.sql).
+    const kept = async (table: string) =>
+      (await t.admin.query(`SELECT FROM data.${table} WHERE audit_id=$1`, [first.summary.auditId]))
+        .rowCount
+    assert.ok(((await kept('audit_page')) ?? 0) > 0)
+    assert.equal(await kept('audit_edge'), 0)
+    assert.equal(await kept('edge_template'), 0)
     visible = true
     for (const example of [
       '<footer><a href="/contact">Contact office</a></footer>',

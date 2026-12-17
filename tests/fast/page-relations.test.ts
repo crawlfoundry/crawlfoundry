@@ -73,12 +73,18 @@ await test('hreflang compares distinct measured peers, excludes self, external a
       '/en': alternate('x-default', '/index.html') + canonical('/index.html'),
       '/fr': '',
       '/error': 404,
-      '/large': Array.from({ length: 129 }, (_, i) => alternate('es', '/es-' + i)).join(''),
+      // One more than alternateProofLimit (512) leaves the list incomplete.
+      '/large': Array.from({ length: 513 }, (_, i) => alternate('es', '/es-' + i)).join(''),
     },
     (path) => (path === '/index.html' ? '/' : path),
   )
   assert.deepEqual(read('/')?.hreflang, { checked: 2, missing: 1 })
-  assert.deepEqual(read('/en'), { hreflang: { checked: 1, missing: 0 }, canonical: 'ok' })
+  // Rule set 7 keeps the correct pair as 'ok' evidence.
+  assert.deepEqual(read('/en'), {
+    hreflang: { checked: 1, missing: 0 },
+    canonical: 'ok',
+    alternates: [{ path: '/', lang: 'x-default', state: 'ok' }],
+  })
 })
 
 await test('counts compare complete single values without retaining raw headings, sensitive text or fingerprints', async () => {

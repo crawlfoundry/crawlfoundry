@@ -8,6 +8,7 @@ import { AuditSearch, useAuditSearch, useInsights } from './audit-state.tsx'
 import { LinkTable } from './audit-link-table.tsx'
 import { LinkGraph } from './audit-graph.tsx'
 import { IssueCount, StatusBadge } from './audit-page-explorer.tsx'
+import { LinksNotStored, useLinksReduced } from './audit-link-retention.tsx'
 
 type Filters = { area?: Placement | undefined; rel?: LinkFilter | undefined; term?: string | undefined }
 
@@ -115,9 +116,12 @@ export function FocusLists({
   filters?: Filters
 }) {
   const { site, openSite } = usePage()
+  const reduced = useLinksReduced(auditId)
   const explore = (page: UrlId, side: 'in' | 'out') =>
     openSite(site, '/audit', { ansicht: 'links', report: auditId, url: page, auditSide: side })
   const key = [urlId, filters.area, filters.rel, filters.term].join(':')
+  // The page figures above stay. Only the single links are gone.
+  if (reduced) return <LinksNotStored />
   return (
     <div className="ax-focus">
       <FocusList
@@ -172,6 +176,7 @@ function PagePicker({ auditId }: { auditId: AuditId }) {
                   <Button
                     variant="link"
                     className="audit-url"
+                    title={row.path}
                     onClick={() => update({ url: row.urlId, auditSide: 'in', term: undefined })}
                   >
                     <bdi>{row.path}</bdi>
@@ -229,7 +234,7 @@ function FocusHeader({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
   return (
     <section className="panel ax-focus-bar" aria-label={t('axPickPage')}>
       <div className="ax-focus-page">
-        <strong className="audit-url">
+        <strong className="audit-url" title={page?.path}>
           <bdi>{page?.path ?? '…'}</bdi>
         </strong>
         {page?.facts?.title && <bdi className="sub">{page.facts.title}</bdi>}
@@ -268,19 +273,22 @@ export function LinkExplorer({
 }) {
   const [graph, setGraph] = useState(false)
   const { t } = usePage()
+  const reduced = useLinksReduced(auditId)
   if (!focus) return <PagePicker auditId={auditId} />
   return (
     <>
       <FocusHeader auditId={auditId} urlId={focus} />
       <FocusLists auditId={auditId} urlId={focus} filters={filters} />
-      <details
-        className="panel ax-graph"
-        open={graph}
-        onToggle={(event) => setGraph(event.currentTarget.open)}
-      >
-        <summary>{t('auGraphView')}</summary>
-        {graph && <FocusGraph auditId={auditId} urlId={focus} />}
-      </details>
+      {!reduced && (
+        <details
+          className="panel ax-graph"
+          open={graph}
+          onToggle={(event) => setGraph(event.currentTarget.open)}
+        >
+          <summary>{t('auGraphView')}</summary>
+          {graph && <FocusGraph auditId={auditId} urlId={focus} />}
+        </details>
+      )}
     </>
   )
 }

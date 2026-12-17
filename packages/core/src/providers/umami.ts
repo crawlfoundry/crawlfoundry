@@ -33,7 +33,8 @@ type Account =
   | Exclude<Extract<Login, { provider: 'umami' }>['auth'], { kind: 'linked' }>
   | { kind: 'session'; address: string; token: string }
 const monthlyWindows = (now: number) => dashboardWindows(dayName(now), 30)
-const MeasurementPath = PagePath.max(500)
+// Umami reads a comma as a list of paths. A path with a comma is never one exact filter.
+const MeasurementPath = PagePath.max(500).refine((path) => !/,|%2c/i.test(path))
 const count = z.int().nonnegative()
 const Total = z.object({
   visitors: count,

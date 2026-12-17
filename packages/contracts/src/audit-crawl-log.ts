@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId, WorkspaceId } from './access.ts'
 import { auditPageLimit, AuditSummary } from './audit.ts'
-import { crawlConnections, PagePath } from './fetch.ts'
+import { crawlConnections, CrawlPath } from './fetch.ts'
 
 const amount = z.int().nonnegative()
 const millis = z.int().positive()
@@ -45,7 +45,7 @@ export type CrawlLogQuery = z.infer<typeof CrawlLogQuery>
 export const CrawlLogRow = z.strictObject({
   ordinal: amount,
   urlId: UrlId,
-  path: PagePath,
+  path: CrawlPath,
   status: z.int().min(100).max(599),
   fetchedAt: millis.nullable(),
   ms: duration.nullable(),
@@ -73,6 +73,21 @@ export const CrawlSummary = z.strictObject({
   blocked: amount,
   blockedPaths: z.array(z.string().min(1).max(600)).max(4),
   sitemapUnchecked: amount.nullable(),
+  // Pages that failed after two retries or on a broken or foreign redirect. The run
+  // went on. Absent for runs before crawl_leniency.sql.
+  failed: amount.optional(),
+  failedPages: z
+    .array(
+      z.strictObject({
+        path: z.string().min(1).max(600),
+        reason: z.enum(['unreachable', 'dns', 'redirect']),
+      }),
+    )
+    .max(50)
+    .optional(),
+  // Query variants of a path beyond queryVariantLimit (50) that were not checked.
+  // Absent for runs before crawl_query.sql.
+  variantsSkipped: amount.optional(),
 })
 export type CrawlSummary = z.infer<typeof CrawlSummary>
 

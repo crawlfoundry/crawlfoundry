@@ -11,6 +11,8 @@ import { CrawlData, runLinkLimit, type Edge, type PageRecord } from '@crawlfound
 import {
   crawlConnections,
   depthLimit,
+  pathOnly,
+  queryVariantLimit,
   throttlePauseLimit,
   withinCrawl,
   type CrawlScope,
@@ -114,6 +116,8 @@ export type Discovery = {
   fallback?: (() => Promise<SitemapResult>) | undefined
   // Total pause per mode for rate limits. Defaults to throttleBudget.
   pauseBudget?: number | undefined
+  // Pauses before asking an unanswered page again. Defaults to retryPauses.
+  retries?: readonly number[] | undefined
   // Receives the HTML of each freshly analyzed page and returns its resource
   // counts. The journal keeps them, and a replayed page hands them to restore.
   measure?: ((path: string, html: string) => unknown) | undefined
@@ -135,10 +139,27 @@ export type CrawlOutcome = {
   // Paths robots.txt refused, counted per run with up to four examples.
   blocked: number
   blockedPaths: string[]
+  // Pages that failed after their retries (no answer, no public address, a broken
+  // or foreign redirect), counted per run with up to failedExamples examples.
+  failed: number
+  failedPages: FailedPage[]
+  // Distinct query variants beyond queryVariantLimit per path that were not checked.
+  variantsSkipped: number
   // Sitemap entries the run read but did not check. Absent when it read no sitemap.
   sitemapUnchecked?: number | undefined
 }
 export const blockedExamples = 4
+// A page that could not be measured. 'unreachable': no answer within the request
+// time after two retries. 'dns': no usable public address. 'redirect': a redirect
+// loop, more than five hops, a missing target or a target on another website.
+export type FailedPage = { path: string; reason: 'unreachable' | 'dns' | 'redirect' }
+export const failedExamples = 50
+// Network failures in a row that end a run. A single slow or broken page never does.
+export const failureStreakLimit = 20
+// Retries of a page without an answer, after these pauses in milliseconds.
+export const retryPauses = [2_000, 5_000] as const
+// Rate limited answers of one path before it is stored with that status.
+const pathThrottleTries = 3
 // A rate limited host pauses the crawl for its Retry-After or a doubling backoff.
 // The pauses of one mode stop at this total: a links run then checks only its
 // sitemap URLs at one request at a time, a sitemap or list run ends as partial.
@@ -155,6 +176,10 @@ const stopRank: Record<CrawlStop, number> = {
   throttled: 3,
 }
 export const journalAbove = 25
+// Requests of one run: twice the page limit (rule set 7, see collect).
+export function requestLimit(limit: number) {
+  return limit * 2
+}
 // Adds a point of the live series. Points stay at least `spacing` ms apart, the
 // newest one follows the crawl. Above the limit every second point goes and the
 // spacing doubles, so the series covers the whole run. Returns the spacing.
@@ -173,8 +198,8 @@ export function checkpointDue(pages: number, saved: number, limit: number) {
   return pages === 1 || pages % 5 === 0 || pages >= limit
 }
 
-// Crawl trap guards beyond the clean path rules. Query strings, fragments,
-// credentials and other origins never become paths (see localLink).
+// Crawl trap guards beyond the clean path rules. Fragments, credentials, other
+// origins and queries with a secret never become paths (see pageLink).
 const repeatLimit = 2
 // Without a chosen click depth, stop following links this far from the homepage.
 // Paginated archives that link only their neighbours still fit a large run.
@@ -329,6 +354,7 @@ export async function collect(
 ) {
   const discovery: Discovery = Symbol.iterator in included ? {} : included
   const { scope, sitemap, progress, journal, stopAt, fallback } = discovery
+  const pauses = discovery.retries ?? retryPauses
   const list = discovery.mode === 'list' ? (discovery.urls ?? []) : undefined
   // A sitemap entry is one step from the homepage. Redirects do not add a click.
   // The page limit also caps the queue. Explicit export seeds stay as given. A
@@ -350,6 +376,8 @@ export async function collect(
   let mode: CrawlMode = list ? 'list' : discovery.mode === 'sitemap' ? 'sitemap' : 'links'
   const maxDepth = scope?.maxDepth ?? defaultClickDepth
   const variants = new Map<string, number>()
+  const queryVariants = new Map<string, number>()
+  const skippedVariants = new Set<string>()
   const budget = variantBudget(limit)
   const listed = new Set<string>()
   // Every sitemap path the run read, admitted or not, and robots.txt refusals.
@@ -374,11 +402,14 @@ export async function collect(
     if (cut) limited = true
     if (!stop || stopRank[reason] > stopRank[stop]) stop = reason
   }
-  // The page limit bounds requested paths, not reported pages. A path that
-  // redirects to a known page, a refusal or a skipped document also uses a slot, so
-  // a cut run reports somewhat fewer pages than its limit. The journal, live state
-  // and request log are bounded by the same number.
+  // The page limit bounds reported pages. Requests are bounded separately by twice
+  // the limit, so redirects to known pages, refusals and skipped documents do not
+  // take page slots. The journal and live state are bounded by the request cap.
+  const requestCap = requestLimit(limit)
   let count = 0
+  let failed = 0
+  const failedPages: FailedPage[] = []
+  let failures = 0
   // Sitemap paths no link reached yet. A links run checks them only after every
   // page found by links, so the selection follows click depth (see release).
   let held: string[] = []
@@ -449,13 +480,24 @@ export async function collect(
     if (journal && !replaying) await journal.record(position, entry)
   }
   const admit = (next: string, depth: number) => {
-    if (paths.size >= limit) {
+    if (paths.size >= requestCap) {
       note('limit')
       return false
     }
     if (trapPath(next)) {
       note('skipped')
       return false
+    }
+    // At most queryVariantLimit (50) query variants of one path. The rest is counted.
+    if (next.includes('?')) {
+      const base = pathOnly(next)
+      const used = queryVariants.get(base) ?? 0
+      if (used >= queryVariantLimit) {
+        if (skippedVariants.size < 100_000) skippedVariants.add(next)
+        note('skipped')
+        return false
+      }
+      queryVariants.set(base, used + 1)
     }
     const key = variantKey(next)
     if (key !== undefined) {
@@ -542,7 +584,8 @@ export async function collect(
     for (let at = from; at < queue.length && inflight.size < window - 1; at++) {
       const next = queue[at]
       if (next === undefined || dropped.has(next) || visited.has(next) || inflight.has(next)) continue
-      if (count + inflight.size >= limit) return
+      // The page being processed counts as one more page, so no request goes past the limit.
+      if (count + inflight.size >= requestCap || pages.length + 1 + inflight.size >= limit) return
       inflight.set(next, request(next))
     }
   }
@@ -577,7 +620,7 @@ export async function collect(
         inflight.delete(path)
         continue
       }
-      if (count++ >= limit) {
+      if (pages.length >= limit || count++ >= requestCap) {
         note('limit')
         break
       }
@@ -590,6 +633,7 @@ export async function collect(
       if (!observed) stopReplay()
       const fromJournal = !!observed
       let tries = 0
+      let retries = 0
       while (!observed) {
         const pending = inflight.get(path) ?? request(path)
         inflight.delete(path)
@@ -607,6 +651,12 @@ export async function collect(
           const wait = Math.min(throttlePauseLimit, reply.retryAfter ?? 1000)
           if (!reply.paced) throttled++
           const late = stopAt !== undefined && now + wait >= stopAt
+          // One path that keeps answering 429 or 503 becomes an error page with that
+          // status. Only the pause budget of the mode switches a links run.
+          if (!late && reply.status && tries >= pathThrottleTries && phasePaused + wait <= pauseBudget) {
+            observed = { ok: true, path, status: reply.status, redirects: 0, at, ms, tries }
+            break
+          }
           const spent = !reply.paced && (phasePaused + wait > pauseBudget || tries >= throttleTries)
           if (late || spent) {
             if (!late && mode === 'links' && fallback) {
@@ -639,6 +689,16 @@ export async function collect(
         if (++streak >= recoverAfter && window < (fellBack ? 1 : parallel)) {
           window++
           streak = 0
+        }
+        if (
+          !reply.ok &&
+          (reply.reason === 'unreachable' || reply.reason === 'dns' || reply.reason === 'busy') &&
+          retries < pauses.length &&
+          !(stopAt !== undefined && Date.now() + pauses[retries]! >= stopAt)
+        ) {
+          // GET is idempotent. Ask again after a pause before giving the page up.
+          await delay(pauses[retries++], undefined, { signal })
+          continue
         }
         if (!reply.ok)
           observed = { ok: false, reason: reply.reason === 'throttled' ? 'unreachable' : reply.reason }
@@ -706,28 +766,42 @@ export async function collect(
         v: ruleVersion,
         path,
         observation: encode(observed),
-        checked,
+        // Requests may reach twice the limit. Progress never shows more than the limit.
+        checked: Math.min(checked, limit),
         planned,
       })
       signal.throwIfAborted()
       const reply = observed
+      const network = !reply.ok && ['unreachable', 'busy', 'dns'].includes(reply.reason)
+      failures = network ? failures + 1 : 0
       if (!reply.ok) {
         // Keep verified pages if a later document is unavailable. A failed
         // start, cancellation or loss of permission still stops publication.
-        if (
-          path !== first &&
-          (reply.reason === 'unreachable' || reply.reason === 'busy' || reply.reason === 'dns')
-        ) {
-          note('unreachable')
-          break
+        if (path !== first && (network || reply.reason === 'redirect')) {
+          // The page is stored as failed and the run continues. A series of
+          // network failures means the host is gone and ends the run.
+          failed++
+          if (failedPages.length < failedExamples)
+            failedPages.push({
+              path,
+              reason:
+                reply.reason === 'redirect'
+                  ? 'redirect'
+                  : reply.reason === 'dns'
+                    ? 'dns'
+                    : 'unreachable',
+            })
+          if (failures >= failureStreakLimit) {
+            note('unreachable')
+            break
+          }
+          // An unanswered page may hide further links, a broken redirect does not.
+          note('skipped', network)
+          continue
         }
         if (
           path !== first &&
-          (reply.reason === 'robots' ||
-            reply.reason === 'unsupported' ||
-            reply.reason === 'oversize' ||
-            // A link that redirects to another website is skipped, not followed.
-            reply.reason === 'redirect')
+          (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
         ) {
           if (reply.reason === 'robots' && ++blocked <= blockedExamples) blockedPaths.push(path)
           note('skipped')
@@ -803,7 +877,7 @@ export async function collect(
       }
       // Pages found by links take precedence. Discovery can fill the unused
       // budget but never allocates a page slot or an edge of its own.
-      if (path === '/' && !list && sitemap && paths.size < limit) {
+      if (path === '/' && !list && sitemap && paths.size < requestCap) {
         const prior = replayed()
         let extra: SitemapResult
         if (prior && 'sitemap' in prior && !('fallback' in prior)) {
@@ -865,6 +939,9 @@ export async function collect(
     log,
     blocked,
     blockedPaths,
+    failed,
+    failedPages,
+    variantsSkipped: skippedVariants.size,
     ...(unchecked !== undefined && { sitemapUnchecked: unchecked }),
   }
   return { ok: true, details, coverage: limited ? 'partial' : 'complete', crawl } as const

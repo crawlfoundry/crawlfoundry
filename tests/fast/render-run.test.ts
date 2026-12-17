@@ -187,14 +187,23 @@ await test('a downstream outage preserves only measured pages while denial and c
         )
       },
       signal(),
+      { retries: [1, 1] },
     )
-    assert.deepEqual(paths, ['/', '/news'])
-    if (reason === 'denied' || reason === 'interrupted') assert.deepEqual(result, { ok: false, reason })
-    else {
+    if (reason === 'denied' || reason === 'interrupted') {
+      assert.deepEqual(paths, ['/', '/news'])
+      assert.deepEqual(result, { ok: false, reason })
+    } else {
+      // An unanswered page is asked twice more, then stored as failed. The run goes on.
+      assert.deepEqual(paths, ['/', '/news', '/news', '/news', '/extras', '/extras', '/extras'])
       assert.ok(result.ok)
       assert.equal(result.coverage, 'partial')
       assert.equal(result.details.pages.length, 1)
       assert.deepEqual(result.details.links, [])
+      assert.equal(result.crawl.failed, 2)
+      assert.deepEqual(result.crawl.failedPages, [
+        { path: '/news', reason: 'unreachable' },
+        { path: '/extras', reason: 'unreachable' },
+      ])
     }
   }
 })
@@ -217,7 +226,10 @@ await test('sitemaps fill free slots without fabricating links, expanding scope 
     '>'
   const fetch: FetchPage = ({ path, resource }) => {
     paths.push(path)
-    assert.equal(resource, path.endsWith('.xml') ? 'sitemap' : undefined)
+    assert.equal(
+      resource,
+      path === '/robots.txt' ? 'robots' : path.endsWith('.xml') ? 'sitemap' : undefined,
+    )
     const page = path === '/' ? '<a href="/news">News</a>' : '<title>Page</title>'
     if (path === '/sitemap.xml')
       return Promise.resolve(
@@ -260,7 +272,8 @@ await test('sitemaps fill free slots without fabricating links, expanding scope 
   const result = await run(3, true)
   assert.ok(result && 'details' in result && result.details)
   // A full first child stops the sitemap reader at the page limit.
-  assert.deepEqual(paths, ['/', '/sitemap.xml', '/first.xml', '/news', '/archive'])
+  // robots.txt is read first for its Sitemap lines.
+  assert.deepEqual(paths, ['/', '/robots.txt', '/sitemap.xml', '/first.xml', '/news', '/archive'])
   assert.equal(result.metrics.coverage, 'partial')
   assert.equal(result.details.pages[0]?.facts?.sitemap, 'limited')
   assert.equal(result.details.pages[2]?.facts?.fromSitemap, true)
@@ -270,7 +283,9 @@ await test('sitemaps fill free slots without fabricating links, expanding scope 
   paths.length = 0
   await run(2, true)
   await run(3, false)
-  assert.deepEqual(paths, ['/', '/news', '/', '/news'])
+  // Redirects and failures no longer use a page slot, so a full link queue still
+  // reads the sitemap while requests remain below twice the page limit.
+  assert.deepEqual(paths, ['/', '/robots.txt', '/sitemap.xml', '/first.xml', '/news', '/', '/news'])
   // With free slots the next child is read, but a nested index never.
   paths.length = 0
   await run(5, true)
@@ -295,7 +310,8 @@ await test('bad XML preserves verified HTML and a sitemap is requested only once
     // A links run that checked every linked page stays complete. Without a
     // readable sitemap only its orphan pages remain unassessed.
     assert.equal(result.metrics.coverage, 'complete')
-    assert.deepEqual(paths, ['/', '/sitemap.xml'])
+    // Without a readable /sitemap.xml the common index name is tried once.
+    assert.deepEqual(paths, ['/', '/robots.txt', '/sitemap.xml', '/sitemap_index.xml'])
   }
   const paths: string[] = []
   const result = await samples(
@@ -322,10 +338,10 @@ await test('bad XML preserves verified HTML and a sitemap is requested only once
   assert.ok(result && 'details' in result && result.details)
   assert.equal(result.details.pages[0]?.facts?.sitemap, 'added')
   assert.equal(result.details.rendering, 'fallback')
-  assert.deepEqual(paths, ['/', '/sitemap.xml', '/orphan'])
+  assert.deepEqual(paths, ['/', '/robots.txt', '/sitemap.xml', '/orphan'])
 })
 
-await test('a throttled resource ends network access even during a static fallback', async () => {
+await test('one unanswered resource no longer ends network access during a static fallback', async () => {
   const paths: string[] = []
   const result = await call(
     ({ path, resource }) => {
@@ -340,7 +356,8 @@ await test('a throttled resource ends network access even during a static fallba
   )
   assert.ok(result && 'details' in result && result.details)
   assert.equal(result.details.rendering, 'fallback')
-  assert.deepEqual(paths, ['/', '/a.js'])
+  // Rule set 7: only a series of network failures stops further requests.
+  assert.deepEqual(paths, ['/', '/a.js', '/next'])
 })
 
 await test('repeated navigation cannot consume the entire link budget before later pages are reached', async () => {
@@ -427,7 +444,7 @@ await test('scope limits apply before the frontier and sitemap fill and survive 
       approval,
     )
     assert.ok(result && 'details' in result && result.details)
-    assert.deepEqual(paths, ['/', '/sitemap.xml', '/blog', '/%C3%BCber'])
+    assert.deepEqual(paths, ['/', '/robots.txt', '/sitemap.xml', '/blog', '/%C3%BCber'])
     assert.equal(result.details.rendering, render ? 'fallback' : undefined)
     assert.equal(result.metrics.coverage, 'partial')
     assert.equal(result.details.pages[2]?.facts?.fromSitemap, true)

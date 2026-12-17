@@ -4,7 +4,14 @@ import { test } from 'node:test'
 import { auditPerformance, getOperation, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { PublicHttpsProfile, type Fetched, type FetchPage } from '@crawlfoundry/contracts/fetch'
-import { installation, listScopes, type Database } from '@crawlfoundry/database'
+import {
+  auditPerformance as labStore,
+  installation,
+  listScopes,
+  type Database,
+} from '@crawlfoundry/database'
+import type { LabMeasurement } from '@crawlfoundry/contracts/audit-performance'
+import type { OperationId } from '@crawlfoundry/contracts/access'
 import { maintain } from '@crawlfoundry/database/operator'
 import { samples } from '@crawlfoundry/worker/sample'
 import { labsIdle, storePerformance } from '../../apps/worker/src/lab-metrics.ts'
@@ -183,6 +190,147 @@ await test('a published crawl keeps compact performance counts, a lab state and 
   } finally {
     if (previous === undefined) delete process.env.CF_LAB_BROWSER
     else process.env.CF_LAB_BROWSER = previous
+    await worker.close()
+  }
+})
+
+const measured = (measuredAt: number): LabMeasurement => ({
+  state: 'measured',
+  measuredAt,
+  score: 91,
+  ttfb: 100,
+  fcp: 900,
+  lcp: 1500,
+  cls: 0,
+  tbt: 10,
+  tti: 2000,
+  domContentLoaded: 800,
+  load: 1600,
+  mainThread: { total: 300, script: 100, layout: 50, style: 20 },
+  longTasks: 0,
+  domElements: 120,
+  requests: 4,
+  blocked: 0,
+  transfer: {
+    total: 10,
+    document: 10,
+    script: 0,
+    stylesheet: 0,
+    image: 0,
+    font: 0,
+    media: 0,
+    fetch: 0,
+    other: 0,
+  },
+  document: { status: 200, transfer: 10, html: 10, encoding: null, cacheControl: null, protocol: null },
+  lcpElement: null,
+  lcpPhases: null,
+  diagnostics: { renderBlocking: [], cache: [], images: [] },
+})
+
+await test('lab runs queue, store each page at once, reuse fresh results, supersede waiting runs and expire', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const worker = await t.worker()
+  try {
+    const fetch: FetchPage = ({ path }) => Promise.resolve(page(path, 4))
+    const run = async () => {
+      // publicRun takes the workspace offline for its approval. The next run starts online.
+      await t.admin.query('UPDATE app.workspace SET offline=false WHERE id=$1', [a])
+      const id = await publicRun(t, worker, 5)
+      await processAudit(worker, samples(undefined, fetch), id, Date.now)
+      const effect = (
+        await t.admin.query<{ effect: string }>(
+          'SELECT effect_id::text AS effect FROM jobs.intent WHERE operation_id=$1',
+          [id],
+        )
+      ).rows[0]?.effect
+      assert.ok(effect)
+      const counts = (path: string): [string, ...number[]] => [path, ...Array<number>(11).fill(0)]
+      const stored = await labStore.store(worker, id, effect, {
+        lab: true,
+        pages: [counts('/'), counts('/artikel/1')],
+      })
+      assert.equal(stored?.stored, true)
+      return { id, effect }
+    }
+    const state = async (id: OperationId) =>
+      (
+        await t.admin.query<{ state: string }>(
+          `SELECT r.lab_state AS state FROM data.audit_performance r
+           JOIN jobs.operation j ON j.result_id=r.audit_id WHERE j.id=$1`,
+          [id],
+        )
+      ).rows[0]?.state
+    const now = Date.now()
+
+    // Run 1 measures two pages. Each result is stored at once while running.
+    const first = await run()
+    assert.equal(await state(first.id), 'queued')
+    assert.deepEqual(await labStore.startLab(worker, first.id, first.effect, ['/', '/artikel/1']), [])
+    assert.equal(await state(first.id), 'running')
+    // A second start of the same run is refused.
+    assert.equal(await labStore.startLab(worker, first.id, first.effect, ['/']), null)
+    assert.equal(
+      await labStore.storeLabPage(worker, first.id, first.effect, '/', measured(now - 1000)),
+      true,
+    )
+    // An older measurement than 24 hours is never reused.
+    assert.equal(
+      await labStore.storeLabPage(
+        worker,
+        first.id,
+        first.effect,
+        '/artikel/1',
+        measured(now - 90_000_000),
+      ),
+      true,
+    )
+    // A forged effect writes nothing.
+    assert.equal(await labStore.storeLabPage(worker, first.id, randomUUID(), '/', measured(now)), false)
+    assert.equal(
+      await labStore.storeLab(worker, first.id, first.effect, {
+        state: 'measured',
+        browser: null,
+        pages: [],
+      }),
+      true,
+    )
+    assert.equal(await state(first.id), 'measured')
+
+    // Run 2 waits. Run 3 of the same website supersedes it before it starts.
+    const second = await run()
+    const third = await run()
+    assert.equal(await state(second.id), 'interrupted')
+    assert.equal(await labStore.startLab(worker, second.id, second.effect, ['/']), null)
+    assert.equal(await state(third.id), 'queued')
+    // Only the fresh result of '/' is reused, '/artikel/1' is measured again.
+    assert.deepEqual(await labStore.startLab(worker, third.id, third.effect, ['/', '/artikel/1']), ['/'])
+    const { auditId } = await getOperation(t.app, owner, a, third.id)
+    assert.ok(auditId)
+    const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+    assert.ok(scope)
+    const rows = await auditPerformance.getAuditPerformance(
+      t.app,
+      { ...owner, expectedAccess: scope.stamp },
+      { workspaceId: a, auditId },
+      { part: 'pages', lab: '1' },
+    )
+    assert.ok(rows.part === 'pages')
+    const home = rows.rows.find((row) => row.path === '/')
+    assert.equal(home?.lab?.measuredAt, now - 1000)
+
+    // A running lab without a sign of its worker for ten minutes ends as interrupted.
+    await t.admin.query(`UPDATE data.audit_performance SET lab_beat=lab_beat-600001 WHERE audit_id=$1`, [
+      auditId,
+    ])
+    await labStore.expireLabs(worker)
+    assert.equal(await state(third.id), 'interrupted')
+    assert.equal(
+      await labStore.storeLabPage(worker, third.id, third.effect, '/artikel/1', measured(now)),
+      false,
+    )
+  } finally {
     await worker.close()
   }
 })

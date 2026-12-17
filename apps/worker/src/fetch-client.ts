@@ -86,10 +86,13 @@ function exchange(
     req.end(JSON.stringify(body))
   })
 }
+// One fetch through the bridge: robots.txt and a page with redirects, each request
+// up to 30 seconds (gateway requestTimeout), above the gateway's own deadline.
+export const bridgeDeadline = 75_000
 export function localFetch(socket = bridge): FetchPage {
   return async (job, signal, authorize) => {
     try {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(17000)])
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(bridgeDeadline)])
       const input = FetchJob.parse(job)
       const { binding } = input
       // A public binding is served by an operator profile or by the site crawl service.

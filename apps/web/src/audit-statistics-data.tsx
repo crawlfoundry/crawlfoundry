@@ -39,7 +39,7 @@ export function useAuditStats<Q extends AuditStatsQuery>(query: Q, enabled = tru
         />
       ),
     }
-  if (!result.data) return { status: <Loading label={t('loading')} /> }
+  if (!result.data) return { loading: true as const, status: <Loading label={t('loading')} /> }
   return { data: result.data }
 }
 

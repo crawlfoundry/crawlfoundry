@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AuditPerformance,
@@ -14,6 +15,7 @@ import {
   type PerformanceRow,
   type PerformanceSummary,
 } from '@crawlfoundry/contracts/audit-performance'
+import { pathOnly } from '@crawlfoundry/contracts/fetch'
 import { auditPerformance as stored, type Database, type Principal } from '@crawlfoundry/database'
 import { workspaceCommand, workspaceQuery, Fault } from './access.ts'
 
@@ -102,7 +104,8 @@ export function pageResources(html: string, origin: string): PageResources {
 // A page type from its path: the homepage, pages one level deep, and deeper
 // pages by their first segment and depth. Numbers never form their own type.
 export function templateOf(path: string) {
-  const parts = path.split('/').filter(Boolean)
+  // A query never forms its own type: /list?page=2 belongs to /list.
+  const parts = pathOnly(path).split('/').filter(Boolean)
   if (!parts.length) return '/'
   if (parts.length === 1) return '/*'
   const first = /^\d+$/.test(parts[0] ?? '') ? ':n' : decodeSafe(parts[0] ?? '').slice(0, 80)
@@ -279,6 +282,13 @@ function toRows(data: Loaded): PerformanceRow[] {
       fcp: lab[5],
       ttfb: lab[6],
       weight: transferOf(lab)?.total ?? null,
+      // Ninth element since crawl_leniency.sql: when the result was measured.
+      measuredAt: z
+        .int()
+        .positive()
+        .nullable()
+        .catch(null)
+        .parse(lab[8] ?? null),
     },
   }))
 }

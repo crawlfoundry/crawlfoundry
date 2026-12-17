@@ -234,6 +234,13 @@ export const files = [
   'audit_live_template.sql',
   'audit_crawl_extent.sql',
   'audit_keep_complete.sql',
+  'crawl_leniency.sql',
+  'crawl_query.sql',
+  'rule_set_nine.sql',
+  'audit_link_metrics.sql',
+  'audit_retention_tiers.sql',
+  'automation.sql',
+  'automation_fix.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

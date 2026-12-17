@@ -30,6 +30,9 @@ function bootstrap() {
     allowed &&
     navigator.doNotTrack !== '1' &&
     !(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
+  // Stricter than the crawl's PagePath on purpose: visitors open personal addresses
+  // (order numbers, magic links, UUIDs from mails) that a crawler never sees. Digit,
+  // hex and UUID segments stay excluded here, so no personal id reaches analytics.
   function page(path: string) {
     if (path.length > 500 || !/^\/(?!\/)/.test(path) || /[\\?#]|%(?:2f|5c|25|3f|23)/i.test(path))
       return ''

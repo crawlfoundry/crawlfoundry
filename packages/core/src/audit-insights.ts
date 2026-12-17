@@ -13,7 +13,12 @@ import {
   auditTree,
   type Principal,
   type Database,
+  type Tx,
+  type Scope,
+  type LinkGraph,
+  type LinkMetricsDoc,
 } from '@crawlfoundry/database'
+import type { AuditId } from '@crawlfoundry/contracts/access'
 import { workspaceQuery, Fault } from './access.ts'
 import { internalAuthority } from './internal-authority.ts'
 
@@ -24,7 +29,7 @@ import { internalAuthority } from './internal-authority.ts'
 // which keeps the tie-break stable when several click paths are equally short.
 // Depth and sources cover every checked page. Authority only ranks eligible
 // pages of this run and stays null for older data or an unusable graph.
-function reachability(reach: Awaited<ReturnType<typeof auditInsights.reach>>) {
+function reachability(reach: LinkGraph | null | undefined) {
   if (!reach) return null
   const authority = internalAuthority(reach)
   const destinations = new Map<number, number[]>(),
@@ -49,6 +54,21 @@ function reachability(reach: Awaited<ReturnType<typeof auditInsights.reach>>) {
   }
   return {
     sitemap: reach.sitemap,
+    // [ordinal, depth, parent, authority in tenths] of pages with a depth or an authority.
+    stored() {
+      const ordinals = [...new Set([...depth.keys(), ...(authority?.keys() ?? [])])].sort(
+        (x, y) => x - y,
+      )
+      return ordinals.map((ordinal) => {
+        const rated = authority?.get(ordinal)
+        return [
+          ordinal,
+          depth.get(ordinal) ?? null,
+          parent.get(ordinal) ?? null,
+          rated === undefined ? null : Math.round(rated * 10),
+        ] as [number, number | null, number | null, number | null]
+      })
+    },
     graph: (ordinal: number) => ({
       depth: depth.get(ordinal) ?? null,
       sources: sources.get(ordinal) ?? 0,
@@ -70,6 +90,52 @@ function reachability(reach: Awaited<ReturnType<typeof auditInsights.reach>>) {
   }
 }
 
+// Derived once at publication (data.store_link_metrics) from the network that
+// readers analyzed on every request before. Null means too large to analyze.
+export function deriveLinks(graph: LinkGraph | null): LinkMetricsDoc {
+  const network = reachability(graph)
+  return network ? { overflow: false, pages: network.stored() } : { overflow: true, pages: [] }
+}
+
+type Topology = NonNullable<ReturnType<typeof reachability>>
+// The stored metrics of a run with the interface of reachability(). Older runs
+// without stored metrics read the network once for this request.
+async function topology(
+  tx: Tx,
+  s: Scope,
+  auditId: AuditId,
+  ordinals: number[] | null,
+  trail: number | null = null,
+): Promise<Pick<Topology, 'sitemap' | 'graph' | 'route'> | null> {
+  const stored = await auditInsights.linkMetrics(tx, s, auditId, ordinals, trail)
+  if (!stored || stored.state === 'overflow') return null
+  if (stored.state === 'missing') return reachability(await auditInsights.reach(tx, s, auditId))
+  const rows = new Map(stored.rows.map((row) => [row[0], row]))
+  return {
+    sitemap: stored.sitemap,
+    graph(ordinal: number) {
+      const [
+        ,
+        depth = null,
+        sources = 0,
+        destinations = 0,
+        contentSources = 0,
+        rated = null,
+        listed = false,
+      ] = rows.get(ordinal) ?? []
+      return {
+        depth,
+        sources,
+        destinations,
+        contentSources,
+        authority: rated === null ? null : rated / 10,
+        ...(listed ? { fromSitemap: true as const } : {}),
+      }
+    },
+    route: (ordinal: number) => (ordinal === trail && stored.trail ? stored.trail : []),
+  }
+}
+
 function depthBucket(depth: number | null): DepthBucket {
   if (depth === null) return 'unreachable'
   return (['zero', 'one', 'two', 'three'] as const)[depth] ?? (depth < 6 ? 'fourFive' : 'sixPlus')
@@ -80,7 +146,7 @@ function depthBucket(depth: number | null): DepthBucket {
 // Orphan candidates need a complete, unrestricted run that evaluated a sitemap.
 // Otherwise a page without sources may only lack an unvisited referring page.
 function depthWindow(
-  topology: NonNullable<ReturnType<typeof reachability>>,
+  topology: Pick<Topology, 'sitemap' | 'graph'>,
   checked: number,
   query: Extract<AuditInsightQuery, { part: 'depth' }>,
   complete: boolean,
@@ -206,8 +272,7 @@ export async function getAuditInsights(
       }
       case 'depth': {
         const checked = run.summary.pagesChecked
-        const network =
-          checked && checked <= 10000 ? reachability(await auditInsights.reach(tx, s, auditId)) : null
+        const network = checked && checked <= 10000 ? await topology(tx, s, auditId, null) : null
         if (!network) return { ...base, part: query.part, distribution: null }
         const { coverage, crawlLimits, interrupted } = run.summary
         const complete = coverage === 'complete' && !crawlLimits && !interrupted
@@ -235,6 +300,12 @@ export async function getAuditInsights(
         if (!earlier) return undefined
         if (!earlier.available) throw new Fault('detail_expired')
         if (earlier.summary.checkedAt >= run.summary.checkedAt) throw new Fault('invalid_request')
+        // A reduced run keeps no single links to compare.
+        if (
+          query.part === 'linkChanges' &&
+          (earlier.retention === 'reduced' || run.retention === 'reduced')
+        )
+          throw new Fault('detail_expired')
         if (query.part === 'selection') {
           const before = earlier.summary,
             after = run.summary
@@ -290,38 +361,48 @@ export async function getAuditInsights(
         return { ...base, part: query.part, ...window }
       }
       case 'links': {
+        if (run.retention === 'reduced') throw new Fault('detail_expired')
         const window = await auditInsights.links(tx, s, auditId, query)
         if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
         return { ...base, part: query.part, ...window }
       }
       case 'page':
       case 'inventory': {
+        // Pages without linking or linked pages need the single links.
+        if (
+          run.retention === 'reduced' &&
+          query.part === 'inventory' &&
+          (query.criterion === 'no_sources' || query.criterion === 'no_targets')
+        )
+          throw new Fault('detail_expired')
         const window = await auditInsights.inventory(tx, s, auditId, query)
         if (
           !window ||
           (query.part === 'inventory' && !window.rows.length && Number(query.page ?? 1) > 1)
         )
           return undefined
-        const topology =
+        const focus = query.part === 'page' ? (window.rows[0]?.ordinal ?? null) : null
+        const network =
           query.part === 'page' || query.graph === 'yes'
-            ? reachability(await auditInsights.reach(tx, s, auditId))
+            ? await topology(
+                tx,
+                s,
+                auditId,
+                window.rows.map((row) => row.ordinal),
+                focus,
+              )
             : null
         function project(
           { ordinal, ...row }: NonNullable<typeof window>['rows'][number],
-          reach: typeof topology,
+          reach: typeof network,
         ) {
           return { ...row, graph: reach?.graph(ordinal) ?? null }
         }
-        const rows = window.rows.map((row) => project(row, topology))
+        const rows = window.rows.map((row) => project(row, network))
         if (query.part === 'page') {
           const selected = window.rows[0]
           if (!selected || !rows[0]) return undefined
-          const route = await auditInsights.route(
-            tx,
-            s,
-            auditId,
-            topology?.route(selected.ordinal) ?? [],
-          )
+          const route = await auditInsights.route(tx, s, auditId, network?.route(selected.ordinal) ?? [])
           const prior = []
           let expiresAt = run.expiresAt
           for (const old of priorRuns(

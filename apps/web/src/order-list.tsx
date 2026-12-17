@@ -13,6 +13,7 @@ import { Button, Loading, Notice, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { type Search, displayDate, usePage } from './context.ts'
 import { JobRows } from './dashboard-jobs.tsx'
+import { useBatchJobLinks } from './automation-job-backref.tsx'
 import {
   OrderDetails,
   orderKindLabel,
@@ -252,6 +253,9 @@ export function OrderRows({ rows }: { rows: Order[] }) {
   const { data, locale, t, openSite, path, search } = usePage()
   const [selected, choose] = useState<string>()
   const sites = new Map(data.sites.map((s) => [s.workspaceId, s]))
+  const links = useBatchJobLinks(
+    rows.map((r) => ({ workspaceId: r.workspaceId, jobId: r.operationId })),
+  )
   const entries = rows.flatMap((order) => {
     const site = sites.get(order.workspaceId)
     if (!site) return []
@@ -263,11 +267,13 @@ export function OrderRows({ rows }: { rows: Order[] }) {
       detail.channel === 'market' ? detail.domain : detail.channel === 'visibility' ? detail.model : null
     const rival = detail.channel === 'market' && detail.report?.rival
     const slot = detail.channel === 'market' ? detail.scheduledAt : undefined
+    const scheduleLink = links.get(order.operationId)
     return [
       {
         id,
         order,
         site,
+        ...(scheduleLink ? { scheduleLink } : {}),
         state: order.status,
         service: service[order.kind],
         title,

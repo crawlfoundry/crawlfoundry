@@ -11,6 +11,7 @@ import { LinkOverview, Sources } from './audit-link-overview.tsx'
 import { StackedBars, type StackedRow, type Tone } from './audit-statistics-charts.tsx'
 import { measuredRuns, useAuditStats } from './audit-statistics-data.tsx'
 import { LinkExplorer } from './audit-link-explorer.tsx'
+import { LinksNotStored, useLinksReduced } from './audit-link-retention.tsx'
 import {
   type Insight,
   AuditPages,
@@ -206,6 +207,7 @@ export function AuditLinks({
   run: AuditSummary
 }) {
   const { search } = usePage()
+  const reduced = useLinksReduced(auditId)
   const view = linkView(search)
   const focus = UrlId.optional().safeParse(search.url)
   if (!focus.success) return <AuditUnavailable />
@@ -218,7 +220,9 @@ export function AuditLinks({
           view === 'all' ? (
             <AllLinkFilters auditId={auditId} />
           ) : (
-            view === 'explorer' && focus.data && <Filters rel={filters.rel} distribution={undefined} />
+            view === 'explorer' &&
+            focus.data &&
+            !reduced && <Filters rel={filters.rel} distribution={undefined} />
           )
         }
       >
@@ -335,6 +339,9 @@ function useAllLinks(auditId: AuditId) {
 
 function AllLinkFilters({ auditId }: { auditId: AuditId }) {
   const { query, rel } = useAllLinks(auditId)
+  const reduced = useLinksReduced(auditId)
+  // A reduced run has no single links to filter.
+  if (reduced) return null
   return <Filters rel={rel} distribution={query.data?.distribution} />
 }
 
@@ -343,6 +350,8 @@ function AllLinks({ auditId }: { auditId: AuditId }) {
   const update = useAuditSearch()
   const { query, page, rel } = useAllLinks(auditId)
   const result = query.data
+  const reduced = useLinksReduced(auditId)
+  if (reduced) return <LinksNotStored />
   return (
     <Panel className="audit-table ax-all-links ax-fit">
       {result ? (

@@ -66,7 +66,7 @@ function NoReadings() {
   return (
     <Panel>
       <Notice
-        title={t('rpNoData')}
+        title={t('rpNoMeasurements')}
         description={t('rpStart')}
         icon="chart"
         action={

@@ -451,6 +451,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
             variant="link"
             className="audit-url"
             aria-label={t('inspectPage') + ' · ' + row.path}
+            title={row.path}
             onClick={() => open(row)}
           >
             <bdi>{row.path}</bdi>

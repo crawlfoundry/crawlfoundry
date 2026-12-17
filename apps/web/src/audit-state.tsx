@@ -84,7 +84,7 @@ export function useInsights<Q extends AuditInsightQuery>(auditId: AuditId, param
         <LoadProblem error={expired ? new RequestError('detail_expired') : query.error} retry={retry} />
       ),
     }
-  if (!query.data) return { status: <Loading label={t('loading')} /> }
+  if (!query.data) return { loading: true as const, status: <Loading label={t('loading')} /> }
   return { data: query.data }
 }
 

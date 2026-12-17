@@ -136,20 +136,29 @@ await test('leaves the evidence unchanged and requests nothing without the optio
 })
 
 await test('requests at most the shared limit of distinct files and keeps the rest unknown', async () => {
-  const files = (prefix: string) => [1, 2, 3, 4].map((n) => '/' + prefix + n + '.png')
-  const many = {
-    '/': page('Start', files('a').map(image).join('') + '<a href="/b/">B</a><a href="/c/">C</a>'),
-    '/b/': page('B', files('b').map(image).join('')),
-    '/c/': page('C', files('c').map(image).join('')),
-  }
+  // Five pages with 50 images, 50 scripts and 50 stylesheets each: 750 files, 500 checked.
+  const files = (prefix: string) =>
+    Array.from({ length: 50 }, (_, n) => image('/' + prefix + n + '.png')).join('') +
+    Array.from({ length: 50 }, (_, n) => '<script src="/' + prefix + n + '.js"></script>').join('') +
+    Array.from({ length: 50 }, (_, n) => '<link rel="stylesheet" href="/' + prefix + n + '.css">').join(
+      '',
+    )
+  const names = ['a', 'b', 'c', 'd', 'e']
+  const many = Object.fromEntries(
+    names.map((name, i) => [
+      i ? '/' + name + '/' : '/',
+      page(name, files(name) + names.map((n, j) => (j ? '<a href="/' + n + '/">x</a>' : '')).join('')),
+    ]),
+  )
   const checked = site(many)
   const details = detailsOf(await run(checked.fetch))
+  assert.equal(assetRequestLimit, 500)
   assert.equal(checked.assetRequests().length, assetRequestLimit)
   assert.equal(new Set(checked.assetRequests()).size, assetRequestLimit)
   const values = [...statuses(details).values()]
-  assert.equal(values.length, 12)
+  assert.equal(values.length, 750)
   assert.equal(values.filter((v) => v === 200).length, assetRequestLimit)
-  assert.equal(values.filter((v) => v === null).length, 12 - assetRequestLimit)
+  assert.equal(values.filter((v) => v === null).length, 750 - assetRequestLimit)
   assert.equal(forgedAssets(withAssets, details), false)
 })
 
@@ -162,12 +171,26 @@ await test('a revoked permission ends the run as denied and stops all requests',
   assert.equal(checked.assetRequests().length, 1)
 })
 
-await test('an unavailable origin or interrupted resource stops further requests and leaves them unknown', async () => {
-  for (const reason of ['busy', 'unreachable', 'interrupted'] as const) {
-    const checked = site(pages, { '/a.png': { ok: false, reason } })
-    const details = detailsOf(await run(checked.fetch))
-    assert.equal(checked.assetRequests().length, 1)
-    for (const status of statuses(details).values()) assert.equal(status, null)
+await test('an interrupted resource or five unanswered files stop further requests and leave them unknown', async () => {
+  const checked = site(pages, { '/a.png': { ok: false, reason: 'interrupted' } })
+  const details = detailsOf(await run(checked.fetch))
+  assert.equal(checked.assetRequests().length, 1)
+  for (const status of statuses(details).values()) assert.equal(status, null)
+  // A single slow file stays unknown and the next files are still checked.
+  const slow = site(pages, { '/a.png': { ok: false, reason: 'unreachable' } })
+  const measured = statuses(detailsOf(await run(slow.fetch)))
+  assert.equal(slow.assetRequests().length, 5)
+  assert.equal(measured.get('/a.png'), null)
+  assert.equal(measured.get('/c.png'), 200)
+  for (const reason of ['busy', 'unreachable'] as const) {
+    const files = Array.from({ length: 8 }, (_, n) => '/x' + n + '.png')
+    const gone = site(
+      { '/': page('Start', files.map(image).join('')) },
+      Object.fromEntries(files.map((path) => [path, { ok: false, reason }])),
+    )
+    const result = statuses(detailsOf(await run(gone.fetch)))
+    assert.equal(gone.assetRequests().length, 5)
+    for (const status of result.values()) assert.equal(status, null)
   }
 })
 

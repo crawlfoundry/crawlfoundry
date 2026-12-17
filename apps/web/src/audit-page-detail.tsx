@@ -1,6 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { DetailHeading } from './audit-detail-layout.tsx'
-import { Rule, supportedProfiles, type AuditDetails } from '@crawlfoundry/contracts/evidence'
+import {
+  Rule,
+  supportedProfiles,
+  type AuditDetails,
+  type Observations,
+} from '@crawlfoundry/contracts/evidence'
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
 import { useFindingActions } from './findings.tsx'
 import { Measurement, advice } from './evidence.tsx'
@@ -239,10 +244,12 @@ type Detail = NonNullable<Search['auditDetail']>
 // One compact line per finding: severity, rule, evidence and the action on the right.
 function PageFindings({
   findings,
+  technical,
   auditId,
   version,
 }: {
   findings: AuditDetails['pages'][number]['findings']
+  technical: Observations['technical']
   auditId: AuditId
   version: number | null
 }) {
@@ -259,7 +266,7 @@ function PageFindings({
             </Badge>
             <div className="ax-finding-main">
               <strong>{t(item.rule)}</strong>
-              <Measurement value={item} />
+              <Measurement value={item} technical={technical} />
               <span className="sub">{t(advice(item.rule))}</span>
             </div>
             {action(item)}
@@ -462,7 +469,12 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
       />
       {detail === 'overview' &&
         (insight ? (
-          <PageChecks data={query.data} page={insight} go={(id) => go(id ?? 'overview')} />
+          <PageChecks
+            data={query.data}
+            page={insight}
+            version={run.ruleVersion}
+            go={(id) => go(id ?? 'overview')}
+          />
         ) : (
           missing
         ))}
@@ -475,7 +487,12 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
       {detail === 'findings' && <RepeatedLinks links={facts?.links?.repeated} />}
       {detail === 'findings' &&
         (page.findings.length ? (
-          <PageFindings findings={page.findings} auditId={auditId} version={run.ruleVersion} />
+          <PageFindings
+            findings={page.findings}
+            technical={tech}
+            auditId={auditId}
+            version={run.ruleVersion}
+          />
         ) : (
           <Panel>
             <State kind="success" title={t('axCheckOk')} description={t('auUrlNone')} />

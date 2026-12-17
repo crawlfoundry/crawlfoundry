@@ -111,7 +111,7 @@ async function run(t: TestSystem, worker: Database, source: typeof chain, pageLi
   return AuditId.parse(auditId)
 }
 
-await test('partial runs keep their page details for the last three runs of a site', async () => {
+await test('partial runs keep all details for the last three runs and pages for older ones', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
   const worker = await t.worker()
@@ -123,23 +123,24 @@ await test('partial runs keep their page details for the last three runs of a si
     const series = async () => {
       const result = await getAuditStats(t.app, actor, { workspaceId: a }, { part: 'series' })
       assert.ok(result.part === 'series')
-      return result.runs.map((r) => [r.auditId, r.coverage, r.details])
+      return result.runs.map((r) => [r.auditId, r.coverage, r.details, r.retention])
     }
     // Each run stops at its page limit, like a large crawl that ends at its limit or run time.
     const runs: AuditId[] = []
     for (let i = 0; i < 3; i++) runs.push(await run(t, worker, chain, 5))
     const [first, second, third] = runs
     assert.deepEqual(await series(), [
-      [third, 'partial', true],
-      [second, 'partial', true],
-      [first, 'partial', true],
+      [third, 'partial', true, 'full'],
+      [second, 'partial', true, 'full'],
+      [first, 'partial', true, 'full'],
     ])
     const fourth = await run(t, worker, chain, 5)
+    // The fourth newest keeps pages, findings and link metrics without single links.
     assert.deepEqual(await series(), [
-      [fourth, 'partial', true],
-      [third, 'partial', true],
-      [second, 'partial', true],
-      [first, 'partial', false],
+      [fourth, 'partial', true, 'full'],
+      [third, 'partial', true, 'full'],
+      [second, 'partial', true, 'full'],
+      [first, 'partial', true, 'reduced'],
     ])
     // Page level comparison works across the retained partial runs.
     const compare = await getAuditStats(

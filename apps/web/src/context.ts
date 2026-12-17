@@ -72,6 +72,8 @@ export const searchSchema = z.object({
     .enum([
       'websites',
       'jobs',
+      'planned',
+      'automation',
       'services',
       'history',
       'urls',

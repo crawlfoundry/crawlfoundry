@@ -11,9 +11,11 @@ import {
   assetRequestLimit,
   assetRequestWindow,
   hostConnections,
+  hostRate,
   includeExempt,
   throttlePauseLimit,
   localLink,
+  pageLink,
   withinCrawl,
   previewNetwork,
   verificationPath,
@@ -208,15 +210,25 @@ export function gateway(policy: GatewayConfig, resolve?: Resolve, send?: Send): 
 }
 
 // Load on the one approved host. A public gateway keeps a pool of parallel
-// requests and a token bucket of the same number of requests per second. A
-// crawl delay or request rate in robots.txt spaces the bucket further. A 429 or
-// 503 halves the pool, empties the bucket and pauses the host for Retry-After or
-// a doubling backoff. Twenty answers in a row restore one connection. Lab
+// requests and a token bucket of rate.start requests per second. Ten fast
+// answers in a row (under one second each) raise the rate by one up to
+// rate.ceiling. An answer slower than two seconds and twice the usual time
+// returns it to the start rate at once. A crawl delay or request rate in
+// robots.txt spaces the bucket further and stops the rise. A 429 or 503 halves
+// pool and rate, empties the bucket and pauses the host for Retry-After or a
+// doubling backoff. Twenty answers in a row restore one connection. Lab
 // gateways keep one request at a time every 500 ms and refuse a parallel one.
 // The monotonic clock keeps the pace independent of wall clock changes.
-export function hostPool(external: boolean, connections = 1) {
+export function hostPool(
+  external: boolean,
+  connections = 1,
+  rate = { start: connections, ceiling: connections },
+) {
   const limit = external ? connections : 1
   let capacity = limit
+  let perSecond = rate.start
+  let fast = 0
+  let usual = 0
   let active = 0
   const waiting: (() => void)[] = []
   let tokens = 1
@@ -225,7 +237,7 @@ export function hostPool(external: boolean, connections = 1) {
   let pausedUntil = 0
   let strikes = 0
   let streak = 0
-  const step = () => Math.max(external ? 1000 / capacity : 500, spacing)
+  const step = () => Math.max(external ? 1000 / perSecond : 500, spacing)
   const burst = () => (external && !spacing ? capacity : 1)
   function refill(now: number) {
     if (now > refilled) tokens = Math.min(burst(), tokens + (now - refilled) / step())
@@ -240,6 +252,10 @@ export function hostPool(external: boolean, connections = 1) {
   return {
     get capacity() {
       return capacity
+    },
+    // Current requests per second without a robots.txt spacing.
+    get rate() {
+      return perSecond
     },
     // Milliseconds until a slot and a token are free, without taking either.
     due(now = performance.now()) {
@@ -294,7 +310,9 @@ export function hostPool(external: boolean, connections = 1) {
     throttled(asked?: number) {
       const now = performance.now()
       capacity = Math.max(1, Math.floor(capacity / 2))
+      perSecond = Math.max(1, Math.floor(perSecond / 2))
       streak = 0
+      fast = 0
       const backoff = Math.min(throttlePauseLimit, 2000 * 2 ** Math.min(strikes++, 10))
       pausedUntil = Math.max(
         pausedUntil,
@@ -304,26 +322,44 @@ export function hostPool(external: boolean, connections = 1) {
       refilled = pausedUntil
       return pausedUntil - now
     },
-    answered() {
+    // elapsed: milliseconds from sending the request to the response.
+    answered(elapsed?: number) {
       strikes = 0
       if (capacity < limit && ++streak >= 20) {
         capacity++
         streak = 0
         wake()
       }
+      if (elapsed === undefined || !external) return
+      const slow = elapsed > 2000 && usual > 0 && elapsed > 2 * usual
+      usual = usual ? usual * 0.8 + elapsed * 0.2 : elapsed
+      if (slow) {
+        perSecond = Math.min(perSecond, rate.start)
+        fast = 0
+      } else if (elapsed < 1000 && !spacing && capacity === limit && perSecond < rate.ceiling) {
+        if (++fast >= 10) {
+          perSecond++
+          fast = 0
+        }
+      } else fast = 0
     },
   }
 }
 // A request never waits longer than this for a slot or a token. The crawl gets
 // the remaining pause instead and asks again, so the bridge deadline holds.
 const waitLimit = 4000
+// One request (DNS, TLS, headers and body) may take this long. Slow pages are
+// common on shared hosting, so a page is not lost after a few seconds.
+export const requestTimeout = 30_000
 class Throttled extends Error {
   readonly pause: number
   readonly paced: boolean
-  constructor(pause: number, paced: boolean) {
+  readonly status: 429 | 503 | undefined
+  constructor(pause: number, paced: boolean, status?: 429 | 503) {
     super('throttled')
     this.pause = pause
     this.paced = paced
+    this.status = status
   }
 }
 
@@ -334,9 +370,10 @@ function guarded(
   send: Send,
   scope?: Scope,
   connections = hostConnections(process.env.CF_CRAWL_CONNECTIONS),
+  rate = hostRate(process.env.CF_CRAWL_RATE, process.env.CF_CRAWL_RATE_MAX),
 ): FetchPage {
   const external = scope?.external === true
-  const pool = hostPool(external, connections)
+  const pool = hostPool(external, connections, rate)
   let failedConnection: { run: string; address: string } | undefined
   let cached: { run: string; until: number; allowed: ReturnType<typeof robots> } | undefined
   let loading: { run: string; policy: Promise<ReturnType<typeof robots>> } | undefined
@@ -382,7 +419,8 @@ function guarded(
   ) {
     const visited = new Set<string>()
     for (let redirects = 0; redirects <= 5; redirects++) {
-      if (visited.has(path)) throw new Refused('denied')
+      // A redirect loop is a finding of this page, not a reason to stop the run.
+      if (visited.has(path)) throw new Refused('redirect')
       visited.add(path)
       const target = new URL(path, origin)
       if (target.origin !== origin) throw new Refused('denied')
@@ -390,10 +428,10 @@ function guarded(
       if (allowed && !allowed(path)) throw new Refused('robots')
       await pace(signal, began)
       checkScope()
-      const remaining = scope?.expiresAt !== undefined ? scope.expiresAt - Date.now() : 4500
+      const remaining = scope?.expiresAt !== undefined ? scope.expiresAt - Date.now() : requestTimeout
       const limit = AbortSignal.any([
         signal,
-        AbortSignal.timeout(Math.max(1, Math.min(4500, remaining))),
+        AbortSignal.timeout(Math.max(1, Math.min(requestTimeout, remaining))),
       ])
       if (external) {
         // A public DNS query already discloses the hostname. Re-authorize
@@ -451,9 +489,9 @@ function guarded(
       limit.throwIfAborted()
       checkScope()
       // The host asks for less load. Pause it for every run and let the crawl decide.
-      if (external && [429, 503].includes(response.status))
-        throw new Throttled(pool.throttled(response.retryAfter), false)
-      if (external) pool.answered()
+      if (external && (response.status === 429 || response.status === 503))
+        throw new Throttled(pool.throttled(response.retryAfter), false, response.status)
+      if (external) pool.answered(performance.now() - sent)
       // An asset reports its own status, a redirect included. Never follow it.
       if (resource === 'asset') return { path, redirects, status: response.status, html: '' }
       if (!redirectCodes.has(response.status)) {
@@ -478,10 +516,11 @@ function guarded(
             !resource && { elapsed: Math.min(86_400_000, Math.round(performance.now() - sent)) }),
         }
       }
-      if (resource === 'sitemap') throw new Refused('unsupported')
-      // An image preview follows same-origin redirects like a page, within the robots rules.
-      if (verification || (resource && resource !== 'image')) throw new Refused('denied')
-      const location = localLink(response.location ?? '', origin, path)
+      // Images and sitemaps follow same-origin redirects like a page, within the robots rules.
+      if (verification || (resource && resource !== 'image' && resource !== 'sitemap'))
+        throw new Refused('denied')
+      // A page may move to a URL with a query. It is normalized like a link.
+      const location = (resource ? localLink : pageLink)(response.location ?? '', origin, path)
       if (!location) {
         if (!scope?.explain) throw new Refused('denied')
         const away = URL.parse(response.location ?? '', target.href)
@@ -496,7 +535,22 @@ function guarded(
       }
       path = location
     }
-    throw new Refused('denied')
+    // More than five hops: a broken redirect of this page.
+    throw new Refused('redirect')
+  }
+  // Google's rules: 2xx is parsed leniently, 4xx (401 and 403 included) allows
+  // everything, 5xx and other answers refuse the request.
+  function readPolicy(run: string, status: number, text: string) {
+    if (status >= 500 || (status >= 300 && status < 400) || status < 200) throw new Refused('robots')
+    let allowed: ReturnType<typeof robots>
+    try {
+      allowed = robots(status === 200 ? text : '', external)
+    } catch {
+      throw new Refused('robots')
+    }
+    pool.space(allowed.delay)
+    cached = { run, allowed, until: Date.now() + 60000 }
+    return allowed
   }
   // One robots.txt read per run and minute, shared by parallel requests of that run.
   async function policyFor(
@@ -507,18 +561,17 @@ function guarded(
   ) {
     if (cached?.run === run && cached.until >= Date.now()) return cached.allowed
     if (loading?.run !== run) {
-      const policy = request(run, '/robots.txt', signal, began, authorize).then((response) => {
-        if (![200, 404, 410].includes(response.status)) throw new Refused('robots')
-        let allowed: ReturnType<typeof robots>
-        try {
-          allowed = robots(response.html, external)
-        } catch {
-          throw new Refused('robots')
-        }
-        pool.space(allowed.delay)
-        cached = { run, allowed, until: Date.now() + 60000 }
-        return allowed
-      })
+      const policy = request(run, '/robots.txt', signal, began, authorize).then(
+        (response) => readPolicy(run, response.status, response.html),
+        (error: unknown) => {
+          // Like Google: a robots.txt that redirects badly or cannot be read as
+          // text counts as missing. Unreachable hosts, DNS, denials, rate limits
+          // and server errors keep the crawl cautious.
+          if (error instanceof Refused && ['redirect', 'unsupported', 'oversize'].includes(error.reason))
+            return readPolicy(run, 404, '')
+          throw error
+        },
+      )
       const current = { run, policy }
       loading = current
       policy
@@ -584,6 +637,15 @@ function guarded(
         return { ok: true, path: verificationPath, status: valid ? 200 : 404, redirects: 0, html: '' }
       }
       allowed = await policyFor(run, bounded, began, authorize)
+      // The Sitemap lines of robots.txt, without a second request.
+      if (resource === 'robots')
+        return {
+          ok: true,
+          path: '/robots.txt',
+          status: 200,
+          redirects: 0,
+          html: allowed.sitemaps.join('\n'),
+        }
       return {
         ok: true,
         ...(await request(
@@ -606,6 +668,7 @@ function guarded(
           reason: 'throttled',
           retryAfter: Math.min(throttlePauseLimit, Math.max(0, Math.round(error.pause))),
           ...(error.paced && { paced: true as const }),
+          ...(error.status && { status: error.status }),
         }
       return { ok: false, reason: error instanceof Refused ? error.reason : 'unreachable' }
     } finally {

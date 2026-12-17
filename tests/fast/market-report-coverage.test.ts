@@ -16,8 +16,9 @@ const market = {
 const selection = { kind: 'domainSnapshot', market, domain, page: 1, from: day, to: day } as const
 const scope = { se_type: 'google', location_code: 2276, language_code: 'de' }
 const metrics = { organic: { count: 4 } }
-// A readable slug that the public page policy treats as token-like.
-const slug = '/blog/how-to-choose-the-right-running-shoes-for-beginners'
+// A path piece of 40 or more letters and digits stays token-like for the page
+// policy (ADR 0008). Readable slugs with hyphens are publishable.
+const slug = '/blog/Q2hvb3NlUnVubmluZ1Nob2VzRm9yQmVnaW5uZXJzMjAyNA'
 const result = (items: unknown[], total = items.length) => ({
   ...scope,
   target: domain,
@@ -77,7 +78,7 @@ await test('ranking pages withhold unpublishable own addresses and reject foreig
     total: 3,
     partial: true,
   })
-  assert.ok(!/secret|beginners/.test(JSON.stringify(value)))
+  assert.ok(!/secret|Q2hvb3NlUnVubmluZ/.test(JSON.stringify(value)))
   for (const address of [
     'https://' + rival + slug,
     'https://shop.example.other.example' + slug,

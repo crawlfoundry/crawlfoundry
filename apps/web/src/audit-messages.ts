@@ -1419,6 +1419,12 @@ export const auditMessages = {
   axImageAssets: ['Bilder', 'Images'],
   axOtherAssets: ['Ressourcen', 'Resources'],
   axAssetOpen: ['Öffnen', 'Open'],
+  auImagePreviewUnavailable: ['Bildvorschau nicht verfügbar', 'Image preview unavailable'],
+  axLinksNotStored: ['Einzelne Links nicht mehr gespeichert', 'Single links no longer stored'],
+  axLinksNotStoredHint: [
+    'Dieser ältere Lauf behält nur Kennzahlen wie Klicktiefe, eingehende Links und verlinkende Seiten.',
+    'This older run keeps only figures such as click depth, incoming links and linking pages.',
+  ],
   axAssetExamples: [
     '{shown, number} von {total, number} gespeichert',
     '{shown, number} of {total, number} stored',

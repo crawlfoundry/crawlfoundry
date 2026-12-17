@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AuditId, UrlId, WorkspaceId } from './access.ts'
-import { PagePath } from './fetch.ts'
+import { CrawlPath } from './fetch.ts'
 
 // Site Audit performance (16 Dec 2026). Every crawled HTML page keeps a few
 // resource counts read from its markup at no extra request. A small sample of
@@ -61,6 +61,9 @@ export type ResourceType = z.infer<typeof ResourceType>
 const LabPath = z.string().min(1).max(160).nullable()
 const Phases = z.strictObject({ ttfb: ms, loadDelay: ms, loadDuration: ms, renderDelay: ms })
 
+// A later run of the same website reuses a measurement (measuredAt) younger than
+// this for the same path instead of measuring it again (crawl_leniency.sql).
+export const labReuseAge = 86_400_000
 export const LabMeasurement = z.strictObject({
   state: z.literal('measured'),
   measuredAt: z.int().positive(),
@@ -140,8 +143,19 @@ export type LabFailure = z.infer<typeof LabFailure>
 export const LabFailed = z.strictObject({ state: z.literal('failed'), reason: LabFailure })
 export const LabResult = z.discriminatedUnion('state', [LabMeasurement, LabFailed])
 export type LabResult = z.infer<typeof LabResult>
-// pending: waiting or running. disabled: no lab browser at this installation.
-export const LabState = z.enum(['pending', 'measured', 'partial', 'failed', 'disabled', 'interrupted'])
+// queued: waiting for the lab browser. running: measuring, page results appear one
+// by one. pending: waiting or running, only runs before crawl_leniency.sql.
+// disabled: no lab browser at this installation.
+export const LabState = z.enum([
+  'pending',
+  'queued',
+  'running',
+  'measured',
+  'partial',
+  'failed',
+  'disabled',
+  'interrupted',
+])
 export type LabState = z.infer<typeof LabState>
 
 export const labStatus = (score: number) => (score >= 90 ? 'good' : score >= 50 ? 'improve' : 'poor')
@@ -159,7 +173,7 @@ export type Distribution = z.infer<typeof Distribution>
 
 export const PerformanceRow = z.strictObject({
   urlId: UrlId,
-  path: PagePath,
+  path: CrawlPath,
   status: z.int(),
   template: z.string().max(200),
   elapsed: ms.nullable(),
@@ -177,6 +191,9 @@ export const PerformanceRow = z.strictObject({
       // Page weight: every byte the lab transferred for the page. Null when
       // not measured or stored before audit_live_template.sql.
       weight: bytes.nullable(),
+      // When this result was measured (UTC ms), possibly by an earlier run of the
+      // same website within 24 hours. Null before crawl_leniency.sql.
+      measuredAt: z.int().positive().nullable().optional(),
     })
     .nullable(),
 })

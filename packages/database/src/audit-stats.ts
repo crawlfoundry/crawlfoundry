@@ -15,7 +15,7 @@ import {
 import type { CrawlExtent } from '@crawlfoundry/contracts/audit'
 import { Rule, ruleLevel, ruleSeverity } from '@crawlfoundry/contracts/evidence'
 import { results as a, pages } from './schema.ts'
-import { captureInfo, hasDetails } from './audit.ts'
+import { captureInfo, hasDetails, retention } from './audit.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -32,6 +32,7 @@ const point = {
   coverage: a.coverage,
   source: a.source,
   details: hasDetails,
+  retention,
   extent: sql<CrawlExtent | null>`(${captureInfo})->'extent'`,
 }
 // The contract omits an absent extent instead of sending null. Counts from

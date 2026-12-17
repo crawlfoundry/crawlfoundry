@@ -6,7 +6,7 @@ Standard HTTPS audits read the original HTML. For a site that creates titles, he
 
 ## Build and enable
 
-Use the source for your installed release on a Linux amd64 Docker host. You need Docker Compose, the repository's Node and pnpm versions, working unprivileged user namespaces for Chromium and the ability to load the supplied seccomp profile. Reserve one CPU and 1 GiB of RAM in addition to the base installation. A build contacts the package registries and Debian mirrors. Audits use only the selected local image.
+Use the source for your installed release on a Linux amd64 Docker host. You need Docker Compose, the repository's Node and pnpm versions, working unprivileged user namespaces for Chromium and the ability to load the supplied seccomp profile. Reserve two CPUs and 1 GiB of RAM in addition to the base installation. This renders two pages at a time. See [capacity](#capacity-fairness-and-several-instances) for larger hosts. A build contacts the package registries and Debian mirrors. Audits use only the selected local image.
 
 1. Complete [public HTTPS approval](public-https.md) and check a normal HTML audit first. Keep the installation running. Choose a maintenance window between jobs because switching the service recreates the worker and application containers.
 2. Build from the repository root. The generated context includes the browser adapter, Playwright and a Dockerfile with the pinned Node base. The build installs Debian's current Chromium security updates.
@@ -24,22 +24,44 @@ node dist/cf.mjs status --home "$HOME/crawl/instance"
 
 Look for the expected image ID and `ready: true` under `renderer`. Use only images you built and reviewed. An image ID pins the contents. It does not establish who built it.
 
-Before accepting requests, the service renders a built-in offline document. The test runs a script, changes the page and measures layout. The usual page size limit and 15-second deadline apply. If the first render times out during a cold start, the service tries the same offline document once more in a fresh browser context. Neither attempt accesses a website. Any other failure or a second timeout stops the service. Startup has a total limit of 55 seconds.
+Before accepting requests, the service starts Chromium's slim headless shell, or the full browser if the shell fails, and renders a built-in offline document with it. The test runs a script, changes the page and measures layout. The usual page size limit and 15-second deadline apply. If the first render times out during a cold start, the service tries the same offline document once more in a fresh browser context. Neither attempt accesses a website. If neither browser passes, the service stops. Startup has a total limit of 90 seconds.
 
-Audit pages keep their 15-second deadline. The startup retry never applies to them. If the browser remains stuck for 18 seconds during a job, the service exits within another five seconds so Docker can restart it.
+Audit pages keep their 15-second deadline. The startup retry never applies to them. After DOMContentLoaded a page counts as finished once its DOM stayed unchanged for 250 milliseconds and every replayed file was answered. A page that keeps changing, for example with a ticker, returns its current DOM after three seconds and is marked as such instead of failing. If a browser call remains stuck for 18 seconds, the service exits within another five seconds so Docker can restart it. A crashed tab only fails its own page. A crashed browser is replaced for the next page.
 
 ## Verify the result
 
 On the approved website, start an interactive public HTTPS audit, select JavaScript and confirm the scope. Check the source label and a known heading or link that only appears after script execution. Run the normal HTML audit separately if you need the original markup. Compare like sources. Scheduled checks, exports, previews and private labs keep their original modes.
 
-- Each JavaScript audit can inspect up to ten pages. The overall budget is 30 seconds plus 30 seconds per page. Rendering has 25 seconds plus 30 seconds per page and 15 seconds per page load. The service processes one page at a time in a fresh browser context.
-- Inline code and up to four distinct same-origin script paths per page can run under the site's content security policy and a stricter local policy. Script files must be explicit in the initial document, served as JavaScript and end in `.js` or `.mjs`. Redirects and query strings are excluded. Scripts shared between pages are retrieved once per job. Each document, script and resulting DOM is limited to 512 KiB.
+- Each JavaScript audit can inspect up to ten pages. The overall budget is 30 seconds plus 30 seconds per page. Rendering has 25 seconds plus 30 seconds per page and 15 seconds per page load. The service renders several pages at once. Every page gets its own browser context, which is closed afterwards, so cookies, storage and caches never reach another page or run.
+- Inline code and up to four distinct same-origin script paths per page can run under the site's content security policy and a stricter local policy. Script files must be explicit in the initial document, served as JavaScript and end in `.js` or `.mjs`. Redirects and query strings are excluded. Scripts shared between pages are retrieved once per job and sent to the service once. Later pages refer to them by content hash. The service keeps them in memory for this job only. Each document, script and resulting DOM is limited to 512 KiB.
 - The gateway applies the existing access, IP, rate and robots checks. The browser only replays supplied files. It cannot reach the internet, the app or the database. It receives no account credentials. Neither the raw page nor the JavaScript nor the rendered DOM is stored as an audit snapshot.
 - Third-party bundles, additional API calls, frames, service workers and downloads are outside this scope. Some single-page apps cannot be evaluated this way. An early stable DOM can miss later changes. The check assesses content. It does not measure layout or loading speed.
 
+## Capacity, fairness and several instances
+
+The service renders `CF_RENDER_TABS` pages at once in one browser. Without the variable the tab count follows the container: one tab per CPU, one CPU kept free from three CPUs on, at most 16 tabs and only as many as the memory limit holds at about 300 MB per tab plus 400 MB. Measured with replayed pages, one tab needs 120 to 260 MB and the browser with the service about 400 MB. Each page's script heap is capped at 512 MB (`CF_RENDER_TAB_HEAP_MB`).
+
+| Host                               | `CF_RENDER_CPUS` | `CF_RENDER_MEMORY` | `CF_RENDER_PIDS` | `CF_RENDER_SHM` | Tabs |
+| ---------------------------------- | ---------------- | ------------------ | ---------------- | --------------- | ---- |
+| Small self-hosted server (default) | 2                | 1g                 | 256              | 512m            | 2    |
+| 8 cores, about 10 crawls at once   | 6                | 3g                 | 512              | 1g              | 6    |
+| 16 cores, about 10 crawls at once  | 12               | 5g                 | 768              | 2g              | 12   |
+
+Set the variables in the environment of the installer call that enables the renderer. Allow 128 processes plus 48 per tab.
+
+Several jobs share the tabs fairly. Each job has its own queue, and the service takes the next page from the jobs in turn, so a job with 5,000 pages never delays a small job by more than one page per tab. `CF_RENDER_TABS_PER_RUN` caps the tabs of one job. A full queue (`CF_RENDER_QUEUE`, `CF_RENDER_QUEUE_PER_RUN`) or a page that waited 30 seconds answers HTTP 429 with `Retry-After`. Above 90 % of the memory limit no new page starts until running pages finish. The browser is replaced after 500 pages (`CF_RENDER_RECYCLE_PAGES`) or above 75 % of the memory limit, once its pages finish. A worker sends up to four pages of a job at once (`CF_RENDER_PARALLEL`).
+
+`GET /metrics` on the socket reports tabs, running and waiting pages, jobs, pages per minute, rendered, failed and refused pages, browser restarts, memory and the script cache.
+
+```sh
+docker compose exec renderer node -e "require('node:http').get({socketPath:'/srv/crawl/render/render.sock',path:'/metrics'},r=>r.pipe(process.stdout))"
+```
+
+Several renderer instances can run side by side. Give each its own service and volume, mount each volume read-only into the worker, for example at `/srv/crawl/render-2`, and list the sockets in `CF_RENDER_SOCKETS` (`/srv/crawl/render/render.sock,/srv/crawl/render-2/render.sock`). A job stays on one instance so its scripts stay cached there. A busy instance hands the page to the next one. To use a second server, run a worker with its own renderer there. The renderer never listens on a network. The installer does not create additional instances yet.
+
 ## Recover or disable
 
-If Chromium is busy, unavailable or unable to finish a page, the worker can reuse the original HTML within the remaining page and time budget. The report marks the HTML-only result as partial. No mixed DOM/HTML result is published. A failed initial HTTPS request, expired permission or robots denial cannot be bypassed with the renderer. If the origin is offline, a separately supplied HTML export remains available with its own source label.
+If all tabs are busy, the page waits in the service queue. A full queue answers with a retry time and the worker waits up to two minutes. If Chromium stays busy, is unavailable or is unable to finish a page, the worker can reuse the original HTML within the remaining page and time budget. The report marks the HTML-only result as partial. No mixed DOM/HTML result is published. A failed initial HTTPS request, expired permission or robots denial cannot be bypassed with the renderer. If the origin is offline, a separately supplied HTML export remains available with its own source label.
 
 Docker uses the shell in the image to check for the local socket before starting the Node health check. Readiness requires an HTTP 204 response from `/health` over the socket. The supplied Debian image includes the required shell.
 

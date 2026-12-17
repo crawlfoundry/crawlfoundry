@@ -108,6 +108,15 @@ const rank: Record<Rule, number> = {
   title_heading_same: 49,
   image_unsized: 50,
   link_script: 51,
+  response_very_slow: 52,
+  content_script_only: 53,
+  viewport_missing: 54,
+  hsts_missing: 55,
+  links_dead_end: 56,
+  response_slow: 57,
+  sitemap_missing: 58,
+  content_short: 59,
+  security_headers: 60,
 }
 
 export function firstIssue(issues: Rule[]) {

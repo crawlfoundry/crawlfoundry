@@ -11,6 +11,7 @@ export const marketQueue = 'market-data-v1'
 export const dailyQueue = 'daily-report-v1'
 export const editionQueue = 'report-edition-v1'
 export const mailQueue = 'mail-v1'
+export const automationQueue = 'automation-v1'
 const orderQueues = [keywordQueue, marketQueue]
 export const deliveryQueues = [
   queueName,
@@ -19,6 +20,7 @@ export const deliveryQueues = [
   dailyQueue,
   editionQueue,
   mailQueue,
+  automationQueue,
 ]
 export async function connectQueue(
   connectionString: string,
@@ -84,6 +86,16 @@ export async function connectQueue(
         expireInSeconds: 60,
         deleteAfterSeconds: 3600,
         retentionSeconds: 86400,
+      })
+    if (migrate)
+      // A retry sees the existing (schedule_id, slot_at) claim row and becomes a no-op.
+      await boss.createQueue(automationQueue, {
+        retryLimit: 2,
+        retryBackoff: true,
+        retryDelay: 30,
+        expireInSeconds: 600,
+        deleteAfterSeconds: 604800,
+        retentionSeconds: 604800,
       })
     if (migrate)
       // A retry claims the next attempt. The outbox row caps attempts and records the outcome.

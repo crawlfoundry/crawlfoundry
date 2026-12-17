@@ -1,0 +1,363 @@
+import { hc } from 'hono/client'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { z } from 'zod'
+import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  AutomationMember,
+  AutomationRunRecord,
+  AutomationSchedule,
+  AutomationToolKind,
+  BulkActionResult,
+  type BulkScheduleCommand,
+  CalendarResponse,
+  type CostPreviewRequest,
+  CostPreviewResponse,
+  type CreateScheduleInput,
+  JobScheduleBackref,
+  NotificationListResponse,
+  NotificationRule,
+  type NotificationRuleInput,
+  ScheduleId,
+  ScheduleListResponse,
+  type UpdateScheduleInput,
+} from '@crawlfoundry/contracts/automation'
+import type { AutomationApi } from '@crawlfoundry/server/automation'
+import { read } from './api.ts'
+import { usePage } from './context.ts'
+
+const client = hc<AutomationApi>('/').api.v1
+
+const DeletedResult = z.strictObject({ deleted: z.literal(true) })
+const MarkedReadResult = z.strictObject({ marked: z.int().nonnegative() })
+const RulesResponse = z.strictObject({ items: z.array(NotificationRule) })
+const MembersResponse = z.strictObject({ items: z.array(AutomationMember) })
+const JobBackrefResponse = z.strictObject({ backref: JobScheduleBackref.nullable() })
+const JobLinksResponse = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      jobId: z.uuid(),
+      scheduleId: ScheduleId,
+      scheduleName: z.string(),
+      toolKind: AutomationToolKind,
+    }),
+  ),
+})
+
+function hdr(session: string, access?: string) {
+  return {
+    'X-Crawl-Session': session,
+    ...(access ? { 'X-Crawl-Access': access } : {}),
+  }
+}
+
+// Writes carry the access revision the page last saw for that website. The server refuses
+// the write when access changed in the meantime. Organization-wide bulk actions check each
+// website on the server and send none.
+export function siteAccess(
+  sites: ReadonlyArray<{ workspaceId: WorkspaceId; accessRevision: string }>,
+  workspaceId: WorkspaceId,
+): string {
+  return sites.find((s) => s.workspaceId === workspaceId)?.accessRevision ?? ''
+}
+
+export const automationApi = {
+  listWorkspace: (session: string, workspaceId: WorkspaceId, signal?: AbortSignal) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules.$get(
+        { param: { workspaceId } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      ScheduleListResponse,
+    ),
+  listOrganization: (session: string, organizationId?: OrganizationId, signal?: AbortSignal) =>
+    read(
+      client.automation.schedules.$get(
+        { query: organizationId ? { organizationId } : {} },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      ScheduleListResponse,
+    ),
+  getSchedule: (
+    session: string,
+    workspaceId: WorkspaceId,
+    scheduleId: ScheduleId,
+    signal?: AbortSignal,
+  ) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].$get(
+        { param: { workspaceId, scheduleId } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      AutomationSchedule,
+    ),
+  create: (session: string, access: string, workspaceId: WorkspaceId, json: CreateScheduleInput) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules.$post(
+        { param: { workspaceId }, json },
+        { headers: hdr(session, access) },
+      ),
+      AutomationSchedule,
+    ),
+  update: (
+    session: string,
+    access: string,
+    workspaceId: WorkspaceId,
+    scheduleId: ScheduleId,
+    json: UpdateScheduleInput,
+  ) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].$post(
+        { param: { workspaceId, scheduleId }, json },
+        { headers: hdr(session, access) },
+      ),
+      AutomationSchedule,
+    ),
+  pause: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].pause.$post(
+        { param: { workspaceId, scheduleId } },
+        { headers: hdr(session, access) },
+      ),
+      AutomationSchedule,
+    ),
+  resume: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].resume.$post(
+        { param: { workspaceId, scheduleId } },
+        { headers: hdr(session, access) },
+      ),
+      AutomationSchedule,
+    ),
+  runNow: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].run.$post(
+        { param: { workspaceId, scheduleId } },
+        { headers: hdr(session, access) },
+      ),
+      AutomationRunRecord,
+    ),
+  remove: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].delete.$post(
+        { param: { workspaceId, scheduleId } },
+        { headers: hdr(session, access) },
+      ),
+      DeletedResult,
+    ),
+  bulkWorkspace: (
+    session: string,
+    access: string,
+    workspaceId: WorkspaceId,
+    json: BulkScheduleCommand,
+  ) =>
+    read(
+      client.workspaces[':workspaceId'].automation.bulk.$post(
+        { param: { workspaceId }, json },
+        { headers: hdr(session, access) },
+      ),
+      BulkActionResult,
+    ),
+  bulkOrg: (
+    session: string,
+    access: string,
+    organizationId: OrganizationId | undefined,
+    json: BulkScheduleCommand,
+  ) =>
+    read(
+      client.automation.bulk.$post(
+        { query: organizationId ? { organizationId } : {}, json },
+        { headers: hdr(session, access) },
+      ),
+      BulkActionResult,
+    ),
+  calendar: (
+    session: string,
+    query: {
+      organizationId?: OrganizationId
+      workspaceId?: WorkspaceId
+      site?: WorkspaceId
+      tool?: AutomationToolKind
+      startDate?: string
+    },
+    signal?: AbortSignal,
+  ) =>
+    read(
+      client.automation.calendar.$get(
+        { query },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      CalendarResponse,
+    ),
+  preview: (session: string, workspaceId: WorkspaceId, json: CostPreviewRequest) =>
+    read(
+      client.workspaces[':workspaceId'].automation.preview.$post(
+        { param: { workspaceId }, json },
+        { headers: hdr(session) },
+      ),
+      CostPreviewResponse,
+    ),
+  saveRules: (
+    session: string,
+    access: string,
+    workspaceId: WorkspaceId,
+    scheduleId: ScheduleId,
+    rules: NotificationRuleInput[],
+  ) =>
+    read(
+      client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].rules.$post(
+        { param: { workspaceId, scheduleId }, json: { rules } },
+        { headers: hdr(session, access) },
+      ),
+      RulesResponse,
+    ),
+  notificationsWorkspace: (
+    session: string,
+    workspaceId: WorkspaceId,
+    includeRead = true,
+    signal?: AbortSignal,
+  ) =>
+    read(
+      client.workspaces[':workspaceId'].automation.notifications.$get(
+        { param: { workspaceId }, query: { includeRead: includeRead ? 'true' : 'false' } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      NotificationListResponse,
+    ),
+  notificationsOrg: (
+    session: string,
+    organizationId?: OrganizationId,
+    includeRead = true,
+    signal?: AbortSignal,
+  ) =>
+    read(
+      client.automation.notifications.$get(
+        {
+          query: {
+            ...(organizationId ? { organizationId } : {}),
+            includeRead: includeRead ? 'true' : 'false',
+          },
+        },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      NotificationListResponse,
+    ),
+  markRead: (session: string, access: string, workspaceId: WorkspaceId, ids?: string[]) =>
+    read(
+      client.workspaces[':workspaceId'].automation.notifications.read.$post(
+        { param: { workspaceId }, json: ids ? { ids } : {} },
+        { headers: hdr(session, access) },
+      ),
+      MarkedReadResult,
+    ),
+  members: (session: string, workspaceId: WorkspaceId, signal?: AbortSignal) =>
+    read(
+      client.workspaces[':workspaceId'].automation.members.$get(
+        { param: { workspaceId } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      MembersResponse,
+    ),
+  jobBackref: (session: string, workspaceId: WorkspaceId, jobId: string, signal?: AbortSignal) =>
+    read(
+      client.workspaces[':workspaceId'].automation.job[':jobId'].$get(
+        { param: { workspaceId, jobId } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      JobBackrefResponse,
+    ),
+  jobLinks: (session: string, workspaceId: WorkspaceId, jobIds: string[], signal?: AbortSignal) =>
+    read(
+      client.workspaces[':workspaceId'].automation['job-links'].$post(
+        { param: { workspaceId }, json: { jobIds } },
+        { ...(signal ? { init: { signal } } : {}), headers: hdr(session) },
+      ),
+      JobLinksResponse,
+    ),
+}
+
+export function useWorkspaceSchedules(workspaceId: WorkspaceId, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-schedules', workspaceId, generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) => automationApi.listWorkspace(data.identity.session, workspaceId, signal),
+    staleTime: 10_000,
+  })
+}
+
+export function useOrganizationSchedules(organizationId?: OrganizationId, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-org-schedules', organizationId ?? 'all', generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) =>
+      automationApi.listOrganization(data.identity.session, organizationId, signal),
+    staleTime: 10_000,
+  })
+}
+
+export function useAutomationCalendar(
+  query: {
+    organizationId?: OrganizationId
+    workspaceId?: WorkspaceId
+    site?: WorkspaceId
+    tool?: AutomationToolKind
+    startDate?: string
+  },
+  enabled = true,
+) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-calendar', query, generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) => automationApi.calendar(data.identity.session, query, signal),
+    staleTime: 10_000,
+  })
+}
+
+export function useWorkspaceNotifications(workspaceId: WorkspaceId, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-notifications', workspaceId, generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) =>
+      automationApi.notificationsWorkspace(data.identity.session, workspaceId, true, signal),
+    staleTime: 10_000,
+  })
+}
+
+export function useOrganizationNotifications(organizationId?: OrganizationId, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-org-notifications', organizationId ?? 'all', generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) =>
+      automationApi.notificationsOrg(data.identity.session, organizationId, true, signal),
+    staleTime: 10_000,
+  })
+}
+
+export function useAutomationMembers(workspaceId: WorkspaceId, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-members', workspaceId, generation],
+    enabled: enabled && !!data.identity.session,
+    queryFn: ({ signal }) => automationApi.members(data.identity.session, workspaceId, signal),
+    staleTime: 30_000,
+  })
+}
+
+export function useJobBackref(workspaceId: WorkspaceId, jobId: string, enabled = true) {
+  const { data, generation } = usePage()
+  return useQuery({
+    queryKey: ['automation-job-backref', workspaceId, jobId, generation],
+    enabled: enabled && !!data.identity.session && !!jobId,
+    queryFn: ({ signal }) => automationApi.jobBackref(data.identity.session, workspaceId, jobId, signal),
+    staleTime: 15_000,
+  })
+}
+
+export function useInvalidateAutomation() {
+  const qc = useQueryClient()
+  return () => qc.invalidateQueries({ queryKey: ['automation-'] })
+}

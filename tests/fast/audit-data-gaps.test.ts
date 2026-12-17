@@ -81,21 +81,26 @@ await test('the stored severity lists match the rule levels of the contracts', (
     new URL('../../packages/database/migrations/audit_data_gaps.sql', import.meta.url),
     'utf8',
   )
-  const levels = sql.slice(sql.indexOf("'levels',jsonb_build_object("), sql.indexOf("'rules',coalesce"))
-  const list = (prefix: string) => {
-    const start = levels.indexOf(prefix) + prefix.length
-    return levels
-      .slice(start, levels.indexOf(']', start))
+  // Rule set 9 moves the level lists into data.error_rules() and data.notice_rules().
+  const nine = readFileSync(
+    new URL('../../packages/database/migrations/rule_set_nine.sql', import.meta.url),
+    'utf8',
+  )
+  const list = (name: string) => {
+    const start = nine.indexOf('ARRAY[', nine.indexOf('FUNCTION data.' + name + '()')) + 6
+    return nine
+      .slice(start, nine.indexOf(']', start))
       .split(',')
       .map((item) => item.replace(/'/g, '').trim())
       .sort()
   }
   const rules = Rule.options
-  assert.deepEqual(
-    list("'error',count(*) FILTER(WHERE issues && ARRAY["),
-    rules.filter((r) => ruleLevel(r) === 'error').sort(),
+  assert.deepEqual(list('error_rules'), rules.filter((r) => ruleLevel(r) === 'error').sort())
+  assert.deepEqual(list('notice_rules'), rules.filter((r) => ruleLevel(r) === 'info').sort())
+  assert.match(
+    nine,
+    /'levels',jsonb_build_object\(\s*'error',count\(\*\) FILTER\(WHERE p\.issues && e\)/,
   )
-  assert.deepEqual(list('AND issues <@ ARRAY['), rules.filter((r) => ruleLevel(r) === 'info').sort())
   // The chart bounds of the database mirror the contract.
   for (const bounds of Object.values(chartBounds))
     assert.ok(sql.includes('ARRAY[' + bounds.join(',') + ']'))

@@ -15,6 +15,29 @@ import { maintain } from '@crawlfoundry/database/operator'
 import { local } from '../../tools/local.ts'
 import { legacy, modern, connect, readHeaders, expectProblem } from '../client.ts'
 
+// Three linked, indexable pages with their own text and every head element. No rule finds anything.
+const cleanWords: Record<string, string> = {
+  '/': 'Garten',
+  '/kontakt/': 'Kontakt',
+  '/leistungen/': 'Leistung',
+}
+const cleanPage = (path: string) => {
+  const word = cleanWords[path] ?? 'Seite'
+  return (
+    '<html lang="de"><head><title>Gartenstudio Hamburg ' +
+    word +
+    ' und Beratung</title><meta name="description" content="Gartenplanung und Pflege in Hamburg mit Beratung vor Ort und festen Preisen: ' +
+    word +
+    '."><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="canonical" href="' +
+    path +
+    '"></head><body><h1>Studio ' +
+    word +
+    '</h1><main><p>' +
+    Array.from({ length: 400 }, (_, i) => word + i).join(' ') +
+    '</p><a href="/">Start</a> <a href="/kontakt/">Kontakt</a> <a href="/leistungen/">Leistungen</a></main></body></html>'
+  )
+}
+
 await test('one owner, two clients of the agency and separate grants keep paginated evidence and comparisons isolated', async (suite) => {
   await using t = await local({ worker: false })
   const { a, b, c, owner } = t.fixture
@@ -52,7 +75,7 @@ await test('one owner, two clients of the agency and separate grants keep pagina
       const marker = workspaceId === a ? 'Garten Nord' : 'Radhaus Süd'
       const html =
         variant === 'clean'
-          ? '<html lang="de"><title>Studio</title><meta name="description" content="Studio"><h1>Home</h1></html>'
+          ? cleanPage(path)
           : '<html lang="de">' +
             (path === '/'
               ? '<title>' +
@@ -110,7 +133,6 @@ await test('one owner, two clients of the agency and separate grants keep pagina
   const url = base(a) + '/audits/' + first.auditId
   const list = url + '/findings'
   const firstPage = FindingPage.parse(await rest(list + '?limit=1'))
-  assert.equal(firstPage.total, 4)
   assert.ok(firstPage.nextCursor)
   const nextPage = list + '?limit=1&cursor=' + firstPage.nextCursor
   const more = FindingPage.parse(await rest(nextPage))
@@ -118,25 +140,77 @@ await test('one owner, two clients of the agency and separate grants keep pagina
   const last = await audit(a, 'updated')
   assert.deepEqual(await rest(nextPage), more)
   const all = FindingPage.parse(await rest(list))
-  const pair = all.findings.find((f) => f.observation.rule === 'title_multiple')
+  // The default window holds ten findings. The largest window holds every finding of the samples.
+  const full = FindingPage.parse(await rest(list + '?limit=20'))
+  assert.equal(full.total, firstPage.total)
+  assert.equal(full.findings.length, full.total)
+  assert.deepEqual(all.findings, full.findings.slice(0, all.findings.length))
+  const pair = full.findings.find((f) => f.observation.rule === 'title_multiple')
   assert.ok(pair)
   const { urlId } = pair.observation
   assert.match(pair.observation.excerpt ?? '', /Garten Nord/)
-  assert.equal(all.findings.filter((f) => f.affectedPages === 2).length, 2)
   const pageUrl = url + '/urls/' + urlId
   const page = UrlEvidence.parse(await rest(pageUrl))
   assert.equal(page.page.urlId, urlId)
-  assert.equal(page.page.findings.length, 2)
   const diffPath = url + '/compare/' + last.auditId
   const diff = Comparison.parse(await rest(diffPath))
-  assert.equal(diff.total, 5)
-  assert.deepEqual(diff.changes.map((v) => v.state).sort(), [
-    'fixed',
-    'new',
-    'still_present',
-    'still_present',
-    'still_present',
-  ])
+  const fullDiff = Comparison.parse(await rest(diffPath + '?limit=20'))
+  assert.equal(fullDiff.changes.length, fullDiff.total)
+  // The expected findings follow the current rule set. A new rule set changes only this
+  // subtest, so it can never stop the cross-tenant checks below.
+  await suite.test('the sample pages produce the findings of the current rule set', () => {
+    assert.deepEqual(
+      full.findings
+        .map((f) => [f.observation.path, f.observation.rule, f.affectedPages])
+        .sort((x, y) => String(x).localeCompare(String(y))),
+      [
+        ['/', 'canonical_missing', 2],
+        ['/', 'content_short', 2],
+        ['/', 'description_missing', 2],
+        ['/', 'title_multiple', 1],
+        ['/', 'viewport_missing', 2],
+        ['/news/', 'canonical_missing', 2],
+        ['/news/', 'content_short', 2],
+        ['/news/', 'description_missing', 2],
+        ['/news/', 'links_dead_end', 1],
+        ['/news/', 'links_weak', 1],
+        ['/news/', 'title_missing', 1],
+        ['/news/', 'viewport_missing', 2],
+      ],
+    )
+    assert.deepEqual(page.page.findings.map((f) => f.rule).sort(), [
+      'canonical_missing',
+      'content_short',
+      'description_missing',
+      'title_multiple',
+      'viewport_missing',
+    ])
+    // The updated /news/ page is noindex, so the rules for listed pages no longer apply.
+    assert.deepEqual(
+      fullDiff.changes
+        .map((v) => [(v.before ?? v.after)?.path, v.before?.rule ?? v.after?.rule, v.state].join(' '))
+        .sort(),
+      [
+        ['/news/', 'canonical_missing', 'fixed'],
+        ['/news/', 'content_short', 'fixed'],
+        ['/news/', 'description_missing', 'still_present'],
+        ['/news/', 'links_dead_end', 'fixed'],
+        ['/news/', 'links_weak', 'fixed'],
+        ['/news/', 'noindex', 'new'],
+        ['/news/', 'title_missing', 'fixed'],
+        ['/news/', 'title_short', 'new'],
+        ['/news/', 'viewport_missing', 'still_present'],
+        ['/', 'canonical_missing', 'still_present'],
+        ['/', 'content_short', 'still_present'],
+        ['/', 'description_missing', 'still_present'],
+        ['/', 'link_noindex', 'new'],
+        ['/', 'title_multiple', 'still_present'],
+        ['/', 'viewport_missing', 'still_present'],
+      ]
+        .map((row) => row.join(' '))
+        .sort(),
+    )
+  })
   const reversed = base(a) + '/audits/' + last.auditId + '/compare/' + first.auditId
   await expectProblem(await get(reversed), 400)
   const noMatch = FindingPage.parse(await rest(list + '?rule=canonical_multiple'))
@@ -157,7 +231,7 @@ await test('one owner, two clients of the agency and separate grants keep pagina
       if (!cursor) break
     }
     assert.equal(cursor, '')
-    assert.deepEqual(entries, diff.changes)
+    assert.deepEqual(entries, fullDiff.changes)
   })
   await suite.test('a query cannot override a path or supply unknown filters', async () => {
     for (const path of [context, pageUrl, list, diffPath])
@@ -172,11 +246,14 @@ await test('one owner, two clients of the agency and separate grants keep pagina
     '?rule=noindex&cursor=' + firstPage.nextCursor,
   ])
     await expectProblem(await get(list + bad), 400)
-  await expectProblem(await get(base(b) + '/context'), 404)
-  await expectProblem(await get(base(c) + '/context'), 404)
-  await expectProblem(await get(base(a) + '/audits/' + other.auditId + '/findings'), 404)
-  await expectProblem(await get(url + '/compare/' + other.auditId), 404)
-  await expectProblem(await get(url + '/urls/' + randomUUID()), 404)
+  await suite.test('a key of one site cannot read another site or its runs', async () => {
+    await expectProblem(await get(base(b) + '/context'), 404)
+    await expectProblem(await get(base(c) + '/context'), 404)
+    await expectProblem(await get(base(a) + '/audits/' + other.auditId + '/findings'), 404)
+    await expectProblem(await get(base(a) + '/audits/' + randomUUID() + '/findings'), 404)
+    await expectProblem(await get(url + '/compare/' + other.auditId), 404)
+    await expectProblem(await get(url + '/urls/' + randomUUID()), 404)
+  })
   const view = WebsiteContext.parse(await rest(context))
   assert.equal(view.recent[0]?.summary.auditId, last.auditId)
   assert.equal(view.recent[1]?.summary.auditId, first.auditId)
@@ -198,8 +275,8 @@ await test('one owner, two clients of the agency and separate grants keep pagina
       const right = await connect(t, version, gb)
       try {
         const [aList, bList] = await Promise.all([
-          left.callTool({ name: 'audit_findings', arguments: first }),
-          right.callTool({ name: 'audit_findings', arguments: other }),
+          left.callTool({ name: 'audit_findings', arguments: { ...first, limit: 20 } }),
+          right.callTool({ name: 'audit_findings', arguments: { ...other, limit: 20 } }),
         ])
         const bPage = FindingPage.parse(bList.structuredContent)
         const theirs = bPage.findings[0]?.observation
@@ -259,7 +336,8 @@ await test('one owner, two clients of the agency and separate grants keep pagina
         )
         await assert.rejects(connect(t, version, ga))
         assert.deepEqual(
-          (await right.callTool({ name: 'audit_findings', arguments: other })).structuredContent,
+          (await right.callTool({ name: 'audit_findings', arguments: { ...other, limit: 20 } }))
+            .structuredContent,
           bList.structuredContent,
         )
         assert.deepEqual(await readOnly(), revoked)
@@ -314,7 +392,16 @@ await test('one owner, two clients of the agency and separate grants keep pagina
           const pair = base(a) + '/audits/' + earlier.auditId + '/compare/' + later.auditId
           for (const filter of ['', '?rule=title_multiple', '?rule=title_missing']) {
             const differences = Comparison.parse(await rest(pair + filter))
-            const entries = differences.changes.filter(
+            // Since rule set 9 the page has more than one page of changes: read them all.
+            const changes = [...differences.changes]
+            for (let next = differences.nextCursor; next;) {
+              const part = Comparison.parse(
+                await rest(pair + (filter ? filter + '&' : '?') + 'cursor=' + next),
+              )
+              changes.push(...part.changes)
+              next = part.nextCursor
+            }
+            const entries = changes.filter(
               (x) => x.before?.path === '/news/' && x.before.rule.startsWith('title_'),
             )
             assert.deepEqual(
@@ -341,11 +428,21 @@ await test('one owner, two clients of the agency and separate grants keep pagina
     },
   )
   await suite.test('eviction never gives a future date for an expired detail', async () => {
-    const old = WebsiteContext.parse(await rest(context)).recent.at(-1)
-    assert.equal(old?.summary.auditId, last.auditId)
+    // A site keeps page details for at most ten whole-site runs. Newer runs evict `last`.
+    const details = base(a) + '/audits/' + last.auditId + '/details'
+    let runs = 0
+    while ((await get(details)).status !== 410) {
+      assert.ok(++runs <= 10, 'the run keeps its details beyond ten newer runs')
+      await audit(a)
+    }
+    await expectProblem(await get(details), 410)
+    // Move the evicted run to the front so the context lists it.
+    await admin.query('UPDATE data.audit SET checked_at=$2 WHERE id=$1', [last.auditId, Date.now()])
+    const old = WebsiteContext.parse(await rest(context)).recent.find(
+      (r) => r.summary.auditId === last.auditId,
+    )
     assert.equal(old?.details, 'expired')
     assert.equal(old?.expiresAt, null)
-    await expectProblem(await get(base(a) + '/audits/' + last.auditId + '/details'), 410)
   })
   for (const target of ['different organization', 'new customer'] as const) {
     await suite.test(

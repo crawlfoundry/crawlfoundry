@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
 import { getAuditInsights, getOperation, startAudit } from '@crawlfoundry/core'
-import { processAudit } from '@crawlfoundry/core/worker'
+import { fillLinkMetrics, processAudit } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -46,6 +46,13 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
     const result = await ask({ part: 'depth', ...query })
     assert.ok(result.part === 'depth')
     return result.distribution
+  }
+  // The fixture edits published rows. Store the link metrics again as the
+  // worker backfill does, so readers see the edited network.
+  const refresh = async () => {
+    await t.admin.query('DELETE FROM data.audit_link_run WHERE audit_id=$1', [auditId])
+    await t.admin.query('DELETE FROM data.audit_link_page WHERE audit_id=$1', [auditId])
+    assert.equal(await fillLinkMetrics(worker), 1)
   }
 
   // Small crawl: self links do not count, content sources are separate.
@@ -132,6 +139,7 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
     auditId,
     c,
   ])
+  await refresh()
   const narrowed = await depth()
   assert.ok(narrowed)
   assert.equal(narrowed.authorityPages, 2)
@@ -171,6 +179,7 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
     `UPDATE data.audit_page SET status=200,facts=facts||'{"noindex":false}' WHERE audit_id=$1 AND ordinal=ANY($2::int[])`,
     [auditId, [pageB, c]],
   )
+  await refresh()
   assert.deepEqual(await depth(), small)
 
   // Dense inventory beyond the former 10001 pair limit: 3000 pages share one
@@ -199,6 +208,7 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
     [a, auditId],
   )
   await t.admin.query('UPDATE data.audit SET pages_checked=3007 WHERE id=$1', [auditId])
+  await refresh()
   const logical = await t.admin.query<{ n: number }>(
     'SELECT count(*)::int AS n FROM data.graph WHERE audit_id=$1',
     [auditId],
@@ -267,6 +277,7 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
     `UPDATE data.audit_page SET facts=facts||'{"sitemap":"added"}' WHERE audit_id=$1 AND ordinal=0`,
     [auditId],
   )
+  await refresh()
   const listed = await depth({ filter: 'orphans' })
   assert.ok(listed)
   assert.equal(listed.orphanCandidates, 2)
@@ -306,12 +317,19 @@ await test('one bounded reach read analyzes dense template graphs, sources and s
       getAuditInsights(t.app, actor, { workspaceId: b, auditId }, AuditInsightQuery.parse(query)),
     )
 
-  // Beyond 200000 logical links the analysis stays unknown, never truncated.
+  // The navigation template repeats 187 targets on 2999 pages, about 560000
+  // links. The worker analyzes up to 2,000,000 links once per run.
   await t.admin.query(
     `INSERT INTO data.audit_edge(workspace_id,audit_id,src,dst,placement,amount)
-     SELECT $1,$2,4,i,'navigation',1 FROM generate_series(14,80) i`,
+     SELECT $1,$2,4,i,'navigation',1 FROM generate_series(14,190) i`,
     [a, auditId],
   )
+  await refresh()
+  assert.equal((await depth())?.buckets.unreachable, 3)
+  // Without stored metrics a request analyzes at most 500000 links. Beyond that
+  // the analysis stays unknown, never truncated.
+  await t.admin.query('DELETE FROM data.audit_link_run WHERE audit_id=$1', [auditId])
+  await t.admin.query('DELETE FROM data.audit_link_page WHERE audit_id=$1', [auditId])
   assert.equal(await depth(), null)
   assert.equal(await depth({ filter: 'authorityLow' }), null)
   const unknown = await ask({ part: 'inventory', graph: 'yes', term: '/n/00020/' })

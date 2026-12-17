@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import type { FetchPage, Fetched, Permit } from '@crawlfoundry/contracts/fetch'
 import {
   type Renderer,
@@ -6,6 +7,13 @@ import {
   RenderResult,
 } from '@crawlfoundry/contracts/render'
 import { collect, scriptPaths, type Discovery } from '@crawlfoundry/core/worker'
+
+// Pages handed to the renderer at the same time by one run. The renderer still
+// limits each run to its own share of tabs and serves runs in turn.
+export function renderParallel(value = process.env.CF_RENDER_PARALLEL) {
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n >= 1 && n <= 16 ? n : 4
+}
 
 // One crawl and one page budget. Reuse the original documents if the optional
 // service fails, never a mix of DOM and HTML presented as one measurement.
@@ -20,7 +28,10 @@ export async function collectRendered(
   discovery?: Discovery,
 ) {
   const docs = new Map<string, Fetched>()
-  const assets = new Map<string, string>()
+  // Each script is fetched once per run, also when parallel pages need it at once.
+  const assets = new Map<string, Promise<Fetched>>()
+  // A random scope per run keeps the renderer's script cache apart from every other run.
+  const scope = randomBytes(18).toString('base64url')
   let requests = 0
   const html: FetchPage = async (job, signal) => {
     const cached = docs.get(job.path)
@@ -60,24 +71,24 @@ export async function collectRendered(
     const scripts: RenderInput['scripts'] = []
     for (const path of paths) {
       if (budget.aborted) return stop('timeout')
-      let source = assets.get(path)
-      if (source === undefined) {
-        const file = await fetch({ origin, run, path, resource: 'script' }, budget)
-        signal.throwIfAborted()
-        if (!file.ok || file.status !== 200 || file.path !== path || file.redirects !== 0) {
-          if (!(await canFetch())) return denied
-          return stop(
-            budget.aborted
-              ? 'timeout'
-              : !file.ok && file.reason === 'oversize'
-                ? 'oversize'
-                : 'unsupported',
-          )
-        }
-        source = file.html
-        assets.set(path, source)
+      let pending = assets.get(path)
+      if (!pending) {
+        pending = fetch({ origin, run, path, resource: 'script' }, budget)
+        assets.set(path, pending)
       }
-      scripts.push({ path, source })
+      const file = await pending
+      signal.throwIfAborted()
+      if (!file.ok || file.status !== 200 || file.path !== path || file.redirects !== 0) {
+        if (!(await canFetch())) return denied
+        return stop(
+          budget.aborted
+            ? 'timeout'
+            : !file.ok && file.reason === 'oversize'
+              ? 'oversize'
+              : 'unsupported',
+        )
+      }
+      scripts.push({ path, source: file.html })
     }
     if (!(await canFetch())) return denied
     signal.throwIfAborted()
@@ -90,6 +101,7 @@ export async function collectRendered(
             path: reply.path,
             html: reply.html,
             csp: reply.csp,
+            scope,
             scripts,
           },
           budget,
@@ -104,7 +116,10 @@ export async function collectRendered(
       return stop(budget.aborted ? 'timeout' : 'unavailable')
     }
   }
-  const result = await collect(origin, run, limit, dom, signal, discovery)
+  const result = await collect(origin, run, limit, dom, signal, {
+    ...discovery,
+    parallel: renderParallel(),
+  })
   signal.throwIfAborted()
   if (!failure) {
     if (!result.ok && result.reason !== 'oversize') return result

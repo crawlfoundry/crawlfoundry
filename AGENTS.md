@@ -41,6 +41,14 @@ Preserve clear ownership of data and reuse shared services. Avoid duplicating st
 - Keep [admission and enqueueing](docs/adr/0001-audit.md) in one PostgreSQL transaction. Validate the worker generation. Keep retryable effects idempotent across pg-boss deliveries. Reuse operation IDs and reconcile [missing receipts](docs/adr/0002-keyword-orders.md) before repeating external actions. Use `Fault` in core and `respond` in routes. Keep diagnostics free of credentials.
 - Follow the product design system in `@crawlfoundry/ui`. Localize UI copy in the German and English message catalogs with matching ICU placeholders. Explain analytical scores (0-100) with status and next action. Keep raw statistics secondary. Add changelog entries for meaningful customer changes. Keep documentation in English and German.
 
+## Addresses
+
+- Follow [addresses](docs/adr/0010-addresses.md) for every new page, link, redirect, e-mail, export and MCP response. Use `/o/<org>/w/<workspace>/<area>/<view>/<object>`, organization pages without `/w/` and personal pages without `/o/`. Use English path words and keep the language out of the path.
+- Put what a bookmark must reopen in the path and how it is shown (filter, sort, page, period, device) in the query. Keep selection, drafts and scroll state out of the address and secrets only in the fragment.
+- Show slugs, run numbers, rule codes and page paths instead of UUIDs whenever a readable identifier exists. APIs and MCP keep UUIDs.
+- Build addresses only through the shared address module (`apps/web/src/paths.ts` in the browser, `appUrl` on the server) and register new routes in its table. Never concatenate paths or hashes by hand.
+- An address only selects. Authorize every resolved ID on the server with the owning access helpers and answer unknown, foreign and deleted targets alike.
+
 ## Navigate and verify
 
 - Use Node from `.node-version` and the pinned pnpm at the repository root. Run `corepack pnpm install --frozen-lockfile` for setup, `corepack pnpm dev` for the loopback sample or `corepack pnpm dev:local` for persistent development. See [Contributing](CONTRIBUTING.md). Treat legacy trees, archives and other agents’ worktrees as read-only. Preserve pinned tooling, package names and the release workflow unless explicitly migrating them.

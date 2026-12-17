@@ -202,7 +202,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="dashboard"
           title={t('dashboard')}
-          active={path === '/dashboard' && search.ansicht !== 'jobs'}
+          active={path === '/dashboard' && search.ansicht !== 'jobs' && search.ansicht !== 'planned'}
           onClick={() => link('dashboard')}
         >
           {t('dashboard')}
@@ -211,7 +211,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="jobs"
           title={t('allJobs')}
-          active={path === '/dashboard' && search.ansicht === 'jobs'}
+          active={path === '/dashboard' && (search.ansicht === 'jobs' || search.ansicht === 'planned')}
           onClick={() => link('jobs')}
         >
           {t('allJobs')}
@@ -564,7 +564,7 @@ export function Layout({ children }: { children: ReactNode }) {
             ) : path === '/tools' ? (
               t('tools')
             ) : dash ? (
-              t(search.ansicht === 'jobs' ? 'allJobs' : 'dashboard')
+              t(search.ansicht === 'jobs' || search.ansicht === 'planned' ? 'allJobs' : 'dashboard')
             ) : (
               <>
                 <Button
@@ -661,7 +661,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="dashboard"
-          active={dash && search.ansicht !== 'jobs'}
+          active={dash && search.ansicht !== 'jobs' && search.ansicht !== 'planned'}
           onClick={() => go('/dashboard')}
         >
           {t('dashboard')}
@@ -669,7 +669,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="jobs"
-          active={dash && search.ansicht === 'jobs'}
+          active={dash && (search.ansicht === 'jobs' || search.ansicht === 'planned')}
           onClick={() => go('/dashboard', { ansicht: 'jobs' })}
         >
           {t('jobs')}

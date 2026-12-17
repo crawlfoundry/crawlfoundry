@@ -7,6 +7,8 @@ import {
   titleRange,
   descriptionRange,
   largeHtmlBytes,
+  shortContentWords,
+  slowResponseMs,
   type Issue,
   type Rule,
   type Placement,
@@ -14,7 +16,14 @@ import {
   type LinkFacts,
 } from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
-import { localLink, pageHtmlBytes, withinCrawl, type CrawlScope } from '@crawlfoundry/contracts/fetch'
+import {
+  localLink,
+  pageHtmlBytes,
+  pageLink,
+  pathOnly,
+  withinCrawl,
+  type CrawlScope,
+} from '@crawlfoundry/contracts/fetch'
 import { scriptLimit } from '@crawlfoundry/contracts/render'
 import { pageSignals } from './page-relations.ts'
 import { contentStats } from './content-stats.ts'
@@ -29,6 +38,8 @@ function children(node: Tree.Node, stack: Tree.Node[]) {
     }
 }
 export class PageBudgetExceeded extends Error {}
+// Nodes one page may hold. 8 MiB of HTML yields at most about 400,000 nodes.
+export const parserNodeLimit = 400_000
 function elements(document: Tree.Document) {
   const stack: Tree.Node[] = [document]
   const nodes: Tree.Element[] = []
@@ -36,7 +47,7 @@ function elements(document: Tree.Document) {
   while (stack.length) {
     const node = stack.pop()
     if (!node) break
-    if (++visited > 50000) throw new PageBudgetExceeded('Page exceeds the analysis budget')
+    if (++visited > parserNodeLimit) throw new PageBudgetExceeded('Page exceeds the analysis budget')
     if ('tagName' in node) nodes.push(node)
     children(node, stack)
   }
@@ -206,6 +217,34 @@ function depth(f: Observations, add: (rule: Rule) => void) {
   if (f.structured?.profiles?.affected) add('structured_fields')
   if (f.structured?.untyped) add('structured_untyped')
 }
+// Rule set 9. Response headers and the answer time exist only for pages of a public
+// crawl. Frame protection counts as present with X-Frame-Options or a CSP
+// frame-ancestors directive.
+function nine(f: Observations, add: (rule: Rule) => void) {
+  const t = f.technical
+  const listed = indexable(f)
+  if (t?.headers !== undefined) {
+    if (!(t.headers & 1)) add('hsts_missing')
+    if (missingHeaders(t)) add('security_headers')
+  }
+  const ttfb = t?.response?.ttfb
+  if (ttfb !== undefined && ttfb > slowResponseMs.error) add('response_very_slow')
+  else if (ttfb !== undefined && ttfb > slowResponseMs.warning) add('response_slow')
+  if (t && !t.viewport) add('viewport_missing')
+  if (listed && f.unlisted) add('sitemap_missing')
+  if (listed && f.links?.none) add('links_dead_end')
+  const words = f.content?.words
+  if (listed && words !== undefined && !f.renderFailure) {
+    if (!words && t?.scripts) add('content_script_only')
+    else if (words < shortContentWords && !thin(f, 9)) add('content_short')
+  }
+}
+// Missing browser protections besides HSTS: CSP, framing, nosniff and Referrer-Policy.
+export function missingHeaders(t: NonNullable<Observations['technical']>) {
+  const headers = t.headers ?? 0
+  const framed = !!(headers & 8) || /(?:^|;)\s*frame-ancestors\s/i.test(t.response?.csp ?? '')
+  return Number(!(headers & 2)) + Number(!framed) + Number(!(headers & 4)) + Number(!(headers & 16))
+}
 export function check(f: Observations, version = ruleVersion): Issue[] {
   const issues: Issue[] = []
   const add = (rule: Rule) => issues.push({ rule, severity: ruleSeverity(rule) })
@@ -235,6 +274,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
     if (thin(f, version)) add('content_thin')
   }
   if (version >= 5) depth(f, add)
+  if (version >= 9) nine(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
@@ -331,8 +371,12 @@ export function analyze(
     if (!resolved || node.tagName !== 'a') continue
     const href = attr(node, 'href')
     if (!href || href.startsWith('#')) continue
-    const link = localLink(href, origin, resolved)
-    if (!link || /\.(?:png|webp|pdf|svg|jpe?g|woff2?|zip|css|m?js|gif|mp4|xml|json)$/i.test(link))
+    // Rule set 8: a link keeps its normalized query (pageLink).
+    const link = pageLink(href, origin, resolved)
+    if (
+      !link ||
+      /\.(?:png|webp|pdf|svg|jpe?g|woff2?|zip|css|m?js|gif|mp4|xml|json)$/i.test(pathOnly(link))
+    )
       continue
     // Out-of-scope targets must not consume the page's evidence budget.
     if (!withinCrawl(scope, link)) continue
@@ -360,6 +404,8 @@ export function analyze(
     }
   }
   facts.links = linkFacts(links, limited)
+  // Rule set 9. Only a complete list of an unscoped run proves a dead end.
+  if (!limited && !scope && !links.some((link) => link.path !== path)) facts.links.none = true
   // A cut list cannot prove a missing link to another page. Per address: a
   // content occurrence and the number of nofollow occurrences.
   const areas = new Map<string, { content: boolean; nofollow: number }>()

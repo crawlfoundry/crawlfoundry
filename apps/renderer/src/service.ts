@@ -1,19 +1,19 @@
 import { chmod, lstat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
-import { renderTimeoutMs, inputBytes, RenderInput, RenderResult } from '@crawlfoundry/contracts/render'
-import type { Browser } from 'playwright-core'
-import { renderPage } from './browser.ts'
+import {
+  inputBytes,
+  RenderInput,
+  RenderMetrics,
+  RenderResult,
+  renderQuietMs,
+  renderSoftDeadlineMs,
+} from '@crawlfoundry/contracts/render'
+import { renderPage, type RenderPage, type RenderTiming } from './browser.ts'
+import { ScriptCache, sha256 } from './cache.ts'
+import type { RenderPool } from './pool.ts'
 
-async function readInput(req: IncomingMessage) {
-  const size = Number(req.headers['content-length'])
-  if (
-    req.headers['content-type'] !== 'application/json' ||
-    !Number.isSafeInteger(size) ||
-    size < 2 ||
-    size > inputBytes
-  )
-    return
+async function readInput(req: IncomingMessage, size: number) {
   const raw: Buffer[] = []
   let length = 0
   for await (const chunk of req) {
@@ -28,45 +28,97 @@ async function readInput(req: IncomingMessage) {
   )
 }
 
-export async function serve(
-  socket: string,
-  browser: Pick<Browser, 'isConnected' | 'newContext'>,
-  stalled: () => void,
-) {
-  let busy = false
+export type ServeOptions = {
+  // Script cache of all runs in bytes. Entries never resolve across scopes.
+  cacheBytes?: number
+  // Request bodies held in memory at once. Further requests answer 429.
+  bodyBytes?: number
+  timing?: RenderTiming
+}
+
+export async function serve(socket: string, pool: RenderPool, options: ServeOptions = {}) {
+  const cache = new ScriptCache(options.cacheBytes ?? 64 * 1024 * 1024)
+  const bodyBudget = options.bodyBytes ?? Math.max(4 * inputBytes, 256 * 1024 * 1024)
+  const timing = options.timing ?? { quietMs: renderQuietMs, softMs: renderSoftDeadlineMs }
+  let buffered = 0
   async function handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Connection', 'close')
-    const finish = (status: number) => {
-      res.writeHead(status)
-      res.end()
+    const finish = (status: number, headers: Record<string, string> = {}, body?: unknown): void => {
+      if (res.destroyed || res.headersSent) return
+      if (body === undefined) {
+        res.writeHead(status, headers)
+        res.end()
+        return
+      }
+      res.writeHead(status, {
+        ...headers,
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+      })
+      res.end(JSON.stringify(body))
     }
-    if (req.method === 'GET' && req.url === '/health') return finish(browser.isConnected() ? 204 : 503)
+    if (req.method === 'GET' && req.url === '/health') return finish(pool.healthy ? 204 : 503)
+    if (req.method === 'GET' && req.url === '/metrics')
+      return finish(
+        200,
+        {},
+        RenderMetrics.parse({
+          ...pool.metrics(),
+          cache: { bytes: cache.bytes, entries: cache.size, hits: cache.hits, misses: cache.misses },
+        }),
+      )
     if (req.method !== 'POST' || req.url !== '/render') return finish(404)
-    if (busy || !browser.isConnected()) return finish(503)
-    busy = true
+    if (!pool.healthy) return finish(503, { 'Retry-After': '5' })
+    const size = Number(req.headers['content-length'])
+    if (
+      req.headers['content-type'] !== 'application/json' ||
+      !Number.isSafeInteger(size) ||
+      size < 2 ||
+      size > inputBytes
+    )
+      return finish(400)
+    if (buffered + size > bodyBudget) {
+      pool.stats.rejected++
+      return finish(429, { 'Retry-After': '2' })
+    }
+    buffered += size
     const disconnect = new AbortController()
     res.once('close', () => disconnect.abort())
+    let page: RenderPage
+    let scope: string
     try {
-      const input = await readInput(req).catch(() => undefined)
+      const input = await readInput(req, size).catch(() => undefined)
       if (!input) return finish(400)
-      if (res.destroyed) return
-      const signal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(renderTimeoutMs)])
-      // A stalled browser must not hold the next audit indefinitely. Closing the
-      // browser can hang as well, so the owner stops the process with a hard limit.
-      const watchdog = setTimeout(stalled, renderTimeoutMs + 3000)
-      try {
-        const result = RenderResult.parse(await renderPage(browser, input, signal))
-        if (res.destroyed) return
-        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-        res.end(JSON.stringify(result))
-      } finally {
-        clearTimeout(watchdog)
+      // Resolve script hashes inside this run's scope. A source with a hash is checked first.
+      const missing: string[] = []
+      const scripts: RenderPage['scripts'] = []
+      for (const item of input.scripts) {
+        if (item.source !== undefined) {
+          if (item.sha256 !== undefined) {
+            if (sha256(item.source) !== item.sha256 || !input.scope) return finish(400)
+            cache.set(input.scope, item.sha256, item.source)
+          }
+          scripts.push({ path: item.path, source: item.source })
+          continue
+        }
+        const source = input.scope && item.sha256 ? cache.get(input.scope, item.sha256) : undefined
+        if (source === undefined) missing.push(item.sha256 ?? '')
+        else scripts.push({ path: item.path, source })
       }
-    } catch {
-      if (!res.headersSent) finish(503)
+      if (missing.length) return finish(409, {}, { missing })
+      page = { origin: input.origin, path: input.path, html: input.html, csp: input.csp, scripts }
+      scope = input.scope ?? 'shared'
     } finally {
-      busy = false
+      buffered -= size
     }
+    if (res.destroyed) return
+    const outcome = await pool.submit(
+      scope,
+      (browser, signal) => renderPage(browser, page, signal, timing),
+      disconnect.signal,
+    )
+    if ('busy' in outcome) return finish(429, { 'Retry-After': String(outcome.retryAfter) })
+    finish(200, {}, RenderResult.parse(outcome))
   }
   const server = createServer(
     {
@@ -76,10 +128,16 @@ export async function serve(
       keepAliveTimeout: 1000,
     },
     (req, res) => {
-      void handle(req, res).catch(() => res.destroy())
+      void handle(req, res).catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(503, { 'Retry-After': '5' })
+          res.end()
+        } else res.destroy()
+      })
     },
   )
-  server.maxConnections = 4
+  // Waiting pages, running pages and a few health or metric checks.
+  server.maxConnections = pool.options.slots + pool.options.queue + 8
   if (process.platform !== 'win32') {
     const file = await lstat(socket).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'ENOENT') throw e

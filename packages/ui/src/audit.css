@@ -1759,11 +1759,12 @@
 .ax-bar rect.ax-share-track {
   fill: var(--line);
 }
+/* Room for the change badge and sparkline, so figures do not grow once they load. */
 .ax-kpi-foot {
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 1.3rem;
+  min-height: 30px;
 }
 .ax-page {
   display: grid;
@@ -2887,8 +2888,12 @@
 .ax-asset-preview img {
   display: block;
 }
-.ax-asset-preview.empty {
-  background: repeating-linear-gradient(-45deg, var(--hover) 0 6px, transparent 6px 12px);
+.ax-asset-preview.empty > span {
+  padding: 2px 4px;
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Round 2 links and structured data: series charts, explorer focus bar,
@@ -2922,6 +2927,12 @@
   margin-top: 2px;
 }
 /* Trend cards in rows of three. */
+.ax-trends .ax-chart-grid[data-columns='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ax-links-wait {
+  min-height: 70vh;
+}
 .ax-trends .ax-chart-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;

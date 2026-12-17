@@ -378,7 +378,7 @@ await test('withdrawal before DNS or GET stops contact and lost isolation discar
             : stop === 'overload'
               ? 'throttled'
               : 'denied',
-      ...(stop === 'overload' && { retryAfter: 2000 }),
+      ...(stop === 'overload' && { retryAfter: 2000, status: 429 }),
     })
     assert.equal(queries, stop === 'beforeDNS' ? 0 : ['beforeGET', 'robots'].includes(stop) ? 1 : 2)
     assert.deepEqual(

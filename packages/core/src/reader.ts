@@ -99,7 +99,7 @@ export function urlEvidence(db: Database, actor: Principal, input: UrlInput) {
   return workspaceQuery(db, actor, workspaceId, UrlEvidence, async (tx, s) => {
     const run = await load(tx, s, auditId)
     if (run.details === 'expired') throw new Fault('detail_expired')
-    const page = (await evidence.detail(tx, s, auditId, urlId))?.pages[0]
+    const page = (await evidence.detail(tx, s, auditId, { urlId }))?.pages[0]
     return page ? { run, page } : undefined
   })
 }

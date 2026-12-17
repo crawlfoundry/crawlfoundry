@@ -131,7 +131,7 @@ export async function contentRankings(db: Database, actor: Principal, input: Url
       if (!run || run.summary.source === 'sample') throw new Fault('not_found')
       if (!run.available || run.expiresAt <= Date.now()) throw new Fault('detail_expired')
       expiresAt = run.expiresAt
-      const page = (await evidence.detail(tx, s, auditId, urlId))?.pages[0]
+      const page = (await evidence.detail(tx, s, auditId, { urlId }))?.pages[0]
       if (!page || page.urlId !== urlId) return undefined
       const { origin } = await evidence.origin(tx, s)
       const url = new URL(page.path, origin ?? 'https://' + s.domain)

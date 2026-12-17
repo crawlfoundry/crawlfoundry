@@ -184,6 +184,9 @@ await test('link labels summarize the complete filtered selection without leakin
 
   await suite.test('a historical run keeps its labels but cannot confirm empty ones', async () => {
     await admin.query('UPDATE data.audit SET rule_version=2 WHERE id=$1', [auditId])
+    // A rule set 2 run predates stored link metrics and is read per request.
+    await admin.query('DELETE FROM data.audit_link_page WHERE audit_id=$1', [auditId])
+    await admin.query('DELETE FROM data.audit_link_run WHERE audit_id=$1', [auditId])
     const old = await links()
     assert.equal(old.distribution?.empty, null)
     assert.equal(old.anchors.empty, null)

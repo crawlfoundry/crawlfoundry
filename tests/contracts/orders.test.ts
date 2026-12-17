@@ -319,7 +319,7 @@ await test('all orders show accepted purchases, actual costs and free runs only 
     client: 'audit-reader',
     kind: 'api',
   })
-  assert.equal(stamped.rows.find((r) => r.operationId === keyword.id)?.agent, undefined)
+  assert.equal(stamped.rows.find((r) => r.operationId === (keyword.id as string))?.agent, undefined)
   const onlyPerson = await stampedFeed.page({ agent: 'person' })
   assert.equal(onlyPerson.total, stamped.total - 4)
   assert.ok(onlyPerson.rows.every((r) => r.agent === undefined))

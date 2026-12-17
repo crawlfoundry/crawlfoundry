@@ -8,7 +8,8 @@ export const AuditImageInput = z.strictObject({
   workspaceId: WorkspaceId,
   auditId: AuditId,
   urlId: UrlId,
-  index: z.coerce.number().int().min(0).max(63),
+  // Up to 50 assets per kind and three kinds per page (page-relations.ts).
+  index: z.coerce.number().int().min(0).max(149),
 })
 export type AuditImageInput = z.infer<typeof AuditImageInput>
 

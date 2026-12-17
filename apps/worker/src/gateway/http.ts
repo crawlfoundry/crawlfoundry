@@ -2,13 +2,17 @@ import { request as http, type IncomingMessage } from 'node:http'
 import { request as https } from 'node:https'
 import { isIP } from 'node:net'
 import { checkServerIdentity, rootCertificates } from 'node:tls'
+import type { Transform } from 'node:stream'
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import {
   ImageType,
   imagePreviewBytes,
   pageHtmlBytes,
   responseHeaders,
+  sitemapBytes,
   responseValueLimit,
   sniffImage,
+  transferLimit,
   throttlePauseLimit,
   verificationPath,
   type Fetched,
@@ -59,6 +63,98 @@ export async function boundedText(stream: IncomingMessage, max: number) {
   } catch {
     throw new Refused('unsupported')
   }
+}
+// A gzip, deflate or brotli body the server sent although the request asked for
+// identity. The decompressed size counts against the same bound, so a small
+// compressed bomb never grows past it. Returns the bytes and the wire size.
+async function decodedBytes(message: IncomingMessage, max: number, truncate = false) {
+  const encoding = (message.headers['content-encoding'] ?? 'identity').trim().toLowerCase()
+  let decoder: Transform | undefined
+  if (encoding === 'gzip' || encoding === 'x-gzip') decoder = createGunzip()
+  else if (encoding === 'deflate') decoder = createInflate()
+  else if (encoding === 'br') decoder = createBrotliDecompress()
+  else if (encoding !== 'identity') throw new Refused('unsupported')
+  let wire = 0
+  message.on('data', (part: Buffer) => {
+    wire += part.byteLength
+    // The compressed input never exceeds the decompressed bound either.
+    if (wire > max && !truncate) message.destroy(new Refused('oversize'))
+  })
+  const source: AsyncIterable<unknown> = decoder ? message.pipe(decoder) : message
+  if (decoder) message.once('error', (error) => decoder.destroy(error))
+  const buffers: Buffer[] = []
+  let size = 0
+  try {
+    for await (const part of source) {
+      if (!Buffer.isBuffer(part)) throw new Refused('unsupported')
+      if (size + part.byteLength > max) {
+        if (!truncate) throw new Refused('oversize')
+        buffers.push(part.subarray(0, max - size))
+        size = max
+        break
+      }
+      size += part.byteLength
+      buffers.push(part)
+    }
+  } catch (error) {
+    if (error instanceof Refused) throw error
+    throw new Refused(
+      decoder && !(error as { code?: string }).code?.startsWith('ECONN') ? 'unsupported' : 'unreachable',
+    )
+  } finally {
+    decoder?.destroy()
+  }
+  if (size < max && !message.complete) throw new Refused('unreachable')
+  return { bytes: Buffer.concat(buffers), wire }
+}
+// The character set from the Content-Type header, a byte order mark or an early
+// <meta charset> or http-equiv declaration. Unknown labels fall back to UTF-8.
+// Invalid bytes become U+FFFD instead of refusing the page.
+export function decodeText(bytes: Buffer, type: string, html: boolean) {
+  let label = /;\s*charset\s*=\s*"?([\w.:-]+)/i.exec(type)?.[1]
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) label = 'utf-8'
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) label = 'utf-16be'
+  else if (bytes[0] === 0xff && bytes[1] === 0xfe) label = 'utf-16le'
+  if (!label && html) {
+    const head = bytes.subarray(0, 4096).toString('latin1')
+    label = /<meta[^>]+charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head)?.[1] ?? undefined
+  }
+  try {
+    return new TextDecoder(label ?? 'utf-8').decode(bytes)
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes)
+  }
+}
+// Only the <loc> entries of a sitemap cross the bridge: the root element with its
+// namespace and each url or sitemap entry with its direct loc elements. Images,
+// alternates and dates are dropped, so a 50 MiB file fits the page bound. A cut
+// list carries cf-cut="1". A DOCTYPE is refused (no entities).
+export function compactSitemap(text: string) {
+  if (/<!DOCTYPE/i.test(text)) throw new Refused('unsupported')
+  const root = /<(urlset|sitemapindex)\b([^>]*)>/.exec(text)
+  if (!root) throw new Refused('unsupported')
+  const xmlns = /\bxmlns\s*=\s*"([^"]*)"/.exec(root[2] ?? '')?.[1]
+  const name = root[1]!
+  const entry = name === 'urlset' ? 'url' : 'sitemap'
+  const pattern = new RegExp('<' + entry + '\\b[^>]*>([\\s\\S]*?)</' + entry + '>', 'g')
+  const parts: string[] = []
+  let size = 0
+  let cut = false
+  pattern.lastIndex = root.index + root[0].length
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const locs = (match[1] ?? '').match(/<loc>[\s\S]*?<\/loc>/g) ?? []
+    const item = '<' + entry + '>' + locs.join('') + '</' + entry + '>'
+    if (size + item.length > pageHtmlBytes - 512 || parts.length >= 50_000) {
+      cut = true
+      break
+    }
+    size += item.length
+    parts.push(item)
+  }
+  const attributes =
+    (xmlns === undefined ? '' : ' xmlns="' + xmlns.replace(/[<>"&]/g, '') + '"') +
+    (cut ? ' cf-cut="1"' : '')
+  return '<' + name + attributes + '>' + parts.join('') + '</' + name + '>'
 }
 // The raw bytes of a bounded body. Nothing is written to disk.
 async function boundedBytes(stream: IncomingMessage, max: number) {
@@ -135,7 +231,7 @@ export function pageResponse(message: IncomingMessage, bodyBytes: number, ttfb: 
     ) + 4
   for (let i = 0; i + 1 < raw.length; i += 2)
     head += Buffer.byteLength((raw[i] ?? '') + ': ' + (raw[i + 1] ?? ''), 'latin1') + 2
-  response.transferred = Math.min(2_097_152, head + bodyBytes)
+  response.transferred = Math.min(transferLimit, head + bodyBytes)
   return response
 }
 function pageHeaders(fields: IncomingMessage['headersDistinct']): PageHeaders {
@@ -176,8 +272,15 @@ export async function readResponse(
 ): Promise<Reply> {
   const ttfb = sent === undefined ? undefined : performance.now() - sent
   const status = message.statusCode ?? 0
-  // Only a page may exceed 512 KiB. Sitemaps, scripts and policies keep that bound.
-  const maximum = verification ? 66 : resource || policy ? 524288 : pageHtmlBytes
+  // A page may hold up to pageHtmlBytes, a sitemap up to the protocol's 50 MiB,
+  // robots.txt is read up to 512 KiB like Google and the rest ignored.
+  const maximum = verification
+    ? 66
+    : resource === 'sitemap'
+      ? sitemapBytes
+      : resource || policy
+        ? 524288
+        : pageHtmlBytes
   try {
     // Status only. Close after the headers. Never read the body or a Location.
     if (resource === 'asset') {
@@ -186,7 +289,8 @@ export async function readResponse(
     }
     if (redirectCodes.has(status)) {
       const location = message.headers.location
-      if (!location || message.headersDistinct.location?.length !== 1) throw new Refused('denied')
+      // A redirect without one clear target is a broken redirect of this page.
+      if (!location || message.headersDistinct.location?.length !== 1) throw new Refused('redirect')
       return { status, location, body: '' }
     }
     if (status >= 400 && status <= 599) {
@@ -198,34 +302,84 @@ export async function readResponse(
     }
     if (status !== 200) throw new Refused('unsupported')
     if (resource === 'image') return await readImage(message)
-    const type = message.headers['content-type']?.toLowerCase() ?? ''
-    const mime = type.split(';')[0]?.trim()
+    // Scripts run in the render sandbox and stay strict: one JavaScript type,
+    // UTF-8 only, no compression, valid UTF-8.
+    if (resource === 'script') {
+      const declared = message.headers['content-type']?.toLowerCase() ?? ''
+      const kind = declared.split(';')[0]?.trim()
+      if (
+        message.headersDistinct['content-type']?.length !== 1 ||
+        (kind !== 'text/javascript' && kind !== 'application/javascript') ||
+        (declared.includes(';') &&
+          !/^\s*charset\s*=\s*(?:"utf-8"|utf-8)\s*$/.test(declared.slice(declared.indexOf(';') + 1))) ||
+        (message.headers['content-encoding'] ?? 'identity') !== 'identity'
+      )
+        throw new Refused('unsupported')
+      if (Number(message.headers['content-length'] ?? 0) > maximum) throw new Refused('oversize')
+      return { status, body: await boundedText(message, maximum) }
+    }
+    const type = message.headersDistinct['content-type']?.[0]?.toLowerCase() ?? ''
+    const mime = type.split(';')[0]?.trim() ?? ''
+    // robots.txt and sitemaps are judged by their content, never by the declared type.
     if (
-      message.headersDistinct['content-type']?.length !== 1 ||
-      (resource === 'script'
-        ? mime !== 'text/javascript' && mime !== 'application/javascript'
-        : resource === 'sitemap'
-          ? mime !== 'application/xml' && mime !== 'text/xml'
-          : mime !== (policy ? 'text/plain' : 'text/html')) ||
-      (type.includes(';') &&
-        !/^\s*charset\s*=\s*(?:"utf-8"|utf-8)\s*$/.test(type.slice(type.indexOf(';') + 1))) ||
-      (message.headers['content-encoding'] ?? 'identity') !== 'identity'
+      verification
+        ? mime !== 'text/plain'
+        : !policy && !resource && mime !== '' && mime !== 'text/html' && mime !== 'application/xhtml+xml'
     )
       throw new Refused('unsupported')
-    if (Number(message.headers['content-length'] ?? 0) > maximum) throw new Refused('oversize')
-    const body = await boundedText(message, maximum)
+    if (
+      (message.headers['content-encoding'] ?? 'identity') === 'identity' &&
+      Number(message.headers['content-length'] ?? 0) > maximum &&
+      !policy
+    )
+      throw new Refused('oversize')
+    const { bytes, wire } = await decodedBytes(message, maximum, policy && !verification)
     const page = !policy && !resource && !verification
+    let body: string
+    if (resource === 'sitemap') {
+      // A gzip file (.xml.gz) arrives as gzip bytes without a Content-Encoding.
+      const plain =
+        bytes[0] === 0x1f && bytes[1] === 0x8b ? await gunzipBounded(bytes, sitemapBytes) : bytes
+      body = compactSitemap(new TextDecoder('utf-8').decode(plain))
+    } else {
+      body = decodeText(bytes, type, page)
+      // Without a declared type only markup that starts like HTML counts as a page.
+      if (
+        page &&
+        mime === '' &&
+        !/^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html)\b/i.test(body.slice(0, 4096))
+      )
+        throw new Refused('unsupported')
+      if (page && Buffer.byteLength(body) > pageHtmlBytes) throw new Refused('oversize')
+    }
     return {
       status,
       body,
       ...(page && pageHeaders(message.headersDistinct)),
       ...(page && security(message.headersDistinct)),
-      ...(page &&
-        ttfb !== undefined && { response: pageResponse(message, Buffer.byteLength(body), ttfb) }),
+      ...(page && ttfb !== undefined && { response: pageResponse(message, wire, ttfb) }),
     }
   } finally {
     message.destroy()
   }
+}
+async function gunzipBounded(bytes: Buffer, max: number) {
+  const decoder = createGunzip()
+  const buffers: Buffer[] = []
+  let size = 0
+  decoder.end(bytes)
+  try {
+    for await (const part of decoder) {
+      const chunk = part as Buffer
+      if ((size += chunk.byteLength) > max) throw new Refused('oversize')
+      buffers.push(chunk)
+    }
+  } catch (error) {
+    throw error instanceof Refused ? error : new Refused('unsupported')
+  } finally {
+    decoder.destroy()
+  }
+  return Buffer.concat(buffers)
 }
 
 // Use the validated literal directly for the connection. Preserve the approved
@@ -242,9 +396,10 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
         port: secure ? 443 : 80,
         family: isIP(address),
         agent: false,
-        path: target.pathname,
+        // A page may carry its normalized query (pageLink). Resources never do.
+        path: target.pathname + target.search,
         signal,
-        maxHeaderSize: 16384,
+        maxHeaderSize: 65536,
         headers: {
           Host: target.hostname,
           Accept:
@@ -284,7 +439,7 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
         )
       },
     )
-    // Keep the 16 KiB byte cap but never silently truncate a later CSP field.
+    // Keep the 64 KiB byte cap but never silently truncate a later CSP field.
     request.maxHeadersCount = 0
     request.once('error', reject)
     request.end()

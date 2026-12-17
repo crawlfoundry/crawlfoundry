@@ -18,13 +18,24 @@ import {
   assetKey,
   assetRequestLimit,
   FetchFailure,
-  PagePath,
+  CrawlPath,
   withinCrawl,
 } from '@crawlfoundry/contracts/fetch'
 import { check } from './rules.ts'
-import { blockedExamples, journalAbove, summarize, type Journal, type JournalEntry } from './crawl.ts'
+import { deriveLinks } from './audit-insights.ts'
+import {
+  blockedExamples,
+  failedExamples,
+  journalAbove,
+  summarize,
+  type Journal,
+  type JournalEntry,
+} from './crawl.ts'
 export {
   collect,
+  failureStreakLimit,
+  requestLimit,
+  retryPauses,
   summarize,
   throttleBudget,
   type CrawlOutcome,
@@ -36,7 +47,7 @@ export {
   type JournalEntry,
   type Observation,
 } from './crawl.ts'
-export { inspectHtml, scriptPaths } from './rules.ts'
+export { inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
 // How the crawl went: its final mode, the first reason for unchecked pages, the
 // time spent waiting for a rate limited host and one request entry per report page.
@@ -58,7 +69,15 @@ const CrawlReport = z.strictObject({
     )
     .max(auditPageLimit),
   blocked: z.int().min(0).max(1_000_000),
-  blockedPaths: z.array(PagePath).max(blockedExamples),
+  blockedPaths: z.array(CrawlPath).max(blockedExamples),
+  // Pages that failed after their retries. Absent for older workers.
+  failed: z.int().min(0).max(1_000_000).optional(),
+  failedPages: z
+    .array(z.strictObject({ path: CrawlPath, reason: z.enum(['unreachable', 'dns', 'redirect']) }))
+    .max(failedExamples)
+    .optional(),
+  // Query variants beyond 50 per path. Absent for older workers.
+  variantsSkipped: z.int().min(0).max(1_000_000).optional(),
   sitemapUnchecked: z.int().min(0).max(1_000_000).optional(),
 })
 export type CrawlReport = z.infer<typeof CrawlReport>
@@ -234,7 +253,7 @@ async function publishInterim(
     const metrics = summarize(details, 'partial')
     if (rejected(job.input, metrics, details)) return false
     await tx.transaction((inner) =>
-      work.publish(inner, lease, job, now, metrics, receipt, 0, details, true),
+      work.publish(inner, lease, job, now, metrics, receipt, 0, details, true, undefined, deriveLinks),
     )
     return true
   } catch {
@@ -426,6 +445,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       details,
       false,
       crawlLog(details, crawl),
+      deriveLinks,
     )
   })
 }
@@ -442,6 +462,9 @@ function crawlLog(details: CrawlData | undefined, crawl: CrawlReport | undefined
     throttled: crawl.throttled,
     blocked: crawl.blocked,
     blockedPaths: crawl.blockedPaths,
+    failed: crawl.failed ?? 0,
+    failedPages: crawl.failedPages ?? [],
+    variantsSkipped: crawl.variantsSkipped ?? 0,
     sitemapUnchecked: crawl.sitemapUnchecked ?? null,
     pages: crawl.log.map((entry, index) =>
       entry ? [...entry, rendered && !details.pages[index]?.facts?.renderFailure ? 1 : 0] : null,
@@ -590,6 +613,10 @@ export async function processAudit(
   // Without a confirmed checkpoint, or after a lost lease or permission, a stopped run ends as before.
   await finish(db, lease, clock(), receipt, stopped && !cancel.signal.aborted ? confirmed : undefined)
 }
+// Link metrics of runs published before they were stored (audit_link_metrics.sql).
+export function fillLinkMetrics(db: Database) {
+  return work.fillLinkMetrics(db, deriveLinks)
+}
 export async function reconcile(db: Database, source: AuditSource, clock: () => number = Date.now) {
   const skipped: OperationId[] = []
   const errors: unknown[] = []
@@ -615,3 +642,9 @@ export {
   type KeywordSource,
 } from './keyword-worker.ts'
 export { reconcileKeywordReceipt } from './keyword-reconciliation.ts'
+export {
+  enqueueDueAutomationDeliveries,
+  processAutomationDelivery,
+  reconcileAutomationCompletions,
+  runAutomationPlannerTick,
+} from './automation.ts'

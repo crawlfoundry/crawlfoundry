@@ -23,9 +23,12 @@ export async function assetStatus(
   fetch: FetchPage,
   signal: AbortSignal,
   scope?: CrawlScope,
+  // The crawl's stop time. The checks end there too, so publication keeps its reserve.
+  stopAt?: number,
 ): Promise<CrawlData | null> {
-  const until = Date.now() + assetRequestWindow
-  const budget = AbortSignal.any([signal, AbortSignal.timeout(assetRequestWindow)])
+  const window = Math.max(0, Math.min(assetRequestWindow, (stopAt ?? Infinity) - Date.now()))
+  const until = Date.now() + window
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, window))])
   const pages = new Map(details.pages.map((page) => [page.path, page.status]))
   // The gateway admits one request per decoded NFC file. A visited page or an earlier
   // request under another spelling blocks a further request, which then stays unknown.
@@ -33,6 +36,7 @@ export async function assetStatus(
   const statuses = new Map<string, number | null>()
   let requested = 0
   let stopped = false
+  let misses = 0
   for (const page of details.pages)
     for (const { path } of page.facts?.relations?.assets ?? []) {
       if (statuses.has(path)) continue
@@ -52,7 +56,9 @@ export async function assetStatus(
           signal.throwIfAborted()
           if (!reply.ok) {
             if (reply.reason === 'denied') return null
-            stopped = ['unreachable', 'busy', 'interrupted'].includes(reply.reason)
+            // One slow file stays unknown. Five unanswered files in a row end the checks.
+            misses = ['unreachable', 'busy'].includes(reply.reason) ? misses + 1 : 0
+            stopped = reply.reason === 'interrupted' || misses >= 5
           } else if (
             reply.asset === true &&
             reply.path === path &&
@@ -60,8 +66,10 @@ export async function assetStatus(
             reply.html === '' &&
             !reply.csp &&
             !reply.robots
-          )
+          ) {
             status = reply.status
+            misses = 0
+          }
         }
       }
       statuses.set(path, status)

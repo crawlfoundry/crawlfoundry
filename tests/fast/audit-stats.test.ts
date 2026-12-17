@@ -9,8 +9,12 @@ await test('the stored error count uses exactly the rules rated as errors', asyn
   const sql = await readFile(migration, 'utf8')
   const match = /'errors',count\(\*\) FILTER\(WHERE issues && ARRAY\[([^\]]+)\]\)/.exec(sql)
   assert.ok(match?.[1])
-  const stored = [...match[1].matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1])
+  // Rule set 9 recounts the errors from data.error_rules(), the shared list of all error rules.
+  const nine = await readFile(new URL('rule_set_nine.sql', migration), 'utf8')
+  const list = /FUNCTION data\.error_rules\(\)[\s\S]*?ARRAY\[([^\]]+)\]/.exec(nine)?.[1] ?? ''
+  const stored = [...list.matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1])
   assert.deepEqual(stored.sort(), [...errorRules].sort())
+  assert.match(nine, /'errors',count\(\*\) FILTER\(WHERE p\.issues && e\)/)
 })
 
 await test('the health score weighs error pages and pages with any finding, 100 only without findings', () => {

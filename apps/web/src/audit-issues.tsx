@@ -21,6 +21,8 @@ import {
   largeHtmlBytes,
   ruleCategory,
   ruleLevel,
+  shortContentWords,
+  slowResponseMs,
   titleRange,
 } from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
@@ -101,6 +103,15 @@ const why = {
   link_script: 'auWhy_link_script',
   structured_fields: 'auWhy_structured_fields',
   structured_untyped: 'auWhy_structured_untyped',
+  hsts_missing: 'auWhy_hsts_missing',
+  security_headers: 'auWhy_security_headers',
+  response_slow: 'auWhy_response_slow',
+  response_very_slow: 'auWhy_response_very_slow',
+  viewport_missing: 'auWhy_viewport_missing',
+  sitemap_missing: 'auWhy_sitemap_missing',
+  links_dead_end: 'auWhy_links_dead_end',
+  content_short: 'auWhy_content_short',
+  content_script_only: 'auWhy_content_script_only',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
@@ -803,6 +814,9 @@ export function IssueExplanation({
                 descriptionMin: descriptionRange.min,
                 descriptionMax: descriptionRange.max,
                 bytes: largeHtmlBytes,
+                slowMs: slowResponseMs.warning,
+                verySlowMs: slowResponseMs.error,
+                shortWords: shortContentWords,
               })
             : row.key === 'Meta'
               ? t('auExampleMetaWhat')

@@ -100,7 +100,8 @@ await test('session-bound audit projections retain evidence, template edges and 
     assert.ok(result.part === 'overview')
     assert.deepEqual(result.totals, {
       checked: 4,
-      errors: 2,
+      // title_missing, http_error and, since rule set 9, link_broken on its source page.
+      errors: 3,
       affected: 4,
       links: 8,
       broken: 2,
@@ -120,6 +121,17 @@ await test('session-bound audit projections retain evidence, template edges and 
         description_duplicate: 2,
         heading_duplicate: 2,
         content_thin: 1,
+        // Rule set 9
+        canonical_missing: 1,
+        content_short: 1,
+        description_short: 3,
+        link_broken: 1,
+        link_canonical: 2,
+        link_nofollow: 1,
+        link_redirect: 1,
+        links_weak: 1,
+        title_short: 2,
+        viewport_missing: 2,
       },
     })
     assert.deepEqual(result.prior, [])
@@ -134,8 +146,9 @@ await test('session-bound audit projections retain evidence, template edges and 
           r.available &&
           r.source === 'http' &&
           r.pagesChecked === 4 &&
-          r.warningCount === 6 &&
-          r.findingCount === 8,
+          // Rule set 9: three errors and twenty warnings, as in the rule totals above.
+          r.warningCount === 20 &&
+          r.findingCount === 23,
       ),
     )
     assert.doesNotMatch(
@@ -276,7 +289,10 @@ await test('session-bound audit projections retain evidence, template edges and 
       assert.equal(missing.facts, null)
       const page = await body('part=page&focus=' + news.urlId)
       assert.ok(page.part === 'page')
-      assert.deepEqual(page.page, news)
+      // The page view adds the link counts of the page (facts.links), the list leaves them out.
+      const { links: pageLinks, ...pageFacts } = page.page.facts ?? {}
+      assert.ok(pageLinks)
+      assert.deepEqual({ ...page.page, facts: pageFacts }, news)
       const legacyPage = AuditInsights.parse({ ...page, route: undefined, prior: undefined })
       assert.ok(legacyPage.part === 'page' && legacyPage.route === null && !legacyPage.prior.length)
       assert.deepEqual(
@@ -572,9 +588,12 @@ await test('session-bound audit projections retain evidence, template edges and 
       )
       html.set('/', updated + '<a href="/skipped/">Unavailable</a>')
       const partial = await run()
-      const uncertain = await body(comparison, path(a, partial))
+      // The first run is now the fourth newest: it keeps pages, findings and link
+      // metrics, but no single links to compare (audit_retention_tiers.sql).
+      // The newest three runs still compare.
+      await expectProblem(await fetch(path(a, partial) + comparison, { headers }), 410)
+      const uncertain = await body('part=linkChanges&before=' + changed, path(a, partial))
       assert.ok(uncertain.part === 'linkChanges')
-      assert.deepEqual(uncertain.counts, { added: 0, removed: 0, changed: 1, uncertain: 3 })
       // A robots-blocked page is never rated. The partial run keeps the same ranking.
       const sampled = await body('part=depth&filter=authorityHigh', path(a, partial))
       assert.ok(sampled.part === 'depth' && sampled.distribution)
@@ -604,6 +623,10 @@ await test('session-bound audit projections retain evidence, template edges and 
         [a, changed],
       )
       await admin.query('UPDATE data.audit SET pages_checked=10000 WHERE id=$1', [changed])
+      // The pages above bypass publication. Like a run before stored link
+      // metrics (audit_link_metrics.sql), readers analyze the network per request.
+      await admin.query('DELETE FROM data.audit_link_page WHERE audit_id=$1', [changed])
+      await admin.query('DELETE FROM data.audit_link_run WHERE audit_id=$1', [changed])
       const last = await body('part=inventory&graph=yes&page=500', changedUrl)
       assert.ok(last.part === 'inventory' && last.stats)
       assert.equal(last.total, 10000)
@@ -760,6 +783,9 @@ await test('session-bound audit projections retain evidence, template edges and 
       assert.equal(delta.rows[0]?.before?.emptyAnchor, true)
       assert.equal(delta.rows[0]?.after?.emptyAnchor, false)
       await admin.query('UPDATE data.audit SET rule_version=2 WHERE id=$1', [latest])
+      // A rule set 2 run predates stored link metrics and is read per request.
+      await admin.query('DELETE FROM data.audit_link_page WHERE audit_id=$1', [latest])
+      await admin.query('DELETE FROM data.audit_link_run WHERE audit_id=$1', [latest])
       const old = await body('part=links', baseUrl)
       assert.ok(old.part === 'links')
       assert.equal(old.distribution?.empty, null)

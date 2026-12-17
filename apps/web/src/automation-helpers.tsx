@@ -1,0 +1,218 @@
+import type {
+  AutomationRunRecord,
+  AutomationToolKind,
+  ScheduleRhythm,
+  ScheduleScope,
+} from '@crawlfoundry/contracts/automation'
+import { Badge, type SymbolName } from '@crawlfoundry/ui'
+import type { Locale, Translate } from './messages.ts'
+
+export function euroCents(cents: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale === 'de' ? 'de-DE' : 'en-US', {
+    style: 'currency',
+    currency: 'EUR',
+  }).format(cents / 100)
+}
+
+export function toolLabel(tool: AutomationToolKind, t: Translate): string {
+  switch (tool) {
+    case 'audit':
+      return t('autoToolAudit')
+    case 'tracking':
+      return t('autoToolTracking')
+    case 'visibility':
+      return t('autoToolVisibility')
+    case 'market':
+      return t('autoToolMarket')
+    case 'links':
+      return t('autoToolLinks')
+    case 'competitors':
+      return t('autoToolCompetitors')
+    case 'reports':
+      return t('autoToolReports')
+  }
+}
+
+const toolIcons: Record<AutomationToolKind, SymbolName> = {
+  audit: 'audit',
+  tracking: 'trend',
+  visibility: 'bot',
+  market: 'globe',
+  links: 'link',
+  competitors: 'team',
+  reports: 'chart',
+}
+const toolTones: Record<AutomationToolKind, string> = {
+  audit: 'sea',
+  tracking: 'iris',
+  visibility: 'sky',
+  market: 'amber',
+  links: 'sky',
+  competitors: 'hot',
+  reports: 'amber',
+}
+export const toolIcon = (tool: AutomationToolKind) => toolIcons[tool]
+export const toolTone = (tool: AutomationToolKind) => toolTones[tool]
+
+// Explains why a scheduled run did not start, in the words of the customer.
+const reasons = {
+  site_quota_exceeded: 'autoReasonSiteQuota',
+  account_quota_exceeded: 'autoReasonAccountQuota',
+  run_cap_exceeded: 'autoReasonRunCap',
+  month_cap_exceeded: 'autoReasonMonthCap',
+  budget_counter_exceeded: 'autoReasonMonthCap',
+  insufficient_balance: 'autoReasonBalance',
+  permission: 'autoReasonPermission',
+  previous_running: 'autoReasonPreviousRunning',
+  price_changed: 'autoReasonPriceChanged',
+  no_quote: 'autoReasonNoQuote',
+  not_supported: 'autoReasonNotSupported',
+  site_crawl_unscheduled: 'autoReasonSiteCrawl',
+  offline_workspace: 'autoReasonSiteCrawl',
+  start_error: 'autoReasonStartError',
+  selection: 'autoReasonSelection',
+} as const
+export function runReason(reason: string, t: Translate): string {
+  const key = reasons[reason as keyof typeof reasons]
+  return key ? t(key) : t('autoReasonOther')
+}
+
+export function formatRhythm(rhythm: ScheduleRhythm, locale: Locale): string {
+  const names =
+    locale === 'de'
+      ? ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+      : ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+  const t = rhythm.timeOfDay
+  if (rhythm.frequency === 'once') {
+    return locale === 'de' ? `Einmalig · ${rhythm.startDate} ${t}` : `Once · ${rhythm.startDate} ${t}`
+  }
+  if (rhythm.frequency === 'daily') {
+    return locale === 'de' ? `Täglich · ${t}` : `Daily · ${t}`
+  }
+  if (rhythm.frequency === 'weekly') {
+    const days = [...(rhythm.weekdays ?? [1])].sort((a, b) => a - b)
+    if (days.length === 5 && days.join(',') === '1,2,3,4,5') {
+      return locale === 'de' ? `Mo–Fr · ${t}` : `Mon–Fri · ${t}`
+    }
+    if (days.length === 7) return locale === 'de' ? `Täglich · ${t}` : `Daily · ${t}`
+    return `${days.map((d) => names[d]).join(', ')} · ${t}`
+  }
+  const day = rhythm.monthDay ?? Number.parseInt(rhythm.startDate.slice(8, 10), 10)
+  return locale === 'de' ? `Monatl. ${day}. · ${t}` : `Monthly ${day} · ${t}`
+}
+
+export function formatScope(scope: ScheduleScope, locale: Locale): string {
+  if (scope.kind === 'audit') {
+    const m =
+      scope.mode === 'render'
+        ? locale === 'de'
+          ? 'JS-Rendering'
+          : 'JS render'
+        : scope.mode === 'sitemap'
+          ? 'Sitemap'
+          : scope.mode === 'list'
+            ? locale === 'de'
+              ? 'URL-Liste'
+              : 'URL list'
+            : 'HTML-Crawl'
+    return `${scope.maxPages} ${locale === 'de' ? 'Seiten' : 'pages'} · ${m}`
+  }
+  if (scope.kind === 'tracking') {
+    const src =
+      scope.filter === 'all'
+        ? locale === 'de'
+          ? 'Alle getrackten'
+          : 'All tracked'
+        : scope.filter === 'starred'
+          ? locale === 'de'
+            ? 'Priorisierte'
+            : 'Priority'
+          : scope.filter === 'tag'
+            ? `#${scope.tag ?? ''}`
+            : `${scope.keywordIds?.length ?? 0} Keywords`
+    return `${src} · Top ${scope.depth}`
+  }
+  return scope.label || scope.domain || scope.reportType || scope.kind
+}
+
+export function RunStatusBadge({
+  status,
+  t,
+}: {
+  status: AutomationRunRecord['status'] | null
+  t: Translate
+}) {
+  switch (status) {
+    case 'completed':
+      return <Badge tone="teal">{t('autoStateCompleted')}</Badge>
+    case 'failed':
+      return <Badge tone="red">{t('autoStateFailed')}</Badge>
+    case 'blocked_quota':
+      return <Badge tone="amber">{t('autoStateBlockedQuota')}</Badge>
+    case 'blocked_budget':
+      return <Badge tone="amber">{t('autoStateBlockedBudget')}</Badge>
+    case 'started':
+      return <Badge tone="blue">{t('autoStateStarted')}</Badge>
+    case 'claimed':
+      return <Badge tone="blue">{t('autoStateClaimed')}</Badge>
+    case 'skipped':
+    case null:
+      return <Badge tone="neutral">{status === 'skipped' ? t('autoStateSkipped') : '–'}</Badge>
+  }
+}
+
+export function PauseGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+      <rect x="4" y="3" width="3" height="10" rx="0.8" />
+      <rect x="9" y="3" width="3" height="10" rx="0.8" />
+    </svg>
+  )
+}
+
+export function RunChain({
+  runs,
+  locale,
+}: {
+  runs: Array<{ runId?: string; id?: string; slotAt: number; status: AutomationRunRecord['status'] }>
+  locale: Locale
+}) {
+  const ordered = [...runs].slice(-10)
+  return (
+    <span className="auto-run-chain" aria-hidden="true">
+      {ordered.map((r, i) => {
+        const dt = new Date(r.slotAt).toLocaleDateString(locale === 'de' ? 'de-DE' : 'en-US')
+        return (
+          <span
+            key={r.runId ?? r.id ?? i}
+            className="auto-run-pip"
+            data-status={r.status}
+            title={`${dt} · ${r.status}`}
+          />
+        )
+      })}
+    </span>
+  )
+}
+
+// Two-part bar without inline styles: used (solid) and planned (light), scaled to the limit.
+export function AutoMeter({
+  used,
+  planned = 0,
+  limit,
+}: {
+  used: number
+  planned?: number
+  limit: number
+}) {
+  const scale = (n: number) => Math.max(0, Math.min(100, (n / Math.max(1, limit)) * 100))
+  const a = scale(used)
+  const b = Math.min(100 - a, scale(planned))
+  return (
+    <svg className="auto-meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+      <rect className="auto-meter-track" width="100" height="6" />
+      <rect className="auto-meter-used" width={a} height="6" />
+      <rect className="auto-meter-planned" x={a} width={b} height="6" />
+    </svg>
+  )
+}

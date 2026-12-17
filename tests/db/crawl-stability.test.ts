@@ -355,7 +355,7 @@ await test('a crawl that reached every page below its limit is complete despite 
   }
 })
 
-await test('the newest complete run keeps its details after newer partial runs, and run lists show expired runs', async () => {
+await test('the newest complete run keeps its details after newer partial runs, and run lists show reduced runs', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
   const worker = await t.worker()
@@ -376,18 +376,20 @@ await test('the newest complete run keeps its details after newer partial runs, 
           )
         ).rows[0]?.n,
       )
-    // Three newest runs plus the newest complete one keep details. The oldest partial run loses them.
+    // Three newest runs plus the newest complete one keep every detail. The
+    // oldest partial run keeps its pages without single links (reduced).
     assert.equal(await rows(whole), size + 2)
-    assert.equal(await rows(partial[0]!), 0)
-    for (const id of partial.slice(1)) assert.equal(await rows(id), 5)
+    for (const id of partial) assert.equal(await rows(id), 5)
+    const edges = await t.admin.query('SELECT FROM data.audit_edge WHERE audit_id=$1', [partial[0]])
+    assert.equal(edges.rowCount, 0)
 
     // Trends and run lists agree on which runs keep details.
     const series = await getAuditStats(t.app, actor, { workspaceId: a }, { part: 'series' })
     assert.ok(series.part === 'series')
-    const details = new Map(series.runs.map((point) => [point.auditId, point.details]))
+    const details = new Map(series.runs.map((point) => [point.auditId, point.retention]))
     assert.deepEqual(
       [whole, ...partial].map((id) => details.get(id)),
-      [true, false, true, true, true],
+      ['full', 'reduced', 'full', 'full', 'full'],
     )
     const latest = partial.at(-1)!
     const listed = await getAuditInsights(
@@ -397,16 +399,25 @@ await test('the newest complete run keeps its details after newer partial runs, 
       { part: 'runs', ids: [latest, ...partial.slice(0, 3), whole].join(',') },
     )
     assert.ok(listed.part === 'runs')
-    const available = new Map(listed.runs.map((r) => [r.auditId, r.available]))
+    const available = new Map(listed.runs.map((r) => [r.auditId, [r.available, r.retention]]))
     assert.deepEqual(
       [whole, ...partial].map((id) => available.get(id)),
-      [true, false, true, true, true],
+      [
+        [true, 'full'],
+        [true, 'reduced'],
+        [true, 'full'],
+        [true, 'full'],
+        [true, 'full'],
+      ],
     )
     assert.equal(listed.runs.find((r) => r.auditId === whole)?.extent?.end.code, 'site_complete')
     assert.equal(listed.runs.find((r) => r.auditId === latest)?.extent?.end.code, 'page_limit')
-    // The expired run answers as expired, the complete one still has insights.
+    // The reduced run keeps click depth from stored metrics, its links answer as expired.
+    const reduced = { workspaceId: a, auditId: partial[0]! }
+    const kept = await getAuditInsights(t.app, actor, reduced, { part: 'depth' })
+    assert.ok(kept.part === 'depth' && kept.distribution)
     await assert.rejects(
-      getAuditInsights(t.app, actor, { workspaceId: a, auditId: partial[0]! }, { part: 'depth' }),
+      getAuditInsights(t.app, actor, reduced, { part: 'links', page: '1' }),
       /detail_expired/,
     )
     const depth = await getAuditInsights(

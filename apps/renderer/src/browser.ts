@@ -1,8 +1,12 @@
-import { chromium, type Browser, type BrowserContext } from 'playwright-core'
+import { existsSync } from 'node:fs'
+import { chromium, type Browser, type BrowserContext, type LaunchOptions } from 'playwright-core'
 import {
+  diagnosticLimit,
   documentBytes,
+  renderQuietMs,
+  renderSoftDeadlineMs,
   renderTimeoutMs,
-  RenderInput,
+  type RenderDiagnostics,
   type RenderResult,
 } from '@crawlfoundry/contracts/render'
 
@@ -18,44 +22,120 @@ const policy = [
   "form-action 'none'",
 ].join('; ')
 
-export function launchBrowser() {
-  return chromium.launch({
-    chromiumSandbox: true,
-    headless: true,
-    ...(process.platform === 'linux' ? { executablePath: '/usr/bin/chromium' } : {}),
-    args: ['--disable-background-networking', '--disable-extensions', '--disable-sync'],
-    timeout: 20000,
-  })
+// A page replay. The service resolves cached hashes, so every script carries its source.
+export type RenderPage = {
+  origin: string
+  path: string
+  html: string
+  csp?: string[] | undefined
+  scripts: { path: string; source?: string | undefined }[]
+}
+export type RenderTiming = { quietMs: number; softMs: number }
+
+// The slim headless shell first, the full browser as a fallback. The service keeps the
+// first one that passes verifyRenderer. CF_RENDER_BROWSER names one executable instead.
+export function browserCandidates(env = process.env): (string | undefined)[] {
+  if (env.CF_RENDER_BROWSER) return [env.CF_RENDER_BROWSER]
+  if (process.platform !== 'linux') return [undefined]
+  return ['/usr/bin/chromium-headless-shell', '/usr/bin/chromium'].filter((path) => existsSync(path))
 }
 
-async function replay(context: BrowserContext, input: RenderInput): Promise<RenderResult> {
+export function launchBrowser(executablePath?: string, heapMb = 512) {
+  const options: LaunchOptions = {
+    chromiumSandbox: true,
+    headless: true,
+    args: [
+      '--disable-background-networking',
+      '--disable-extensions',
+      '--disable-sync',
+      '--disable-component-update',
+      '--disable-default-apps',
+      '--no-first-run',
+      '--mute-audio',
+      // Each page's script heap is capped, so one page cannot take the memory of all tabs.
+      '--js-flags=--max-old-space-size=' + heapMb,
+    ],
+    timeout: 20000,
+  }
+  if (executablePath) options.executablePath = executablePath
+  return chromium.launch(options)
+}
+
+const cut = (text: string) => text.slice(0, diagnosticLimit.text)
+// Origin and path only. Queries and fragments of foreign addresses can carry tokens.
+const address = (value: string) => {
+  try {
+    const url = new URL(value)
+    return cut(url.protocol === 'data:' ? 'data:' : url.origin + url.pathname)
+  } catch {
+    return cut(value.replace(/[?#].*$/s, ''))
+  }
+}
+const hydration =
+  /hydrat|Minified React error #(?:418|419|422|423|425)|did not match\. Server|server rendered HTML didn't match/i
+
+async function replay(
+  context: BrowserContext,
+  input: RenderPage,
+  timing: RenderTiming,
+  diag: RenderDiagnostics,
+): Promise<RenderResult> {
   const url = input.origin + input.path
-  const scripts = new Map(input.scripts.map((s) => [input.origin + s.path, s.source]))
+  const scripts = new Map(
+    input.scripts.flatMap((s) =>
+      s.source === undefined ? [] : [[input.origin + s.path, s.source] as const],
+    ),
+  )
   let loaded = false,
     missing = false,
     scriptError = false,
-    requests = 0
+    requests = 0,
+    pending = 0
+  const unserved = (target: string, type: string, reason: 'absent' | 'policy' | 'limit') => {
+    diag.counts.requests++
+    if (diag.requests.length < diagnosticLimit.requests)
+      diag.requests.push({ url: address(target), type: type.slice(0, 32), reason })
+  }
   const page = await context.newPage()
   context.on('page', (popup) => {
     missing = true
+    diag.redirect ??= { to: address(popup.url()), by: 'popup' }
     void popup.close().catch(() => undefined)
   })
-  page.on('pageerror', () => {
+  page.on('pageerror', (error) => {
     scriptError = true
+    diag.counts.errors++
+    if (diag.errors.length < diagnosticLimit.errors) diag.errors.push(cut(String(error.message)))
+  })
+  page.on('console', (message) => {
+    const type = message.type()
+    if (type !== 'error' && type !== 'warning') return
+    diag.counts.console++
+    if (diag.console.length >= diagnosticLimit.console) return
+    const text = cut(message.text())
+    diag.console.push(
+      hydration.test(text) ? { level: type, text, hydration: true } : { level: type, text },
+    )
   })
   page.on('framenavigated', (frame) => {
-    if (frame === page.mainFrame() && frame.url() !== url) missing = true
+    if (frame === page.mainFrame() && frame.url() !== url) {
+      missing = true
+      diag.redirect ??= { to: address(frame.url()), by: 'navigation' }
+    }
   })
   await context.routeWebSocket('**/*', (ws) => {
     missing = true
+    unserved(ws.url(), 'websocket', 'absent')
     void ws.close().catch(() => undefined)
   })
   await context.route('**/*', async (route) => {
     const req = route.request()
-    const address = req.url()
+    const target = req.url()
+    const type = req.resourceType()
+    pending++
     try {
       if (++requests <= 32 && req.method() === 'GET' && req.frame() === page.mainFrame()) {
-        if (!loaded && address === url && req.isNavigationRequest()) {
+        if (!loaded && target === url && req.isNavigationRequest()) {
           loaded = true
           return await route.fulfill({
             status: 200,
@@ -64,78 +144,115 @@ async function replay(context: BrowserContext, input: RenderInput): Promise<Rend
             headers: { 'content-security-policy': [policy, ...(input.csp ?? [])].join(', ') },
           })
         }
-        const body = scripts.get(address)
-        if (loaded && body !== undefined && req.resourceType() === 'script')
+        const body = scripts.get(target)
+        if (loaded && body !== undefined && type === 'script')
           return await route.fulfill({
             status: 200,
             body,
             contentType: 'text/javascript; charset=utf-8',
           })
       }
-      if (!['image', 'stylesheet', 'font', 'media'].includes(req.resourceType())) missing = true
+      // Images, styles, fonts and media are not replayed and do not change the DOM evidence.
+      if (!['image', 'stylesheet', 'font', 'media'].includes(type)) {
+        missing = true
+        if (loaded && req.isNavigationRequest() && req.frame() === page.mainFrame())
+          diag.redirect ??= { to: address(target), by: 'navigation' }
+        else unserved(target, type, requests > 32 ? 'limit' : 'absent')
+      }
       await route.abort()
     } catch {
       missing = true
       await route.abort().catch(() => undefined)
+    } finally {
+      pending--
     }
   })
   await page.addInitScript(() => {
     // Listen before page scripts run. A CSP denial must not be reported as a successful render.
     let blocked = false
+    let last = performance.now()
+    const refused: [string, string][] = []
     document.addEventListener('securitypolicyviolation', (e) => {
-      if (/^(script|connect|worker|frame|child)-src/.test(e.effectiveDirective)) blocked = true
+      if (/^(script|connect|worker|frame|child)-src/.test(e.effectiveDirective)) {
+        blocked = true
+        if (refused.length < 20) refused.push([e.blockedURI, e.effectiveDirective])
+      }
     })
     // A subresource integrity mismatch prevents execution without a pageerror.
     window.addEventListener(
       'error',
       (event) => {
-        if (event.target instanceof HTMLScriptElement) blocked = true
+        if (event.target instanceof HTMLScriptElement) {
+          blocked = true
+          if (refused.length < 20) refused.push([event.target.src, 'script'])
+        }
       },
       true,
     )
+    new MutationObserver(() => {
+      last = performance.now()
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
     Object.defineProperty(window, '__cfBlocked', { get: () => blocked })
+    Object.defineProperty(window, '__cfRefused', { get: () => refused.slice() })
+    Object.defineProperty(window, '__cfQuiet', { get: () => performance.now() - last })
   })
-  await page.goto(url, { waitUntil: 'load', timeout: 9500 })
-  const result = await page.evaluate(async (limit) => {
-    const settled = await new Promise<boolean>((resolve) => {
-      let quiet: number
-      const finish = (ok: boolean) => {
-        observer.disconnect()
-        window.clearTimeout(quiet)
-        window.clearTimeout(deadline)
-        resolve(ok)
-      }
-      const reset = () => {
-        window.clearTimeout(quiet)
-        quiet = window.setTimeout(() => finish(true), 250)
-      }
-      const observer = new MutationObserver(reset)
-      const deadline = window.setTimeout(() => finish(false), 1500)
-      observer.observe(document, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-      })
-      reset()
-    })
+  const started = performance.now()
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 9500 })
+  const ready = performance.now()
+  diag.responseMs = Math.round(ready - started)
+  // Settled: the DOM stayed quiet, every replayed request is answered and the document
+  // finished loading. At the soft deadline the current DOM is the result.
+  let settled: 'quiet' | 'deadline' = 'deadline'
+  for (;;) {
+    const [quiet, state] = await page.evaluate(() => [
+      Number(Reflect.get(window, '__cfQuiet')),
+      document.readyState,
+    ])
+    const elapsed = performance.now() - ready
+    if (Number(quiet) >= timing.quietMs && pending === 0 && state === 'complete') {
+      settled = 'quiet'
+      break
+    }
+    if (elapsed >= timing.softMs) break
+    const wait = Math.min(Math.max(timing.quietMs - Number(quiet), 25), timing.softMs - elapsed)
+    await new Promise((resolve) => setTimeout(resolve, wait))
+  }
+  const result = await page.evaluate((limit) => {
     const html = document.documentElement?.outerHTML ?? ''
-    if (!settled) return { ok: false, reason: 'timeout' } as const
-    if (!html || Reflect.get(window, '__cfBlocked')) return { ok: false, reason: 'unsupported' } as const
+    const refused = Reflect.get(window, '__cfRefused') as [string, string][]
+    if (!html || Reflect.get(window, '__cfBlocked'))
+      return { ok: false, reason: 'unsupported', refused } as const
     if (html.length > limit || new TextEncoder().encode(html).length > limit)
-      return { ok: false, reason: 'oversize' } as const
-    return { ok: true, html } as const
+      return { ok: false, reason: 'oversize', refused } as const
+    return { ok: true, html, refused } as const
   }, documentBytes)
+  diag.renderMs = Math.round(performance.now() - ready)
+  for (const [blocked, directive] of result.refused) unserved(blocked || directive, directive, 'policy')
+  if (page.url() !== url) diag.redirect ??= { to: address(page.url()), by: 'history' }
   if (!loaded || missing || page.url() !== url) return { ok: false, reason: 'unsupported' }
-  return scriptError ? { ok: false, reason: 'script' } : result
+  if (scriptError) return { ok: false, reason: 'script' }
+  return result.ok ? { ok: true, html: result.html, settled } : { ok: false, reason: result.reason }
 }
 
+const emptyDiagnostics = (): RenderDiagnostics => ({
+  responseMs: 0,
+  renderMs: 0,
+  console: [],
+  errors: [],
+  requests: [],
+  counts: { console: 0, errors: 0, requests: 0 },
+})
+
+// One page in its own browser context. The context is closed before this returns,
+// so cookies, storage, caches and service workers never reach another page.
 export async function renderPage(
   browser: Pick<Browser, 'newContext'>,
-  input: RenderInput,
+  input: RenderPage,
   signal: AbortSignal,
+  timing: RenderTiming = { quietMs: renderQuietMs, softMs: renderSoftDeadlineMs },
 ): Promise<RenderResult> {
   signal.throwIfAborted()
+  const diagnostics = emptyDiagnostics()
   const context = await browser.newContext({
     serviceWorkers: 'block',
     acceptDownloads: false,
@@ -147,11 +264,12 @@ export async function renderPage(
     void context.close().catch(() => undefined)
   }
   signal.addEventListener('abort', cancel, { once: true })
+  let result: RenderResult
   try {
     signal.throwIfAborted()
-    return await replay(context, input)
+    result = await replay(context, input, timing, diagnostics)
   } catch (error) {
-    return {
+    result = {
       ok: false,
       reason:
         signal.aborted || (error instanceof Error && error.name === 'TimeoutError')
@@ -162,30 +280,31 @@ export async function renderPage(
     signal.removeEventListener('abort', cancel)
     await context.close().catch(() => undefined)
   }
+  return { ...result, diagnostics }
 }
 
 // The marker only exists after the replayed script measured layout and changed the DOM.
 const marker = 'data-probe="246"'
+const probe: RenderPage = {
+  origin: 'https://renderer.startupcheck',
+  path: '/',
+  html: '<body><script src="/probe.js"></script>',
+  scripts: [
+    {
+      path: '/probe.js',
+      source:
+        "const d=document.createElement('div');d.style.width='123px';document.body.append(d);document.body.dataset.probe=String(d.offsetWidth*2)",
+    },
+  ],
+}
 
 export async function verifyRenderer(browser: Pick<Browser, 'newContext'>) {
-  const probe = RenderInput.parse({
-    origin: 'https://renderer.startupcheck',
-    path: '/',
-    html: '<body><script src="/probe.js"></script>',
-    scripts: [
-      {
-        path: '/probe.js',
-        source:
-          "const d=document.createElement('div');d.style.width='123px';document.body.append(d);document.body.dataset.probe=String(d.offsetWidth*2)",
-      },
-    ],
-  })
   const attempt = () => renderPage(browser, probe, AbortSignal.timeout(renderTimeoutMs))
   // A cold Chromium on a slow host can miss the first deadline. Only a timeout of this
   // built-in offline document gets one more fresh context with the same deadline.
   let result = await attempt()
   if (!result.ok && result.reason === 'timeout') result = await attempt()
-  const sources = [probe.html, ...probe.scripts.map((s) => s.source)]
+  const sources = [probe.html, ...probe.scripts.map((s) => s.source ?? '')]
   if (sources.some((s) => s.includes(marker)) || !result.ok || !result.html.includes(marker))
     throw new Error('The renderer self-check failed.')
 }

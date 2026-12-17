@@ -9,6 +9,7 @@ import {
 } from '@crawlfoundry/contracts/evidence'
 import {
   ProofPath,
+  alternateProofLimit,
   proofLimit,
   type AssetProof,
   type PageRelations,
@@ -99,7 +100,11 @@ function languages(
     invalid = 0,
     open = 0
   for (const [requested, lang] of links) {
-    if (requested === path) continue
+    if (requested === path) {
+      // Rule set 7: the page itself is listed, so the list matches the count.
+      if (ProofPath.safeParse(requested).success) examples.push({ path: requested, lang, state: 'self' })
+      continue
+    }
     const target = lookup(requested)
     const outcome = target ? status(target, requested) : 'open'
     const returns = variants.get(requested)
@@ -107,10 +112,10 @@ function languages(
     const absent = comparable && !returns.has(path)
     if (comparable) checked++
     if (absent) missing++
-    if (outcome === 'ok' && comparable && !absent) continue
-    const state = outcome === 'ok' ? (absent ? 'missing' : 'open') : outcome
+    // Rule set 7 keeps correct pairs as 'ok' instead of leaving them out.
+    const state = outcome === 'ok' ? (!comparable ? 'open' : absent ? 'missing' : 'ok') : outcome
     if (state === 'open') open++
-    else if (state !== 'missing') invalid++
+    else if (state !== 'missing' && state !== 'ok') invalid++
     if (ProofPath.safeParse(requested).success)
       examples.push({
         path: requested,
@@ -125,11 +130,12 @@ function languages(
     result.openTargets = open
     result.unverified = true
   }
-  // Prefer actual failures over unmeasured destinations.
+  // Failures first, then unmeasured destinations, then correct pairs and the page itself.
+  const rank = (state: string) => (state === 'self' ? 3 : state === 'ok' ? 2 : state === 'open' ? 1 : 0)
   if (examples.length)
     result.alternates = examples
-      .sort((a, b) => Number(a.state === 'open') - Number(b.state === 'open'))
-      .slice(0, proofLimit)
+      .sort((a, b) => rank(a.state) - rank(b.state))
+      .slice(0, alternateProofLimit)
 }
 
 // Pages with noindex or a canonical link to another URL are expected to repeat

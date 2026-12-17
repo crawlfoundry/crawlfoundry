@@ -72,6 +72,7 @@ function Endpoint({
         variant="link"
         className="audit-url"
         aria-label={t('axExplore', { path: page.path })}
+        title={page.path}
         onClick={open}
       >
         <bdi>{page.path}</bdi>

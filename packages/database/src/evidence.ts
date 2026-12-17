@@ -84,11 +84,17 @@ export async function urlWindow(tx: Tx, s: Scope, id: AuditId, query: UrlQuery) 
   }
 }
 
-// A limit returns the first pages in crawl order. The primary key on
+// One URL, or the first pages in crawl order up to a limit. The primary key on
 // (workspace, audit, ordinal) serves the bounded read, and findings are read
 // per selected URL through the unique (workspace, audit, url) key, so a large
 // run never loads or projects pages beyond the window.
-export async function detail(tx: Tx, s: Scope, id: AuditId, selectedUrl?: UrlId, limit?: number) {
+export async function detail(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  selection: { urlId: UrlId } | { limit: number },
+) {
+  const selectedUrl = 'urlId' in selection ? selection.urlId : undefined
   const window = tx
     .select({
       urlId: pages.urlId,
@@ -114,20 +120,18 @@ export async function detail(tx: Tx, s: Scope, id: AuditId, selectedUrl?: UrlId,
     )
     .orderBy(pages.ordinal)
     .$dynamic()
-  const collected = await (limit === undefined || selectedUrl ? window : window.limit(limit))
+  const collected = await ('limit' in selection ? window.limit(selection.limit) : window)
   const first = collected[0]
   if (!first || !first.normalization || !first.ruleVersion) return undefined
   const findings = new Map<string, Finding[]>()
   const observed = await tx.execute(
     selectedUrl
       ? sql`SELECT item FROM data.url_findings(${s.site},${id},${selectedUrl})`
-      : limit !== undefined
-        ? sql`SELECT f.item FROM unnest(ARRAY[${sql.join(
-            collected.map((row) => sql`${row.urlId}`),
-            sql`,`,
-          )}]::uuid[]) WITH ORDINALITY AS u(id,n)
-          CROSS JOIN LATERAL data.url_findings(${s.site},${id},u.id) f ORDER BY u.n,f.item->>'rule'`
-        : sql`SELECT item FROM data.findings(${s.site},${id})`,
+      : sql`SELECT f.item FROM unnest(ARRAY[${sql.join(
+          collected.map((row) => sql`${row.urlId}`),
+          sql`,`,
+        )}]::uuid[]) WITH ORDINALITY AS u(id,n)
+        CROSS JOIN LATERAL data.url_findings(${s.site},${id},u.id) f ORDER BY u.n,f.item->>'rule'`,
   )
   for (const row of observed.rows) {
     const {

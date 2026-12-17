@@ -7,6 +7,12 @@ import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
+// A relative import resolves next to the file, a package import through its exports.
+const locate = (file, specifier) =>
+  specifier.startsWith('.')
+    ? resolve(dirname(file), specifier)
+    : fileURLToPath(import.meta.resolve(specifier))
+
 // Follows the spreads of a dictionary statically and returns every key with its source file.
 function entries(file, name) {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
@@ -16,10 +22,7 @@ function entries(file, name) {
     const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : undefined
     if (bindings && ts.isNamedImports(bindings))
       for (const spec of bindings.elements)
-        imports.set(spec.name.text, [
-          resolve(dirname(file), node.moduleSpecifier.text),
-          (spec.propertyName ?? spec.name).text,
-        ])
+        imports.set(spec.name.text, [node.moduleSpecifier.text, (spec.propertyName ?? spec.name).text])
     if (ts.isVariableStatement(node))
       for (const declaration of node.declarationList.declarations)
         if (ts.isIdentifier(declaration.name) && declaration.name.text === name)
@@ -38,7 +41,7 @@ function entries(file, name) {
     if (ts.isSpreadAssignment(property)) {
       const target = ts.isIdentifier(property.expression) && imports.get(property.expression.text)
       assert.ok(target, `${where} spreads a dictionary that is not a named import`)
-      return entries(...target)
+      return entries(locate(file, target[0]), target[1])
     }
     const key = property.name
     assert.ok(

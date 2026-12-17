@@ -3,10 +3,11 @@ import { Badge, Button, Panel, Trend, type Tone } from '@crawlfoundry/ui'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import { displayDate, usePage, type Search } from './context.ts'
+import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { useInsights, type Insight } from './audit-state.tsx'
 import { AuditAnchors } from './audit-anchors.tsx'
+import { LinksNotStored } from './audit-link-retention.tsx'
 import { StatusBadge } from './audit-page-explorer.tsx'
 import { Breakdown, Columns, Donut, RunChart, percent, type Slice } from './audit-statistics-charts.tsx'
 import { measuredRuns, structureScore, useAuditStats } from './audit-statistics-data.tsx'
@@ -28,6 +29,26 @@ type Measure = {
   better?: 'up' | 'down'
 }
 
+// Link figures of the stored run statistics, available without page details.
+function fromStats(key: string, stats: TrendStats): number | null {
+  const totals = stats.linkTotals
+  switch (key) {
+    case 'all':
+    case 'redirect':
+    case 'broken':
+    case 'nofollow':
+      return totals?.[key] ?? null
+    case 'avg':
+      return totals && stats.checked ? Math.round((10 * totals.all) / stats.checked) / 10 : null
+    case 'noSources':
+      return stats.links?.noSources ?? null
+    case 'orphans':
+      return stats.links?.orphans ?? null
+    default:
+      return null
+  }
+}
+
 function linkCount(run: Run, key: 'all' | 'redirect' | 'broken' | 'nofollow') {
   return run.links?.distribution?.[key] ?? null
 }
@@ -39,66 +60,24 @@ function perPage(run: Run) {
     : Math.round((10 * all) / run.summary.pagesChecked) / 10
 }
 
-// Area chart of one measure across the retained comparable runs, oldest first.
-function DetailChart({ runs, measure }: { runs: Run[]; measure: Measure }) {
-  const { t, locale } = usePage()
-  const points = runs.map((run) => ({ run, value: measure.value(run) }))
-  const known = points.filter((p): p is { run: Run; value: number } => p.value !== null)
-  if (known.length < 2) return null
-  const max = Math.max(...known.map((p) => p.value), 1)
-  const x = (i: number) => 4 + (192 * i) / Math.max(1, points.length - 1)
-  const y = (value: number) => 70 - (62 * value) / max
-  const line = known.map((p) => [x(points.indexOf(p)), y(p.value)].join(',')).join(' ')
-  const first = known[0],
-    last = known.at(-1)
-  const area =
-    first && last ? `${x(points.indexOf(first))},70 ${line} ${x(points.indexOf(last))},70` : ''
-  return (
-    <figure className={'ax-chart ' + measure.tone}>
-      <figcaption>
-        <span>{t(measure.label)}</span>
-        <strong>{last?.value.toLocaleString(locale)}</strong>
-      </figcaption>
-      <svg viewBox="0 0 200 74" role="img" aria-label={t(measure.label)} preserveAspectRatio="none">
-        <title>
-          {known
-            .map(
-              (p) =>
-                displayDate(p.run.summary.checkedAt, locale) + ': ' + p.value.toLocaleString(locale),
-            )
-            .join(', ')}
-        </title>
-        <line x1="0" x2="200" y1="70" y2="70" className="ax-axis" />
-        <polygon points={area} className="ax-area" />
-        <polyline points={line} className="ax-line" vectorEffect="non-scaling-stroke" />
-      </svg>
-      <div className="ax-chart-axis sub">
-        {points.map((p) => (
-          <span key={p.run.summary.auditId}>
-            {displayDate(p.run.summary.checkedAt, locale).split(',')[0]}
-          </span>
-        ))}
-      </div>
-    </figure>
-  )
-}
-
-// While the shown run still loads the figure shows a placeholder, not a dash.
 function Figure({
   runs,
   measure,
   pending,
   unassessable = false,
+  stored = null,
 }: {
   runs: Run[]
   measure: Measure
   pending: boolean
   unassessable?: boolean
+  // The stored run figure when page details are missing or expired.
+  stored?: number | null
 }) {
   const { t, locale, site, openSite } = usePage()
   const current = runs.at(-1)
   const previous = runs.at(-2)
-  const value = current ? measure.value(current) : null
+  const value = (current ? measure.value(current) : null) ?? stored
   const before = previous ? measure.value(previous) : null
   const delta = value !== null && before !== null ? Math.round((value - before) * 10) / 10 : null
   const series = runs.map(measure.value).filter((v): v is number => v !== null)
@@ -378,7 +357,12 @@ function useRuns(auditId: AuditId, current: Run['summary'], prior: AuditSummary[
     useInsights(run?.auditId ?? auditId, { part: 'links', page: '1' }, Boolean(run)),
   )
   const depth = slots.map((run) => useInsights(run?.auditId ?? auditId, { part: 'depth' }, Boolean(run)))
-  return ordered.map((summary, i) => ({ summary, links: links[i]?.data, depth: depth[i]?.data }))
+  return ordered.map((summary, i) => ({
+    summary,
+    links: links[i]?.data,
+    depth: depth[i]?.data,
+    loading: Boolean(links[i]?.loading || depth[i]?.loading),
+  }))
 }
 
 export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['summary'] }) {
@@ -456,14 +440,16 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
     openSite(site, '/audit', { ansicht: 'links', report: auditId, url: row.urlId, auditSide: side })
   const series = useAuditStats({ part: 'series' })
   const selected = useAuditStats({ part: 'run', auditId })
+  // The same queries as the placement card, so the page appears at once instead of in parts.
+  const placed = (['navigation', 'footer', 'content'] as const).map((area) =>
+    useInsights(auditId, { part: 'links', page: '1', area }),
+  )
   const stats = selected.data?.run.stats
+  // A reduced run keeps the stored link figures, but no single links.
+  const reduced = selected.data?.run.retention === 'reduced'
   const since = useSince()
   const measured = measuredRuns(
     (series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt && r.checkedAt >= since),
-  )
-  const charted = runs.filter((r) => r.summary.checkedAt >= since)
-  const detailCharts = measures.filter(
-    (measure) => charted.filter((r) => measure.value(r) !== null).length > 1,
   )
   const seriesCharts = seriesMeasures.flatMap((measure) => {
     const points = measured.flatMap((r) => {
@@ -483,6 +469,13 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
     />
   )
   const anchors = <AuditAnchors anchors={current?.links?.anchors} />
+  const settling =
+    overview.loading ||
+    (!reduced && current?.loading) ||
+    [series, selected, popular, ...(reduced ? [] : [orphans, ...placed])].some(
+      (query) => 'loading' in query && query.loading,
+    )
+  if (settling) return <div className="ax-links-wait">{overview.status ?? series.status}</div>
   return (
     <div className="stack">
       <div className="ax-figures ax-kpis">
@@ -491,7 +484,8 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
             key={measure.key}
             runs={runs}
             measure={measure}
-            pending={!overview.failed && (!current?.links || !current.depth)}
+            pending={!overview.failed && !reduced && (!current?.links || !current.depth)}
+            stored={stats ? fromStats(measure.key, stats) : null}
             unassessable={
               selected.data?.run.extent?.linkMetrics === 'not_assessable' &&
               (measure.key === 'orphans' || measure.key === 'noSources')
@@ -499,17 +493,23 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
           />
         ))}
       </div>
-      <div className="as-root as-grid three">
-        <Placements auditId={auditId} />
-        <Sources auditId={auditId} stats={stats} />
-        <LinkKinds auditId={auditId} links={current?.links} />
-      </div>
-      {detailCharts.length + seriesCharts.length > 0 && (
+      {reduced ? (
+        <div className="as-root as-grid two">
+          <Sources auditId={auditId} stats={stats} />
+          <LinksNotStored />
+        </div>
+      ) : (
+        <div className="as-root as-grid three">
+          <Placements auditId={auditId} />
+          <Sources auditId={auditId} stats={stats} />
+          <LinkKinds auditId={auditId} links={current?.links} />
+        </div>
+      )}
+      {/* The figures above carry their own sparklines, so only run trends follow here,
+          in rows without leftover places. */}
+      {seriesCharts.length > 0 && (
         <Panel className="ax-trends" title={t('axTrend')}>
-          <div className="ax-chart-grid">
-            {detailCharts.map((measure) => (
-              <DetailChart key={measure.key} runs={charted} measure={measure} />
-            ))}
+          <div className="ax-chart-grid" data-columns={seriesCharts.length % 3 === 0 ? 3 : 2}>
             {seriesCharts.map(({ measure, points }) => (
               <figure key={measure.key} className="ax-series">
                 <figcaption>
@@ -527,8 +527,11 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
           </div>
         </Panel>
       )}
-      {/* Without pages lacking incoming links the empty list gives its place to the anchor texts. */}
-      {orphans.data?.total === 0 ? (
+      {/* Without pages lacking incoming links the empty list gives its place to the anchor texts.
+          A reduced run keeps neither that list nor anchor texts. */}
+      {reduced ? (
+        mostLinked
+      ) : orphans.data?.total === 0 ? (
         <div className="ax-pair">
           {mostLinked}
           {anchors}
@@ -555,7 +558,7 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
           {anchors}
         </>
       )}
-      {orphans.status ?? popular.status ?? overview.status ?? selected.status}
+      {(reduced ? null : orphans.status) ?? popular.status ?? overview.status ?? selected.status}
     </div>
   )
 }

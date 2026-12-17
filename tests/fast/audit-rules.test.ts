@@ -231,7 +231,9 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     new URL('../../packages/database/migrations/audit_rule_template.sql', import.meta.url),
     'utf8',
   )
-  assert.equal(ruleVersion, 6)
+  assert.equal(ruleVersion, 9)
+  // Rule set 9 adds rules from hsts_missing on (rule_set_nine.sql, audit-rules-nine.test.ts).
+  const before = Rules.options.slice(0, Rules.options.indexOf('hsts_missing'))
   assert.match(template, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
   assert.match(template, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,6,/)
   // Rule set 6 changes the link target counts and the thin threshold only.
@@ -241,22 +243,41 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     ?.match(/[a-z_]+/g)
   assert.deepEqual(
     comparable?.toSorted(),
-    Rules.options
-      .slice(Rules.options.indexOf('title_long'))
+    before
+      .slice(before.indexOf('title_long'))
       .filter((rule) => !changed.includes(rule))
       .toSorted(),
   )
+  // Rule sets 7 and 8 only widen what is crawled and kept as proof. Every rule stays
+  // comparable with rule set 6, so a rerun shows no artificial new findings.
+  const lenient = await readFile(
+    new URL('../../packages/database/migrations/crawl_query.sql', import.meta.url),
+    'utf8',
+  )
+  assert.match(lenient, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,8,/)
+  const body = /FUNCTION data\.rule_matches[\s\S]*?\$\$;/.exec(lenient)?.[0] ?? ''
+  const groups = [
+    ...body.matchAll(
+      /earlier IN \(([\d,]+)\) AND later IN \([\d,]+\) AND k (?:IN \(([^)]*)\)|='([a-z_]+)')/g,
+    ),
+  ]
+  const withSeven = new Set(
+    groups
+      .filter((g) => ['6', '7', '8'].every((version) => g[1]?.split(',').includes(version)))
+      .flatMap((g) => (g[2] ?? g[3] ?? '').match(/[a-z_]+/g) ?? []),
+  )
+  assert.deepEqual([...withSeven].toSorted(), [...before].toSorted())
   const depth = await readFile(
     new URL('../../packages/database/migrations/audit_rule_depth.sql', import.meta.url),
     'utf8',
   )
   assert.match(depth, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,5,/)
-  // Every rule has a stored proof count and the same severity in SQL.
-  for (const rule of Rules.options) assert.ok(depth.includes("'" + rule + "'"), rule)
+  // Every earlier rule has a stored proof count and the same severity in SQL.
+  for (const rule of before) assert.ok(depth.includes("'" + rule + "'"), rule)
   const errors = /'severity',CASE WHEN rule IN \(([^)]*)\)/.exec(depth)?.[1]?.match(/[a-z_]+/g)
   assert.deepEqual(
     errors?.toSorted(),
-    Rules.options.filter((rule) => ruleSeverity(rule) === 'error').toSorted(),
+    before.filter((rule) => ruleSeverity(rule) === 'error').toSorted(),
   )
 })
 

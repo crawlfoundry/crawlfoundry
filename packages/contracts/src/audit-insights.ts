@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId } from './access.ts'
-import { AuditInput, AuditSummary, jobsPerPage } from './audit.ts'
+import { AuditInput, AuditSummary, jobsPerPage, RunRetention } from './audit.ts'
 import { CheckedPage, Observations, Occurrence, Placement, Rule, StructuredType } from './evidence.ts'
 import { UrlQuery } from './reader.ts'
-import { PagePath } from './fetch.ts'
+import { CrawlPath, PagePath } from './fetch.ts'
 
 export const AuditCriterion = z.enum([
   'noindex',
@@ -187,7 +187,7 @@ export const PageInsight = CheckedPage.omit({ findings: true }).extend({
   graph: Connectivity.nullable(),
 })
 export type PageInsight = z.infer<typeof PageInsight>
-const endpoint = z.strictObject({ path: PagePath, urlId: UrlId })
+const endpoint = z.strictObject({ path: CrawlPath, urlId: UrlId })
 const DepthWindow = z.strictObject({
   checked: amount.max(10000),
   noSources: amount,
@@ -266,7 +266,7 @@ export const Route = z.array(endpoint).max(24)
 export const LinkInsight = Occurrence.extend({
   targetNoindex: z.boolean().nullable().optional(),
   canonical: z.enum(['internal', 'external']).nullable().optional(),
-  canonicalPath: PagePath.nullable().optional(),
+  canonicalPath: CrawlPath.nullable().optional(),
   sourcePages: amount.nullable().optional(),
   weak: z.boolean().optional(),
   source: endpoint,
@@ -333,7 +333,7 @@ export const RunSnapshot = AuditSummary.pick({
   coverage: true,
   interrupted: true,
   extent: true,
-}).extend({ operationId: OperationId, available: z.boolean() })
+}).extend({ operationId: OperationId, available: z.boolean(), retention: RunRetention.optional() })
 export type RunSnapshot = z.infer<typeof RunSnapshot>
 export const AuditInsights = z.discriminatedUnion('part', [
   target.extend({ part: z.literal('titles'), rows: PageTitles }),

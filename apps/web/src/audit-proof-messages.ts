@@ -234,6 +234,16 @@ export const auditProofMessages = {
     'Required structured data fields missing',
   ],
   structured_untyped: ['Strukturierte Daten ohne Typ', 'Structured data without type'],
+  // Rule set 9: titles, reasons, observations and next steps.
+  hsts_missing: ['HSTS fehlt', 'HSTS missing'],
+  security_headers: ['Sicherheits-Header fehlen', 'Security headers missing'],
+  response_slow: ['Langsame Serverantwort', 'Slow server response'],
+  response_very_slow: ['Sehr langsame Serverantwort', 'Very slow server response'],
+  viewport_missing: ['Viewport fehlt', 'Viewport missing'],
+  sitemap_missing: ['Nicht in der Sitemap', 'Not in the sitemap'],
+  links_dead_end: ['Keine Links auf andere Seiten', 'No links to other pages'],
+  content_short: ['Wenig Text', 'Little text'],
+  content_script_only: ['Text nur mit JavaScript', 'Text only with JavaScript'],
   auWhy_title_long: [
     'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
     'Long titles are often cut in search results. Important terms at the end are then lost.',
@@ -353,6 +363,42 @@ export const auditProofMessages = {
   auWhy_structured_untyped: [
     'Ein Block ohne @type wird von Suchmaschinen nicht zugeordnet und bleibt wirkungslos.',
     'A block without @type cannot be assigned by search engines and has no effect.',
+  ],
+  auWhy_hsts_missing: [
+    'Ohne HSTS kann der erste Aufruf über http:// laufen und unterwegs abgefangen oder umgeleitet werden.',
+    'Without HSTS the first visit can go over http:// and be intercepted or redirected on the way.',
+  ],
+  auWhy_security_headers: [
+    'Ohne diese Header ist die Seite leichter für Clickjacking und eingeschleuste Skripte angreifbar und gibt ihre volle Adresse an fremde Seiten weiter.',
+    'Without these headers the page is more exposed to clickjacking and injected scripts and passes its full address to other sites.',
+  ],
+  auWhy_response_slow: [
+    'Die Wartezeit bis zum ersten Byte verzögert jeden weiteren Ladeschritt und damit den LCP-Wert.',
+    'The wait for the first byte delays every later loading step and with it LCP.',
+  ],
+  auWhy_response_very_slow: [
+    'Mit dieser Wartezeit ist ein guter LCP-Wert kaum erreichbar. Suchmaschinen crawlen langsame Websites außerdem seltener.',
+    'With this wait a good LCP is hardly reachable. Search engines also crawl slow sites less often.',
+  ],
+  auWhy_viewport_missing: [
+    'Ohne Viewport zeigen Smartphones die Desktop-Breite verkleinert an. Die Seite gilt dann nicht als mobilfreundlich.',
+    'Without a viewport, phones show the desktop width scaled down. The page then does not count as mobile friendly.',
+  ],
+  auWhy_sitemap_missing: [
+    'Die Sitemap zeigt Suchmaschinen, welche Seiten zählen. Eine fehlende indexierbare Seite wird später oder gar nicht gefunden.',
+    'The sitemap tells search engines which pages matter. A missing indexable page is found later or not at all.',
+  ],
+  auWhy_links_dead_end: [
+    'Die Seite ist eine Sackgasse. Besucher und Crawler kommen von hier nicht weiter und die Seite gibt kein internes Signal weiter.',
+    'The page is a dead end. Visitors and crawlers cannot continue from here and the page passes on no internal signal.',
+  ],
+  auWhy_content_short: [
+    'Wenig Text beantwortet die Suchanfrage oft nur teilweise. Ausführlichere Seiten haben dann einen Vorsprung.',
+    'Little text often answers the query only in part. More thorough pages then have the edge.',
+  ],
+  auWhy_content_script_only: [
+    'Suchmaschinen führen JavaScript verzögert und nicht immer aus. Bis dahin sehen sie eine Seite ohne Text.',
+    'Search engines run JavaScript late and not always. Until then they see a page without text.',
   ],
   auWhat_title_long: [
     'Der Seitentitel hat mehr als {titleMax, number} Zeichen. Die Zeichenzahl allein beweist keine Kürzung.',
@@ -474,6 +520,42 @@ export const auditProofMessages = {
     'Mindestens ein JSON-LD-Block hat keinen @type.',
     'At least one JSON-LD block has no @type.',
   ],
+  auWhat_hsts_missing: [
+    'Die Antwort enthält keinen Strict-Transport-Security-Header.',
+    'The answer contains no Strict-Transport-Security header.',
+  ],
+  auWhat_security_headers: [
+    'Mindestens einer fehlt: Content-Security-Policy, X-Frame-Options oder frame-ancestors, X-Content-Type-Options, Referrer-Policy.',
+    'At least one is missing: Content-Security-Policy, X-Frame-Options or frame-ancestors, X-Content-Type-Options, Referrer-Policy.',
+  ],
+  auWhat_response_slow: [
+    'Das erste Byte der HTML-Antwort kam nach mehr als {slowMs, number} ms.',
+    'The first byte of the HTML answer arrived after more than {slowMs, number} ms.',
+  ],
+  auWhat_response_very_slow: [
+    'Das erste Byte der HTML-Antwort kam nach mehr als {verySlowMs, number} ms.',
+    'The first byte of the HTML answer arrived after more than {verySlowMs, number} ms.',
+  ],
+  auWhat_viewport_missing: [
+    'Das HTML enthält kein Meta-Tag viewport.',
+    'The HTML contains no viewport meta tag.',
+  ],
+  auWhat_sitemap_missing: [
+    'Die indexierbare Seite steht in keiner gelesenen XML-Sitemap.',
+    'The indexable page is not listed in any XML sitemap read.',
+  ],
+  auWhat_links_dead_end: [
+    'Die indexierbare Seite enthält keinen Link auf eine andere interne Seite.',
+    'The indexable page contains no link to another internal page.',
+  ],
+  auWhat_content_short: [
+    'Der Hauptbereich der indexierbaren Seite hat weniger als {shortWords, number} Wörter.',
+    'The main area of the indexable page has fewer than {shortWords, number} words.',
+  ],
+  auWhat_content_script_only: [
+    'Das gelieferte HTML hat keinen Text im Hauptbereich, aber Skripte. Der Text entsteht erst im Browser.',
+    'The delivered HTML has no text in the main area but has scripts. The text only appears in the browser.',
+  ],
   fix_title_long: [
     'Kürze den Titel und stelle die wichtigsten Begriffe an den Anfang.',
     'Shorten the title and put the most important terms first.',
@@ -588,6 +670,42 @@ export const auditProofMessages = {
     'Gib jedem JSON-LD-Block einen passenden @type.',
     'Give each JSON-LD block a suitable @type.',
   ],
+  fix_hsts_missing: [
+    'Sende Strict-Transport-Security mit einem max-age von mindestens sechs Monaten, damit Browser nur noch https:// nutzen.',
+    'Send Strict-Transport-Security with a max-age of at least six months, so browsers only use https://.',
+  ],
+  fix_security_headers: [
+    'Ergänze am Server oder CDN Content-Security-Policy, X-Frame-Options oder frame-ancestors, X-Content-Type-Options: nosniff und Referrer-Policy.',
+    'Add Content-Security-Policy, X-Frame-Options or frame-ancestors, X-Content-Type-Options: nosniff and Referrer-Policy at the server or CDN.',
+  ],
+  fix_response_slow: [
+    'Prüfe Caching, Serverlast und langsame Datenbankabfragen.',
+    'Check caching, the server load and slow database queries.',
+  ],
+  fix_response_very_slow: [
+    'Cache die Seite oder beschleunige den Server, bevor du andere Performance-Arbeit angehst.',
+    'Cache the page or speed up the server before other performance work.',
+  ],
+  fix_viewport_missing: [
+    'Ergänze im Head das Meta-Tag viewport mit width=device-width, initial-scale=1.',
+    'Add the viewport meta tag with width=device-width, initial-scale=1 to the head.',
+  ],
+  fix_sitemap_missing: [
+    'Nimm die Seite in die XML-Sitemap auf oder setze sie auf noindex, wenn sie nicht gefunden werden soll.',
+    'Add the page to the XML sitemap, or set it to noindex if it should not be found.',
+  ],
+  fix_links_dead_end: [
+    'Verlinke von dieser Seite auf passende Seiten, mindestens auf eine übergeordnete oder Übersichtsseite.',
+    'Link from this page to related pages, at least to a parent or overview page.',
+  ],
+  fix_content_short: [
+    'Prüfe, ob die Seite ihre Frage beantwortet. Ergänze hilfreichen Text oder fasse sie mit einer passenden Seite zusammen.',
+    'Check whether the page answers its question. Add helpful text or merge it with a related page.',
+  ],
+  fix_content_script_only: [
+    'Liefere den Haupttext im HTML aus, etwa per serverseitigem Rendern, damit Suchmaschinen ihn ohne Skripte sehen.',
+    'Deliver the main text in the HTML, for example with server-side rendering, so search engines see it without scripts.',
+  ],
   auObsTitleChars: ['Zeichen im Titel', 'Characters in title'],
   auObsDescriptionChars: ['Zeichen in der Beschreibung', 'Characters in description'],
   auObsTitleHeading: ['Titel gleich H1', 'Title equals H1'],
@@ -614,6 +732,12 @@ export const auditProofMessages = {
   auObsScriptLinks: ['Links mit Skript-Adresse', 'Links with script address'],
   auObsProfileFields: ['Profile mit fehlenden Pflichtfeldern', 'Profiles with missing required fields'],
   auObsUntyped: ['Blöcke ohne @type', 'Blocks without @type'],
+  auObsHstsMissing: ['HSTS fehlt', 'HSTS missing'],
+  auObsHeadersMissing: ['Fehlende Sicherheits-Header', 'Missing security headers'],
+  auObsTtfb: ['Zeit bis zum ersten Byte', 'Time to first byte'],
+  auObsViewportMissing: ['Viewport fehlt', 'Viewport missing'],
+  auObsSitemapMissing: ['Nicht in der Sitemap', 'Not in the sitemap'],
+  auMilliseconds: ['{count, number} ms', '{count, number} ms'],
   // The problem list.
   auCat_reach: ['Erreichbarkeit', 'Availability'],
   auCat_index: ['Indexierbarkeit', 'Indexability'],

@@ -6,7 +6,9 @@
   "license": "AGPL-3.0-only",
   "exports": {
     "./service": "./src/service.ts",
-    "./browser": "./src/browser.ts"
+    "./browser": "./src/browser.ts",
+    "./pool": "./src/pool.ts",
+    "./cache": "./src/cache.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

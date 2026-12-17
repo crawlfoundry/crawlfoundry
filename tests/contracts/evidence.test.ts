@@ -118,7 +118,8 @@ await test('four dated audits expose the same authorized after-image via REST an
   assert.equal(current.after.snapshot?.excerpt, 'Gartenpflege im Juni')
   assert.equal(current.after.checkedAt, base + 3 * 86400000)
   assert.deepEqual(await json(fetch(link, { headers: readHeaders(apiKey) })), current)
-  await expectProblem(await fetch(first.details, { headers }), 410)
+  // The fourth newest run keeps its pages and findings (audit_retention_tiers.sql).
+  assert.equal((await fetch(first.details, { headers })).status, 200)
   for (const version of [legacy, modern] as const) {
     const reader = await connect(env, version)
     const foreign = await connect(env, version, grantB)
@@ -148,12 +149,12 @@ await test('four dated audits expose the same authorized after-image via REST an
           reader.callTool({ ...tool, arguments: { ...args, internalTrace: 'secret' } }),
         )
       }
-      const expired = await reader.callTool({
+      // The fourth newest run is reduced: its page details stay readable.
+      const reduced = await reader.callTool({
         name: 'audit_details',
         arguments: { workspaceId: a, auditId: first.auditId },
       })
-      assert.equal(expired.isError, true)
-      assert.deepEqual(expired.content, [{ type: 'text', text: 'detail_expired' }])
+      assert.notEqual(reduced.isError, true)
     } finally {
       await reader.close()
       await foreign.close()

@@ -225,7 +225,11 @@ await test('HTML forwards every enforcing CSP and only global robots restriction
   )
   // The response time varies. The security bit mask has CSP only.
   assert.ok(result.ok && result.elapsed !== undefined && result.headers === 2)
-  const { elapsed: _elapsed, headers: _headers, ...fields } = Fetched.parse(result) as typeof result & { elapsed?: number; headers?: number }
+  const {
+    elapsed: _elapsed,
+    headers: _headers,
+    ...fields
+  } = Fetched.parse(result) as typeof result & { elapsed?: number; headers?: number }
   assert.deepEqual(fields, {
     ok: true,
     path: '/',
@@ -301,15 +305,19 @@ await test('XML discovery requires approved public XML paths and the expected re
   ]) {
     assert.equal(FetchJob.safeParse({ ...base, ...patch }).success, false)
   }
-  assert.equal(
-    (await readResponse(message('application/xml', '<urlset/>'), false, 'sitemap')).body,
-    '<urlset/>',
+  // A sitemap is judged by its content and reduced to its root and loc entries.
+  for (const type of ['application/xml', 'text/xml; charset=utf-8', 'text/html', ''])
+    assert.equal(
+      (await readResponse(message(type, '<urlset/>'), false, 'sitemap')).body,
+      '<urlset></urlset>',
+    )
+  await assert.rejects(
+    readResponse(
+      message('application/xml', '<!DOCTYPE x [<!ENTITY a "b">]><urlset/>'),
+      false,
+      'sitemap',
+    ),
   )
-  assert.equal(
-    (await readResponse(message('text/xml; charset=utf-8', '<urlset/>'), false, 'sitemap')).body,
-    '<urlset/>',
-  )
-  await assert.rejects(readResponse(message('text/html', '<urlset/>'), false, 'sitemap'))
 })
 
 await test('page restrictions are rechecked before a redirect can leave the chosen path', async () => {

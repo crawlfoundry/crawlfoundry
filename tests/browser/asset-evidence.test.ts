@@ -124,11 +124,11 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   assert.equal(await consent.isChecked(), false)
   assert.equal(await start.isDisabled(), true)
   await dialog
-    .getByText(/8 zusätzliche Dateiabrufe/)
+    .getByText(/500 zusätzliche Dateiabrufe/)
     .first()
     .waitFor()
   assert.match(await dialog.innerText(), /(?<![\d,.])0(?:,00)?\s€/)
-  assert.equal(assetRequestLimit, 8)
+  assert.equal(assetRequestLimit, 500)
   await consent.check()
   const response = page.waitForResponse(api)
   await start.click()

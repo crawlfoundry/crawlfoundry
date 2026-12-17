@@ -4,6 +4,7 @@ import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
+import { check } from '../../packages/core/src/rules.ts'
 import { Dashboard, Accepted, Operation, ExportPath, SiteImport } from '@crawlfoundry/contracts/audit'
 import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 import { Comparison } from '@crawlfoundry/contracts/reader'
@@ -186,8 +187,11 @@ await test('a local folder stays bound to its registered site, queue, evidence a
   const legacyImport = ExportAnalysis.parse(stage.rows[0]?.result)
   assert.ok(legacyImport.details.pages[0]?.issues.some((i) => i.rule === 'jsonld_malformed'))
   legacyImport.details.ruleVersion = 2
-  for (const page of legacyImport.details.pages)
-    page.issues = page.issues.filter((i) => i.rule !== 'jsonld_malformed')
+  // Keep exactly the findings rule set 2 knows, newer rules included (rule set 9).
+  for (const page of legacyImport.details.pages) {
+    const known = new Set(page.facts ? check(page.facts, 2).map((i) => i.rule) : [])
+    page.issues = page.issues.filter((i) => known.has(i.rule))
+  }
   await admin.query('UPDATE data.local_import SET result=$2::jsonb WHERE operation_id=$1', [
     accepted.operationId,
     JSON.stringify(legacyImport),

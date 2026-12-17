@@ -63,7 +63,7 @@ await test('a preview names a stored image by position and never by address', ()
   for (const bad of [
     { ...ref, url: origin + '/x.png' },
     { ...ref, index: '-1' },
-    { ...ref, index: '64' },
+    { ...ref, index: '150' },
     { ...ref, workspaceId: 'x' },
   ])
     assert.equal(AuditImageInput.safeParse(bad).success, false)
