@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -85,6 +85,95 @@ async function startLocalLab(): Promise<() => Promise<void>> {
   }
 }
 
+function probeRenderer(socketPath: string) {
+  return new Promise<boolean>((resolve) => {
+    const req = request(
+      { socketPath, path: '/health', method: 'GET', signal: AbortSignal.timeout(1000) },
+      (res) => {
+        res.resume()
+        resolve(res.statusCode === 204)
+      },
+    )
+    req.once('error', () => resolve(false))
+    req.end()
+  })
+}
+
+// CF_RENDER_ENABLED=1 without CF_RENDER_SOCKETS starts the renderer of apps/renderer
+// on a private socket, without the container isolation of an installation. Site
+// crawls then render (rule set 11). A renderer that cannot start leaves rendering off.
+async function startLocalRenderer(): Promise<() => Promise<void>> {
+  if (process.env.CF_RENDER_ENABLED !== '1' || process.env.CF_RENDER_SOCKETS)
+    return () => Promise.resolve()
+  const socket =
+    process.platform === 'win32'
+      ? '\\\\.\\pipe\\crawlfoundry-render-' + randomUUID()
+      : join(tmpdir(), 'crawlfoundry-render-' + randomUUID() + '.sock')
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL('../apps/renderer/src/main.ts', import.meta.url))],
+    {
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: {
+        ...process.env,
+        CF_RENDER_SOCKET: socket,
+        CF_RENDER_TABS: process.env.CF_RENDER_TABS ?? '4',
+      },
+      windowsHide: true,
+    },
+  )
+  const exited = once(child, 'exit').catch(() => undefined)
+  let stopping = false
+  child.once('exit', (code, signal) => {
+    if (stopping) return
+    // Pages fail as unavailable from now on. The crawl keeps its HTML result.
+    console.error('Local renderer exited (' + (signal ?? code) + '). Site crawls no longer render.')
+  })
+  // Closing the IPC channel lets the renderer close Chromium.
+  const stop = async () => {
+    stopping = true
+    if (child.exitCode !== null) return
+    if (child.connected) child.disconnect()
+    if (await Promise.race([exited.then(() => true), delay(8000).then(() => false)])) return
+    child.kill()
+    await Promise.race([exited, delay(5000)])
+  }
+  const deadline = Date.now() + 90_000
+  while (Date.now() < deadline && child.exitCode === null) {
+    if (await probeRenderer(socket)) {
+      process.env.CF_RENDER_SOCKETS = socket
+      console.log('Local renderer ready')
+      return stop
+    }
+    await delay(250)
+  }
+  await stop()
+  delete process.env.CF_RENDER_ENABLED
+  console.warn('CF_RENDER_ENABLED is set, but the local renderer did not start; rendering stays off.')
+  return () => Promise.resolve()
+}
+
+// The launcher must never end without a reason in its log.
+function reportExit() {
+  const reason = (error: unknown) =>
+    error instanceof Error
+      ? error.name + ': ' + error.message + '\n' + (error.stack ?? '')
+      : String(error)
+  process.on('uncaughtException', (error) => {
+    console.error('Local development crashed. Uncaught exception: ' + reason(error))
+    process.exit(1)
+  })
+  process.on('unhandledRejection', (error) => {
+    console.error('Local development crashed. Unhandled rejection: ' + reason(error))
+    process.exit(1)
+  })
+  for (const signal of ['SIGHUP', 'SIGBREAK'] as const)
+    process.on(signal, () => console.error('Local development received ' + signal + '.'))
+  process.once('exit', (code) => {
+    console.error('Local development exited with code ' + code + ' at ' + new Date().toISOString())
+  })
+}
+
 const base =
   process.platform === 'win32' && process.env.LOCALAPPDATA
     ? process.env.LOCALAPPDATA
@@ -106,12 +195,21 @@ async function run() {
     return
   }
   await access(new URL('../apps/web/dist/index.html', import.meta.url))
+  reportExit()
   const stopLab = await startLocalLab()
+  const stopRenderer = await startLocalRenderer().catch(async (error: unknown) => {
+    await stopLab()
+    throw error
+  })
   try {
     await using app = await developer(join(home, 'postgres'), 3101)
     await rm(command, { force: true })
     const controller = new AbortController()
-    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => controller.abort())
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.once(signal, () => {
+        console.error('Local development received ' + signal + ', stopping.')
+        controller.abort()
+      })
     let renew = 0
     try {
       console.log('Crawl Foundry · ' + app.origin + ' · Ctrl+C to stop')
@@ -136,6 +234,7 @@ async function run() {
       await rm(command, { force: true })
     }
   } finally {
+    await stopRenderer()
     await stopLab()
   }
 }

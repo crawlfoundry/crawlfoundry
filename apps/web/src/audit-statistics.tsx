@@ -143,6 +143,7 @@ function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: 
         <RunChart
           points={points}
           tone={trend.tone}
+          {...(trend.key === 'asHealth' && { max: 100 })}
           name={t(trend.key)}
           label={t('asTrendLabel', { metric: t(trend.key) })}
         />

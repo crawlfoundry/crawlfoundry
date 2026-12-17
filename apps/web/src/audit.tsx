@@ -22,6 +22,7 @@ import { AuditLinks } from './audit-links.tsx'
 import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './google-index.tsx'
 import { CrawlLive, CrawlRun, LiveLine } from './audit-crawl.tsx'
+import { RenderRun } from './audit-page-render.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 import { AutomationHeadControl } from './automation-tool.tsx'
 
@@ -166,6 +167,7 @@ function AuditSummaryView({ result }: { result: AuditSummary }) {
     <div className="stack" aria-live="polite">
       {coverageLabel(result) === 'auInterrupted' && <InterruptedNotice result={result} />}
       <AuditOverview result={result} />
+      {result.render && <RenderRun summary={result.render} />}
     </div>
   )
 }

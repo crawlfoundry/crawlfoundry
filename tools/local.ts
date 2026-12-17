@@ -45,6 +45,12 @@ export async function startWorker(
     ...(fetchSocket && { env: { ...process.env, CF_FETCH_SOCKET: fetchSocket } }),
   })
   const exited = once(child, 'exit')
+  let stopping = false
+  child.once('exit', (code, signal) => {
+    // Jobs stay queued until the next start. The reason must reach the log.
+    if (!stopping)
+      console.error('Sample worker exited (' + (signal ?? code) + '). Jobs wait for a restart.')
+  })
   try {
     const ready = once(child, 'message', { signal: AbortSignal.timeout(20000) })
     child.send({ url, epoch, autocomplete, suggestionSet, simulatedRates, site: !!fetchSocket })
@@ -55,6 +61,7 @@ export async function startWorker(
     throw error
   }
   return async () => {
+    stopping = true
     if (child.connected) child.disconnect()
     const controller = new AbortController()
     try {

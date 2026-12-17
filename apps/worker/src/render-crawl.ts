@@ -9,6 +9,7 @@ import {
 } from '@crawlfoundry/contracts/evidence'
 import { ProofPath, type CrawlScope, type FetchPage, type Fetched } from '@crawlfoundry/contracts/fetch'
 import {
+  documentBytes,
   pageScriptBytes,
   RenderResult,
   scriptBytes,
@@ -214,6 +215,9 @@ export function renderCrawl(options: RenderCrawlOptions) {
     }
   }
   async function render(reply: Page, why: RenderWhy) {
+    // The renderer accepts documents up to documentBytes. A larger page keeps its HTML.
+    if (Buffer.byteLength(reply.html) > documentBytes)
+      return { facts: { why, failure: 'oversize' as const }, reasons: [], added: [], failed: true }
     const raw = analyze(reply.html, origin, reply.path, reply.robots, options.scope)
     const first = await supply.scripts(reply.html, reply.path)
     const input = (scripts: RenderInput['scripts']): RenderInput => ({

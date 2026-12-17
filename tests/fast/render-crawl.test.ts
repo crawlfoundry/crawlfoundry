@@ -237,6 +237,26 @@ await test('the page budget ends rendering and marks the run as partly rendered'
   RenderSummary.parse(summary)
 })
 
+await test('a document larger than the renderer accepts keeps its HTML as oversize', async () => {
+  const big = page('Groß', text(80_000))
+  const fetch: FetchPage = (job) => Promise.resolve(ok(job.path, job.path === '/' ? big : ''))
+  const signal = AbortSignal.timeout(20_000)
+  const rendering = renderCrawl({
+    origin,
+    run: 'big',
+    mode: 'all',
+    pageLimit: 10,
+    renderer: renderer().value,
+    fetch,
+    signal,
+  })
+  const result = await collect(origin, 'big', 1, rendering.page, signal, { mode: 'list', urls: ['/'] })
+  assert.ok(result.ok)
+  const { details, summary } = await rendering.finish(result.details)
+  assert.equal(facts(details, '/')?.render?.failure, 'oversize')
+  assert.equal(summary.failed, 1)
+})
+
 await test('a revoked approval stops the run instead of rendering on', async () => {
   await assert.rejects(run('auto', { deny: true }), RenderDenied)
 })

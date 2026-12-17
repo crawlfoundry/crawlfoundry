@@ -152,6 +152,7 @@ export function CrawlTrends() {
     level?: keyof LevelCounts
     positive?: boolean
     open?: () => void
+    max?: number
   }[] = [
     {
       key: 'pages',
@@ -193,6 +194,7 @@ export function CrawlTrends() {
       tone: 'blue',
       value: (r) => (r.stats ? runHealth(r.stats) : null),
       positive: true,
+      max: 100,
     },
   ]
   return (
@@ -231,6 +233,7 @@ export function CrawlTrends() {
               <RunChart
                 points={points}
                 tone={card.tone}
+                {...(card.max && { max: card.max })}
                 name={card.label}
                 label={t('asTrendLabel', { metric: card.label })}
               />

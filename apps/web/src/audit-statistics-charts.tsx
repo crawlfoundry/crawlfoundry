@@ -143,12 +143,15 @@ export function RunChart({
   tone,
   label,
   name,
+  max,
 }: {
   points: Point[]
   tone: Tone
   label: string
   // Series name in the hover card, the label when absent.
   name?: string
+  // A fixed axis top, such as 100 for a score. Counts scale to their largest value.
+  max?: number
 }) {
   const { locale } = usePage()
   const gradient = useId()
@@ -161,7 +164,9 @@ export function RunChart({
     }),
   )
   if (points.length < 2) return null
-  const scale = ticks(Math.max(...points.map((p) => p.value)))
+  const scale = max
+    ? [0, max / 4, max / 2, (max * 3) / 4, max]
+    : ticks(Math.max(...points.map((p) => p.value)))
   const top = scale.at(-1) || 1
   // The right inset keeps the last point and its end-anchored label inside the card.
   const [w, h, left, bottom, right] = [320, 112, 30, 18, 10]

@@ -53,6 +53,8 @@ async function start() {
   })
   process.once('SIGINT', () => stop(0))
   process.once('SIGTERM', () => stop(0))
+  // A local launcher (tools/developer.ts) closes its IPC channel to stop the renderer.
+  if (process.send) process.once('disconnect', () => stop(0))
 }
 
 function fail() {

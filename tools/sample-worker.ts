@@ -37,6 +37,17 @@ async function main(data: unknown) {
   })
   process.send?.('ready')
 }
+// A crash names its reason in the launcher log instead of ending silently.
+const reason = (error: unknown) =>
+  error instanceof Error ? error.name + ': ' + error.message + '\n' + (error.stack ?? '') : String(error)
+process.on('uncaughtException', (error) => {
+  console.error('Sample worker crashed. Uncaught exception: ' + reason(error))
+  process.exit(1)
+})
+process.on('unhandledRejection', (error) => {
+  console.error('Sample worker crashed. Unhandled rejection: ' + reason(error))
+  process.exit(1)
+})
 process.once('message', (value) => {
   main(value).catch(() => {
     console.error('Worker could not start')
