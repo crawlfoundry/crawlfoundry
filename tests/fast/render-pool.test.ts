@@ -153,7 +153,10 @@ await test('a browser is replaced after its page limit and after a crash, the ol
     seen.push(browser)
     return sleep(5).then(() => ok)
   }
-  for (let i = 0; i < 7; i++) await pool.submit('a', job, signal)
+  for (let i = 0; i < 3; i++) await pool.submit('a', job, signal)
+  // A recycled browser is replaced at once, never leaving the service unhealthy.
+  assert.equal(pool.healthy, true)
+  for (let i = 0; i < 4; i++) await pool.submit('a', job, signal)
   assert.equal(browsers.length, 3)
   assert.deepEqual(
     browsers.map((b) => b.closed),
@@ -162,7 +165,8 @@ await test('a browser is replaced after its page limit and after a crash, the ol
   assert.equal(new Set(seen.slice(0, 3)).size, 1)
   assert.notEqual(seen[2], seen[3])
   browsers[2]?.crash()
-  assert.equal(pool.healthy, false)
+  // The replacement starts at once, so health checks and new pages never see a gap.
+  assert.equal(pool.healthy, true)
   const result = await pool.submit('a', job, signal)
   assert.deepEqual(result, ok)
   assert.equal(browsers.length, 4)

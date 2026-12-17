@@ -131,6 +131,11 @@ const why = {
   hreflang_default: 'auWhy_hreflang_default',
   hreflang_canonical: 'auWhy_hreflang_canonical',
   dom_large: 'auWhy_dom_large',
+  rendered_content_delta: 'auWhy_rendered_content_delta',
+  rendered_metadata_delta: 'auWhy_rendered_metadata_delta',
+  rendered_links_delta: 'auWhy_rendered_links_delta',
+  render_script_error: 'auWhy_render_script_error',
+  render_resource_blocked: 'auWhy_render_resource_blocked',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const

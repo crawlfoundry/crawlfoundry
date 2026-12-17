@@ -7,14 +7,14 @@ import {
   type Observations,
 } from '@crawlfoundry/contracts/evidence'
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
-import { useFindingActions } from './findings.tsx'
+import { LevelBadge, levelTone, useFindingActions } from './findings.tsx'
 import { Measurement, advice } from './evidence.tsx'
 import { useSearchData } from './content-source.tsx'
 import { useAuditMonitoring } from './audit-performance.tsx'
 import { VisitorMeasurements } from './visitor-vitals-page.tsx'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import { Badge, Button, DataTable, Panel, Tabs, type Tone, Icon, State } from '@crawlfoundry/ui'
+import { Button, DataTable, Panel, Tabs, type Tone, Icon, State } from '@crawlfoundry/ui'
 import { displayDate, usePage, type Search } from './context.ts'
 import { InspectionForPage } from './google-index-history.tsx'
 import { AuditFacts, FocusLinks, MarkupExplanation } from './audit-pages.tsx'
@@ -261,10 +261,8 @@ function PageFindings({
       {error}
       <Panel className="ax-findings">
         {findings.map((item) => (
-          <div className={'ax-finding ' + (item.severity === 'error' ? 'red' : 'amber')} key={item.rule}>
-            <Badge tone={item.severity === 'error' ? 'red' : 'amber'} icon={item.severity}>
-              {t(item.severity === 'error' ? 'issueError' : 'issueWarning')}
-            </Badge>
+          <div className={'ax-finding ' + levelTone(item.rule)} key={item.rule}>
+            <LevelBadge rule={item.rule} />
             <div className="ax-finding-main">
               <strong>{t(item.rule)}</strong>
               <Measurement value={item} technical={technical} />

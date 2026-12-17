@@ -213,28 +213,6 @@
   min-width: 0;
   flex: 1;
 }
-.vis-explorer.panel {
-  border-radius: 16px;
-  box-shadow: none;
-  padding: 10px 12px 12px;
-}
-.vis-explorer .field.search svg {
-  display: none;
-}
-.vis-explorer .field.search input {
-  font-size: 18px;
-  font-weight: 400;
-  padding: 8px;
-  height: 44px;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  color: var(--fg);
-  letter-spacing: -0.015em;
-}
-.vis-explorer .field.search input::placeholder {
-  color: var(--sub);
-}
 .vis-explorer .actions {
   margin-top: 10px;
   gap: 8px;
@@ -366,10 +344,6 @@
     width: 56%;
   }
 
-  .vis-explorer .field.search input {
-    font-size: 16px;
-    padding: 4px;
-  }
   .vis-explorer .actions.end {
     justify-content: flex-start;
   }

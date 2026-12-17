@@ -31,9 +31,10 @@ import {
 export const AuditInput = z.strictObject({ workspaceId: WorkspaceId, auditId: AuditId })
 export type AuditInput = z.infer<typeof AuditInput>
 export { auditPageLimit, unverifiedPageLimit, defaultPageLimit, pageLimitChoices }
-// JavaScript rendering samples templates. Each page may take the full renderer
-// time limit plus its script requests at one per second, so keep it small.
-export const renderPageLimit = 10
+// A fully rendered audit renders every page through the renderer, which may take the
+// full renderer time limit plus script requests per page. Site crawls render within
+// their own budget instead (rendering, see RenderMode) and are not bound by this.
+export const renderPageLimit = 50
 // Five minutes plus three seconds per page: enough for slow hosts, retries and a
 // robots.txt crawl delay of up to about three seconds (5,000 pages: 4 h 15 min).
 // The owner window of a confirmed run covers this budget. Mirrored in
@@ -70,6 +71,9 @@ export const CrawlList = z
 const publicOptions = {
   scope: CrawlScope.optional(),
   render: z.literal(true).optional(),
+  // Rule set 11. Rendering inside a site crawl. Absent: samples per template ('auto').
+  // 'all' renders every page up to the limit, 'off' none. Never with render or a recheck.
+  rendering: z.enum(['all', 'off']).optional(),
   sitemap: z.literal(true).optional(),
   // Opt-in resource status for one confirmed public HTML run. Never part of
   // StartInput, a series, a profile, rendering or a recheck.
@@ -80,6 +84,7 @@ const publicOptions = {
 function withinScope(input: {
   pageLimit: number
   render?: true | undefined
+  rendering?: 'auto' | 'all' | 'off' | undefined
   sitemap?: true | undefined
   scope?: CrawlScope | undefined
   packageId?: string | undefined
@@ -89,6 +94,7 @@ function withinScope(input: {
 }) {
   return (
     (!input.render || input.pageLimit <= renderPageLimit) &&
+    (!input.rendering || (!input.render && !input.packageId)) &&
     (!(input.sitemap || input.scope) || (!input.packageId && input.pageLimit > 1)) &&
     (!input.assets || (!input.render && !input.packageId)) &&
     // A crawl choice belongs to a single HTML run. Sitemap mode always reads sitemaps
@@ -100,7 +106,7 @@ function withinScope(input: {
 }
 export const AuditJobInput = StartInput.extend({ pageLimit: PageLimit, ...publicOptions }).refine(
   (input) =>
-    (!(input.render || input.sitemap || input.scope || input.assets || input.crawl) ||
+    (!(input.render || input.rendering || input.sitemap || input.scope || input.assets || input.crawl) ||
       input.mode === 'http') &&
     withinScope(input),
 )
@@ -113,6 +119,7 @@ export const SiteCrawl = z
     scope: publicOptions.scope,
     crawl: publicOptions.crawl,
     urls: publicOptions.urls,
+    rendering: z.enum(['auto', 'all', 'off']).optional(),
   })
   .refine(withinScope)
 export type SiteCrawl = z.infer<typeof SiteCrawl>
@@ -124,6 +131,8 @@ export const SiteCrawlStatus = z.strictObject({
   origin: PublicHttpsOrigin.nullable(),
   online: z.boolean(),
   ownerConfirmed: z.boolean(),
+  // A local renderer is enabled, so a crawl may render pages (rule set 11).
+  rendering: z.literal(true).optional(),
 })
 export type SiteCrawlStatus = z.infer<typeof SiteCrawlStatus>
 export const PublicApproval = z.strictObject({
@@ -376,10 +385,14 @@ export const AuditSummary = z.strictObject({
   interrupted: z.literal(true).optional(),
   // Present for a public HTML run with a request log. Older runs omit it.
   extent: CrawlExtent.optional(),
+  // Rule set 11. How a public HTML site crawl rendered its pages. Runs without
+  // rendering omit it.
+  render: RenderSummary.optional(),
   nextAction: z.enum(['review_findings', 'repeat_audit']),
 })
 export type AuditSummary = z.infer<typeof AuditSummary>
 import { Feature } from './modules.ts'
+import { RenderSummary } from './render.ts'
 const captured = z.strictObject({
   management: z
     .strictObject({

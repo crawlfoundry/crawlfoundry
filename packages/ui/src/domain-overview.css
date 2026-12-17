@@ -3,7 +3,6 @@
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px 6px 4px;
 }
 .do-caption {
   padding-inline: 5px;
@@ -439,7 +438,6 @@
   }
   .do-search {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding: 6px 10px 10px;
   }
   .do-search .field {
     grid-column: 1/-1;

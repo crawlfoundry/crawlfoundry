@@ -10,8 +10,17 @@ export type Sessions = {
   login: (body: Credentials, headers: Headers) => Promise<string[]>
   logout: (headers: Headers) => Promise<string[]>
   actor: (headers: Headers) => Promise<Principal>
+  // Set-Cookie values from a sliding renewal during this request. Reading them clears them.
+  renewed: (headers: Headers) => string[]
   close: () => Promise<void>
 }
+
+// A session slides to seven days after its last use and is written at most once
+// an hour. It ends no later than 30 days after sign-in. session_lifetime.sql
+// enforces the same 30 days on every write, so SQL never accepts an older session.
+export const sessionIdleSeconds = 7 * 24 * 3600
+export const sessionRenewSeconds = 3600
+export const sessionMaxSeconds = 30 * 24 * 3600
 
 export async function sessions(
   url: string,
@@ -30,34 +39,68 @@ export async function sessions(
     trustedOrigins: [origin],
     telemetry: { enabled: false },
     logger: { disabled: true },
-    session: { expiresIn: 7200, disableSessionRefresh: true, cookieCache: { enabled: false } },
+    session: {
+      expiresIn: sessionIdleSeconds,
+      updateAge: sessionRenewSeconds,
+      cookieCache: { enabled: false },
+    },
     advanced: { cookiePrefix, useSecureCookies: origin.startsWith('https://') },
   })
+  const pending = new WeakMap<Headers, string[]>()
   return {
     login: (body, headers) =>
       duringLogin(async () => {
         const response = await auth.api.signInEmail({ body, headers, asResponse: true })
         if (!response.ok) throw new Fault('unauthorized')
         if (headers.get('cookie')) {
-          const prior = await auth.api.getSession({ headers, query: { disableCookieCache: true } })
+          const prior = await auth.api.getSession({
+            headers,
+            query: { disableCookieCache: true, disableRefresh: true },
+          })
           if (prior) await auth.api.signOut({ headers })
         }
         return response.headers.getSetCookie()
       }),
     async logout(headers) {
+      pending.delete(headers)
       const response = await auth.api.signOut({ headers, asResponse: true })
       if (!response.ok) throw new Fault('unauthorized')
       return response.headers.getSetCookie()
     },
     async actor(headers) {
-      const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } })
+      const query = { disableCookieCache: true, disableRefresh: true }
+      const session = await auth.api.getSession({ headers, query })
       if (!session) throw new Fault('unauthorized')
+      const now = Date.now()
+      const end = session.session.createdAt.getTime() + sessionMaxSeconds * 1000
+      if (end <= now) throw new Fault('unauthorized')
+      // Renew only when the last write is an hour old and the cap still leaves room to extend.
+      const expires = session.session.expiresAt.getTime()
+      const renewal = sessionRenewSeconds * 1000
+      if (
+        expires - sessionIdleSeconds * 1000 + renewal <= now &&
+        Math.min(now + sessionIdleSeconds * 1000, end) - expires >= renewal
+      ) {
+        const renewed = await auth.api.getSession({
+          headers,
+          query: { disableCookieCache: true },
+          returnHeaders: true,
+        })
+        if (!renewed.response) throw new Fault('unauthorized')
+        const cookies = renewed.headers.getSetCookie()
+        if (cookies.length > 0) pending.set(headers, cookies)
+      }
       return {
         kind: 'session',
         subject: session.user.id,
         name: session.user.name,
         sessionId: session.session.id,
       }
+    },
+    renewed(headers) {
+      const cookies = pending.get(headers) ?? []
+      pending.delete(headers)
+      return cookies
     },
     close,
   }

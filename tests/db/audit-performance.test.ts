@@ -85,6 +85,10 @@ await test('a published crawl keeps compact performance counts, a lab state and 
   const worker = await t.worker()
   const previous = process.env.CF_LAB_BROWSER
   process.env.CF_LAB_BROWSER = process.execPath
+  // The lab is its own service now. An endpoint nobody listens on keeps the expected failed state.
+  const lab = { urls: process.env.CF_LAB_URLS, secret: process.env.CF_LAB_SECRET }
+  process.env.CF_LAB_URLS = 'http://127.0.0.1:9'
+  process.env.CF_LAB_SECRET = 'test-lab-secret-test-lab-secret-0000'
   try {
     // The owner raises the lab sample before the run. Readers may not.
     const settings = await auditPerformance.setPerformanceSettings(t.app, owner, a, { labPages: 12 })
@@ -188,6 +192,10 @@ await test('a published crawl keeps compact performance counts, a lab state and 
     )
     await t.admin.query('RESET ROLE')
   } finally {
+    if (lab.urls === undefined) delete process.env.CF_LAB_URLS
+    else process.env.CF_LAB_URLS = lab.urls
+    if (lab.secret === undefined) delete process.env.CF_LAB_SECRET
+    else process.env.CF_LAB_SECRET = lab.secret
     if (previous === undefined) delete process.env.CF_LAB_BROWSER
     else process.env.CF_LAB_BROWSER = previous
     await worker.close()

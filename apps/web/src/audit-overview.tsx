@@ -8,16 +8,20 @@ import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-runs.tsx'
 import { Badge, Trend } from '@crawlfoundry/ui'
 import {
+  levelCounts,
   runHealth,
+  type LevelCounts,
   type RunDetail,
   type RunPoint,
   type RunStats,
 } from '@crawlfoundry/contracts/audit-stats'
+import { ruleLevel } from '@crawlfoundry/contracts/evidence'
 import type { IssueRow } from './audit-issues.tsx'
 import { coverageLabel } from './audit-source.ts'
 import { Breakdown, Change, Donut, Meter, RunAreas, percent } from './audit-statistics-charts.tsx'
 import {
   categories,
+  comparison,
   gradeTone,
   healthParts,
   httpErrors,
@@ -202,14 +206,24 @@ function Health({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
+// Errors, warnings and notices of the run. The baseline shares the rule set
+// (priorRuns), so its rule counts compare directly.
 function SeverityRows({ snapshot }: { snapshot: Snapshot }) {
   const { t, site, openSite, locale } = usePage()
   const prior = trendBaseline(snapshot.summary)
-  const beforeErrors = prior ? prior.findingCount - prior.warningCount : 0
+  const previous = useInsights(
+    prior?.auditId ?? snapshot.result.auditId,
+    { part: 'overview' },
+    prior !== undefined,
+  )
+  const before = prior && previous.data ? levelCounts(previous.data.totals.rules) : undefined
+  const counts = levelCounts(snapshot.summary.totals.rules)
   const errors = snapshot.result.findingCount - snapshot.result.warningCount
-  const warnings = snapshot.result.warningCount
+  const warnings = snapshot.result.warningCount - counts.notice
+  const change = (level: keyof LevelCounts, value: number) =>
+    before ? value - before[level] : undefined
   const groups = auditGroups(snapshot.summary.totals)
-  const ruleCount = (severity: 'error' | 'warning') =>
+  const ruleCount = (severity: IssueRow['severity']) =>
     t('auRuleCount', { count: groups.filter((g) => g.severity === severity).length })
   const row = (
     tone: string,
@@ -236,20 +250,20 @@ function SeverityRows({ snapshot }: { snapshot: Snapshot }) {
   )
   return (
     <Panel title={t('auSeverities')} className="audit-severities">
-      {row('red', errors, t('errors'), ruleCount('error'), prior ? errors - beforeErrors : undefined, {
+      {row('red', errors, t('errors'), ruleCount('error'), change('error', errors), {
         ansicht: 'findings',
         auditSeverity: 'error',
       })}
+      {row('amber', warnings, t('warnings'), ruleCount('warning'), change('warning', warnings), {
+        ansicht: 'findings',
+        auditSeverity: 'warning',
+      })}
+      {row('blue', counts.notice, t('auHints'), ruleCount('info'), change('notice', counts.notice), {
+        ansicht: 'findings',
+        auditSeverity: 'info',
+      })}
       {row(
-        'amber',
-        warnings,
-        t('warnings'),
-        ruleCount('warning'),
-        prior ? warnings - prior.warningCount : undefined,
-        { ansicht: 'findings', auditSeverity: 'warning' },
-      )}
-      {row(
-        'blue',
+        'neutral',
         snapshot.summary.totals.affected,
         t('auWithFindings'),
         t('auCheckedTotal', { count: snapshot.result.pagesChecked }),
@@ -461,42 +475,40 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
   )
 }
 
+// Errors, warnings and notices of the run. Changes count only rules the previous
+// run checked alike. Pages with findings stay in the donut without a change,
+// because their count mixes rules a new rule set added.
 function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefined }) {
   const { t, locale, site, openSite } = usePage()
+  const counts = levelCounts(run.stats.rules)
   const errors = run.findingCount - run.warningCount
+  const compared = previous && comparison([previous, run], run)
+  const before = previous && compared?.levels(previous)
+  const after = compared?.levels(run)
   const open = (patch: Search) =>
     run.details ? () => openSite(site, '/audit', { report: run.auditId, ...patch }) : undefined
-  const figures = [
-    {
-      key: 'errors',
-      label: t('errors'),
-      value: errors,
-      before: previous && previous.findingCount - previous.warningCount,
-      tone: 'red' as const,
-      open: open({ ansicht: 'findings', auditSeverity: 'error' }),
-    },
-    {
-      key: 'warnings',
-      label: t('warnings'),
-      value: run.warningCount,
-      before: previous?.warningCount,
-      tone: 'amber' as const,
-      open: open({ ansicht: 'findings', auditSeverity: 'warning' }),
-    },
-    {
-      key: 'affected',
-      label: t('auWithFindings'),
-      value: run.stats.affected,
-      before: previous?.stats?.affected,
-      tone: 'blue' as const,
-      open: open({ ansicht: 'urls', kind: 'issues' }),
-    },
-  ]
+  const figures = (
+    [
+      ['error', errors, t('errors')],
+      ['warning', run.warningCount - counts.notice, t('warnings')],
+      ['notice', counts.notice, t('auHints')],
+    ] as const
+  ).map(([level, value, label]) => ({
+    level,
+    value,
+    label,
+    change: before && after ? after[level] - before[level] : undefined,
+    // Rules of this level the previous run did not check, left out of the change.
+    fresh: (compared?.fresh ?? []).filter(
+      (rule) => (ruleLevel(rule) === 'info' ? 'notice' : ruleLevel(rule)) === level,
+    ).length,
+    open: open({ ansicht: 'findings', auditSeverity: level === 'notice' ? 'info' : level }),
+  }))
   return (
     <Panel className="as-card" title={t('asOpenIssues')}>
       <div className="as-figures">
         {figures.map((f) => (
-          <div key={f.key}>
+          <div key={f.level}>
             {f.open ? (
               <Button variant="link" className="as-figure-link" onClick={f.open}>
                 {f.value.toLocaleString(locale)}
@@ -505,7 +517,11 @@ function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefin
               <strong>{f.value.toLocaleString(locale)}</strong>
             )}
             <span className="sub">{f.label}</span>
-            {f.before !== undefined && <Change value={f.value - f.before} />}
+            {f.change !== undefined && (
+              <span title={f.fresh ? t('asFreshLeftOut', { count: f.fresh }) : undefined}>
+                <Change value={f.change} />
+              </span>
+            )}
           </div>
         ))}
       </div>
@@ -575,10 +591,14 @@ function DepthCard({ run, previous }: { run: Live; previous: RunPoint | undefine
   )
 }
 
+// Errors and warnings per run over the rules every shown run checked alike, so a
+// new rule set does not look like growth. The legend keeps the run's own counts.
 function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
   const { t, locale, site, openSite } = usePage()
   const shown = [...runs].sort((a, b) => a.checkedAt - b.checkedAt).slice(-12)
+  const { levels, fresh } = comparison(shown, run)
   const errors = run.findingCount - run.warningCount
+  const warnings = run.warningCount - levelCounts(run.stats.rules).notice
   return (
     <Panel className="as-card as-runs" title={t('asErrorsWarnings')}>
       <div className="as-legend">
@@ -588,8 +608,13 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
         </span>
         <span>
           <span className="as-dot amber" aria-hidden="true" />
-          <strong>{run.warningCount.toLocaleString(locale)}</strong> {t('warnings')}
+          <strong>{warnings.toLocaleString(locale)}</strong> {t('warnings')}
         </span>
+        {shown.length > 1 && fresh.length > 0 && (
+          <span className="as-fresh" title={t('asFreshHint')}>
+            {t('asFreshRules', { count: fresh.length })}
+          </span>
+        )}
       </div>
       {shown.length < 2 ? (
         <p className="as-empty sub">{t('asOneRun')}</p>
@@ -600,8 +625,8 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
           runs={shown.map((r) => ({
             id: r.auditId,
             time: r.checkedAt,
-            first: r.findingCount - r.warningCount,
-            second: r.warningCount,
+            first: levels(r).error,
+            second: levels(r).warning,
           }))}
           open={(id) => openSite(site, '/audit', { report: id })}
         />
@@ -609,6 +634,9 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
     </Panel>
   )
 }
+
+const levelLabel = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
+const levelTone = { error: 'red', warning: 'amber', info: 'blue' } as const
 
 function FixFirst({
   run,
@@ -620,8 +648,8 @@ function FixFirst({
   previous: RunPoint | undefined
 }) {
   const { t, locale, site, openSite } = usePage()
-  const earlier = useAuditStats({ part: 'run', auditId: previous?.auditId ?? run.auditId }, !!previous)
-  const before = previous && earlier.data?.run.stats?.rules
+  const before = previous?.stats?.rules
+  const compared = previous && comparison([previous, run], run)
   return (
     <Panel
       className="as-card as-fix"
@@ -646,18 +674,21 @@ function FixFirst({
                   openSite(site, '/audit', { ansicht: 'findings', report: run.auditId, rule: row.rule })
                 }
               >
-                <span
-                  className={'as-dot ' + (row.severity === 'error' ? 'red' : 'amber')}
-                  aria-hidden="true"
-                />
-                <span className="as-severity">
-                  {t(row.severity === 'error' ? 'issueError' : 'issueWarning')}
-                </span>
+                <span className={'as-dot ' + levelTone[row.severity]} aria-hidden="true" />
+                <span className="as-severity">{t(levelLabel[row.severity])}</span>
                 <span className="as-label">{t(row.title)}</span>
                 <span className="as-count">
                   {t('asAffected', { count: row.count.toLocaleString(locale) })}
                 </span>
-                {before && row.rule && <Change value={row.count - (before[row.rule] ?? 0)} />}
+                {before &&
+                  row.rule &&
+                  (compared?.keep(row.rule) ? (
+                    <Change value={row.count - (before[row.rule] ?? 0)} />
+                  ) : (
+                    <span className="as-fresh" title={t('asFreshHint')}>
+                      {t('asFresh')}
+                    </span>
+                  ))}
               </Button>
             </li>
           ))}

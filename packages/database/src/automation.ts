@@ -40,6 +40,15 @@ export const AuditQuotaSnapshot = z.strictObject({
 })
 export type AuditQuotaSnapshot = z.infer<typeof AuditQuotaSnapshot>
 
+// Active audit plans of the whole organization (jobs.audit_org_plans). A rhythm that
+// no longer parses counts by its next date only.
+export const AuditPlan = z.strictObject({
+  id: z.string().min(1),
+  rhythm: ScheduleRhythm.nullable().catch(null),
+  nextRunAt: z.int().nonnegative().nullable(),
+})
+export type AuditPlan = z.infer<typeof AuditPlan>
+
 export const JobLinkSummary = z.strictObject({
   jobId: z.uuid(),
   scheduleId: ScheduleId,
@@ -256,6 +265,18 @@ export async function auditQuotaSnapshot(
     sql`SELECT jobs.audit_quota_snapshot(${s.site},${monthStart},${monthEnd}) AS value`,
   )
   return AuditQuotaSnapshot.parse(result.rows[0]?.value)
+}
+
+export async function auditOrgPlans(
+  tx: Tx,
+  s: Scope,
+  monthStart: number,
+  monthEnd: number,
+): Promise<AuditPlan[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.audit_org_plans(${s.site},${monthStart},${monthEnd}) AS value`,
+  )
+  return z.array(AuditPlan).parse(result.rows[0]?.value ?? [])
 }
 
 export async function jobBackref(tx: Tx, s: Scope, jobId: string): Promise<JobScheduleBackref | null> {

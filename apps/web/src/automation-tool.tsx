@@ -15,6 +15,7 @@ import {
   euroCents,
   formatRhythm,
   formatScope,
+  nextSlots,
   runReason,
   AutoMeter,
 } from './automation-helpers.tsx'
@@ -154,11 +155,7 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
     .sort((a, b) => b.slotAt - a.slotAt)
   const runs = allRuns.slice(0, 4)
   const rules = schedules.flatMap((s) => s.rules.filter((r) => r.enabled))
-  const upcoming = (calendar.data?.days ?? [])
-    .flatMap((d) => d.items)
-    .filter((i) => i.status === 'planned' && i.slotAt > Date.now())
-    .map((i) => i.slotAt)
-    .sort((x, y) => x - y)
+  const upcoming = nextSlots(calendar.data?.days)
   const spent = schedules.reduce((sum, s) => sum + s.monthSpentCents, 0)
   const cap = schedules.reduce((sum, s) => sum + (s.capPerMonthCents ?? 0), 0)
   const canEdit = site.canStart
@@ -365,8 +362,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                 limit={quota.siteLimit}
               />
               <b>
-                {t('autoOfLimit', {
-                  used: quota.siteUsedThisMonth + quota.sitePlannedThisMonth,
+                {t('autoQuotaOf', {
+                  used: quota.siteUsedThisMonth,
+                  planned: quota.sitePlannedThisMonth,
                   limit: quota.siteLimit,
                 })}
               </b>
@@ -377,8 +375,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                 limit={quota.accountLimit}
               />
               <b>
-                {t('autoOfLimit', {
-                  used: quota.accountUsedThisMonth + quota.accountPlannedThisMonth,
+                {t('autoQuotaOf', {
+                  used: quota.accountUsedThisMonth,
+                  planned: quota.accountPlannedThisMonth,
                   limit: quota.accountLimit,
                 })}
               </b>
@@ -393,11 +392,11 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
               </b>
             </div>
           )}
-          {upcoming.length > 1 && (
+          {upcoming.length > 0 && (
             <div className="auto-widget-next">
               <span className="sub">{t('autoNextDates')}</span>
               <span className="auto-date-chips">
-                {upcoming.slice(1, 5).map((at) => (
+                {upcoming.map((at) => (
                   <span key={at}>{shortDate(at, locale)}</span>
                 ))}
               </span>
@@ -428,7 +427,7 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
               {runs.map((r) => (
                 <div key={r.id}>
                   <span className="auto-stack-sm">
-                    <b>{r.scheduleName}</b>
+                    <b title={r.scheduleName}>{r.scheduleName}</b>
                     <small>
                       {r.runNumber ? t('autoRunNumber', { number: r.runNumber }) + ' · ' : ''}
                       {shortDate(r.slotAt, locale, true)}

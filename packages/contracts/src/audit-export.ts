@@ -279,4 +279,24 @@ export const ruleGuidance: Record<Rule, readonly [title: string, guidance: strin
     'Very large document',
     'Reduce the number of HTML elements, for example by loading long lists in pages.',
   ],
+  rendered_content_delta: [
+    'Main content appears only after JavaScript',
+    'Deliver the main text and the H1 in the HTML response, for example with server-side rendering or static generation.',
+  ],
+  rendered_metadata_delta: [
+    'JavaScript changes title, canonical or robots',
+    'Send the final title, canonical link and robots directive in the HTML response and keep scripts from changing them.',
+  ],
+  rendered_links_delta: [
+    'Internal links appear only after JavaScript',
+    'Render navigation and content links as <a href> elements in the HTML response.',
+  ],
+  render_script_error: [
+    'Script errors while rendering',
+    'Fix the uncaught errors and hydration warnings so the page renders completely without user interaction.',
+  ],
+  render_resource_blocked: [
+    'robots.txt blocks scripts needed for rendering',
+    'Allow crawlers to fetch the JavaScript files of the website in robots.txt.',
+  ],
 }

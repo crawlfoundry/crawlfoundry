@@ -18,7 +18,15 @@ import {
   PageHeader,
   type Column,
 } from '@crawlfoundry/ui'
-import { displayDate, jobCount, statusTone, underway, usePage, type Search } from './context.ts'
+import {
+  displayDate,
+  jobCount,
+  jobsArea,
+  statusTone,
+  underway,
+  usePage,
+  type Search,
+} from './context.ts'
 
 import { useMemo, useState } from 'react'
 import { useLocation } from '@tanstack/react-router'
@@ -151,18 +159,14 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   const text = sample?.term ?? page.filterText
   const term = text.trim().toLowerCase()
   const view =
-    search.ansicht === 'jobs' ||
-    search.ansicht === 'planned' ||
-    search.ansicht === 'services'
+    search.ansicht === 'jobs' || search.ansicht === 'planned' || search.ansicht === 'services'
       ? search.ansicht
       : 'websites'
   const jobs = view === 'jobs'
   const planned = view === 'planned'
   const websites = view === 'websites'
-  const plannedQuery = useOrganizationSchedules(
-    organization ? site.organizationId : undefined,
-    !example,
-  )
+  const area = jobsArea(view) ? 'allJobs' : 'dashboard'
+  const plannedQuery = useOrganizationSchedules(organization ? site.organizationId : undefined, !example)
   const plannedCount = plannedQuery.data?.items.filter((i) => i.state === 'active').length ?? 0
   const all = useMemo(
     () =>
@@ -383,20 +387,24 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   return (
     <div className="db-board">
       <PageHeader
-        title={organization ? site.organization : t(jobs || planned ? 'allJobs' : 'dashboard')}
+        title={organization ? site.organization : t(area)}
         tabs={{
-          label: t('dashboard'),
-          items: [
-            { id: 'websites', label: t('sites'), icon: 'globe' },
-            { id: 'jobs', label: t('jobs'), icon: 'jobs' },
-            {
-              id: 'planned',
-              label: t('autoPlanned'),
-              icon: 'clock',
-              ...(plannedCount > 0 ? { count: String(plannedCount) } : {}),
-            },
-            { id: 'services', label: t('services'), icon: 'dashboard' },
-          ],
+          label: t(area),
+          items:
+            area === 'allJobs'
+              ? [
+                  { id: 'jobs', label: t('jobs'), icon: 'jobs' },
+                  {
+                    id: 'planned',
+                    label: t('autoPlanned'),
+                    icon: 'clock',
+                    ...(plannedCount > 0 ? { count: String(plannedCount) } : {}),
+                  },
+                ]
+              : [
+                  { id: 'websites', label: t('sites'), icon: 'globe' },
+                  { id: 'services', label: t('services'), icon: 'dashboard' },
+                ],
           selected: view,
           change: (ansicht) =>
             change(
@@ -442,9 +450,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
         }
         actions={
           planned ? (
-            <AutomationCreateButton
-              {...(organization ? { organizationId: site.organizationId } : {})}
-            />
+            <AutomationCreateButton {...(organization ? { organizationId: site.organizationId } : {})} />
           ) : (
             !preview &&
             !organization && (
@@ -574,7 +580,9 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             ) : total === 0 ? (
               <Notice
                 title={t(filtered ? 'noHits' : 'emptyJobs')}
-                description={t(filtered ? 'dbNoResults' : jobs && !example ? 'odEmpty' : 'emptyJobsText')}
+                description={t(
+                  filtered ? 'dbNoResults' : jobs && !example ? 'odEmpty' : 'emptyJobsText',
+                )}
                 icon={filtered ? 'search' : 'jobs'}
                 action={filtered ? <Button onClick={reset}>{t('clearFilters')}</Button> : undefined}
               />

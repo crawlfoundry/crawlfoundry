@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { HttpsBinding, type FetchPage } from '@crawlfoundry/contracts/fetch'
-import { RenderInput, type Renderer } from '@crawlfoundry/contracts/render'
+import { RenderInput, scriptLimit, type Renderer } from '@crawlfoundry/contracts/render'
 import { samples } from '@crawlfoundry/worker/sample'
 import { collect, scriptPaths } from '@crawlfoundry/core/worker'
 
@@ -49,8 +49,8 @@ await test('render messages carry only bounded public document data, without cre
     { scripts: [asset, asset] },
     { scripts: [{ ...asset, path: 'https://remote.auditfixture/test.js' }] },
     { scripts: [{ ...asset, path: '/js?a=1' }] },
-    { scripts: [{ ...asset, source: '🌻'.repeat(131073) }] },
-    { scripts: Array.from({ length: 5 }, (_, i) => ({ ...asset, path: '/' + i + '.js' })) },
+    { scripts: [{ ...asset, source: '🌻'.repeat(1_048_577) }] },
+    { scripts: Array.from({ length: 49 }, (_, i) => ({ ...asset, path: '/' + i + '.js' })) },
   ])
     assert.equal(RenderInput.safeParse({ ...base, ...patch }).success, false)
   const plan = (markup: string) => scriptPaths(markup, origin, '/news/')
@@ -60,6 +60,8 @@ await test('render messages carry only bounded public document data, without cre
     ),
     ['/code/boot.mjs'],
   )
+  // Rule set 11. Foreign, credential-like and non-script sources are left out, the
+  // page still renders. Same-site chunks keep their normalized query.
   for (const src of [
     '//remote.auditfixture/x.js',
     '/app.js?token=hello',
@@ -67,11 +69,13 @@ await test('render messages carry only bounded public document data, without cre
     '/track',
     'data:application/javascript,test',
   ])
-    assert.equal(plan('<script src="' + src + '"></script>'), undefined)
-  assert.equal(
-    plan(Array.from({ length: 5 }, (_, i) => '<script src="/' + i + '.js"></script>').join('')),
-    undefined,
+    assert.deepEqual(plan('<script src="' + src + '"></script>'), [])
+  assert.deepEqual(plan('<script src="/app.js?v=2&b=1#x"></script>'), ['/app.js?b=1&v=2'])
+  assert.ok(RenderInput.safeParse({ ...base, scripts: [{ ...asset, path: '/app.js?b=1&v=2' }] }).success)
+  const many = plan(
+    Array.from({ length: 60 }, (_, i) => '<script src="/' + i + '.js"></script>').join(''),
   )
+  assert.equal(many.length, scriptLimit)
 })
 await test('a second-page render error rebuilds HTML evidence without mixed pages or a second HTTP request', async () => {
   const calls: string[] = []

@@ -1,11 +1,14 @@
 import { Loading } from '@crawlfoundry/ui'
 import { Rule } from '@crawlfoundry/contracts/evidence'
-import type {
-  AuditStats,
-  AuditStatsQuery,
-  RunPoint,
-  RunStats,
-  TrendStats,
+import {
+  levelCounts,
+  ruleComparable,
+  type AuditStats,
+  type AuditStatsQuery,
+  type LevelCounts,
+  type RunPoint,
+  type RunStats,
+  type TrendStats,
 } from '@crawlfoundry/contracts/audit-stats'
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
@@ -63,13 +66,42 @@ export function healthParts(stats: TrendStats) {
 }
 
 // Known rules of the stored counts as issue rows, most severe and largest first.
+const severityOrder = ['error', 'warning', 'info']
 export function ruleRows(stats: Pick<RunStats, 'rules'>) {
   return Object.entries(stats.rules)
     .flatMap(([key, count]) => {
       const rule = Rule.safeParse(key)
       return rule.success ? [auditRule(rule.data, count)] : []
     })
-    .sort((a, b) => (a.severity === b.severity ? b.count - a.count : a.severity === 'error' ? -1 : 1))
+    .sort((a, b) =>
+      a.severity === b.severity
+        ? b.count - a.count
+        : severityOrder.indexOf(a.severity) - severityOrder.indexOf(b.severity),
+    )
+}
+
+type Ruled = Pick<RunPoint, 'findingCount' | 'warningCount' | 'ruleVersion'> & {
+  stats: { rules?: Record<string, number> | undefined } | null
+}
+// Findings per level of the given runs over the rules each of them checked like
+// `newest` (ruleComparable, data.rule_matches). A rule only a newer rule set checks
+// is left out, so new rules never count as growth. `fresh` lists the rules with
+// findings in `newest` that the comparison leaves out. Runs without rule counts
+// keep their stored totals with notices among the warnings.
+export function comparison(runs: Ruled[], newest: Ruled) {
+  const ruled = runs.filter((run) => run.stats?.rules && run.ruleVersion != null)
+  const known = newest.stats?.rules !== undefined && newest.ruleVersion != null
+  const keep = (rule: Rule) =>
+    !known || ruled.every((run) => ruleComparable(run.ruleVersion, newest.ruleVersion, rule))
+  const levels = (run: Ruled): LevelCounts =>
+    run.stats?.rules && run.ruleVersion != null
+      ? levelCounts(run.stats.rules, keep)
+      : { error: run.findingCount - run.warningCount, warning: run.warningCount, notice: 0 }
+  const fresh = Object.keys(newest.stats?.rules ?? {}).flatMap((key) => {
+    const rule = Rule.safeParse(key).data
+    return rule && !keep(rule) ? [rule] : []
+  })
+  return { keep, levels, fresh }
 }
 
 export type Category = { kind: IssueRow['kind']; rules: IssueRow[]; findings: number; top: number }

@@ -99,6 +99,12 @@ export const auditCrawlMessages = {
     'Only a complete run without a selection describes the linking of the whole website.',
   ],
   crShare: ['Fortschritt', 'Progress'],
+  crExternal: ['Externe Links prüfen', 'Checking external links'],
+  crExternalCount: ['Externe Links {count}', 'External links {count}'],
+  crExternalHint: [
+    'Der Seiten-Crawl ist fertig. Je Host höchstens eine Anfrage pro Sekunde.',
+    'The page crawl is finished. At most one request per second and host.',
+  ],
   crFlow: ['Abrufverlauf', 'Request flow'],
   crUnreachable: ['Nicht erreichbare Seiten', 'Unreachable pages'],
   crVariantsSkipped: ['Übersprungene Varianten', 'Skipped variants'],

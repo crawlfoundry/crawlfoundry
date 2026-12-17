@@ -7,13 +7,13 @@ import {
   externalLinkTimeout,
   externalLinkWindow,
   externalUrlBytes,
-  pageLink,
+  linkPath,
   type FetchPage,
 } from '@crawlfoundry/contracts/fetch'
 import { applyExternal, type ExternalResult } from '@crawlfoundry/core/worker'
 
 // Rule set 10. Checks each distinct external link target of a run once, in page order
-// up to externalLinkLimit, a few hosts at a time and one request at a time per host
+// up to externalLinkLimit, ten hosts at a time and one request at a time per host
 // (the gateway paces each host to one request per second). A redirect is followed as
 // a new, separately validated job for up to externalLinkHops hops. 401, 403, 429,
 // 503, timeouts and refused addresses leave a target unverified, never broken. A
@@ -21,6 +21,7 @@ import { applyExternal, type ExternalResult } from '@crawlfoundry/core/worker'
 // run's stop time or the first denial (a revoked permission or a fetch service
 // without link checks), the rest stays unverified. A denial never sends another
 // request, and publication checks the permission again. Cancelling the run throws.
+// `progress` hears the checked and chosen targets once at the start and after each.
 export async function externalStatus(
   run: string,
   details: CrawlData,
@@ -28,6 +29,7 @@ export async function externalStatus(
   fetch: FetchPage,
   signal: AbortSignal,
   stopAt?: number,
+  progress?: (checked: number, total: number) => void,
 ): Promise<CrawlData> {
   const chosen: string[] = []
   const seen = new Set<string>()
@@ -38,6 +40,7 @@ export async function externalStatus(
       if (chosen.length < externalLinkLimit) chosen.push(url)
     }
   if (!chosen.length) return applyExternal(details, targets, new Map())
+  progress?.(0, chosen.length)
   const window = Math.max(0, Math.min(externalLinkWindow, (stopAt ?? Infinity) - Date.now()))
   const budget = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, window))])
   const byHost = new Map<string, string[]>()
@@ -71,7 +74,7 @@ export async function externalStatus(
           permanent = status === 301 || status === 308
         }
         const next = reply.location && URL.parse(reply.location, current)
-        const nextPath = next && pageLink(next.href, next.origin, '/')
+        const nextPath = next && linkPath(next.href, next.origin)
         if (
           !next ||
           !nextPath ||
@@ -96,6 +99,7 @@ export async function externalStatus(
       for (const url of next) {
         if (denied || budget.aborted) return
         results.set(url, await one(url))
+        progress?.(results.size, chosen.length)
         if (denied) return
       }
   }

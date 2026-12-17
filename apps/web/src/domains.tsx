@@ -199,7 +199,7 @@ function ComparisonView({
   return (
     <>
       <div className="stack compact">
-        <Panel className="feature-search dm-search">
+        <Panel className="query-box dm-search">
           <form
             ref={search}
             className="stack compact"

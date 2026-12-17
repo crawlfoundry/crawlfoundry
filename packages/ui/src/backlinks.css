@@ -1,23 +1,6 @@
-.bl-command {
-  border-radius: 16px;
-  box-shadow: none;
-}
-.bl-command:focus-within {
-  border-color: var(--primary);
-}
 .bl-query {
   display: grid;
-  gap: 4px;
-  padding: 8px 12px 12px;
-}
-.bl-query .field.search svg {
-  display: none;
-}
-.bl-query .field.search input {
-  padding-inline: 8px;
-  border: 0;
-  box-shadow: none;
-  font-size: 1.28rem;
+  gap: 10px;
 }
 .bl-controls {
   display: flex;
@@ -419,14 +402,6 @@
   }
   .bl-results > .tabs .btn {
     white-space: normal;
-  }
-  .bl-query {
-    gap: 3px;
-  }
-  .bl-query .field.search input {
-    padding-inline: 4px;
-    min-height: 42px;
-    font-size: 1.16rem;
   }
   .bl-controls {
     display: grid;

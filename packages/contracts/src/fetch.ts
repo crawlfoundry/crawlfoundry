@@ -225,13 +225,14 @@ export const assetRequestWindow = 600_000
 
 // Rule set 10. Status checks of external link targets. Each distinct target is
 // requested at most once per run (HEAD, then a GET closed after the headers),
-// without robots.txt, at one request per second and host, a few hosts at a time.
-// A typical site links a few hundred distinct external targets. 2,000 covers
-// large sites and, spread over four hosts at one request per second, fits the
-// ten minute window. Further targets stay unchecked and are counted as such.
+// without robots.txt, at one request per second and host, ten hosts at a time.
+// The checks run as their own phase after the page crawl and before publication.
+// A typical site links a few hundred distinct external targets on many hosts.
+// 2,000 covers large sites and fits the ten minute window. Each host still gets
+// one request per second at most. Further targets stay unchecked and are counted.
 export const externalLinkLimit = 2000
 export const externalLinkWindow = 600_000
-export const externalLinkHosts = 4
+export const externalLinkHosts = 10
 export const externalLinkTimeout = 10_000
 // Redirects followed per target. Every hop is a new, separately validated request.
 export const externalLinkHops = 3
@@ -295,8 +296,28 @@ export function environmentHost(host: string, site: string) {
 function siteName(host: string) {
   return host.toLowerCase().replace(/^www\./, '')
 }
+// The request path of an external link target: a safe path and the query as the
+// link wrote it, without fragment and without tracking or session parameters, so
+// ?utm_source=… and the plain link stay one target. Only the target's own host
+// receives the query and no evidence keeps it (ExternalUrl). Credentials and other
+// origins never pass.
+export function linkPath(value: string, origin: string) {
+  if (!value || value.length > 2048 || /\p{Cc}|\\/u.test(value)) return undefined
+  const parsed = URL.parse(value, origin + '/')
+  if (!parsed || parsed.origin !== origin || parsed.username || parsed.password) return undefined
+  const path = PagePath.safeParse(parsed.pathname).data
+  if (!path || !parsed.search.isWellFormed()) return undefined
+  const params = parsed.searchParams
+  const noise = [...params.keys()].filter(
+    (name) => trackingParameter.test(name) || sessionParameter.test(name),
+  )
+  if (!noise.length) return path + parsed.search
+  for (const name of noise) params.delete(name)
+  const query = params.toString()
+  return query ? path + '?' + query : path
+}
 // A link of a page to another origin. `url` is the address a status check may
-// request (a public name, the default port, a safe path and a normalized query),
+// request (a public name, the default port, a safe path and the link's query),
 // absent for addresses that are never requested: the site under another scheme or
 // name, development hosts, IP literals, ports and unsafe paths. `proof` is the
 // stored evidence, the origin and a safe path or null. Undefined for links of the
@@ -314,7 +335,7 @@ export function externalLink(value: string, origin: string, base: string) {
   const proofValue = parsed.port ? null : parsed.origin + (safe ? parsed.pathname : '/')
   const proof = proofValue && ExternalUrl.safeParse(proofValue).success ? proofValue : null
   const requestable = !environment && !own && !parsed.port && LinkOrigin.safeParse(parsed.origin).success
-  const path = requestable ? pageLink(parsed.href, parsed.origin, '/') : undefined
+  const path = requestable ? linkPath(parsed.href, parsed.origin) : undefined
   return {
     ...(path && parsed.origin.length + path.length <= externalUrlBytes && { url: parsed.origin + path }),
     // Identifies the target within one page. Never stored.
@@ -401,8 +422,9 @@ export const FetchJob = z
   .strictObject({
     run: z.uuid(),
     origin: z.string().min(1).max(280),
-    // Pages may carry a normalized query. Resources never do.
-    path: CrawlPath,
+    // Pages and renderer scripts may carry a normalized query. Other resources never do.
+    // An external link target keeps the query of its link (linkPath).
+    path: z.string().min(1).max(600),
     binding: z.union([HttpsBinding, PublicHttpsBinding]).optional(),
     verification: verificationDigest.optional(),
     // 'asset' reads only the HTTP status of one stored static file. 'image' reads the
@@ -418,25 +440,30 @@ export const FetchJob = z
         !scope &&
         LinkOrigin.safeParse(origin).success &&
         origin.length + path.length <= externalUrlBytes &&
-        pageLink(path, origin, '/') === path
-      : (!resource && !scope) ||
-        (!!binding &&
-          'kind' in binding &&
-          !verification &&
-          PublicHttpsOrigin.safeParse(origin).success &&
-          (!resource ||
-            (resource === 'asset'
-              ? AssetRequestPath.safeParse(path).success
-              : resource === 'image'
-                ? ImageRequestPath.safeParse(path).success && !scope
-                : resource === 'script'
-                  ? /\.m?js$/i.test(path)
-                  : resource === 'robots'
-                    ? path === '/robots.txt'
-                    : // A sitemap may have any local path robots.txt names.
-                      path !== '/robots.txt')) &&
-          (resource ? localLink(path, origin, '/') : pageLink(path, origin, '/')) === path &&
-          withinCrawl(scope, path, includeExempt(resource))),
+        linkPath(path, origin) === path
+      : !CrawlPath.safeParse(path).success
+        ? false
+        : (!resource && !scope) ||
+          (!!binding &&
+            'kind' in binding &&
+            !verification &&
+            PublicHttpsOrigin.safeParse(origin).success &&
+            (!resource ||
+              (resource === 'asset'
+                ? AssetRequestPath.safeParse(path).success
+                : resource === 'image'
+                  ? ImageRequestPath.safeParse(path).success && !scope
+                  : resource === 'script'
+                    ? /\.m?js$/i.test(pathOnly(path))
+                    : resource === 'robots'
+                      ? path === '/robots.txt'
+                      : // A sitemap may have any local path robots.txt names.
+                        path !== '/robots.txt')) &&
+            // Pages and renderer scripts may carry a normalized query (pageQuery).
+            (resource && resource !== 'script'
+              ? localLink(path, origin, '/')
+              : pageLink(path, origin, '/')) === path &&
+            withinCrawl(scope, path, includeExempt(resource))),
   )
 export type FetchJob = z.infer<typeof FetchJob>
 export const FetchFailure = z.enum([
@@ -536,7 +563,8 @@ export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({
       ok: z.literal(true),
-      path: CrawlPath,
+      // A page path, or the path and query of an external link target (linkPath).
+      path: z.string().min(1).max(600),
       status: z.int().min(200).max(599),
       redirects: z.int().min(0).max(5),
       html: z.string().max(pageHtmlBytes),
@@ -574,7 +602,9 @@ export const Fetched = z.discriminatedUnion('ok', [
         (v.headers === undefined || (v.status === 200 && !v.asset)) &&
         (v.response === undefined || (v.headers !== undefined && !v.image)) &&
         (!v.location || (!!v.link && v.status >= 300 && v.status < 400)) &&
-        (v.link ? !v.asset && v.headers === undefined && !v.image : true) &&
+        (v.link
+          ? !v.asset && v.headers === undefined && !v.image
+          : CrawlPath.safeParse(v.path).success) &&
         (v.asset || v.link
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200

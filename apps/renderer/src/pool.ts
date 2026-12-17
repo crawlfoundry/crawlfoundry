@@ -140,7 +140,10 @@ export class RenderPool {
     browser.once('disconnected', () => {
       if (this.#current === generation) {
         this.#current = undefined
-        if (!this.#closed) this.stats.restarts++
+        if (!this.#closed) {
+          this.stats.restarts++
+          this.#replace()
+        }
       }
     })
     return generation
@@ -174,8 +177,15 @@ export class RenderPool {
     if (this.#current === generation) {
       this.#current = undefined
       this.stats.restarts++
+      this.#replace()
     }
     if (generation.active === 0) this.#close(generation)
+  }
+
+  // Starts the next browser at once. Without it the service reports itself unhealthy
+  // after a recycle or crash, refuses every page and so never launches a browser.
+  #replace() {
+    if (!this.#closed) this.#generation().catch(() => undefined)
   }
 
   #close(generation: Generation) {

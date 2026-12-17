@@ -22,6 +22,7 @@ import {
   RunStatusBadge,
   euroCents,
   formatScope,
+  nextSlots,
   runReason,
   toolIcon,
   toolLabel,
@@ -387,6 +388,22 @@ function WebsiteGrid({
 }
 
 // The page header owns "New schedule", as in the design. It keeps its own dialog state.
+function RowNote({ note }: { note: { failed: boolean; text: string } | null | undefined }) {
+  if (!note) return null
+  return (
+    <span
+      className={note.failed ? 'auto-row-note failed' : 'auto-row-note'}
+      role={note.failed ? 'alert' : 'status'}
+    >
+      <Icon name={note.failed ? 'error' : 'done'} />
+      {note.text}
+    </span>
+  )
+}
+
+// The bulk answer names a fault code per schedule.
+const bulkCodes = ['not_found', 'forbidden', 'conflict', 'limit_reached', 'invalid_request'] as const
+
 export function AutomationCreateButton({ organizationId }: { organizationId?: OrganizationId }) {
   const { data, site, t } = usePage()
   const [creating, setCreating] = useState<Creating | null>(null)
@@ -448,9 +465,10 @@ export function AutomationPlannedView({
   const [editing, setEditing] = useState<AutomationSchedule | null>(null)
   const [showNotifs, setShowNotifs] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  // The outcome of a row action stays at its row.
-  const [rowNote, setRowNote] = useState<{ id: string; failed: boolean; text: string } | null>(null)
+  // The outcome of a row or bulk action stays at its rows and the action bar.
+  const [rowNotes, setRowNotes] = useState<Record<string, { failed: boolean; text: string }>>({})
+  const [bulkNote, setBulkNote] = useState<{ failed: boolean; text: string } | null>(null)
+  const [notifError, setNotifError] = useState<string | null>(null)
   const today = localIso(new Date())
 
   const calQuery = useAutomationCalendar({
@@ -470,14 +488,13 @@ export function AutomationPlannedView({
 
   // Planned cost per schedule in the visible window, or on the selected day.
   const plannedCost = useMemo(() => {
-    const map = new Map<string, { cents: number; runs: number; dates: number[] }>()
+    const map = new Map<string, { cents: number; runs: number }>()
     for (const day of cal?.days ?? []) {
       if (selectedDay ? day.date !== selectedDay : day.date < today) continue
       for (const item of day.items) {
-        const entry = map.get(item.scheduleId) ?? { cents: 0, runs: 0, dates: [] }
+        const entry = map.get(item.scheduleId) ?? { cents: 0, runs: 0 }
         entry.cents += item.estimatedCostCents
         entry.runs += 1
-        entry.dates.push(item.slotAt)
         map.set(item.scheduleId, entry)
       }
     }
@@ -536,51 +553,63 @@ export function AutomationPlannedView({
     await qc.invalidateQueries({ queryKey: ['automation-org-notifications'] })
   }
 
-  async function runRowAction(fn: () => Promise<unknown>, okMsg?: string) {
-    setError(null)
-    try {
-      await fn()
-      await refreshAll()
-      if (okMsg) setNotice(okMsg)
-    } catch (err) {
-      setError(err instanceof RequestError ? t(errorLabel(err)) : t('unavailable'))
-    }
-  }
+  const failureText = (err: unknown) =>
+    err instanceof RequestError && err.code === 'conflict' ? t('autoRunActive') : t(errorLabel(err))
 
   async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
-    setRowNote(null)
+    setRowNotes({})
     try {
       const failure = await fn()
       await refreshAll()
       const text = failure ?? done
-      if (text) setRowNote({ id, failed: failure !== null, text })
+      if (text) setRowNotes({ [id]: { failed: failure !== null, text } })
     } catch (err) {
-      const text =
-        err instanceof RequestError && err.code === 'conflict' ? t('autoRunActive') : t(errorLabel(err))
-      setRowNote({ id, failed: true, text })
+      setRowNotes({ [id]: { failed: true, text: failureText(err) } })
     }
   }
 
+  // Failed rows stay selected with their reason, so the bar can retry them.
   async function handleBulk(action: 'pause' | 'resume' | 'run_now' | 'delete') {
     const ids = [...selectedIds]
     if (ids.length === 0) return
     if (action === 'delete' && !window.confirm(t('autoConfirmDelete'))) return
-    await runRowAction(
-      async () => {
-        await automationApi.bulkOrg(
-          data.identity.session,
-          '',
-          organization && organizationId ? organizationId : undefined,
-          { action, ids },
+    setRowNotes({})
+    setBulkNote(null)
+    try {
+      const result = await automationApi.bulkOrg(
+        data.identity.session,
+        '',
+        organization && organizationId ? organizationId : undefined,
+        { action, ids },
+      )
+      await refreshAll()
+      const notes: Record<string, { failed: boolean; text: string }> = {}
+      for (const f of result.failed) {
+        const code = bulkCodes.find((c) => c === f.reason)
+        notes[f.id] = {
+          failed: true,
+          text: failureText(new RequestError(code ?? 'unavailable')),
+        }
+      }
+      for (const run of result.started)
+        if (run.status !== 'started' && run.status !== 'completed')
+          notes[run.scheduleId] = { failed: true, text: runReason(run.reason ?? run.status, t) }
+      const failed = Object.keys(notes)
+      setRowNotes(notes)
+      setSelectedIds(new Set(failed))
+      if (failed.length > 0)
+        setBulkNote({ failed: true, text: t('autoBulkFailed', { count: failed.length }) })
+      else
+        setNotice(
+          action === 'run_now'
+            ? t('autoStartedNotice')
+            : action === 'delete'
+              ? t('autoDeletedNotice')
+              : t('autoSavedNotice'),
         )
-        setSelectedIds(new Set())
-      },
-      action === 'run_now'
-        ? t('autoStartedNotice')
-        : action === 'delete'
-          ? t('autoDeletedNotice')
-          : t('autoSavedNotice'),
-    )
+    } catch (err) {
+      setBulkNote({ failed: true, text: failureText(err) })
+    }
   }
 
   async function markAllNotifsRead() {
@@ -591,11 +620,15 @@ export function AutomationPlannedView({
       arr.push(n.id)
       byWs.set(n.workspaceId, arr)
     }
-    await runRowAction(async () => {
+    setNotifError(null)
+    try {
       for (const [ws, ids] of byWs) {
         await automationApi.markRead(data.identity.session, siteAccess(data.sites, ws), ws, ids)
       }
-    })
+      await refreshAll()
+    } catch (err) {
+      setNotifError(failureText(err))
+    }
   }
 
   function toggleOne(id: string) {
@@ -710,28 +743,20 @@ export function AutomationPlannedView({
             title={t('autoDelete')}
             onClick={() => {
               if (!window.confirm(t('autoConfirmDelete'))) return
-              runRowAction(
-                () =>
-                  automationApi.remove(
-                    data.identity.session,
-                    siteAccess(data.sites, sched.workspaceId),
-                    sched.workspaceId,
-                    sched.id,
-                  ),
-                t('autoDeletedNotice'),
-              ).catch(() => undefined)
+              runOnRow(sched.id, async () => {
+                await automationApi.remove(
+                  data.identity.session,
+                  siteAccess(data.sites, sched.workspaceId),
+                  sched.workspaceId,
+                  sched.id,
+                )
+                setNotice(t('autoDeletedNotice'))
+                return null
+              }).catch(() => undefined)
             }}
           />
         </div>
-        {rowNote?.id === sched.id && (
-          <span
-            className={rowNote.failed ? 'auto-row-note failed' : 'auto-row-note'}
-            role={rowNote.failed ? 'alert' : 'status'}
-          >
-            <Icon name={rowNote.failed ? 'error' : 'done'} />
-            {rowNote.text}
-          </span>
-        )}
+        <RowNote note={rowNotes[sched.id]} />
       </>
     )
   }
@@ -741,7 +766,7 @@ export function AutomationPlannedView({
     const last = sched?.lastResult ?? null
     const rules = sched?.rules.filter((r) => r.enabled) ?? []
     const channels = [...new Set(rules.flatMap((r) => r.channels))]
-    const next = (plannedCost.get(row.id)?.dates ?? []).slice(0, 3)
+    const next = nextSlots(cal?.days, row.id)
     return (
       <div className="auto-detail">
         <div>
@@ -807,7 +832,6 @@ export function AutomationPlannedView({
           action={<Button variant="ghost" icon="close" onClick={() => setNotice(null)} />}
         />
       )}
-      {error && <Notice tone="red" icon="error" title={error} />}
 
       <section className="panel auto-cal-panel">
         <header className="auto-cal-bar">
@@ -960,6 +984,7 @@ export function AutomationPlannedView({
                     </small>
                   </div>
                 ))}
+                <RowNote note={notifError ? { failed: true, text: notifError } : null} />
                 {unreadCount > 0 && (
                   <Button
                     variant="link"
@@ -1098,6 +1123,7 @@ export function AutomationPlannedView({
             aria-label={t('autoSelectedCount', { count: selectedIds.size })}
           >
             <strong>{t('autoSelectedCount', { count: selectedIds.size })}</strong>
+            <RowNote note={bulkNote} />
             <div className="actions">
               <Button
                 variant="ghost"

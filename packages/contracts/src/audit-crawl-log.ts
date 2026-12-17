@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId, WorkspaceId } from './access.ts'
 import { auditPageLimit, AuditSummary } from './audit.ts'
-import { crawlConnections, CrawlPath } from './fetch.ts'
+import { crawlConnections, CrawlPath, externalLinkLimit } from './fetch.ts'
 
 const amount = z.int().nonnegative()
 const millis = z.int().positive()
@@ -145,9 +145,16 @@ export const CrawlSeriesPoint = z.strictObject({
   failed: amount.max(auditPageLimit),
 })
 export type CrawlSeriesPoint = z.infer<typeof CrawlSeriesPoint>
+// The external link check (rule set 10) after the page crawl: distinct targets
+// checked so far of those chosen for the run (externalLinkLimit at most).
+export const CrawlExternal = z
+  .strictObject({ checked: amount.max(externalLinkLimit), total: amount.max(externalLinkLimit) })
+  .refine((v) => v.checked <= v.total)
+export type CrawlExternal = z.infer<typeof CrawlExternal>
 // The live state a running crawl writes every crawlPulseEvery ms into one row
 // per operation (audit_live_template.sql). `active` are the requests in flight
-// with their start time in UTC ms.
+// with their start time in UTC ms. `external` is present once the page crawl
+// ended and its external link targets are checked, the rest keeps the final crawl.
 export const CrawlPulse = z.strictObject({
   v: z.literal(1),
   at: millis,
@@ -155,6 +162,7 @@ export const CrawlPulse = z.strictObject({
   concurrency: CrawlConcurrency,
   outcomes: CrawlOutcomes,
   series: z.array(CrawlSeriesPoint).max(crawlSeriesPoints),
+  external: CrawlExternal.optional(),
 })
 export type CrawlPulse = z.infer<typeof CrawlPulse>
 
@@ -194,6 +202,8 @@ export const CrawlLive = z.strictObject({
   outcomes: CrawlOutcomes.nullable(),
   series: z.array(CrawlSeriesPoint).max(crawlSeriesPoints).nullable(),
   updatedAt: millis.nullable(),
+  // Present while the external link check runs (see CrawlPulse).
+  external: CrawlExternal.optional(),
 })
 export type CrawlLive = z.infer<typeof CrawlLive>
 

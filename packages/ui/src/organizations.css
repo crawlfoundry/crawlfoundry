@@ -158,6 +158,9 @@
 .session-shell main {
   max-width: 1140px;
 }
+.session-shell.tools-shell main {
+  max-width: 1512px;
+}
 .utilities .header-funds.btn {
   border-right: 1px solid var(--line);
   border-radius: 0;

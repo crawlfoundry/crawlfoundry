@@ -102,7 +102,7 @@ export function Controls({
   }
   return (
     <div className="kwr-controls">
-      <Panel className="feature-search">
+      <Panel className="query-box">
         <form className={'kwr-search' + (active ? ' kwr-compact' : '')} role="search" onSubmit={search}>
           <Field
             label={t('kwSearchLabel')}

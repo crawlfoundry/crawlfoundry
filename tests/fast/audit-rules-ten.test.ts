@@ -28,7 +28,11 @@ import { analyze, check } from '../../packages/core/src/rules.ts'
 import { collect } from '../../packages/core/src/crawl.ts'
 import { externalStatus } from '../../apps/worker/src/external-links.ts'
 
-const ten = Rules.options.slice(Rules.options.indexOf('external_link_broken'))
+// Rule set 11 rules follow rule set 10 in the enum.
+const ten = Rules.options.slice(
+  Rules.options.indexOf('external_link_broken'),
+  Rules.options.indexOf('rendered_content_delta'),
+)
 const origin = 'https://garden.auditfixture'
 const words = (n: number) => '<p>' + 'Garten '.repeat(n) + '</p>'
 const head =
@@ -413,7 +417,10 @@ await test('rule set 10 is registered for levels, proofs and comparisons', async
   // compares with an older run.
   assert.deepEqual(
     [...withTen].toSorted(),
-    Rules.options.filter((rule) => !ten.includes(rule) && rule !== 'sitemap_missing').toSorted(),
+    Rules.options
+      .slice(0, Rules.options.indexOf('rendered_content_delta'))
+      .filter((rule) => !ten.includes(rule) && rule !== 'sitemap_missing')
+      .toSorted(),
   )
   assert.match(sql, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,10,/)
   const proof = /FUNCTION data\.page_observation\([\s\S]*?\$\$;/.exec(sql)?.[0] ?? ''

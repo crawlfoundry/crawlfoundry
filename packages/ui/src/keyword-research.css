@@ -1,12 +1,3 @@
-.kwr-controls .feature-search {
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: none;
-}
-.kwr-controls .feature-search:focus-within {
-  border-color: var(--strong);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fg) 4%, transparent);
-}
 .kwr-shared {
   overflow-wrap: anywhere;
 }
@@ -41,31 +32,16 @@
   height: auto;
   min-height: 32px;
 }
+.kwr-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
 .kwr-search .field.search {
   flex: 1 1 220px;
 }
 .kwr-search .field.search input {
-  font: inherit;
-  font-size: 18px;
-  font-weight: 400;
   text-overflow: ellipsis;
-  box-shadow: none;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0 20px;
-  min-height: 64px;
-}
-.kwr-search .field.search input:focus-visible {
-  outline-offset: -3px;
-  border-radius: 12px;
-}
-.kwr-search .field.search svg {
-  display: none;
-}
-.kwr-search .field.search input::placeholder {
-  color: var(--sub);
-  opacity: 1;
 }
 .kwr-command,
 .kwr-command-actions,
@@ -76,9 +52,11 @@
   flex-wrap: wrap;
   min-width: 0;
 }
+.kwr-search.kwr-compact {
+  gap: 8px 12px;
+}
 .kwr-command {
   gap: 8px 12px;
-  padding: 0 12px 12px;
   justify-content: space-between;
 }
 .kwr-command-actions {
@@ -123,12 +101,9 @@
   border-color: transparent;
 }
 .kwr-search.kwr-compact .field.search input {
-  min-height: 48px;
   font-size: 16px;
-  padding-inline: 16px;
 }
 .kwr-compact .kwr-command {
-  padding: 6px 8px;
   margin-left: auto;
 }
 .kwr-note {
@@ -143,7 +118,9 @@
   min-height: 0;
 }
 .kwr-options {
-  width: 100%;
+  flex: 0 0 calc(100% + 24px);
+  width: calc(100% + 24px);
+  margin: 4px -12px -12px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px 24px;
@@ -252,7 +229,6 @@
   }
   .kwr-compact .kwr-command {
     width: 100%;
-    padding: 0 8px 8px;
   }
 }
 @container (max-width:700px) {
@@ -285,11 +261,6 @@
   .kwr-command-actions .btn.ghost,
   .kwr-search .segment .btn.ghost {
     min-height: 40px;
-  }
-  .kwr-search .field.search input {
-    min-height: 56px;
-    font-size: 17px;
-    padding-inline: 16px;
   }
   .kwr-start .panel-title {
     padding: 12px 16px;

@@ -468,6 +468,17 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* Long schedule names keep one line; badge and amount never wrap. */
+.auto-widget-list .auto-stack-sm > b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auto-widget-list > div > :not(.auto-stack-sm) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .auto-widget-num {
   min-width: 56px;
   text-align: right;
@@ -1049,6 +1060,13 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 }
 .auto-row-note.failed {
   color: var(--red, var(--danger));
+}
+.auto-bulk-bar .auto-row-note,
+.auto-notifs .auto-row-note {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  text-align: left;
 }
 /* The action bar closes the table card, as in final-6.png and final-7.png. */
 .auto-bulk-bar {

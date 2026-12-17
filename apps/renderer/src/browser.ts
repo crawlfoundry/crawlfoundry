@@ -9,6 +9,7 @@ import {
   type RenderDiagnostics,
   type RenderResult,
 } from '@crawlfoundry/contracts/render'
+import { pageQuery, PagePath } from '@crawlfoundry/contracts/fetch'
 
 // Chromium runs in a networkless container. Interception supplies a local replay
 // of the approved document. This policy also blocks workers, frames and beacons.
@@ -73,6 +74,16 @@ const address = (value: string) => {
 }
 const hydration =
   /hydrat|Minified React error #(?:418|419|422|423|425)|did not match\. Server|server rendered HTML didn't match/i
+// Requests one page may make. Chunked bundles load dozens of scripts.
+export const pageRequestLimit = 256
+// The replay key of a same-origin address: its path and normalized query, as the
+// worker names a script (pageLink). Undefined for another origin or an unsafe address.
+export function replayKey(target: string, origin: string) {
+  const url = URL.parse(target)
+  if (!url || url.origin !== origin || !PagePath.safeParse(url.pathname).success) return undefined
+  const query = pageQuery(url.search)
+  return query === undefined ? undefined : query ? url.pathname + '?' + query : url.pathname
+}
 
 async function replay(
   context: BrowserContext,
@@ -82,28 +93,29 @@ async function replay(
 ): Promise<RenderResult> {
   const url = input.origin + input.path
   const scripts = new Map(
-    input.scripts.flatMap((s) =>
-      s.source === undefined ? [] : [[input.origin + s.path, s.source] as const],
-    ),
+    input.scripts.flatMap((s) => (s.source === undefined ? [] : [[s.path, s.source] as const])),
   )
+  // Only leaving the page fails a render. Unserved requests, refused scripts and script
+  // errors are diagnostics: the DOM a search engine would index still exists.
   let loaded = false,
-    missing = false,
-    scriptError = false,
+    left = false,
     requests = 0,
     pending = 0
+  const wanted = new Set<string>()
   const unserved = (target: string, type: string, reason: 'absent' | 'policy' | 'limit') => {
     diag.counts.requests++
     if (diag.requests.length < diagnosticLimit.requests)
       diag.requests.push({ url: address(target), type: type.slice(0, 32), reason })
+    const key = type === 'script' && reason === 'absent' && replayKey(target, input.origin)
+    if (key && /\.m?js$/i.test(key.split('?', 1)[0] ?? '') && wanted.size < diagnosticLimit.requests)
+      wanted.add(key)
   }
   const page = await context.newPage()
   context.on('page', (popup) => {
-    missing = true
     diag.redirect ??= { to: address(popup.url()), by: 'popup' }
     void popup.close().catch(() => undefined)
   })
   page.on('pageerror', (error) => {
-    scriptError = true
     diag.counts.errors++
     if (diag.errors.length < diagnosticLimit.errors) diag.errors.push(cut(String(error.message)))
   })
@@ -119,12 +131,11 @@ async function replay(
   })
   page.on('framenavigated', (frame) => {
     if (frame === page.mainFrame() && frame.url() !== url) {
-      missing = true
+      left = true
       diag.redirect ??= { to: address(frame.url()), by: 'navigation' }
     }
   })
   await context.routeWebSocket('**/*', (ws) => {
-    missing = true
     unserved(ws.url(), 'websocket', 'absent')
     void ws.close().catch(() => undefined)
   })
@@ -134,7 +145,7 @@ async function replay(
     const type = req.resourceType()
     pending++
     try {
-      if (++requests <= 32 && req.method() === 'GET' && req.frame() === page.mainFrame()) {
+      if (++requests <= pageRequestLimit && req.method() === 'GET' && req.frame() === page.mainFrame()) {
         if (!loaded && target === url && req.isNavigationRequest()) {
           loaded = true
           return await route.fulfill({
@@ -144,7 +155,8 @@ async function replay(
             headers: { 'content-security-policy': [policy, ...(input.csp ?? [])].join(', ') },
           })
         }
-        const body = scripts.get(target)
+        const key = replayKey(target, input.origin)
+        const body = key === undefined ? undefined : scripts.get(key)
         if (loaded && body !== undefined && type === 'script')
           return await route.fulfill({
             status: 200,
@@ -154,45 +166,30 @@ async function replay(
       }
       // Images, styles, fonts and media are not replayed and do not change the DOM evidence.
       if (!['image', 'stylesheet', 'font', 'media'].includes(type)) {
-        missing = true
-        if (loaded && req.isNavigationRequest() && req.frame() === page.mainFrame())
+        if (loaded && req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+          left = true
           diag.redirect ??= { to: address(target), by: 'navigation' }
-        else unserved(target, type, requests > 32 ? 'limit' : 'absent')
+        } else unserved(target, type, requests > pageRequestLimit ? 'limit' : 'absent')
       }
       await route.abort()
     } catch {
-      missing = true
       await route.abort().catch(() => undefined)
     } finally {
       pending--
     }
   })
   await page.addInitScript(() => {
-    // Listen before page scripts run. A CSP denial must not be reported as a successful render.
-    let blocked = false
+    // Listen before page scripts run. Refused scripts and connections become diagnostics.
+    // An integrity mismatch shows as a console error.
     let last = performance.now()
     const refused: [string, string][] = []
     document.addEventListener('securitypolicyviolation', (e) => {
-      if (/^(script|connect|worker|frame|child)-src/.test(e.effectiveDirective)) {
-        blocked = true
-        if (refused.length < 20) refused.push([e.blockedURI, e.effectiveDirective])
-      }
+      if (/^(script|connect|worker|frame|child)-src/.test(e.effectiveDirective) && refused.length < 20)
+        refused.push([e.blockedURI, e.effectiveDirective])
     })
-    // A subresource integrity mismatch prevents execution without a pageerror.
-    window.addEventListener(
-      'error',
-      (event) => {
-        if (event.target instanceof HTMLScriptElement) {
-          blocked = true
-          if (refused.length < 20) refused.push([event.target.src, 'script'])
-        }
-      },
-      true,
-    )
     new MutationObserver(() => {
       last = performance.now()
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
-    Object.defineProperty(window, '__cfBlocked', { get: () => blocked })
     Object.defineProperty(window, '__cfRefused', { get: () => refused.slice() })
     Object.defineProperty(window, '__cfQuiet', { get: () => performance.now() - last })
   })
@@ -220,17 +217,16 @@ async function replay(
   const result = await page.evaluate((limit) => {
     const html = document.documentElement?.outerHTML ?? ''
     const refused = Reflect.get(window, '__cfRefused') as [string, string][]
-    if (!html || Reflect.get(window, '__cfBlocked'))
-      return { ok: false, reason: 'unsupported', refused } as const
+    if (!html) return { ok: false, reason: 'unsupported', refused } as const
     if (html.length > limit || new TextEncoder().encode(html).length > limit)
       return { ok: false, reason: 'oversize', refused } as const
     return { ok: true, html, refused } as const
   }, documentBytes)
   diag.renderMs = Math.round(performance.now() - ready)
   for (const [blocked, directive] of result.refused) unserved(blocked || directive, directive, 'policy')
+  if (wanted.size) diag.wanted = [...wanted]
   if (page.url() !== url) diag.redirect ??= { to: address(page.url()), by: 'history' }
-  if (!loaded || missing || page.url() !== url) return { ok: false, reason: 'unsupported' }
-  if (scriptError) return { ok: false, reason: 'script' }
+  if (!loaded || left || page.url() !== url) return { ok: false, reason: 'unsupported' }
   return result.ok ? { ok: true, html: result.html, settled } : { ok: false, reason: result.reason }
 }
 

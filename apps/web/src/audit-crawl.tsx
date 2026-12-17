@@ -18,15 +18,22 @@ import {
   Columns,
   Donut,
   LineSeries,
+  Meter,
   RunChart,
   type Slice,
   type Tone,
 } from './audit-statistics-charts.tsx'
 import { duration, size } from './audit-performance-charts.tsx'
 import { QueryState } from './audit-performance-lab.tsx'
-import { useAuditStats } from './audit-statistics-data.tsx'
-import { runHealth, type RunPoint } from '@crawlfoundry/contracts/audit-stats'
+import { comparison, useAuditStats } from './audit-statistics-data.tsx'
+import {
+  levelCounts,
+  runHealth,
+  type LevelCounts,
+  type RunPoint,
+} from '@crawlfoundry/contracts/audit-stats'
 import { queryVariantLimit } from '@crawlfoundry/contracts/fetch'
+import { RenderRun } from './audit-page-render.tsx'
 
 type Log<K extends AuditCrawlLog['part']> = Extract<AuditCrawlLog, { part: K }>
 
@@ -95,19 +102,24 @@ const clock = (time: number, locale: string, seconds = true) =>
     ...(seconds ? { second: '2-digit' } : {}),
   }).format(time)
 
-function Figures({ items }: { items: [string, string, Tone?, string?][] }) {
+type Figure = [string, string, Tone?, string?, { value: number; total: number }?]
+function Figures({ items }: { items: Figure[] }) {
   return (
     <div className="ax-figures ax-page-figures cr-figures">
-      {items.map(([label, value, tone, hint]) => (
+      {items.map(([label, value, tone, hint, meter]) => (
         <div key={label} className={'ax-figure ' + (tone ?? 'neutral')} title={hint || undefined}>
           {/* Worded results such as the outcome wrap in a smaller size instead of being cut. */}
           <strong className={value.length > 12 ? 'cr-worded' : undefined}>{value}</strong>
           <span>{label}</span>
+          {meter && <Meter value={meter.value} total={meter.total} tone={tone ?? 'blue'} />}
         </div>
       ))}
     </div>
   )
 }
+// Checked of chosen external link targets, the phase after the page crawl.
+const externalText = (external: { checked: number; total: number }, locale: string) =>
+  external.checked.toLocaleString(locale) + ' / ' + external.total.toLocaleString(locale)
 
 // Development over all runs: pages, errors, warnings and score, oldest left.
 // The stored run figures keep these cards equal to the overview and the run table.
@@ -120,11 +132,24 @@ export function CrawlTrends() {
   const latest = runs.at(-1)
   if (!latest) return null
   const before = runs.at(-2)
+  // Errors and warnings compare only rules the runs checked alike (comparison).
+  const trend = comparison(
+    runs.filter((run) => run.checkedAt >= since),
+    latest,
+  )
+  const pair = before && comparison([before, latest], latest)
+  const notices = latest.stats?.rules ? levelCounts(latest.stats.rules).notice : 0
+  const own = {
+    error: latest.findingCount - latest.warningCount,
+    warning: latest.warningCount - notices,
+    notice: notices,
+  }
   const cards: {
     key: string
     label: string
     tone: Tone
     value: (run: RunPoint) => number | null
+    level?: keyof LevelCounts
     positive?: boolean
     open?: () => void
   }[] = [
@@ -141,6 +166,7 @@ export function CrawlTrends() {
       label: t('errors'),
       tone: 'red',
       value: (r) => r.findingCount - r.warningCount,
+      level: 'error',
       open: () =>
         openSite(site, '/audit', {
           ansicht: 'findings',
@@ -153,6 +179,7 @@ export function CrawlTrends() {
       label: t('warnings'),
       tone: 'amber',
       value: (r) => r.warningCount,
+      level: 'warning',
       open: () =>
         openSite(site, '/audit', {
           ansicht: 'findings',
@@ -171,10 +198,20 @@ export function CrawlTrends() {
   return (
     <div className="as-grid two as-root cr-trends">
       {cards.map((card) => {
-        const current = card.value(latest)
-        const previous = before ? card.value(before) : null
+        const level = card.level
+        const current = level ? own[level] : card.value(latest)
+        const change = level
+          ? pair && before
+            ? pair.levels(latest)[level] - pair.levels(before)[level]
+            : null
+          : before && current !== null
+            ? (() => {
+                const previous = card.value(before)
+                return previous === null ? null : current - previous
+              })()
+            : null
         const points = runs.flatMap((run) => {
-          const value = card.value(run)
+          const value = level ? trend.levels(run)[level] : card.value(run)
           return value === null || run.checkedAt < since ? [] : [{ time: run.checkedAt, value }]
         })
         const figure = current === null ? '–' : current.toLocaleString(locale)
@@ -188,9 +225,7 @@ export function CrawlTrends() {
               ) : (
                 <strong>{figure}</strong>
               )}
-              {current !== null && previous !== null && (
-                <Change value={current - previous} positive={card.positive} />
-              )}
+              {current !== null && change !== null && <Change value={change} positive={card.positive} />}
             </div>
             {points.length > 1 && (
               <RunChart
@@ -585,6 +620,7 @@ export function CrawlRun({ result }: { operation: Operation; result: AuditSummar
       ) : (
         <>
           <Timeline data={timeline.data} run={result} />
+          {result.render && <RenderRun summary={result.render} />}
           <RequestTable auditId={result.auditId} />
         </>
       )}
@@ -658,10 +694,22 @@ export function CrawlLive({ operationId, job }: { operationId: OperationId; job?
   const running = (row: { startedAt: number; ms: number }) =>
     Math.max(row.ms, live.updatedAt ? row.ms + Math.max(0, now - live.updatedAt) : now - row.startedAt)
   const active = (live.active ?? []).toSorted((a, b) => a.startedAt - b.startedAt)
+  const external = live.external
   return (
     <div className="stack cr-live">
       <Figures
         items={[
+          ...(external
+            ? [
+                [
+                  t('crExternal'),
+                  externalText(external, locale),
+                  'blue',
+                  t('crExternalHint'),
+                  { value: external.checked, total: external.total },
+                ] as Figure,
+              ]
+            : []),
           [t('crShare'), share + ' %', 'neutral', live.checked + ' / ' + live.planned],
           [
             t('crChecked'),
@@ -892,13 +940,15 @@ export function RunCounter({ job }: { job: Operation }) {
   const live = query.data?.progress ?? null
   // Same parts as the bar on the head's line, so both always agree.
   const parts = live && liveParts(live)
-  const text = parts
-    ? (parts.ok + parts.failed).toLocaleString(locale) +
-      ' / ' +
-      (parts.ok + parts.failed + parts.active + parts.queued).toLocaleString(locale)
-    : job.status === 'running' && job.progress
-      ? job.progress.checked + ' / ' + job.progress.planned
-      : t(job.status)
+  const text = live?.external
+    ? t('crExternalCount', { count: externalText(live.external, locale) })
+    : parts
+      ? (parts.ok + parts.failed).toLocaleString(locale) +
+        ' / ' +
+        (parts.ok + parts.failed + parts.active + parts.queued).toLocaleString(locale)
+      : job.status === 'running' && job.progress
+        ? job.progress.checked + ' / ' + job.progress.planned
+        : t(job.status)
   return (
     <span className="audit-run-counter">
       <Button
@@ -922,6 +972,19 @@ export function LiveLine({ job }: { job: Operation }) {
   )
   const live = query.data?.progress ?? null
   if (!live) return <span className="audit-live-line cr-bar pending" aria-hidden="true" />
+  // After the page crawl the line shows the external link phase.
+  if (live.external) {
+    const { checked, total } = live.external
+    return (
+      <span
+        className="audit-live-line"
+        role="img"
+        aria-label={t('crExternal') + ': ' + checked + ' / ' + total}
+      >
+        <Meter value={checked} total={total} tone="blue" />
+      </span>
+    )
+  }
   return <RunBar live={live} label={t('crFlow')} className="audit-live-line" />
 }
 

@@ -153,7 +153,9 @@ await test('the worker measures JavaScript links and headings from offline repla
     ['<script>window.open("about:blank")</script>', {}],
   ] satisfies [string, Partial<RenderInput>][]) {
     const result = await run(html, options)
-    assert.equal(result.ok, false, html)
+    // Rule set 11. Only an oversized DOM fails. Missing or refused scripts, refused
+    // requests, script errors and popups stay diagnostics of a rendered page.
+    assert.equal(result.ok, html.includes('525000') ? false : true, html)
     // Page errors reach the worker only as bounded diagnostics, never as stored evidence.
     for (const text of [
       ...(result.diagnostics?.errors ?? []),
@@ -162,13 +164,32 @@ await test('the worker measures JavaScript links and headings from offline repla
       assert.ok(text.length <= 300)
   }
   const thrown = await run('<script>throw new Error("private-error")</script>')
-  assert.ok(!thrown.ok && thrown.reason === 'script')
+  assert.ok(thrown.ok)
   assert.match(thrown.diagnostics?.errors[0] ?? '', /private-error/)
+  assert.equal(thrown.diagnostics?.counts.errors, 1)
+  const popup = await run('<script>window.open("about:blank")</script>')
+  assert.equal(popup.diagnostics?.redirect?.by, 'popup')
+  // Same-site chunks with a query replay by path and normalized query. A chunk loaded
+  // at runtime that was not supplied is named for a second pass.
+  const chunk = await run('<script src="/chunk.js?v=1"></script>', {
+    scripts: [{ path: '/chunk.js?v=1', source: 'document.title="Chunk"' }],
+  })
+  assert.ok(chunk.ok && chunk.html.includes('<title>Chunk</title>'))
+  const lazy = await run(
+    '<script>const s=document.createElement("script");s.src="/lazy.js?x=2#a";document.head.append(s)</script>',
+  )
+  assert.ok(lazy.ok)
+  assert.deepEqual(lazy.diagnostics?.wanted, ['/lazy.js?x=2'])
+  const missing = await run('<script src="/missing.mjs"></script>')
+  assert.deepEqual(missing.diagnostics?.wanted, ['/missing.mjs'])
+  // A foreign script is never wanted, it stays an unserved request.
+  const foreign = await run('<script src="https://tracker.auditfixture/t.js"></script>')
+  assert.ok(foreign.ok && foreign.diagnostics?.wanted === undefined)
   const moved = await run('<script>location.href="/elsewhere?token=secret"</script>')
   assert.ok(!moved.ok && moved.reason === 'unsupported')
   assert.deepEqual(moved.diagnostics?.redirect, { to: origin + '/elsewhere', by: 'navigation' })
   const fetched = await run('<script>fetch("/api/data?key=1").catch(()=>{})</script>')
-  assert.ok(!fetched.ok)
+  assert.ok(fetched.ok)
   assert.deepEqual(fetched.diagnostics?.requests[0], {
     url: origin + '/api/data',
     type: 'connect-src',

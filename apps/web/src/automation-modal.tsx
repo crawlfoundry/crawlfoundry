@@ -353,6 +353,8 @@ export function AutomationModal({
   }
 
   const nextRun = preview?.nextDates[0] ?? null
+  // The cost section shows only a preview of the chosen tool, never an empty box.
+  const shown = preview && (preview.mode === 'quota') === isQuotaTool ? preview : null
   const activeRules = [evFinished, evFailed, evThreshold, evBudgetLow].filter(Boolean).length
   const monthCap = capPerMonthCents ?? 0
   const submitLabel = existing
@@ -691,188 +693,192 @@ export function AutomationModal({
           </section>
         </div>
 
-        <section className="auto-modal-cost" aria-label={t('autoSectionCostsQuota')}>
-          <h3>
-            <Icon name="wallet" />
-            {isQuotaTool ? t('autoTariffRules') : t('autoCosts')}
-            <small className="sub">
-              {preview?.mode === 'quota'
-                ? t('autoQuotaRule', { site: preview.siteLimit, account: preview.accountLimit })
-                : preview?.mode === 'cents' && preview.priceValidUntil
-                  ? t('autoPriceBinding', { date: displayDate(preview.priceValidUntil, locale) })
-                  : ''}
-            </small>
-          </h3>
-          {previewError && <Notice tone="amber" icon="warning" title={previewError} />}
-          {preview?.mode === 'quota' && (
-            <div className="auto-cost-grid">
-              <dl className="auto-cost-box">
-                <div>
-                  <dt>{t('autoQuotaSiteMonth', { domain: domain ?? site.domain })}</dt>
-                  <dd>
-                    {t('autoOfLimit', {
-                      used: preview.siteUsedThisMonth + preview.sitePlannedThisMonth,
-                      limit: preview.siteLimit,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('autoAccountQuota')}</dt>
-                  <dd>
-                    {t('autoOfLimit', {
-                      used: preview.accountUsedThisMonth + preview.accountPlannedThisMonth,
-                      limit: preview.accountLimit,
-                    })}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('autoThisScheduleMonth')}</dt>
-                  <dd>{t('autoRunsCount', { count: preview.thisScheduleRunsInMonth })}</dd>
-                </div>
-                <div>
-                  <dt>{t('autoPagesPerRun')}</dt>
-                  <dd>{maxPages}</dd>
-                </div>
-                <div className="is-total">
-                  <dt>{t('autoCosts')}</dt>
-                  <dd>{euroCents(0, locale)}</dd>
-                </div>
-              </dl>
-              <dl className="auto-cost-box">
-                <div className="is-meter">
-                  <dt>{t('autoSiteQuota')}</dt>
-                  <dd>
-                    <AutoMeter
-                      used={preview.siteUsedThisMonth}
-                      planned={preview.sitePlannedThisMonth}
-                      limit={preview.siteLimit}
-                    />
-                  </dd>
-                </div>
-                <div className="is-meter">
-                  <dt>{t('autoAccountQuota')}</dt>
-                  <dd>
-                    <AutoMeter
-                      used={preview.accountUsedThisMonth}
-                      planned={preview.accountPlannedThisMonth}
-                      limit={preview.accountLimit}
-                    />
-                  </dd>
-                </div>
-                <div className="is-total">
-                  <dt>{t('autoQuotaLeft')}</dt>
-                  <dd>
-                    {t('autoRunsCount', {
-                      count: Math.max(
-                        0,
-                        preview.siteLimit - preview.siteUsedThisMonth - preview.sitePlannedThisMonth,
-                      ),
-                    })}
-                  </dd>
-                </div>
-              </dl>
-              <dl className="auto-cost-box">
-                <div className="is-stack">
-                  <dt>{t('autoNextDates')}</dt>
-                  <dd>{dateChips(preview.nextDates)}</dd>
-                </div>
-                <div className="is-total">
-                  <dt>{t('autoIncludedTariff')}</dt>
-                  <dd>{euroCents(0, locale)}</dd>
-                </div>
-              </dl>
-            </div>
-          )}
-          {preview?.mode === 'cents' && (
-            <div className="auto-cost-grid">
-              <dl className="auto-cost-box">
-                <div>
-                  <dt>{t('autoPricePerRun')}</dt>
-                  <dd>{euroCents(preview.pricePerRunCents, locale)}</dd>
-                </div>
-                <div>
-                  <dt>{t('autoKeywordsMatched', { count: preview.itemCount })}</dt>
-                  <dd>{t('autoCachedFree', { count: preview.cachedCount })}</dd>
-                </div>
-                <div className="is-total">
-                  <dt>{t('autoMonthRuns', { count: preview.runsInMonth })}</dt>
-                  <dd>{euroCents(preview.thisScheduleMonthCents, locale)}</dd>
-                </div>
-              </dl>
-              <dl className="auto-cost-box">
-                <div>
-                  <dt>{t('autoCapPerMonth')}</dt>
-                  <dd>
-                    <span className="auto-field-tiny">
-                      <Field
-                        type="text"
-                        label={t('autoCapPerMonth')}
-                        value={capPerMonthRaw}
-                        maxLength={9}
-                        change={setCapPerMonthRaw}
+        {(shown || previewError || missingCaps) && (
+          <section className="auto-modal-cost" aria-label={t('autoSectionCostsQuota')}>
+            <h3>
+              <Icon name="wallet" />
+              {isQuotaTool ? t('autoTariffRules') : t('autoCosts')}
+              <small className="sub">
+                {shown?.mode === 'quota'
+                  ? t('autoQuotaRule', { site: shown.siteLimit, account: shown.accountLimit })
+                  : shown?.mode === 'cents' && shown.priceValidUntil
+                    ? t('autoPriceBinding', { date: displayDate(shown.priceValidUntil, locale) })
+                    : ''}
+              </small>
+            </h3>
+            {previewError && <Notice tone="amber" icon="warning" title={previewError} />}
+            {shown?.mode === 'quota' && (
+              <div className="auto-cost-grid">
+                <dl className="auto-cost-box">
+                  <div>
+                    <dt>{t('autoQuotaSiteMonth', { domain: domain ?? site.domain })}</dt>
+                    <dd>
+                      {t('autoQuotaOf', {
+                        used: shown.siteUsedThisMonth,
+                        planned: shown.sitePlannedThisMonth,
+                        limit: shown.siteLimit,
+                      })}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoAccountQuota')}</dt>
+                    <dd>
+                      {t('autoQuotaOf', {
+                        used: shown.accountUsedThisMonth,
+                        planned: shown.accountPlannedThisMonth,
+                        limit: shown.accountLimit,
+                      })}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoThisScheduleMonth')}</dt>
+                    <dd>{t('autoRunsCount', { count: shown.thisScheduleRunsInMonth })}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoPagesPerRun')}</dt>
+                    <dd>{maxPages}</dd>
+                  </div>
+                  <div className="is-total">
+                    <dt>{t('autoCosts')}</dt>
+                    <dd>{euroCents(0, locale)}</dd>
+                  </div>
+                </dl>
+                <dl className="auto-cost-box">
+                  <div className="is-meter">
+                    <dt>{t('autoSiteQuota')}</dt>
+                    <dd>
+                      <AutoMeter
+                        used={shown.siteUsedThisMonth}
+                        planned={shown.sitePlannedThisMonth}
+                        limit={shown.siteLimit}
                       />
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('autoCapPerRun')}</dt>
-                  <dd>
-                    <span className="auto-field-tiny">
-                      <Field
-                        type="text"
-                        label={t('autoCapPerRun')}
-                        value={capPerRunRaw}
-                        maxLength={9}
-                        change={setCapPerRunRaw}
+                    </dd>
+                  </div>
+                  <div className="is-meter">
+                    <dt>{t('autoAccountQuota')}</dt>
+                    <dd>
+                      <AutoMeter
+                        used={shown.accountUsedThisMonth}
+                        planned={shown.accountPlannedThisMonth}
+                        limit={shown.accountLimit}
                       />
-                    </span>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t('autoPayer')}</dt>
-                  <dd>{preview.payerName}</dd>
-                </div>
-                <div>
-                  <dt>{t('autoAvailable')}</dt>
-                  <dd>{euroCents(preview.availableCents, locale)}</dd>
-                </div>
-              </dl>
-              <dl className="auto-cost-box">
-                <div className="is-stack">
-                  <dt>{t('autoNextDates')}</dt>
-                  <dd>{dateChips(preview.nextDates)}</dd>
-                </div>
-                <div className="is-meter">
-                  <dt>
-                    {t('autoBudgetUsed', {
-                      spent: euroCents(preview.monthSpentCents, locale),
-                      planned: euroCents(preview.monthPlannedCents, locale),
-                    })}
-                  </dt>
-                  <dd>
-                    <AutoMeter
-                      used={preview.monthSpentCents}
-                      planned={preview.monthPlannedCents}
-                      limit={Math.max(1, monthCap)}
-                    />
-                  </dd>
-                </div>
-                <div className="is-total">
-                  <dt>
-                    {preview.exceedsMonthCap || preview.exceedsRunCap || preview.exceedsBalance
-                      ? t('autoBudgetWarn')
-                      : t('autoStaysUnderCap')}
-                  </dt>
-                  <dd>{euroCents(monthCap, locale)}</dd>
-                </div>
-              </dl>
-            </div>
-          )}
-          {preview?.mode === 'quota' && (preview.exceedsSiteQuota || preview.exceedsAccountQuota) && (
-            <Notice tone="amber" icon="warning" title={t('autoQuotaWarn')} />
-          )}
-          {missingCaps && <Notice tone="amber" icon="warning" title={t('autoCapsRequired')} />}
-        </section>
+                    </dd>
+                  </div>
+                  <div className="is-total">
+                    <dt>{t('autoQuotaLeft')}</dt>
+                    <dd>
+                      {t('autoRunsCount', {
+                        count: Math.max(
+                          0,
+                          shown.siteLimit - shown.siteUsedThisMonth - shown.sitePlannedThisMonth,
+                        ),
+                      })}
+                    </dd>
+                  </div>
+                </dl>
+                <dl className="auto-cost-box">
+                  <div className="is-stack">
+                    <dt>{t('autoNextDates')}</dt>
+                    <dd>{dateChips(shown.nextDates)}</dd>
+                  </div>
+                  <div className="is-total">
+                    <dt>{t('autoIncludedTariff')}</dt>
+                    <dd>{euroCents(0, locale)}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+            {shown?.mode === 'cents' && (
+              <div className="auto-cost-grid">
+                <dl className="auto-cost-box">
+                  <div>
+                    <dt>{t('autoPricePerRun')}</dt>
+                    <dd>{euroCents(shown.pricePerRunCents, locale)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoKeywordsMatched', { count: shown.itemCount })}</dt>
+                    <dd>{t('autoCachedFree', { count: shown.cachedCount })}</dd>
+                  </div>
+                  <div className="is-total">
+                    <dt>{t('autoMonthRuns', { count: shown.runsInMonth })}</dt>
+                    <dd>{euroCents(shown.thisScheduleMonthCents, locale)}</dd>
+                  </div>
+                </dl>
+                <dl className="auto-cost-box">
+                  <div>
+                    <dt>{t('autoCapPerMonth')}</dt>
+                    <dd>
+                      <span className="auto-field-tiny">
+                        <Field
+                          type="text"
+                          label={t('autoCapPerMonth')}
+                          value={capPerMonthRaw}
+                          maxLength={9}
+                          change={setCapPerMonthRaw}
+                        />
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoCapPerRun')}</dt>
+                    <dd>
+                      <span className="auto-field-tiny">
+                        <Field
+                          type="text"
+                          label={t('autoCapPerRun')}
+                          value={capPerRunRaw}
+                          maxLength={9}
+                          change={setCapPerRunRaw}
+                        />
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoPayer')}</dt>
+                    <dd>{shown.payerName}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('autoAvailable')}</dt>
+                    <dd>{euroCents(shown.availableCents, locale)}</dd>
+                  </div>
+                </dl>
+                <dl className="auto-cost-box">
+                  <div className="is-stack">
+                    <dt>{t('autoNextDates')}</dt>
+                    <dd>{dateChips(shown.nextDates)}</dd>
+                  </div>
+                  <div className="is-meter">
+                    <dt>
+                      {t('autoBudgetUsed', {
+                        spent: euroCents(shown.monthSpentCents, locale),
+                        planned: euroCents(shown.monthPlannedCents, locale),
+                      })}
+                    </dt>
+                    <dd>
+                      <AutoMeter
+                        used={shown.monthSpentCents}
+                        planned={shown.monthPlannedCents}
+                        limit={Math.max(1, monthCap)}
+                      />
+                    </dd>
+                  </div>
+                  <div className="is-total">
+                    <dt>
+                      {shown.exceedsMonthCap || shown.exceedsRunCap || shown.exceedsBalance
+                        ? t('autoBudgetWarn')
+                        : t('autoStaysUnderCap')}
+                    </dt>
+                    <dd>{euroCents(monthCap, locale)}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+            {shown?.mode === 'quota' && (shown.exceedsSiteQuota || shown.exceedsAccountQuota) && (
+              <Notice tone="amber" icon="warning" title={t('autoQuotaWarn')} />
+            )}
+            {missingCaps && <Notice tone="amber" icon="warning" title={t('autoCapsRequired')} />}
+          </section>
+        )}
 
         <footer className="auto-modal-foot">
           <span className="sub auto-inline-gap">

@@ -148,6 +148,12 @@ export async function createApp(options: ServerOptions) {
     return problem(c, error)
   })
   app.notFound((c) => problem(c, new Fault('not_found')))
+  // A session renewed while answering this request extends the browser cookie too.
+  app.use('*', async (c, next) => {
+    await next()
+    for (const cookie of auth.renewed(c.req.raw.headers))
+      c.header('Set-Cookie', cookie, { append: true })
+  })
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     c.header('X-Crawl-Release', release)

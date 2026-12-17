@@ -17,6 +17,7 @@ const auth: Sessions = {
   login: () => Promise.resolve([]),
   logout: () => Promise.resolve([]),
   actor: () => Promise.reject(new Fault('unauthorized')),
+  renewed: () => [],
   close: () => Promise.resolve(),
 }
 

@@ -35,6 +35,19 @@ export const auditStatisticsMessages = {
   asDepthUnreachable: ['Nicht erreichbar', 'Unreachable'],
   asErrorsWarnings: ['Fehler und Warnungen je Lauf', 'Errors and warnings per run'],
   asFixFirst: ['Zuerst beheben', 'Fix first'],
+  asFresh: ['neu geprüft', 'newly checked'],
+  asFreshHint: [
+    'Der Vorlauf hat diese Regel noch nicht geprüft. Kein Vergleich.',
+    'The previous run did not check this rule yet. No comparison.',
+  ],
+  asFreshRules: [
+    '{count, plural, one {# Regel neu geprüft} other {# Regeln neu geprüft}}',
+    '{count, plural, one {# rule newly checked} other {# rules newly checked}}',
+  ],
+  asFreshLeftOut: [
+    'Ohne {count, plural, one {# neu geprüfte Regel} other {# neu geprüfte Regeln}}',
+    'Without {count, plural, one {# newly checked rule} other {# newly checked rules}}',
+  ],
   asAffected: ['{count} betroffen', '{count} affected'],
   asNoIssues: ['Keine offenen Probleme', 'No open issues'],
   asCategories: ['Probleme nach Kategorie', 'Issues by category'],

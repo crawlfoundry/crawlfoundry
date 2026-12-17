@@ -1,19 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import type { FetchPage, Fetched, Permit } from '@crawlfoundry/contracts/fetch'
-import {
-  type Renderer,
-  type RenderFailure,
-  type RenderInput,
-  RenderResult,
-} from '@crawlfoundry/contracts/render'
-import { collect, scriptPaths, type Discovery } from '@crawlfoundry/core/worker'
+import { type Renderer, type RenderFailure, RenderResult } from '@crawlfoundry/contracts/render'
+import { collect, type Discovery } from '@crawlfoundry/core/worker'
+import { RenderDenied, renderParallel, scriptSupply } from './render-crawl.ts'
 
-// Pages handed to the renderer at the same time by one run. The renderer still
-// limits each run to its own share of tabs and serves runs in turn.
-export function renderParallel(value = process.env.CF_RENDER_PARALLEL) {
-  const n = Number(value)
-  return Number.isSafeInteger(n) && n >= 1 && n <= 16 ? n : 4
-}
+export { renderParallel }
 
 // One crawl and one page budget. Reuse the original documents if the optional
 // service fails, never a mix of DOM and HTML presented as one measurement.
@@ -28,8 +19,6 @@ export async function collectRendered(
   discovery?: Discovery,
 ) {
   const docs = new Map<string, Fetched>()
-  // Each script is fetched once per run, also when parallel pages need it at once.
-  const assets = new Map<string, Promise<Fetched>>()
   // A random scope per run keeps the renderer's script cache apart from every other run.
   const scope = randomBytes(18).toString('base64url')
   let requests = 0
@@ -52,6 +41,8 @@ export async function collectRendered(
   // Up to 30 seconds per page for the renderer and its script requests, as in auditRunBudget().
   const budget = AbortSignal.any([signal, AbortSignal.timeout(25_000 + 30_000 * limit)])
   let ready = false
+  // Each script is fetched once per run, also when parallel pages need it at once.
+  const supply = scriptSupply(origin, run, fetch, budget)
   const dom: FetchPage = async (job, signal) => {
     const reply = await html(job, signal)
     if (!reply.ok || reply.status !== 200) return reply
@@ -61,52 +52,32 @@ export async function collectRendered(
       ready = await renderer.ready(budget).catch(() => false)
       if (!ready) return stop('unavailable')
     }
-    let paths
+    // Same-site scripts with their query, each fetched once per run. A failed or
+    // foreign script no longer fails the page, the renderer reports it as unserved.
+    let scripts
     try {
-      paths = scriptPaths(reply.html, origin, reply.path)
-    } catch {
-      return stop('oversize')
-    }
-    if (!paths) return stop('unsupported')
-    const scripts: RenderInput['scripts'] = []
-    for (const path of paths) {
-      if (budget.aborted) return stop('timeout')
-      let pending = assets.get(path)
-      if (!pending) {
-        pending = fetch({ origin, run, path, resource: 'script' }, budget)
-        assets.set(path, pending)
-      }
-      const file = await pending
-      signal.throwIfAborted()
-      if (!file.ok || file.status !== 200 || file.path !== path || file.redirects !== 0) {
-        if (!(await canFetch())) return denied
-        return stop(
-          budget.aborted
-            ? 'timeout'
-            : !file.ok && file.reason === 'oversize'
-              ? 'oversize'
-              : 'unsupported',
-        )
-      }
-      scripts.push({ path, source: file.html })
+      scripts = (await supply.scripts(reply.html, reply.path)).scripts
+    } catch (error) {
+      if (error instanceof RenderDenied || !(await canFetch())) return denied
+      return stop(budget.aborted ? 'timeout' : 'oversize')
     }
     if (!(await canFetch())) return denied
     signal.throwIfAborted()
     if (budget.aborted) return stop('timeout')
-    try {
-      const result = RenderResult.parse(
-        await renderer.render(
-          {
-            origin,
-            path: reply.path,
-            html: reply.html,
-            csp: reply.csp,
-            scope,
-            scripts,
-          },
-          budget,
-        ),
+    const page = (list: typeof scripts) =>
+      renderer.render(
+        { origin, path: reply.path, html: reply.html, csp: reply.csp, scope, scripts: list },
+        budget,
       )
+    try {
+      let result = RenderResult.parse(await page(scripts))
+      // Chunks the page loaded at runtime: fetch them once and render again.
+      const wanted = result.ok ? (result.diagnostics?.wanted ?? []) : []
+      if (wanted.length) {
+        supply.learn(wanted)
+        const more = (await supply.scripts(reply.html, reply.path, wanted)).scripts
+        if (more.length > scripts.length) result = RenderResult.parse(await page(more))
+      }
       if (!result.ok) return stop(result.reason)
       if (!result.html.trim()) return stop('unsupported')
       if (budget.aborted) return stop('timeout')

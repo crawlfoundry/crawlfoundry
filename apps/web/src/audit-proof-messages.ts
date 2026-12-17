@@ -271,6 +271,20 @@ export const auditProofMessages = {
     'Language version points to a canonicalized page',
   ],
   dom_large: ['Sehr großes Dokument', 'Very large document'],
+  rendered_content_delta: [
+    'Hauptinhalt erst nach JavaScript',
+    'Main content appears only after JavaScript',
+  ],
+  rendered_metadata_delta: [
+    'JavaScript ändert Titel, Canonical oder Robots',
+    'JavaScript changes title, canonical or robots',
+  ],
+  rendered_links_delta: [
+    'Interne Links erst nach JavaScript',
+    'Internal links appear only after JavaScript',
+  ],
+  render_script_error: ['Skriptfehler beim Rendern', 'Script errors while rendering'],
+  render_resource_blocked: ['robots.txt sperrt nötige Skripte', 'robots.txt blocks required scripts'],
   auWhy_title_long: [
     'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
     'Long titles are often cut in search results. Important terms at the end are then lost.',
@@ -494,6 +508,26 @@ export const auditProofMessages = {
   auWhy_dom_large: [
     'Viele Elemente verlangsamen Aufbau und Interaktion im Browser, besonders auf Smartphones.',
     'Many elements slow down rendering and interaction in the browser, especially on phones.',
+  ],
+  auWhy_rendered_content_delta: [
+    'Suchmaschinen rendern JavaScript erst später und nicht immer. KI-Crawler lesen meist nur das HTML. Text, der erst im Browser entsteht, wird dann spät oder gar nicht gefunden.',
+    'Search engines render JavaScript later and not always. AI crawlers mostly read only the HTML. Text created in the browser is then found late or not at all.',
+  ],
+  auWhy_rendered_metadata_delta: [
+    'Suchmaschinen lesen Titel, Canonical und Robots zuerst im HTML. Ändert ein Skript sie, wirken widersprüchliche Signale. Ein noindex im HTML kann das Rendern sogar ganz verhindern.',
+    'Search engines read title, canonical and robots in the HTML first. When a script changes them, the signals contradict each other. A noindex in the HTML can even prevent rendering.',
+  ],
+  auWhy_rendered_links_delta: [
+    'Links, die erst ein Skript erzeugt, entdecken Crawler später oder nicht. Seiten dahinter werden dann langsamer gefunden und erhalten weniger interne Stärke.',
+    'Crawlers discover links created by scripts later or not at all. Pages behind them are found more slowly and receive less internal strength.',
+  ],
+  auWhy_render_script_error: [
+    'Ein Fehler beim Rendern kann Inhalte, Links oder Metadaten unvollständig lassen. Suchmaschinen sehen dann eine andere Seite als Besucher.',
+    'An error while rendering can leave content, links or metadata incomplete. Search engines then see a different page than visitors.',
+  ],
+  auWhy_render_resource_blocked: [
+    'Suchmaschinen halten sich auch beim Rendern an robots.txt. Gesperrte Skripte fehlen ihnen, und die Seite kann für sie leer oder kaputt aussehen.',
+    'Search engines follow robots.txt while rendering too. Blocked scripts are missing for them, and the page can look empty or broken.',
   ],
   auWhat_title_long: [
     'Der Seitentitel hat mehr als {titleMax, number} Zeichen. Die Zeichenzahl allein beweist keine Kürzung.',
@@ -719,6 +753,26 @@ export const auditProofMessages = {
     'Das HTML enthält mehr als {elements, number} Elemente.',
     'The HTML contains more than {elements, number} elements.',
   ],
+  auWhat_rendered_content_delta: [
+    'Nach dem Rendern zeigt die Seite deutlich mehr Text oder erst dann eine H1 als im HTML der Serverantwort.',
+    'After rendering, the page shows clearly more text, or only then an H1, than the HTML of the server response.',
+  ],
+  auWhat_rendered_metadata_delta: [
+    'Titel, Canonical oder Robots-Angabe unterscheiden sich zwischen HTML und gerenderter Seite, oder ein Skript leitet weiter.',
+    'Title, canonical or robots directive differ between the HTML and the rendered page, or a script redirects.',
+  ],
+  auWhat_rendered_links_delta: [
+    'Die gerenderte Seite enthält interne Links, die im HTML der Serverantwort fehlen.',
+    'The rendered page contains internal links that are missing from the HTML of the server response.',
+  ],
+  auWhat_render_script_error: [
+    'Beim Rendern traten unbehandelte Skriptfehler oder Hydrationswarnungen auf.',
+    'Uncaught script errors or hydration warnings occurred while rendering.',
+  ],
+  auWhat_render_resource_blocked: [
+    'robots.txt verbietet den Abruf eigener Skripte, die die Seite einbindet.',
+    'robots.txt forbids fetching own scripts the page includes.',
+  ],
   fix_title_long: [
     'Kürze den Titel und stelle die wichtigsten Begriffe an den Anfang.',
     'Shorten the title and put the most important terms first.',
@@ -937,6 +991,26 @@ export const auditProofMessages = {
     'Reduziere die Zahl der HTML-Elemente, etwa durch seitenweises Laden langer Listen.',
     'Reduce the number of HTML elements, for example by loading long lists in pages.',
   ],
+  fix_rendered_content_delta: [
+    'Liefere Haupttext und H1 schon im HTML aus, etwa mit serverseitigem Rendern oder statischer Erzeugung.',
+    'Deliver the main text and the H1 in the HTML response, for example with server-side rendering or static generation.',
+  ],
+  fix_rendered_metadata_delta: [
+    'Liefere Titel, Canonical und Robots-Angabe endgültig im HTML aus und lass Skripte sie nicht ändern.',
+    'Send the final title, canonical link and robots directive in the HTML response and keep scripts from changing them.',
+  ],
+  fix_rendered_links_delta: [
+    'Gib Navigation und Inhaltslinks als <a href>-Elemente schon im HTML aus.',
+    'Render navigation and content links as <a href> elements in the HTML response.',
+  ],
+  fix_render_script_error: [
+    'Behebe die Skriptfehler und Hydrationswarnungen, damit die Seite ohne Interaktion vollständig rendert.',
+    'Fix the uncaught errors and hydration warnings so the page renders completely without user interaction.',
+  ],
+  fix_render_resource_blocked: [
+    'Erlaube Crawlern in robots.txt den Abruf der JavaScript-Dateien der Website.',
+    'Allow crawlers to fetch the JavaScript files of the website in robots.txt.',
+  ],
   auObsTitleChars: ['Zeichen im Titel', 'Characters in title'],
   auObsDescriptionChars: ['Zeichen in der Beschreibung', 'Characters in description'],
   auObsTitleHeading: ['Titel gleich H1', 'Title equals H1'],
@@ -989,6 +1063,11 @@ export const auditProofMessages = {
     'Language targets with another canonical',
   ],
   auObsElements: ['Elemente im HTML', 'Elements in the HTML'],
+  auObsRenderWords: ['Wörter erst nach Rendern', 'Words only after rendering'],
+  auObsRenderMeta: ['Metadaten geändert', 'Metadata changed'],
+  auObsRenderLinks: ['Links erst nach Rendern', 'Links only after rendering'],
+  auObsRenderErrors: ['Skriptfehler', 'Script errors'],
+  auObsRenderBlocked: ['Gesperrte Skripte', 'Blocked scripts'],
   auMilliseconds: ['{count, number} ms', '{count, number} ms'],
   auExternalTitle: ['Externe Linkziele', 'External link targets'],
   auExternal_broken: ['Defekt', 'Broken'],

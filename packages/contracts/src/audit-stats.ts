@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
 import { AuditSummary, RunRetention } from './audit.ts'
 import { CrawlPath } from './fetch.ts'
-import { RepeatedLink, Rule, ruleSeverity } from './evidence.ts'
+import { RepeatedLink, Rule, ruleLevel, ruleSeverity, ruleVersion } from './evidence.ts'
 
 const amount = z.int().nonnegative()
 const share = z.int().min(0).max(100)
@@ -191,9 +191,155 @@ export function runHealth(
   const burden = Math.min(1, 0.08 * share(affected) + 0.22 * share(warned) + 0.7 * share(errors))
   return Math.min(affected ? 99 : 100, Math.round(100 * (1 - burden)))
 }
-// The rule-free part of the stored counts is enough for every trend.
-export const TrendStats = RunStats.omit({ rules: true })
+// The stored counts of a trend point. Rule counts are present from servers that
+// compare runs over the rules both checked (ruleComparable).
+export const TrendStats = RunStats.extend({ rules: RunStats.shape.rules.optional() })
 export type TrendStats = z.infer<typeof TrendStats>
+
+// Mirror of data.rule_matches (its latest definition): whether two rule sets check a
+// rule the same way. Runs of the same rule set always compare. Each group names the
+// first and last rule set that check its rules alike, the current set by default.
+// tests/fast/audit-notice-phase.test.ts keeps it equal to the SQL function.
+const comparableRules: [first: number, last: number, rules: string[]][] = [
+  [
+    2,
+    ruleVersion,
+    [
+      'title_missing',
+      'title_multiple',
+      'heading_missing',
+      'heading_multiple',
+      'description_missing',
+      'description_multiple',
+      'language_missing',
+      'alt_missing',
+      'canonical_multiple',
+      'http_error',
+    ],
+  ],
+  [3, ruleVersion, ['noindex', 'jsonld_malformed']],
+  [
+    4,
+    ruleVersion,
+    [
+      'canonical_target',
+      'hreflang_target',
+      'hreflang_return',
+      'title_duplicate',
+      'description_duplicate',
+      'heading_duplicate',
+      'content_duplicate',
+      'redirect_chain',
+      'meta_refresh',
+    ],
+  ],
+  [4, 5, ['content_thin']],
+  [
+    6,
+    ruleVersion,
+    ['content_thin', 'link_broken', 'link_redirect', 'link_noindex', 'link_canonical', 'link_nofollow'],
+  ],
+  [
+    5,
+    ruleVersion,
+    [
+      'title_long',
+      'title_short',
+      'description_long',
+      'description_short',
+      'title_heading_same',
+      'text_encoding',
+      'robots_nofollow',
+      'canonical_missing',
+      'hreflang_invalid',
+      'hreflang_self',
+      'sitemap_noindex',
+      'sitemap_canonical',
+      'html_large',
+      'anchor_empty',
+      'anchor_generic',
+      'anchor_conflict',
+      'link_body_missing',
+      'links_orphan',
+      'links_weak',
+      'image_unsized',
+      'mixed_content',
+      'form_insecure',
+      'link_script',
+      'structured_fields',
+      'structured_untyped',
+    ],
+  ],
+  [
+    9,
+    ruleVersion,
+    [
+      'hsts_missing',
+      'security_headers',
+      'response_slow',
+      'response_very_slow',
+      'viewport_missing',
+      'links_dead_end',
+      'content_short',
+      'content_script_only',
+    ],
+  ],
+  [
+    10,
+    ruleVersion,
+    [
+      'external_link_broken',
+      'external_link_redirect',
+      'external_link_insecure',
+      'external_anchor_empty',
+      'link_environment',
+      'link_redirect_broken',
+      'link_self',
+      'links_navigation_only',
+      'depth_high',
+      'sitemap_redirect',
+      'sitemap_error',
+      'sitemap_blocked',
+      'sitemap_unreadable',
+      'hreflang_duplicate',
+      'hreflang_default',
+      'hreflang_canonical',
+      'dom_large',
+      'sitemap_missing',
+    ],
+  ],
+]
+export function ruleComparable(
+  earlier: number | null | undefined,
+  later: number | null | undefined,
+  rule: string,
+) {
+  if (earlier == null || later == null) return false
+  return (
+    earlier === later ||
+    comparableRules.some(
+      ([first, last, rules]) =>
+        Math.min(earlier, later) >= first && Math.max(earlier, later) <= last && rules.includes(rule),
+    )
+  )
+}
+export type LevelCounts = { error: number; warning: number; notice: number }
+// Findings per display level of stored rule counts: errors, warnings and notices
+// (ruleLevel). Notices are stored as warnings. `keep` limits the rules, for example
+// to those two runs checked alike. Unknown keys of a newer rule set are skipped.
+export function levelCounts(
+  rules: Record<string, number> | undefined,
+  keep: (rule: Rule) => boolean = () => true,
+): LevelCounts {
+  const counts = { error: 0, warning: 0, notice: 0 }
+  for (const [key, count] of Object.entries(rules ?? {})) {
+    const rule = Rule.safeParse(key).data
+    if (!rule || !keep(rule)) continue
+    const level = ruleLevel(rule)
+    counts[level === 'info' ? 'notice' : level] += count
+  }
+  return counts
+}
 
 export const RunPoint = AuditSummary.pick({
   auditId: true,
@@ -210,6 +356,8 @@ export const RunPoint = AuditSummary.pick({
   details: z.boolean(),
   // full, reduced (no single links) or none. Absent before audit_retention_tiers.sql.
   retention: RunRetention.optional(),
+  // The rule set of the run. Absent from a server before audit_notice_phase.sql.
+  ruleVersion: z.int().min(1).max(999).nullable().optional(),
   stats: TrendStats.nullable(),
 })
 export type RunPoint = z.infer<typeof RunPoint>

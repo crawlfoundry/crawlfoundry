@@ -47,7 +47,7 @@ function DomainForm({
   const target = candidate(text, []).domain
   return (
     <div className="stack compact">
-      <Panel className="feature-search">
+      <Panel className="query-box">
         <form
           className="do-search"
           role="search"

@@ -2,7 +2,7 @@
 
 [Deutsch](de/renderer.md) · [Installation](installation.md) · [Network boundary](https-egress.md) · [Design decision](adr/0006-rendering.md)
 
-Standard HTTPS audits read the original HTML. For a site that creates titles, headings or links in the browser, you can add a local Chromium service. It has no network connection. The existing fetch gateway reads the approved pages and scripts. No external rendering account or per-page purchase is involved. Allow for the host's own CPU, memory, bandwidth and maintenance costs.
+Standard HTTPS audits read the original HTML. A [site crawl](#rendering-inside-a-site-crawl) can also render a sample of its pages when the service is enabled. For a site that creates titles, headings or links in the browser, you can add a local Chromium service. It has no network connection. The existing fetch gateway reads the approved pages and scripts. No external rendering account or per-page purchase is involved. Allow for the host's own CPU, memory, bandwidth and maintenance costs.
 
 ## Build and enable
 
@@ -32,10 +32,24 @@ Audit pages keep their 15-second deadline. The startup retry never applies to th
 
 On the approved website, start an interactive public HTTPS audit, select JavaScript and confirm the scope. Check the source label and a known heading or link that only appears after script execution. Run the normal HTML audit separately if you need the original markup. Compare like sources. Scheduled checks, exports, previews and private labs keep their original modes.
 
-- Each JavaScript audit can inspect up to ten pages. The overall budget is 30 seconds plus 30 seconds per page. Rendering has 25 seconds plus 30 seconds per page and 15 seconds per page load. The service renders several pages at once. Every page gets its own browser context, which is closed afterwards, so cookies, storage and caches never reach another page or run.
-- Inline code and up to four distinct same-origin script paths per page can run under the site's content security policy and a stricter local policy. Script files must be explicit in the initial document, served as JavaScript and end in `.js` or `.mjs`. Redirects and query strings are excluded. Scripts shared between pages are retrieved once per job and sent to the service once. Later pages refer to them by content hash. The service keeps them in memory for this job only. Each document, script and resulting DOM is limited to 512 KiB.
+- Each JavaScript audit can inspect up to 50 pages. The overall budget is 30 seconds plus 30 seconds per page. Rendering has 25 seconds plus 30 seconds per page and 15 seconds per page load. The service renders several pages at once. Every page gets its own browser context, which is closed afterwards, so cookies, storage and caches never reach another page or run.
+- Inline code and up to 48 distinct same-site script paths per page can run under the site's content security policy and a stricter local policy. Script files are served as JavaScript and end in `.js` or `.mjs`. A query string such as `?v=7` is allowed. Chunks a page loads at runtime are fetched through the gateway and the page renders once more with them. Redirects are excluded. Scripts shared between pages are retrieved once per job and sent to the service once. Later pages refer to them by content hash. The service keeps them in memory for this job only. Each document and resulting DOM is limited to 512 KiB, each script to 2 MiB and all scripts of one page to 8 MiB.
 - The gateway applies the existing access, IP, rate and robots checks. The browser only replays supplied files. It cannot reach the internet, the app or the database. It receives no account credentials. Neither the raw page nor the JavaScript nor the rendered DOM is stored as an audit snapshot.
-- Third-party bundles, additional API calls, frames, service workers and downloads are outside this scope. Some single-page apps cannot be evaluated this way. An early stable DOM can miss later changes. The check assesses content. It does not measure layout or loading speed.
+- Scripts of other hosts, tracking and ad hosts, additional API calls, frames, service workers and downloads are outside this scope. A blocked or failing script no longer fails the page. It is reported as a finding (`render_resource_blocked`, `render_script_error`) and the page keeps the DOM it reached. Some single-page apps cannot be evaluated this way. An early stable DOM can miss later changes. The check assesses content. It does not measure layout or loading speed.
+
+## Rendering inside a site crawl
+
+A confirmed public HTML site crawl can render pages while it crawls. The crawl dialog offers three choices once the service is enabled.
+
+- **Automatic per template** (default): the worker groups pages by path pattern and by a structural fingerprint of the raw HTML. It renders three pages of each template and compares title, robots, canonical, H1, text, links and structured data. If one sample differs clearly, every page of the template renders within the budget. Pages that are obviously client-rendered, such as an empty app root or a noscript hint, render at once. About 5 % of the remaining pages render as a deterministic control sample.
+- **All pages**: every page renders, up to the page limit of the crawl.
+- **Off**: the crawl stays HTML-only.
+
+Each page keeps its raw HTML facts. The audit stores only the rendered values that differ, why the page rendered and diagnostics. The run summary lists each template with its decision and reasons. Rule set 11 adds five findings: `rendered_content_delta`, `rendered_metadata_delta`, `rendered_links_delta`, `render_script_error` and `render_resource_blocked`. They compare only with runs of rule set 11 or later.
+
+A run renders at most `CF_RENDER_PARALLEL` pages at once (default 4) and at most `CF_RENDER_RUN_MINUTES` minutes (default 50). Templates found late render after the crawl within the same budget. A busy service halves the run's width and the worker waits for `Retry-After`. When the budget ends, the summary reads **Partly rendered** and the remaining pages keep their HTML result. A run continued after a restart does not render the pages it replays from its journal.
+
+Measured on a developer machine with four tabs and the stored corpora of crawlfoundry.com (57 pages) and matthiasramahi.de (60 pages): rendering every page reached 275 to 500 pages per minute and no page failed, against 17.5 % and 100 % failures with the previous script rules. Automatic mode rendered 33 and 27 pages. With deviations built into one template, it missed 1 of 19 changed pages. With single changed pages spread over templates, it missed 3 of 6.
 
 ## Capacity, fairness and several instances
 

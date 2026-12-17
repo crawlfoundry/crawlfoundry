@@ -110,7 +110,7 @@ export function localRenderer(
       )
       return (await Promise.all(checks)).some(Boolean)
     },
-    async render(input, signal) {
+    render: (async (input: RenderInput, signal: AbortSignal, patience?: number) => {
       const page = RenderInput.parse(input)
       const scope = page.scope
       const scripts = page.scripts.map((s) => ({
@@ -130,9 +130,12 @@ export function localRenderer(
           ),
         })
       if (Buffer.byteLength(wire('', true)) > inputBytes) return { ok: false, reason: 'oversize' }
+      const patienceEnd = Date.now() + (patience ?? renderBusyMs)
       const first = scope ? parseInt(sha256(scope).slice(0, 8), 16) % list.length : 0
       const order = list.map((_, i) => list[(first + i) % list.length] ?? '')
-      const until = AbortSignal.any([signal, AbortSignal.timeout(renderBusyMs)])
+      const patient = AbortSignal.timeout(patience ?? renderBusyMs)
+      const until = AbortSignal.any([signal, patient])
+      let retryAfter = 1
       const fail = (): RenderResult => ({
         ok: false,
         reason: signal.aborted ? 'timeout' : 'unavailable',
@@ -155,7 +158,11 @@ export function localRenderer(
           if (reply.status === 'failed' || reply.status === 409)
             return deadline.aborted ? { ok: false, reason: 'timeout' } : fail()
           wait = Math.min(wait, reply.retryAfter)
+          retryAfter = wait
         }
+        // The caller takes back its parallel pages instead of waiting here.
+        if (patience !== undefined && Date.now() + wait * 1000 > patienceEnd)
+          return { ok: false, reason: 'busy', retryAfter }
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, wait * 1000)
           until.addEventListener(
@@ -167,8 +174,11 @@ export function localRenderer(
             { once: true },
           )
         })
-        if (until.aborted) return fail()
+        if (until.aborted)
+          return patience !== undefined && patient.aborted && !signal.aborted
+            ? { ok: false, reason: 'busy', retryAfter }
+            : fail()
       }
-    },
+    }) as Renderer['render'],
   }
 }

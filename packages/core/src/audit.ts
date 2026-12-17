@@ -393,7 +393,9 @@ export async function startPublicAudit(
 export function siteCrawlStatus(db: Database, actor: Principal, site: WorkspaceId) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return workspaceQuery(db, actor, WorkspaceId.parse(site), SiteCrawlStatus, (tx, s) =>
-    admissions.siteCrawlStatus(tx, s),
+    admissions
+      .siteCrawlStatus(tx, s)
+      .then((status) => (renderingEnabled() ? { ...status, rendering: true as const } : status)),
   )
 }
 // One click crawl of the website stored in the workspace (ADR 0008). A member with
@@ -411,7 +413,9 @@ export async function startSiteCrawl(
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const id = WorkspaceId.parse(site)
   const request = RequestKey.parse(key)
-  const { pageLimit, scope, crawl, urls } = SiteCrawl.parse(body)
+  const { pageLimit, scope, crawl, urls, rendering } = SiteCrawl.parse(body)
+  // Rule set 11. Samples per template unless the member chose every page or none.
+  if (rendering === 'all' && !renderingEnabled()) throw new Fault('unavailable')
   const input = AuditJobInput.parse({
     mode: 'http',
     pageLimit,
@@ -421,6 +425,7 @@ export async function startSiteCrawl(
     ...(scope && { scope }),
     ...(crawl && { crawl }),
     ...(urls && { urls }),
+    ...(rendering && rendering !== 'auto' && { rendering }),
   })
   const consent = { maximum: 0, priceVersion: 1 }
   const hash = digest('site-crawl')

@@ -34,6 +34,7 @@ import { pageSignals } from './page-relations.ts'
 import { contentStats } from './content-stats.ts'
 import { structuredData } from './structured.ts'
 import { attr, technicalFacts } from './technical.ts'
+import { eleven } from './render-rules.ts'
 
 function children(node: Tree.Node, stack: Tree.Node[]) {
   if ('childNodes' in node)
@@ -348,10 +349,14 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (version >= 5) depth(f, add)
   if (version >= 9) nine(f, add, version)
   if (version >= 10) ten(f, add)
+  if (version >= 11) eleven(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
-export function scriptPaths(html: string, origin: string, path: string) {
+// Same-site scripts in document order with their normalized query, at most
+// scriptLimit. Scripts of other hosts, data: addresses and paths with a secret are
+// left out: the renderer reports them as unserved and the page still renders.
+export function scriptPaths(html: string, origin: string, path: string): string[] {
   const nodes = elements(parse(html))
   const base = nodes.find((e) => e.tagName === 'base' && attr(e, 'href'))
   const resolved = base ? localLink(attr(base, 'href') ?? '', origin, path) : path
@@ -367,10 +372,10 @@ export function scriptPaths(html: string, origin: string, path: string) {
     if (type && type !== 'module' && !/^(application|text)\/(java|ecma)script$/.test(type)) continue
     const src = attr(node, 'src')
     if (!src) continue
-    const local = resolved && localLink(src, origin, resolved)
-    if (!local || !/\.m?js$/i.test(local)) return
+    const local = resolved && pageLink(src, origin, resolved)
+    if (!local || !/\.m?js$/i.test(pathOnly(local))) continue
     scripts.add(local)
-    if (scripts.size > scriptLimit) return
+    if (scripts.size >= scriptLimit) break
   }
   return [...scripts]
 }

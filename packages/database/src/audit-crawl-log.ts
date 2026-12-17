@@ -54,6 +54,7 @@ export async function live(tx: Tx, s: Scope, id: OperationId, now = Date.now()) 
     outcomes: pulse?.outcomes ?? null,
     series: pulse?.series ?? null,
     updatedAt: pulse?.at ?? null,
+    ...(pulse?.external && { external: pulse.external }),
   })
 }
 

@@ -12,6 +12,7 @@ import {
   isBlocked,
   optionalPages,
   pageTitles,
+  jobsArea,
   type Route,
 } from './context.ts'
 import { Appearance } from './login.tsx'
@@ -202,7 +203,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="dashboard"
           title={t('dashboard')}
-          active={path === '/dashboard' && search.ansicht !== 'jobs' && search.ansicht !== 'planned'}
+          active={path === '/dashboard' && !jobsArea(search.ansicht)}
           onClick={() => link('dashboard')}
         >
           {t('dashboard')}
@@ -211,7 +212,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="jobs"
           title={t('allJobs')}
-          active={path === '/dashboard' && (search.ansicht === 'jobs' || search.ansicht === 'planned')}
+          active={path === '/dashboard' && jobsArea(search.ansicht)}
           onClick={() => link('jobs')}
         >
           {t('allJobs')}
@@ -443,7 +444,7 @@ export function AccountLayout({ children }: { children: ReactNode }) {
       ? groups[0]
       : undefined
   return (
-    <div className="shell session-shell">
+    <div className={'shell session-shell' + (page.path === '/tools' ? ' tools-shell' : '')}>
       <div className="body">
         <header className="top">
           <Brand home={() => go('/dashboard')} />
@@ -564,7 +565,7 @@ export function Layout({ children }: { children: ReactNode }) {
             ) : path === '/tools' ? (
               t('tools')
             ) : dash ? (
-              t(search.ansicht === 'jobs' || search.ansicht === 'planned' ? 'allJobs' : 'dashboard')
+              t(jobsArea(search.ansicht) ? 'allJobs' : 'dashboard')
             ) : (
               <>
                 <Button
@@ -661,7 +662,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="dashboard"
-          active={dash && search.ansicht !== 'jobs' && search.ansicht !== 'planned'}
+          active={dash && !jobsArea(search.ansicht)}
           onClick={() => go('/dashboard')}
         >
           {t('dashboard')}
@@ -669,7 +670,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="jobs"
-          active={dash && (search.ansicht === 'jobs' || search.ansicht === 'planned')}
+          active={dash && jobsArea(search.ansicht)}
           onClick={() => go('/dashboard', { ansicht: 'jobs' })}
         >
           {t('jobs')}

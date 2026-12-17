@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { ExportAnalysis, CrawlData } from '@crawlfoundry/contracts/evidence'
+import { ExportAnalysis, CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
 import { OperationId } from '@crawlfoundry/contracts/access'
 import { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -265,6 +265,8 @@ export async function publish(
   crawl?: CrawlLog,
   // Derives click depth, click path and authority once per run.
   links?: DeriveLinks,
+  // Rule set 11. How the site crawl rendered its pages. See data.store_render.
+  render?: RenderSummary,
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
@@ -309,6 +311,14 @@ export async function publish(
     await tx
       .transaction((inner) =>
         inner.execute(sql`SELECT data.store_crawl(${lease.id},${JSON.stringify(crawl)}::jsonb)`),
+      )
+      .catch(() => undefined)
+  // The render summary is secondary like the log. Per-page differences are page facts.
+  const summary = render && RenderSummary.safeParse(render).data
+  if (details && summary && !interrupted)
+    await tx
+      .transaction((inner) =>
+        inner.execute(sql`SELECT data.store_render(${lease.id},${JSON.stringify(summary)}::jsonb)`),
       )
       .catch(() => undefined)
   await tx.execute(

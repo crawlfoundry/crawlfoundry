@@ -10,6 +10,7 @@
     "./targets": "./src/gateway/targets.ts",
     "./bridge": "./src/gateway/bridge.ts",
     "./render-client": "./src/render-client.ts",
+    "./render-crawl": "./src/render-crawl.ts",
     "./fetch-client": "./src/fetch-client.ts",
     "./robots": "./src/gateway/robots.ts",
     "./sample": "./src/sample.ts",

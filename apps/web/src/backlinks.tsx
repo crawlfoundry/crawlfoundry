@@ -167,7 +167,7 @@ function Command({
   const active = scope && scopes.includes(scope) ? scope : (scopes[0] ?? 'domain')
   return (
     <div className="stack compact bl-search">
-      <Panel className="feature-search bl-command">
+      <Panel className="query-box">
         <form
           className="bl-query"
           onSubmit={(event) => {

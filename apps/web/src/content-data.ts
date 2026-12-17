@@ -134,6 +134,11 @@ const rank: Record<Rule, number> = {
   hreflang_default: 75,
   dom_large: 76,
   link_self: 77,
+  rendered_metadata_delta: 78,
+  rendered_content_delta: 79,
+  rendered_links_delta: 80,
+  render_resource_blocked: 81,
+  render_script_error: 82,
 }
 
 export function firstIssue(issues: Rule[]) {

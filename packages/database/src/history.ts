@@ -243,6 +243,10 @@ export const files = [
   'automation_fix.sql',
   'automation_audit.sql',
   'rule_set_ten.sql',
+  'audit_notice_phase.sql',
+  'render_sampling.sql',
+  'rule_set_eleven.sql',
+  'session_lifetime.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

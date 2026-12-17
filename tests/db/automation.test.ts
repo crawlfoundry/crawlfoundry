@@ -201,6 +201,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
       const auth: Sessions = {
         login: () => Promise.resolve([]),
         logout: () => Promise.resolve([]),
+        renewed: () => [],
         close: () => Promise.resolve(),
         actor: (headers) => {
           const key = headers.get('x-crawl-session') ?? ''

@@ -154,7 +154,7 @@ export function PageTree({ auditId }: { auditId: AuditId }) {
   const data = root.data
   return (
     <Panel className="audit-table ax-tree-panel">
-      <div className="toolbar ax-toolbar">
+      <div className="toolbar ax-toolbar audit-filterbar">
         <PageViews />
       </div>
       {data ? (

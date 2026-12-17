@@ -121,6 +121,11 @@ const ruleGroup = {
   hreflang_default: 'international',
   hreflang_canonical: 'international',
   dom_large: 'media',
+  rendered_content_delta: 'content',
+  rendered_metadata_delta: 'crawl',
+  rendered_links_delta: 'links',
+  render_script_error: 'crawl',
+  render_resource_blocked: 'crawl',
 } as const satisfies Record<Rule, string>
 export type CheckGroup = (typeof ruleGroup)[Rule]
 export const checkGroupOrder: readonly CheckGroup[] = [
@@ -132,12 +137,15 @@ export const checkGroupOrder: readonly CheckGroup[] = [
   'structured',
 ]
 // Rule set 9 added the rules from hsts_missing on, rule set 10 those from
-// external_link_broken on. An older run never checked them, so they neither pass
-// nor fail there.
+// external_link_broken on, rule set 11 those from rendered_content_delta on. An
+// older run never checked them, so they neither pass nor fail there. Rule set 11
+// compares only pages the crawl rendered, see renderChecked.
 const ninth = Rule.options.indexOf('hsts_missing')
 const tenth = Rule.options.indexOf('external_link_broken')
-export function ruleChecked(rule: Rule, version: number | null) {
+const eleventh = Rule.options.indexOf('rendered_content_delta')
+export function ruleChecked(rule: Rule, version: number | null, rendered = true) {
   const index = Rule.options.indexOf(rule)
+  if (index >= eleventh) return (version === null || version >= 11) && rendered
   return version === null || version >= 10 || (version >= 9 ? index < tenth : index < ninth)
 }
 export function checkGroupRules(group: CheckGroup): Rule[] {

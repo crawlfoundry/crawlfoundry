@@ -351,6 +351,10 @@ export const firstAuditMessages = {
   crSitemap: ['Nur Sitemap', 'Sitemap only'],
   crList: ['URL-Liste', 'URL list'],
   crUpload: ['HTML-Dateien hochladen', 'Upload HTML files'],
+  crRendering: ['JavaScript rendern', 'Render JavaScript'],
+  crRenderAuto: ['Automatisch je Vorlage', 'Automatic per template'],
+  crRenderAll: ['Alle Seiten', 'All pages'],
+  crRenderOff: ['Aus', 'Off'],
   crOwner: ['Inhaber bestätigt', 'Owner confirmed'],
   crOffline: ['Der Abrufdienst ist nicht erreichbar.', 'The fetch service is unavailable.'],
   crNoSite: [

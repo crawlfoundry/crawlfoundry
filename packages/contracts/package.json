@@ -35,6 +35,7 @@
     "./keywords": "./src/keywords.ts",
     "./reader": "./src/reader.ts",
     "./network": "./src/network.ts",
+    "./lab": "./src/lab.ts",
     "./render": "./src/render.ts",
     "./page-relations": "./src/page-relations.ts",
     "./fetch": "./src/fetch.ts",

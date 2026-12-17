@@ -479,7 +479,7 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
     <div className="stack visibility-report">
       {!global && <PageHeader title={t('aiExplorer')} />}
       <div>
-        <Panel className="vis-explorer">
+        <Panel className="query-box vis-explorer">
           <form
             onSubmit={(event) => {
               event.preventDefault()

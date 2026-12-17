@@ -162,6 +162,9 @@ export const searchSchema = z.object({
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
 })
 export type Search = z.infer<typeof searchSchema>
+// The dashboard address holds two areas: "All jobs" (jobs, planned) and the
+// dashboard itself (websites, services). Title, tabs and navigation follow this.
+export const jobsArea = (ansicht: Search['ansicht']) => ansicht === 'jobs' || ansicht === 'planned'
 export const routes = [
   '/',
   '/dashboard',

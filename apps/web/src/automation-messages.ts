@@ -164,6 +164,10 @@ export const automationMessages = {
   autoSavedNotice: ['Zeitplan gespeichert.', 'Schedule saved.'],
   autoDeletedNotice: ['Zeitplan gelöscht.', 'Schedule removed.'],
   autoStartedNotice: ['Lauf gestartet.', 'Run started.'],
+  autoBulkFailed: [
+    '{count, plural, one {# Zeitplan nicht geändert} other {# Zeitpläne nicht geändert}}',
+    '{count, plural, one {# schedule not changed} other {# schedules not changed}}',
+  ],
   autoRunActive: [
     'Übersprungen: Ein Lauf dieses Zeitplans läuft noch.',
     'Skipped: a run of this schedule is still in progress.',
@@ -253,6 +257,10 @@ export const automationMessages = {
   autoPriceBinding: ['Preis verbindlich bis {date}', 'Price binding until {date}'],
   autoQuotaSiteMonth: ['{domain} · dieser Monat', '{domain} · this month'],
   autoOfLimit: ['{used} von {limit}', '{used} of {limit}'],
+  autoQuotaOf: [
+    '{used} genutzt · {planned} geplant · von {limit}',
+    '{used} used · {planned} planned · of {limit}',
+  ],
   autoThisScheduleMonth: ['Dieser Zeitplan im Monat', 'This schedule this month'],
   autoPagesPerRun: ['Seiten je Lauf', 'Pages per run'],
   autoQuotaLeft: ['Danach frei in diesem Monat', 'Left this month afterwards'],

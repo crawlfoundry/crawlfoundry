@@ -25,6 +25,9 @@
       "path": "../apps/renderer"
     },
     {
+      "path": "../apps/lab"
+    },
+    {
       "path": "../apps/web"
     }
   ],

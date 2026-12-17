@@ -86,7 +86,7 @@ export function PageChecks({
   const { error, warning } = severityCounts(page.issues)
   const ruleChecks = (rules: readonly Rule[]): Check[] =>
     rules
-      .filter((rule) => ruleChecked(rule, version))
+      .filter((rule) => ruleChecked(rule, version, !!page.facts?.render))
       .map((rule) => ({
         label: t(`ck_${rule}`),
         issue: t(rule),

@@ -34,6 +34,7 @@ const point = {
   details: hasDetails,
   retention,
   extent: sql<CrawlExtent | null>`(${captureInfo})->'extent'`,
+  ruleVersion: a.ruleVersion,
 }
 // The contract omits an absent extent instead of sending null. Counts from
 // before links.orphans still know it when no page lacked a referring page.
@@ -47,9 +48,10 @@ function withExtent<
 }
 
 // Newest first. Older runs keep their counts after their details are removed.
+// Rule counts stay, so deltas and trends compare only rules both runs checked.
 export async function series(tx: Tx, s: Scope) {
   const rows = await tx
-    .select({ ...point, stats: sql<unknown>`${stored} - 'rules'` })
+    .select({ ...point, stats: stored })
     .from(a)
     .where(eq(a.workspaceId, s.site))
     .orderBy(...order)

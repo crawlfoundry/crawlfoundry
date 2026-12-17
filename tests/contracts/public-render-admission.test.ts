@@ -37,7 +37,7 @@ await test('rendering and resource status require public proof and stay single-r
   const { approval, rendering } = await status()
   assert.ok(approval)
   assert.equal(rendering, undefined)
-  assert.equal(renderPageLimit, 10)
+  assert.equal(renderPageLimit, 50)
   const base = {
     approvalId: approval.approvalId,
     version: approval.version,
@@ -87,6 +87,8 @@ await test('rendering and resource status require public proof and stay single-r
   assert.equal((await post('imports', upload)).status, 400)
   const plan = {
     ...rendered,
+    // A series keeps its own smaller page limit.
+    pageLimit: 10,
     requestId: randomUUID(),
     cadence: 'hourly',
     firstAt: (Math.floor(Date.now() / 60_000) + 3) * 60_000,

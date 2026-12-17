@@ -1,11 +1,26 @@
 import type {
   AutomationRunRecord,
   AutomationToolKind,
+  CalendarDay,
   ScheduleRhythm,
   ScheduleScope,
 } from '@crawlfoundry/contracts/automation'
 import { Badge, type SymbolName } from '@crawlfoundry/ui'
 import type { Locale, Translate } from './messages.ts'
+
+// "Nächste Termine" in Geplant and in the tool view: the planned future slots of
+// the calendar, so both lists name the same dates.
+export function nextSlots(days: readonly CalendarDay[] | undefined, scheduleId?: string, count = 3) {
+  const now = Date.now()
+  return (days ?? [])
+    .flatMap((d) => d.items)
+    .filter(
+      (i) => i.status === 'planned' && i.slotAt > now && (!scheduleId || i.scheduleId === scheduleId),
+    )
+    .map((i) => i.slotAt)
+    .sort((x, y) => x - y)
+    .slice(0, count)
+}
 
 export function euroCents(cents: number, locale: Locale): string {
   return new Intl.NumberFormat(locale === 'de' ? 'de-DE' : 'en-US', {

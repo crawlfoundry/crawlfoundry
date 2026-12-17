@@ -597,6 +597,39 @@ dialog {
   box-shadow: var(--shadow);
   min-width: 0;
 }
+/* The one query box of the tools (brand check, prompt explorer, backlink check):
+   a flat panel with a large borderless input. Two classes so it wins over .panel. */
+.query-box.panel {
+  border-radius: 16px;
+  box-shadow: none;
+  padding: 10px 12px 12px;
+}
+.query-box.panel:focus-within {
+  border-color: var(--primary);
+}
+.query-box .field.search svg {
+  display: none;
+}
+.query-box .field.search input {
+  font-size: 18px;
+  font-weight: 400;
+  padding: 8px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg);
+  letter-spacing: -0.015em;
+}
+.query-box .field.search input::placeholder {
+  color: var(--sub);
+}
+@container (max-width:430px) {
+  .query-box .field.search input {
+    font-size: 16px;
+    padding: 4px;
+  }
+}
 .login {
   padding: clamp(22px, 5vw, 36px);
 }

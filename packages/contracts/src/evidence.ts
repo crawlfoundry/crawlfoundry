@@ -3,6 +3,7 @@ import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access
 import { AuditSummary } from './audit.ts'
 import { PageRelations, proofLimit } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
+export { RenderGroup, RenderMode, RenderReason, RenderSummary, renderGroupLimit } from './render.ts'
 import {
   CrawlPath,
   ExternalUrl,
@@ -104,6 +105,13 @@ export const Rule = z.enum([
   'hreflang_default',
   'hreflang_canonical',
   'dom_large',
+  // Rule set 11. Raw HTML against the rendered DOM of pages a site crawl rendered
+  // (render-rules.ts). Only pages with render facts can raise them.
+  'rendered_content_delta',
+  'rendered_metadata_delta',
+  'rendered_links_delta',
+  'render_script_error',
+  'render_resource_blocked',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
@@ -116,7 +124,9 @@ export type Rule = z.infer<typeof Rule>
 // so a comparison leaves them out (rule_set_nine.sql). Every other rule stays comparable.
 // Rule set 10 adds the rules from external_link_broken on (rule_set_ten.sql) and
 // judges a page that fell back from rendering by its delivered HTML.
-export const ruleVersion = 10
+// Rule set 11 adds the rules from rendered_content_delta on (rule_set_eleven.sql).
+// They compare only between runs of rule set 11. Every other rule stays comparable.
+export const ruleVersion = 11
 // Rule set 10. Clicks from the homepage from which a page counts as deep. Common
 // guidance keeps important pages within three clicks.
 export const deepClicks = 4
@@ -254,6 +264,11 @@ const categories: Record<Rule, RuleCategory> = {
   hreflang_default: 'index',
   hreflang_canonical: 'index',
   dom_large: 'reach',
+  rendered_content_delta: 'content',
+  rendered_metadata_delta: 'index',
+  rendered_links_delta: 'links',
+  render_script_error: 'reach',
+  render_resource_blocked: 'reach',
 }
 export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
@@ -603,10 +618,49 @@ export const SitemapAudit = z.strictObject({
   filePaths: z.array(ProofPath).max(proofLimit).optional(),
 })
 export type SitemapAudit = z.infer<typeof SitemapAudit>
+// Rule set 11. Why a site crawl rendered a page: a sample of its template, its template
+// needed rendering, a control sample of a template that did not, a quick rule (empty
+// app shell, text only from scripts, noscript notice, framework marker) or every page.
+export const RenderWhy = z.enum(['sample', 'template', 'control', 'quick', 'all'])
+export type RenderWhy = z.infer<typeof RenderWhy>
+const renderCount = z.int().positive().max(1_000_000)
+// Rule set 11. Raw HTML against the rendered DOM of one page. A rendered value is
+// stored only where it differs from the raw facts of the page, so an unchanged page
+// keeps a few bytes. Never rendered markup or text beyond the usual excerpts.
+// `added`: internal link targets only in the rendered DOM, `unknown` of those the run
+// never checked. `blocked`: same-site scripts robots.txt refused. `unserved`: requests
+// the networkless replay could not answer, such as other hosts or API calls.
+export const RenderFacts = z.strictObject({
+  why: RenderWhy,
+  failure: RenderFailure.optional(),
+  ms: z.int().min(0).max(600_000).optional(),
+  deadline: z.literal(true).optional(),
+  title: snippet.nullable().optional(),
+  titles: z.int().min(0).max(1000).optional(),
+  noindex: z.boolean().optional(),
+  canonical: z.enum(['none', 'self', 'internal', 'external', 'multiple', 'unresolved']).optional(),
+  canonicalPath: CrawlPath.nullable().optional(),
+  headings: z.int().min(0).max(50_000).optional(),
+  words: z.int().min(0).max(10_000_000).optional(),
+  links: z.int().min(0).max(pageLinkLimit).optional(),
+  added: linkCount.optional(),
+  addedPaths: z.array(ProofPath).min(1).max(proofLimit).optional(),
+  unknown: linkCount.optional(),
+  structured: z.int().min(0).max(8192).optional(),
+  redirect: z.literal(true).optional(),
+  errors: renderCount.optional(),
+  hydration: renderCount.optional(),
+  blocked: renderCount.optional(),
+  blockedPaths: z.array(ProofPath).min(1).max(proofLimit).optional(),
+  unserved: renderCount.optional(),
+})
+export type RenderFacts = z.infer<typeof RenderFacts>
 export const Observations = z.strictObject({
   // Absent means captured with an older parser. An empty set is an observation.
   relations: PageRelations.optional(),
   renderFailure: RenderFailure.optional(),
+  // Rule set 11. Present only for a page the site crawl rendered.
+  render: RenderFacts.optional(),
   sitemap: z.enum(['added', 'unchanged', 'limited', 'unavailable']).optional(),
   fromSitemap: z.literal(true).optional(),
   // The page or a path redirecting to it is listed in a sitemap the run read.

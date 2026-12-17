@@ -68,13 +68,13 @@ await test('owner-checked runs accept 5,000 pages, every other start stays at 10
   assert.ok(StartInput.safeParse({ mode: 'http', pageLimit: 100 }).success)
   assert.ok(!StartInput.safeParse({ mode: 'http', pageLimit: 101 }).success)
   assert.ok(!StartInput.safeParse({ mode: 'sample', pageLimit: 5000 }).success)
-  // Rendering samples templates only.
-  assert.equal(renderPageLimit, 10)
-  assert.ok(PublicAudit.safeParse({ ...approval, pageLimit: 10, render: true }).success)
-  assert.ok(!PublicAudit.safeParse({ ...approval, pageLimit: 11, render: true }).success)
+  // A fully rendered audit stays small. Site crawls render within their own budget.
+  assert.equal(renderPageLimit, 50)
+  assert.ok(PublicAudit.safeParse({ ...approval, pageLimit: 50, render: true }).success)
+  assert.ok(!PublicAudit.safeParse({ ...approval, pageLimit: 51, render: true }).success)
   // The run budget covers one request per second with headroom.
   assert.ok(auditRunBudget({ pageLimit: 5000 }) >= 5000 * 1000)
-  assert.ok(auditRunBudget({ pageLimit: 10, render: true }) <= 10 * 60_000)
+  assert.ok(auditRunBudget({ pageLimit: 50, render: true }) <= 50 * 60_000)
 })
 
 await test('a scope holds 50 included and 100 excluded prefixes and still fits the bridge', () => {

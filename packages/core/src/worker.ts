@@ -11,7 +11,7 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
-import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import { CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
 import type { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import {
   AssetRequestPath,
@@ -47,7 +47,15 @@ export {
   type JournalEntry,
   type Observation,
 } from './crawl.ts'
-export { inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
+export { analyze, check, inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
+export {
+  compareRender,
+  pathPattern,
+  quickReasons,
+  rawSignals,
+  RenderPlanner,
+  type RawSignals,
+} from './render-sampling.ts'
 export { applyExternal, type ExternalResult } from './external.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
 // How the crawl went: its final mode, the first reason for unchecked pages, the
@@ -88,6 +96,8 @@ const Receipt = z.strictObject({
   charge: Cents,
   details: CrawlData.optional(),
   crawl: CrawlReport.optional(),
+  // Rule set 11. How the site crawl rendered its pages.
+  render: RenderSummary.optional(),
   metrics: AuditSummary.pick({
     pagesChecked: true,
     coverage: true,
@@ -221,6 +231,13 @@ function rejected(
     ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
       details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
     (details?.pages.some((page) => page.facts?.renderFailure) && details.rendering !== 'fallback') ||
+    // Rule set 11. Render facts come only from a public HTML crawl that renders.
+    ((input.mode !== 'http' ||
+      !!input.render ||
+      !!input.packageId ||
+      input.rendering === 'off' ||
+      details?.rendering !== undefined) &&
+      details?.pages.some((page) => page.facts?.render)) ||
     ((input.mode !== 'sample' || input.packageId) && !details) ||
     (computed &&
       (computed.findingCount !== metrics.findingCount ||
@@ -422,7 +439,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       await work.defer(tx, lease, now, schedule.next, schedule.alert && !intent.alerted)
       return
     }
-    const { metrics, charge, id, details, crawl } = parsed.data
+    const { metrics, charge, id, details, crawl, render } = parsed.data
     if (job.cancelRequested) {
       await work.stop(tx, lease, now, 'cancelled', null, id, charge)
       return
@@ -456,6 +473,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       false,
       crawlLog(details, crawl),
       deriveLinks,
+      details && render && !job.input.render ? render : undefined,
     )
   })
 }

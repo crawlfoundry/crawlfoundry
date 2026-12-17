@@ -402,17 +402,33 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     monthEnd: number,
     excludeScheduleId?: ScheduleId,
   ) {
+    return plannedRuns(
+      unified.flatMap((row) =>
+        row.toolKind === 'audit' && row.state === 'active'
+          ? [{ id: row.id, rhythm: row.automationSchedule?.rhythm ?? null, nextRunAt: row.nextRunAt }]
+          : [],
+      ),
+      nowMs,
+      monthStart,
+      monthEnd,
+      excludeScheduleId,
+    )
+  }
+
+  // Planned audit runs of active plans in the month window. The cloud account limit
+  // counts the plans of all websites of the organization (automation.auditOrgPlans).
+  function plannedRuns(
+    plans: readonly automation.AuditPlan[],
+    nowMs: number,
+    monthStart: number,
+    monthEnd: number,
+    excludeScheduleId?: ScheduleId,
+  ) {
     let planned = 0
-    for (const row of unified) {
-      if (row.toolKind !== 'audit' || row.state !== 'active') continue
+    for (const row of plans) {
       if (excludeScheduleId && row.id === excludeScheduleId) continue
-      if (row.automationSchedule) {
-        planned += occurrencesInRange(
-          row.automationSchedule.rhythm,
-          Math.max(nowMs, monthStart),
-          monthEnd,
-          31,
-        ).length
+      if (row.rhythm) {
+        planned += occurrencesInRange(row.rhythm, Math.max(nowMs, monthStart), monthEnd, 31).length
       } else if (row.nextRunAt && row.nextRunAt >= nowMs && row.nextRunAt <= monthEnd) {
         planned += 1
       }
@@ -427,9 +443,10 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     return workspaceQuery(db, actor, workspaceId, ScheduleListResponse, async (tx, scope) => {
       const n = now()
       const { startMs, endMs } = monthBounds(n)
-      const [items, snap] = await Promise.all([
+      const [items, snap, plans] = await Promise.all([
         automation.listUnifiedSchedules(tx, scope, startMs, endMs),
         automation.auditQuotaSnapshot(tx, scope, startMs, endMs),
+        automation.auditOrgPlans(tx, scope, startMs, endMs),
       ])
       const sitePlannedThisMonth = plannedAuditCounts(items, n, startMs, endMs)
       return {
@@ -439,7 +456,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
           sitePlannedThisMonth,
           siteLimit: snap.siteLimit,
           accountUsedThisMonth: snap.accountUsedThisMonth,
-          accountPlannedThisMonth: sitePlannedThisMonth,
+          accountPlannedThisMonth: plannedRuns(plans, n, startMs, endMs),
           accountLimit: snap.accountLimit,
         },
       }
@@ -462,7 +479,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       let accountUsed = 0
       let siteLimit = 5
       let accountLimit = 30
-      let totalSitePlanned = 0
+      let accountPlanned = 0
 
       for (const s of scopes) {
         await bind(tx, s, 'read')
@@ -479,7 +496,13 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
         accountUsed = Math.max(accountUsed, snap.accountUsedThisMonth)
         siteLimit = snap.siteLimit
         accountLimit = snap.accountLimit
-        totalSitePlanned += planned
+        if (s === scopes[0])
+          accountPlanned = plannedRuns(
+            await automation.auditOrgPlans(tx, s, startMs, endMs),
+            n,
+            startMs,
+            endMs,
+          )
       }
       return {
         items: allItems,
@@ -488,7 +511,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
           sitePlannedThisMonth: sitePlanned,
           siteLimit,
           accountUsedThisMonth: accountUsed,
-          accountPlannedThisMonth: totalSitePlanned,
+          accountPlannedThisMonth: accountPlanned,
           accountLimit,
         },
       }
@@ -520,13 +543,15 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       const runsInMonth = occurrencesInRange(req.rhythm, Math.max(n, startMs), endMs, 35).length
 
       if (req.toolKind === 'audit') {
-        const [snap, unified] = await Promise.all([
+        const [snap, unified, plans] = await Promise.all([
           automation.auditQuotaSnapshot(tx, scope, startMs, endMs),
           automation.listUnifiedSchedules(tx, scope, startMs, endMs),
+          automation.auditOrgPlans(tx, scope, startMs, endMs),
         ])
         const existingPlanned = plannedAuditCounts(unified, n, startMs, endMs, req.excludeScheduleId)
         const sitePlannedThisMonth = existingPlanned + runsInMonth
-        const accountPlannedThisMonth = existingPlanned + runsInMonth
+        const accountPlannedThisMonth =
+          plannedRuns(plans, n, startMs, endMs, req.excludeScheduleId) + runsInMonth
         return {
           mode: 'quota' as const,
           pricePerRunCents: 0 as const,

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
-import { ruleVersion, type Finding } from '@crawlfoundry/contracts/evidence'
+import { ruleLevel, ruleVersion, type Finding, type Rule } from '@crawlfoundry/contracts/evidence'
 import { Badge, Button, DataTable, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
@@ -203,9 +203,7 @@ export function FindingCards({
             <article className="finding" key={item.urlId + item.rule}>
               <div className="stack compact">
                 <div className="actions">
-                  <Badge tone={item.severity === 'error' ? 'red' : 'amber'} icon={item.severity}>
-                    {t(item.severity === 'error' ? 'issueError' : 'issueWarning')}
-                  </Badge>
+                  <LevelBadge rule={item.rule} />
                   <h3>{t(item.rule)}</h3>
                   {inspect && (
                     <Button
@@ -238,3 +236,21 @@ export function FindingCards({
     </>
   )
 }
+
+// Errors, warnings and notices. Notices are stored as warnings (ruleLevel) and
+// carry a quiet blue dot instead of the warning sign.
+const badges = {
+  error: { tone: 'red', label: 'issueError', icon: 'error' },
+  warning: { tone: 'amber', label: 'issueWarning', icon: 'warning' },
+  info: { tone: 'blue', label: 'auHint', icon: undefined },
+} as const
+export function LevelBadge({ rule }: { rule: Rule }) {
+  const { t } = usePage()
+  const badge = badges[ruleLevel(rule)]
+  return (
+    <Badge tone={badge.tone} {...(badge.icon && { icon: badge.icon })}>
+      {t(badge.label)}
+    </Badge>
+  )
+}
+export const levelTone = (rule: Rule) => badges[ruleLevel(rule)].tone

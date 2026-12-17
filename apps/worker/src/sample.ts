@@ -24,10 +24,13 @@ import {
 } from '@crawlfoundry/core/worker'
 import { auditPageLimit, renderPageLimit, unverifiedPageLimit } from '@crawlfoundry/contracts/audit'
 import type { Renderer } from '@crawlfoundry/contracts/render'
+import { crawlPulseEvery, type CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { assetStatus } from './asset-status.ts'
 import { externalStatus } from './external-links.ts'
 import { sitemapDiscovery } from './sitemap.ts'
 import { collectRendered } from './render-run.ts'
+import { RenderDenied, renderCrawl } from './render-crawl.ts'
+import type { RenderSummary } from '@crawlfoundry/contracts/evidence'
 import { localRenderer } from './render-client.ts'
 import { localFetch } from './fetch-client.ts'
 import { capturePerformance, dropPerformance } from './lab-metrics.ts'
@@ -129,6 +132,7 @@ export function samples(
           input.pageLimit < 1 ||
           input.pageLimit > (approved ? auditPageLimit : unverifiedPageLimit) ||
           (input.render && (!approved || input.pageLimit > renderPageLimit)) ||
+          (input.rendering && (!approved || input.render || !!input.packageId)) ||
           ((input.sitemap || input.scope) && (!approved || input.pageLimit < 2 || !!input.packageId)) ||
           // Sitemap mode and path lists belong only to a confirmed single HTML run.
           (input.crawl && (!approved || input.render || !!input.packageId || input.sitemap)) ||
@@ -173,7 +177,36 @@ export function samples(
           binding
             ? fetch({ ...request, binding }, signal, canFetch)
             : Promise.resolve({ ok: false, reason: 'denied' })
+        // The last live state of the page crawl. The external link phase repeats it
+        // with its own progress, so the live view shows the finished crawl and the phase.
+        let lastPulse: CrawlPulse | undefined
+        const sendPulse = crawl?.pulse
+        const pulse =
+          sendPulse &&
+          ((state: CrawlPulse) => {
+            lastPulse = state
+            return sendPulse(state)
+          })
+        // Rule set 11. A confirmed public HTML crawl also renders: samples per template,
+        // every page or none (input.rendering). Only with a local renderer.
+        const crawlRenderer =
+          renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined)
+        let rendering: ReturnType<typeof renderCrawl> | undefined
         const crawlSite = (site: string) => {
+          rendering =
+            own && !input.render && !input.packageId && input.rendering !== 'off' && crawlRenderer
+              ? renderCrawl({
+                  origin: site,
+                  run: effectId,
+                  mode: input.rendering === 'all' ? 'all' : 'auto',
+                  pageLimit: input.pageLimit,
+                  renderer: crawlRenderer,
+                  fetch: permitted,
+                  signal,
+                  scope: input.scope,
+                  stopAt: crawl?.stopAt,
+                })
+              : undefined
           // One sitemap read per run serves the sitemap option, sitemap mode and the
           // fallback of a rate limited links run. Only a confirmed public run reads it.
           const sitemaps = approved
@@ -197,7 +230,7 @@ export function samples(
                 renderer ?? (process.env.CF_RENDER_ENABLED === '1' ? localRenderer() : undefined),
                 discovery,
               )
-            : collect(site, effectId, input.pageLimit, permitted, signal, {
+            : collect(site, effectId, input.pageLimit, rendering?.page ?? permitted, signal, {
                 ...discovery,
                 // Interim reports and the crawl journal exist only for confirmed public HTML audits.
                 ...(approved &&
@@ -206,7 +239,7 @@ export function samples(
                     progress: save,
                     journal: crawl?.journal,
                     stopAt: crawl?.stopAt,
-                    pulse: crawl?.pulse,
+                    pulse,
                   }),
                 // A confirmed public host gets parallel requests within the gateway pool.
                 ...(approved && {
@@ -236,6 +269,20 @@ export function samples(
           return { id, effectId, failure: result.reason }
         }
         let details = result.details
+        // Rule set 11. Renders the pages of templates that need it and stores the raw
+        // against rendered differences. A stop keeps the HTML result as a checkpoint.
+        let render: RenderSummary | undefined
+        if (rendering) {
+          await save?.(details)
+          try {
+            const rendered = await rendering.finish(details)
+            details = rendered.details
+            render = rendered.summary
+          } catch (error) {
+            if (error instanceof RenderDenied) return { id, effectId, failure: 'denied' }
+            throw error
+          }
+        }
         if (input.assets) {
           // A stop during the optional checks keeps the complete HTML result as a checkpoint.
           await save?.(details)
@@ -255,6 +302,27 @@ export function samples(
         if (own && !input.render && !input.packageId && 'external' in result && result.external) {
           // A stop during the checks keeps the HTML result as a checkpoint.
           if (!input.assets) await save?.(details)
+          // Live progress of the phase, written in order and at most every crawlPulseEvery.
+          let writing: Promise<unknown> = Promise.resolve()
+          let shown = 0
+          const phase = (checked: number, total: number) => {
+            const now = Date.now()
+            if (
+              !lastPulse ||
+              !sendPulse ||
+              (checked && checked < total && now - shown < crawlPulseEvery)
+            )
+              return
+            shown = now
+            const state: CrawlPulse = {
+              ...lastPulse,
+              at: now,
+              active: [],
+              concurrency: { ...lastPulse.concurrency, current: 0, limited: null },
+              external: { checked, total },
+            }
+            writing = writing.then(() => sendPulse(state)).catch(() => undefined)
+          }
           const checked = await externalStatus(
             effectId,
             details,
@@ -262,7 +330,9 @@ export function samples(
             linkFetch,
             signal,
             crawl?.stopAt,
+            phase,
           )
+          await writing
           details = checked
         }
         return {
@@ -272,6 +342,7 @@ export function samples(
           metrics: summarize(details, result.coverage),
           details,
           ...('crawl' in result && result.crawl && { crawl: result.crawl }),
+          ...(render && { render }),
         }
       }
       signal.throwIfAborted()

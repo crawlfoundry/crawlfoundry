@@ -1038,7 +1038,10 @@ export async function collect(
   } finally {
     ahead.abort()
     clearInterval(timer)
-    // No live state is written after the crawl returned.
+    // The last live state shows the finished page crawl, so a later phase such as
+    // the external link checks starts from final counts. Nothing after the return.
+    await pulsing
+    if (!signal.aborted) beat()
     await pulsing
   }
   const whole = mode === 'links' && !list && !scope && (!stop || stop === 'skipped')

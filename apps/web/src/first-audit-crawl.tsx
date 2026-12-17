@@ -120,6 +120,7 @@ function NewCrawl({ state }: { state: State }) {
   const [urls, setUrls] = useState('')
   const [scope, setScope] = useState(unrestricted)
   const [files, selectFiles] = useState<ExportSelection>()
+  const [rendering, setRendering] = useState<NonNullable<SiteCrawl['rendering']>>('auto')
   const status = useSiteQuery(['site-crawl'], (signal) => client.crawlStatus(signal), site.canStart)
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const origin = status.data?.origin ?? null
@@ -149,6 +150,7 @@ function NewCrawl({ state }: { state: State }) {
           ...(selection?.success && { scope: selection.data }),
           ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
           ...(crawl?.ok && 'urls' in crawl && { urls: crawl.urls }),
+          ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
         } satisfies SiteCrawl)
     pending
       .then(() => {
@@ -244,6 +246,25 @@ function NewCrawl({ state }: { state: State }) {
                     }))}
                   />
                 </div>
+                {status.data?.rendering && (
+                  <div className="field">
+                    <span>{t('crRendering')}</span>
+                    <Select
+                      label={t('crRendering')}
+                      value={rendering}
+                      disabled={busy}
+                      change={(next) => {
+                        setRendering(next)
+                        setKey(crypto.randomUUID())
+                      }}
+                      options={[
+                        { value: 'auto', label: t('crRenderAuto') },
+                        { value: 'all', label: t('crRenderAll') },
+                        { value: 'off', label: t('crRenderOff') },
+                      ]}
+                    />
+                  </div>
+                )}
                 {mode === 'list' && (
                   <>
                     <TextArea

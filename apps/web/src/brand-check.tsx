@@ -287,7 +287,7 @@ export function BrandCheck() {
   return (
     <div className="stack brand-check">
       <div>
-        <Panel className="vis-explorer">
+        <Panel className="query-box vis-explorer">
           <form
             onSubmit={(event) => {
               event.preventDefault()
