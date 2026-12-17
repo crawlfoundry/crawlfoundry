@@ -1,14 +1,14 @@
 import { hkdfSync } from 'node:crypto'
 import { z } from 'zod'
 import {
+  AiProviderKind,
   AiSettings,
   AutocompleteSettings,
   DataForSeoSettings,
+  ProviderKind,
   ProviderSettingsInput,
   RemoveProviderSettings,
   TestProviderSettings,
-  type AiProviderKind,
-  type ProviderKind,
   type ProviderResult,
   type ProviderSettings,
   type ProviderTest,
@@ -27,6 +27,13 @@ import { ProviderResponse, providerHttp, type Transport } from './providers/prov
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { rateScope } from './keyword-quote.ts'
 import type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
+import { DEFAULT_EUR_PER_USD, VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
+
+// The standard model and rate for a new AI provider setting.
+export const standardModels = Object.fromEntries(
+  AiProviderKind.options.map((kind) => [kind, VISIBILITY_MODEL_DEFAULTS[kind].defaultModel]),
+) as Record<AiProviderKind, string>
+export const standardEurPerUsd = DEFAULT_EUR_PER_USD
 
 // A separate key for installation provider secrets, derived like the mail key.
 export function providerKey(connectionKey: Buffer) {
@@ -200,6 +207,11 @@ export async function probeProvider(
         headers: { authorization: 'Bearer ' + ai.apiKey, 'content-type': 'application/json' },
         body: '{}',
       },
+      // Reads the key's own limit and usage. https://openrouter.ai/docs/api/reference/limits
+      openrouter: {
+        url: 'https://openrouter.ai/api/v1/key',
+        headers: { authorization: 'Bearer ' + ai.apiKey },
+      },
     }[kind]
     let raw: string
     try {
@@ -363,6 +375,71 @@ export function providerHub(
 }
 const nil = '00000000-0000-4000-8000-000000000000'
 
+// Validates one setting and seals its secret. The operator view and the
+// installation import store exactly this.
+function prepareSetting(key: Buffer, raw: unknown) {
+  const input = ProviderSettingsInput.parse(raw)
+  if (
+    input.kind === 'autocomplete' &&
+    input.settings.mode === 'gateway' &&
+    !AutocompleteConfig.safeParse({
+      address: input.settings.address,
+      token: input.secret ?? 'x'.repeat(32),
+    }).success
+  )
+    return undefined
+  const settings = input.settings as Record<string, unknown>
+  const secret =
+    input.kind === 'autocomplete' && input.settings.mode === 'direct' ? undefined : input.secret
+  return {
+    kind: input.kind,
+    version: input.version,
+    settings: input.settings,
+    sealed: secret === undefined ? null : seal(key, secret, binding(input.kind, settings)),
+    hint: secret === undefined ? null : hint(secret),
+  }
+}
+
+export type ProviderImportOutcome = {
+  kind: ProviderKind
+  issue: 'ok' | 'exists' | 'conflict' | 'secret_required' | 'invalid'
+}
+// Stores settings from the installation command line through the migration
+// role. An existing setting stays unless replace is set. Running processes
+// pick the change up like a save in the operator view.
+export async function importProviderSettings(
+  migrateUrl: string,
+  epoch: string,
+  connectionKey: Buffer,
+  entries: readonly (Omit<ProviderSettingsInput, 'version' | 'secret'> & { secret: string })[],
+  replace: boolean,
+): Promise<ProviderImportOutcome[]> {
+  const { importProviders } = await import('@crawlfoundry/database/operator')
+  const key = providerKey(connectionKey)
+  const skipped: ProviderImportOutcome[] = []
+  const stored = await importProviders(migrateUrl, epoch, (current) =>
+    entries.flatMap((entry) => {
+      const version = current.get(entry.kind) ?? 0
+      if (version > 0 && !replace) {
+        skipped.push({ kind: entry.kind, issue: 'exists' })
+        return []
+      }
+      const parsed = ProviderSettingsInput.safeParse({ ...entry, version })
+      const prepared = parsed.success ? prepareSetting(key, parsed.data) : undefined
+      if (!prepared?.sealed) {
+        skipped.push({ kind: entry.kind, issue: 'invalid' })
+        return []
+      }
+      return [{ ...prepared, sealed: prepared.sealed }]
+    }),
+  )
+  const issue = z.enum(['ok', 'conflict', 'secret_required'])
+  return [
+    ...stored.map((item) => ({ kind: ProviderKind.parse(item.kind), issue: issue.parse(item.issue) })),
+    ...skipped,
+  ]
+}
+
 export function providerSettingsService(
   db: Database,
   connectionKey: Buffer,
@@ -376,26 +453,9 @@ export function providerSettingsService(
     return { items, fallback: fallback() }
   }
   async function save(actor: Principal, raw: unknown): Promise<ProviderResult> {
-    const input = ProviderSettingsInput.parse(raw)
-    if (
-      input.kind === 'autocomplete' &&
-      input.settings.mode === 'gateway' &&
-      !AutocompleteConfig.safeParse({
-        address: input.settings.address,
-        token: input.secret ?? 'x'.repeat(32),
-      }).success
-    )
-      return { ok: false, issue: 'invalid' }
-    const settings = input.settings as Record<string, unknown>
-    const secret =
-      input.kind === 'autocomplete' && input.settings.mode === 'direct' ? undefined : input.secret
-    const { issue, settings: stored } = await store.save(db, operator(actor), {
-      kind: input.kind,
-      version: input.version,
-      settings: input.settings,
-      sealed: secret === undefined ? null : seal(key, secret, binding(input.kind, settings)),
-      hint: secret === undefined ? null : hint(secret),
-    })
+    const prepared = prepareSetting(key, raw)
+    if (!prepared) return { ok: false, issue: 'invalid' }
+    const { issue, settings: stored } = await store.save(db, operator(actor), prepared)
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
     return { ok: true, settings: { items: stored.items, fallback: fallback() } }
@@ -428,7 +488,7 @@ export function providerSettingsService(
 // and AI tracking. The first allowed model is the one in use.
 export function installationVisibility(profile: InstallationProfile): InstallationVisibility {
   const result: InstallationVisibility = {}
-  for (const kind of ['openai', 'gemini', 'perplexity', 'anthropic'] as const) {
+  for (const kind of ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const) {
     const entry = profile.ai[kind]
     if (!entry) continue
     result[kind] = {

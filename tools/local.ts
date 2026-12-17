@@ -113,6 +113,8 @@ type LocalOptions = {
   web?: boolean
   events?: ServerOptions['events']
   mail?: SmtpOptions
+  // Keyword discovery runner pace and recorded transports for tests.
+  discovery?: ServerOptions['discovery']
 }
 type StartOptions = LocalOptions & {
   marketLibrary?: MarketLibrary
@@ -383,6 +385,7 @@ async function start<T>(
           }
         : {}),
       ...(options.events ? { events: options.events } : {}),
+      ...(options.discovery ? { discovery: options.discovery } : {}),
       ...(options.web ? { webRoot: join(root, 'apps/web/dist') } : {}),
     })
     resources.defer(() => service.close())

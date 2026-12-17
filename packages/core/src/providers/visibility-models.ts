@@ -74,6 +74,21 @@ export const VISIBILITY_MODEL_DEFAULTS = {
     cachedInputUsdPer1M: '0.20',
     outputUsdPer1M: '10.00',
   },
+  openrouter: {
+    label: 'OpenRouter',
+    // Any model of the OpenRouter catalogue, named with its maker prefix.
+    defaultModel: 'openai/gpt-5.2',
+    webSearch: true,
+    outputTokens: 2048,
+    // Exa web search, up to five results.
+    unitFeeUsd: '0.007',
+    estimatedUsd: '0.03',
+    // Bounded by openRouterPriceCap: prompt and answer tokens plus one search.
+    maximumUsd: '0.12',
+    inputUsdPer1M: '5',
+    cachedInputUsdPer1M: '5',
+    outputUsdPer1M: '20',
+  },
   google_ai_overview: {
     label: 'Google AI Overview',
     defaultModel: 'google-ai-overview',

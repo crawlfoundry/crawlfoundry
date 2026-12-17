@@ -23,6 +23,7 @@ const kinds: ProviderKind[] = [
   'gemini',
   'anthropic',
   'perplexity',
+  'openrouter',
   'autocomplete',
 ]
 const names = {
@@ -32,12 +33,14 @@ const names = {
   gemini: 'prvGemini',
   anthropic: 'prvAnthropic',
   perplexity: 'prvPerplexity',
+  openrouter: 'prvOpenrouter',
 } as const satisfies Record<ProviderKind, Label>
 const defaultModels: Record<string, string> = {
   openai: 'gpt-6-luna',
   gemini: 'gemini-3.8-flash',
   anthropic: 'claude-sonnet-5-5',
   perplexity: 'perplexity/sonar',
+  openrouter: 'openai/gpt-5.2',
 }
 const issues = {
   conflict: 'prvConflict',

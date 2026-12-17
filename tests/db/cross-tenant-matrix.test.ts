@@ -1,4 +1,4 @@
-// Permanent cross-tenant matrix (ADR 0010). Forty-three foreign accesses through the core
+// Permanent cross-tenant matrix (ADR 0010). Fifty-two foreign accesses through the core
 // functions on a real RLS database: a foreign organization, another site of the same
 // agency, restricted members, a site-bound durable grant, a stale access stamp, shared
 // schedules (run now, quota) and the installation providers.
@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { sql } from 'drizzle-orm'
 import {
   startSiteCrawl,
   websiteContext,
@@ -21,13 +22,14 @@ import {
   sharedReports,
   automationService,
   storeDocument,
+  keywordDiscoveryService,
 } from '@crawlfoundry/core'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { ScheduleId } from '@crawlfoundry/contracts/automation'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { auditImagePreview, imagePreviewGuard } from '@crawlfoundry/core/audit-image'
-import { listScopes, work, type Principal } from '@crawlfoundry/database'
+import { listScopes, StorageError, work, type Principal } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { AuditId, type UrlId, type WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -268,16 +270,70 @@ await test('cross-tenant matrix: foreign org, foreign site within agency, object
     await denied('editor → save provider', () => providers.save(editor, openai))
     await denied('reader → test provider', () => providers.test(reader, { kind: 'openai', version: 1 }))
     await denied('grant(a) → read providers', () => providers.view(key))
+    await denied('owner (no operator) → save OpenRouter', () =>
+      providers.save(owner, {
+        ...openai,
+        kind: 'openrouter',
+        settings: { ...openai.settings, models: ['openai/gpt-5.2'] },
+      }),
+    )
+    // The provider import belongs to the migration role of the installation.
+    await denied('application role → import provider', () =>
+      t.app
+        .entry((tx) =>
+          tx.execute(sql`SELECT app.import_provider_setting('openai',0,'{}'::jsonb,'sealed',NULL)`),
+        )
+        .catch((error: unknown) => {
+          // The function is not granted to the application role at all.
+          const cause = error instanceof Error ? error.cause : undefined
+          throw cause && typeof cause === 'object' && 'code' in cause && cause.code === '42501'
+            ? new StorageError('forbidden')
+            : error
+        }),
+    )
     assert.equal((await t.admin.query('SELECT FROM app.provider_setting')).rowCount, 0)
 
+    // 7. Keyword discovery: runs are addressed by number inside their workspace.
+    const discovery = keywordDiscoveryService(t.app, {
+      profile: () => ({ ai: {} }),
+      autocomplete: () => undefined,
+      meter: {
+        reserve: () => Promise.resolve('not_configured'),
+        settle: () => Promise.resolve(),
+      },
+    })
+    const research = await discovery.create(ownerA, a, {
+      seeds: ['Probe'],
+      market: 'DE',
+      language: 'de',
+    })
+    assert.equal(research.number, 1)
+    await denied('other → discovery run a/1', () => discovery.get(otherC, a, 1))
+    await denied('other → extend discovery run a/1', () =>
+      discovery.extend(otherC, a, 1, { seeds: ['x y'] }),
+    )
+    await denied('other → discovery candidates c/1 (none there)', () =>
+      discovery.candidates(otherC, c, 1, {}),
+    )
+    await denied('owner → discovery run 1 of a through b', () => discovery.get(ownerA, b, 1))
+    await denied('editor → discovery runs of b', () => discovery.list(editor, b))
+    await denied('reader → discovery budget change on a', () =>
+      discovery.setBudget(reader, a, { monthlyCents: 100000, version: 0 }),
+    )
+    await denied('other → discovery budget of agency org', () => discovery.budget(otherC, a))
+
     // Every case ran. A foreign and a random run ID give the same denial.
-    assert.equal(results.length, 43)
+    assert.equal(results.length, 52)
     const code = (label: string) => results.find(([l]) => l === label)?.[1]
     assert.equal(code('other → findings a/A'), code('other → findings c/random'))
     assert.equal(code('other → path c, audit A (IDOR)'), code('other → findings c/random'))
     assert.equal(code('other → insights c/A'), code('other → insights c/random'))
     assert.equal(code('other → crawl log c with A'), code('other → crawl log c with random'))
     assert.equal(code('other → run now c with SA (IDOR)'), code('other → run now c/random'))
+    assert.equal(
+      code('other → discovery candidates c/1 (none there)'),
+      code('other → discovery run a/1'),
+    )
   } finally {
     await worker.close()
   }

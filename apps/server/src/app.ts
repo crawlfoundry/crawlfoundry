@@ -38,6 +38,9 @@ import { measurementReaderRoutes } from './routes/measurement-reader.ts'
 import { organizationRoutes } from './routes/organizations.ts'
 import { sharedReportRoutes } from './routes/shared-reports.ts'
 import { keywordRoutes } from './routes/keywords.ts'
+import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
+import { discoveryJobs } from './discovery.ts'
+import type { DiscoveryDeps } from '@crawlfoundry/core'
 import { connectTestRoutes } from './routes/connect-test.ts'
 import type { ConnectTest } from '@crawlfoundry/core'
 import { settingsRoutes } from './routes/settings.ts'
@@ -75,6 +78,12 @@ export type ServerOptions = {
   events?: { interval?: number; listen?: boolean }
   // The crawler's fetch service for audit image previews. Without it previews are unavailable.
   imagePreview?: FetchPage
+  // Keyword discovery: runner pace and recorded transports for tests.
+  discovery?: {
+    interval?: number
+    autocomplete?: ReturnType<DiscoveryDeps['autocomplete']>
+    send?: DiscoveryDeps['send']
+  }
 }
 export const release = '0.0.2'
 // Populated at build time from the explicitly tested web predecessors.
@@ -281,6 +290,23 @@ export async function createApp(options: ServerOptions) {
   if (Object.keys(ai.ai).length || ai.dataforseo?.settings.aiSearch)
     visibility.configure(installationVisibility(ai), meter)
   hub.subscribe((next) => visibility.configure(installationVisibility(next), meter))
+  const discovery = discoveryJobs(
+    db,
+    {
+      profile: () => hub.profile(),
+      autocomplete: () =>
+        options.discovery?.autocomplete ??
+        hub.profile().autocomplete ??
+        (options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
+          ? { direct: options.providers.suggestionDirect }
+          : undefined),
+      meter,
+      supplier: hub.supplier,
+      send: options.discovery?.send,
+    },
+    options.discovery?.interval,
+  )
+  app.route('/', keywordDiscoveryRoutes(services, discovery.service))
   app.route(
     '/',
     documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),
@@ -461,6 +487,7 @@ export async function createApp(options: ServerOptions) {
         settling,
         checkRankings,
         visibility.close(),
+        discovery.close(),
       ])
     },
   }

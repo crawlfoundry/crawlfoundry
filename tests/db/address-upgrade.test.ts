@@ -276,6 +276,36 @@ await test('the address upgrade numbers and names existing data and keeps its gu
       check.query(`UPDATE jobs.operation SET status='completed' WHERE id=$1`, [ops[1]?.id]),
       { code: '42501' },
     )
+    // Keyword discovery (keyword_discovery.sql) arrives empty on existing data, with
+    // forced row security on every table. Stored audit pages stay as they were.
+    const discovery = [
+      'data.discovery_run',
+      'data.discovery_candidate',
+      'data.discovery_metric',
+      'data.discovery_task',
+      'data.discovery_fanout',
+      'data.discovery_usage',
+      'app.discovery_budget',
+      'app.autocomplete_cache',
+    ]
+    assert.deepEqual(
+      await one(
+        `SELECT count(*)::int AS guarded FROM pg_class WHERE oid = ANY($1::regclass[])
+         AND relrowsecurity AND relforcerowsecurity`,
+        [discovery],
+      ),
+      [{ guarded: discovery.length }],
+    )
+    for (const table of discovery)
+      assert.deepEqual(await one(`SELECT count(*)::int AS n FROM ${table}`), [{ n: 0 }])
+    assert.deepEqual(
+      await one(
+        `SELECT p.facts->>'title' AS title FROM data.audit_page p JOIN data.audit a
+           ON a.workspace_id=p.workspace_id AND a.id=p.audit_id WHERE p.workspace_id=$1`,
+        [f.a],
+      ),
+      [{ title: 'Beete' }],
+    )
   } finally {
     await check.end()
   }

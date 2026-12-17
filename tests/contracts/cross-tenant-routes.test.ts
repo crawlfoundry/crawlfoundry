@@ -1,6 +1,6 @@
 // Cross-tenant HTTP coverage for routes without an earlier denial test (ADR 0010):
 // site crawls, crawl status, sample edits, organization balance, report schedules and
-// shared schedules (read, run now, pause, quota).
+// shared schedules (read, run now, pause, quota) and keyword discovery runs.
 // Each target is checked for a foreign organization, another customer of the same
 // agency, a missing session and a read-only member. A foreign ID answers exactly
 // like a random ID, so the answer never reveals whether a target exists.
@@ -18,6 +18,7 @@ import { Resolved, WorkspaceNumbers } from '@crawlfoundry/contracts/addresses'
 import { AutomationPolicy, AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import { Client as Postgres } from 'pg'
 import { Dashboard, SiteCrawlStatus } from '@crawlfoundry/contracts/audit'
+import { RunSummary } from '@crawlfoundry/contracts/keyword-discovery'
 import { local, type Local } from '../../tools/local.ts'
 import { ok } from '../features.ts'
 import { expectProblem, login } from '../client.ts'
@@ -144,6 +145,15 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
     AutomationSchedule.parse(
       await ok(await site(owner, a, { method: 'GET', path: 'automation/schedules/' + planned.id })),
     ).runCount
+  // A keyword discovery run of site a, addressed by its number.
+  const started = await site(owner, a, {
+    method: 'POST',
+    path: 'keyword-discovery/runs',
+    body: { seeds: ['Hochbeet'], market: 'DE', language: 'de' },
+  })
+  assert.equal(started.status, 202)
+  const discovery = RunSummary.parse(await started.json())
+  assert.equal(discovery.number, 1)
   const revisions = async () =>
     (await owner.dashboard()).sites.map((row) => [row.workspaceId, row.revision, row.operations.length])
   const untouched = await revisions()
@@ -199,6 +209,39 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       'GET shared schedule job link',
       () => ({ method: 'GET', path: 'automation/job/' + plannedReport }),
       () => ({ method: 'GET', path: 'automation/job/' + randomUUID() }),
+    ],
+    [
+      'GET discovery run',
+      () => ({ method: 'GET', path: 'keyword-discovery/runs/1' }),
+      () => ({ method: 'GET', path: 'keyword-discovery/runs/987' }),
+    ],
+    [
+      'POST discovery seeds',
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/1/seeds', body: { seeds: ['Fremd'] } }),
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/987/seeds', body: { seeds: ['Fremd'] } }),
+    ],
+    [
+      'POST discovery quote',
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/1/quotes', body: { kind: 'metrics' } }),
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/987/quotes', body: { kind: 'metrics' } }),
+    ],
+    [
+      'POST discovery order',
+      () => ({
+        method: 'POST',
+        path: 'keyword-discovery/runs/1/orders',
+        body: { id: discovery.id, maximumCents: 0, priceVersion: 1, confirmed: true },
+      }),
+      () => ({
+        method: 'POST',
+        path: 'keyword-discovery/runs/987/orders',
+        body: { id: randomUUID(), maximumCents: 0, priceVersion: 1, confirmed: true },
+      }),
+    ],
+    [
+      'POST discovery candidates',
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/1/candidates', body: {} }),
+      () => ({ method: 'POST', path: 'keyword-discovery/runs/987/candidates', body: {} }),
     ],
   ]
 
@@ -262,6 +305,22 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       await site(reader, a, { method: 'POST', path: 'automation/schedules/' + planned.id + '/run' }),
       403,
     )
+    await expectProblem(
+      await site(reader, a, {
+        method: 'POST',
+        path: 'keyword-discovery/runs',
+        body: { seeds: ['Leser'], market: 'DE', language: 'de' },
+      }),
+      403,
+    )
+    await expectProblem(
+      await site(reader, a, {
+        method: 'POST',
+        path: 'keyword-discovery/runs/1/quotes',
+        body: { kind: 'metrics' },
+      }),
+      403,
+    )
     // Reading stays possible and shows that the schedule is not changeable.
     const view = ReportSchedule.parse(
       await ok(await site(reader, a, { method: 'GET', path: 'report-schedules/' + reportId })),
@@ -310,9 +369,16 @@ await test('routes without earlier denial tests answer foreign, unknown and anon
       settings: { models: ['gpt-6-luna'], eurPerUsd: '0.92', monthlyLimitCents: 100 },
       secret: 'sk-attacker-000000000000',
     }
+    const openrouter = {
+      ...save,
+      kind: 'openrouter',
+      settings: { ...save.settings, models: ['openai/gpt-5.2'] },
+    }
     for (const client of [owner, editor, reader, other]) {
       await expectProblem(await providers(client, ''), 403)
       await expectProblem(await providers(client, '', save), 403)
+      await expectProblem(await providers(client, '', openrouter), 403)
+      await expectProblem(await providers(client, '/test', { kind: 'openrouter', version: 1 }), 403)
       await expectProblem(await providers(client, '/test', { kind: 'openai', version: 1 }), 403)
       await expectProblem(
         await providers(client, '/remove', { kind: 'openai', version: 1, confirmed: true }),

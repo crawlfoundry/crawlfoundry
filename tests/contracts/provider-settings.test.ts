@@ -7,6 +7,7 @@ import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { ProviderResult, ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
+import { Stored } from '@crawlfoundry/contracts/documents'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { local, type Local } from '../../tools/local.ts'
 import { expectProblem, login, readHeaders } from '../client.ts'
@@ -331,6 +332,35 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
     assert.equal(usage.rows.length, 1)
     assert.equal(usage.rows[0]?.kind, 'openai')
     assert.ok((usage.rows[0]?.cost_cents ?? 0) > 0)
+
+    // A tracking plan of the operator-paid provider holds no wallet funds.
+    const prompt = Stored.parse(
+      await ok(
+        await owner.call('documents/save', {
+          id: crypto.randomUUID(),
+          version: null,
+          title: 'Balkon',
+          maximumCents: 0,
+          body: { kind: 'prompt', ...question, tracked: true },
+        }),
+      ),
+    )
+    const planned = await call({
+      action: 'schedule',
+      prompt: prompt.id,
+      version: 0,
+      provider: 'openai',
+      profile: offer?.profile,
+      maximumCents: 0,
+      priceVersion: offer?.priceVersion,
+      confirmed: true,
+      previous: null,
+      days: 7,
+      runs: 3,
+    })
+    const plan = planned.plans.find((item) => item.provider === 'openai')
+    assert.equal(plan?.active, true)
+    assert.equal(plan.maximumCents, 0)
 
     // At the monthly limit the request is never sent.
     const view = ProviderSettings.parse(await (await operator.get()).json())

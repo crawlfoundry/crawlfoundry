@@ -4,12 +4,13 @@
 
 The installation operator connects external providers under **Settings → Instance → Providers**. Each provider opens in its own dialog. The settings apply to the whole installation and to every workspace.
 
-| Provider                         | Stored                                                                              | Used for                                                                                                                    | Free connection test                                 |
-| -------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| DataForSEO                       | API login, API password, enabled areas, daily and monthly limit, euro per US dollar | Keyword data, search results, rankings including local searches, domain analysis, backlinks, Google AI Overview and AI Mode | `GET /v3/appendix/user_data`                         |
-| Autocomplete                     | Direct lookup or own gateway with token                                             | Keyword suggestions                                                                                                         | One suggestion lookup                                |
-| OpenAI, Google Gemini, Anthropic | API key, allowed models, monthly limit, euro per US dollar                          | Prompts, Prompt Explorer, AI tracking                                                                                       | Model list                                           |
-| Perplexity                       | API key, allowed models, monthly limit, euro per US dollar                          | Prompts, Prompt Explorer, AI tracking                                                                                       | Empty request, refused before any answer is produced |
+| Provider                         | Stored                                                                                                | Used for                                                                                                                    | Free connection test                                 |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| DataForSEO                       | API login, API password, enabled areas, daily and monthly limit, euro per US dollar                   | Keyword data, search results, rankings including local searches, domain analysis, backlinks, Google AI Overview and AI Mode | `GET /v3/appendix/user_data`                         |
+| Autocomplete                     | Direct lookup or own gateway with token                                                               | Keyword suggestions                                                                                                         | One suggestion lookup                                |
+| OpenAI, Google Gemini, Anthropic | API key, allowed models, monthly limit, euro per US dollar                                            | Prompts, Prompt Explorer, AI tracking                                                                                       | Model list                                           |
+| Perplexity                       | API key, allowed models, monthly limit, euro per US dollar                                            | Prompts, Prompt Explorer, AI tracking                                                                                       | Empty request, refused before any answer is produced |
+| OpenRouter                       | API key, allowed models with maker prefix such as `openai/gpt-5.2`, monthly limit, euro per US dollar | Prompts, Prompt Explorer, AI tracking, with Exa web search                                                                  | `GET /api/v1/key`                                    |
 
 ### Security
 
@@ -28,6 +29,29 @@ The installation operator connects external providers under **Settings → Insta
 
 Saved settings apply at once in the application. Another application process picks them up within 10 seconds. The local supplier worker switches to the installation account within 15 seconds. Autocomplete changes apply after the next restart. A provider configuration file (`dataforseo.json`, `autocomplete.json`, `visibility.json`) stays the fallback while no setting exists for that provider. The production Docker market service still reads its file profile.
 
+### OpenRouter
+
+OpenRouter reaches models of many makers with one key. A model reached through OpenRouter counts as provider OpenRouter with its model name, for example `anthropic/claude-sonnet-5.5`. Each answer searches the web through Exa with up to five results. Every request carries a price cap of 5 US dollars per million prompt tokens and 20 per million answer tokens, so OpenRouter never routes to a dearer endpoint than the offer maximum of 0.12 US dollars allows. The cost OpenRouter reports for each answer becomes the receipt.
+
+### Import from environment variables
+
+Self-hosters can store the accounts from an `.env` file without typing them into the browser. The command reads `KEY=VALUE` lines from stdin, or with `--env` from its own environment, validates and seals them exactly like the operator view and saves them through the migration role. It prints only the provider name, "stored" and the limits, never a value.
+
+```sh
+corepack pnpm providers:import --daily-eur 10 --monthly-eur 50 --areas all < .env
+```
+
+| Option                                                        | Meaning                                                                                                                        |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--daily-eur`, `--monthly-eur`                                | Required. DataForSEO gets both limits. Each AI provider gets the monthly limit.                                                |
+| `--areas all` or a list of `keywords,domains,links,ai-search` | Required when DataForSEO is in the input.                                                                                      |
+| `--eur-per-usd`                                               | Exchange rate, 0.92 when omitted.                                                                                              |
+| `--replace`                                                   | Overwrites a provider that is already set. Without it, existing settings stay.                                                 |
+| `--env`                                                       | Reads the names from the environment instead of stdin.                                                                         |
+| `--production`                                                | Uses `CF_DB_HOST`, `CF_EPOCH` and the secrets in `CF_SECRET_DIR` of an installation instead of the local development database. |
+
+Recognized names: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY` and `PERPLEXITY_API_KEY`. Every AI provider starts with its standard model, which the operator view can change. Locally the import needs the running development installation. Its schema must include the migration `provider_openrouter.sql`, so after updating the code run `corepack pnpm dev:stop`, `corepack pnpm dev:update` and `corepack pnpm dev:local` once. Running processes apply the import within 10 to 15 seconds.
+
 ### Local searches
 
 A keyword with a location in the DataForSEO format `City,Region,Country` (for example `Munich,Bavaria,Germany`) is measured in that place for search results and ranking checks. Keyword data stays national. Ranking campaigns still measure nationally.
@@ -40,12 +64,13 @@ Describe the endpoint, its prices and its path in `packages/core/src/providers/d
 
 Der Betreiber der Installation verbindet externe Anbieter unter **Einstellungen → Instanz → Anbieter**. Jeder Anbieter öffnet sich in einem eigenen Dialog. Die Angaben gelten für die ganze Installation und alle Workspaces.
 
-| Anbieter                         | Gespeichert                                                                               | Wofür                                                                                                        | Kostenloser Verbindungstest                         |
-| -------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| DataForSEO                       | API-Login, API-Passwort, freigegebene Bereiche, Tages- und Monatslimit, Euro je US-Dollar | Keyword-Daten, Suchergebnisse, Rankings auch lokal, Domainanalyse, Backlinks, Google AI Overview und AI Mode | `GET /v3/appendix/user_data`                        |
-| Autovervollständigung            | Direkter Abruf oder eigenes Gateway mit Token                                             | Keyword-Vorschläge                                                                                           | Eine Vorschlagsabfrage                              |
-| OpenAI, Google Gemini, Anthropic | API-Schlüssel, erlaubte Modelle, Monatslimit, Euro je US-Dollar                           | Prompts, Prompt Explorer, KI-Tracking                                                                        | Modellliste                                         |
-| Perplexity                       | API-Schlüssel, erlaubte Modelle, Monatslimit, Euro je US-Dollar                           | Prompts, Prompt Explorer, KI-Tracking                                                                        | Leere Anfrage, die vor jeder Antwort abgelehnt wird |
+| Anbieter                         | Gespeichert                                                                                               | Wofür                                                                                                        | Kostenloser Verbindungstest                         |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| DataForSEO                       | API-Login, API-Passwort, freigegebene Bereiche, Tages- und Monatslimit, Euro je US-Dollar                 | Keyword-Daten, Suchergebnisse, Rankings auch lokal, Domainanalyse, Backlinks, Google AI Overview und AI Mode | `GET /v3/appendix/user_data`                        |
+| Autovervollständigung            | Direkter Abruf oder eigenes Gateway mit Token                                                             | Keyword-Vorschläge                                                                                           | Eine Vorschlagsabfrage                              |
+| OpenAI, Google Gemini, Anthropic | API-Schlüssel, erlaubte Modelle, Monatslimit, Euro je US-Dollar                                           | Prompts, Prompt Explorer, KI-Tracking                                                                        | Modellliste                                         |
+| Perplexity                       | API-Schlüssel, erlaubte Modelle, Monatslimit, Euro je US-Dollar                                           | Prompts, Prompt Explorer, KI-Tracking                                                                        | Leere Anfrage, die vor jeder Antwort abgelehnt wird |
+| OpenRouter                       | API-Schlüssel, erlaubte Modelle mit Herstellerpräfix wie `openai/gpt-5.2`, Monatslimit, Euro je US-Dollar | Prompts, Prompt Explorer, KI-Tracking, mit Exa-Websuche                                                      | `GET /api/v1/key`                                   |
 
 ### Sicherheit
 
@@ -63,6 +88,29 @@ Der Betreiber der Installation verbindet externe Anbieter unter **Einstellungen 
 ### Wirkung
 
 Gespeicherte Angaben gelten in der Anwendung sofort. Ein weiterer Anwendungsprozess übernimmt sie innerhalb von 10 Sekunden. Der lokale Lieferanten-Worker wechselt innerhalb von 15 Sekunden auf das Installationskonto. Änderungen der Autovervollständigung gelten nach dem nächsten Neustart. Eine Anbieterdatei (`dataforseo.json`, `autocomplete.json`, `visibility.json`) bleibt Rückfall, solange für diesen Anbieter nichts gespeichert ist. Der Marktdienst im Produktions-Docker liest weiterhin sein Dateiprofil.
+
+### OpenRouter
+
+OpenRouter erreicht Modelle vieler Hersteller mit einem Schlüssel. Ein Modell über OpenRouter zählt als Anbieter OpenRouter mit seinem Modellnamen, zum Beispiel `anthropic/claude-sonnet-5.5`. Jede Antwort sucht über Exa mit bis zu fünf Ergebnissen im Web. Jede Anfrage trägt eine Preisgrenze von 5 US-Dollar je Million Prompt-Tokens und 20 je Million Antwort-Tokens. OpenRouter leitet daher nie an einen teureren Endpunkt weiter, als der Höchstbetrag des Angebots von 0,12 US-Dollar erlaubt. Die Kosten, die OpenRouter je Antwort meldet, werden zum Beleg.
+
+### Import aus Umgebungsvariablen
+
+Selbstbetreiber können die Zugänge aus einer `.env`-Datei speichern, ohne sie im Browser einzutippen. Der Befehl liest `KEY=VALUE`-Zeilen von stdin oder mit `--env` aus seiner eigenen Umgebung, prüft und versiegelt sie genau wie die Betreiberansicht und speichert sie über die Migrationsrolle. Er gibt nur den Anbieternamen, „stored“ und die Limits aus, nie einen Wert.
+
+```sh
+corepack pnpm providers:import --daily-eur 10 --monthly-eur 50 --areas all < .env
+```
+
+| Option                                                               | Bedeutung                                                                                                                         |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `--daily-eur`, `--monthly-eur`                                       | Pflicht. DataForSEO erhält beide Limits. Jeder KI-Anbieter erhält das Monatslimit.                                                |
+| `--areas all` oder eine Liste aus `keywords,domains,links,ai-search` | Pflicht, wenn DataForSEO in der Eingabe steht.                                                                                    |
+| `--eur-per-usd`                                                      | Wechselkurs, ohne Angabe 0,92.                                                                                                    |
+| `--replace`                                                          | Überschreibt einen schon eingerichteten Anbieter. Ohne die Option bleiben vorhandene Angaben.                                     |
+| `--env`                                                              | Liest die Namen aus der Umgebung statt von stdin.                                                                                 |
+| `--production`                                                       | Nutzt `CF_DB_HOST`, `CF_EPOCH` und die Geheimnisse in `CF_SECRET_DIR` einer Installation statt der lokalen Entwicklungsdatenbank. |
+
+Erkannte Namen: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` oder `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY` und `PERPLEXITY_API_KEY`. Jeder KI-Anbieter startet mit seinem Standardmodell, das die Betreiberansicht ändern kann. Lokal braucht der Import die laufende Entwicklungsinstallation. Ihr Schema muss die Migration `provider_openrouter.sql` enthalten, also nach dem Code-Update einmal `corepack pnpm dev:stop`, `corepack pnpm dev:update` und `corepack pnpm dev:local` ausführen. Laufende Prozesse übernehmen den Import innerhalb von 10 bis 15 Sekunden.
 
 ### Lokale Suchen
 

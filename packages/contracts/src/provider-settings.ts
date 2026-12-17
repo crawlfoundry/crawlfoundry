@@ -11,9 +11,10 @@ export const ProviderKind = z.enum([
   'gemini',
   'anthropic',
   'perplexity',
+  'openrouter',
 ])
 export type ProviderKind = z.infer<typeof ProviderKind>
-export const AiProviderKind = z.enum(['openai', 'gemini', 'anthropic', 'perplexity'])
+export const AiProviderKind = z.enum(['openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'])
 export type AiProviderKind = z.infer<typeof AiProviderKind>
 
 const control = /\p{Cc}/u
@@ -96,6 +97,8 @@ export const ProviderSettingsInput = z.discriminatedUnion('kind', [
   ai('gemini'),
   ai('anthropic'),
   ai('perplexity'),
+  // Models of other makers through OpenRouter count as provider openrouter.
+  ai('openrouter'),
 ])
 function ai<K extends AiProviderKind>(kind: K) {
   return z.strictObject({

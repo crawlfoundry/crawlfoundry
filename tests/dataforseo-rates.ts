@@ -16,6 +16,9 @@ export function priceReply(balance = 10) {
       relevant_pages: labs,
       competitors_domain: labs,
       domain_intersection: labs,
+      related_keywords: labs,
+      keyword_suggestions: labs,
+      keyword_ideas: labs,
     },
     backlinks: {
       backlinks: links,

@@ -6,7 +6,15 @@ import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { units } from '../amount.ts'
 import { free, invoiceJson, taskId } from './dataforseo-protocol.ts'
 import { reportKind } from '@crawlfoundry/contracts/market-reports'
-import { apiRoot, products, receiptUrl, resultRoot, type ProductKey } from './dataforseo-products.ts'
+import {
+  apiRoot,
+  discoveryProducts,
+  products,
+  receiptUrl,
+  resultRoot,
+  type DiscoveryProduct,
+  type ProductKey,
+} from './dataforseo-products.ts'
 
 // user_data encodes small unit prices in scientific notation (e.g. 3.6e-5).
 // Expand decimal tokens exactly for the rate card only. Invoice parsing stays strict.
@@ -52,6 +60,8 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string) {
 }
 
 type Authorize = () => Promise<boolean>
+const isDiscovery = (kind: ProductKey): kind is DiscoveryProduct =>
+  (discoveryProducts as readonly string[]).includes(kind)
 
 // Only a successful preflight can create a single-use paid transport.
 // Reconciliation receives a different capability with no purchase endpoint.
@@ -68,6 +78,7 @@ export function dataAccount(config: MarketSupplier, override?: Transport) {
   function entitled(kind: ProductKey) {
     if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
     if (kind === 'metrics' || kind === 'serp' || kind === 'tracking') return !!settings?.keywords
+    if (isDiscovery(kind)) return !!settings?.keywords
     return !!config[reportKind(kind)]
   }
   async function prepare(

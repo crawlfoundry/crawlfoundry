@@ -258,6 +258,8 @@ export const files = [
   'rule_set_thirteen.sql',
   'provider_settings.sql',
   'local_rankings.sql',
+  'provider_openrouter.sql',
+  'keyword_discovery.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

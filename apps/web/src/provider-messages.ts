@@ -62,6 +62,7 @@ export const providerMessages = {
   prvGemini: ['Google Gemini', 'Google Gemini'],
   prvAnthropic: ['Anthropic', 'Anthropic'],
   prvPerplexity: ['Perplexity', 'Perplexity'],
+  prvOpenrouter: ['OpenRouter', 'OpenRouter'],
   prvLogin: ['API-Login', 'API login'],
   prvPassword: ['API-Passwort', 'API password'],
   prvApiKey: ['API-Schlüssel', 'API key'],

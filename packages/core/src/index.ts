@@ -104,3 +104,9 @@ export { areaScheduleService } from './area-schedules.ts'
 export * as oauth from './oauth.ts'
 export { automationService, type RateLookup } from './automation.ts'
 export * as automationSchedule from './automation-schedule.ts'
+export {
+  keywordDiscoveryService,
+  type KeywordDiscovery,
+  type DiscoveryDeps,
+} from './keyword-discovery.ts'
+export { discoveryRunner, type RunnerDeps } from './keyword-discovery-runner.ts'

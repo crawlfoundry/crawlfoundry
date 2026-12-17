@@ -36,6 +36,7 @@ const profile: InstallationProfile = {
     gemini: ai(['gemini-3.8-flash']),
     anthropic: ai(['claude-sonnet-5-5']),
     perplexity: ai(['perplexity/sonar']),
+    openrouter: ai(['openai/gpt-5.2']),
   },
 }
 
@@ -97,6 +98,26 @@ const recorded = {
     first_id: 'claude-sonnet-5-5',
     last_id: 'claude-sonnet-5-5',
   },
+  // GET /api/v1/key answers with the key's own limit and spend.
+  openrouter: {
+    data: {
+      label: 'sk-or-v1-abc...xyz',
+      is_management_key: false,
+      is_provisioning_key: false,
+      limit: 50,
+      limit_reset: 'monthly',
+      limit_remaining: 49.21,
+      include_byok_in_limit: false,
+      usage: 0.79,
+      usage_daily: 0.12,
+      usage_weekly: 0.4,
+      usage_monthly: 0.79,
+      byok_usage: 0,
+      is_free_tier: false,
+      expires_at: null,
+      free_model_daily_requests: { used: 0, limit: 1000, remaining: 1000 },
+    },
+  },
   suggest: ['crawl foundry', ['crawl foundry seo', 'crawl foundry pricing']],
 }
 
@@ -117,6 +138,7 @@ await test('each free check authenticates like the paid path and reads the recor
     ['openai', recorded.openai, 'https://api.openai.com/v1/models'],
     ['gemini', recorded.gemini, 'https://generativelanguage.googleapis.com/v1beta/models'],
     ['anthropic', recorded.anthropic, 'https://api.anthropic.com/v1/models'],
+    ['openrouter', recorded.openrouter, 'https://openrouter.ai/api/v1/key'],
   ] as const
   for (const [kind, reply, url] of cases) {
     const { seen, send } = recorder(() => reply)
@@ -127,7 +149,9 @@ await test('each free check authenticates like the paid path and reads the recor
     assert.equal(seen[0]?.body, undefined)
   }
   const basic = 'Basic ' + Buffer.from('api@studio.example:dfs-password-1234').toString('base64')
-  const headers = async (kind: 'dataforseo' | 'openai' | 'gemini' | 'anthropic' | 'perplexity') => {
+  const headers = async (
+    kind: 'dataforseo' | 'openai' | 'gemini' | 'anthropic' | 'perplexity' | 'openrouter',
+  ) => {
     const { seen, send } = recorder(() => ({}))
     await probeProvider(kind, profile, send)
     return seen[0]?.headers
@@ -140,6 +164,7 @@ await test('each free check authenticates like the paid path and reads the recor
     'anthropic-version': '2023-06-01',
   })
   assert.equal((await headers('perplexity'))?.authorization, 'Bearer ' + apiKey)
+  assert.deepEqual(await headers('openrouter'), { authorization: 'Bearer ' + apiKey })
 })
 
 await test('rejected access, outages and odd answers map to the operator outcomes', async () => {
@@ -149,7 +174,7 @@ await test('rejected access, outages and odd answers map to the operator outcome
   assert.equal(await run('dataforseo', new ProviderResponse(401)), 'auth')
   assert.equal(await run('dataforseo', { status_code: 50000 }), 'unavailable')
   assert.equal(await run('dataforseo', ['unexpected']), 'unavailable')
-  for (const kind of ['openai', 'gemini', 'anthropic', 'perplexity'] as const) {
+  for (const kind of ['openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'] as const) {
     assert.equal(await run(kind, new ProviderResponse(401)), 'auth', kind)
     assert.equal(await run(kind, new ProviderResponse(403)), 'auth', kind)
     assert.equal(await run(kind, new ProviderResponse(503)), 'unavailable', kind)

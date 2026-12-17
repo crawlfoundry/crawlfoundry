@@ -23,6 +23,7 @@ import {
 import { extractBrands, type ProviderOutcome } from './visibility-normalize.ts'
 import { OpenAiVisibilityConfig, askOpenAiVisibility } from './visibility-openai.ts'
 import { PerplexityVisibilityConfig, askPerplexityVisibility } from './visibility-perplexity.ts'
+import { OpenRouterVisibilityConfig, askOpenRouterVisibility } from './visibility-openrouter.ts'
 import { LocalVisibility, localVisibility } from './visibility-local.ts'
 
 export const VisibilityProviders = z.strictObject({
@@ -32,6 +33,7 @@ export const VisibilityProviders = z.strictObject({
   gemini: GeminiVisibilityConfig.optional(),
   perplexity: PerplexityVisibilityConfig.optional(),
   anthropic: AnthropicVisibilityConfig.optional(),
+  openrouter: OpenRouterVisibilityConfig.optional(),
   dataforseo: DataForSeoVisibilityConfig.optional(),
   googleAiOverview: z
     .strictObject({ model: z.string().optional(), enabled: z.boolean().optional() })
@@ -80,7 +82,7 @@ function supplierToDataForSeo(
 // sent and records the actual cost afterwards.
 export type InstallationVisibility = Pick<
   VisibilityProviders,
-  'openai' | 'gemini' | 'perplexity' | 'anthropic' | 'dataforseo'
+  'openai' | 'gemini' | 'perplexity' | 'anthropic' | 'openrouter' | 'dataforseo'
 >
 export type VisibilityMeter = {
   reserve: (kind: string, ref: string, maximumCents: number) => Promise<string>
@@ -116,7 +118,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     operator = next
     if (nextMeter) meter = nextMeter
     paidByOperator.clear()
-    for (const key of ['openai', 'gemini', 'perplexity', 'anthropic'] as const)
+    for (const key of ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const)
       if (next[key]) paidByOperator.add(key)
     if (next.dataforseo) paidByOperator.add('google_ai_overview').add('google_ai_mode')
     normalized = { ...base, ...operator }
@@ -235,6 +237,29 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
             provider: 'anthropic',
             model: c.model ?? spec.defaultModel,
             tool: c.webSearchToolType ?? 'web_search_20250305',
+            webSearch: c.webSearch ?? spec.webSearch,
+            origin: c.origin ?? null,
+            simulated: Boolean(c.simulated ?? normalized.simulated),
+          },
+        }),
+      )
+    }
+
+    if (normalized.openrouter) {
+      const c = normalized.openrouter
+      const spec = VISIBILITY_MODEL_DEFAULTS.openrouter
+      offers.push(
+        buildProviderOffer({
+          ...payer('openrouter'),
+          provider: 'openrouter',
+          model: c.model ?? spec.defaultModel,
+          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
+          webSearch: c.webSearch ?? spec.webSearch,
+          eurPerUsd: c.eurPerUsd ?? defaultFx,
+          priceVersion,
+          profileInput: {
+            provider: 'openrouter',
+            model: c.model ?? spec.defaultModel,
             webSearch: c.webSearch ?? spec.webSearch,
             origin: c.origin ?? null,
             simulated: Boolean(c.simulated ?? normalized.simulated),
@@ -379,6 +404,17 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
           send,
         )
       }
+      case 'openrouter': {
+        if (!normalized.openrouter)
+          return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
+        return askOpenRouterVisibility(
+          { ...normalized.openrouter, simulated: normalized.openrouter.simulated ?? simulated },
+          prompt,
+          requestId,
+          authorize,
+          send,
+        )
+      }
       case 'google_ai_overview':
       case 'google_ai_mode': {
         const dfs = dataForSeoFor(scope)
@@ -438,6 +474,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         normalized.gemini ||
         normalized.perplexity ||
         normalized.anthropic ||
+        normalized.openrouter ||
         normalized.dataforseo ||
         normalized.local ||
         supplier,
@@ -448,6 +485,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         normalized.gemini ||
         normalized.perplexity ||
         normalized.anthropic ||
+        normalized.openrouter ||
         normalized.dataforseo ||
         supplier ||
         localRunner,

@@ -1,0 +1,273 @@
+import { Readable } from 'node:stream'
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { ApplyGlobalResponse } from 'hono/client'
+import { z } from 'zod'
+import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import {
+  CandidatePage,
+  CandidateQuery,
+  ConfirmDiscovery,
+  CreateRun,
+  DiscoveryBudget,
+  DiscoveryOrder,
+  DiscoveryOrders,
+  DiscoveryQuote,
+  ExtendRun,
+  FanoutMatrix,
+  FanoutModels,
+  LiveSuggest,
+  LiveSuggestions,
+  QuoteDiscovery,
+  RunList,
+  RunNumber,
+  RunSummary,
+  SaveCandidates,
+  SavedCandidates,
+  SetDiscoveryBudget,
+  Topics,
+} from '@crawlfoundry/contracts/keyword-discovery'
+import { Fault, type KeywordDiscovery } from '@crawlfoundry/core'
+import type { Services } from '../services.ts'
+import { input, respond, respondDownload, type FailureStatus } from '../transport.ts'
+
+const Number = z
+  .string()
+  .regex(/^[1-9]\d{0,9}$/)
+  .transform((value) => RunNumber.parse(globalThis.Number(value)))
+
+// Keyword discovery of one workspace. Bodies only, never query strings, and
+// only for the signed-in app with its session and access headers.
+export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDiscovery) {
+  const site = (raw: string | undefined) => input(WorkspaceId, raw)
+  const run = (raw: string | undefined) => input(Number, raw)
+  return new Hono()
+    .basePath('/api/v1/workspaces/:workspaceId/keyword-discovery')
+    .use('*', async (c, next) => {
+      if (new URL(c.req.url).search) throw new Fault('invalid_request')
+      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+        throw new Fault('forbidden')
+      await next()
+    })
+    .get('/runs', async (c) =>
+      respond(
+        c,
+        RunList,
+        await discovery.list(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+        200,
+      ),
+    )
+    .post(
+      '/runs',
+      validator('json', (raw) => input(CreateRun, raw)),
+      async (c) =>
+        respond(
+          c,
+          RunSummary,
+          await discovery.create(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          202,
+        ),
+    )
+    .get('/runs/:number', async (c) =>
+      respond(
+        c,
+        RunSummary,
+        await discovery.get(
+          await actor(c.req.raw),
+          site(c.req.param('workspaceId')),
+          run(c.req.param('number')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/runs/:number/seeds',
+      validator('json', (raw) => input(ExtendRun, raw)),
+      async (c) =>
+        respond(
+          c,
+          RunSummary,
+          await discovery.extend(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+            c.req.valid('json'),
+          ),
+          202,
+        ),
+    )
+    .post(
+      '/runs/:number/candidates',
+      validator('json', (raw) => input(CandidateQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          CandidatePage,
+          await discovery.candidates(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/runs/:number/export',
+      validator('json', (raw) => input(CandidateQuery, raw)),
+      async (c) => {
+        const number = run(c.req.param('number'))
+        const text = await discovery.exportCsv(
+          await actor(c.req.raw),
+          site(c.req.param('workspaceId')),
+          number,
+          c.req.valid('json'),
+        )
+        return respondDownload(c, {
+          name: `keyword-discovery-${number}.csv`,
+          type: 'text/csv; charset=utf-8',
+          body: Readable.from([text]),
+        })
+      },
+    )
+    .get('/runs/:number/topics', async (c) =>
+      respond(
+        c,
+        Topics,
+        await discovery.topics(
+          await actor(c.req.raw),
+          site(c.req.param('workspaceId')),
+          run(c.req.param('number')),
+        ),
+        200,
+      ),
+    )
+    .get('/runs/:number/fanout', async (c) =>
+      respond(
+        c,
+        FanoutMatrix,
+        await discovery.fanout(
+          await actor(c.req.raw),
+          site(c.req.param('workspaceId')),
+          run(c.req.param('number')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/runs/:number/save',
+      validator('json', (raw) => input(SaveCandidates, raw)),
+      async (c) =>
+        respond(
+          c,
+          SavedCandidates,
+          await discovery.save(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/runs/:number/quotes',
+      validator('json', (raw) => input(QuoteDiscovery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DiscoveryQuote,
+          await discovery.quote(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/runs/:number/orders', async (c) =>
+      respond(
+        c,
+        DiscoveryOrders,
+        await discovery.orders(
+          await actor(c.req.raw),
+          site(c.req.param('workspaceId')),
+          run(c.req.param('number')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/runs/:number/orders',
+      validator('json', (raw) => input(ConfirmDiscovery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DiscoveryOrder,
+          await discovery.confirm(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+            input(z.uuid(), c.req.header('Idempotency-Key')),
+            c.req.valid('json'),
+          ),
+          202,
+        ),
+    )
+    .get('/fanout-models', async (c) =>
+      respond(
+        c,
+        FanoutModels,
+        await discovery.models(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+        200,
+      ),
+    )
+    .get('/budget', async (c) =>
+      respond(
+        c,
+        DiscoveryBudget,
+        await discovery.budget(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+        200,
+      ),
+    )
+    .put(
+      '/budget',
+      validator('json', (raw) => input(SetDiscoveryBudget, raw)),
+      async (c) =>
+        respond(
+          c,
+          DiscoveryBudget,
+          await discovery.setBudget(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/suggest',
+      validator('json', (raw) => input(LiveSuggest, raw)),
+      async (c) =>
+        respond(
+          c,
+          LiveSuggestions,
+          await discovery.live(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+}
+type Routes = ReturnType<typeof keywordDiscoveryRoutes>
+export type KeywordDiscoveryApi = ApplyGlobalResponse<
+  Routes,
+  { [S in FailureStatus]: { json: Problem } }
+>

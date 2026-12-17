@@ -19,3 +19,36 @@ export async function issueCode(url: string, epoch: string) {
     return code
   })
 }
+
+export type ProviderImport = {
+  kind: string
+  version: number
+  settings: Record<string, unknown>
+  sealed: string
+  hint: string | null
+}
+// Saves provider settings from the installation command line. The caller seals
+// each secret with the installation key. Values never leave this transaction.
+export async function importProviders(
+  url: string,
+  epoch: string,
+  build: (current: ReadonlyMap<string, number>) => ProviderImport[],
+) {
+  return administer(url, async (db) => {
+    const installed = await db.query('SELECT 1 FROM app.installation WHERE epoch::text=$1', [epoch])
+    if (installed.rowCount !== 1) throw new Error('Unexpected installation')
+    const rows = await db.query<{ kind: string; version: number }>(
+      'SELECT kind,version FROM app.provider_setting',
+    )
+    const current = new Map(rows.rows.map((row) => [row.kind, row.version]))
+    const results: { kind: string; issue: string }[] = []
+    for (const item of build(current)) {
+      const r = await db.query<{ value: string }>(
+        'SELECT app.import_provider_setting($1,$2,$3::jsonb,$4,$5) AS value',
+        [item.kind, item.version, JSON.stringify(item.settings), item.sealed, item.hint],
+      )
+      results.push({ kind: item.kind, issue: r.rows[0]?.value ?? 'conflict' })
+    }
+    return results
+  })
+}

@@ -127,6 +127,26 @@ export async function developerPostgres(home: string, mode: 'isolated' | 'app' |
   }
 }
 
+// A second local process, such as the provider import, reaches the running
+// developer database as the migration role. It never starts, stops or locks
+// the cluster, so the launcher keeps running.
+export async function runningDeveloper(home: string) {
+  const base = await realpath(home)
+  const state = Keys.parse(JSON.parse(await readFile(join(base, 'cluster.json'), 'utf8')))
+  const platform = process.platform === 'win32' ? 'windows' : process.platform
+  const binary = z
+    .object({ pg_ctl: z.string() })
+    .parse(await import('@embedded-postgres/' + platform + '-' + process.arch))
+  const live = await runningCluster(join(base, 'data'), binary.pg_ctl)
+  if (!live) throw new Error('Local database not running')
+  return {
+    migrate:
+      'postgresql://cf_migrate:' + state.migrate + '@' + host + ':' + live.port + '/cf_development',
+    epoch: state.epoch,
+    signing: state.signing,
+  }
+}
+
 // A detached local app can exit while its private database remains ready.
 // Never remove a PID file, reinitialize a cluster or stop a borrowed server.
 async function runningCluster(data: string, controlPath: string) {

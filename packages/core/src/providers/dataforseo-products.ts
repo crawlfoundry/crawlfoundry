@@ -24,7 +24,10 @@ export const locationCodes = {
 } satisfies Record<Market['market'], number>
 
 export type PurchaseKind = MarketSelection['kind'] | Measurement
-export type ProductKey = PurchaseKind | MarketReportType
+// Keyword discovery expansions. They need the keyword data tariff.
+export const discoveryProducts = ['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'] as const
+export type DiscoveryProduct = (typeof discoveryProducts)[number]
+export type ProductKey = PurchaseKind | MarketReportType | DiscoveryProduct
 
 // One catalogue binds each purchase to a price, exact submission endpoint
 // and expected receipt metadata. Tracking uses the same organic task.
@@ -68,6 +71,9 @@ export const products = {
   referrers: backlinks('referring_domains'),
   linkPages: backlinks('domain_pages'),
   linkHistory: backlinks('timeseries_summary'),
+  relatedKeywords: labs('related_keywords'),
+  keywordSuggestions: labs('keyword_suggestions'),
+  keywordIdeas: labs('keyword_ideas'),
 } as const satisfies Record<ProductKey, unknown>
 
 export type PurchasePath = (typeof products)[ProductKey]['path']

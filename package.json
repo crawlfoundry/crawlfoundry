@@ -15,6 +15,7 @@
     "dev:local": "pnpm build && node tools/developer.ts",
     "dev:update": "node tools/developer.ts --update",
     "dev:stop": "node tools/developer.ts --stop",
+    "providers:import": "node tools/provider-import.ts",
     "demo": "node tools/demo.ts",
     "build": "pnpm --filter @crawlfoundry/web build",
     "package:renderer": "node tools/package-renderer.mjs",

@@ -19,5 +19,6 @@ export {
 export { OpenAiVisibilityConfig } from './visibility-openai.ts'
 export { GeminiVisibilityConfig } from './visibility-gemini.ts'
 export { PerplexityVisibilityConfig } from './visibility-perplexity.ts'
+export { OpenRouterVisibilityConfig, openRouterPriceCap } from './visibility-openrouter.ts'
 export { AnthropicVisibilityConfig } from './visibility-anthropic.ts'
 export { DataForSeoVisibilityConfig } from './visibility-dataforseo.ts'
