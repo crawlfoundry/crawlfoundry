@@ -343,6 +343,8 @@ await test('technical HTML observations keep bounded counts without external, se
     lang: 'de-Latn-AT',
     alternates: 2,
     defaultAlternate: true,
+    // Rule set 10: de names two different URLs.
+    duplicateAlternates: 1,
     invalidAlternates: 2,
     nofollow: true,
     viewport: true,

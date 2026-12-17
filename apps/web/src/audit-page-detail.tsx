@@ -25,6 +25,7 @@ import { PageStepper } from './audit-page-nav.tsx'
 import { PageChecks } from './audit-page-checks.tsx'
 import { PageTechnical } from './audit-page-technical.tsx'
 import { RepeatedLinks } from './audit-repeated-links.tsx'
+import { ExternalTargets } from './audit-external-links.tsx'
 import { PageAssets } from './audit-page-assets.tsx'
 import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
@@ -485,6 +486,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
           <InspectionForPage path={page.path} />
         )}
       {detail === 'findings' && <RepeatedLinks links={facts?.links?.repeated} />}
+      {detail === 'findings' && <ExternalTargets facts={facts} />}
       {detail === 'findings' &&
         (page.findings.length ? (
           <PageFindings

@@ -104,6 +104,23 @@ const ruleGroup = {
   links_dead_end: 'links',
   content_short: 'content',
   content_script_only: 'content',
+  external_link_broken: 'links',
+  external_link_redirect: 'links',
+  external_link_insecure: 'links',
+  external_anchor_empty: 'links',
+  link_environment: 'links',
+  link_redirect_broken: 'links',
+  link_self: 'links',
+  links_navigation_only: 'links',
+  depth_high: 'links',
+  sitemap_redirect: 'crawl',
+  sitemap_error: 'crawl',
+  sitemap_blocked: 'crawl',
+  sitemap_unreadable: 'crawl',
+  hreflang_duplicate: 'international',
+  hreflang_default: 'international',
+  hreflang_canonical: 'international',
+  dom_large: 'media',
 } as const satisfies Record<Rule, string>
 export type CheckGroup = (typeof ruleGroup)[Rule]
 export const checkGroupOrder: readonly CheckGroup[] = [
@@ -114,11 +131,14 @@ export const checkGroupOrder: readonly CheckGroup[] = [
   'international',
   'structured',
 ]
-// Rule set 9 added the rules from hsts_missing on. An older run never checked them,
-// so they neither pass nor fail there.
+// Rule set 9 added the rules from hsts_missing on, rule set 10 those from
+// external_link_broken on. An older run never checked them, so they neither pass
+// nor fail there.
 const ninth = Rule.options.indexOf('hsts_missing')
+const tenth = Rule.options.indexOf('external_link_broken')
 export function ruleChecked(rule: Rule, version: number | null) {
-  return version === null || version >= 9 || Rule.options.indexOf(rule) < ninth
+  const index = Rule.options.indexOf(rule)
+  return version === null || version >= 10 || (version >= 9 ? index < tenth : index < ninth)
 }
 export function checkGroupRules(group: CheckGroup): Rule[] {
   return (Object.keys(ruleGroup) as Rule[]).filter((rule) => ruleGroup[rule] === group)

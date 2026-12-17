@@ -25,6 +25,7 @@ import {
 import { auditPageLimit, renderPageLimit, unverifiedPageLimit } from '@crawlfoundry/contracts/audit'
 import type { Renderer } from '@crawlfoundry/contracts/render'
 import { assetStatus } from './asset-status.ts'
+import { externalStatus } from './external-links.ts'
 import { sitemapDiscovery } from './sitemap.ts'
 import { collectRendered } from './render-run.ts'
 import { localRenderer } from './render-client.ts'
@@ -165,6 +166,13 @@ export function samples(
               : 0
           return response
         }
+        // Rule set 10. External link targets carry the run's binding and never its
+        // scope or failure streak: a foreign host says nothing about the site. The
+        // gateway asks canFetch before DNS and every request of a target.
+        const linkFetch: FetchPage = (request, signal) =>
+          binding
+            ? fetch({ ...request, binding }, signal, canFetch)
+            : Promise.resolve({ ok: false, reason: 'denied' })
         const crawlSite = (site: string) => {
           // One sitemap read per run serves the sitemap option, sitemap mode and the
           // fallback of a rate limited links run. Only a confirmed public run reads it.
@@ -241,6 +249,20 @@ export function samples(
             crawl?.stopAt,
           )
           if (!checked) return { id, effectId, failure: 'denied' }
+          details = checked
+        }
+        // Rule set 10. Every confirmed public HTML crawl checks its external links once.
+        if (own && !input.render && !input.packageId && 'external' in result && result.external) {
+          // A stop during the checks keeps the HTML result as a checkpoint.
+          if (!input.assets) await save?.(details)
+          const checked = await externalStatus(
+            effectId,
+            details,
+            result.external,
+            linkFetch,
+            signal,
+            crawl?.stopAt,
+          )
           details = checked
         }
         return {

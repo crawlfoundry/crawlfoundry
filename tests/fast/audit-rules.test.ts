@@ -231,8 +231,9 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     new URL('../../packages/database/migrations/audit_rule_template.sql', import.meta.url),
     'utf8',
   )
-  assert.equal(ruleVersion, 9)
-  // Rule set 9 adds rules from hsts_missing on (rule_set_nine.sql, audit-rules-nine.test.ts).
+  assert.equal(ruleVersion, 10)
+  // Rule set 9 adds rules from hsts_missing on (rule_set_nine.sql, audit-rules-nine.test.ts),
+  // rule set 10 from external_link_broken on (rule_set_ten.sql, audit-rules-ten.test.ts).
   const before = Rules.options.slice(0, Rules.options.indexOf('hsts_missing'))
   assert.match(template, new RegExp("\\{content,words\\}'\\)::integer>=" + thinContentWords + '\\b'))
   assert.match(template, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,6,/)
@@ -401,6 +402,8 @@ await test('rule set 5 metadata, sitemap and markup checks use stored observatio
     'image_unsized',
     'structured_fields',
     'structured_untyped',
+    // Rule set 10: two languages without an x-default alternate.
+    'hreflang_default',
   ])
   const long = { ...base, technical: { ...base.technical!, titleChars: 61, descriptionChars: 161 } }
   assert.ok(rules(long).includes('title_long') && rules(long).includes('description_long'))

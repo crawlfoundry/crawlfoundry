@@ -449,6 +449,8 @@ export function AutomationPlannedView({
   const [showNotifs, setShowNotifs] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The outcome of a row action stays at its row.
+  const [rowNote, setRowNote] = useState<{ id: string; failed: boolean; text: string } | null>(null)
   const today = localIso(new Date())
 
   const calQuery = useAutomationCalendar({
@@ -545,6 +547,20 @@ export function AutomationPlannedView({
     }
   }
 
+  async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
+    setRowNote(null)
+    try {
+      const failure = await fn()
+      await refreshAll()
+      const text = failure ?? done
+      if (text) setRowNote({ id, failed: failure !== null, text })
+    } catch (err) {
+      const text =
+        err instanceof RequestError && err.code === 'conflict' ? t('autoRunActive') : t(errorLabel(err))
+      setRowNote({ id, failed: true, text })
+    }
+  }
+
   async function handleBulk(action: 'pause' | 'resume' | 'run_now' | 'delete') {
     const ids = [...selectedIds]
     if (ids.length === 0) return
@@ -629,77 +645,94 @@ export function AutomationPlannedView({
     if (!target?.canStart) return null
     const paused = sched.state !== 'active'
     return (
-      <div className="auto-row-icons">
-        <Button
-          variant="ghost"
-          aria-label={paused ? t('autoResume') : t('autoPause')}
-          title={paused ? t('autoResume') : t('autoPause')}
-          onClick={() => {
-            runRowAction(() =>
-              paused
-                ? automationApi.resume(
+      <>
+        <div className="auto-row-icons">
+          <Button
+            variant="ghost"
+            aria-label={paused ? t('autoResume') : t('autoPause')}
+            title={paused ? t('autoResume') : t('autoPause')}
+            onClick={() => {
+              runOnRow(sched.id, async () => {
+                await (paused
+                  ? automationApi.resume(
+                      data.identity.session,
+                      siteAccess(data.sites, sched.workspaceId),
+                      sched.workspaceId,
+                      sched.id,
+                    )
+                  : automationApi.pause(
+                      data.identity.session,
+                      siteAccess(data.sites, sched.workspaceId),
+                      sched.workspaceId,
+                      sched.id,
+                    ))
+                return null
+              }).catch(() => undefined)
+            }}
+          >
+            {paused ? <Icon name="play" /> : <PauseGlyph />}
+          </Button>
+          <Button
+            variant="ghost"
+            icon="refresh"
+            aria-label={t('autoRunNow')}
+            title={t('autoRunNow')}
+            disabled={paused}
+            onClick={() => {
+              runOnRow(
+                sched.id,
+                async () => {
+                  const run = await automationApi.runNow(
                     data.identity.session,
                     siteAccess(data.sites, sched.workspaceId),
                     sched.workspaceId,
                     sched.id,
                   )
-                : automationApi.pause(
+                  return run.status === 'started' || run.status === 'completed'
+                    ? null
+                    : runReason(run.reason ?? run.status, t)
+                },
+                t('autoStartedNotice'),
+              ).catch(() => undefined)
+            }}
+          />
+          <Button
+            variant="ghost"
+            icon="edit"
+            aria-label={t('autoEditSchedule')}
+            title={t('autoEditSchedule')}
+            onClick={() => setEditing(sched)}
+          />
+          <Button
+            variant="ghost"
+            icon="trash"
+            aria-label={t('autoDelete')}
+            title={t('autoDelete')}
+            onClick={() => {
+              if (!window.confirm(t('autoConfirmDelete'))) return
+              runRowAction(
+                () =>
+                  automationApi.remove(
                     data.identity.session,
                     siteAccess(data.sites, sched.workspaceId),
                     sched.workspaceId,
                     sched.id,
                   ),
-            ).catch(() => undefined)
-          }}
-        >
-          {paused ? <Icon name="play" /> : <PauseGlyph />}
-        </Button>
-        <Button
-          variant="ghost"
-          icon="refresh"
-          aria-label={t('autoRunNow')}
-          title={t('autoRunNow')}
-          disabled={paused}
-          onClick={() => {
-            runRowAction(
-              () =>
-                automationApi.runNow(
-                  data.identity.session,
-                  siteAccess(data.sites, sched.workspaceId),
-                  sched.workspaceId,
-                  sched.id,
-                ),
-              t('autoStartedNotice'),
-            ).catch(() => undefined)
-          }}
-        />
-        <Button
-          variant="ghost"
-          icon="edit"
-          aria-label={t('autoEditSchedule')}
-          title={t('autoEditSchedule')}
-          onClick={() => setEditing(sched)}
-        />
-        <Button
-          variant="ghost"
-          icon="trash"
-          aria-label={t('autoDelete')}
-          title={t('autoDelete')}
-          onClick={() => {
-            if (!window.confirm(t('autoConfirmDelete'))) return
-            runRowAction(
-              () =>
-                automationApi.remove(
-                  data.identity.session,
-                  siteAccess(data.sites, sched.workspaceId),
-                  sched.workspaceId,
-                  sched.id,
-                ),
-              t('autoDeletedNotice'),
-            ).catch(() => undefined)
-          }}
-        />
-      </div>
+                t('autoDeletedNotice'),
+              ).catch(() => undefined)
+            }}
+          />
+        </div>
+        {rowNote?.id === sched.id && (
+          <span
+            className={rowNote.failed ? 'auto-row-note failed' : 'auto-row-note'}
+            role={rowNote.failed ? 'alert' : 'status'}
+          >
+            <Icon name={rowNote.failed ? 'error' : 'done'} />
+            {rowNote.text}
+          </span>
+        )}
+      </>
     )
   }
 
@@ -717,6 +750,14 @@ export function AutomationPlannedView({
           {last && (
             <span className="auto-inline-gap">
               <RunStatusBadge status={last.status} t={t} />
+              {last.runNumber && (
+                <small className="sub">{t('autoRunNumber', { number: last.runNumber })}</small>
+              )}
+              {typeof last.summary?.pagesChecked === 'number' && (
+                <small className="sub">
+                  {t('autoPagesChecked', { count: last.summary.pagesChecked })}
+                </small>
+              )}
               {last.reason && <small className="sub">{runReason(last.reason, t)}</small>}
             </span>
           )}

@@ -48,6 +48,7 @@ export {
   type Observation,
 } from './crawl.ts'
 export { inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
+export { applyExternal, type ExternalResult } from './external.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
 // How the crawl went: its final mode, the first reason for unchecked pages, the
 // time spent waiting for a rate limited host and one request entry per report page.
@@ -208,8 +209,17 @@ function rejected(
     (details?.rendering === 'rendered' && !details.pages.some((page) => page.facts)) ||
     (!listed &&
       details?.pages.some(
-        (page) => page.facts?.fromSitemap || page.facts?.sitemap || page.facts?.inSitemap,
+        (page) =>
+          page.facts?.fromSitemap ||
+          page.facts?.sitemap ||
+          page.facts?.inSitemap ||
+          page.facts?.unlisted ||
+          page.facts?.listing ||
+          page.facts?.listedRedirects,
       )) ||
+    // Rule set 10. External link statuses come only from a public HTML site crawl.
+    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
+      details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
     (details?.pages.some((page) => page.facts?.renderFailure) && details.rendering !== 'fallback') ||
     ((input.mode !== 'sample' || input.packageId) && !details) ||
     (computed &&

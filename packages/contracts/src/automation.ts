@@ -81,7 +81,8 @@ export type ScheduleState = z.infer<typeof ScheduleState>
 export const AuditScopeConfig = z.strictObject({
   kind: z.literal('audit'),
   mode: z.enum(['standard', 'render', 'sitemap', 'list', 'sample']).default('standard'),
-  maxPages: z.int().min(1).max(5000).default(100),
+  // Same page limit as the "New crawl" button.
+  maxPages: z.int().min(1).max(5000).default(5000),
   sitemap: z.boolean().optional(),
   render: z.boolean().optional(),
   assets: z.boolean().optional(),
@@ -121,12 +122,7 @@ export const ScheduleScope = z.discriminatedUnion('kind', [
 ])
 export type ScheduleScope = z.infer<typeof ScheduleScope>
 
-export const NotificationEvent = z.enum([
-  'finished',
-  'failed',
-  'threshold_reached',
-  'budget_low',
-])
+export const NotificationEvent = z.enum(['finished', 'failed', 'threshold_reached', 'budget_low'])
 export type NotificationEvent = z.infer<typeof NotificationEvent>
 
 export const NotificationChannel = z.enum(['in_app', 'email'])
@@ -191,6 +187,8 @@ export const AutomationRunRecord = z.strictObject({
   summary: z.record(z.string(), z.unknown()).nullable(),
   createdAt: z.int().nonnegative(),
   finishedAt: z.int().nonnegative().nullable(),
+  // Position in the schedule's chain of runs, starting at 1.
+  runNumber: z.int().positive().optional(),
 })
 export type AutomationRunRecord = z.infer<typeof AutomationRunRecord>
 
@@ -222,6 +220,9 @@ export const AutomationSchedule = z.strictObject({
       keywordOrderId: OrderId.nullable().optional(),
       costCents: Cents.nullable().optional(),
       reason: z.string().nullable().optional(),
+      summary: z.record(z.string(), z.unknown()).nullable().optional(),
+      finishedAt: z.int().nonnegative().nullable().optional(),
+      runNumber: z.int().positive().optional(),
     })
     .nullable(),
   capPerRunCents: Cents.nullable(),
@@ -253,9 +254,7 @@ export const CreateScheduleInput = z
   .refine((v) => v.scope.kind === v.toolKind, 'Scope kind must match toolKind')
   .refine(
     (v) =>
-      v.capPerRunCents == null ||
-      v.capPerMonthCents == null ||
-      v.capPerMonthCents >= v.capPerRunCents,
+      v.capPerRunCents == null || v.capPerMonthCents == null || v.capPerMonthCents >= v.capPerRunCents,
     'Monthly ceiling must cover per-run ceiling',
   )
 export type CreateScheduleInput = z.infer<typeof CreateScheduleInput>
@@ -272,9 +271,7 @@ export const UpdateScheduleInput = z
   })
   .refine(
     (v) =>
-      v.capPerRunCents == null ||
-      v.capPerMonthCents == null ||
-      v.capPerMonthCents >= v.capPerRunCents,
+      v.capPerRunCents == null || v.capPerMonthCents == null || v.capPerMonthCents >= v.capPerRunCents,
     'Monthly ceiling must cover per-run ceiling',
   )
 export type UpdateScheduleInput = z.infer<typeof UpdateScheduleInput>

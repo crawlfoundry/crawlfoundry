@@ -211,4 +211,72 @@ export const ruleGuidance: Record<Rule, readonly [title: string, guidance: strin
     'Text only after JavaScript',
     'Deliver the main text in the HTML, for example with server-side rendering, so search engines see it without scripts.',
   ],
+  external_link_broken: [
+    'Broken external link',
+    'Update the link to a working address or remove it. Visitors and search engines reach a dead end.',
+  ],
+  external_link_redirect: [
+    'External link redirects permanently',
+    'Link straight to the final address the redirect leads to.',
+  ],
+  external_link_insecure: [
+    'External link over HTTP',
+    'Link to the HTTPS address when the other website offers one.',
+  ],
+  external_anchor_empty: [
+    'External link without a label',
+    'Give the link visible text or an aria-label that names the destination.',
+  ],
+  link_environment: [
+    'Link to a development or private host',
+    'Replace links to localhost, staging or private addresses with the public URL.',
+  ],
+  link_redirect_broken: [
+    'Link to a broken redirect',
+    'Fix the redirect loop or missing target, or link directly to the final page.',
+  ],
+  link_self: [
+    'Content link to the page itself',
+    'Remove the link or point it to a related page that helps the reader.',
+  ],
+  links_navigation_only: [
+    'Linked only from navigation',
+    'Link to the page from the text of related pages, so its topic gets context.',
+  ],
+  depth_high: [
+    'Page is many clicks from the homepage',
+    'Link the page from an overview or a page closer to the homepage.',
+  ],
+  sitemap_redirect: [
+    'Sitemap lists a redirecting URL',
+    'List the final URL in the sitemap instead of the redirecting one.',
+  ],
+  sitemap_error: [
+    'Sitemap lists URLs with errors',
+    'Remove the listed URLs that fail or answer with an error, or restore the pages.',
+  ],
+  sitemap_blocked: [
+    'Sitemap lists URLs blocked by robots.txt',
+    'Remove the blocked URLs from the sitemap or allow them in robots.txt.',
+  ],
+  sitemap_unreadable: [
+    'Sitemap file cannot be read',
+    'Make the sitemap files named in robots.txt or in a sitemap index reachable and valid XML.',
+  ],
+  hreflang_duplicate: [
+    'Language code with several URLs',
+    'Give each language code exactly one alternate URL.',
+  ],
+  hreflang_default: [
+    'Language alternates without x-default',
+    'Add an x-default alternate for visitors whose language has no version.',
+  ],
+  hreflang_canonical: [
+    'Language alternate points to a canonicalized page',
+    'Reference the canonical URL of each language version.',
+  ],
+  dom_large: [
+    'Very large document',
+    'Reduce the number of HTML elements, for example by loading long lists in pages.',
+  ],
 }

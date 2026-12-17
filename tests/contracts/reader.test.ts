@@ -34,7 +34,13 @@ const cleanPage = (path: string) => {
     word +
     '</h1><main><p>' +
     Array.from({ length: 400 }, (_, i) => word + i).join(' ') +
-    '</p><a href="/">Start</a> <a href="/kontakt/">Kontakt</a> <a href="/leistungen/">Leistungen</a></main></body></html>'
+    '</p>' +
+    // Rule set 10 notes a content link to the page itself, so each page links the others.
+    Object.entries({ '/': 'Start', '/kontakt/': 'Kontakt', '/leistungen/': 'Leistungen' })
+      .filter(([target]) => target !== path)
+      .map(([target, label]) => '<a href="' + target + '">' + label + '</a>')
+      .join(' ') +
+    '</main></body></html>'
   )
 }
 
@@ -185,17 +191,18 @@ await test('one owner, two clients of the agency and separate grants keep pagina
       'title_multiple',
       'viewport_missing',
     ])
-    // The updated /news/ page is noindex, so the rules for listed pages no longer apply.
+    // The updated /news/ page is noindex. Rules for indexable pages no longer apply to it,
+    // so they are not checked instead of fixed.
     assert.deepEqual(
       fullDiff.changes
         .map((v) => [(v.before ?? v.after)?.path, v.before?.rule ?? v.after?.rule, v.state].join(' '))
         .sort(),
       [
-        ['/news/', 'canonical_missing', 'fixed'],
-        ['/news/', 'content_short', 'fixed'],
+        ['/news/', 'canonical_missing', 'not_checked'],
+        ['/news/', 'content_short', 'not_checked'],
         ['/news/', 'description_missing', 'still_present'],
-        ['/news/', 'links_dead_end', 'fixed'],
-        ['/news/', 'links_weak', 'fixed'],
+        ['/news/', 'links_dead_end', 'not_checked'],
+        ['/news/', 'links_weak', 'not_checked'],
         ['/news/', 'noindex', 'new'],
         ['/news/', 'title_missing', 'fixed'],
         ['/news/', 'title_short', 'new'],

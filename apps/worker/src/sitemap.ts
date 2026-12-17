@@ -81,6 +81,11 @@ export function sitemapDiscovery(
     let limited = false
     let ignored = 0
     let children = 0
+    // Rule set 10. Sitemap files that answered but could not be read: declared in
+    // robots.txt, listed in an index, or the default file answering 200 with no valid
+    // sitemap. A rate limited or unreachable host is not a fault of the file.
+    let files = 0
+    const filePaths: string[] = []
     const childLimit = Math.min(childSitemaps, Math.max(10, limit))
     const read = async (path: string, resource: 'sitemap' | 'robots') => {
       let result = await fetch({ origin, run, path, resource }, budget)
@@ -147,6 +152,15 @@ export function sitemapDiscovery(
         // A declared file or a child that cannot be read cuts the list. A missing default
         // or guessed file does not: no pages at all still count as unavailable below.
         if (declared.includes(path) || !root) limited = true
+        const answered =
+          result.ok || ['unsupported', 'oversize', 'redirect', 'robots'].includes(result.reason)
+        if (
+          answered &&
+          (declared.includes(path) || !root || (result.ok && result.status === 200 && path === rootPath))
+        ) {
+          files++
+          if (filePaths.length < 4) filePaths.push(path)
+        }
         if (
           !result.ok &&
           (result.reason === 'unreachable' || result.reason === 'busy' || result.reason === 'throttled')
@@ -173,7 +187,12 @@ export function sitemapDiscovery(
           paths.add(next)
         }
     }
-    return { paths, limited: limited || !paths.size, ignored }
+    return {
+      paths,
+      limited: limited || !paths.size,
+      ignored,
+      ...(files ? { files, filePaths } : {}),
+    }
   }
   // An HTML fallback shares discovery with the first attempt.
   let loaded: ReturnType<typeof load> | undefined

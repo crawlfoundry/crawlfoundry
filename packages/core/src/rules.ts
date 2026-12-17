@@ -9,14 +9,19 @@ import {
   largeHtmlBytes,
   shortContentWords,
   slowResponseMs,
+  deepClicks,
+  largeDomElements,
+  type ExternalFacts,
   type Issue,
   type Rule,
   type Placement,
   type Observations,
   type LinkFacts,
 } from '@crawlfoundry/contracts/evidence'
-import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
+import { contentWordMinimum, proofLimit, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import {
+  externalLink,
+  externalPageLimit,
   localLink,
   pageHtmlBytes,
   pageLink,
@@ -164,7 +169,8 @@ function thin(f: Observations, version: number) {
     !!content?.main &&
     !!technical &&
     !f.noindex &&
-    !f.renderFailure &&
+    // Rule set 10 judges a page that fell back from rendering by its delivered HTML.
+    (version >= 10 || !f.renderFailure) &&
     (technical.canonical === 'none' || technical.canonical === 'self') &&
     content.words < (version >= 6 ? thinContentWords : 50) &&
     (content.words > 0 || !technical.scripts)
@@ -220,7 +226,7 @@ function depth(f: Observations, add: (rule: Rule) => void) {
 // Rule set 9. Response headers and the answer time exist only for pages of a public
 // crawl. Frame protection counts as present with X-Frame-Options or a CSP
 // frame-ancestors directive.
-function nine(f: Observations, add: (rule: Rule) => void) {
+function nine(f: Observations, add: (rule: Rule) => void, version: number) {
   const t = f.technical
   const listed = indexable(f)
   if (t?.headers !== undefined) {
@@ -234,16 +240,82 @@ function nine(f: Observations, add: (rule: Rule) => void) {
   if (listed && f.unlisted) add('sitemap_missing')
   if (listed && f.links?.none) add('links_dead_end')
   const words = f.content?.words
-  if (listed && words !== undefined && !f.renderFailure) {
+  if (listed && words !== undefined && (version >= 10 || !f.renderFailure)) {
     if (!words && t?.scripts) add('content_script_only')
-    else if (words < shortContentWords && !thin(f, 9)) add('content_short')
+    else if (words < shortContentWords && !thin(f, version)) add('content_short')
   }
+}
+// Rule set 10. External targets carry the result of the run's status check, sitemap
+// entries are stored on the homepage, click depth only for pages reached by links.
+function ten(f: Observations, add: (rule: Rule) => void) {
+  const t = f.technical
+  const l = f.links
+  const e = f.external
+  const listed = indexable(f)
+  if (e?.broken) add('external_link_broken')
+  if (e?.redirected) add('external_link_redirect')
+  if (e?.insecure) add('external_link_insecure')
+  if (e?.empty) add('external_anchor_empty')
+  if (e?.environment) add('link_environment')
+  if (l?.loops) add('link_redirect_broken')
+  if (l?.self) add('link_self')
+  if (listed && l?.navigationOnly) add('links_navigation_only')
+  if (listed && f.depth !== undefined && f.depth >= deepClicks) add('depth_high')
+  if (f.listedRedirects) add('sitemap_redirect')
+  if (f.listing?.errors) add('sitemap_error')
+  if (f.listing?.blocked) add('sitemap_blocked')
+  if (f.listing?.files) add('sitemap_unreadable')
+  if (t?.duplicateAlternates) add('hreflang_duplicate')
+  if (t && t.alternates > 1 && !t.defaultAlternate) add('hreflang_default')
+  if (f.relations?.canonicalTargets) add('hreflang_canonical')
+  if ((t?.elements ?? 0) > largeDomElements) add('dom_large')
 }
 // Missing browser protections besides HSTS: CSP, framing, nosniff and Referrer-Policy.
 export function missingHeaders(t: NonNullable<Observations['technical']>) {
   const headers = t.headers ?? 0
   const framed = !!(headers & 8) || /(?:^|;)\s*frame-ancestors\s/i.test(t.response?.csp ?? '')
   return Number(!(headers & 2)) + Number(!framed) + Number(!(headers & 4)) + Number(!(headers & 16))
+}
+const labelled = (node: Tree.Element) =>
+  ['aria-label', 'aria-labelledby', 'title'].some((key) => attr(node, key))
+// Rule set 10. Distinct external targets of one page: the requestable addresses for
+// the run's status check (at most externalPageLimit) and the parser's own counts.
+function externalTargets() {
+  const keys = new Set<string>()
+  const urls: string[] = []
+  const proof: NonNullable<ExternalFacts['proof']> = []
+  let insecure = 0,
+    environment = 0,
+    empty = 0,
+    targets = 0
+  return {
+    urls,
+    add(link: NonNullable<ReturnType<typeof externalLink>>, unlabelled: () => boolean) {
+      if (unlabelled()) empty++
+      const key = link.url ?? link.key
+      if (!key || keys.has(key) || keys.size >= pageLinkLimit) return
+      keys.add(key)
+      if (link.environment) environment++
+      else if (link.insecure) insecure++
+      // Development and private host names are counted, never stored.
+      if (link.insecure && !link.environment && link.proof && proof.length < proofLimit)
+        proof.push({ url: link.proof, state: 'insecure' })
+      // The site under another scheme or name and development hosts are never targets.
+      if (link.own || link.environment) return
+      targets++
+      if (link.url && urls.length < externalPageLimit) urls.push(link.url)
+    },
+    facts(): ExternalFacts {
+      const cap = (value: number) => Math.min(value, pageLinkLimit)
+      return {
+        links: targets,
+        ...(insecure ? { insecure: cap(insecure) } : {}),
+        ...(environment ? { environment: cap(environment) } : {}),
+        ...(empty ? { empty: cap(empty) } : {}),
+        ...(proof.length ? { proof } : {}),
+      }
+    },
+  }
 }
 export function check(f: Observations, version = ruleVersion): Issue[] {
   const issues: Issue[] = []
@@ -274,7 +346,8 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
     if (thin(f, version)) add('content_thin')
   }
   if (version >= 5) depth(f, add)
-  if (version >= 9) nine(f, add)
+  if (version >= 9) nine(f, add, version)
+  if (version >= 10) ten(f, add)
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
@@ -353,6 +426,8 @@ export function analyze(
   if (facts.technical) {
     const t = facts.technical
     t.bytes = Math.min(utf8Bytes(html), pageHtmlBytes)
+    // Stored only above the rule's bound, so ordinary pages keep their observation size.
+    if (nodes.length > largeDomElements) t.elements = nodes.length
     if (title.length === 1 && headings.length === 1 && comparable(title[0]) === comparable(headings[0]))
       t.titleHeading = true
     if ([title[0], descriptions[0]].some((text) => text && garbled.test(text))) t.encoding = true
@@ -367,10 +442,18 @@ export function analyze(
   const seen = new Set<string>()
   const repeated: number[] = []
   let limited = !resolved
+  const outside = externalTargets()
+  let self = 0
   for (const node of nodes) {
     if (!resolved || node.tagName !== 'a') continue
     const href = attr(node, 'href')
     if (!href || href.startsWith('#')) continue
+    // Rule set 10: links to other origins feed the external status check.
+    const away = externalLink(href, origin, resolved)
+    if (away) {
+      outside.add(away, () => !words(node, true) && !labelled(node))
+      continue
+    }
     // Rule set 8: a link keeps its normalized query (pageLink).
     const link = pageLink(href, origin, resolved)
     if (
@@ -394,16 +477,22 @@ export function analyze(
     const flags =
       Number(rel.has('nofollow')) + 2 * Number(rel.has('sponsored')) + 4 * Number(rel.has('ugc'))
     const label = words(node, true)
-    const empty = !label && !['aria-label', 'aria-labelledby', 'title'].some((key) => attr(node, key))
+    const empty = !label && !labelled(node)
+    const area = placement(node)
+    if (link === path && area === 'content') self++
     links[index] = {
       path: link,
-      placement: placement(node),
+      placement: area,
       flags,
       anchor: safeExcerpt(label),
       ...(empty ? { emptyAnchor: true as const } : {}),
     }
   }
   facts.links = linkFacts(links, limited)
+  if (self) facts.links.self = Math.min(self, pageLinkLimit)
+  const external = outside.facts()
+  if (Object.keys(external).length > 1 || external.links) facts.external = external
+  signals.external = outside.urls
   // Rule set 9. Only a complete list of an unscoped run proves a dead end.
   if (!limited && !scope && !links.some((link) => link.path !== path)) facts.links.none = true
   // A cut list cannot prove a missing link to another page. Per address: a

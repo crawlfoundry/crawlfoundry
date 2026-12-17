@@ -157,7 +157,8 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         await assert.rejects(svc.runNow(viewer, a, created.id), { code: 'forbidden' })
         await assert.rejects(svc.deleteSchedule(viewer, a, created.id), { code: 'forbidden' })
         await assert.rejects(svc.saveRules(viewer, a, created.id, []), { code: 'forbidden' })
-        await assert.rejects(svc.markNotificationsRead(viewer, a, []), { code: 'forbidden' })
+        // Readers mark their own notifications. Nobody else's change.
+        assert.equal(typeof (await svc.markNotificationsRead(viewer, a, [])).marked, 'number')
         await assert.rejects(
           svc.bulkWorkspaceAction(viewer, a, { action: 'pause', ids: [created.id] }),
           { code: 'forbidden' },
@@ -403,8 +404,9 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const notifs = await svc.listNotifications(mgrExtra, extraWs, true)
         assert.ok(notifs.items.some((n) => n.event === 'threshold_reached'))
 
+        // Only scheduled runs count. With the 5 runs above, 25 more fill the account.
         const nowMs = Date.now()
-        for (let i = 0; i < 24; i++) {
+        for (let i = 0; i < 25; i++) {
           await t.admin.query(
             `INSERT INTO jobs.automation_run(schedule_id, slot_at, workspace_id, organization_id, status, cost_cents, created_at)
          VALUES ($1, $2, $3, $4, 'started', 0, $5)`,
@@ -501,6 +503,16 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const run1 = await svc.runNow(manager, a, trackSched.id)
         assert.equal(run1.status, 'started')
         assert.ok(run1.keywordOrderId)
+        // The purchase names the schedule in its own field. campaignId stays for rank campaigns.
+        const purchase = await asMember(owner, a, 'read', (tx) =>
+          tx.execute(
+            sql`SELECT detail FROM jobs.purchase_entries(${a}::uuid,${run1.keywordOrderId}::uuid,false)`,
+          ),
+        )
+        assert.partialDeepStrictEqual(purchase.rows[0]?.detail, {
+          campaignId: null,
+          scheduleId: trackSched.id,
+        })
         await closeOpenRuns(trackSched.id)
 
         const run2 = await svc.runNow(manager, a, trackSched.id)

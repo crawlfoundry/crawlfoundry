@@ -115,6 +115,8 @@ export function technicalFacts(
 
   const canonicals: Tree.Element[] = []
   const alternates = new Set<string>()
+  // Rule set 10. Distinct alternate URLs per language code, bounded like the proof list.
+  const declared = new Map<string, Set<string>>()
   let missingAlt = 0,
     noindex = false,
     languageSet = false
@@ -191,6 +193,12 @@ export function technicalFacts(
             values.invalidAlternates++
             break
           }
+          const key = lang ?? 'x-default'
+          const urls = declared.get(key) ?? new Set<string>()
+          if (urls.size < 2 && declared.size <= alternateProofLimit) {
+            urls.add(url.href.replace(/#.*$/, ''))
+            declared.set(key, urls)
+          }
           const target = pageLink(url.href, origin, path)
           if (target === path) selfAlternate = true
           if (signals) {
@@ -246,6 +254,7 @@ export function technicalFacts(
         break
     }
   }
+  const duplicateAlternates = [...declared.values()].filter((urls) => urls.size > 1).length
   const technical: TechnicalFacts = {
     ...values,
     ...canonical(canonicals, origin, path, base, scope),
@@ -255,6 +264,7 @@ export function technicalFacts(
     ...(mixed ? { mixed } : {}),
     ...(forms ? { forms } : {}),
     ...(scriptLinks ? { scriptLinks } : {}),
+    ...(duplicateAlternates ? { duplicateAlternates } : {}),
   }
   return { technical, language: languageSet, missingAlt, noindex, canonicals: canonicals.length }
 }

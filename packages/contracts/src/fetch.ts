@@ -40,14 +40,15 @@ function siteOrigin(protocol: 'http:' | 'https:', hostAllowed: (host: string) =>
 const lab = (host: string) => /\.(?:example|test)$/.test(host)
 export const PreviewOrigin = siteOrigin('http:', lab)
 export const HttpsOrigin = siteOrigin('https:', lab)
-export const PublicHttpsOrigin = siteOrigin(
-  'https:',
-  (host) =>
-    /\.[a-z][a-z0-9-]+$/.test(host) &&
-    !lab(host) &&
-    !/\.(?:localhost|local|internal|onion|home|invalid|lan|arpa|corp|intranet)$/.test(host) &&
-    !/(^|\.)example\.(?:com|net|org)$/.test(host),
-)
+const publicHost = (host: string) =>
+  /\.[a-z][a-z0-9-]+$/.test(host) &&
+  !lab(host) &&
+  !/\.(?:localhost|local|internal|onion|home|invalid|lan|arpa|corp|intranet)$/.test(host) &&
+  !/(^|\.)example\.(?:com|net|org)$/.test(host)
+export const PublicHttpsOrigin = siteOrigin('https:', publicHost)
+// Rule set 10. The origin of an external link target a status check may request:
+// a public name over HTTPS or HTTP on the default port. Never an IP literal.
+export const LinkOrigin = z.union([PublicHttpsOrigin, siteOrigin('http:', publicHost)])
 export const Slot = z.int().min(0).max(31)
 export function previewNetwork(slot: number) {
   const ip = (n: number) => '93.184.216.' + (Slot.parse(slot) * 8 + n)
@@ -222,6 +223,110 @@ export function assetKey(path: string) {
 export const assetRequestLimit = 500
 export const assetRequestWindow = 600_000
 
+// Rule set 10. Status checks of external link targets. Each distinct target is
+// requested at most once per run (HEAD, then a GET closed after the headers),
+// without robots.txt, at one request per second and host, a few hosts at a time.
+// A typical site links a few hundred distinct external targets. 2,000 covers
+// large sites and, spread over four hosts at one request per second, fits the
+// ten minute window. Further targets stay unchecked and are counted as such.
+export const externalLinkLimit = 2000
+export const externalLinkWindow = 600_000
+export const externalLinkHosts = 4
+export const externalLinkTimeout = 10_000
+// Redirects followed per target. Every hop is a new, separately validated request.
+export const externalLinkHops = 3
+// Distinct external targets the parser keeps per page for the check. Addresses
+// longer than externalUrlBytes are counted but never kept or requested.
+export const externalPageLimit = 100
+export const externalUrlBytes = 400
+// Stored proof of an external target: scheme, host and a safe path. Never a query,
+// fragment, port or credentials. Longer or unsafe paths keep the origin only.
+export const ExternalUrl = z
+  .string()
+  .max(200)
+  .refine((value) => {
+    const url = URL.parse(value)
+    return (
+      !!url &&
+      url.href === value &&
+      /^https?:$/.test(url.protocol) &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      PagePath.safeParse(url.pathname).success
+    )
+  })
+export type ExternalUrl = z.infer<typeof ExternalUrl>
+// Hosts that only exist in a development or private network: localhost, reserved
+// names, private and loopback IP literals, and staging-like subdomains of the site.
+export function environmentHost(host: string, site: string) {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (
+    name === 'localhost' ||
+    /\.(?:localhost|local|internal|test|invalid|lan|home|corp|intranet)$/.test(name) ||
+    /^(?:10|127|0)\.\d+\.\d+\.\d+$/.test(name) ||
+    /^(?:192\.168|169\.254)\.\d+\.\d+$/.test(name) ||
+    /^172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(name) ||
+    /^(?:::1?|f[cd][0-9a-f]{0,2}:.*|fe80:.*)$/.test(name)
+  )
+    return true
+  const base = site
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .split('.')
+    .slice(-2)
+    .join('.')
+  const labels = name.split('.')
+  return (
+    name.endsWith('.' + base) &&
+    labels.length > base.split('.').length &&
+    labels
+      .slice(0, -base.split('.').length)
+      .some((label) =>
+        /^(?:staging|stage|stg|dev|develop|development|test|testing|qa|uat|preview|sandbox)(?:\d+)?$/.test(
+          label,
+        ),
+      )
+  )
+}
+// The bare and www name of a host, for links that point to the site itself.
+function siteName(host: string) {
+  return host.toLowerCase().replace(/^www\./, '')
+}
+// A link of a page to another origin. `url` is the address a status check may
+// request (a public name, the default port, a safe path and a normalized query),
+// absent for addresses that are never requested: the site under another scheme or
+// name, development hosts, IP literals, ports and unsafe paths. `proof` is the
+// stored evidence, the origin and a safe path or null. Undefined for links of the
+// same origin, other schemes, credentials and malformed values.
+export function externalLink(value: string, origin: string, base: string) {
+  if (!value || value.length > 2048 || /\p{Cc}|\\/u.test(value)) return undefined
+  const parsed = URL.parse(value, origin + base)
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.origin === origin) return undefined
+  if (parsed.username || parsed.password) return undefined
+  const site = new URL(origin).hostname
+  const environment = environmentHost(parsed.hostname, site)
+  const own = siteName(parsed.hostname) === siteName(site)
+  const insecure = origin.startsWith('https:') && parsed.protocol === 'http:'
+  const safe = !parsed.port && PagePath.safeParse(parsed.pathname).success
+  const proofValue = parsed.port ? null : parsed.origin + (safe ? parsed.pathname : '/')
+  const proof = proofValue && ExternalUrl.safeParse(proofValue).success ? proofValue : null
+  const requestable = !environment && !own && !parsed.port && LinkOrigin.safeParse(parsed.origin).success
+  const path = requestable ? pageLink(parsed.href, parsed.origin, '/') : undefined
+  return {
+    ...(path && parsed.origin.length + path.length <= externalUrlBytes && { url: parsed.origin + path }),
+    // Identifies the target within one page. Never stored.
+    key: parsed.origin + parsed.pathname,
+    proof,
+    environment,
+    own,
+    insecure,
+  }
+}
+export type ExternalLink = NonNullable<ReturnType<typeof externalLink>>
+
 // An image preview requests one stored raster image of a run. SVG is refused because
 // it can carry script and external references. The bytes pass through memory only.
 export const ImageRequestPath = AssetPath.refine((path) => /\.(?:png|jpe?g|webp|avif|gif)$/i.test(path))
@@ -283,7 +388,9 @@ export function withinCrawl(scope: CrawlScope | undefined, path: string, resourc
   return !scope.exclude?.some(matches) && (resource || !scope.include || scope.include.some(matches))
 }
 // 'robots' returns the Sitemap lines of the robots.txt the gateway already read.
-const Resource = z.enum(['script', 'sitemap', 'asset', 'image', 'robots']).optional()
+// 'link' (rule set 10) reads only the status of one external link target, see
+// externalLinkLimit. Its origin is the target's, never the audited site.
+const Resource = z.enum(['script', 'sitemap', 'asset', 'image', 'robots', 'link']).optional()
 // Only renderer scripts, sitemaps and the robots.txt sitemap list may lie outside
 // the include rules. Pages and asset status requests stay within them.
 export function includeExempt(resource: z.infer<typeof Resource>) {
@@ -303,26 +410,33 @@ export const FetchJob = z
     resource: Resource,
     scope: CrawlScope.optional(),
   })
-  .refine(
-    ({ resource, scope, binding, verification, origin, path }) =>
-      (!resource && !scope) ||
-      (!!binding &&
+  .refine(({ resource, scope, binding, verification, origin, path }) =>
+    resource === 'link'
+      ? !!binding &&
         'kind' in binding &&
         !verification &&
-        PublicHttpsOrigin.safeParse(origin).success &&
-        (!resource ||
-          (resource === 'asset'
-            ? AssetRequestPath.safeParse(path).success
-            : resource === 'image'
-              ? ImageRequestPath.safeParse(path).success && !scope
-              : resource === 'script'
-                ? /\.m?js$/i.test(path)
-                : resource === 'robots'
-                  ? path === '/robots.txt'
-                  : // A sitemap may have any local path robots.txt names.
-                    path !== '/robots.txt')) &&
-        (resource ? localLink(path, origin, '/') : pageLink(path, origin, '/')) === path &&
-        withinCrawl(scope, path, includeExempt(resource))),
+        !scope &&
+        LinkOrigin.safeParse(origin).success &&
+        origin.length + path.length <= externalUrlBytes &&
+        pageLink(path, origin, '/') === path
+      : (!resource && !scope) ||
+        (!!binding &&
+          'kind' in binding &&
+          !verification &&
+          PublicHttpsOrigin.safeParse(origin).success &&
+          (!resource ||
+            (resource === 'asset'
+              ? AssetRequestPath.safeParse(path).success
+              : resource === 'image'
+                ? ImageRequestPath.safeParse(path).success && !scope
+                : resource === 'script'
+                  ? /\.m?js$/i.test(path)
+                  : resource === 'robots'
+                    ? path === '/robots.txt'
+                    : // A sitemap may have any local path robots.txt names.
+                      path !== '/robots.txt')) &&
+          (resource ? localLink(path, origin, '/') : pageLink(path, origin, '/')) === path &&
+          withinCrawl(scope, path, includeExempt(resource))),
   )
 export type FetchJob = z.infer<typeof FetchJob>
 export const FetchFailure = z.enum([
@@ -430,6 +544,10 @@ export const Fetched = z.discriminatedUnion('ok', [
       robots: z.strictObject({ noindex: z.boolean(), nofollow: z.boolean() }).optional(),
       // Only the received status of an asset GET. No body, headers or redirect target.
       asset: z.literal(true).optional(),
+      // Rule set 10. Only the status of an external link target and, for a redirect,
+      // its Location for the next separately checked hop. Never stored.
+      link: z.literal(true).optional(),
+      location: z.string().min(1).max(2048).optional(),
       // Milliseconds of the final request. Security headers of a page as a bit mask:
       // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
       elapsed: z.int().min(0).max(86_400_000).optional(),
@@ -455,7 +573,9 @@ export const Fetched = z.discriminatedUnion('ok', [
             v.headers === undefined)) &&
         (v.headers === undefined || (v.status === 200 && !v.asset)) &&
         (v.response === undefined || (v.headers !== undefined && !v.image)) &&
-        (v.asset
+        (!v.location || (!!v.link && v.status >= 300 && v.status < 400)) &&
+        (v.link ? !v.asset && v.headers === undefined && !v.image : true) &&
+        (v.asset || v.link
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200
             ? new TextEncoder().encode(v.html).byteLength <= pageHtmlBytes

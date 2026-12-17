@@ -244,6 +244,33 @@ export const auditProofMessages = {
   links_dead_end: ['Keine Links auf andere Seiten', 'No links to other pages'],
   content_short: ['Wenig Text', 'Little text'],
   content_script_only: ['Text nur mit JavaScript', 'Text only with JavaScript'],
+  // Rule set 10: titles, reasons, observations and next steps.
+  external_link_broken: ['Defekter externer Link', 'Broken external link'],
+  external_link_redirect: ['Externer Link leitet dauerhaft um', 'External link redirects permanently'],
+  external_link_insecure: ['Externer Link über HTTP', 'External link over HTTP'],
+  external_anchor_empty: ['Externer Link ohne Beschriftung', 'External link without a label'],
+  link_environment: [
+    'Link auf Entwicklungs- oder privaten Host',
+    'Link to a development or private host',
+  ],
+  link_redirect_broken: ['Link auf defekte Weiterleitung', 'Link to a broken redirect'],
+  link_self: ['Inhaltslink auf die Seite selbst', 'Content link to the page itself'],
+  links_navigation_only: ['Nur über die Navigation verlinkt', 'Linked only from navigation'],
+  depth_high: ['Viele Klicks von der Startseite', 'Many clicks from the homepage'],
+  sitemap_redirect: ['Sitemap nennt eine umleitende URL', 'Sitemap lists a redirecting URL'],
+  sitemap_error: ['Sitemap nennt fehlerhafte URLs', 'Sitemap lists URLs with errors'],
+  sitemap_blocked: [
+    'Sitemap nennt durch robots.txt gesperrte URLs',
+    'Sitemap lists URLs blocked by robots.txt',
+  ],
+  sitemap_unreadable: ['Sitemap-Datei nicht lesbar', 'Sitemap file cannot be read'],
+  hreflang_duplicate: ['Sprachcode mit mehreren URLs', 'Language code with several URLs'],
+  hreflang_default: ['Sprachversionen ohne x-default', 'Language versions without x-default'],
+  hreflang_canonical: [
+    'Sprachversion zeigt auf eine kanonisierte Seite',
+    'Language version points to a canonicalized page',
+  ],
+  dom_large: ['Sehr großes Dokument', 'Very large document'],
   auWhy_title_long: [
     'Lange Titel werden im Suchergebnis oft gekürzt. Wichtige Begriffe am Ende gehen dann verloren.',
     'Long titles are often cut in search results. Important terms at the end are then lost.',
@@ -399,6 +426,74 @@ export const auditProofMessages = {
   auWhy_content_script_only: [
     'Suchmaschinen führen JavaScript verzögert und nicht immer aus. Bis dahin sehen sie eine Seite ohne Text.',
     'Search engines run JavaScript late and not always. Until then they see a page without text.',
+  ],
+  auWhy_external_link_broken: [
+    'Ein Link ins Leere enttäuscht Besucher und lässt die Seite ungepflegt wirken. Suchmaschinen werten das als schwaches Qualitätssignal.',
+    'A link to nowhere disappoints visitors and makes the page look neglected. Search engines read it as a weak quality signal.',
+  ],
+  auWhy_external_link_redirect: [
+    'Jede Umleitung kostet Ladezeit. Eine dauerhafte Umleitung zeigt, dass die verlinkte Adresse veraltet ist.',
+    'Every redirect costs load time. A permanent redirect shows that the linked address is outdated.',
+  ],
+  auWhy_external_link_insecure: [
+    'Ein Wechsel von HTTPS auf HTTP warnt Besucher im Browser und gibt die Verbindung ungeschützt weiter.',
+    'A switch from HTTPS to HTTP warns visitors in the browser and hands the visit on unprotected.',
+  ],
+  auWhy_external_anchor_empty: [
+    'Ohne Text oder Label wissen Besucher mit Screenreader und Suchmaschinen nicht, wohin der Link führt.',
+    'Without text or a label, screen reader users and search engines cannot tell where the link leads.',
+  ],
+  auWhy_link_environment: [
+    'Besucher erreichen localhost, Staging-Systeme und private Adressen nicht. Der Link verrät außerdem interne Systeme.',
+    'Visitors cannot reach localhost, staging systems or private addresses. The link also reveals internal systems.',
+  ],
+  auWhy_link_redirect_broken: [
+    'Eine Schleife oder eine Weiterleitung ohne Ziel endet für Besucher und Crawler ohne Seite.',
+    'A loop or a redirect without a target ends without a page for visitors and crawlers.',
+  ],
+  auWhy_link_self: [
+    'Ein Link im Text auf dieselbe Seite bringt Besucher nicht weiter und verbraucht einen Platz für einen hilfreichen Link.',
+    'A link in the text to the same page takes visitors nowhere and uses a spot for a helpful link.',
+  ],
+  auWhy_links_navigation_only: [
+    'Links aus dem Text geben Suchmaschinen Zusammenhang und Gewicht. Menü- und Footerlinks allein tragen wenig über das Thema.',
+    'Links from the text give search engines context and weight. Menu and footer links alone say little about the topic.',
+  ],
+  auWhy_depth_high: [
+    'Tief liegende Seiten werden seltener gecrawlt und bekommen weniger internes Gewicht. Besucher finden sie schwer.',
+    'Deep pages are crawled less often and get less internal weight. Visitors find them hard to reach.',
+  ],
+  auWhy_sitemap_redirect: [
+    'Eine Sitemap soll nur endgültige URLs nennen. Umleitende Einträge verschwenden Crawlbudget und schwächen das Signal der Sitemap.',
+    'A sitemap should list only final URLs. Redirecting entries waste crawl budget and weaken the sitemap signal.',
+  ],
+  auWhy_sitemap_error: [
+    'Fehlerhafte Einträge zeigen Suchmaschinen eine ungepflegte Sitemap. Sie vertrauen ihr dann weniger.',
+    'Faulty entries show search engines a neglected sitemap. They then trust it less.',
+  ],
+  auWhy_sitemap_blocked: [
+    'Die Sitemap bittet um das Crawlen, robots.txt verbietet es. Suchmaschinen erhalten widersprüchliche Signale.',
+    'The sitemap asks for crawling and robots.txt forbids it. Search engines get conflicting signals.',
+  ],
+  auWhy_sitemap_unreadable: [
+    'Eine unlesbare Sitemap meldet ihre Seiten nicht. Neue Inhalte werden später gefunden.',
+    'An unreadable sitemap reports none of its pages. New content is found later.',
+  ],
+  auWhy_hreflang_duplicate: [
+    'Nennt ein Sprachcode zwei Ziele, wissen Suchmaschinen nicht, welche Version sie zeigen sollen, und ignorieren die Angaben oft.',
+    'If a language code names two targets, search engines cannot tell which version to show and often ignore the annotations.',
+  ],
+  auWhy_hreflang_default: [
+    'x-default nennt die Seite für alle übrigen Sprachen. Ohne sie wählt die Suchmaschine selbst.',
+    'x-default names the page for every other language. Without it the search engine picks one itself.',
+  ],
+  auWhy_hreflang_canonical: [
+    'hreflang und Canonical widersprechen sich. Suchmaschinen verwerfen dann oft die Sprachzuordnung.',
+    'hreflang and canonical contradict each other. Search engines then often drop the language mapping.',
+  ],
+  auWhy_dom_large: [
+    'Viele Elemente verlangsamen Aufbau und Interaktion im Browser, besonders auf Smartphones.',
+    'Many elements slow down rendering and interaction in the browser, especially on phones.',
   ],
   auWhat_title_long: [
     'Der Seitentitel hat mehr als {titleMax, number} Zeichen. Die Zeichenzahl allein beweist keine Kürzung.',
@@ -556,6 +651,74 @@ export const auditProofMessages = {
     'Das gelieferte HTML hat keinen Text im Hauptbereich, aber Skripte. Der Text entsteht erst im Browser.',
     'The delivered HTML has no text in the main area but has scripts. The text only appears in the browser.',
   ],
+  auWhat_external_link_broken: [
+    'Mindestens ein externes Linkziel antwortete mit einem Fehlerstatus oder hat keine öffentliche Adresse. Bot-Schutz und Ratenbegrenzung zählen nicht als Fehler.',
+    'At least one external link target answered with an error status or has no public address. Bot protection and rate limits do not count as errors.',
+  ],
+  auWhat_external_link_redirect: [
+    'Mindestens ein externes Linkziel antwortete mit 301 oder 308.',
+    'At least one external link target answered with 301 or 308.',
+  ],
+  auWhat_external_link_insecure: [
+    'Die HTTPS-Seite verlinkt mindestens ein Ziel mit einer http://-Adresse.',
+    'The HTTPS page links at least one target with an http:// address.',
+  ],
+  auWhat_external_anchor_empty: [
+    'Mindestens ein Link auf eine andere Website hat weder Text noch aria-label, aria-labelledby oder title.',
+    'At least one link to another website has no text and no aria-label, aria-labelledby or title.',
+  ],
+  auWhat_link_environment: [
+    'Die Seite verlinkt localhost, eine private IP-Adresse, eine interne Endung oder eine Staging-Subdomain der Website. Solche Ziele werden nie abgerufen.',
+    'The page links localhost, a private IP address, an internal suffix or a staging subdomain of the website. Such targets are never requested.',
+  ],
+  auWhat_link_redirect_broken: [
+    'Mindestens ein interner Link führt auf eine Weiterleitung, die sich im Kreis dreht, mehr als fünf Sprünge braucht, kein Ziel nennt oder die Website verlässt.',
+    'At least one internal link leads to a redirect that loops, needs more than five hops, names no target or leaves the website.',
+  ],
+  auWhat_link_self: [
+    'Der Hauptinhalt verlinkt die eigene URL.',
+    'The main content links the page’s own URL.',
+  ],
+  auWhat_links_navigation_only: [
+    'Alle gemessenen internen Links auf diese indexierbare Seite stehen in Navigation, Header oder Footer.',
+    'Every measured internal link to this indexable page sits in navigation, header or footer.',
+  ],
+  auWhat_depth_high: [
+    'Die indexierbare Seite ist über Links erst nach {clicks, number} oder mehr Klicks von der Startseite erreichbar.',
+    'The indexable page is reached by links only after {clicks, number} or more clicks from the homepage.',
+  ],
+  auWhat_sitemap_redirect: [
+    'Mindestens eine URL aus der Sitemap leitet auf diese Seite weiter.',
+    'At least one URL from the sitemap redirects to this page.',
+  ],
+  auWhat_sitemap_error: [
+    'URLs aus der Sitemap antworteten mit einem Fehlerstatus oder waren nicht erreichbar. Der Befund steht auf der Startseite.',
+    'URLs from the sitemap answered with an error status or could not be reached. The finding sits on the homepage.',
+  ],
+  auWhat_sitemap_blocked: [
+    'URLs aus der Sitemap sind durch robots.txt gesperrt. Der Befund steht auf der Startseite.',
+    'URLs from the sitemap are blocked by robots.txt. The finding sits on the homepage.',
+  ],
+  auWhat_sitemap_unreadable: [
+    'Eine in robots.txt oder einem Sitemap-Index genannte Datei oder /sitemap.xml antwortete, ist aber kein gültiges Sitemap-XML. Der Befund steht auf der Startseite.',
+    'A file named in robots.txt or a sitemap index, or /sitemap.xml, answered but is not valid sitemap XML. The finding sits on the homepage.',
+  ],
+  auWhat_hreflang_duplicate: [
+    'Mindestens ein hreflang-Code verweist auf zwei oder mehr unterschiedliche URLs.',
+    'At least one hreflang code points to two or more different URLs.',
+  ],
+  auWhat_hreflang_default: [
+    'Die Seite nennt mindestens zwei Sprachversionen, aber keine x-default-Angabe.',
+    'The page names at least two language versions but no x-default annotation.',
+  ],
+  auWhat_hreflang_canonical: [
+    'Mindestens eine gemessene Sprachversion setzt ein Canonical auf eine andere URL.',
+    'At least one measured language version sets a canonical to another URL.',
+  ],
+  auWhat_dom_large: [
+    'Das HTML enthält mehr als {elements, number} Elemente.',
+    'The HTML contains more than {elements, number} elements.',
+  ],
   fix_title_long: [
     'Kürze den Titel und stelle die wichtigsten Begriffe an den Anfang.',
     'Shorten the title and put the most important terms first.',
@@ -706,6 +869,74 @@ export const auditProofMessages = {
     'Liefere den Haupttext im HTML aus, etwa per serverseitigem Rendern, damit Suchmaschinen ihn ohne Skripte sehen.',
     'Deliver the main text in the HTML, for example with server-side rendering, so search engines see it without scripts.',
   ],
+  fix_external_link_broken: [
+    'Ersetze den Link durch eine funktionierende Adresse oder entferne ihn.',
+    'Replace the link with a working address or remove it.',
+  ],
+  fix_external_link_redirect: [
+    'Verlinke direkt auf die Zieladresse der Umleitung.',
+    'Link straight to the address the redirect leads to.',
+  ],
+  fix_external_link_insecure: [
+    'Verlinke die HTTPS-Adresse, wenn die andere Website sie anbietet.',
+    'Link to the HTTPS address when the other website offers one.',
+  ],
+  fix_external_anchor_empty: [
+    'Gib dem Link sichtbaren Text oder ein aria-label, das das Ziel benennt.',
+    'Give the link visible text or an aria-label that names the destination.',
+  ],
+  fix_link_environment: [
+    'Ersetze diese Links durch die öffentliche Adresse.',
+    'Replace these links with the public address.',
+  ],
+  fix_link_redirect_broken: [
+    'Repariere die Weiterleitung oder verlinke direkt die endgültige Seite.',
+    'Fix the redirect or link straight to the final page.',
+  ],
+  fix_link_self: [
+    'Entferne den Link oder verlinke eine passende andere Seite.',
+    'Remove the link or point it to a related page.',
+  ],
+  fix_links_navigation_only: [
+    'Verlinke die Seite aus dem Text passender Seiten.',
+    'Link to the page from the text of related pages.',
+  ],
+  fix_depth_high: [
+    'Verlinke die Seite aus einer Übersicht oder einer Seite näher an der Startseite.',
+    'Link the page from an overview or a page closer to the homepage.',
+  ],
+  fix_sitemap_redirect: [
+    'Trage statt der umleitenden URL diese Seite in die Sitemap ein.',
+    'List this page in the sitemap instead of the redirecting URL.',
+  ],
+  fix_sitemap_error: [
+    'Entferne die fehlerhaften URLs aus der Sitemap oder stelle die Seiten wieder her.',
+    'Remove the faulty URLs from the sitemap or restore the pages.',
+  ],
+  fix_sitemap_blocked: [
+    'Entferne die gesperrten URLs aus der Sitemap oder gib sie in robots.txt frei.',
+    'Remove the blocked URLs from the sitemap or allow them in robots.txt.',
+  ],
+  fix_sitemap_unreadable: [
+    'Mache die Sitemap-Dateien erreichbar und liefere gültiges XML nach sitemaps.org.',
+    'Make the sitemap files reachable and serve valid XML per sitemaps.org.',
+  ],
+  fix_hreflang_duplicate: [
+    'Gib jedem Sprachcode genau eine alternative URL.',
+    'Give each language code exactly one alternate URL.',
+  ],
+  fix_hreflang_default: [
+    'Ergänze eine hreflang-Angabe x-default, etwa für die Sprachauswahl oder die Hauptsprache.',
+    'Add an x-default hreflang annotation, for example for the language picker or the main language.',
+  ],
+  fix_hreflang_canonical: [
+    'Verweise in hreflang auf die kanonische URL jeder Sprachversion.',
+    'Point hreflang to the canonical URL of each language version.',
+  ],
+  fix_dom_large: [
+    'Reduziere die Zahl der HTML-Elemente, etwa durch seitenweises Laden langer Listen.',
+    'Reduce the number of HTML elements, for example by loading long lists in pages.',
+  ],
   auObsTitleChars: ['Zeichen im Titel', 'Characters in title'],
   auObsDescriptionChars: ['Zeichen in der Beschreibung', 'Characters in description'],
   auObsTitleHeading: ['Titel gleich H1', 'Title equals H1'],
@@ -737,7 +968,42 @@ export const auditProofMessages = {
   auObsTtfb: ['Zeit bis zum ersten Byte', 'Time to first byte'],
   auObsViewportMissing: ['Viewport fehlt', 'Viewport missing'],
   auObsSitemapMissing: ['Nicht in der Sitemap', 'Not in the sitemap'],
+  auObsExternalBroken: ['Defekte externe Ziele', 'Broken external targets'],
+  auObsExternalRedirect: [
+    'Dauerhaft umgeleitete externe Ziele',
+    'Permanently redirected external targets',
+  ],
+  auObsExternalInsecure: ['Externe Ziele über HTTP', 'External targets over HTTP'],
+  auObsExternalEmpty: ['Externe Links ohne Beschriftung', 'External links without a label'],
+  auObsEnvironment: ['Links auf Testsysteme', 'Links to test systems'],
+  auObsLoops: ['Ziele mit defekter Weiterleitung', 'Targets with a broken redirect'],
+  auObsSelf: ['Links auf die Seite selbst', 'Links to the page itself'],
+  auObsDepth: ['Klicks von der Startseite', 'Clicks from the homepage'],
+  auObsListedRedirects: ['Umleitende Sitemap-Einträge', 'Redirecting sitemap entries'],
+  auObsListingErrors: ['Fehlerhafte Sitemap-Einträge', 'Faulty sitemap entries'],
+  auObsListingBlocked: ['Gesperrte Sitemap-Einträge', 'Blocked sitemap entries'],
+  auObsListingFiles: ['Unlesbare Sitemap-Dateien', 'Unreadable sitemap files'],
+  auObsDuplicateAlternates: ['Sprachcodes mit mehreren URLs', 'Language codes with several URLs'],
+  auObsCanonicalTargets: [
+    'Sprachziele mit fremdem Canonical',
+    'Language targets with another canonical',
+  ],
+  auObsElements: ['Elemente im HTML', 'Elements in the HTML'],
   auMilliseconds: ['{count, number} ms', '{count, number} ms'],
+  auExternalTitle: ['Externe Linkziele', 'External link targets'],
+  auExternal_broken: ['Defekt', 'Broken'],
+  auExternal_redirect: ['Dauerhaft umgeleitet', 'Permanently redirected'],
+  auExternal_insecure: ['Über HTTP', 'Over HTTP'],
+  auExternal_environment: ['Testsystem', 'Test system'],
+  auExternal_unverified: ['Nicht prüfbar', 'Not checkable'],
+  auExternalUnverified: [
+    '{count, plural, one {Ein externes Ziel war nicht prüfbar} other {{targets} externe Ziele waren nicht prüfbar}}: Bot-Schutz, Ratenbegrenzung, Zeitlimit, unsichere Adresse oder Prüfgrenze des Laufs.',
+    '{count, plural, one {One external target could not be checked} other {{targets} external targets could not be checked}}: bot protection, rate limit, timeout, unsafe address or the run’s check limit.',
+  ],
+  auListingTitle: ['Sitemap-Einträge mit Problemen', 'Sitemap entries with problems'],
+  auListing_errors: ['Fehler', 'Error'],
+  auListing_blocked: ['Durch robots.txt gesperrt', 'Blocked by robots.txt'],
+  auListing_files: ['Datei nicht lesbar', 'File unreadable'],
   // The problem list.
   auCat_reach: ['Erreichbarkeit', 'Availability'],
   auCat_index: ['Indexierbarkeit', 'Indexability'],

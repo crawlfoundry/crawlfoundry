@@ -40,6 +40,8 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     // and the nofollow occurrences per address. Plain arrays for the journal.
     layout: [] as string[],
     nofollow: [] as [string, number][],
+    // Rule set 10. Requestable external link targets for the run's status check.
+    external: [] as string[],
   }
 }
 export type PageSignals = ReturnType<typeof pageSignals>
@@ -98,7 +100,8 @@ function languages(
   let checked = 0,
     missing = 0,
     invalid = 0,
-    open = 0
+    open = 0,
+    canonicalized = 0
   for (const [requested, lang] of links) {
     if (requested === path) {
       // Rule set 7: the page itself is listed, so the list matches the count.
@@ -112,6 +115,8 @@ function languages(
     const absent = comparable && !returns.has(path)
     if (comparable) checked++
     if (absent) missing++
+    const declared = target?.facts?.technical?.canonical
+    if (outcome === 'ok' && (declared === 'internal' || declared === 'external')) canonicalized++
     // Rule set 7 keeps correct pairs as 'ok' instead of leaving them out.
     const state = outcome === 'ok' ? (!comparable ? 'open' : absent ? 'missing' : 'ok') : outcome
     if (state === 'open') open++
@@ -126,6 +131,7 @@ function languages(
   }
   if (checked) result.hreflang = { checked, missing }
   if (invalid) result.invalidTargets = invalid
+  if (canonicalized) result.canonicalTargets = canonicalized
   if (open) {
     result.openTargets = open
     result.unverified = true
@@ -164,6 +170,8 @@ export function applyPageRelations(
   redirects: ReadonlyMap<string, readonly Redirect[]> = new Map(),
   // False when unchecked pages may link to the checked ones. Incoming counts stay unset.
   whole = true,
+  // Rule set 10. Requested paths whose redirect failed in this run.
+  looped: ReadonlySet<string> = new Set(),
 ) {
   const groups: Groups = new Map()
   const variants = new Map<string, Map<string, string>>()
@@ -212,10 +220,19 @@ export function applyPageRelations(
     redirection(redirects.get(path), result)
     if (Object.keys(result).length) facts.relations = result
   }
-  linkGraph(pages, signals, visited, resolve, whole)
+  linkGraph(pages, signals, visited, resolve, whole, looped)
 }
 
-const graphFields = ['broken', 'redirected', 'noindex', 'canonical', 'incoming', 'repeated'] as const
+const graphFields = [
+  'broken',
+  'redirected',
+  'noindex',
+  'canonical',
+  'incoming',
+  'repeated',
+  'loops',
+  'navigationOnly',
+] as const
 type Target = { content: boolean; nofollow: number }
 // Distinct requested targets of a complete link list. A target counts as content
 // if any address resolving to it occurs outside navigation and footer.
@@ -243,8 +260,10 @@ function linkGraph(
   visited: ReadonlyMap<string, number>,
   resolve: (path: string) => string,
   whole: boolean,
+  looped: ReadonlySet<string>,
 ) {
   const incoming = new Uint32Array(pages.length)
+  const fromContent = new Uint32Array(pages.length)
   let complete = whole
   const lists: { source: number; targets: Map<string, Target> }[] = []
   const content = new Map<string, number>()
@@ -275,8 +294,10 @@ function linkGraph(
   const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
   for (const { source, targets } of lists) {
     const reached = new Set<number>()
+    const content = new Set<number>()
     const repeated: NonNullable<LinkFacts['repeated']> = []
-    let broken = 0,
+    let loops = 0,
+      broken = 0,
       redirected = 0,
       noindex = 0,
       canonical = 0,
@@ -286,8 +307,10 @@ function linkGraph(
       const target = ordinal === undefined ? undefined : pages[ordinal]
       const known = ordinal !== undefined && ordinal !== source && !!target
       if (known) reached.add(ordinal)
+      if (known && link.content) content.add(ordinal)
       const group = repeats(requested, link) ? shared.get(requested) : undefined
       if (group && group.first !== source) continue
+      if (ordinal === undefined && looped.has(requested)) loops++
       const states: RepeatedLinkState[] = []
       nofollow += link.nofollow
       if (link.nofollow) states.push('nofollow')
@@ -313,7 +336,9 @@ function linkGraph(
         repeated.push({ path: requested, pages: group.pages, states })
     }
     for (const ordinal of reached) incoming[ordinal] = (incoming[ordinal] ?? 0) + 1
+    for (const ordinal of content) fromContent[ordinal] = (fromContent[ordinal] ?? 0) + 1
     counts.set(source, {
+      ...(loops ? { loops: Math.min(loops, pageLinkLimit) } : {}),
       ...(broken ? { broken } : {}),
       ...(redirected ? { redirected } : {}),
       ...(noindex ? { noindex } : {}),
@@ -336,6 +361,10 @@ function linkGraph(
       ...base,
       ...counts.get(ordinal),
       ...(complete && ordinal > 0 ? { incoming: incoming[ordinal] ?? 0 } : {}),
+      // Rule set 10. Every measured link to the page sits in navigation or footer.
+      ...(complete && ordinal > 0 && incoming[ordinal] && !fromContent[ordinal]
+        ? { navigationOnly: true as const }
+        : {}),
     }
     if (page.facts.links || Object.keys(links).length) page.facts.links = links
   }

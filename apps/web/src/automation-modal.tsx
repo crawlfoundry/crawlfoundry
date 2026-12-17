@@ -16,6 +16,7 @@ import type {
   WeekdayNumber,
 } from '@crawlfoundry/contracts/automation'
 import { Button, Check, Dialog, Field, Icon, Notice, Segments, Select } from '@crawlfoundry/ui'
+import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
 import { RequestError, errorLabel } from './api.ts'
 import { siteAccess, automationApi, useAutomationMembers } from './automation-api.ts'
 import { AutoMeter, euroCents, formatRhythm, toolLabel } from './automation-helpers.tsx'
@@ -57,7 +58,7 @@ function todayIso(): string {
 
 function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleScope {
   if (toolKind === 'audit') {
-    return { kind: 'audit', mode: 'standard', maxPages: 100 }
+    return { kind: 'audit', mode: 'standard', maxPages: auditPageLimit }
   }
   if (toolKind === 'tracking') {
     return { kind: 'tracking', depth: 10, filter: 'all' }
@@ -124,11 +125,10 @@ export function AutomationModal({
   const [startDate, setStartDate] = useState(existing?.rhythm.startDate ?? todayIso())
   const [endDate, setEndDate] = useState(existing?.rhythm.endDate ?? '')
 
-  const [auditMode, setAuditMode] = useState<'standard' | 'render' | 'sitemap' | 'list' | 'sample'>(
-    existing?.scope.kind === 'audit' ? existing.scope.mode : 'standard',
-  )
+  // A scheduled audit runs the "New crawl" website crawl. The mode stays as stored.
+  const auditMode = existing?.scope.kind === 'audit' ? existing.scope.mode : 'standard'
   const [maxPages, setMaxPages] = useState<number>(
-    existing?.scope.kind === 'audit' ? existing.scope.maxPages : 100,
+    existing?.scope.kind === 'audit' ? existing.scope.maxPages : auditPageLimit,
   )
   const [trackingDepth, setTrackingDepth] = useState<10 | 100>(
     existing?.scope.kind === 'tracking' ? existing.scope.depth : 10,
@@ -203,7 +203,7 @@ export function AutomationModal({
       return {
         kind: 'audit',
         mode: auditMode,
-        maxPages: Math.max(1, Math.min(5000, maxPages || 100)),
+        maxPages: Math.max(1, Math.min(auditPageLimit, maxPages || auditPageLimit)),
       }
     }
     if (effectiveTool === 'tracking') {
@@ -525,23 +525,16 @@ export function AutomationModal({
                       value={String(maxPages)}
                       maxLength={4}
                       change={(v) =>
-                        setMaxPages(Math.max(1, Math.min(5000, Number.parseInt(v || '1', 10) || 1)))
+                        setMaxPages(
+                          Math.max(1, Math.min(auditPageLimit, Number.parseInt(v || '1', 10) || 1)),
+                        )
                       }
                     />
                   </span>
                 </div>
                 <div className="auto-form-row">
                   <span>{t('autoAuditMode')}</span>
-                  <Segments<'standard' | 'render' | 'sitemap' | 'list' | 'sample'>
-                    label={t('autoAuditMode')}
-                    value={auditMode}
-                    options={[
-                      { value: 'standard', label: t('autoAuditModeStandard') },
-                      { value: 'render', label: t('autoAuditModeRender') },
-                      { value: 'sitemap', label: t('autoAuditModeSitemap') },
-                    ]}
-                    change={setAuditMode}
-                  />
+                  <span>{t('autoAuditModeSite')}</span>
                 </div>
               </>
             )}

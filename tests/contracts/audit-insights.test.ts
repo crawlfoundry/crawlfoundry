@@ -132,6 +132,8 @@ await test('session-bound audit projections retain evidence, template edges and 
         links_weak: 1,
         title_short: 2,
         viewport_missing: 2,
+        // Rule set 10: /archive/ is linked only from the footer of the start page.
+        links_navigation_only: 1,
       },
     })
     assert.deepEqual(result.prior, [])
@@ -146,9 +148,9 @@ await test('session-bound audit projections retain evidence, template edges and 
           r.available &&
           r.source === 'http' &&
           r.pagesChecked === 4 &&
-          // Rule set 9: three errors and twenty warnings, as in the rule totals above.
-          r.warningCount === 20 &&
-          r.findingCount === 23,
+          // Rule set 10: three errors and twenty-one warnings, as in the rule totals above.
+          r.warningCount === 21 &&
+          r.findingCount === 24,
       ),
     )
     assert.doesNotMatch(

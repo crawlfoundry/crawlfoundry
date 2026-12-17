@@ -68,6 +68,8 @@ export const PageRelations = z.strictObject({
     .optional(),
   invalidTargets: z.int().positive().max(alternateProofLimit).optional(),
   openTargets: z.int().positive().max(alternateProofLimit).optional(),
+  // Rule set 10. Measured language alternates that declare a canonical link to another URL.
+  canonicalTargets: z.int().positive().max(alternateProofLimit).optional(),
   title: peerCount.optional(),
   description: peerCount.optional(),
   h1: peerCount.optional(),

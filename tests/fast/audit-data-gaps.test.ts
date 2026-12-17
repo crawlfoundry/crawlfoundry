@@ -86,10 +86,16 @@ await test('the stored severity lists match the rule levels of the contracts', (
     new URL('../../packages/database/migrations/rule_set_nine.sql', import.meta.url),
     'utf8',
   )
+  // Rule set 10 replaces the notice list. The latest definition counts.
+  const ten = readFileSync(
+    new URL('../../packages/database/migrations/rule_set_ten.sql', import.meta.url),
+    'utf8',
+  )
   const list = (name: string) => {
-    const start = nine.indexOf('ARRAY[', nine.indexOf('FUNCTION data.' + name + '()')) + 6
-    return nine
-      .slice(start, nine.indexOf(']', start))
+    const sql = ten.includes('FUNCTION data.' + name + '()') ? ten : nine
+    const start = sql.indexOf('ARRAY[', sql.indexOf('FUNCTION data.' + name + '()')) + 6
+    return sql
+      .slice(start, sql.indexOf(']', start))
       .split(',')
       .map((item) => item.replace(/'/g, '').trim())
       .sort()

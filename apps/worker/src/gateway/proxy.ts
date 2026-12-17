@@ -13,6 +13,7 @@ import {
   hostConnections,
   hostRate,
   includeExempt,
+  LinkOrigin,
   throttlePauseLimit,
   localLink,
   pageLink,
@@ -52,6 +53,8 @@ type Scope = {
   accepts: (binding: FetchJob['binding']) => boolean
   // Site crawls name DNS and redirect failures and report them to the service log.
   explain?: (detail: string) => void
+  // Rule set 10. A pool for one external link host: status checks only, no robots.txt.
+  links?: true
 }
 type Transport = { isolated: () => void; resolve: Resolve; send: Send }
 export type HttpsGateway = { profile: Site['profile']; ready: () => boolean; fetchPage: FetchPage }
@@ -178,18 +181,32 @@ export function siteGateway(
   }
   const select = (answers: string[]) => selectPublicAddress(network.own, answers)
   // One pool and robots cache per host, shared by all runs of that host. Idle hosts leave.
+  // External link targets (rule set 10) get their own pools: one request at a time
+  // and one per second per host, shared by all runs, never mixed with a site crawl.
   const hosts = new Map<string, { fetchPage: FetchPage; used: number }>()
+  const links = new Map<string, { fetchPage: FetchPage; used: number }>()
+  const linkScope: Scope = { ...scope, links: true }
   const fetchPage: FetchPage = (job, signal, authorize) => {
     const parsed = FetchJob.safeParse(job)
-    if (!parsed.success || !PublicHttpsOrigin.safeParse(parsed.data.origin).success)
+    const link = parsed.data?.resource === 'link'
+    if (
+      !parsed.success ||
+      !(link ? LinkOrigin : PublicHttpsOrigin).safeParse(parsed.data.origin).success
+    )
       return Promise.resolve({ ok: false, reason: 'denied' })
     const { origin } = parsed.data
     const now = Date.now()
-    let host = hosts.get(origin)
+    const pools = link ? links : hosts
+    let host = pools.get(origin)
     if (!host) {
-      for (const [key, entry] of hosts) if (entry.used < now - 900_000) hosts.delete(key)
-      host = { fetchPage: guarded(origin, select, resolve, send, scope), used: now }
-      hosts.set(origin, host)
+      for (const [key, entry] of pools) if (entry.used < now - 900_000) pools.delete(key)
+      host = {
+        fetchPage: link
+          ? guarded(origin, select, resolve, send, linkScope, 1, { start: 1, ceiling: 1 })
+          : guarded(origin, select, resolve, send, scope),
+        used: now,
+      }
+      pools.set(origin, host)
     }
     host.used = now
     return host.fetchPage(parsed.data, signal, authorize)
@@ -458,18 +475,18 @@ function guarded(
         throw new Refused('dns')
       }
       const alternate = external ? addresses.find((other) => other !== ip && isIPv4(other)) : undefined
-      const attempt = async (address: string) => {
+      const attempt = async (address: string, head = true) => {
         limit.throwIfAborted()
         if (authorize && !(await authorize())) throw new Refused('denied')
         limit.throwIfAborted()
         checkScope()
-        return send(target, address, !allowed || verification, limit, scope?.contact, resource)
+        return send(target, address, !allowed || verification, limit, scope?.contact, resource, head)
       }
       // Only a failed TCP connect is known to have sent no HTTP request. Never
       // repeat a GET after a response, TLS error, timeout or unknown outcome.
       const prior = failedConnection?.run === run ? failedConnection.address : undefined
       const sent = performance.now()
-      const response = await attempt(prior === ip && alternate ? alternate : ip).catch(
+      let response = await attempt(prior === ip && alternate ? alternate : ip).catch(
         async (error: unknown) => {
           if (
             !alternate ||
@@ -488,12 +505,32 @@ function guarded(
       )
       limit.throwIfAborted()
       checkScope()
+      // Some servers refuse or mishandle HEAD. An error answer is confirmed once with a
+      // GET that closes after the headers, on the next token of the same host.
+      if (resource === 'link' && response.status >= 400 && ![429, 503].includes(response.status)) {
+        await pool.token(limit)
+        response = await attempt(ip, false)
+        limit.throwIfAborted()
+        checkScope()
+      }
       // The host asks for less load. Pause it for every run and let the crawl decide.
       if (external && (response.status === 429 || response.status === 503))
         throw new Throttled(pool.throttled(response.retryAfter), false, response.status)
       if (external) pool.answered(performance.now() - sent)
       // An asset reports its own status, a redirect included. Never follow it.
       if (resource === 'asset') return { path, redirects, status: response.status, html: '' }
+      // A link target reports its status and, for a redirect, where it leads. The
+      // worker checks the next hop as a new job with its own validation.
+      if (resource === 'link')
+        return {
+          path,
+          redirects,
+          status: response.status,
+          html: '',
+          ...(response.location &&
+            response.location.length <= 2048 &&
+            redirectCodes.has(response.status) && { location: response.location }),
+        }
       if (!redirectCodes.has(response.status)) {
         const page = allowed && !verification && !resource && response.status === 200
         return {
@@ -595,10 +632,12 @@ function guarded(
       return { ok: false, reason: 'denied' }
     if (scope ? !authorize || !scope.accepts(binding) : binding !== undefined)
       return { ok: false, reason: 'denied' }
+    // A link pool serves only status checks and a site pool never serves them.
+    if ((resource === 'link') !== !!scope?.links) return { ok: false, reason: 'denied' }
     // A paused host answers at once, so no request holds the bridge deadline.
     const pause = external ? pool.paused() : 0
     if (pause > waitLimit) return { ok: false, reason: 'throttled', retryAfter: Math.ceil(pause) }
-    let entered = false
+    let entered: boolean
     try {
       entered = await pool.enter(AbortSignal.any([signal, AbortSignal.timeout(waitLimit)]))
     } catch {
@@ -636,6 +675,14 @@ function guarded(
           createHash('sha256').update(value).digest('hex') === verification
         return { ok: true, path: verificationPath, status: valid ? 200 : 404, redirects: 0, html: '' }
       }
+      // Rule set 10. An external link target is checked without its robots.txt, like a
+      // visitor following the link: one HEAD (or GET) per target and run.
+      if (resource === 'link')
+        return {
+          ok: true,
+          ...(await request(run, path, signal, began, authorize, undefined, false, resource)),
+          link: true as const,
+        }
       allowed = await policyFor(run, bounded, began, authorize)
       // The Sitemap lines of robots.txt, without a second request.
       if (resource === 'robots')

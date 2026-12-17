@@ -1030,6 +1030,26 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 .auto-row-icons .btn:hover {
   color: var(--fg);
 }
+/* Outcome of a row action, at its row instead of above the page. */
+.auto-row-note {
+  /* Takes the width of the actions cell without widening it. */
+  display: block;
+  width: 0;
+  min-width: 100%;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: right;
+  color: var(--teal, var(--sub));
+}
+.auto-row-note svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.auto-row-note.failed {
+  color: var(--red, var(--danger));
+}
 /* The action bar closes the table card, as in final-6.png and final-7.png. */
 .auto-bulk-bar {
   position: sticky;

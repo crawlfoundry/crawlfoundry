@@ -7,8 +7,15 @@ import {
   type CrawlPulse,
   type CrawlSeriesPoint,
 } from '@crawlfoundry/contracts/audit-crawl-log'
-import { CrawlData, runLinkLimit, type Edge, type PageRecord } from '@crawlfoundry/contracts/evidence'
 import {
+  CrawlData,
+  runLinkLimit,
+  type Edge,
+  type PageRecord,
+  type SitemapAudit,
+} from '@crawlfoundry/contracts/evidence'
+import {
+  ProofPath,
   crawlConnections,
   depthLimit,
   pathOnly,
@@ -77,11 +84,33 @@ export type Observation =
       resources?: unknown
     }
 // `limited`: the sitemaps were cut or partly unreadable. `ignored`: listed
-// entries that no request may check, such as foreign or unsafe URLs.
+// entries that no request may check, such as foreign or unsafe URLs. `files`:
+// declared or child sitemap files that could not be read, with example paths.
+type SitemapFiles = { files?: number | undefined; filePaths?: string[] | undefined }
 type SitemapResult =
-  { paths: ReadonlySet<string>; limited: boolean; ignored?: number | undefined } | { denied: true }
+  | ({ paths: ReadonlySet<string>; limited: boolean; ignored?: number | undefined } & SitemapFiles)
+  | { denied: true }
 type StoredSitemap =
-  { paths: string[]; limited: boolean; ignored?: number | undefined } | { denied: true }
+  ({ paths: string[]; limited: boolean; ignored?: number | undefined } & SitemapFiles) | { denied: true }
+const storedSitemap = (extra: SitemapResult): StoredSitemap =>
+  'denied' in extra
+    ? extra
+    : {
+        paths: [...extra.paths],
+        limited: extra.limited,
+        ignored: extra.ignored,
+        ...(extra.files ? { files: extra.files, filePaths: extra.filePaths?.slice(0, 4) } : {}),
+      }
+// Rule set 10. What finalize derives from the sitemaps beyond membership.
+type SitemapState = {
+  // Read completely with at least one entry, so a missing page is conclusive.
+  complete: boolean
+  files: number
+  filePaths: readonly string[]
+  // Every path robots.txt refused and every path that failed after its retries.
+  blocked: ReadonlySet<string>
+  failed: ReadonlySet<string>
+}
 // A journal entry is plain JSON. `checked` and `planned` describe the bounded
 // queue when the entry was written and feed the progress display. A fallback entry
 // marks the switch of a rate-limited links run to its sitemap URLs.
@@ -154,6 +183,8 @@ export const blockedExamples = 4
 // loop, more than five hops, a missing target or a target on another website.
 export type FailedPage = { path: string; reason: 'unreachable' | 'dns' | 'redirect' }
 export const failedExamples = 50
+// Distinct external link targets a run keeps for the status check (rule set 10).
+export const externalInternLimit = 20_000
 // Network failures in a row that end a run. A single slow or broken page never does.
 export const failureStreakLimit = 20
 // Retries of a page without an answer, after these pauses in milliseconds.
@@ -305,6 +336,9 @@ function finalize(
   // followed links without a selection and was not cut short. Otherwise incoming
   // counts are lower bounds and weak or orphan findings would be wrong.
   whole: boolean,
+  state?: SitemapState,
+  // Rule set 10. Requested paths whose redirect failed (loop, hops, no or foreign target).
+  looped: ReadonlySet<string> = new Set(),
 ) {
   // A page is in a sitemap if its final path or a path redirecting to it is listed.
   if (sitemaps?.size)
@@ -312,6 +346,7 @@ function finalize(
       const facts = pages[index]?.facts
       if (facts && sitemaps.has(path)) facts.inSitemap = true
     }
+  if (sitemaps && state) sitemapFacts(pages, visited, redirects, sitemaps, state)
   const unique = new Map<string, Edge>()
   for (const edge of edges.flat()) {
     const to = visited.get(resolve(edge.path))
@@ -338,10 +373,50 @@ function finalize(
         y = JSON.stringify(right)
       return x === y ? 0 : x < y ? -1 : 1
     })
-  applyPageRelations(pages, signals, visited, resolve, redirects, whole)
+  applyPageRelations(pages, signals, visited, resolve, redirects, whole, looped)
   // Relations exist only after every page was measured. The worker repeats this check.
   for (const page of pages) if (page.facts) page.issues = check(page.facts)
   return CrawlData.parse({ pages, links: [...unique.values()], ruleVersion, normalization })
+}
+// Rule set 10. Pages missing from complete sitemaps, listed paths that redirect, and
+// on the homepage the listed paths that failed or robots.txt blocks and the sitemap
+// files that could not be read.
+function sitemapFacts(
+  pages: PageRecord[],
+  visited: ReadonlyMap<string, number>,
+  redirects: ReadonlyMap<string, readonly Redirect[]>,
+  sitemaps: ReadonlySet<string>,
+  state: SitemapState,
+) {
+  for (const page of pages) {
+    const facts = page.facts
+    if (!facts) continue
+    if (state.complete && !facts.inSitemap) facts.unlisted = true
+    const listed = (redirects.get(page.path) ?? []).filter((item) => sitemaps.has(item.path)).length
+    if (listed) facts.listedRedirects = listed
+  }
+  const home = visited.get('/')
+  const facts = home === undefined ? undefined : pages[home]?.facts
+  if (!facts) return
+  const errors: string[] = []
+  const blocked: string[] = []
+  for (const path of sitemaps) {
+    const index = visited.get(path)
+    const target = index === undefined ? undefined : pages[index]
+    if ((target && target.status >= 400) || (!target && state.failed.has(path))) errors.push(path)
+    else if (!target && state.blocked.has(path)) blocked.push(path)
+  }
+  const examples = (paths: readonly string[]) =>
+    paths.filter((path) => ProofPath.safeParse(path).success).slice(0, 4)
+  const listing: SitemapAudit = {
+    errors: Math.min(errors.length, 10_000),
+    blocked: Math.min(blocked.length, 10_000),
+    files: Math.min(state.files, 1000),
+    ...(errors.length && { errorPaths: examples(errors) }),
+    ...(blocked.length && { blockedPaths: examples(blocked) }),
+    ...(state.files && { filePaths: examples(state.filePaths) }),
+  }
+  if (listing.errors || listing.blocked || listing.files) facts.listing = listing
 }
 export async function collect(
   origin: string,
@@ -387,6 +462,17 @@ export async function collect(
   const blockedPaths: string[] = []
   const dropped = new Set<string>()
   const visited = new Map<string, number>()
+  // Rule set 10. Paths admitted from a sitemap have no click depth. Every robots
+  // refusal and failed page of the run, bounded by the request cap.
+  const viaSitemap = new Set<string>()
+  const blockedAll = new Set<string>()
+  const failedAll = new Set<string>()
+  const looped = new Set<string>()
+  let sitemapState: Omit<SitemapState, 'blocked' | 'failed'> | undefined
+  const linksRun = !list && discovery.mode !== 'sitemap'
+  // One string per distinct external target across the run, so repeated footer
+  // links cost one address. Beyond the bound new targets stay unchecked.
+  const interned = new Map<string, string>()
   const pages: PageRecord[] = []
   const log: FetchLog[] = []
   const signals = new Map<string, PageSignals>()
@@ -516,7 +602,11 @@ export async function collect(
   // are exhausted. Sitemap mode and the fallback admit them now. Returns how many
   // paths are new to the run.
   const admitListed = (
-    extra: { paths: ReadonlySet<string> | readonly string[]; ignored?: number | undefined },
+    extra: {
+      paths: ReadonlySet<string> | readonly string[]
+      ignored?: number | undefined
+      limited?: boolean | undefined
+    } & SitemapFiles,
     hold = false,
   ) => {
     sitemaps ??= new Set()
@@ -534,7 +624,15 @@ export async function collect(
       }
       added++
       if (hold) held.push(candidate)
-      else admit(candidate, 1)
+      else {
+        viaSitemap.add(candidate)
+        admit(candidate, 1)
+      }
+    }
+    sitemapState = {
+      complete: !extra.limited && sitemaps.size > 0,
+      files: extra.files ?? 0,
+      filePaths: extra.filePaths ?? [],
     }
     return added
   }
@@ -543,7 +641,11 @@ export async function collect(
   const release = (index: number) => {
     const waiting = held
     held = []
-    for (const candidate of waiting) if (!paths.has(candidate)) admit(candidate, 1)
+    for (const candidate of waiting)
+      if (!paths.has(candidate)) {
+        viaSitemap.add(candidate)
+        admit(candidate, 1)
+      }
     return index < queue.length
   }
   // The fallback keeps the checked pages, drops every queued path outside the
@@ -578,6 +680,8 @@ export async function collect(
     pending.finally(() => active.delete(pending)).catch(() => undefined)
     return pending
   }
+  const state = (): SitemapState | undefined =>
+    sitemapState && { ...sitemapState, blocked: blockedAll, failed: failedAll }
   const prefetch = (from: number) => {
     if (replaying || window < 2 || Date.now() < resumeAt) return
     if (stopAt !== undefined && Date.now() >= stopAt) return
@@ -604,7 +708,20 @@ export async function collect(
         if (!replaying) {
           // Derive relations and issues on shallow copies. The measured pages stay untouched.
           const copies = pages.map((page) => (page.facts ? { ...page, facts: { ...page.facts } } : page))
-          await progress(finalize(copies, edges, visited, signals, redirects, resolve, sitemaps, false))
+          await progress(
+            finalize(
+              copies,
+              edges,
+              visited,
+              signals,
+              redirects,
+              resolve,
+              sitemaps,
+              false,
+              state(),
+              looped,
+            ),
+          )
           signal.throwIfAborted()
         }
       }
@@ -663,10 +780,7 @@ export async function collect(
               // Rate limited links run: continue with the sitemap URLs only.
               const extra = await fallback()
               signal.throwIfAborted()
-              const stored: StoredSitemap =
-                'denied' in extra
-                  ? extra
-                  : { paths: [...extra.paths], limited: extra.limited, ignored: extra.ignored }
+              const stored = storedSitemap(extra)
               await record({ v: ruleVersion, sitemap: stored, fallback: true })
               signal.throwIfAborted()
               fallBack(stored)
@@ -781,6 +895,8 @@ export async function collect(
           // The page is stored as failed and the run continues. A series of
           // network failures means the host is gone and ends the run.
           failed++
+          failedAll.add(path)
+          if (reply.reason === 'redirect') looped.add(path)
           if (failedPages.length < failedExamples)
             failedPages.push({
               path,
@@ -803,6 +919,7 @@ export async function collect(
           path !== first &&
           (reply.reason === 'robots' || reply.reason === 'unsupported' || reply.reason === 'oversize')
         ) {
+          if (reply.reason === 'robots') blockedAll.add(path)
           if (reply.reason === 'robots' && ++blocked <= blockedExamples) blockedPaths.push(path)
           note('skipped')
           continue
@@ -846,9 +963,18 @@ export async function collect(
         note('skipped')
         continue
       }
+      data.signals.external = (data.signals.external ?? []).flatMap((url) => {
+        const known = interned.get(url)
+        if (known !== undefined) return [known]
+        if (interned.size >= externalInternLimit) return []
+        interned.set(url, url)
+        return [url]
+      })
       signals.set(reply.path, data.signals)
       const { facts, issues, links, limited: trimmed } = data
       if (listed.has(path)) facts.fromSitemap = true
+      // Rule set 10. Breadth first order makes this the shortest click path found.
+      if (linksRun && !viaSitemap.has(path)) facts.depth = Math.min(depth, 100)
       if (trimmed) note('skipped', true)
       pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
       log.push(entry)
@@ -890,13 +1016,7 @@ export async function collect(
           stopReplay()
           extra = await sitemap()
           signal.throwIfAborted()
-          await record({
-            v: ruleVersion,
-            sitemap:
-              'denied' in extra
-                ? extra
-                : { paths: [...extra.paths], limited: extra.limited, ignored: extra.ignored },
-          })
+          await record({ v: ruleVersion, sitemap: storedSitemap(extra) })
         }
         if ('denied' in extra) return { ok: false, reason: 'denied' } as const
         const added = admitListed(extra, mode === 'links')
@@ -922,7 +1042,18 @@ export async function collect(
     await pulsing
   }
   const whole = mode === 'links' && !list && !scope && (!stop || stop === 'skipped')
-  const details = finalize(pages, edges, visited, signals, redirects, resolve, sitemaps, whole)
+  const details = finalize(
+    pages,
+    edges,
+    visited,
+    signals,
+    redirects,
+    resolve,
+    sitemaps,
+    whole,
+    state(),
+    looped,
+  )
   // Without a further candidate the loop ends before its next checkpoint.
   // Save the finished report once if the rule is due. A copy keeps the result intact.
   if (progress && checkpointDue(pages.length, saved, limit)) {
@@ -944,7 +1075,10 @@ export async function collect(
     variantsSkipped: skippedVariants.size,
     ...(unchecked !== undefined && { sitemapUnchecked: unchecked }),
   }
-  return { ok: true, details, coverage: limited ? 'partial' : 'complete', crawl } as const
+  // Rule set 10. The requestable external targets of each report page, for the
+  // worker's status check (see externalStatus). Not part of the report.
+  const external = details.pages.map((page) => signals.get(page.path)?.external ?? [])
+  return { ok: true, details, coverage: limited ? 'partial' : 'complete', crawl, external } as const
 }
 export function summarize(details: CrawlData, coverage: 'complete' | 'partial') {
   const issues = details.pages.flatMap((p) => p.issues)

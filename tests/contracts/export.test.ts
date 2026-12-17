@@ -301,7 +301,8 @@ await test('a local folder stays bound to its registered site, queue, evidence a
         }),
       ),
     )
-  const comparison = await compare(auditId, after)
+  // Rule set 10 adds rows that rule set 2 cannot compare, so read the whole comparison.
+  const comparison = await compare(auditId, after + '?limit=20')
   assert.ok(comparison.changes.some((c) => c.before?.rule === 'title_missing' && c.state === 'fixed'))
   const same = await insight(after, 'selection&before=' + auditId)
   assert.ok(

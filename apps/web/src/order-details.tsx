@@ -238,11 +238,11 @@ function Scope({ detail: d }: { detail: Detail }) {
           <dd>{displayDate(d.scheduledAt, locale)}</dd>
         </>
       )}
-      {d.campaignId && (
+      {(d.scheduleId ?? d.campaignId) && (
         <>
           <dt>{t('odScheduleId')}</dt>
           <dd>
-            <code>{d.campaignId}</code>
+            <code>{d.scheduleId ?? d.campaignId}</code>
           </dd>
         </>
       )}
@@ -424,10 +424,7 @@ export function OrderDetails(props: Props) {
       <div className="stack">
         {order.origin === 'schedule' && (
           <div>
-            <JobScheduleBackrefButton
-              workspaceId={order.workspaceId}
-              jobId={order.operationId}
-            />
+            <JobScheduleBackrefButton workspaceId={order.workspaceId} jobId={order.operationId} />
           </div>
         )}
         <div>

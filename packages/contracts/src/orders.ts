@@ -97,7 +97,9 @@ export const Order = z.discriminatedUnion('kind', [
       externalUsd: usd,
       actualUsd: usd,
       budget: BudgetUsage.optional(),
+      // A rank tracking campaign or an automation schedule started the order.
       campaignId: z.uuid().nullable(),
+      scheduleId: z.uuid().nullable(),
       scheduledAt: instant.nullable(),
     }),
   }),

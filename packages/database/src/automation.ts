@@ -109,6 +109,17 @@ const ClaimResult = z.discriminatedUnion('decision', [
     scheduleName: z.string(),
     accepted: Accepted,
   }),
+  // A website stored by host name. The claim started its crawl in the same transaction.
+  z.strictObject({
+    decision: z.literal('admit_site_crawl'),
+    runId: AutomationRunId,
+    operationId: OperationId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  // The crawler does not report yet. The date stays due and is tried again.
+  z.strictObject({ decision: z.literal('deferred') }),
   z.strictObject({
     decision: z.literal('admit_tracking'),
     runId: AutomationRunId,
@@ -247,22 +258,12 @@ export async function auditQuotaSnapshot(
   return AuditQuotaSnapshot.parse(result.rows[0]?.value)
 }
 
-export async function jobBackref(
-  tx: Tx,
-  s: Scope,
-  jobId: string,
-): Promise<JobScheduleBackref | null> {
-  const result = await tx.execute(
-    sql`SELECT jobs.automation_job_backref(${s.site},${jobId}) AS value`,
-  )
+export async function jobBackref(tx: Tx, s: Scope, jobId: string): Promise<JobScheduleBackref | null> {
+  const result = await tx.execute(sql`SELECT jobs.automation_job_backref(${s.site},${jobId}) AS value`)
   return JobScheduleBackref.nullable().parse(result.rows[0]?.value ?? null)
 }
 
-export async function jobLinks(
-  tx: Tx,
-  s: Scope,
-  jobIds: string[],
-): Promise<JobLinkSummary[]> {
+export async function jobLinks(tx: Tx, s: Scope, jobIds: string[]): Promise<JobLinkSummary[]> {
   if (jobIds.length === 0) return []
   const result = await tx.execute(
     sql`SELECT jobs.automation_job_links(${s.site},${sql.param(jobIds)}::uuid[]) AS value`,
@@ -352,9 +353,7 @@ export async function setScheduleState(
 }
 
 export async function deleteSchedule(tx: Tx, s: Scope, id: ScheduleId): Promise<boolean> {
-  const result = await tx.execute(
-    sql`SELECT jobs.delete_automation_schedule(${s.site},${id}) AS ok`,
-  )
+  const result = await tx.execute(sql`SELECT jobs.delete_automation_schedule(${s.site},${id}) AS ok`)
   return result.rows[0]?.ok === true
 }
 
@@ -372,15 +371,14 @@ export async function saveRules(
   return z.array(NotificationRule).parse(val)
 }
 
-export async function markNotificationsRead(
-  tx: Tx,
-  s: Scope,
-  ids: string[],
-): Promise<number> {
+export async function markNotificationsRead(tx: Tx, s: Scope, ids: string[]): Promise<number> {
   const result = await tx.execute(
     sql`SELECT app.mark_automation_notifications_read(${s.site},${sql.param(ids)}::uuid[]) AS cnt`,
   )
-  return z.int().nonnegative().parse(result.rows[0]?.cnt ?? 0)
+  return z
+    .int()
+    .nonnegative()
+    .parse(result.rows[0]?.cnt ?? 0)
 }
 
 export async function claimAndAdmitSlot(
@@ -400,6 +398,8 @@ export async function claimAndAdmitSlot(
   if (!parsed) return null
   if (parsed.decision === 'admit_audit') {
     await enqueueAudit(tx, queue, parsed.operationId, false)
+  } else if (parsed.decision === 'admit_site_crawl') {
+    await enqueueAudit(tx, queue, parsed.operationId, true)
   } else if (parsed.decision === 'admit_tracking') {
     await keywordOrders.enqueue(tx, queue, parsed.delivery)
   }
@@ -434,11 +434,7 @@ export async function failSlot(
   })
 }
 
-export async function dueSchedules(
-  db: Database,
-  atMs: number,
-  maxCount = 20,
-): Promise<DueSchedule[]> {
+export async function dueSchedules(db: Database, atMs: number, maxCount = 20): Promise<DueSchedule[]> {
   return db.process(async (tx) => {
     const result = await tx.execute(
       sql`SELECT jobs.due_automation_schedules(${atMs},${maxCount}) AS value`,
@@ -475,9 +471,7 @@ export async function notificationContext(
   tx: Tx,
   scheduleId: ScheduleId,
 ): Promise<ScheduleNotificationContext | null> {
-  const result = await tx.execute(
-    sql`SELECT app.schedule_notification_context(${scheduleId}) AS value`,
-  )
+  const result = await tx.execute(sql`SELECT app.schedule_notification_context(${scheduleId}) AS value`)
   return ScheduleNotificationContext.nullable().parse(result.rows[0]?.value ?? null)
 }
 

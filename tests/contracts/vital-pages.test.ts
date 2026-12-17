@@ -47,9 +47,15 @@ await test('page measurements cannot change their site, snapshot, time range or 
     await expectProblem(await (await featureClient(site, name)).call(route, query), 403)
   await expectProblem(await (await featureClient(site, 'other')).call(route, query), 404)
   await expectProblem(await owner.call(route, query, site.fixture.b), 409)
-  for (const page of ['/account', '/other?token=redacted', '/see,/other', '/see#tab'])
+  for (const page of ['/account', '/other?token=redacted', '/see#tab'])
     await expectProblem(await owner.call(route, { ...query, page }), 400)
-  for (const change of [{ page: '/unseen' }, { fetchedAt: fetchedAt - 1 }, { id: randomUUID() }])
+  // A comma is a valid path character, so /see,/other is one unknown page, not a list.
+  for (const change of [
+    { page: '/unseen' },
+    { page: '/see,/other' },
+    { fetchedAt: fetchedAt - 1 },
+    { id: randomUUID() },
+  ])
     await expectProblem(await owner.call(route, { ...query, ...change }), 409)
   assert.equal(queries.length, 0)
   const data = await ok(await owner.call(route, query))

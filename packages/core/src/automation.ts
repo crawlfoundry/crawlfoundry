@@ -37,7 +37,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
+import { Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
 import {
   addDaysYmd,
   buildCalendarData,
@@ -98,9 +98,7 @@ async function runWorkspaceCommand<T>(
   exec: (tx: Tx, scope: Scope, queue: Database['queue']) => Promise<T>,
 ) {
   const mod = moduleForTool(tool)
-  return mod
-    ? moduleCommand(mod, db, actor, site, exec)
-    : workspaceCommand(db, actor, site, exec)
+  return mod ? moduleCommand(mod, db, actor, site, exec) : workspaceCommand(db, actor, site, exec)
 }
 
 function fallbackPerKeywordCents(depth: 10 | 100): number {
@@ -182,12 +180,20 @@ async function estimateScopeCost(
   }
 }
 
-export function nextDigestDueAt(nowMs: number, bundling: NotificationBundling, timeZone = 'Europe/Berlin'): number | null {
+export function nextDigestDueAt(
+  nowMs: number,
+  bundling: NotificationBundling,
+  timeZone = 'Europe/Berlin',
+): number | null {
   if (bundling === 'immediate') return null
   const p = zonedParts(nowMs, timeZone)
   const todayIso = toIsoDate(p.year, p.month, p.day)
   if (bundling === 'daily_08') {
-    const today08 = zonedWallClockToUtcMs({ year: p.year, month: p.month, day: p.day }, { hour: 8, minute: 0 }, timeZone)
+    const today08 = zonedWallClockToUtcMs(
+      { year: p.year, month: p.month, day: p.day },
+      { hour: 8, minute: 0 },
+      timeZone,
+    )
     if (today08 > nowMs) return today08
     const tomorrow = addDaysYmd({ year: p.year, month: p.month, day: p.day }, 1)
     return zonedWallClockToUtcMs(tomorrow, { hour: 8, minute: 0 }, timeZone)
@@ -234,9 +240,12 @@ async function emitForDecision(
   detail: Record<string, unknown> | null,
   nowMs: number,
   timeZone = 'Europe/Berlin',
+  // A paused schedule must reach someone even when its creator lost access.
+  reachReaders = false,
 ) {
   const ctx = await automation.notificationContext(tx, scheduleId)
   if (!ctx) return
+  let delivered = 0
 
   const matchingRules = ctx.rules.filter((r) => r.enabled && r.event === event)
   const recipientsFallback = ctx.createdBy
@@ -293,6 +302,7 @@ async function emitForDecision(
       }
 
       if (wantsInApp || wantsEmail) {
+        delivered++
         await automation.recordNotification(tx, {
           workspaceId: ctx.workspaceId,
           organizationId: ctx.organizationId,
@@ -311,12 +321,54 @@ async function emitForDecision(
       }
     }
   }
+  if (delivered > 0 || !reachReaders) return
+  for (const userId of Object.keys(ctx.memberEmails)) {
+    await automation.recordNotification(tx, {
+      workspaceId: ctx.workspaceId,
+      organizationId: ctx.organizationId,
+      scheduleId: ctx.scheduleId,
+      ruleId: null,
+      recipientUserId: userId,
+      event,
+      title,
+      message,
+      detail,
+      deliveredInApp: true,
+      deliveredEmail: false,
+      emailDigestStatus: null,
+      emailDigestDueAt: null,
+    })
+  }
+}
+
+// The run status a claim decision leaves behind.
+function runStatus(
+  decision: Exclude<automation.ClaimResult['decision'], 'duplicate' | 'paused' | 'deferred'>,
+) {
+  return decision === 'admit_audit' || decision === 'admit_site_crawl' || decision === 'admit_tracking'
+    ? 'started'
+    : decision
+}
+
+// Why a scheduled run did not start, in the words of the notification.
+const reasonTexts: Record<string, string> = {
+  site_busy: 'Für die Website lief bereits ein Crawl. Der Termin wurde übersprungen.',
+  creator_permission:
+    'Die Person, die den Zeitplan angelegt hat, darf auf dieser Website keine Crawls mehr starten. Der Zeitplan ist pausiert.',
+  crawl_limit: 'Das Tageslimit für Crawls dieser Website ist erreicht.',
+  crawler_offline: 'Der Crawler war zwei Stunden lang nicht erreichbar.',
+  budget_counter_exceeded: 'Ein Crawl-Budget der Website oder des Kontos ist ausgeschöpft.',
+  site_unavailable: 'Die Website kann nicht gecrawlt werden.',
+  site_quota_exceeded: 'Das Monatskontingent dieser Website ist erreicht.',
+  account_quota_exceeded: 'Das Monatskontingent des Kontos ist erreicht.',
+}
+function reasonText(reason: string | null) {
+  return (reason && reasonTexts[reason]) ?? `Grund: ${reason ?? 'unbekannt'}.`
 }
 
 // Paid tools need a binding maximum per run and per month. Recipients must be members
 // who can read the website. The database repeats both checks.
 const unpaidTools: ReadonlySet<AutomationToolKind> = new Set(['audit', 'reports'])
-
 async function checkScheduleInput(
   tx: Tx,
   scope: Scope,
@@ -335,10 +387,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
   const now = () => Date.now()
   const monthBounds = (ms = now()) => monthWindowMs(ms, 'Europe/Berlin')
 
-  async function authorizedScopesForOrg(
-    tx: Tx,
-    organizationId?: OrganizationId,
-  ): Promise<Scope[]> {
+  async function authorizedScopesForOrg(tx: Tx, organizationId?: OrganizationId): Promise<Scope[]> {
     const all = await listScopes(tx)
     if (!organizationId) return all
     const matching = all.filter((s) => s.org === organizationId)
@@ -406,7 +455,10 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       const n = now()
       const { startMs, endMs } = monthBounds(n)
       const allItems: UnifiedScheduleRow[] = []
-      let totalSiteUsed = 0
+      // The website limit applies per website, so the busiest website is shown.
+      // The account limit covers the organization, so its plans add up.
+      let siteUsed = 0
+      let sitePlanned = 0
       let accountUsed = 0
       let siteLimit = 5
       let accountLimit = 30
@@ -419,17 +471,21 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
           automation.auditQuotaSnapshot(tx, s, startMs, endMs),
         ])
         allItems.push(...items)
-        totalSiteUsed += snap.siteUsedThisMonth
+        const planned = plannedAuditCounts(items, n, startMs, endMs)
+        if (snap.siteUsedThisMonth + planned >= siteUsed + sitePlanned) {
+          siteUsed = snap.siteUsedThisMonth
+          sitePlanned = planned
+        }
         accountUsed = Math.max(accountUsed, snap.accountUsedThisMonth)
         siteLimit = snap.siteLimit
         accountLimit = snap.accountLimit
-        totalSitePlanned += plannedAuditCounts(items, n, startMs, endMs)
+        totalSitePlanned += planned
       }
       return {
         items: allItems,
         siteQuota: {
-          siteUsedThisMonth: totalSiteUsed,
-          sitePlannedThisMonth: totalSitePlanned,
+          siteUsedThisMonth: siteUsed,
+          sitePlannedThisMonth: sitePlanned,
           siteLimit,
           accountUsedThisMonth: accountUsed,
           accountPlannedThisMonth: totalSitePlanned,
@@ -461,12 +517,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       const n = now()
       const { startMs, endMs } = monthWindowMs(n, req.rhythm.timezone)
       const nextDates = upcomingRuns(req.rhythm, n, 4)
-      const runsInMonth = occurrencesInRange(
-        req.rhythm,
-        Math.max(n, startMs),
-        endMs,
-        35,
-      ).length
+      const runsInMonth = occurrencesInRange(req.rhythm, Math.max(n, startMs), endMs, 35).length
 
       if (req.toolKind === 'audit') {
         const [snap, unified] = await Promise.all([
@@ -583,13 +634,30 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     })
   }
 
+  // Commands that can raise spending lock the tool's module like a manual start.
+  // The tool of a schedule never changes, so it is read first.
+  async function scheduleCommand<T>(
+    actor: Principal,
+    workspaceId: WorkspaceId,
+    scheduleId: ScheduleId,
+    exec: (tx: Tx, scope: Scope, queue: Database['queue']) => Promise<T>,
+  ) {
+    const tool = await db.read(actor, async (tx) => {
+      const scope = await resolveScope(tx, workspaceId, 'read')
+      const { startMs, endMs } = monthBounds()
+      return (await automation.getSchedule(tx, scope, scheduleId, startMs, endMs))?.toolKind
+    })
+    if (!tool) throw new Fault('not_found')
+    return runWorkspaceCommand(tool, db, actor, workspaceId, exec)
+  }
+
   async function updateSchedule(
     actor: Principal,
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
     input: UpdateScheduleInput,
   ): Promise<AutomationSchedule> {
-    return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
+    return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope) => {
       const n = now()
       const { startMs, endMs } = monthBounds(n)
       const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
@@ -659,7 +727,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
   ): Promise<AutomationSchedule> {
-    return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
+    return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope) => {
       const n = now()
       const { startMs, endMs } = monthBounds(n)
       const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
@@ -750,9 +818,7 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
       schedule,
       nowMs,
     )
-    const estCents = trackingPlan
-      ? trackingPlan.quote.maximumCents
-      : schedule.estimatedRunCents
+    const estCents = trackingPlan ? trackingPlan.quote.maximumCents : schedule.estimatedRunCents
 
     const claim = await automation.claimAndAdmitSlot(
       tx,
@@ -769,14 +835,13 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     const nextRunAt = advanceNextRun
       ? computeNextRunAt(schedule.rhythm, slotAt + 1, false)
       : schedule.nextRunAt
-    if (claim.decision !== 'duplicate' && claim.decision !== 'paused') {
+    if (claim.decision !== 'duplicate' && claim.decision !== 'paused' && claim.decision !== 'deferred') {
       const lastRes: Record<string, unknown> = {
         runId: claim.runId,
-        status:
-          claim.decision === 'admit_audit' || claim.decision === 'admit_tracking'
-            ? 'started'
-            : claim.decision,
-        ...(claim.decision === 'admit_audit' ? { operationId: claim.operationId } : {}),
+        status: runStatus(claim.decision),
+        ...(claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
+          ? { operationId: claim.operationId }
+          : {}),
         ...(claim.decision === 'admit_tracking' ? { keywordOrderId: claim.delivery.id } : {}),
         ...('reason' in claim ? { reason: claim.reason } : {}),
       }
@@ -813,11 +878,12 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
         queue,
         schedule.id,
         'failed',
-        `${schedule.name}: Ausführung fehlgeschlagen`,
-        `Geplante Ausführung konnte nicht gestartet werden (${claim.reason}).`,
+        `${schedule.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
+        `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
         { runId: claim.runId, reason: claim.reason },
         nowMs,
         schedule.rhythm.timezone,
+        claim.reason === 'creator_permission',
       )
     } else if (claim.decision === 'completed') {
       await emitForDecision(
@@ -841,37 +907,48 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
   ): Promise<AutomationRunRecord> {
-    return workspaceCommand(db, actor, workspaceId, async (tx, scope, queue) => {
-      const n = now()
-      const { startMs, endMs } = monthBounds(n)
-      const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
-      if (!existing) throw new Fault('not_found')
-
-      const claim = await executeSlotTransaction(tx, queue, existing, n, n, false)
-      if (claim.decision === 'duplicate' || claim.decision === 'paused') {
-        throw new Fault('conflict')
-      }
-      const updated = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
-      const runRow = updated?.recentRuns.find((r) => r.id === claim.runId)
-      if (runRow) return runRow
-      return {
-        id: claim.runId,
-        scheduleId: existing.id,
-        slotAt: n,
-        workspaceId: existing.workspaceId,
-        status:
-          claim.decision === 'admit_audit' || claim.decision === 'admit_tracking'
-            ? 'started'
-            : claim.decision,
-        operationId: claim.decision === 'admit_audit' ? claim.operationId : null,
-        keywordOrderId: claim.decision === 'admit_tracking' ? claim.delivery.id : null,
-        costCents: existing.estimatedRunCents,
-        reason: 'reason' in claim ? claim.reason : null,
-        summary: null,
-        createdAt: n,
-        finishedAt: null,
-      }
-    })
+    const n = now()
+    const { startMs, endMs } = monthBounds(n)
+    const { claim, existing } = await scheduleCommand(
+      actor,
+      workspaceId,
+      scheduleId,
+      async (tx, scope, queue) => {
+        const found = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
+        if (!found) throw new Fault('not_found')
+        const decision = await executeSlotTransaction(tx, queue, found, n, n, false)
+        if (decision.decision === 'duplicate' || decision.decision === 'paused')
+          throw new Fault('conflict')
+        if (decision.decision === 'deferred') throw new Fault('unavailable')
+        return { claim: decision, existing: found }
+      },
+    )
+    const updated = await workspaceQuery(
+      db,
+      actor,
+      workspaceId,
+      AutomationSchedule.nullable(),
+      async (tx, scope) => (await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)) ?? null,
+    )
+    const runRow = updated?.recentRuns.find((r) => r.id === claim.runId)
+    if (runRow) return runRow
+    return {
+      id: claim.runId,
+      scheduleId: existing.id,
+      slotAt: n,
+      workspaceId: existing.workspaceId,
+      status: runStatus(claim.decision),
+      operationId:
+        claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
+          ? claim.operationId
+          : null,
+      keywordOrderId: claim.decision === 'admit_tracking' ? claim.delivery.id : null,
+      costCents: existing.estimatedRunCents,
+      reason: 'reason' in claim ? claim.reason : null,
+      summary: null,
+      createdAt: n,
+      finishedAt: null,
+    }
   }
 
   async function bulkWorkspaceAction(
@@ -1071,15 +1148,14 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     workspaceId: WorkspaceId,
     ids: string[] = [],
   ): Promise<{ marked: number }> {
-    return workspaceCommand(db, actor, workspaceId, async (tx, scope) => ({
-      marked: await automation.markNotificationsRead(tx, scope, ids),
-    }))
+    // Every reader marks only their own notifications.
+    return db.write(actor, async (tx) => {
+      const scope = await resolveScope(tx, workspaceId, 'read')
+      return { marked: await automation.markNotificationsRead(tx, scope, ids) }
+    })
   }
 
-  async function listMembers(
-    actor: Principal,
-    workspaceId: WorkspaceId,
-  ): Promise<AutomationMember[]> {
+  async function listMembers(actor: Principal, workspaceId: WorkspaceId): Promise<AutomationMember[]> {
     return workspaceQuery(db, actor, workspaceId, z.array(AutomationMember), async (tx, scope) =>
       automation.listMembers(tx, scope),
     )
@@ -1095,13 +1171,13 @@ export function automationService(db: Database, getRates?: () => RateCard | unde
     )
   }
 
-  async function jobLinks(
-    actor: Principal,
-    workspaceId: WorkspaceId,
-    jobIds: string[],
-  ) {
-    return workspaceQuery(db, actor, workspaceId, z.array(automation.JobLinkSummary), async (tx, scope) =>
-      automation.jobLinks(tx, scope, jobIds),
+  async function jobLinks(actor: Principal, workspaceId: WorkspaceId, jobIds: string[]) {
+    return workspaceQuery(
+      db,
+      actor,
+      workspaceId,
+      z.array(automation.JobLinkSummary),
+      async (tx, scope) => automation.jobLinks(tx, scope, jobIds),
     )
   }
 
@@ -1217,13 +1293,15 @@ async function plannerSlot(
       if (!claim) return
 
       const nextRunAt = computeNextRunAt(item.rhythm, item.nextRunAt + 1, false)
-      if (claim.decision !== 'duplicate' && claim.decision !== 'paused') {
+      // A deferred date stays due and is tried again on the next tick.
+      if (
+        claim.decision !== 'duplicate' &&
+        claim.decision !== 'paused' &&
+        claim.decision !== 'deferred'
+      ) {
         await automation.advanceSchedule(tx, item.id, nextRunAt, n, {
           runId: claim.runId,
-          status:
-            claim.decision === 'admit_audit' || claim.decision === 'admit_tracking'
-              ? 'started'
-              : claim.decision,
+          status: runStatus(claim.decision),
           ...('reason' in claim ? { reason: claim.reason } : {}),
         })
       }
@@ -1258,21 +1336,19 @@ async function plannerSlot(
           queue,
           item.id,
           'failed',
-          `${item.name}: Ausführung fehlgeschlagen`,
-          `Geplante Ausführung konnte nicht gestartet werden (${claim.reason}).`,
+          `${item.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
+          `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
           { runId: claim.runId, reason: claim.reason },
           n,
           item.rhythm.timezone,
+          claim.reason === 'creator_permission',
         )
       }
     })
   }
 }
 
-export async function enqueueDueAutomationDeliveries(
-  db: Database,
-  clock: () => number = Date.now,
-) {
+export async function enqueueDueAutomationDeliveries(db: Database, clock: () => number = Date.now) {
   const n = clock()
   const due = await automation.dueSchedules(db, n, 25)
   let queued = 0
@@ -1299,10 +1375,7 @@ export async function processAutomationDelivery(
   await runAutomationPlannerTick(db, getRates, () => Math.max(clock(), delivery.slotAt))
 }
 
-export async function reconcileAutomationCompletions(
-  db: Database,
-  clock: () => number = Date.now,
-) {
+export async function reconcileAutomationCompletions(db: Database, clock: () => number = Date.now) {
   const n = clock()
   const { startMs, endMs } = monthWindowMs(n, 'Europe/Berlin')
   const completed = await automation.completeRuns(db, n, startMs, endMs)
@@ -1319,19 +1392,11 @@ export async function reconcileAutomationCompletions(
           item.status === 'completed'
             ? `Automatisierter Lauf beendet (${item.costCents ?? 0} Cent).`
             : `Automatisierter Lauf fehlgeschlagen (${item.reason ?? 'unbekannt'}).`
-        await emitForDecision(
-          tx,
-          queue,
-          item.scheduleId,
-          event,
-          title,
-          msg,
-          item.summary,
-          n,
-        )
+        await emitForDecision(tx, queue, item.scheduleId, event, title, msg, item.summary, n)
 
         const thresholdRule = item.rules.find(
-          (r) => r.enabled && r.event === 'threshold_reached' && thresholdBreached(item.summary, r.threshold),
+          (r) =>
+            r.enabled && r.event === 'threshold_reached' && thresholdBreached(item.summary, r.threshold),
         )
         if (thresholdRule) {
           await emitForDecision(
@@ -1385,9 +1450,7 @@ export async function reconcileAutomationCompletions(
       const sentIds: string[] = []
       for (const [, entries] of grouped) {
         const first = entries[0]!
-        const lines = entries.map(
-          (e) => `- [${e.domain}] ${e.scheduleName}: ${e.title} (${e.message})`,
-        )
+        const lines = entries.map((e) => `- [${e.domain}] ${e.scheduleName}: ${e.title} (${e.message})`)
         await automation.enqueueAutomationMail(tx, queue, {
           // One digest per recipient, organization and first entry, so a second
           // organization in the same hour is not dropped as a duplicate.

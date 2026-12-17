@@ -142,9 +142,9 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     // The counts follow the current rule set. A new rule set changes only this subtest,
     // so it can never stop the cross-tenant checks below.
     await suite.test('the sample pages produce the findings of the current rule set', () => {
-      // Rule set 9 on the three sample pages, as in tests/db/evidence.test.ts: one error (title_missing).
-      assert.equal(summary.warningCount, 18)
-      assert.equal(summary.findingCount, 19)
+      // Rule set 10 on the three sample pages, as in tests/db/evidence.test.ts: one error (title_missing).
+      assert.equal(summary.warningCount, 20)
+      assert.equal(summary.findingCount, 21)
     })
     assert.equal(summary.revision, 3)
     const trace = (

@@ -135,7 +135,8 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
   const [editing, setEditing] = useState<AutomationSchedule | null>(null)
   const [creating, setCreating] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // The outcome of a row action stays at its row.
+  const [rowNote, setRowNote] = useState<{ id: string; failed: boolean; text: string } | null>(null)
 
   const listQuery = useWorkspaceSchedules(site.workspaceId)
   const calendar = useAutomationCalendar({
@@ -163,16 +164,19 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
   const canEdit = site.canStart
   const first = schedules[0]
 
-  async function mutate(fn: () => Promise<unknown>, okMsg?: string) {
-    setError(null)
+  async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
+    setRowNote(null)
     try {
-      await fn()
+      const failure = await fn()
       await qc.invalidateQueries({ queryKey: ['automation-schedules'] })
       await qc.invalidateQueries({ queryKey: ['automation-org-schedules'] })
       await qc.invalidateQueries({ queryKey: ['automation-calendar'] })
-      if (okMsg) setNotice(okMsg)
+      const text = failure ?? done
+      if (text) setRowNote({ id, failed: failure !== null, text })
     } catch (err) {
-      setError(err instanceof RequestError ? t(errorLabel(err)) : t('unavailable'))
+      const text =
+        err instanceof RequestError && err.code === 'conflict' ? t('autoRunActive') : t(errorLabel(err))
+      setRowNote({ id, failed: true, text })
     }
   }
 
@@ -186,7 +190,6 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
           action={<Button variant="ghost" icon="close" onClick={() => setNotice(null)} />}
         />
       )}
-      {error && <Notice tone="red" icon="error" title={error} />}
       <div className="auto-tool-grid">
         <Panel
           className="auto-widget"
@@ -275,58 +278,75 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                         </td>
                         <td className="auto-col-actions">
                           {canEdit && (
-                            <div className="auto-row-icons">
-                              <Button
-                                variant="ghost"
-                                aria-label={active ? t('autoPause') : t('autoResume')}
-                                title={active ? t('autoPause') : t('autoResume')}
-                                onClick={() => {
-                                  mutate(() =>
-                                    active
-                                      ? automationApi.pause(
+                            <>
+                              <div className="auto-row-icons">
+                                <Button
+                                  variant="ghost"
+                                  aria-label={active ? t('autoPause') : t('autoResume')}
+                                  title={active ? t('autoPause') : t('autoResume')}
+                                  onClick={() => {
+                                    runOnRow(s.id, async () => {
+                                      await (active
+                                        ? automationApi.pause(
+                                            data.identity.session,
+                                            access,
+                                            site.workspaceId,
+                                            s.id,
+                                          )
+                                        : automationApi.resume(
+                                            data.identity.session,
+                                            access,
+                                            site.workspaceId,
+                                            s.id,
+                                          ))
+                                      return null
+                                    }).catch(() => undefined)
+                                  }}
+                                >
+                                  {active ? <PauseGlyph /> : <Icon name="play" />}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  icon="refresh"
+                                  disabled={!active}
+                                  aria-label={t('autoRunNow')}
+                                  title={t('autoRunNow')}
+                                  onClick={() => {
+                                    runOnRow(
+                                      s.id,
+                                      async () => {
+                                        const run = await automationApi.runNow(
                                           data.identity.session,
                                           access,
                                           site.workspaceId,
                                           s.id,
                                         )
-                                      : automationApi.resume(
-                                          data.identity.session,
-                                          access,
-                                          site.workspaceId,
-                                          s.id,
-                                        ),
-                                  ).catch(() => undefined)
-                                }}
-                              >
-                                {active ? <PauseGlyph /> : <Icon name="play" />}
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                icon="refresh"
-                                disabled={!active}
-                                aria-label={t('autoRunNow')}
-                                title={t('autoRunNow')}
-                                onClick={() => {
-                                  mutate(
-                                    () =>
-                                      automationApi.runNow(
-                                        data.identity.session,
-                                        access,
-                                        site.workspaceId,
-                                        s.id,
-                                      ),
-                                    t('autoStartedNotice'),
-                                  ).catch(() => undefined)
-                                }}
-                              />
-                              <Button
-                                variant="ghost"
-                                icon="edit"
-                                aria-label={t('autoEditSchedule')}
-                                title={t('autoEditSchedule')}
-                                onClick={() => setEditing(s)}
-                              />
-                            </div>
+                                        return run.status === 'started' || run.status === 'completed'
+                                          ? null
+                                          : runReason(run.reason ?? run.status, t)
+                                      },
+                                      t('autoStartedNotice'),
+                                    ).catch(() => undefined)
+                                  }}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  icon="edit"
+                                  aria-label={t('autoEditSchedule')}
+                                  title={t('autoEditSchedule')}
+                                  onClick={() => setEditing(s)}
+                                />
+                              </div>
+                              {rowNote?.id === s.id && (
+                                <span
+                                  className={rowNote.failed ? 'auto-row-note failed' : 'auto-row-note'}
+                                  role={rowNote.failed ? 'alert' : 'status'}
+                                >
+                                  <Icon name={rowNote.failed ? 'error' : 'done'} />
+                                  {rowNote.text}
+                                </span>
+                              )}
+                            </>
                           )}
                         </td>
                       </tr>
@@ -410,7 +430,11 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                   <span className="auto-stack-sm">
                     <b>{r.scheduleName}</b>
                     <small>
+                      {r.runNumber ? t('autoRunNumber', { number: r.runNumber }) + ' · ' : ''}
                       {shortDate(r.slotAt, locale, true)}
+                      {typeof r.summary?.pagesChecked === 'number'
+                        ? ' · ' + t('autoPagesChecked', { count: r.summary.pagesChecked })
+                        : ''}
                       {r.reason ? ` · ${runReason(r.reason, t)}` : ''}
                     </small>
                   </span>

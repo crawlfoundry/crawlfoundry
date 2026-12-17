@@ -41,6 +41,8 @@ export type Send = (
   signal: AbortSignal,
   contact?: string,
   resource?: FetchJob['resource'],
+  // A link status check asks with HEAD first. False repeats it as GET.
+  head?: boolean,
 ) => Promise<Reply>
 export class Refused extends Error {
   readonly reason: 'denied' | 'oversize' | 'unsupported' | 'robots' | 'unreachable' | 'dns' | 'redirect'
@@ -282,6 +284,24 @@ export async function readResponse(
         ? 524288
         : pageHtmlBytes
   try {
+    // Rule set 10. Status and a single Location only. Close after the headers.
+    if (resource === 'link') {
+      if (status < 100 || status > 599) throw new Refused('unsupported')
+      const location =
+        redirectCodes.has(status) && message.headersDistinct.location?.length === 1
+          ? message.headers.location
+          : undefined
+      const wait =
+        status === 429 || status === 503
+          ? retryAfter(message.headersDistinct['retry-after']?.[0])
+          : undefined
+      return {
+        status,
+        body: '',
+        ...(location && { location }),
+        ...(wait !== undefined && { retryAfter: wait }),
+      }
+    }
     // Status only. Close after the headers. Never read the body or a Location.
     if (resource === 'asset') {
       if (status < 200 || status > 599) throw new Refused('unsupported')
@@ -384,14 +404,14 @@ async function gunzipBounded(bytes: Buffer, max: number) {
 
 // Use the validated literal directly for the connection. Preserve the approved
 // HTTP Host and TLS name. No cookies, proxy environment or inherited credentials.
-export const pinnedRequest: Send = (target, address, policy, signal, contact, resource) =>
+export const pinnedRequest: Send = (target, address, policy, signal, contact, resource, head) =>
   new Promise((resolve, reject) => {
     const sent = performance.now()
     const secure = target.protocol === 'https:'
     const send = secure ? https : http
     const request = send(
       {
-        method: 'GET',
+        method: resource === 'link' && head !== false ? 'HEAD' : 'GET',
         hostname: address,
         port: secure ? 443 : 80,
         family: isIP(address),
@@ -405,15 +425,17 @@ export const pinnedRequest: Send = (target, address, policy, signal, contact, re
           Accept:
             resource === 'asset'
               ? '*/*'
-              : resource === 'image'
-                ? ImageType.options.join(', ')
-                : resource === 'script'
-                  ? 'text/javascript, application/javascript'
-                  : resource === 'sitemap'
-                    ? 'application/xml, text/xml'
-                    : policy
-                      ? 'text/plain'
-                      : 'text/html',
+              : resource === 'link'
+                ? 'text/html, application/xhtml+xml, */*;q=0.8'
+                : resource === 'image'
+                  ? ImageType.options.join(', ')
+                  : resource === 'script'
+                    ? 'text/javascript, application/javascript'
+                    : resource === 'sitemap'
+                      ? 'application/xml, text/xml'
+                      : policy
+                        ? 'text/plain'
+                        : 'text/html',
           'Accept-Encoding': 'identity',
           'User-Agent': contact
             ? 'CrawlFoundry/0.1 (+mailto:' + contact + ')'

@@ -241,6 +241,8 @@ export const files = [
   'audit_retention_tiers.sql',
   'automation.sql',
   'automation_fix.sql',
+  'automation_audit.sql',
+  'rule_set_ten.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

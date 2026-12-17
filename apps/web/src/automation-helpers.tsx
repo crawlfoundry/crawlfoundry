@@ -69,6 +69,12 @@ const reasons = {
   not_supported: 'autoReasonNotSupported',
   site_crawl_unscheduled: 'autoReasonSiteCrawl',
   offline_workspace: 'autoReasonSiteCrawl',
+  site_busy: 'autoReasonSiteBusy',
+  creator_permission: 'autoReasonCreatorPermission',
+  crawl_limit: 'autoReasonCrawlLimit',
+  crawler_offline: 'autoReasonCrawlerOffline',
+  site_unavailable: 'autoReasonSiteUnavailable',
+  paused: 'autoReasonPaused',
   start_error: 'autoReasonStartError',
   selection: 'autoReasonSelection',
 } as const

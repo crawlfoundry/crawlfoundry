@@ -1,9 +1,17 @@
 import { z } from 'zod'
 import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access.ts'
 import { AuditSummary } from './audit.ts'
-import { PageRelations } from './page-relations.ts'
+import { PageRelations, proofLimit } from './page-relations.ts'
 import { RenderFailure } from './render.ts'
-import { CrawlPath, PagePath, PageResponse, ProofPath, auditPageLimit, pageHtmlBytes } from './fetch.ts'
+import {
+  CrawlPath,
+  ExternalUrl,
+  PagePath,
+  PageResponse,
+  ProofPath,
+  auditPageLimit,
+  pageHtmlBytes,
+} from './fetch.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
@@ -77,6 +85,25 @@ export const Rule = z.enum([
   'links_dead_end',
   'content_short',
   'content_script_only',
+  // Rule set 10. Status of external link targets (one bounded check per run),
+  // sitemap entries, click depth, link graph and more parser counts.
+  'external_link_broken',
+  'external_link_redirect',
+  'external_link_insecure',
+  'external_anchor_empty',
+  'link_environment',
+  'link_redirect_broken',
+  'link_self',
+  'links_navigation_only',
+  'depth_high',
+  'sitemap_redirect',
+  'sitemap_error',
+  'sitemap_blocked',
+  'sitemap_unreadable',
+  'hreflang_duplicate',
+  'hreflang_default',
+  'hreflang_canonical',
+  'dom_large',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
@@ -87,7 +114,14 @@ export type Rule = z.infer<typeof Rule>
 // canonical and language links with a query. Every rule stays comparable.
 // Rule set 9 adds the rules from hsts_missing on. Earlier runs could not check them,
 // so a comparison leaves them out (rule_set_nine.sql). Every other rule stays comparable.
-export const ruleVersion = 9
+// Rule set 10 adds the rules from external_link_broken on (rule_set_ten.sql) and
+// judges a page that fell back from rendering by its delivered HTML.
+export const ruleVersion = 10
+// Rule set 10. Clicks from the homepage from which a page counts as deep. Common
+// guidance keeps important pages within three clicks.
+export const deepClicks = 4
+// Rule set 10. Elements of one document. Lighthouse flags a DOM above 1,400 elements.
+export const largeDomElements = 1400
 // Rule set 9. Time to the first byte of the HTML answer, measured by the crawler.
 // web.dev rates up to 800 ms good and above 1,800 ms poor.
 export const slowResponseMs = { warning: 800, error: 1800 } as const
@@ -121,6 +155,14 @@ const notices = new Set<Rule>([
   'security_headers',
   'sitemap_missing',
   'content_short',
+  'external_link_redirect',
+  'external_link_insecure',
+  'external_anchor_empty',
+  'link_self',
+  'links_navigation_only',
+  'depth_high',
+  'hreflang_default',
+  'dom_large',
 ])
 export const RuleCategory = z.enum([
   'reach',
@@ -195,6 +237,23 @@ const categories: Record<Rule, RuleCategory> = {
   links_dead_end: 'links',
   content_short: 'content',
   content_script_only: 'content',
+  external_link_broken: 'links',
+  external_link_redirect: 'links',
+  external_link_insecure: 'security',
+  external_anchor_empty: 'links',
+  link_environment: 'links',
+  link_redirect_broken: 'reach',
+  link_self: 'links',
+  links_navigation_only: 'links',
+  depth_high: 'links',
+  sitemap_redirect: 'index',
+  sitemap_error: 'index',
+  sitemap_blocked: 'index',
+  sitemap_unreadable: 'index',
+  hreflang_duplicate: 'index',
+  hreflang_default: 'index',
+  hreflang_canonical: 'index',
+  dom_large: 'reach',
 }
 export const ruleCategory = (rule: Rule) => categories[rule]
 export const Placement = z.enum(['navigation', 'footer', 'content'])
@@ -428,6 +487,10 @@ export const TechnicalFacts = z
     headers: z.int().min(0).max(31).optional(),
     // The final answer of a public crawl (see PageResponse). Absent for older runs.
     response: PageResponse.optional(),
+    // Rule set 10. Language codes with two or more different alternate URLs, and
+    // the number of elements in the document, stored only above largeDomElements.
+    duplicateAlternates: count.positive().optional(),
+    elements: z.int().min(0).max(400_000).optional(),
   })
   .refine(
     (f) =>
@@ -477,12 +540,69 @@ export const LinkFacts = z.strictObject({
   repeated: z.array(RepeatedLink).min(1).max(repeatedLinkLimit).optional(),
   // Rule set 9. The complete link list of an unscoped run holds no link to another page.
   none: z.literal(true).optional(),
+  // Rule set 10. Targets whose redirect failed (loop, more than five hops, no
+  // target or another website), counted like `broken`. Content links to the page
+  // itself. Set with `incoming` when every measured link to the page sits in
+  // navigation or footer.
+  loops: linkCount.optional(),
+  self: linkCount.optional(),
+  navigationOnly: z.literal(true).optional(),
 })
 export type LinkFacts = z.infer<typeof LinkFacts>
 // Stored link observations per run, about 50 per page at the largest page limit.
 // Shared menu and footer blocks are stored once per batch, so this bounds memory
-// and the publication document rather than the logical graph.
+// and the publication document rather than the logical graph. The derived link
+// analysis (data.link_graph_of in audit_link_metrics.sql) reads these blocks as up
+// to 2,000,000 logical links, 400 per page at the largest page limit. Both bounds
+// are deliberate: this one caps what a run captures, that one what one read expands.
 export const runLinkLimit = 250_000
+// Rule set 10. External link targets of one page after the run's status check.
+// `links`: distinct external addresses of the page, `checked`: with a measured
+// answer. Absent `checked` means the check did not run. Counts without a check
+// (insecure, environment, empty) come from the parser.
+const externalState = z.enum(['broken', 'redirect', 'insecure', 'environment', 'unverified'])
+export const ExternalProof = z.strictObject({
+  url: ExternalUrl,
+  state: externalState,
+  status: z.int().min(100).max(599).optional(),
+})
+export type ExternalProof = z.infer<typeof ExternalProof>
+export const ExternalFacts = z
+  .strictObject({
+    links: z.int().min(0).max(pageLinkLimit),
+    checked: z.int().min(0).max(pageLinkLimit).optional(),
+    broken: linkCount.optional(),
+    redirected: linkCount.optional(),
+    unverified: linkCount.optional(),
+    insecure: linkCount.optional(),
+    environment: linkCount.optional(),
+    empty: linkCount.optional(),
+    proof: z.array(ExternalProof).min(1).max(proofLimit).optional(),
+  })
+  .refine(
+    (f) =>
+      (f.checked ?? 0) + (f.unverified ?? 0) <= f.links &&
+      (f.broken ?? 0) + (f.redirected ?? 0) <= (f.checked ?? 0),
+  )
+export type ExternalFacts = z.infer<typeof ExternalFacts>
+// Rule set 10. Sitemap entries of the run, stored on the homepage: listed URLs that
+// answered with an error or failed, listed URLs robots.txt blocks, and declared or
+// child sitemap files that could not be read. Up to proofLimit example paths each.
+export const SitemapAudit = z.strictObject({
+  errors: z
+    .int()
+    .min(0)
+    .max(auditPageLimit * 2),
+  blocked: z
+    .int()
+    .min(0)
+    .max(auditPageLimit * 2),
+  files: z.int().min(0).max(1000),
+  errorPaths: z.array(ProofPath).max(proofLimit).optional(),
+  blockedPaths: z.array(ProofPath).max(proofLimit).optional(),
+  filePaths: z.array(ProofPath).max(proofLimit).optional(),
+})
+export type SitemapAudit = z.infer<typeof SitemapAudit>
 export const Observations = z.strictObject({
   // Absent means captured with an older parser. An empty set is an observation.
   relations: PageRelations.optional(),
@@ -494,6 +614,17 @@ export const Observations = z.strictObject({
   // Rule set 9. The run read complete sitemaps with entries and neither this page nor a
   // path redirecting to it is listed. Set by the crawl next to inSitemap.
   unlisted: z.literal(true).optional(),
+  // Rule set 10. Click depth from the homepage of a links run, only for a page its
+  // links reached. Listed paths that redirect to this page. Sitemap entries on the
+  // homepage. External link targets.
+  depth: z.int().min(0).max(100).optional(),
+  listedRedirects: z
+    .int()
+    .positive()
+    .max(auditPageLimit * 2)
+    .optional(),
+  listing: SitemapAudit.optional(),
+  external: ExternalFacts.optional(),
   structured: StructuredFacts.optional(),
   technical: TechnicalFacts.optional(),
   links: LinkFacts.optional(),

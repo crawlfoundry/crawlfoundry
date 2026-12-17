@@ -19,6 +19,8 @@ import {
   Rule,
   descriptionRange,
   largeHtmlBytes,
+  deepClicks,
+  largeDomElements,
   ruleCategory,
   ruleLevel,
   shortContentWords,
@@ -112,6 +114,23 @@ const why = {
   links_dead_end: 'auWhy_links_dead_end',
   content_short: 'auWhy_content_short',
   content_script_only: 'auWhy_content_script_only',
+  external_link_broken: 'auWhy_external_link_broken',
+  external_link_redirect: 'auWhy_external_link_redirect',
+  external_link_insecure: 'auWhy_external_link_insecure',
+  external_anchor_empty: 'auWhy_external_anchor_empty',
+  link_environment: 'auWhy_link_environment',
+  link_redirect_broken: 'auWhy_link_redirect_broken',
+  link_self: 'auWhy_link_self',
+  links_navigation_only: 'auWhy_links_navigation_only',
+  depth_high: 'auWhy_depth_high',
+  sitemap_redirect: 'auWhy_sitemap_redirect',
+  sitemap_error: 'auWhy_sitemap_error',
+  sitemap_blocked: 'auWhy_sitemap_blocked',
+  sitemap_unreadable: 'auWhy_sitemap_unreadable',
+  hreflang_duplicate: 'auWhy_hreflang_duplicate',
+  hreflang_default: 'auWhy_hreflang_default',
+  hreflang_canonical: 'auWhy_hreflang_canonical',
+  dom_large: 'auWhy_dom_large',
 } as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
@@ -817,6 +836,8 @@ export function IssueExplanation({
                 slowMs: slowResponseMs.warning,
                 verySlowMs: slowResponseMs.error,
                 shortWords: shortContentWords,
+                clicks: deepClicks,
+                elements: largeDomElements,
               })
             : row.key === 'Meta'
               ? t('auExampleMetaWhat')

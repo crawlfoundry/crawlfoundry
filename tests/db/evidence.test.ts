@@ -102,8 +102,10 @@ await test('four daily audits keep the frozen observation after raw details expi
     assert.equal(current.after.snapshot?.urlId, issue.urlId)
     // Rule set 9 on the sample: the missing title is the only finding that the edit removes.
     // Each of the three pages adds viewport_missing and content_short to rule set 6.
-    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 19)
-    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 18)
+    // Rule set 10 adds links_navigation_only: /garten/ is linked only from the
+    // navigation and /kontakt/ only from the footer.
+    assert.equal((await getAuditSummary(t.app, reader, first)).findingCount, 21)
+    assert.equal((await getAuditSummary(t.app, reader, fourth)).findingCount, 20)
     // The fourth newest run keeps pages and findings without single links (audit_retention_tiers.sql).
     assert.equal((await getAuditDetails(t.app, reader, first)).pages.length, 3)
     assert.equal(

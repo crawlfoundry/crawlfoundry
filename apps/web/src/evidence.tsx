@@ -68,6 +68,23 @@ export const observation = {
   links_dead_end: 'axCheckOutgoingFail',
   content_short: 'observedMainWords',
   content_script_only: 'observedMainWords',
+  external_link_broken: 'auObsExternalBroken',
+  external_link_redirect: 'auObsExternalRedirect',
+  external_link_insecure: 'auObsExternalInsecure',
+  external_anchor_empty: 'auObsExternalEmpty',
+  link_environment: 'auObsEnvironment',
+  link_redirect_broken: 'auObsLoops',
+  link_self: 'auObsSelf',
+  links_navigation_only: 'auObsIncoming',
+  depth_high: 'auObsDepth',
+  sitemap_redirect: 'auObsListedRedirects',
+  sitemap_error: 'auObsListingErrors',
+  sitemap_blocked: 'auObsListingBlocked',
+  sitemap_unreadable: 'auObsListingFiles',
+  hreflang_duplicate: 'auObsDuplicateAlternates',
+  hreflang_default: 'auObsLanguages',
+  hreflang_canonical: 'auObsCanonicalTargets',
+  dom_large: 'auObsElements',
 } as const satisfies Record<Rule, Label>
 export const advice = (rule: Rule) => `fix_${rule}` as const
 const yesNo = new Set<Rule>([

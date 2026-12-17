@@ -43,6 +43,11 @@ const JobLinksResponse = z.strictObject({
   ),
 })
 
+// The server accepts POST only as JSON, also for actions without a body.
+function action(session: string, access: string) {
+  return { ...hdr(session, access), 'Content-Type': 'application/json' }
+}
+
 function hdr(session: string, access?: string) {
   return {
     'X-Crawl-Session': session,
@@ -116,7 +121,7 @@ export const automationApi = {
     read(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].pause.$post(
         { param: { workspaceId, scheduleId } },
-        { headers: hdr(session, access) },
+        { headers: action(session, access) },
       ),
       AutomationSchedule,
     ),
@@ -124,7 +129,7 @@ export const automationApi = {
     read(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].resume.$post(
         { param: { workspaceId, scheduleId } },
-        { headers: hdr(session, access) },
+        { headers: action(session, access) },
       ),
       AutomationSchedule,
     ),
@@ -132,7 +137,7 @@ export const automationApi = {
     read(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].run.$post(
         { param: { workspaceId, scheduleId } },
-        { headers: hdr(session, access) },
+        { headers: action(session, access) },
       ),
       AutomationRunRecord,
     ),
@@ -140,7 +145,7 @@ export const automationApi = {
     read(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].delete.$post(
         { param: { workspaceId, scheduleId } },
-        { headers: hdr(session, access) },
+        { headers: action(session, access) },
       ),
       DeletedResult,
     ),

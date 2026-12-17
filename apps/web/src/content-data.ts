@@ -117,6 +117,23 @@ const rank: Record<Rule, number> = {
   sitemap_missing: 58,
   content_short: 59,
   security_headers: 60,
+  external_link_broken: 61,
+  link_redirect_broken: 62,
+  link_environment: 63,
+  sitemap_error: 64,
+  sitemap_unreadable: 65,
+  sitemap_blocked: 66,
+  sitemap_redirect: 67,
+  hreflang_duplicate: 68,
+  hreflang_canonical: 69,
+  external_link_redirect: 70,
+  external_link_insecure: 71,
+  external_anchor_empty: 72,
+  links_navigation_only: 73,
+  depth_high: 74,
+  hreflang_default: 75,
+  dom_large: 76,
+  link_self: 77,
 }
 
 export function firstIssue(issues: Rule[]) {

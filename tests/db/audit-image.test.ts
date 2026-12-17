@@ -118,7 +118,7 @@ await test('a preview loads only a stored image of a run in the caller’s works
     await assert.rejects(preview(reader, ref), /too_large/)
     answer = {
       ...image,
-      image: { type: 'image/png', data: Buffer.from('<html></html>').toString('base64') },
+      image: { type: 'image/png' as const, data: Buffer.from('<html></html>').toString('base64') },
     }
     await assert.rejects(preview(reader, ref), /invalid_request/)
     answer = image

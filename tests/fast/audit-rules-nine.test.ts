@@ -13,7 +13,12 @@ import {
 import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
 import { analyze, check } from '../../packages/core/src/rules.ts'
 
-const nine = Rules.options.slice(Rules.options.indexOf('hsts_missing'))
+// Rule set 9 ends where rule set 10 begins (audit-rules-ten.test.ts).
+const nine = Rules.options.slice(
+  Rules.options.indexOf('hsts_missing'),
+  Rules.options.indexOf('external_link_broken'),
+)
+const ten = Rules.options.slice(Rules.options.indexOf('external_link_broken'))
 const words = (n: number) => '<p>' + 'Garten '.repeat(n) + '</p>'
 // An indexable page with every protection and enough text. Rule set 9 finds nothing.
 function page(body = words(400), extra = '') {
@@ -147,7 +152,11 @@ await test('little text and text only after JavaScript', () => {
   })
   only(scripted, 'content_script_only')
   only(edit((f) => void (f.noindex = true), scripted))
-  only(edit((f) => void (f.renderFailure = 'timeout'), scripted))
+  // Rule set 9 left a page that fell back from rendering unjudged. Rule set 10 judges
+  // the delivered HTML, as the fallback run already did when it stored its issues.
+  const fallback = edit((f) => void (f.renderFailure = 'timeout'), scripted)
+  assert.deepEqual(found(fallback, 9), [])
+  only(fallback, 'content_script_only')
 })
 
 await test('older rule sets never apply rule set 9', () => {
@@ -177,7 +186,7 @@ await test('rule set 9 is registered for exports, levels and comparisons', async
   // Every earlier rule compares with rule set 9, no new rule compares with an older run.
   assert.deepEqual(
     [...withNine].toSorted(),
-    Rules.options.filter((rule) => !nine.includes(rule)).toSorted(),
+    Rules.options.filter((rule) => !nine.includes(rule) && !ten.includes(rule)).toSorted(),
   )
   assert.match(sql, /data\.rule_matches\(\(value->>'ruleVersion'\)::int,9,/)
   const proof = /FUNCTION data\.page_observation\([\s\S]*?\$\$;/.exec(sql)?.[0] ?? ''
