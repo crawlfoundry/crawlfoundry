@@ -260,6 +260,20 @@ export const files = [
   'local_rankings.sql',
   'provider_openrouter.sql',
   'keyword_discovery.sql',
+  'keyword_discovery_stated.sql',
+  'automation_end.sql',
+  'keyword_discovery_dispatch.sql',
+  'rankings_read.sql',
+  'purchase_preference.sql',
+  'keyword_discovery_topic.sql',
+  '0055_budget_monthly.sql',
+  'spend_limits.sql',
+  'rankings_model.sql',
+  'rankings_state.sql',
+  'rankings_weight.sql',
+  'keyword_serp_end.sql',
+  'keyword_workflow.sql',
+  'rankings_depth.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

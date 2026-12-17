@@ -217,6 +217,7 @@ await test('4-week calendar aggregation computes day totals, ISO weeks, website 
         startDate: '2026-03-01',
       },
       state: 'active',
+      endsAt: null,
       nextRunAt: Date.UTC(2026, 2, 2, 6, 0),
       lastRunAt: null,
       lastResult: null,

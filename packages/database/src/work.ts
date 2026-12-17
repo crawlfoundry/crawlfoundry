@@ -28,6 +28,10 @@ export async function cleanup(db: Database) {
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT data.sweep()`)
   })
+  // Competitor sums of changed ranking days and result retention (rankings_model.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT data.rank_maintain()`)
+  })
   // Release workspace locks before taking a payer and its beneficiary locks.
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT billing.expire_due_gifts()`)

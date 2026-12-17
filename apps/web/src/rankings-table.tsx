@@ -1,0 +1,801 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Button,
+  Check,
+  DataTable,
+  Dialog,
+  Field,
+  Icon,
+  Pager,
+  TableFilters,
+  SelectionBar,
+  Segments,
+  Trend,
+  UrlLink,
+  type Column,
+  type FilterField,
+  type FilterValue,
+  type FilterValues,
+  type QuickFilter,
+  type SavedFilterView,
+  type SymbolName,
+} from '@crawlfoundry/ui'
+import {
+  RankFlag,
+  RankingSort,
+  RankMeasurement,
+  type RankingRow,
+  type RankingTable,
+} from '@crawlfoundry/contracts/rankings'
+import { usePage, type Search } from './context.ts'
+import { RowChange } from './rankings-cards.tsx'
+import {
+  deltaAddress,
+  flagLabels,
+  flagTone,
+  manyAddress,
+  narrowed,
+  pageSizes,
+  readDelta,
+  readMany,
+  resetFilters,
+} from './rankings-data.ts'
+import { rangeAddress, readRange } from './keyword-discovery-view.ts'
+import type { Label } from './messages.ts'
+import { priceText, type Price } from './rankings-measure.tsx'
+import { serpLabel } from './rankings-serp-types.ts'
+
+const features: [keyof RankingRow['features'], SymbolName, Label][] = [
+  ['ai', 'bot', 'rkFeatureAi'],
+  ['snippet', 'document', 'rkFeatureSnippet'],
+  ['local', 'place', 'rkFeatureLocal'],
+]
+export function Features({ row }: { row: Pick<RankingRow, 'features'> }) {
+  const { t } = usePage()
+  const shown = features.filter(([key]) => ['own', 'other', 'present'].includes(row.features[key]))
+  if (!shown.length) return <span className="rk-nil">–</span>
+  return (
+    <span className="rk-features">
+      {shown.map(([key, icon, label]) => {
+        const own = row.features[key] === 'own'
+        const text = t(label) + (own ? ' · ' + t('rkFeatureOwn') : '')
+        return (
+          <span key={key} className={'rk-feature' + (own ? ' own' : '')} title={text}>
+            <Icon name={icon} />
+            <span className="sr">{text}</span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+// Every element type of the result page: the three owned features first,
+// then the others as a short count. Null = not stored for older measurements.
+function SerpTypes({ row }: { row: RankingRow }) {
+  const { t } = usePage()
+  const others = (row.serp ?? []).filter(
+    (type) => type !== 'ai_overview' && type !== 'featured_snippet' && type !== 'local_pack',
+  )
+  return (
+    <span className="rk-features">
+      <Features row={row} />
+      {others.length > 0 && (
+        <span className="rk-more-types" title={others.map((type) => serpLabel(type, t)).join(' · ')}>
+          +{others.length}
+        </span>
+      )}
+    </span>
+  )
+}
+
+// Cost per click in minor units of its currency.
+export const money = (minor: number, currency: string, locale: string) =>
+  new Intl.NumberFormat(locale, { style: 'currency', currency }).format(minor / 100)
+
+export function Place({ row }: { row: Pick<RankingRow, 'device' | 'location' | 'market'> }) {
+  const { t } = usePage()
+  const device = t(row.device === 'mobile' ? 'rkMobile' : 'rkDesktop')
+  const place = row.location ?? row.market
+  return (
+    <span className="rk-place" title={device + ' · ' + place}>
+      <Icon name={row.device === 'mobile' ? 'phone' : 'monitor'} />
+      <span className="sr">{device} · </span>
+      <bdi>{place}</bdi>
+    </span>
+  )
+}
+
+export type Selection = Set<string>
+export type Layout = 'table' | 'heatmap' | 'scatter'
+
+// The keyword table: quick and column filters, saved views, selection with an
+// action bar, sorting in the head and real pages. Everything that changes the
+// rows lives in the address and is applied by the server.
+export function RankingsTable({
+  table,
+  counts,
+  lists,
+  selection,
+  select,
+  open,
+  measureSelection,
+  measurePrice,
+  canEdit,
+  stamp,
+  exportCsv,
+  bulk,
+  views,
+  full = false,
+  layout,
+  body,
+}: {
+  table: RankingTable
+  counts: Partial<Record<'top10' | 'up' | 'down' | 'new' | 'lost', number>>
+  lists: string[]
+  selection: Selection
+  select: (next: Selection) => void
+  open: (index: number) => void
+  measureSelection: (() => void) | undefined
+  measurePrice: Price | undefined
+  canEdit: boolean
+  stamp: string | undefined
+  exportCsv: () => void
+  bulk: (change: { type: 'tag'; list: string } | { type: 'untrack' }) => void
+  views: {
+    items: SavedFilterView[]
+    apply: (id: string) => void
+    save: (name: string) => void
+    remove: (id: string) => void
+  }
+  // Keywords tab: the full data depth (CPC, clicks, all result features).
+  full?: boolean
+  // View switch of the same rows: table, heatmap, scatter.
+  layout?: { value: Layout; change: (next: Layout) => void } | undefined
+  // Replaces the table rows (heatmap, scatter). Null hides the pager too.
+  body?: { content: ReactNode; paged: boolean } | undefined
+}) {
+  const { t, locale, search, go, path, site } = usePage()
+  const rows = table.items
+  const [tagging, setTagging] = useState(false)
+  const n = (v: number) => v.toLocaleString(locale)
+  const set = (patch: Partial<Search>, replace = false) =>
+    go(path, { ...search, ...patch, page: undefined }, replace)
+  const chosen = (row: RankingRow) => selection.has(row.id)
+  const pageChosen = rows.length > 0 && rows.every(chosen)
+  const toggle = (ids: string[], on: boolean) => {
+    const next = new Set(selection)
+    for (const id of ids) {
+      if (on) next.add(id)
+      else next.delete(id)
+    }
+    select(next)
+  }
+  const sortable = () => 0
+  const measuredFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const sortLabel = (column: string) => t('kdSortBy', { column })
+  const columns: Column<RankingRow>[] = [
+    {
+      id: 'select',
+      title: t('rkSelectPage'),
+      mobile: true,
+      header: (
+        <Check
+          hiddenLabel
+          label={t('rkSelectPage')}
+          checked={pageChosen}
+          change={(on) =>
+            toggle(
+              rows.map((r) => r.id),
+              on,
+            )
+          }
+        />
+      ),
+      display: (row) => (
+        <Check
+          hiddenLabel
+          label={t('rkSelectRow', { keyword: row.phrase })}
+          checked={chosen(row)}
+          change={(on) => toggle([row.id], on)}
+        />
+      ),
+    },
+    {
+      id: 'phrase',
+      title: t('rkKeyword'),
+      mobile: true,
+      sort: sortable,
+      sortLabel: sortLabel(t('rkKeyword')),
+      display: (row) => {
+        const flag = row.flags[0]
+        const reasons = row.flags.map((f) => t(flagLabels[f])).join(' · ')
+        return (
+          <span className="rk-keyword">
+            {flag && (
+              <i className={'rk-flag ' + flagTone(flag)} title={reasons}>
+                <span className="sr">{reasons}</span>
+              </i>
+            )}
+            <Button variant="link" className="rk-phrase" onClick={() => open(rows.indexOf(row))}>
+              <bdi>{row.phrase}</bdi>
+            </Button>
+          </span>
+        )
+      },
+    },
+    {
+      id: 'position',
+      title: t('rkPositionShort'),
+      numeric: true,
+      mobile: true,
+      sort: sortable,
+      sortLabel: sortLabel(t('rkPositionShort')),
+      // The measurement date stands as the title of the position.
+      display: (row) => {
+        const when =
+          row.measuredAt === null
+            ? t(row.measurement === 'measuring' ? 'rkMeasuring' : 'rkNeverMeasured')
+            : t('rkMeasuredAt', { date: measuredFormat.format(row.measuredAt) })
+        return row.position === null ? (
+          <span
+            className="rk-nil"
+            title={row.depth === null ? when : t('rkNotFound', { depth: row.depth }) + ' · ' + when}
+          >
+            –
+          </span>
+        ) : (
+          <b className="rk-num" title={when}>
+            {row.position}
+          </b>
+        )
+      },
+    },
+    {
+      id: 'change',
+      title: t('rkChange'),
+      mobile: true,
+      sort: sortable,
+      sortLabel: sortLabel(t('rkChange')),
+      display: (row) => <RowChange row={row} />,
+    },
+    {
+      id: 'history',
+      title: t('rkHistory'),
+      display: (row) =>
+        row.sparkline.length > 1 ? (
+          <span
+            className={
+              'rk-spark' +
+              (row.change === null ? '' : row.change > 0 ? ' up' : row.change < 0 ? ' down' : '')
+            }
+          >
+            <Trend
+              label={t('rkHistoryOf', { keyword: row.phrase })}
+              values={row.sparkline.map((p) => p.position ?? p.depth + 1)}
+              reverse
+            />
+          </span>
+        ) : (
+          <span className="rk-nil">–</span>
+        ),
+    },
+    {
+      id: 'url',
+      title: t('rkUrl'),
+      sort: sortable,
+      sortLabel: sortLabel(t('rkUrl')),
+      display: (row) =>
+        row.url ? (
+          <span className="rk-url">
+            {row.baseline?.url && row.baseline.url !== row.url && (
+              <span className="rk-switch" title={t('rkUrlChanged', { before: row.baseline.url })}>
+                <Icon name="compare" />
+                <span className="sr">{t('rkUrlChanged', { before: row.baseline.url })}</span>
+              </span>
+            )}
+            <UrlLink url={row.url} />
+          </span>
+        ) : (
+          <span className="rk-nil">–</span>
+        ),
+    },
+    {
+      id: 'volume',
+      title: t('rkVolume'),
+      numeric: true,
+      sort: sortable,
+      sortLabel: sortLabel(t('rkVolume')),
+      display: (row) => (row.volume === null ? <span className="rk-nil">–</span> : n(row.volume)),
+    },
+    ...(full
+      ? ([
+          {
+            id: 'cpc',
+            title: t('rkCpc'),
+            numeric: true,
+            sort: sortable,
+            sortLabel: sortLabel(t('rkCpc')),
+            display: (row) =>
+              row.cpc === null ? (
+                <span className="rk-nil">–</span>
+              ) : (
+                money(row.cpc.minor, row.cpc.currency, locale)
+              ),
+          },
+          {
+            id: 'traffic',
+            title: t('rkTraffic'),
+            numeric: true,
+            sort: sortable,
+            sortLabel: sortLabel(t('rkTraffic')),
+            display: (row) =>
+              row.traffic === null ? (
+                <span className="rk-nil">–</span>
+              ) : (
+                <span title={t('rkTrafficHint')}>{n(Math.round(row.traffic))}</span>
+              ),
+          },
+        ] satisfies Column<RankingRow>[])
+      : []),
+    {
+      id: 'serp',
+      title: t('rkSerp'),
+      display: (row) => (full ? <SerpTypes row={row} /> : <Features row={row} />),
+    },
+    ...(full
+      ? []
+      : ([
+          { id: 'place', title: t('rkPlace'), display: (row) => <Place row={row} /> },
+          {
+            id: 'tags',
+            title: t('rkTags'),
+            display: (row) =>
+              row.lists.length || row.topic ? (
+                <span className="sub rk-tags">
+                  {[...row.lists, ...(row.topic ? [row.topic] : [])].join(' · ')}
+                </span>
+              ) : (
+                <span className="rk-nil">–</span>
+              ),
+          },
+        ] satisfies Column<RankingRow>[])),
+  ]
+  const sort = search.rkSort ?? 'position'
+  const quick: QuickFilter[] = [
+    { id: 'all', label: t('rkAll') },
+    { id: 'top10', label: t('rkTop10'), count: counts.top10 },
+    { id: 'up', label: t('rkWinners'), count: counts.up, tone: 'teal' },
+    { id: 'down', label: t('rkLosers'), count: counts.down, tone: 'red' },
+    { id: 'new', label: t('rkNewPlural'), count: counts.new, tone: 'blue' },
+    { id: 'lost', label: t('rkLostPlural'), count: counts.lost, tone: 'red' },
+    { id: 'flagged', label: t('rkFlagged'), count: table.flaggedCount, tone: 'amber' },
+  ]
+  const { fields, values, change } = filterSetup(table, lists, search, t, (patch) => set(patch))
+  const filtered = narrowed(search)
+  const selected = selection.size
+  return (
+    <section className="panel rk-table-panel">
+      <TableFilters
+        lead={<KeywordSearch />}
+        end={
+          <>
+            {layout && (
+              <Segments
+                label={t('rkLayout')}
+                value={layout.value}
+                change={layout.change}
+                options={[
+                  { value: 'table', label: t('rkLayoutTable') },
+                  { value: 'heatmap', label: t('rkLayoutHeatmap') },
+                  { value: 'scatter', label: t('rkLayoutScatter') },
+                ]}
+              />
+            )}
+            <Button icon="download" onClick={exportCsv}>
+              {t('kdCsv')}
+            </Button>
+          </>
+        }
+        quick={quick}
+        quickValue={search.rkShow ?? 'all'}
+        quickChange={(id) =>
+          set({
+            rkShow:
+              id === 'top10' ||
+              id === 'up' ||
+              id === 'down' ||
+              id === 'new' ||
+              id === 'lost' ||
+              id === 'flagged'
+                ? id
+                : undefined,
+          })
+        }
+        fields={fields}
+        values={values}
+        change={change}
+        total={filtered ? table.total : undefined}
+        views={views}
+        text={{
+          label: t('kdFilters'),
+          quick: t('rkQuick'),
+          filter: t('rkFilter'),
+          apply: t('rkApply'),
+          reset: t('kdReset'),
+          removeAll: t('rkRemoveAll'),
+          remove: (tag) => t('rkRemoveTag', { tag }),
+          matches: (count) => t('rkMatches', { count }),
+          contains: t('rkContains'),
+          excludes: t('rkExcludes'),
+          from: t('rkFrom'),
+          to: t('rkTo'),
+          views: t('rkViews'),
+          viewName: t('rkViewName'),
+          saveView: t('rkSaveView'),
+          deleteView: (name) => t('rkDeleteView', { name }),
+          noViews: t('rkNoViews'),
+          close: t('close'),
+          cancel: t('cancel'),
+          format: n,
+        }}
+      />
+      {body ? (
+        body.content
+      ) : (
+        <div className="rk-table">
+          <DataTable
+            caption={t('rkCaption', { domain: site.domain })}
+            rows={rows}
+            columns={columns}
+            identify={(row) => row.id}
+            marked={chosen}
+            empty={
+              <div className="state empty rk-no-rows" role="status">
+                <strong>{t('rkNoRows')}</strong>
+                <Button onClick={() => go(path, resetFilters(search))}>{t('kdReset')}</Button>
+              </div>
+            }
+            serverSort={{
+              column: sort,
+              descending: search.direction === 'desc',
+              change: (column, descending) => {
+                const parsed = RankingSort.safeParse(column)
+                if (!parsed.success) return
+                // A new column starts with its natural direction: best position, most volume first.
+                const fresh = parsed.data !== sort
+                const desc = fresh
+                  ? ['volume', 'change', 'measured', 'traffic', 'cpc'].includes(parsed.data)
+                  : descending
+                set({ rkSort: parsed.data, direction: desc ? 'desc' : undefined }, true)
+              },
+            }}
+          />
+        </div>
+      )}
+      {(!body || body.paged) && (
+        <div className="rk-table-foot">
+          {stamp && <span className="sub rk-stamp">{stamp}</span>}
+          <RankPager
+            page={table.page}
+            pageSize={table.pageSize}
+            total={table.total}
+            change={({ page, pageSize }) =>
+              go(path, {
+                ...search,
+                page: page > 1 ? page : undefined,
+                rkSize:
+                  pageSize === 50
+                    ? undefined
+                    : pageSize === 25 || pageSize === 100
+                      ? pageSize
+                      : undefined,
+              })
+            }
+          />
+        </div>
+      )}
+      {selected > 0 && (
+        <SelectionBar
+          label={t('rkSelection')}
+          count={t('rkSelected', { count: selected })}
+          actions={[
+            ...(measureSelection
+              ? [
+                  {
+                    id: 'measure',
+                    label: t('rkMeasureNow'),
+                    short: t('rkMeasureShort'),
+                    icon: 'refresh' as const,
+                    price: measurePrice && priceText(measurePrice, locale, t),
+                    priority: 0,
+                    run: measureSelection,
+                  },
+                ]
+              : []),
+            ...(canEdit
+              ? [
+                  {
+                    id: 'tag',
+                    label: t('rkTagAction'),
+                    short: t('rkTagShort'),
+                    icon: 'tag' as const,
+                    priority: 1,
+                    run: () => setTagging(true),
+                  },
+                ]
+              : []),
+            {
+              id: 'csv',
+              label: t('kdCsv'),
+              short: t('kdCsv'),
+              icon: 'download' as const,
+              priority: 2,
+              run: exportCsv,
+            },
+            ...(canEdit
+              ? [
+                  {
+                    id: 'untrack',
+                    label: t('rkUntrack'),
+                    short: t('rkUntrackShort'),
+                    icon: 'unwatch' as const,
+                    priority: 3,
+                    run: () => bulk({ type: 'untrack' }),
+                  },
+                ]
+              : []),
+          ]}
+          close={() => select(new Set())}
+          closeLabel={t('rkClear')}
+          moreLabel={t('rkMore')}
+        />
+      )}
+      {tagging && (
+        <TagDialog
+          lists={lists}
+          close={() => setTagging(false)}
+          save={(list) => {
+            setTagging(false)
+            bulk({ type: 'tag', list })
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+// Keyword search above the table: typing waits for a pause, then the address changes.
+export function KeywordSearch() {
+  const { t, search, go, path } = usePage()
+  const [text, setText] = useState(search.kwText ?? '')
+  const typed = useRef(search.kwText ?? '')
+  useEffect(() => {
+    if ((search.kwText ?? '') !== typed.current) {
+      typed.current = search.kwText ?? ''
+      setText(typed.current)
+    }
+  }, [search.kwText])
+  useEffect(() => {
+    if (text === typed.current) return
+    const timer = setTimeout(() => {
+      typed.current = text
+      go(path, { ...search, kwText: text.trim() || undefined, page: undefined }, true)
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [text])
+  return <Field label={t('rkSearch')} placeholder={t('rkSearchHint')} value={text} change={setText} />
+}
+
+function TagDialog({
+  lists,
+  close,
+  save,
+}: {
+  lists: string[]
+  close: () => void
+  save: (list: string) => void
+}) {
+  const { t } = usePage()
+  const [name, setName] = useState(lists[0] ?? '')
+  return (
+    <Dialog title={t('rkTagAction')} close={close} closeLabel={t('close')} dismissible>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (name.trim()) save(name.trim())
+        }}
+      >
+        <Field type="text" label={t('rkTagName')} value={name} change={setName} maxLength={80} />
+        {lists.length > 0 && <p className="sub">{t('rkTagKnown', { lists: lists.join(', ') })}</p>}
+        <div className="actions end">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button variant="primary" type="submit" icon="tag" disabled={!name.trim()}>
+            {t('rkTagSave')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+// The column conditions of the filter dialog, each one to and from the address.
+// Choices list the server facets with their counts under the other filters, a
+// chosen value stays visible even when nothing matches it any more.
+function filterSetup(
+  table: RankingTable,
+  lists: string[],
+  search: Search,
+  t: ReturnType<typeof usePage>['t'],
+  set: (patch: Partial<Search>) => void,
+) {
+  const facets = table.facets
+  const choices = (
+    facet: { value: string | null; count: number }[] | undefined,
+    chosen: (string | null)[],
+    label: (value: string | null) => string,
+    fallback: string[] = [],
+  ) => {
+    const seen = new Map<string | null, number | undefined>(
+      (facet ?? fallback.map((value) => ({ value, count: undefined }))).map((f) => [f.value, f.count]),
+    )
+    for (const value of chosen) if (!seen.has(value)) seen.set(value, 0)
+    return [...seen].map(([value, count]) => ({
+      value: value ?? '~',
+      label: label(value),
+      ...(count === undefined ? {} : { count }),
+    }))
+  }
+  const places = readMany(search.rkPlace)
+  const topics = readMany(search.rkTopic)
+  const tags = readMany(search.rkTag)
+  const flag = search.rkFlag
+  const measured = search.rkMeasured
+  const measurementLabels = {
+    measured: t('rkMeasured'),
+    measuring: t('rkMeasuring'),
+    never: t('rkNeverMeasured'),
+  } as const
+  const all: FilterField[] = [
+    { id: 'phrase', label: t('rkKeyword'), kind: 'text' },
+    { id: 'url', label: t('rkUrl'), kind: 'text' },
+    { id: 'position', label: t('rkPositionShort'), kind: 'range', min: 1, max: 100 },
+    { id: 'volume', label: t('rkVolume'), kind: 'range', min: 0 },
+    { id: 'change', label: t('rkChange'), kind: 'range', min: -99, max: 99 },
+    {
+      id: 'flag',
+      label: t('rkFlagged'),
+      kind: 'choice',
+      multiple: false,
+      options: choices(
+        facets?.flags,
+        flag ? [flag] : [],
+        (v) => t(flagLabels[RankFlag.safeParse(v).data ?? 'drop']),
+        [...RankFlag.options],
+      ),
+    },
+    {
+      id: 'measurement',
+      label: t('rkMeasurement'),
+      kind: 'choice',
+      multiple: false,
+      options: choices(
+        facets?.measurements,
+        measured ? [measured] : [],
+        (v) => measurementLabels[RankMeasurement.safeParse(v).data ?? 'measured'],
+        [...RankMeasurement.options],
+      ),
+    },
+    {
+      id: 'place',
+      label: t('rkPlace'),
+      kind: 'choice',
+      options: choices(facets?.locations, places, (v) => v ?? t('rkNational')),
+    },
+    {
+      id: 'tag',
+      label: t('rkTags'),
+      kind: 'choice',
+      options: choices(facets?.lists, tags, (v) => v ?? '', lists),
+    },
+    {
+      id: 'topic',
+      label: t('rkTopic'),
+      kind: 'choice',
+      options: choices(facets?.topics, topics, (v) => v ?? t('rkNoTopic')),
+    },
+  ]
+  const fields = all.filter((f) => f.kind !== 'choice' || f.options.length > 0)
+  const range = (value: string | undefined): FilterValue | undefined => {
+    const r = readRange(value)
+    return r ? { kind: 'range', from: r.min ?? null, to: r.max ?? null } : undefined
+  }
+  const delta = readDelta(search.rkDelta)
+  const many = (list: (string | null)[]): FilterValue | undefined =>
+    list.length ? { kind: 'choice', values: list.map((v) => v ?? '~') } : undefined
+  const entries: [string, FilterValue | undefined][] = [
+    ['phrase', search.kwOut ? { kind: 'text', op: 'excludes', text: search.kwOut } : undefined],
+    [
+      'url',
+      search.rkNoUrl
+        ? { kind: 'text', op: 'excludes', text: search.rkNoUrl }
+        : search.rkUrl
+          ? { kind: 'text', op: 'contains', text: search.rkUrl }
+          : undefined,
+    ],
+    ['position', range(search.rkPos)],
+    ['volume', range(search.kwVolume)],
+    ['change', delta ? { kind: 'range', from: delta.min ?? null, to: delta.max ?? null } : undefined],
+    ['flag', flag ? { kind: 'choice', values: [flag] } : undefined],
+    ['measurement', measured ? { kind: 'choice', values: [measured] } : undefined],
+    ['place', many(places)],
+    ['tag', many(tags)],
+    ['topic', many(topics)],
+  ]
+  const values: FilterValues = Object.fromEntries(
+    entries.filter((e): e is [string, FilterValue] => e[1] !== undefined),
+  )
+  const text = (v: FilterValue | undefined, op: 'contains' | 'excludes') =>
+    v?.kind === 'text' && v.op === op ? v.text.trim().slice(0, 180) || undefined : undefined
+  const ranged = (v: FilterValue | undefined) =>
+    v?.kind === 'range' ? rangeAddress(v.from, v.to) : undefined
+  const listed = (v: FilterValue | undefined) =>
+    v?.kind === 'choice' ? manyAddress(v.values.map((x) => (x === '~' ? null : x))) : undefined
+  const change = (next: FilterValues) => {
+    const picked = next.flag?.kind === 'choice' ? next.flag.values[0] : undefined
+    const contains = text(next.phrase, 'contains')
+    set({
+      kwOut: text(next.phrase, 'excludes'),
+      ...(contains ? { kwText: contains } : {}),
+      rkUrl: text(next.url, 'contains')?.slice(0, 200),
+      rkNoUrl: text(next.url, 'excludes')?.slice(0, 200),
+      rkPos: ranged(next.position),
+      kwVolume: ranged(next.volume),
+      rkDelta:
+        next.change?.kind === 'range' ? deltaAddress(next.change.from, next.change.to) : undefined,
+      rkFlag: RankFlag.safeParse(picked).data,
+      rkMeasured: RankMeasurement.safeParse(
+        next.measurement?.kind === 'choice' ? next.measurement.values[0] : undefined,
+      ).data,
+      rkPlace: listed(next.place),
+      rkTag: listed(next.tag),
+      rkTopic: listed(next.topic),
+    })
+  }
+  return { fields, values, change }
+}
+
+// The pager of every ranking table, with the same texts.
+export function RankPager({
+  page,
+  pageSize,
+  total,
+  change,
+}: {
+  page: number
+  pageSize: number
+  total: number
+  change: (next: { page: number; pageSize: number }) => void
+}) {
+  const { t, locale } = usePage()
+  const n = (v: number) => v.toLocaleString(locale)
+  return (
+    <Pager
+      page={page}
+      pageSize={pageSize}
+      total={total}
+      sizes={[...pageSizes]}
+      change={change}
+      text={{
+        label: t('rkPages'),
+        range: (from, to, all) => t('rkRange', { from: n(from), to: n(to), total: n(all) }),
+        perPage: t('rkPerPage'),
+        previous: t('pagerPrevious'),
+        next: t('pagerNext'),
+        page: (p) => t('rkPage', { page: p }),
+        format: n,
+      }}
+    />
+  )
+}

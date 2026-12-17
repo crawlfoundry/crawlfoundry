@@ -14,8 +14,6 @@ import { changeModule, keyword, keywordOrderService, library } from '@crawlfound
 import type { Transport } from '@crawlfoundry/core/providers'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import { bind, listScopes } from '@crawlfoundry/database'
-import { dailyRankings, rankSeries } from '../../apps/web/src/rank-trends-data.ts'
-import { rankingRow } from '../../apps/web/src/ranking-data.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
 import { orderFixture } from '../keyword-orders.ts'
@@ -210,14 +208,6 @@ await test('long-term compact positions merge behind full SERPs with tenant and 
       assert.equal(providerItem.position?.organic, 9)
       assert.equal(providerItem.position?.observedAt, oldProviderAt)
       assert.deepEqual(providerItem.organicResults, [])
-
-      const trends = dailyRankings(
-        [compactItem, providerItem].map((item) => rankingRow(item, '480', now + 5000, 20)),
-      )
-      const series = rankSeries(trends, 'rnMean')
-      assert.equal(series[0]?.value, 6)
-      assert.equal(series.at(-1)?.value, 9)
-      assert.ok(series.slice(1, -1).every((point) => point.value === null))
     },
   )
 

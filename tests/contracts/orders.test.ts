@@ -5,15 +5,14 @@ import { Dashboard, jobsPerPage } from '@crawlfoundry/contracts/audit'
 import { MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
-import { campaignBudget, RankCampaign } from '@crawlfoundry/contracts/rank-campaigns'
-import { startAudit, admitRankings, issueReader, revokeReader } from '@crawlfoundry/core'
+import { startAudit, issueReader, revokeReader } from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import { simulatedMarket } from '@crawlfoundry/core/market-supplier'
 import { marketProcessor } from '@crawlfoundry/worker/market'
 import { local, type Local } from '../../tools/local.ts'
 import { expectProblem, login, readHeaders } from '../client.ts'
 import { ok } from '../features.ts'
-import { exampleRates, orderFixture, confirmation } from '../keyword-orders.ts'
+import { exampleRates, orderFixture } from '../keyword-orders.ts'
 import { metrics } from '../keyword-supplier.ts'
 import { standard } from '../setup.ts'
 import { visibilityModel } from '../visibility-model.ts'
@@ -242,26 +241,16 @@ await test('all orders show accepted purchases, actual costs and free runs only 
     }),
   )
   const track = await t.offer(await t.add(['Garten Köln']), { kind: 'tracking', depth: 10, fresh: true })
-  const approval = confirmation(track)
-  const campaign = RankCampaign.parse(
-    await ok(
-      await call('keywords/campaigns', {
-        action: 'schedule',
-        title: 'Garten',
-        firstAt: null,
-        confirmed: true,
-        targets: track.items.map(({ id, version }) => ({ id, version })),
-        cadence: 'weekly',
-        offer: approval,
-        ...campaignBudget(approval, 2),
-      }),
-    ),
+  const planned = await t.schedule(
+    track.items.map(({ id }) => id),
+    Math.max(1, track.maximumCents),
   )
-  assert.equal(await admitRankings(site.db, rates), true)
+  const slot = await t.runSchedule(planned.id)
+  assert.equal(slot.status, 'started')
   const recent = await feed(site)
-  assert.partialDeepStrictEqual((await recent.page({ origin: 'schedule' })).rows[0], {
-    kind: 'tracking',
-    detail: { campaignId: campaign.id, depth: 10 },
+  assert.partialDeepStrictEqual((await recent.page({ kind: 'tracking' })).rows[0], {
+    operationId: slot.keywordOrderId,
+    detail: { depth: 10 },
   })
   assert.partialDeepStrictEqual((await recent.page({ kind: 'marketLinks' })).rows[0], {
     operationId: links.id,

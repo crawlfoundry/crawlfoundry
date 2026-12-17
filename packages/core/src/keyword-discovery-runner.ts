@@ -3,22 +3,35 @@ import { z } from 'zod'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { runLimits, type ExpansionGroup } from '@crawlfoundry/contracts/keyword-discovery'
 import { keywordDiscovery as store, type Database, type Tx } from '@crawlfoundry/database'
-import { usdCostCents } from './pricing.ts'
-import { decimal, scale, units } from './amount.ts'
+import { eurOfUsd } from './amount.ts'
 import { apiRoot, products } from './providers/dataforseo-products.ts'
 import { dataAccount } from './providers/dataforseo-client.ts'
-import { body, maximumUsd, read, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
+import {
+  body,
+  maximumUsd,
+  read,
+  type DiscoveryReading,
+  type DiscoveryRequest,
+} from './providers/dataforseo-discovery.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { ProviderScope } from './provider-settings.ts'
 import { askFanout, type FanoutModel } from './keyword-discovery-fanout.ts'
-import { expansions, fold, merge, questionOf, type Found } from './keyword-discovery-text.ts'
+import {
+  expansions,
+  fold,
+  merge,
+  questionOf,
+  relatesToSeed,
+  type Found,
+} from './keyword-discovery-text.ts'
 import { cacheDays, cacheKey, lookupSuggestions } from './keyword-discovery-sources.ts'
-import { metricInput, type DiscoveryDeps } from './keyword-discovery.ts'
+import { metricInput } from './keyword-discovery-enrich.ts'
+import { suggestionGap, type DiscoveryDeps } from './keyword-discovery.ts'
 
 const day = 86400000
-// Polite pace for the free web suggestions: one lookup per 250 ms per process.
-const lookupGap = 250
 const maxLookupsPerTask = 400
+// The worker waits at most this long for the shared Google pace per lookup.
+const lookupPatience = 30000
 
 class LeaseLost extends Error {}
 // Stable reservation id of one AI request inside an order.
@@ -29,93 +42,102 @@ function requestId(order: string, index: number) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
-export type RunnerDeps = DiscoveryDeps & {
+export type RunnerDeps = Omit<DiscoveryDeps, 'channel'> & {
   supplier: (scope: ProviderScope) => MarketSupplier | undefined
 }
 
-// Executes discovery tasks in the app process, which holds the provider keys.
-// Each transaction binds the claimed lease, so RLS confines writes to the
-// task's workspace and a lost lease stops every further write and request.
-export function discoveryRunner(db: Database, deps: RunnerDeps) {
-  let last = 0
-  async function pace() {
-    const wait = last + lookupGap - Date.now()
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-    last = Date.now()
-  }
+type Lease = {
+  id: string
+  task: store.Claimed
+  run: store.RunRow
+  // Runs inside the lease. A lost lease throws LeaseLost and stops all work.
+  inLease: <T>(work: (tx: Tx) => Promise<T>) => Promise<T>
+  // Writes the durable intent of one paid part right before it leaves.
+  intent: (step: number, part: number, maximumEur: string) => Promise<boolean>
+  // Steps that already have an intent from any generation. They never leave again.
+  sent: Set<number>
+  // Set when the module was switched off or the person lost write access.
+  flags: { revoked: boolean }
+}
 
-  async function step(): Promise<boolean> {
+// Executes discovery tasks in the worker. Each transaction binds the claimed
+// lease, so RLS confines writes to the task's workspace. A paid request
+// leaves only after its intent is committed. A takeover never repeats a step
+// with an intent: without a receipt it stays unresolved.
+export function discoveryRunner(db: Database, deps: RunnerDeps) {
+  // Takes one task: the wanted one, or the next in fair order. Returns false
+  // when nothing is due.
+  async function step(wanted: string | null = null): Promise<boolean> {
     const lease = randomUUID()
-    const claimed = await db.entry((tx) => store.claim(tx, lease))
+    const claimed = await db.process((tx) => store.claim(tx, lease, wanted))
     if (claimed === null) return false
     if (claimed === 'skipped') return true
     const task = claimed
-    const inLease = <T>(run: (tx: Tx) => Promise<T>) =>
-      db.entry(async (tx) => {
+    const inLease = <T>(work: (tx: Tx) => Promise<T>) =>
+      db.process(async (tx) => {
         if (!(await store.bindLease(tx, task.id, lease))) throw new LeaseLost()
-        return run(tx)
+        return work(tx)
       })
-    const authorize = () => inLease(() => Promise.resolve(true)).catch(() => false)
-    const run = await inLease((tx) => store.runById(tx, task.workspaceId, task.runId)).catch(
-      () => undefined,
-    )
-    if (!run) {
-      await inLease((tx) =>
-        store.finish(
-          tx,
-          task.id,
-          { state: 'failed', chargedCents: 0, found: 0, issue: null, progress: {} },
-          Date.now(),
-        ),
-      ).catch(() => undefined)
-      return true
+    const flags = { revoked: false }
+    const base: Omit<Lease, 'run'> = {
+      id: lease,
+      task,
+      inLease,
+      sent: new Set(task.sends.map((s) => s.step)),
+      flags,
+      intent: async (at, part, maximumEur) => {
+        const decision = await db.process((tx) => store.intent(tx, task.id, lease, at, part, maximumEur))
+        if (decision === 'revoked') flags.revoked = true
+        if (decision === 'lost') throw new LeaseLost()
+        return decision === 'ok'
+      },
     }
     try {
-      if (task.kind === 'collect') await collect(task, run, inLease)
-      else if (task.kind === 'fanout') await fanout(task, run, inLease, authorize)
-      else await supplier(task, run, inLease, authorize)
+      const run = await inLease((tx) => store.runById(tx, task.workspaceId, task.runId))
+      if (!run) {
+        await close(base, { state: 'failed', found: 0, issue: null, progress: {} })
+        return true
+      }
+      const state: Lease = { ...base, run }
+      if (task.kind === 'collect') await collect(state)
+      else if (task.kind === 'fanout') await fanout(state)
+      else await supplier(state)
     } catch (error) {
+      // A lost lease stops here. The next claim takes the task over or closes it.
       if (error instanceof LeaseLost) return true
-      // A dispatched purchase whose outcome is unknown keeps its maximum as cost.
-      const sent = task.kind !== 'collect' && (await dispatched(inLease, task.id, task.workspaceId))
-      await inLease(async (tx) => {
-        await store.finish(
-          tx,
-          task.id,
-          {
-            state: sent ? 'unresolved' : 'failed',
-            chargedCents: sent ? task.maximumCents : 0,
-            found: 0,
-            issue: 'provider',
-            progress: {},
-          },
-          Date.now(),
-        )
-        if (task.plan.meter === 'dataforseo' && !sent) await store.settleUsage(tx, task.id, 0)
-      }).catch(() => undefined)
+      console.error('Keyword discovery: task failed', task.kind)
+      await close(base, { state: 'failed', found: task.found, issue: 'provider', progress: {} }).catch(
+        (closing: unknown) => {
+          if (!(closing instanceof LeaseLost))
+            console.error('Keyword discovery: closing a failed task failed')
+        },
+      )
     }
     return true
   }
-  async function dispatched(inLease: InLease, id: string, site: string) {
-    return inLease(async (tx) => !!(await store.task(tx, site, id))?.progress.dispatched).catch(
-      () => true,
-    )
+
+  // Closes the task from its durable sends: open ones make it unresolved.
+  async function close(
+    lease: Pick<Lease, 'id' | 'task' | 'inLease'>,
+    outcome: Parameters<typeof store.finish>[3],
+  ) {
+    const closed = await lease.inLease((tx) => store.finish(tx, lease.task.id, lease.id, outcome))
+    if (!closed) throw new LeaseLost()
   }
 
-  type InLease = <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
-  async function save(inLease: InLease, task: store.Claimed, run: store.RunRow, found: Found[]) {
+  async function save(lease: Lease, found: Found[]) {
     const { rows } = merge([], found)
     if (!rows.length) return 0
-    return inLease((tx) =>
+    return lease.inLease((tx) =>
       store.upsertCandidates(
         tx,
-        task.workspaceId,
-        run.id,
+        lease.task.workspaceId,
+        lease.run.id,
         rows.map((r) => ({
           key: r.key,
           phrase: r.phrase,
           words: r.words,
-          question: questionOf(r.phrase, run.language),
+          question: questionOf(r.phrase, lease.run.language),
           sources: [...new Set(r.provenance.map((p) => p.source))],
           provenance: r.provenance,
         })),
@@ -124,9 +146,15 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       ),
     )
   }
+  const beat = (lease: Lease, progress: object, found: number) =>
+    lease.inLease(async (tx) => {
+      if (!(await store.beat(tx, lease.task.id, lease.id, progress, found))) throw new LeaseLost()
+    })
 
-  // Free autocomplete groups with a 7 day installation cache and partial failure.
-  async function collect(task: store.Claimed, run: store.RunRow, inLease: InLease) {
+  // Free autocomplete groups with a 7 day installation cache, one shared pace
+  // for the installation and partial failure.
+  async function collect(lease: Lease) {
+    const { task, run } = lease
     const plan = z
       .object({ seeds: z.array(z.string()).max(100), groups: z.array(z.string()) })
       .parse(task.plan)
@@ -165,39 +193,33 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       return out
     }
     if (!config) {
-      await inLease(async (tx) => {
-        const none = { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'not_configured' }
-        await store.updateRun(
+      const none = { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'not_configured' }
+      await lease.inLease((tx) =>
+        store.updateRun(
           tx,
           task.workspaceId,
           run.id,
           { sources: { autocomplete: none, questions: none } },
           Date.now(),
-        )
-        await store.finish(
-          tx,
-          task.id,
-          { state: 'failed', chargedCents: 0, found: 0, issue: 'unavailable', progress: {} },
-          Date.now(),
-        )
-      })
-      return
+        ),
+      )
+      return close(lease, { state: 'failed', found: 0, issue: 'unavailable', progress: {} })
     }
-    let found = 0
+    let found = task.found
     let failuresInRow = 0
     let batch: Found[] = []
     const flush = async () => {
-      found += await save(inLease, task, run, batch)
+      found = Math.min(runLimits.candidates, found + (await save(lease, batch)))
       batch = []
-      await inLease(async (tx) => {
-        await store.renew(tx, task.id, {}, found, Date.now())
-        await store.updateRun(tx, task.workspaceId, run.id, { sources: progress(false) }, Date.now())
-      })
+      await beat(lease, {}, found)
+      await lease.inLease((tx) =>
+        store.updateRun(tx, task.workspaceId, run.id, { sources: progress(false) }, Date.now()),
+      )
     }
     for (const item of items) {
       const bucket = state[item.group === 'questions' ? 'questions' : 'autocomplete']
       const key = cacheKey(config, item.phrase, language, run.market)
-      let list = await db.entry((tx) => store.cached(tx, key, Date.now() - cacheDays * day))
+      let list = await db.process((tx) => store.cached(tx, key, Date.now() - cacheDays * day))
       if (!list) {
         // After five failures in a row the supplier is treated as down.
         if (failuresInRow >= 5) {
@@ -205,7 +227,13 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           bucket.done++
           continue
         }
-        await pace()
+        const wait = await db.process((tx) => store.takeSlot(tx, suggestionGap, lookupPatience))
+        if (wait === null) {
+          bucket.failed++
+          bucket.done++
+          continue
+        }
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
         try {
           list = await lookupSuggestions(
             config,
@@ -216,8 +244,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           )
           failuresInRow = 0
           const fresh = list
-          await db.entry((tx) => store.cache(tx, key, fresh, Date.now()))
+          await db.process((tx) => store.cache(tx, key, fresh, Date.now()))
         } catch {
+          // The error can carry a gateway address. Only the count is kept.
           failuresInRow++
           bucket.failed++
           bucket.done++
@@ -229,6 +258,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       for (const phrase of list) {
         // Questions only keep phrases that really are questions.
         if (source === 'questions' && !questionOf(phrase, language)) continue
+        if (!relatesToSeed(phrase, item.seed, language)) continue
         batch.push({
           phrase,
           provenance: { source, seed: item.seed, group: item.group, prompt: item.phrase },
@@ -238,63 +268,54 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       if (bucket.done % 20 === 0) await flush()
     }
     await flush()
-    const all = state.autocomplete.failed + state.questions.failed
+    const failed = state.autocomplete.failed + state.questions.failed
     const total = state.autocomplete.total + state.questions.total
-    await inLease(async (tx) => {
-      await store.updateRun(tx, task.workspaceId, run.id, { sources: progress(true) }, Date.now())
-      await store.finish(
-        tx,
-        task.id,
-        {
-          state: all === 0 ? 'completed' : all >= total ? 'failed' : 'partial',
-          chargedCents: 0,
-          found,
-          issue: all ? 'provider' : null,
-          progress: {},
-        },
-        Date.now(),
-      )
+    if (failed) console.error('Keyword discovery: suggestion lookups failed', failed)
+    await lease.inLease((tx) =>
+      store.updateRun(tx, task.workspaceId, run.id, { sources: progress(true) }, Date.now()),
+    )
+    await close(lease, {
+      state: failed === 0 ? 'completed' : failed >= total ? 'failed' : 'partial',
+      found,
+      issue: failed ? 'provider' : null,
+      progress: {},
     })
   }
 
   // DataForSEO purchases: metrics, related keywords and competitor keywords.
-  async function supplier(
-    task: store.Claimed,
-    run: store.RunRow,
-    inLease: InLease,
-    authorize: () => Promise<boolean>,
-  ) {
+  // Step i is request i. A step with an intent never leaves again.
+  async function supplier(lease: Lease) {
+    const { task, run } = lease
     const plan = z
       .object({
         eurPerUsd: z.string(),
         requests: z.array(z.custom<DiscoveryRequest>((v) => typeof v === 'object' && v !== null)),
         keys: z.array(z.string()).optional(),
-        domain: z.string().optional(),
       })
       .parse(task.plan)
     const scope = { org: task.organizationId, site: task.workspaceId, customer: task.customerId }
     const market = deps.supplier(scope)
-    const fail = (issue: 'unavailable' | 'provider') =>
-      inLease(async (tx) => {
-        await store.finish(
-          tx,
-          task.id,
-          { state: 'failed', chargedCents: 0, found: 0, issue, progress: {} },
-          Date.now(),
-        )
-        await store.settleUsage(tx, task.id, 0)
-      })
-    if (!market?.dataforseo) return fail('unavailable')
+    if (!market?.dataforseo)
+      return close(lease, { state: 'failed', found: task.found, issue: 'unavailable', progress: {} })
     const account = dataAccount(market, deps.send?.dataforseo)
-    // The marker commits before the first paid request leaves.
-    await inLease((tx) => store.renew(tx, task.id, { dispatched: true }, 0, Date.now()))
-    let costUsd = 0n
     let succeeded = 0
-    let found = 0
+    let found = task.found
     const at = Date.now()
     const marketRef = { market: run.market as 'DE' }
-    for (const request of plan.requests) {
-      const transport = await account.prepare(request.product, maximumUsd(request), authorize)
+    // Requests sent by an earlier generation count as handled here. Their
+    // receipt, if any, is already stored with their rows.
+    const earlier = task.sends.filter((s) => s.state === 'answered').length
+    for (const [index, request] of plan.requests.entries()) {
+      if (lease.sent.has(index) || lease.flags.revoked) continue
+      const maximumEur = eurOfUsd(maximumUsd(request), plan.eurPerUsd)
+      let allowed = false
+      const alive = async () => (await lease.inLease(() => Promise.resolve(true))) === true
+      const transport = await account.prepare(
+        request.product,
+        maximumUsd(request),
+        async () => (allowed = await lease.intent(index, 0, maximumEur)),
+        alive,
+      )
       if (!transport) continue
       let raw: string
       try {
@@ -304,82 +325,125 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
           body: JSON.stringify(body(request, marketRef, run.language)),
         })
       } catch {
-        // Unknown outcome: the request maximum counts as spent.
-        costUsd += units(maximumUsd(request))
+        // Unknown outcome without receipt: the intent stays open and the task
+        // ends unresolved with this maximum on hold.
+        if (lease.flags.revoked || !allowed) continue
+        console.error('Keyword discovery: supplier request without receipt', request.product)
         continue
       }
       const reading = read(raw, marketRef, run.language)
-      costUsd += units(reading.costUsd ?? maximumUsd(request))
-      if (!reading.ok) continue
-      succeeded++
-      if (request.product === 'metrics') {
-        const byKey = new Map(reading.rows.map((r) => [fold(r.phrase), r]))
-        const keys = plan.keys ?? []
-        const rows = keys.flatMap((key, i) => {
-          const hit = byKey.get(key)
-          const phrase = hit?.phrase ?? request.keywords[i] ?? key
-          // A keyword without data is stored as measured, so it is never bought twice.
-          return (
-            metricInput(key, phrase, hit?.stats ?? {}, at) ?? {
-              key,
-              phrase,
-              volume: null,
-              difficulty: null,
-              competition: null,
-              cpc: null,
-              intent: null,
-              trend: [],
-              measuredAt: at,
-            }
-          )
-        })
-        await inLease((tx) => store.upsertMetrics(tx, task.workspaceId, run.market, run.language, rows))
-        found += reading.rows.length
+      const costEur = reading.costUsd ? eurOfUsd(reading.costUsd, plan.eurPerUsd) : maximumEur
+      const answer = (tx: Tx) => store.answer(tx, task.id, lease.id, index, 0, costEur)
+      if (!reading.ok) {
+        await receipt(lease, answer)
         continue
       }
-      const provenance: Found['provenance'] =
-        request.product === 'domainSnapshot' || request.product === 'gap'
-          ? { source: 'competitor', domain: request.domain }
-          : {
-              source: 'related',
-              seed: 'keyword' in request ? request.keyword : (request.keywords[0] ?? ''),
-            }
-      const rows: Found[] = reading.rows.map((r) => ({ phrase: r.phrase, provenance }))
-      found += await save(inLease, task, run, rows)
-      const { rows: merged } = merge([], rows)
-      const keep = new Set(merged.map((r) => r.key))
-      const metrics = reading.rows.flatMap((r) => {
-        const key = fold(r.phrase)
-        return keep.has(key) ? (metricInput(key, r.phrase, r.stats, at) ?? []) : []
-      })
-      await inLease((tx) => store.upsertMetrics(tx, task.workspaceId, run.market, run.language, metrics))
+      // Rows and receipt commit together, so a takeover never buys them again.
+      const added = await lease
+        .inLease(async (tx) => {
+          const n = await apply(tx, lease, request, reading, plan.keys ?? [], at)
+          await answer(tx)
+          return n
+        })
+        .catch(async (error: unknown) => {
+          if (!(error instanceof LeaseLost)) throw error
+          await db.process(answer)
+          throw error
+        })
+      succeeded++
+      found = Math.min(runLimits.candidates, found + added)
+      await beat(lease, {}, found)
     }
-    const usd = decimal(costUsd, scale)
-    const charged = Math.min(task.maximumCents, costUsd === 0n ? 0 : usdCostCents(usd, plan.eurPerUsd))
-    await inLease(async (tx) => {
-      await store.finish(
-        tx,
-        task.id,
-        {
-          state: succeeded === plan.requests.length ? 'completed' : succeeded ? 'partial' : 'failed',
-          chargedCents: charged,
-          found,
-          issue: succeeded === plan.requests.length ? null : 'provider',
-          progress: { costUsd: usd },
-        },
-        Date.now(),
-      )
-      await store.settleUsage(tx, task.id, charged)
+    const total = plan.requests.length
+    const done = succeeded + earlier
+    await close(lease, {
+      state: lease.flags.revoked ? 'failed' : done === total ? 'completed' : done ? 'partial' : 'failed',
+      found,
+      issue: lease.flags.revoked ? 'unavailable' : done === total ? null : 'provider',
+      progress: {},
     })
   }
-
-  // AI fanout: every prompt against every chosen model, metered per request.
-  async function fanout(
-    task: store.Claimed,
-    run: store.RunRow,
-    inLease: InLease,
-    authorize: () => Promise<boolean>,
+  // Records a receipt also after the lease is gone, for the reconciliation.
+  async function receipt(lease: Lease, answer: (tx: Tx) => Promise<boolean>) {
+    await lease.inLease(answer).catch(async (error: unknown) => {
+      if (!(error instanceof LeaseLost)) throw error
+      await db.process(answer)
+      throw error
+    })
+  }
+  async function apply(
+    tx: Tx,
+    lease: Lease,
+    request: DiscoveryRequest,
+    reading: Extract<DiscoveryReading, { ok: true }>,
+    keys: string[],
+    at: number,
   ) {
+    const { task, run } = lease
+    if (request.product === 'metrics') {
+      const byKey = new Map(reading.rows.map((r) => [fold(r.phrase), r]))
+      const rows = keys.flatMap((key, i) => {
+        const hit = byKey.get(key)
+        const phrase = hit?.phrase ?? request.keywords[i] ?? key
+        // A keyword without data is stored as measured, so it is never bought twice.
+        return (
+          metricInput(key, phrase, hit?.stats ?? {}, at) ?? {
+            key,
+            phrase,
+            volume: null,
+            difficulty: null,
+            competition: null,
+            cpc: null,
+            intent: null,
+            trend: [],
+            measuredAt: at,
+          }
+        )
+      })
+      await store.upsertMetrics(tx, task.workspaceId, run.market, run.language, rows)
+      return 0
+    }
+    // The purchase that delivered a row stays in its provenance (filter "order").
+    const provenance: Found['provenance'] =
+      request.product === 'domainSnapshot' || request.product === 'gap'
+        ? { source: 'competitor', domain: request.domain, order: task.id }
+        : {
+            source: 'related',
+            seed: 'keyword' in request ? request.keyword : (request.keywords[0] ?? ''),
+            order: task.id,
+          }
+    const { rows: merged } = merge(
+      [],
+      reading.rows.map((r) => ({ phrase: r.phrase, provenance })),
+    )
+    const added = await store.upsertCandidates(
+      tx,
+      task.workspaceId,
+      run.id,
+      merged.map((r) => ({
+        key: r.key,
+        phrase: r.phrase,
+        words: r.words,
+        question: questionOf(r.phrase, run.language),
+        sources: [provenance.source],
+        provenance: r.provenance,
+      })),
+      at,
+      runLimits.candidates,
+    )
+    const keep = new Set(merged.map((r) => r.key))
+    const metrics = reading.rows.flatMap((r) => {
+      const key = fold(r.phrase)
+      return keep.has(key) ? (metricInput(key, r.phrase, r.stats, at) ?? []) : []
+    })
+    await store.upsertMetrics(tx, task.workspaceId, run.market, run.language, metrics)
+    await store.updateRun(tx, task.workspaceId, run.id, {}, at)
+    return added
+  }
+
+  // AI fanout: every prompt against every chosen model. Step = one cell.
+  async function fanout(lease: Lease) {
+    const { task, run } = lease
     const plan = z
       .object({
         models: z.array(
@@ -389,20 +453,24 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       })
       .parse(task.plan)
     const profile = deps.profile()
-    await inLease((tx) => store.renew(tx, task.id, { dispatched: true }, 0, Date.now()))
-    let charged = 0
     let ok = 0
     let failed = 0
     let exposed = 0
-    let found = 0
-    let index = 0
+    let found = task.found
+    let index = -1
+    // Cells of earlier generations: answered ones count as done.
+    const earlier = new Set(task.sends.filter((s) => s.state === 'answered').map((s) => s.step))
+    ok += earlier.size
+    exposed += earlier.size
     for (const prompt of plan.prompts)
       for (const model of plan.models) {
-        const id = requestId(task.id, index++)
-        if (charged + model.maximumCents > task.maximumCents) {
+        index++
+        if (lease.sent.has(index)) continue
+        if (lease.flags.revoked) {
           failed++
           continue
         }
+        const cell = index
         const result = await askFanout(
           profile,
           deps.meter,
@@ -413,67 +481,84 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
             market: run.market as Prompt['market'],
             language: run.language,
           },
-          id,
-          authorize,
+          requestId(task.id, cell),
+          (part, maximumEur) => lease.intent(cell, part, maximumEur),
           deps.send?.ai,
         )
-        charged += result.costCents
         if (result.state === 'failed') failed++
         else ok++
-        if (result.state !== 'not_exposed') exposed++
-        await inLease((tx) =>
-          store.insertFanout(
-            tx,
-            task.workspaceId,
-            run.id,
-            task.id,
-            {
-              prompt: prompt.text,
-              seed: prompt.seed,
-              provider: model.provider,
-              model: model.model,
-              state: result.state,
-              queries: result.queries.slice(0, 25),
-              language: run.language,
-            },
-            Date.now(),
-          ),
+        if (result.state !== 'not_exposed' && result.state !== 'failed') exposed++
+        const answers = (tx: Tx) =>
+          Promise.all(
+            result.parts.flatMap((p) =>
+              p.costEur === null ? [] : [store.answer(tx, task.id, lease.id, cell, p.part, p.costEur)],
+            ),
+          )
+        await lease
+          .inLease(async (tx) => {
+            await store.insertFanout(
+              tx,
+              task.workspaceId,
+              run.id,
+              task.id,
+              {
+                prompt: prompt.text,
+                seed: prompt.seed,
+                provider: model.provider,
+                model: model.model,
+                state: result.state,
+                queries: result.queries.slice(0, 25),
+                language: run.language,
+              },
+              Date.now(),
+            )
+            await answers(tx)
+          })
+          .catch(async (error: unknown) => {
+            if (!(error instanceof LeaseLost)) throw error
+            await db.process(answers)
+            throw error
+          })
+        found = Math.min(
+          runLimits.candidates,
+          found +
+            (await save(
+              lease,
+              result.queries.map((phrase) => ({
+                phrase,
+                provenance: {
+                  source: result.state === 'stated' ? 'fanout_stated' : 'fanout',
+                  seed: prompt.seed,
+                  prompt: prompt.text.slice(0, 400),
+                  provider: model.provider,
+                  model: model.model,
+                  order: task.id,
+                },
+              })),
+            )),
         )
-        found += await save(
-          inLease,
-          task,
-          run,
-          result.queries.map((phrase) => ({
-            phrase,
-            provenance: {
-              source: 'fanout',
-              seed: prompt.seed,
-              prompt: prompt.text.slice(0, 400),
-              provider: model.provider,
-              model: model.model,
-            },
-          })),
-        )
-        await inLease((tx) => store.renew(tx, task.id, { charged }, found, Date.now()))
+        await beat(lease, {}, found)
       }
-    await inLease((tx) =>
-      store.finish(
-        tx,
-        task.id,
-        {
-          state: failed === 0 ? 'completed' : ok ? 'partial' : 'failed',
-          chargedCents: Math.min(charged, task.maximumCents),
-          found,
-          issue: ok && !exposed ? 'not_exposed' : failed ? 'provider' : null,
-          progress: { charged },
-        },
-        Date.now(),
-      ),
-    )
+    await close(lease, {
+      state:
+        lease.flags.revoked && !ok ? 'failed' : failed === 0 ? 'completed' : ok ? 'partial' : 'failed',
+      found,
+      issue: lease.flags.revoked
+        ? 'unavailable'
+        : ok && !exposed
+          ? 'not_exposed'
+          : failed
+            ? 'provider'
+            : null,
+      progress: {},
+    })
   }
 
-  async function prune() {
-    await db.entry((tx) => store.pruneCache(tx, Date.now() - cacheDays * day))
+  // Housekeeping: expired quotes, released holds, old suggestions.
+  async function sweep() {
+    const result = await db.process((tx) => store.sweep(tx))
+    await db.process((tx) => store.pruneCache(tx, Date.now() - cacheDays * day))
+    return result
   }
-  return { step, prune }
+  return { step, sweep }
 }

@@ -5,11 +5,15 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { test } from 'node:test'
 import {
+  CandidateDetail,
   CandidatePage,
+  DeletedRun,
   DiscoveryBudget,
   DiscoveryOrders,
   FanoutMatrix,
   FanoutModels,
+  SearchConsoleStarts,
+  CompetitorSuggestions,
   LiveSuggestions,
   RunList,
   RunSummary,
@@ -28,7 +32,6 @@ await test('keyword discovery endpoints follow their contract', async () => {
     worker: false,
     autocomplete: { direct: 'google-web' },
     discovery: {
-      interval: 50,
       send: {
         autocomplete: (request) => {
           google.push(request)
@@ -84,32 +87,49 @@ await test('keyword discovery endpoints follow their contract', async () => {
   assert.ok(page.rows.some((r) => r.key === 'hochbeet anleitung'))
   assert.ok(page.questions.some((q) => q.word === 'wie'))
   Topics.parse(await ok(await get('runs/1/topics')))
+  // Question words, detail and receipts over the wire.
+  const asked = CandidatePage.parse(await ok(await call('runs/1/candidates', { questions: ['wie'] })))
+  assert.ok(asked.total > 0 && asked.rows.every((r) => r.question === 'wie'))
+  const detail = CandidateDetail.parse(
+    await ok(await call('runs/1/detail', { key: 'hochbeet anleitung' })),
+  )
+  assert.equal(detail.candidate.key, 'hochbeet anleitung')
+  assert.ok(detail.related.length + detail.questions.length > 0)
+  await expectProblem(await call('runs/1/detail', { key: 'gibt es nicht' }), 404)
+  await expectProblem(await get('runs/1/orders/' + randomUUID() + '/receipt'), 404)
+  // Without a supplier account there is no price.
+  await expectProblem(await call('runs/1/price', { kind: 'competitor' }), 503)
   FanoutMatrix.parse(await ok(await get('runs/1/fanout')))
   DiscoveryOrders.parse(await ok(await get('runs/1/orders')))
   assert.deepEqual(FanoutModels.parse(await ok(await get('fanout-models'))).models, [])
-  const budget = DiscoveryBudget.parse(await ok(await get('budget')))
-  assert.equal(budget.monthlyCents, 5000)
-
-  // A manager changes the monthly budget with the version it read.
-  const cookie = await login(t, 'owner')
-  const own = Dashboard.parse(
-    await (await fetch(t.origin + '/api/v1/dashboard', { headers: { cookie } })).json(),
+  // The run list pages in the body, never in the address.
+  const paged = RunList.parse(await ok(await call('runs/list', { page: 1, pageSize: 1 })))
+  assert.deepEqual([paged.page, paged.pageSize, paged.runs.length], [1, 1, 1])
+  assert.ok(paged.total >= 1)
+  await expectProblem(await call('runs/list', { pageSize: 101 }), 400)
+  // Free starting points and competitor suggestions answer without a connection.
+  assert.deepEqual(SearchConsoleStarts.parse(await ok(await get('search-console'))), {
+    source: 'none',
+    fetchedAt: null,
+    period: null,
+    queries: 0,
+    top: [],
+    near: [],
+  })
+  assert.deepEqual(CompetitorSuggestions.parse(await ok(await get('competitors'))).competitors, [])
+  // A purchase filter for an unknown order is an empty page, not an error.
+  assert.equal(
+    CandidatePage.parse(await ok(await call('runs/1/candidates', { order: randomUUID() }))).total,
+    0,
   )
-  const put = (body: unknown) =>
-    fetch(t.origin + '/api/v1/workspaces/' + t.fixture.a + '/keyword-discovery/budget', {
-      method: 'PUT',
-      headers: {
-        cookie,
-        origin: t.origin,
-        'content-type': 'application/json',
-        'X-Crawl-Session': own.identity.session,
-        'X-Crawl-Access': own.sites.find((s) => s.workspaceId === t.fixture.a)?.accessRevision ?? '',
-      },
-      body: JSON.stringify(body),
-    })
-  const changed = DiscoveryBudget.parse(await ok(await put({ monthlyCents: 2500, version: 0 })))
-  assert.deepEqual([changed.monthlyCents, changed.version], [2500, 1])
-  await expectProblem(await put({ monthlyCents: 100, version: 0 }), 409)
+  // Limits come from the registered budgets: the organization's default
+  // monthly limit, which the owner may raise.
+  const budget = DiscoveryBudget.parse(await ok(await get('budget')))
+  assert.equal(budget.remainingCents, 5000)
+  assert.deepEqual(
+    budget.limits.map((l) => [l.scope, l.period, l.maximumCents, l.usedCents, l.canRaise]),
+    [['organization', 'monthly', 5000, 0, true]],
+  )
   // Live suggestions use the fast endpoint and the shared cache.
   const live = LiveSuggestions.parse(
     await ok(await call('suggest', { phrase: 'tomaten', market: 'DE', language: 'de' })),
@@ -163,4 +183,30 @@ await test('keyword discovery endpoints follow their contract', async () => {
   assert.equal(file.headers.get('content-disposition'), 'attachment; filename="keyword-discovery-1.csv"')
   assert.equal(file.headers.get('x-content-type-options'), 'nosniff')
   assert.ok((await file.text()).startsWith('keyword,volume,'))
+
+  // Deleting a run needs write access and a run without open work.
+  const remove = async (profile: string, number: number) => {
+    const cookie = await login(t, profile)
+    const own = Dashboard.parse(
+      await (await fetch(t.origin + '/api/v1/dashboard', { headers: { cookie } })).json(),
+    )
+    return fetch(
+      t.origin + '/api/v1/workspaces/' + t.fixture.a + '/keyword-discovery/runs/' + String(number),
+      {
+        method: 'DELETE',
+        headers: {
+          cookie,
+          origin: t.origin,
+          'X-Crawl-Session': own.identity.session,
+          'X-Crawl-Access': own.sites.find((s) => s.workspaceId === t.fixture.a)?.accessRevision ?? '',
+        },
+      },
+    )
+  }
+  for (let i = 0; i < 100 && RunSummary.parse(await ok(await get('runs/1'))).state !== 'ready'; i++)
+    await wait(100)
+  await expectProblem(await remove('reader', 1), 403)
+  await expectProblem(await remove('owner', 99), 404)
+  assert.deepEqual(DeletedRun.parse(await ok(await remove('owner', 1))), { deleted: true })
+  await expectProblem(await get('runs/1'), 404)
 })

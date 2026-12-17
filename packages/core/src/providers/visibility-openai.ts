@@ -20,6 +20,8 @@ export const OpenAiVisibilityConfig = z.strictObject({
   origin: z.url().optional(),
   eurPerUsd: z.string().optional(),
   simulated: z.boolean().optional(),
+  // Keyword discovery needs a search to observe. Visibility checks let the model choose.
+  forceSearch: z.boolean().optional(),
 })
 export type OpenAiVisibilityConfig = z.infer<typeof OpenAiVisibilityConfig>
 
@@ -116,6 +118,7 @@ export async function askOpenAiVisibility(
             },
           ],
           include: ['web_search_call.action.sources'],
+          ...(config.forceSearch ? { tool_choice: 'required' } : {}),
         }
       : {}),
   }

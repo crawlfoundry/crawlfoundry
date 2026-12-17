@@ -7,6 +7,7 @@ import { marketReportMessages } from './market-report-messages.ts'
 import { marketLibraryMessages } from './market-library-messages.ts'
 import { domainOverviewMessages } from './domain-overview-messages.ts'
 import { rankingMessages } from './ranking-messages.ts'
+import { rankingsMessages } from './rankings-messages.ts'
 import { areaMessages } from './area-messages.ts'
 import { rankCampaignMessages } from './rank-campaign-messages.ts'
 import { rankFeatureMessages } from './rank-features-messages.ts'
@@ -30,6 +31,7 @@ import { googleMessages } from './google-messages.ts'
 import { keywordOrderMessages } from './keyword-orders-messages.ts'
 import { keywordLibraryMessages } from './keyword-library-messages.ts'
 import { keywordResearchMessages } from './keyword-research-messages.ts'
+import { keywordDiscoveryMessages } from './keyword-discovery-messages.ts'
 import { actionMessages } from './action-messages.ts'
 import { accountMessages } from './account-messages.ts'
 import { teamMessages } from './team-messages.ts'
@@ -86,6 +88,7 @@ export const messages = {
   ...keywordOrderMessages,
   ...keywordLibraryMessages,
   ...keywordResearchMessages,
+  ...keywordDiscoveryMessages,
   ...googleMessages,
   ...googleIndexMessages,
   ...domainsMessages,
@@ -110,10 +113,9 @@ export const messages = {
   ...domainOverviewMessages,
   ...marketSeriesMessages,
   ...rankingMessages,
+  ...rankingsMessages,
   ...areaMessages,
   ...rankCampaignMessages,
-  rxExport: ['Exportieren', 'Export'],
-  rxNotFound: ['Nicht gefunden (Top {n})', 'Not found (top {n})'],
   ...rankFeatureMessages,
   ...researchMessages,
   ...addressMessages,
@@ -387,6 +389,9 @@ export const messages = {
     'Select the text and copy it manually.',
   ],
   next: ['Weiter', 'Next'],
+  // The shared pager below long tables.
+  pagerPrevious: ['Vorherige Seite', 'Previous page'],
+  pagerNext: ['Nächste Seite', 'Next page'],
   gotIt: ['Verstanden', 'Got it'],
   dark: ['Dunkle Darstellung', 'Dark theme'],
   light: ['Helle Darstellung', 'Light theme'],

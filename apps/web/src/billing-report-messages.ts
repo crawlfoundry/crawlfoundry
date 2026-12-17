@@ -1,5 +1,6 @@
 export const billingReportMessages = {
   brLimitEvent: ['Tageslimit geändert', 'Daily limit changed'],
+  brMonthlyLimitEvent: ['Monatsgrenze geändert', 'Monthly limit changed'],
   brLimitEdit: ['Tageslimit ändern', 'Change daily limit'],
   brLimitCreate: ['Tageslimit festlegen', 'Set daily limit'],
   brLimitAmount: ['Tageslimit in EUR', 'Daily limit in EUR'],

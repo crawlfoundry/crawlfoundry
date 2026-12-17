@@ -25,6 +25,9 @@ export function TimeChart({
   fractional = false,
   area = false,
   events,
+  others = [],
+  height = 208,
+  floor,
 }: {
   title: string
   series: Series
@@ -37,6 +40,11 @@ export function TimeChart({
   fractional?: boolean
   area?: boolean
   events?: ChartEvents | undefined
+  // Further thin lines on the same scale, such as competitors (class other-1 …).
+  others?: Series[]
+  height?: number
+  // The smallest value of the scale, 1 for positions. Defaults to 0.
+  floor?: number
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(750)
@@ -52,17 +60,21 @@ export function TimeChart({
   }, [])
   const length = series.points.length
   const lines = previous && previous.points.length === length ? [series, previous] : [series]
+  const extra = others.filter((s) => s.points.length === length)
   const max = chartCeiling(
-    Math.max(0, ...lines.flatMap((s) => s.points.map((p) => p.value ?? 0))),
+    Math.max(0, ...[...lines, ...extra].flatMap((s) => s.points.map((p) => p.value ?? 0))),
     fractional,
   )
+  const low = floor ?? 0
   const interval = Math.max(1, Math.round(length / 7))
   const room = Math.max(2, Math.floor(width / 62))
   const step = interval * Math.max(1, Math.ceil(length / interval / room))
   const x = (i: number) => (length === 1 ? width / 2 : (i * width) / (length - 1))
-  const height = 208
-  const y = (v: number) => height * (reverse ? v / max : 1 - v / max)
-  const ticks = Array.from({ length: 5 }, (_, i) => (max * (reverse ? i : 4 - i)) / 4)
+  const y = (v: number) => {
+    const t = (v - low) / Math.max(1e-9, max - low)
+    return height * (reverse ? t : 1 - t)
+  }
+  const ticks = Array.from({ length: 5 }, (_, i) => low + ((max - low) * (reverse ? i : 4 - i)) / 4)
   const index = Math.min(hover ?? length - 1, length - 1)
   const active = hover !== undefined && index >= 0
   const pointHeight = y(series.points[index]?.value ?? previous?.points[index]?.value ?? 0)
@@ -73,7 +85,7 @@ export function TimeChart({
       )
       .join(' ')
   }
-  const descriptions = lines.map((s) => {
+  const descriptions = [...lines, ...extra].map((s) => {
     const point = s.points[index]
     return point
       ? date(point.date) + ' · ' + (point.value === null ? unavailable : display(point.value))
@@ -119,6 +131,19 @@ export function TimeChart({
           {active && (
             <line x1={x(index)} x2={x(index)} y1={0} y2={height} stroke="var(--sub)" opacity={0.45} />
           )}
+          {extra.map((s, k) => (
+            <path
+              key={'o' + k}
+              className={'other other-' + (k + 1)}
+              d={path(s)}
+              stroke="currentColor"
+              fill="none"
+              strokeWidth={1.25}
+              opacity={0.85}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ))}
           {lines.map((s, k) => (
             <g key={k} className={k ? 'compare' : 'current'}>
               {area && k === 0 && length > 1 && s.points.every((p) => p.value !== null) && (
@@ -187,7 +212,17 @@ export function TimeChart({
             style={{ left: 'clamp(0px, ' + x(index) + 'px - 110px, 100% - 220px)' }}
           >
             {descriptions.map((label, k) => (
-              <span key={k} className={k ? 'compare' : 'current'}>
+              <span
+                key={k}
+                className={
+                  k < lines.length
+                    ? k
+                      ? 'compare'
+                      : 'current'
+                    : 'other other-' + (k - lines.length + 1)
+                }
+              >
+                {k >= lines.length && extra[k - lines.length]?.label + ' · '}
                 {label}
               </span>
             ))}

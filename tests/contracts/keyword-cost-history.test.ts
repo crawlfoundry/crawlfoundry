@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { KeywordDelivery, KeywordOrders } from '@crawlfoundry/contracts/keyword-orders'
-import { campaignBudget, RankCampaigns, RankHistory } from '@crawlfoundry/contracts/rank-campaigns'
-import { admitRankings } from '@crawlfoundry/core'
 import { processKeywordOrder, resumeKeywordOrders } from '@crawlfoundry/core/worker'
 import { ok } from '../features.ts'
-import { confirmation, exampleRates, orderFixture } from '../keyword-orders.ts'
+import { exampleRates, orderFixture } from '../keyword-orders.ts'
 import { metrics, rankings } from '../keyword-supplier.ts'
 
 await test('direct keyword and scheduled ranking history separate estimates, receipts and missing evidence', async () => {
   await using t = await orderFixture(exampleRates({ channel: 'selfhost' }))
-  const { site, user, rates, add, offer, order, db } = t
+  const { site, user, rates, add, offer, order, db, schedule, runSchedule } = t
   const worker = await t.worker()
   const history = async (id: string) => {
     const data = KeywordOrders.parse(await ok(await user.call('keywords/orders')))
@@ -37,35 +35,27 @@ await test('direct keyword and scheduled ranking history separate estimates, rec
 
   const targets = await add(['Ranking'])
   const tracking = await offer(targets, { kind: 'tracking', depth: 10, fresh: true })
-  const approved = confirmation(tracking)
-  const path = 'keywords/campaigns'
-  await ok(
-    await user.call(path, {
-      action: 'schedule',
-      title: 'Checks',
-      cadence: 'weekly',
-      firstAt: null,
-      confirmed: true,
-      targets,
-      offer: approved,
-      ...campaignBudget(approved, 1),
-    }),
+  const planned = await schedule(
+    targets.map((target) => target.id),
+    Math.max(1, tracking.maximumCents),
   )
-  assert.ok(await admitRankings(site.db, rates))
-  const campaign = async () => RankCampaigns.parse(await ok(await user.call(path + '/page/1'))).items[0]
-  const plan = await campaign()
-  assert.ok(plan?.latest)
-  assert.partialDeepStrictEqual(plan.latest, { externalUsd: '0.0119', actualUsd: null })
-  const job = delivery(plan.latest.id)
+  const slot = await runSchedule(planned.id)
+  assert.equal(slot.status, 'started')
+  assert.ok(slot.keywordOrderId)
+  assert.partialDeepStrictEqual(await history(slot.keywordOrderId), {
+    externalUsd: '0.0119',
+    actualUsd: null,
+  })
+  const job = delivery(slot.keywordOrderId)
   const source = { rates, ...rankings() }
   assert.equal(await processKeywordOrder(worker, job, source), 'waiting')
   await db.query('UPDATE jobs.keyword_order SET next_check_at=1 WHERE id=$1', [job.id])
   assert.equal(await processKeywordOrder(worker, job, source), 'completed')
-  const runs = RankHistory.parse(await ok(await user.call(path + '/' + plan.id + '/runs')))
-  const receipt = runs.runs[0]?.order
-  assert.partialDeepStrictEqual(receipt, { externalUsd: '0.0119', actualUsd: '0.01', chargedCents: 0 })
-  assert.deepEqual((await campaign())?.latest, receipt)
-  assert.deepEqual(await history(job.id), receipt)
+  assert.partialDeepStrictEqual(await history(job.id), {
+    externalUsd: '0.0119',
+    actualUsd: '0.01',
+    chargedCents: 0,
+  })
 
   const lost = await offer(await add(['Nelken']))
   assert.equal((await order(lost)).status, 202)

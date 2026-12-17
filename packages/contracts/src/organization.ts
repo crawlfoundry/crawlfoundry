@@ -87,6 +87,21 @@ export const Invitation = z.strictObject({
   createdAt: Time,
   expiresAt: Time,
 })
+// The monthly money limit of the organization for every paid purchase. It
+// starts at the default of the limit definition. Owners and admins change or
+// lift it (maximumCents null). usedCents counts reservations and charges of
+// the current calendar month in zone. Times are UTC ms.
+export const SpendLimit = z.strictObject({
+  organizationId: z.uuid().toLowerCase(),
+  maximumCents: z.int().min(0).max(2147483646).nullable(),
+  defaultCents: z.int().min(0).max(2147483646).nullable(),
+  usedCents: z.int().min(0),
+  zone: z.string().max(64),
+  windowStart: z.int().min(0),
+  windowEnd: z.int().min(0),
+  canChange: z.boolean(),
+})
+export type SpendLimit = z.infer<typeof SpendLimit>
 export const TeamView = OrgView.extend({
   members: z.array(Member),
   invitations: z.array(Invitation),
@@ -94,6 +109,17 @@ export const TeamView = OrgView.extend({
 export type TeamView = z.infer<typeof TeamView>
 export const OrganizationChange = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('dailyLimit'), maximumCents: z.int().min(0).max(2147483647) }),
+  // The monthly money limit of the organization. null lifts it. zone is the IANA
+  // time zone of the calendar month, unchanged when left out.
+  z.strictObject({
+    action: z.literal('monthlyLimit'),
+    maximumCents: z.int().min(0).max(2147483646).nullable(),
+    zone: z
+      .string()
+      .regex(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/)
+      .max(64)
+      .optional(),
+  }),
   z.strictObject({ action: z.literal('rename'), name: Name }),
   z.strictObject({ action: z.literal('addSite'), domain: WebsiteDomain, confirmed: z.literal(true) }),
   z.strictObject({ action: z.literal('addCustomer'), name: Name }),
@@ -137,6 +163,7 @@ export const InvitationPreview = z.strictObject({
 export const InvitationSignup = InvitationTicket.extend({ name: Name, password: Setup.shape.password })
 export const activityKinds = [
   'dailyLimit',
+  'monthlyLimit',
   'created',
   'rename',
   'addSite',

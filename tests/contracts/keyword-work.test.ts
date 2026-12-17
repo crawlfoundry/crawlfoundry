@@ -350,6 +350,7 @@ await test('revocation after dispatch prevents delivery, accounting retains the 
   assert.deepEqual(totals.rows, [
     { period: 'daily', consumed: 0, reserved: 0 },
     { period: 'lifetime', consumed: 1, reserved: 0 },
+    { period: 'monthly', consumed: 0, reserved: 0 },
     { period: 'parallel', consumed: 0, reserved: 0 },
   ])
 })

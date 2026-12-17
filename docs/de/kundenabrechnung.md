@@ -14,6 +14,14 @@ Das Limit gilt für alle Websites der Organisation. Reservierungen zählen zum U
 
 Für direkte Keyword-Abrufe mit eigenem Schlüssel wird der voraussichtliche Einkauf unabhängig vom Guthaben reserviert. Das gilt auch für [geplante Ranking-Prüfungen](ranking-zeitplaene.md). Nach dem Versand zählt der gemeldete Einkauf, auch wenn ein Ergebnis nicht geliefert werden konnte. Bei unklarem Beleg zählt weiter der reservierte Betrag für diesen Tag. Die separate Einkaufsgrenze des Anbieterkontos gilt zusätzlich.
 
+## Monatsgrenze
+
+Jede Organisation startet mit einer Monatsgrenze für alle kostenpflichtigen Käufe: Prüfungen, Keyword- und Marktaufträge, Ranking-Messungen und Keyword-Recherche. Der Standard kommt aus der Grenzen-Definition der Installation (50,00 EUR). Er ist ein Startwert, keine Obergrenze. Inhaber und Admins können ihn unter **Verbrauchsgrenzen** erhöhen, senken oder ganz aufheben, ohne den Betreiber. Mitglieder sehen Grenze und Verbrauch, ändern sie aber nicht.
+
+Der Monat ist ein Kalendermonat in der Zeitzone, die mit der Grenze gewählt wird (bis zur Änderung UTC). Offene Reservierungen zählen ab Annahme. Zu Monatsbeginn werden die Abbuchungen des alten Monats abgeschlossen, und der Zähler beginnt mit den noch offenen Reservierungen. Ein Kauf, der den Rest überschreiten würde, wird abgelehnt und nennt die Grenze. Senken unter den bereits genutzten Betrag ist erlaubt: Es stoppt nur weitere Käufe. Änderungen stehen unter **Aktivität** mit altem und neuem Wert.
+
+Tageslimit und Monatsgrenze gelten beide. Ranking-Zeitpläne behalten ihre eigenen Obergrenzen je Lauf und Monat: Ein geplanter Lauf startet nur, wenn seine eigene Obergrenze, das Tageslimit und die Monatsgrenze es zulassen. Installationsgrenzen des Betreibers für seine eigenen Anbieterkonten (Eigenbetrieb) sind dessen eigene Einstellung und gelten zusätzlich.
+
 ## Monat auswerten
 
 1. Lege unter **Kunden** vor dem ersten Auftrag einen Kunden an und ordne ihm eine Website zu. Öffne **Guthaben → Kundenabrechnung**.

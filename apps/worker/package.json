@@ -15,7 +15,9 @@
     "./robots": "./src/gateway/robots.ts",
     "./sample": "./src/sample.ts",
     "./run": "./src/run.ts",
-    "./mail": "./src/mail.ts"
+    "./mail": "./src/mail.ts",
+    "./discovery": "./src/discovery.ts",
+    "./limits": "./src/limits.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

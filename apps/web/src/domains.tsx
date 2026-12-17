@@ -10,7 +10,7 @@ import { Library, Pages, RemoveDocument, useDocument, useDocuments } from './doc
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { MarketFields } from './keyword-dialogs.tsx'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 import { candidate, comparisonQuery, matchesComparison, overlaps } from './domains-data.ts'
 import { DomainEditor, DomainPicker, type Draft, type Entry } from './domains-editor.tsx'
 import { DomainExamples } from './domains-examples.tsx'

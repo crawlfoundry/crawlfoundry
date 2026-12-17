@@ -67,10 +67,10 @@ export const pathTable = [
   '/o/$org/w/$ws/actions/$view',
   '/o/$org/w/$ws/actions/packages/$n',
   '/o/$org/w/$ws/keywords',
+  '/o/$org/w/$ws/keywords/r/$n',
   '/o/$org/w/$ws/keywords/library',
   '/o/$org/w/$ws/keywords/k/$phrase',
   '/o/$org/w/$ws/rankings',
-  '/o/$org/w/$ws/rankings/$view',
   '/o/$org/w/$ws/local',
   '/o/$org/w/$ws/local/$n',
   '/o/$org/w/$ws/backlinks',
@@ -170,12 +170,6 @@ const auditViews = words({
   history: 'history',
 })
 const actionViews = words({ wirkung: 'impact', laeufe: 'runs', agenten: 'agents' })
-const rankingViews = words({
-  kwRankHistory: 'history',
-  rnPages: 'pages',
-  rnChecks: 'checks',
-  rnRivals: 'competitors',
-})
 // Query names in English. Values keep their internal form.
 const queryNames = words({
   zeit: 'period',
@@ -201,6 +195,42 @@ const queryNames = words({
   entry: 'entry',
   report: 'report',
   task: 'task',
+  kwList: 'list',
+  kwSort: 'sort',
+  kwAsc: 'asc',
+  kwText: 'q',
+  kwOut: 'without',
+  kwVolume: 'volume',
+  kwDifficulty: 'difficulty',
+  kwCpc: 'cpc',
+  kwIntent: 'intent',
+  kwWords: 'words',
+  kwFrom: 'src',
+  kwTopic: 'topic',
+  kwWord: 'word',
+  kwShow: 'quick',
+  kwModel: 'model',
+  kwOrder: 'purchase',
+  kwPrompt: 'prompt',
+  kwSize: 'rows',
+  rkShow: 'show',
+  rkSort: 'by',
+  rkSize: 'size',
+  rkTag: 'tag',
+  rkUrl: 'path',
+  rkNoUrl: 'nopath',
+  rkPos: 'pos',
+  rkDelta: 'delta',
+  rkFlag: 'flag',
+  rkMeasured: 'measure',
+  rkLayout: 'layout',
+  rkGroup: 'group',
+  rkGroupSort: 'gsort',
+  rkCPage: 'cpage',
+  rkFeature: 'feature',
+  rkChanged: 'changed',
+  rkPlace: 'place',
+  rkTopic: 'theme',
 })
 // Internal search keys that carry an object of a workspace. In the query the object
 // appears by its number. A number that cannot be found keeps the identifier, so the
@@ -401,10 +431,8 @@ function workspaceParts(
       const term = take('term')
       return term ? ['keywords', 'k', segment(term)] : ['keywords']
     }
-    case '/rankings': {
-      const view = rankingViews.to(take('rnView'))
-      return view ? ['rankings', view] : ['rankings']
-    }
+    case '/rankings':
+      return ['rankings']
     case '/gebiet':
       return object('areaDoc', 'document', ['local'])
     case '/backlinks': {
@@ -443,7 +471,11 @@ function workspaceParts(
       if (section) rest.s = section
       return ['settings']
     }
-    case '/keywords':
+    case '/keywords': {
+      // A research run is addressed by its number inside the workspace.
+      const run = take('kwRun')
+      return run && digits.test(run) ? ['keywords', 'r', run] : ['keywords']
+    }
     case '/datenbank':
     case '/domain':
     case '/ki/explorer':
@@ -687,19 +719,18 @@ function workspaceRoute(
     }
     case 'keywords':
       if (a === undefined) return '/keywords'
+      if (a === 'r' && b && !c && digits.test(b)) {
+        search.kwRun = b
+        return '/keywords'
+      }
       if (a === 'library' && !b) return '/datenbank'
       if (a === 'k' && b && !c) {
         search.term = b
         return '/keyword'
       }
       return undefined
-    case 'rankings': {
-      if (a === undefined) return '/rankings'
-      const view = rankingViews.from(a)
-      if (!view || b) return undefined
-      search.rnView = view
-      return '/rankings'
-    }
+    case 'rankings':
+      return a === undefined ? '/rankings' : undefined
     case 'local':
       return !b && object('areaDoc', 'document', a) ? '/gebiet' : undefined
     case 'backlinks':

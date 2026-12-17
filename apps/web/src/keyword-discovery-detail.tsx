@@ -1,0 +1,344 @@
+import { useEffect, type ReactNode } from 'react'
+import { Button, Dialog, Icon, Loading, Notice, UrlLink } from '@crawlfoundry/ui'
+import type { CandidateDetail, RunSummary, Topics } from '@crawlfoundry/contracts/keyword-discovery'
+import { errorLabel } from './api.ts'
+import { usePage } from './context.ts'
+import { useDetail, usePrice, type Discovery } from './keyword-discovery-data.ts'
+import {
+  bandLabels,
+  cpcText,
+  Difficulty,
+  intentLabels,
+  SourceMarks,
+} from './keyword-discovery-table.tsx'
+import { difficultyBand, trendChange, type Row } from './keyword-discovery-view.ts'
+import { euro } from './order-money.tsx'
+
+// Large trend line of the last months with the highest month marked.
+// Positions draw upside down: position 1 is the top.
+function Curve({
+  values,
+  label,
+  invert = false,
+}: {
+  values: number[]
+  label: string
+  invert?: boolean
+}) {
+  if (values.length < 2) return null
+  const max = Math.max(...values)
+  const min = Math.min(...values)
+  const point = (v: number, i: number) => {
+    const x = 2 + (196 * i) / (values.length - 1)
+    const share = max === min ? 0.5 : (v - min) / (max - min)
+    const y = 4 + 40 * (invert ? share : 1 - share)
+    return [x, y] as const
+  }
+  const line = values.map((v, i) => point(v, i).join(',')).join(' ')
+  const last = point(values.at(-1) ?? 0, values.length - 1)
+  return (
+    <svg
+      className={'kd-curve' + (invert ? ' position' : '')}
+      viewBox="0 0 200 48"
+      role="img"
+      aria-label={label}
+    >
+      <title>{label}</title>
+      <polygon points={`2,48 ${line} 198,48`} />
+      <polyline points={line} />
+      <circle cx={last[0]} cy={last[1]} r="2.6" />
+    </svg>
+  )
+}
+
+// One keyword as two calm columns (demand, own website), a line of small facts,
+// up to three related phrases and the actions. Arrow keys move through the table.
+export function KeywordDetail({
+  discovery,
+  run,
+  candidate,
+  row: known,
+  topics,
+  move,
+  close,
+  buy,
+  save,
+  track,
+  show,
+}: {
+  discovery: Discovery
+  run: RunSummary
+  // The key opens any candidate, the row from the table shows at once.
+  candidate: string
+  row: Row | undefined
+  topics: Topics | undefined
+  // -1 or 1: the previous or next row of the current page, if there is one.
+  move: ((step: -1 | 1) => void) | undefined
+  close: () => void
+  buy: (key: string) => void
+  save: (key: string) => void
+  track: (key: string) => void
+  show: (key: string) => void
+}) {
+  const { t } = usePage()
+  const detail = useDetail(discovery, run.number, candidate)
+  const row = detail.data?.candidate ?? known
+  useEffect(() => {
+    if (!move) return
+    const keys = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select')) return
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault()
+        move(event.key === 'ArrowLeft' ? -1 : 1)
+      }
+    }
+    addEventListener('keydown', keys)
+    return () => removeEventListener('keydown', keys)
+  }, [move])
+  if (!row)
+    return (
+      <Dialog title={t('kdDetailTitle')} close={close} closeLabel={t('close')}>
+        {detail.isError ? (
+          <Notice tone="red" alert title={t(errorLabel(detail.error))} />
+        ) : (
+          <Loading label={t('loading')} />
+        )}
+      </Dialog>
+    )
+  return (
+    <Details
+      discovery={discovery}
+      run={run}
+      row={row}
+      detail={detail.data}
+      topics={topics}
+      move={move}
+      close={close}
+      buy={buy}
+      save={save}
+      track={track}
+      show={show}
+    />
+  )
+}
+
+function Details({
+  discovery,
+  run,
+  row,
+  detail,
+  topics,
+  move,
+  close,
+  buy,
+  save,
+  track,
+  show,
+}: {
+  discovery: Discovery
+  run: RunSummary
+  row: Row
+  detail: CandidateDetail | undefined
+  topics: Topics | undefined
+  move: ((step: -1 | 1) => void) | undefined
+  close: () => void
+  buy: (key: string) => void
+  save: (key: string) => void
+  track: (key: string) => void
+  show: (key: string) => void
+}) {
+  const { t, locale, site } = usePage()
+  const metrics = row.metrics
+  const price = usePrice(
+    discovery,
+    run,
+    metrics || !site.canStart ? undefined : { kind: 'metrics', keys: [row.key] },
+  )
+  const topic = topics?.topics.find((item) => item.id === row.topic)
+  const history = detail?.history ?? []
+  const related = (detail?.related ?? []).slice(0, 3)
+  const questions = (detail?.questions ?? [])
+    .filter((q) => !related.some((r) => r.key === q.key))
+    .slice(0, 3)
+  const change = metrics ? trendChange(metrics.trend) : null
+  const prompts = row.provenance.filter(
+    (p) => (p.source === 'fanout' || p.source === 'fanout_stated') && p.prompt,
+  )
+  const facts: { label: string; value: ReactNode }[] = [
+    ...(metrics
+      ? [
+          { label: t('kdCpc'), value: cpcText(metrics.cpc, locale) },
+          {
+            label: t('kdIntent'),
+            value: metrics.intent ? t(intentLabels[metrics.intent]) : '–',
+          },
+        ]
+      : []),
+    { label: t('kdWords'), value: row.words.toLocaleString(locale) },
+    ...(topic ? [{ label: t('kdTopic'), value: topic.name }] : []),
+    ...(row.question ? [{ label: t('kdQuestionWord'), value: row.question }] : []),
+    ...(row.opportunity !== null ? [{ label: t('kdChance'), value: String(row.opportunity) }] : []),
+    { label: t('kdSource'), value: <SourceMarks sources={row.sources} /> },
+  ]
+  return (
+    <Dialog title={row.phrase} close={close} closeLabel={t('close')}>
+      <div className="kd-detail">
+        <div className="kd-detail-columns">
+          <section aria-label={t('kdDemand')}>
+            <span className="kd-label">{t('kdDemand')}</span>
+            {metrics && metrics.volume !== null ? (
+              <>
+                <p className="kd-big">
+                  {metrics.volume.toLocaleString(locale)}
+                  {change !== null && (
+                    <small className={change >= 0 ? 'up' : 'down'}>
+                      {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
+                    </small>
+                  )}
+                </p>
+                <span className="sub">{t('kdPerMonth')}</span>
+                <Curve values={metrics.trend.map((p) => p.volume)} label={t('kdTrendLabel')} />
+                {metrics.difficulty !== null && (
+                  <span className="kd-detail-line">
+                    <Difficulty value={metrics.difficulty} />
+                    {t('kdDifficultyBand', { band: t(bandLabels[difficultyBand(metrics.difficulty)]) })}
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="kd-big muted">–</p>
+                <span className="sub">{t(metrics ? 'kdNoVolume' : 'kdNotLoaded')}</span>
+                {!metrics && site.canStart && (
+                  <Button icon="chart" onClick={() => buy(row.key)}>
+                    {price.data
+                      ? t('kdLoadOne', { price: euro(price.data.maximumCents, locale) })
+                      : t('kdLoadMetrics')}
+                  </Button>
+                )}
+              </>
+            )}
+          </section>
+          <section aria-label={t('kdYourSite')}>
+            <span className="kd-label">{t('kdYourSite')}</span>
+            {row.position ? (
+              <>
+                <span className="kd-big-line">
+                  <p className="kd-big">{Math.round(row.position.position)}</p>
+                  <Curve
+                    values={history.map((point) => point.position)}
+                    label={t('kdPositionHistory', { count: history.length })}
+                    invert
+                  />
+                </span>
+                <span className="sub">
+                  {t(row.position.source === 'ranking' ? 'kdPositionRanking' : 'kdPositionConsole')}
+                </span>
+                {row.position.url ? (
+                  <span className="kd-detail-line">
+                    <UrlLink url={row.position.url} />
+                  </span>
+                ) : (
+                  <span className="kd-detail-line sub">{t('kdNoTarget')}</span>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="kd-big muted">–</p>
+                <span className="sub">{t('kdNoPosition')}</span>
+                <span className="kd-detail-line sub">
+                  {t('kdNoPositionHint', { domain: site.domain })}
+                </span>
+              </>
+            )}
+          </section>
+        </div>
+        <dl className="kd-facts">
+          {facts.map((fact) => (
+            <div key={fact.label}>
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+        {(prompts.length > 0 || related.length > 0 || questions.length > 0) && (
+          <div className="kd-related-groups">
+            {(prompts.length > 0 || related.length > 0) && (
+              <ul className="kd-related" aria-label={t('kdRelated')}>
+                {prompts.slice(0, 2).map((p) => (
+                  <li key={(p.model ?? '') + p.prompt}>
+                    <Icon name="bot" />
+                    <span>
+                      {t('kdAskedBy', { model: p.model ?? p.provider ?? '–' })} <q>{p.prompt}</q>
+                    </span>
+                  </li>
+                ))}
+                {related.map((item) => (
+                  <RelatedLine key={item.key} item={item} show={show} />
+                ))}
+              </ul>
+            )}
+            {questions.length > 0 && (
+              <ul className="kd-related" aria-label={t('kdDetailQuestions')}>
+                {questions.map((item) => (
+                  <RelatedLine key={item.key} item={item} show={show} />
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        <div className="actions end">
+          {move && (
+            <span className="kd-move">
+              <Button
+                variant="ghost"
+                icon="left"
+                aria-label={t('kdPreviousKeyword')}
+                onClick={() => move(-1)}
+              />
+              <Button
+                variant="ghost"
+                icon="right"
+                aria-label={t('kdNextKeyword')}
+                onClick={() => move(1)}
+              />
+            </span>
+          )}
+          {site.canStart && (
+            <>
+              <Button icon="trend" onClick={() => track(row.key)}>
+                {t('kdTrack')}
+              </Button>
+              <Button variant="primary" icon="bookmark" onClick={() => save(row.key)}>
+                {t('kdSaveToList')}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function RelatedLine({
+  item,
+  show,
+}: {
+  item: CandidateDetail['related'][number]
+  show: (key: string) => void
+}) {
+  const { t, locale } = usePage()
+  return (
+    <li>
+      <Icon name={item.question ? 'help' : 'search'} />
+      <Button variant="link" onClick={() => show(item.key)}>
+        <bdi>{item.phrase}</bdi>
+      </Button>
+      <span className="sub" title={t(viaLabels[item.via])}>
+        {item.volume === null ? '–' : item.volume.toLocaleString(locale)}
+      </span>
+    </li>
+  )
+}
+const viaLabels = { seed: 'kdViaSeed', origin: 'kdViaOrigin', topic: 'kdViaTopic' } as const

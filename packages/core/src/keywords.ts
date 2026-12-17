@@ -27,6 +27,7 @@ import {
   Library,
   Detail,
   importLimit,
+  tagLimit,
   SavedView,
   SavedViewId,
   SavedViewMutationResult,
@@ -55,10 +56,7 @@ import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
 export type LibraryQuery =
-  | Filter
-  | { kind: 'lists' }
-  | { kind: 'matrix'; input: KeywordMatrixQuery }
-  | { kind: 'views' }
+  Filter | { kind: 'lists' } | { kind: 'matrix'; input: KeywordMatrixQuery } | { kind: 'views' }
 
 export function library(db: Database, actor: Principal, id: WorkspaceId, query: Filter): Promise<Library>
 export function library(
@@ -195,6 +193,23 @@ function apply(entry: Keyword, change: ModifyKeywords['change']) {
       entry.priority = change.priority
       return true
     }
+    case 'status':
+      if ((entry.status ?? 'backlog') === change.status) return false
+      entry.status = change.status
+      return true
+    case 'tag': {
+      const tags = entry.tags ?? []
+      if (tags.includes(change.tag)) return false
+      if (tags.length >= tagLimit) throw new Fault('limit_reached')
+      entry.tags = [...tags, change.tag]
+      return true
+    }
+    case 'untag': {
+      const tags = entry.tags ?? []
+      if (!tags.includes(change.tag)) return false
+      entry.tags = tags.filter((tag) => tag !== change.tag)
+      return true
+    }
     case 'track':
       return track(entry, change.enabled)
     case 'delete':
@@ -261,6 +276,13 @@ export function importKeywords(
       if (term) {
         if (request.list && include(term, request.list)) dirty = true
         if (request.tracked && track(term, true)) dirty = true
+        const tags = term.tags ?? []
+        const extra = (request.tags ?? []).filter((tag) => !tags.includes(tag))
+        if (extra.length) {
+          if (tags.length + extra.length > tagLimit) throw new Fault('limit_reached')
+          term.tags = [...tags, ...extra]
+          dirty = true
+        }
         if (!term.topic && entry.topic) {
           term.topic = entry.topic
           dirty = true
@@ -285,12 +307,7 @@ export type KeywordAction =
   | { kind: 'updateView'; id: SavedViewId; input: SaveViewInput }
   | { kind: 'deleteView'; id: SavedViewId }
 
-async function ensureManualForChange(
-  tx: Tx,
-  s: Scope,
-  change: ModifyKeywords['change'],
-  now: number,
-) {
+async function ensureManualForChange(tx: Tx, s: Scope, change: ModifyKeywords['change'], now: number) {
   if (change.type !== 'add') return
   const ensured = await keywords.ensureManualList(tx, s, change.list, now)
   if (ensured === 'smart_conflict') throw new Fault('conflict')
@@ -312,7 +329,9 @@ export function modifyKeywords(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
-  input: { kind: 'createList'; input: CreateListInput } | { kind: 'updateList'; id: ListId; input: UpdateListInput },
+  input:
+    | { kind: 'createList'; input: CreateListInput }
+    | { kind: 'updateList'; id: ListId; input: UpdateListInput },
 ): Promise<ListMutationResult>
 export function modifyKeywords(
   db: Database,
@@ -324,7 +343,9 @@ export function modifyKeywords(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
-  input: { kind: 'createView'; input: SaveViewInput } | { kind: 'updateView'; id: SavedViewId; input: SaveViewInput },
+  input:
+    | { kind: 'createView'; input: SaveViewInput }
+    | { kind: 'updateView'; id: SavedViewId; input: SaveViewInput },
 ): Promise<SavedViewMutationResult>
 export function modifyKeywords(
   db: Database,
@@ -379,7 +400,12 @@ export function modifyKeywords(
             }
           }
           if (count) await changed(tx, s.site)
-          return BulkResult.parse({ workspaceId: s.site, ids: affectedIds, changed: count, costCents: 0 })
+          return BulkResult.parse({
+            workspaceId: s.site,
+            ids: affectedIds,
+            changed: count,
+            costCents: 0,
+          })
         }
         case 'createList': {
           const req = CreateListInput.parse(input.input)
@@ -412,7 +438,10 @@ export function modifyKeywords(
           if (created.status === 'limit_reached') throw new Fault('limit_reached')
           if (created.status === 'conflict') throw new Fault('conflict')
           await changed(tx, s.site)
-          return SavedViewMutationResult.parse({ workspaceId: s.site, view: SavedView.parse(created.view) })
+          return SavedViewMutationResult.parse({
+            workspaceId: s.site,
+            view: SavedView.parse(created.view),
+          })
         }
         case 'updateView': {
           const id = SavedViewId.parse(input.id)
@@ -421,7 +450,10 @@ export function modifyKeywords(
           if (updated.status === 'not_found') throw new Fault('not_found')
           if (updated.status === 'conflict') throw new Fault('conflict')
           await changed(tx, s.site)
-          return SavedViewMutationResult.parse({ workspaceId: s.site, view: SavedView.parse(updated.view) })
+          return SavedViewMutationResult.parse({
+            workspaceId: s.site,
+            view: SavedView.parse(updated.view),
+          })
         }
         case 'deleteView': {
           const id = SavedViewId.parse(input.id)

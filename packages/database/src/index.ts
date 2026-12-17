@@ -18,17 +18,25 @@ export * as suggestions from './suggestions.ts'
 export * as marketOrders from './market-orders.ts'
 export * as marketSeries from './market-series.ts'
 export * as auditPreferences from './audit-preferences.ts'
-export { marketQueue, queueName, suggestionsQueue, keywordQueue, automationQueue } from './queue.ts'
+export {
+  marketQueue,
+  queueName,
+  suggestionsQueue,
+  keywordQueue,
+  automationQueue,
+  discoveryQueue,
+} from './queue.ts'
 export * as account from './account.ts'
 export * as google from './google.ts'
 export * as sources from './sources.ts'
 export * as daily from './daily.ts'
 export * as documents from './documents.ts'
 export * as visibilityRuns from './visibility-runs.ts'
-export * as rankCampaigns from './rank-campaigns.ts'
 export * as keywordOrders from './keyword-orders.ts'
 export * as connect from './connect.ts'
 export * as keywords from './keywords.ts'
+export * as rankings from './rankings.ts'
+export * as rankingDepth from './rankings-depth.ts'
 export * as modules from './modules.ts'
 export { changed } from './access.ts'
 export * as settings from './settings.ts'
@@ -52,6 +60,7 @@ export * as checkout from './checkout.ts'
 export * as mail from './mail.ts'
 export * as providerSettings from './provider-settings.ts'
 export * as keywordDiscovery from './keyword-discovery.ts'
+export * as spendLimits from './spend-limits.ts'
 export * as areaSchedules from './area-schedules.ts'
 export * as oauth from './oauth.ts'
 export * as automation from './automation.ts'

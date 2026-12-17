@@ -6,6 +6,7 @@ import { exportRows } from './delimited.ts'
 type Event = Extract<ActivityRow, { kind: 'organization' }>
 const names = {
   dailyLimit: 'brLimitEvent',
+  monthlyLimit: 'brMonthlyLimitEvent',
   created: 'orgEventCreated',
   rename: 'orgEventRename',
   addSite: 'orgEventSite',
@@ -56,7 +57,8 @@ export function accessText(t: Translate, role: string, scope: string, level: str
 
 export function detail(page: OrganizationPage, event: Event, text: string | null) {
   if (!text) return '–'
-  if (event.action === 'dailyLimit')
+  if (event.action === 'monthlyLimit' && text === 'none') return '∞'
+  if (event.action === 'dailyLimit' || event.action === 'monthlyLimit')
     return new Intl.NumberFormat(page.locale, { style: 'currency', currency: 'EUR' }).format(
       Number(text) / 100,
     )

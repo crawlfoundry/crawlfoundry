@@ -377,17 +377,13 @@ await test('a plain cf_app connection gets nothing from schedules', async () => 
         assert.ok(permits instanceof Error || permits[0]?.w !== true)
         // Nothing hands out a run, a lease or a start.
         assert.ok(
-          (await attempt(`SELECT jobs.claim_automation_slot($1,$2,0,$2,0,NULL)`, [
-            schedule.id,
-            now,
-          ])) instanceof Error,
+          (await attempt(`SELECT jobs.claim_automation_slot($1,$2)`, [schedule.id, now])) instanceof
+            Error,
         )
         assert.ok(
           (await attempt('SELECT app.claim_site_crawl($1,gen_random_uuid())', [a])) instanceof Error,
         )
-        assert.ok(
-          (await attempt('SELECT jobs.complete_automation_runs(0,$1,10)', [now])) instanceof Error,
-        )
+        assert.ok((await attempt('SELECT jobs.complete_automation_runs($1)', [now])) instanceof Error)
         assert.ok(
           (await attempt(`SELECT app.site_crawl_approval($1,$2)`, [a, editor.subject])) instanceof Error,
         )

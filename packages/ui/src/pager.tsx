@@ -1,0 +1,104 @@
+import { Button, Icon } from './index.tsx'
+
+export type PagerText = {
+  label: string
+  range: (from: number, to: number, total: number) => string
+  perPage: string
+  previous: string
+  next: string
+  page: (n: number) => string
+  format: (n: number) => string
+}
+
+// Page numbers with gaps: first, last and two around the current page.
+function numbers(page: number, pages: number) {
+  const shown = new Set([1, pages, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages))
+  if (page <= 3) shown.add(2).add(3)
+  if (page >= pages - 2) shown.add(pages - 1).add(pages - 2)
+  const sorted = [...shown].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b)
+  const list: (number | 'gap')[] = []
+  for (const n of sorted) {
+    const last = list.at(-1)
+    if (typeof last === 'number' && n - last > 1) list.push('gap')
+    list.push(n)
+  }
+  return list
+}
+
+// Real pages for every long table: the shown range, page numbers and the page
+// size. The caller keeps page and size in the address and loads one page.
+export function Pager({
+  page,
+  pageSize,
+  total,
+  sizes = [25, 50, 100],
+  change,
+  text,
+}: {
+  page: number
+  pageSize: number
+  total: number
+  sizes?: number[]
+  change: (next: { page: number; pageSize: number }) => void
+  text: PagerText
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const from = total ? (page - 1) * pageSize + 1 : 0
+  const to = Math.min(total, page * pageSize)
+  const go = (n: number) => change({ page: Math.min(pages, Math.max(1, n)), pageSize })
+  return (
+    <nav className="pager" aria-label={text.label}>
+      <span className="pager-range">{text.range(from, to, total)}</span>
+      <span className="pager-pages">
+        <Button
+          variant="ghost"
+          className="icon-only"
+          icon="left"
+          aria-label={text.previous}
+          disabled={page <= 1}
+          onClick={() => go(page - 1)}
+        />
+        {numbers(page, pages).map((n, i) =>
+          n === 'gap' ? (
+            <span key={'gap' + i} className="pager-gap" aria-hidden="true">
+              …
+            </span>
+          ) : (
+            <Button
+              key={n}
+              variant="ghost"
+              active={n === page}
+              aria-current={n === page ? 'page' : undefined}
+              aria-label={text.page(n)}
+              onClick={() => go(n)}
+            >
+              {text.format(n)}
+            </Button>
+          ),
+        )}
+        <Button
+          variant="ghost"
+          className="icon-only"
+          icon="right"
+          aria-label={text.next}
+          disabled={page >= pages}
+          onClick={() => go(page + 1)}
+        />
+      </span>
+      <label className="select pager-size">
+        <span className="sr">{text.perPage}</span>
+        <select
+          value={pageSize}
+          onChange={(e) => change({ page: 1, pageSize: Number(e.currentTarget.value) })}
+        >
+          {sizes.map((n) => (
+            <option key={n} value={n}>
+              {text.format(n)} · {text.perPage}
+            </option>
+          ))}
+        </select>
+        <Icon name="expand" />
+      </label>
+    </nav>
+  )
+}

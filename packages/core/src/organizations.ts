@@ -98,6 +98,14 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
       return records.members(tx, id)
     })
   }
+  // Every member who buys may read the monthly limit. Customer-level members
+  // never see the organization's money.
+  function spendLimit(actor: Principal, id: OrganizationId) {
+    return query(actor, id, (tx, org) => {
+      if (org.level === 'customer') throw new Fault('forbidden')
+      return records.spendLimit(tx, id)
+    })
+  }
   function financial<T>(read: (tx: Tx, id: OrganizationId) => Promise<T>) {
     return (actor: Principal, id: OrganizationId) =>
       query(actor, id, (tx, org) => {
@@ -143,6 +151,8 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
       const org = await access(tx, actor, id)
       if (org.revision !== revision) throw new Fault('conflict')
       if (cmd.action === 'dailyLimit' && org.role !== 'owner') throw new Fault('forbidden')
+      if (cmd.action === 'monthlyLimit' && org.role !== 'owner' && org.role !== 'admin')
+        throw new Fault('forbidden')
       if (
         !canAdminister(org) &&
         cmd.action !== 'leave' &&
@@ -213,6 +223,7 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
     transfer: (actor: Principal, id: OrganizationId, input: SiteTransferCommand) =>
       db.write(actor, async (tx) => transferSite(tx, await access(tx, actor, id), input)),
     funds,
+    spendLimit,
     billingReport,
     billingProfile: financial((_tx, organizationId) =>
       Promise.resolve({ organizationId, sampleCheckout: !!paymentKey }),

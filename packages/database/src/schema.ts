@@ -1347,7 +1347,7 @@ export const limits = billing.table(
   (t) => [
     unique().on(t.kind, t.subject, t.unit, t.period),
     check('budget_unit', sql`${t.unit} in ('cents','jobs','pages')`),
-    check('budget_period', sql`${t.period} in ('daily','lifetime','parallel')`),
+    check('budget_period', sql`${t.period} in ('daily','monthly','lifetime','parallel')`),
     check('budget_nonnegative', sql`${t.maximum}>=0`),
     check(
       'budget_kind',

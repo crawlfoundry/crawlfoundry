@@ -3,7 +3,7 @@ import { automationWorker } from './automation.ts'
 import { marketWorker } from './market.ts'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { simulatedMarket, type MarketSupplier } from '@crawlfoundry/core/market-supplier'
-import type { ProviderHub } from '@crawlfoundry/core/provider-settings'
+import { providerHub, type ProviderHub } from '@crawlfoundry/core/provider-settings'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { JobMessage } from '@crawlfoundry/contracts/audit'
 import {
@@ -271,12 +271,32 @@ export async function runWorker(
   await sharedReports.consumeEditions(db, shutdown.signal)
   // Only a worker with its own source may claim or reconcile keyword purchases.
   const reconcileOrders = orders && (await keywordWorker(db, shutdown.signal, orders))
+  // Scheduled ranking checks are priced with the installation account from the
+  // provider settings. This process holds no key and opens no secret. The
+  // supplier worker sends the orders.
+  const prices = orders ? undefined : providerHub(db, undefined)
+  await prices
+    ?.refresh()
+    .then(() => (prices.installation() ? prices.loadSites() : undefined))
+    .catch(onError)
   const tickAutomation = await automationWorker(
     db,
     shutdown.signal,
-    orders ? () => orders.rates : undefined,
+    orders ? () => orders.rates : (s) => prices?.lookupRates(s),
     onError,
   )
+  let sitesAt = 0
+  async function automationTick() {
+    if (prices) {
+      await prices.refresh()
+      // The schedule names only the workspace. Keep its customer known.
+      if (prices.installation() && Date.now() - sitesAt > 15000) {
+        await prices.loadSites()
+        sitesAt = Date.now()
+      }
+    }
+    await tickAutomation()
+  }
   async function cleanup() {
     await work.cleanup(db)
     // Stores the link metrics of a few older runs per minute.
@@ -308,7 +328,7 @@ export async function runWorker(
   await pulse()
   const stopHeartbeat = poll(pulse, 10000, onError)
   const stopKeywords = reconcileOrders && poll(reconcileOrders, 10000, onError)
-  const stopAutomation = poll(tickAutomation, 5000, onError)
+  const stopAutomation = poll(automationTick, 5000, onError)
   const stopCleanup = poll(cleanup, 60000, onError)
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
@@ -327,7 +347,14 @@ export async function runWorker(
   return async () => {
     shutdown.abort()
     clearInterval(timer)
-    await Promise.all([stopKeywords?.(), stopAutomation(), stopHeartbeat(), stopCleanup(), pending, verifying])
+    await Promise.all([
+      stopKeywords?.(),
+      stopAutomation(),
+      stopHeartbeat(),
+      stopCleanup(),
+      pending,
+      verifying,
+    ])
     await slots.idle()
     await labsIdle()
     await db.close()

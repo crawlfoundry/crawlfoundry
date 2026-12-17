@@ -138,8 +138,13 @@ await test('controller rejects unsupported switches, implicit Google access and 
 await test('per-service files rotate independently of database credentials and bind Google to the active origin, epoch and selection', async () => {
   await using f = await fixture()
   const original = prepareProviders(f, await parse({ external: true, google, autocomplete }))
-  assert.deepEqual(providerTemplates(original), ['providers.yaml', 'suggestions.yaml'])
-  assert.deepEqual(providerServices(original), ['suggestions'])
+  // External providers bring the market worker of the installation account.
+  assert.deepEqual(providerTemplates(original), [
+    'providers.yaml',
+    'market-installation.yaml',
+    'suggestions.yaml',
+  ])
+  assert.deepEqual(providerServices(original), ['market', 'suggestions'])
   assert.deepEqual(Object.keys(original).sort(), ['external', 'google', 'id', 'suggestions'])
   const appFile = join(f.secrets, 'providers-' + original.id)
   const workerFile = join(f.secrets, 'suggestions-' + original.id)
@@ -177,8 +182,8 @@ await test('per-service files rotate independently of database credentials and b
   await assert.rejects(productionProviders(origin, randomUUID(), enabled, f.mounts))
   await assert.rejects(productionProviders('https://different.example', epoch, enabled, f.mounts))
   const next = prepareProviders(f, await parse({ external: true }))
-  assert.deepEqual(providerTemplates(next), ['providers.yaml'])
-  assert.deepEqual(providerServices(next), [])
+  assert.deepEqual(providerTemplates(next), ['providers.yaml', 'market-installation.yaml'])
+  assert.deepEqual(providerServices(next), ['market'])
   assert.notEqual(next.id, original.id)
   await assert.rejects(productionProviders(origin, epoch, { CF_PROVIDER_SET: next.id }, f.mounts))
   removeProviderFiles(f.home, original)

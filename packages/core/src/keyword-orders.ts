@@ -21,7 +21,6 @@ import {
   type Scope,
 } from '@crawlfoundry/database'
 import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
-import { rankCampaignService } from './rank-campaigns.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { breakdown, preparePlan, purchaseKey, rateScope, validatePlan } from './keyword-quote.ts'
 
@@ -194,6 +193,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     quote,
     admit,
     db,
-    campaigns: rankCampaignService(db, rates?.connectTest ? () => undefined : current),
+    // The usable tariff of a website, for free price previews.
+    current,
   }
 }

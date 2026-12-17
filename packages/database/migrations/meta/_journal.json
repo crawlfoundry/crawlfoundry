@@ -386,6 +386,13 @@
       "when": 1797416559042,
       "tag": "0054_data_work",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797534745781,
+      "tag": "0055_budget_monthly",
+      "breakpoints": true
     }
   ]
 }

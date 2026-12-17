@@ -10,6 +10,14 @@ export type Appearance = z.infer<typeof Appearance>
 export const StoredAppearance = z.strictObject({ version: z.uuid(), choice: Appearance.optional() })
 export type StoredAppearance = z.infer<typeof StoredAppearance>
 
+// Small paid orders up to limitCents start without a second question in the
+// app. The server still requires the confirmation with the quoted maximum.
+export const PurchasePreference = z.strictObject({
+  quiet: z.boolean(),
+  limitCents: z.int().min(0).max(1000),
+})
+export type PurchasePreference = z.infer<typeof PurchasePreference>
+
 // Only the signed-in person is addressed. No user ID or session token is accepted or returned.
 export const AccountState = z.strictObject({
   name: Identity.shape.name,
@@ -19,6 +27,7 @@ export const AccountState = z.strictObject({
   otherSessions: z.int().nonnegative(),
   passwordEnabled: z.boolean(),
   appearance: StoredAppearance.optional(),
+  purchases: PurchasePreference,
 })
 export type AccountState = z.infer<typeof AccountState>
 export const AccountChange = z.discriminatedUnion('action', [
@@ -37,6 +46,7 @@ export const AccountChange = z.discriminatedUnion('action', [
     appearance: Appearance.nullable(),
     expected: z.uuid().nullable(),
   }),
+  z.strictObject({ action: z.literal('purchases'), purchases: PurchasePreference }),
   z.strictObject({
     action: z.literal('password'),
     current: Credentials.shape.password,

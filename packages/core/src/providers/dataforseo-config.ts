@@ -173,7 +173,10 @@ export function keywordRates(config: MarketSupplier): RateCard | undefined {
     serp100: purchaseCost({
       currency: 'USD',
       eurPerUnit: '1',
-      lines: [{ id: 'page', quantity: 10, unitPrice: products.serp.baseUsd }],
+      lines: [
+        { id: 'page', quantity: 1, unitPrice: products.serp.baseUsd },
+        { id: 'next', quantity: 9, unitPrice: products.serp.nextPageUsd },
+      ],
     }).total,
   })
 }

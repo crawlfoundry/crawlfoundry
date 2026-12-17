@@ -65,6 +65,7 @@ export const ScheduleRhythm = z
     timeOfDay: TimeOfDay,
     timezone: Timezone,
     startDate: IsoDate,
+    // Optional last day with a run, in the schedule's time zone ("Ends on").
     endDate: IsoDate.nullable().optional(),
   })
   .refine((value) => {
@@ -77,6 +78,11 @@ export type ScheduleRhythm = z.infer<typeof ScheduleRhythm>
 
 export const ScheduleState = z.enum(['active', 'paused'])
 export type ScheduleState = z.infer<typeof ScheduleState>
+
+// What a member sees. A schedule past its end date reads as ended, whatever it stores.
+// A new end date, or none, makes it run again.
+export const ScheduleStatus = z.enum(['active', 'paused', 'ended'])
+export type ScheduleStatus = z.infer<typeof ScheduleStatus>
 
 export const AuditScopeConfig = z.strictObject({
   kind: z.literal('audit'),
@@ -214,7 +220,10 @@ export const AutomationSchedule = z.strictObject({
   name: z.string().trim().min(1).max(120),
   scope: ScheduleScope,
   rhythm: ScheduleRhythm,
-  state: ScheduleState,
+  state: ScheduleStatus,
+  // Exclusive end in UTC milliseconds: the start of the day after rhythm.endDate in the
+  // schedule's time zone. No run starts at or after it.
+  endsAt: z.int().nonnegative().nullable(),
   nextRunAt: z.int().nonnegative().nullable(),
   lastRunAt: z.int().nonnegative().nullable(),
   lastResult: z
@@ -292,7 +301,6 @@ export type BulkScheduleCommand = z.infer<typeof BulkScheduleCommand>
 
 export const ScheduleSourceKind = z.enum([
   'automation',
-  'legacy_rank_campaign',
   'legacy_area_schedule',
   'legacy_market_series',
   'legacy_report_schedule',
@@ -314,7 +322,7 @@ export const UnifiedScheduleRow = z.strictObject({
   rhythmSummary: z.string(),
   timeOfDay: TimeOfDay.nullable(),
   timezone: z.string().nullable(),
-  state: ScheduleState,
+  state: ScheduleStatus,
   nextRunAt: z.int().nonnegative().nullable(),
   lastRunAt: z.int().nonnegative().nullable(),
   lastStatus: z.string().nullable(),

@@ -14,6 +14,14 @@ The limit covers all websites in the organization. Reservations count on the UTC
 
 Direct keyword orders using an operator's own credentials reserve the estimated supplier cost separately from any wallet. This also applies to [scheduled ranking checks](ranking-schedules.md). The counter uses the reported cost after dispatch, including supplier work that could not be delivered. When a receipt remains uncertain, the reserved estimate counts against the day. The separate supplier risk limit still applies.
 
+## Monthly limit
+
+Every organization starts with a monthly limit for all paid purchases: audits, keyword and market orders, ranking checks and keyword discovery. The default comes from the limit definition of the installation (50.00 EUR). It is a starting value, not a ceiling. Owners and administrators can raise it, lower it or lift it entirely under **Usage limits**, without the operator. Members see the limit and what is used but cannot change it.
+
+The month is a calendar month in the time zone chosen with the limit (UTC until changed). Open reservations count from admission. At the start of a month the charges of the old month are closed and the counter starts from the still open reservations. A purchase that would exceed the rest is refused and names the limit. Lowering the limit below what is already used is allowed: it only stops further purchases. Changes appear in **Activity** with the old and the new value.
+
+The daily limit and the monthly limit both apply. Ranking schedules keep their own caps per run and month: a scheduled run starts only when its own cap, the daily limit and the monthly limit all allow it. An operator's installation limits for its own provider accounts (self-hosting) are a separate setting of the operator and apply in addition.
+
 ## Preview a month
 
 1. Under **Clients**, name a customer and assign a website before ordering work. Open **Balance → Customer billing**.

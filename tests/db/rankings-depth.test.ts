@@ -1,0 +1,450 @@
+// Data depth of the rankings read model on a real RLS database: element
+// types, feature hosts and page 1 from the same purchase, the new table
+// columns and every new read (docs/rankings-read.md, "Data depth").
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { addReading, importKeywords } from '@crawlfoundry/core'
+import { rankingService } from '@crawlfoundry/core/rankings'
+import type { ImportKeywords, Results } from '@crawlfoundry/contracts/keywords'
+import { exampleRates } from '../keyword-orders.ts'
+import { setup } from '../setup.ts'
+
+const day = 86400000
+const today = Math.floor(Date.now() / day)
+const iso = (n: number) => new Date(n * day).toISOString().slice(0, 10)
+const at = (n: number, hour = 6) => n * day + hour * 3600000
+const page = (path: string) => `https://garten.example/${path}`
+const code = async (run: () => Promise<unknown>) => {
+  try {
+    await run()
+    return 'ok'
+  } catch (error) {
+    return (error as { code?: string }).code ?? String(error)
+  }
+}
+// A full result list with own pages at the given organic positions.
+function serp(own: Record<number, string>, extra: Partial<Results> = {}): Results {
+  const results = []
+  for (let organic = 1; organic <= 100; organic++)
+    results.push({
+      absolute: organic,
+      organic,
+      url: own[organic] ?? `https://www.rival${organic}.example/${organic}`,
+      title: organic <= 20 ? `Titel ${organic}` : null,
+    })
+  return { depth: 100, results, ...extra }
+}
+
+await test('rankings data depth', async (suite) => {
+  await using t = await setup()
+  const { a, b, org, customerA, owner, reader, other } = t.fixture
+  const service = rankingService(t.app, exampleRates())
+  const [rosen, rasen, hecke, baum, teich] = (
+    await importKeywords(t.app, owner, a, {
+      entries: [
+        { phrase: 'Rosen schneiden', topic: 'Pflege' },
+        { phrase: 'Rasen düngen', topic: null },
+        { phrase: 'Hecke pflanzen', topic: null },
+        { phrase: 'Baum fällen', topic: null },
+        { phrase: 'Teich anlegen', topic: null },
+      ],
+      tracked: true,
+      maximumCents: 0,
+      source: 'manual',
+      list: 'Kern',
+      market: 'DE',
+      language: 'de',
+      engine: 'google',
+      device: 'desktop',
+      location: null,
+    } satisfies ImportKeywords)
+  ).ids
+  assert.ok(rosen && rasen && hecke && baum && teich)
+  const read = (id: string, observedAt: number, value: Results) =>
+    addReading(t.app, owner, a, {
+      id: id as never,
+      reading: { kind: 'serp', source: 'manual', costCents: 0, observedAt, value },
+    })
+  const metrics = (id: string, volume: number, cpc: { minor: number; currency: 'EUR' } | null) =>
+    addReading(t.app, owner, a, {
+      id: id as never,
+      reading: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt: at(today - 30),
+        value: { volume, difficulty: null, competition: null, cpc, intent: null, trend: [] },
+      },
+    })
+  await metrics(rosen, 1000, { minor: 120, currency: 'EUR' })
+  await metrics(hecke, 500, null)
+  await service.addCompetitor(owner, a, { domain: 'rival1.example' })
+  // Rosen: 4 → 15, AI overview and snippet appear. Rasen changes its page
+  // and was measured before types were stored. Hecke ranks with two pages.
+  // Baum is not found, a local pack shows another host.
+  await read(rosen, at(today - 10), serp({ 4: page('rosen') }, { types: ['people_also_ask'] }))
+  await read(
+    rosen,
+    at(today - 1),
+    serp(
+      { 15: page('rosen') },
+      {
+        features: { ai: 'own', snippet: 'other', local: 'absent' },
+        types: ['ai_overview', 'featured_snippet', 'people_also_ask'],
+        hosts: { ai: ['garten.example', 'rival1.example'], snippet: ['rival2.example'] },
+        page: [
+          {
+            type: 'ai_overview',
+            absolute: 1,
+            organic: null,
+            title: null,
+            url: null,
+            host: null,
+            text: 'Antwort',
+          },
+          {
+            type: 'organic',
+            absolute: 2,
+            organic: 1,
+            title: 'Titel 1',
+            url: 'https://www.rival1.example/1',
+            host: 'www.rival1.example',
+            text: 'Snippet',
+          },
+          {
+            type: 'organic',
+            absolute: 3,
+            organic: 2,
+            title: '<b>Titel</b>',
+            url: page('rosen'),
+            host: 'garten.example',
+            text: null,
+          },
+        ],
+      },
+    ),
+  )
+  await read(rasen, at(today - 10), serp({ 3: page('rasen') }))
+  await read(rasen, at(today - 1), serp({ 3: page('rasen-neu') }, { types: ['images'] }))
+  await read(hecke, at(today - 1), serp({ 2: page('hecke'), 5: page('hecke-schnitt') }, { types: [] }))
+  await read(
+    baum,
+    at(today - 1),
+    serp(
+      {},
+      { types: ['local_pack'], hosts: { local: ['rival3.example'] }, features: { local: 'other' } },
+    ),
+  )
+  const period = { from: iso(today - 13), to: iso(today) }
+  const base = { period, filter: {} }
+
+  await suite.test('page 1 leaves the reading and only the newest one stays', async () => {
+    const stored = await t.admin.query<{ kept: number }>(
+      `SELECT count(*) FILTER (WHERE value ? 'page')::int AS kept FROM data.keyword_reading WHERE kind='serp'`,
+    )
+    assert.equal(stored.rows[0]?.kept, 0)
+    const pages = await t.admin.query('SELECT keyword_id,observed_at FROM data.rank_serp_page')
+    assert.deepEqual(pages.rows, [{ keyword_id: rosen, observed_at: String(at(today - 1)) }])
+    const hosts = await t.admin.query<{ feature: string; host: string }>(
+      'SELECT feature,host FROM data.rank_feature_hit WHERE keyword_id=$1 ORDER BY feature,host',
+      [rosen],
+    )
+    assert.deepEqual(
+      hosts.rows.map((r) => `${r.feature}:${r.host}`),
+      ['ai:garten.example', 'ai:rival1.example', 'snippet:rival2.example'],
+    )
+  })
+
+  await suite.test('summary and table carry demand, clicks, CPC and element types', async () => {
+    const summary = await service.summary(owner, a, base)
+    assert.equal(summary.current.nearTop10, 1)
+    // Hecke at 2 with 500 searches: 500 x 15.8 % = 79. Rosen at 15 gets none.
+    assert.equal(summary.current.estimatedClicks, 79)
+    assert.deepEqual(summary.current.demand, {
+      pos1_3: 500,
+      pos4_10: 0,
+      pos11_20: 1000,
+      pos21_100: 0,
+      notFound: 0,
+      unknownVolume: 2,
+    })
+    const timeline = await service.timeline(owner, a, base)
+    assert.equal(timeline.points.at(-1)?.estimatedClicks, 79)
+    const table = await service.table(owner, a, { ...base, sort: 'traffic', desc: true })
+    assert.equal(table.items[0]?.id, hecke)
+    const row = (id: string) => table.items.find((r) => r.id === id)
+    assert.deepEqual(row(rosen)?.cpc, { minor: 120, currency: 'EUR' })
+    assert.equal(row(rosen)?.traffic, 0)
+    assert.equal(row(hecke)?.traffic, 79)
+    assert.deepEqual(row(rosen)?.serp, ['ai_overview', 'featured_snippet', 'people_also_ask'])
+    assert.deepEqual(row(hecke)?.serp, [])
+    assert.equal(row(teich)?.traffic, null)
+    // Rasen before the types were stored stays unknown, never empty.
+    const old = await service.table(owner, a, {
+      period: { from: iso(today - 13), to: iso(today - 5) },
+      filter: {},
+    })
+    assert.equal(old.items.find((r) => r.id === rasen)?.serp, null)
+    const byCpc = await service.table(owner, a, { ...base, sort: 'cpc', desc: true })
+    assert.equal(byCpc.items[0]?.id, rosen)
+  })
+
+  await suite.test('heatmap columns are measurement days', async () => {
+    const heat = await service.heatmap(owner, a, { ...base, sort: 'phrase', pageSize: 25 })
+    assert.deepEqual(heat.columns, [
+      { from: iso(today - 10), to: iso(today - 10) },
+      { from: iso(today - 1), to: iso(today - 1) },
+    ])
+    assert.equal(heat.total, 5)
+    const cells = (id: string) => heat.rows.find((r) => r.id === id)?.cells
+    assert.deepEqual(cells(rosen), [
+      { position: 4, depth: 100, class: 'top10' },
+      { position: 15, depth: 100, class: 'top20' },
+    ])
+    assert.deepEqual(cells(baum), [null, { position: null, depth: 100, class: 'notFound' }])
+    assert.deepEqual(cells(teich), [null, null])
+    // Rasen ranks with another page on the second day.
+    assert.deepEqual(heat.rows.find((r) => r.id === rasen)?.urls, [
+      { url: page('rasen'), changed: false },
+      { url: page('rasen-neu'), changed: true },
+    ])
+    assert.deepEqual(heat.rows.find((r) => r.id === baum)?.urls, [null, { url: null, changed: false }])
+  })
+
+  await suite.test('scatter plots measured keywords with a volume', async () => {
+    const plot = await service.scatter(owner, a, base)
+    assert.equal(plot.aggregated, false)
+    assert.equal(plot.plotted, 2)
+    assert.equal(plot.withoutVolume, 2)
+    assert.deepEqual(
+      plot.points.map((p) => [p.keyword?.id, p.position, p.volume]).sort(),
+      [
+        [hecke, 2, 500],
+        [rosen, 15, 1000],
+      ].sort(),
+    )
+  })
+
+  await suite.test('pages, directories, topics and lists', async () => {
+    const pages = await service.groups(owner, a, { ...base, by: 'page', sort: 'name' })
+    assert.deepEqual(
+      pages.items.map((g) => g.name),
+      [page('hecke'), page('rasen-neu'), page('rosen')],
+    )
+    const rose = pages.items.find((g) => g.name === page('rosen'))
+    assert.equal(rose?.averagePosition, 15)
+    assert.equal(rose?.change, -11)
+    assert.equal(rose?.traffic, 0)
+    assert.deepEqual(rose?.best, { phrase: 'Rosen schneiden', position: 15 })
+    assert.equal(pages.items.find((g) => g.name === page('hecke'))?.conflicts, 1)
+    assert.deepEqual(rose?.distribution, {
+      top3: 0,
+      top10: 0,
+      top20: 1,
+      top100: 0,
+      notFound: 0,
+      beyond: 0,
+    })
+    const dirs = await service.groups(owner, a, { ...base, by: 'directory' })
+    assert.deepEqual(
+      dirs.items.map((g) => [g.name, g.keywords, g.pages]),
+      [['garten.example/', 3, 3]],
+    )
+    const topics = await service.groups(owner, a, { ...base, by: 'topic', sort: 'name' })
+    assert.deepEqual(
+      topics.items.map((g) => [g.name, g.keywords]),
+      [
+        ['Pflege', 1],
+        [null, 3],
+      ],
+    )
+    assert.equal(topics.items[1]?.distribution.notFound, 1)
+    const lists = await service.groups(owner, a, { ...base, by: 'list' })
+    assert.deepEqual(
+      lists.items.map((g) => [g.name, g.keywords]),
+      [['Kern', 4]],
+    )
+  })
+
+  await suite.test('cannibalization: several own pages or a page change', async () => {
+    const result = await service.cannibalization(owner, a, base)
+    assert.deepEqual([result.measured, result.keywords, result.switches, result.share], [4, 2, 1, 50])
+    assert.equal(result.pages, 4)
+    const hedge = result.items.find((i) => i.id === hecke)
+    assert.deepEqual(hedge?.urls, [
+      { url: page('hecke'), position: 2 },
+      { url: page('hecke-schnitt'), position: 5 },
+    ])
+    const lawn = result.items.find((i) => i.id === rasen)
+    assert.deepEqual(lawn?.switches, [
+      { day: iso(today - 1), from: page('rasen'), to: page('rasen-neu') },
+    ])
+    assert.deepEqual(lawn?.band, [
+      { from: iso(today - 10), to: iso(today - 10), url: page('rasen') },
+      { from: iso(today - 1), to: iso(today - 1), url: page('rasen-neu') },
+    ])
+  })
+
+  await suite.test('competitor overlap, counters and the comparison grid', async () => {
+    const overlap = await service.overlap(owner, a, { ...base, pageSize: 100 })
+    assert.equal(overlap.sample, 4)
+    const rival = overlap.items.find((h) => h.host === 'rival1.example')
+    // Rival 1 is first everywhere: ahead wherever the website ranks, alone for Baum.
+    assert.equal(rival?.fixed, true)
+    assert.equal(rival?.only, 1)
+    assert.equal(rival?.shared, 3)
+    assert.equal(rival?.ahead, 3)
+    assert.equal(rival?.behind, 0)
+    assert.equal(rival?.top3, 4)
+    assert.equal(rival?.aiCitations, 1)
+    assert.equal(overlap.items.find((h) => h.host === 'rival2.example')?.snippets, 1)
+    assert.ok(!overlap.items.some((h) => h.host === 'garten.example'))
+    const grid = await service.competitorHeatmap(owner, a, { ...base, sort: 'phrase' })
+    assert.deepEqual(grid.hosts, ['rival1.example'])
+    const row = grid.rows.find((r) => r.id === rosen)
+    assert.deepEqual(row?.own, { position: 15, depth: 100, class: 'top20' })
+    assert.deepEqual(row?.cells, [{ position: 1, depth: 100, class: 'top3' }])
+    assert.deepEqual(grid.rows.find((r) => r.id === teich)?.cells, [null])
+    // Rival 1 is first in every list: behind three times, alone once.
+    assert.deepEqual(grid.relations, { ahead: 0, behind: 3, onlyThem: 1, onlyUs: 0 })
+    assert.equal(row?.volume, 1000)
+    assert.equal(row?.relation, 'behind')
+    const alone = await service.competitorHeatmap(owner, a, { ...base, relation: 'onlyThem' })
+    assert.deepEqual([alone.total, alone.rows.map((r) => r.id)], [1, [baum]])
+    assert.deepEqual(alone.relations, grid.relations)
+  })
+
+  await suite.test('result pages: landscape, owners and changes', async () => {
+    const overview = await service.serp(owner, a, base)
+    assert.deepEqual([overview.analyzed, overview.unknown], [4, 0])
+    assert.equal(overview.ownAiCitations, 1)
+    assert.equal(overview.changes, 2)
+    const feature = (type: string) => overview.features.find((f) => f.type === type)
+    assert.deepEqual(feature('ai_overview'), {
+      type: 'ai_overview',
+      keywords: 1,
+      share: 25,
+      owners: { own: 1, competitor: 0, other: 0, unknown: 0 },
+      hosts: [
+        { host: 'garten.example', keywords: 1, owner: 'own' },
+        { host: 'rival1.example', keywords: 1, owner: 'competitor' },
+      ],
+    })
+    assert.equal(feature('images')?.hosts, null)
+    assert.deepEqual(feature('featured_snippet')?.owners, {
+      own: 0,
+      competitor: 0,
+      other: 1,
+      unknown: 0,
+    })
+    assert.deepEqual(feature('local_pack')?.owners, { own: 0, competitor: 0, other: 1, unknown: 0 })
+    assert.equal(feature('images')?.share, 25)
+    assert.equal(feature('people_also_ask')?.keywords, 1)
+    const ai = await service.serpKeywords(owner, a, { ...base, type: 'ai_overview' })
+    assert.deepEqual(
+      ai.items.map((i) => i.id),
+      [rosen],
+    )
+    assert.deepEqual(
+      ai.items[0]?.owners.find((o) => o.feature === 'ai'),
+      {
+        feature: 'ai',
+        owner: 'own',
+        hosts: ['garten.example', 'rival1.example'],
+      },
+    )
+    const changed = await service.serpKeywords(owner, a, { ...base, changed: true })
+    assert.deepEqual(
+      changed.items.map((i) => i.id),
+      [rosen],
+    )
+    assert.equal(changed.items[0]?.volume, 1000)
+    assert.deepEqual(changed.items[0]?.added, ['ai_overview', 'featured_snippet'])
+    assert.deepEqual(changed.items[0]?.removed, [])
+    assert.deepEqual(changed.items[0]?.changes, [
+      { day: iso(today - 1), type: 'ai_overview', change: 'added' },
+      { day: iso(today - 1), type: 'featured_snippet', change: 'added' },
+    ])
+  })
+
+  await suite.test('page 1 of the newest measurement', async () => {
+    const first = await service.serpPage(owner, a, rosen)
+    assert.equal(first.measuredAt, at(today - 1))
+    assert.equal(first.source, 'provider')
+    assert.deepEqual(
+      first.items.map((i) => [i.type, i.owner]),
+      [
+        ['ai_overview', 'unknown'],
+        ['organic', 'competitor'],
+        ['organic', 'own'],
+      ],
+    )
+    assert.equal(first.items[2]?.title, '<b>Titel</b>')
+    const none = await service.serpPage(owner, a, hecke)
+    assert.deepEqual([none.measuredAt, none.items], [null, []])
+  })
+
+  await suite.test('keywords of a measurement order', async () => {
+    const order = randomUUID()
+    const items = [rosen, teich].map((id) => ({ id, version: 0, unit: id, measuredAt: null }))
+    await t.admin.query(
+      `INSERT INTO jobs.keyword_order(id,workspace_id,organization_id,customer_id,epoch,actor,
+        session_hash,access_stamp,modules_stamp,scope_key,plan,state,price,price_version,exposure,
+        created_at,expires_at,accepted_at,generation,settled_at,charged)
+       VALUES ($1,$2,$3,$4,$5,$6,repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),$7,'partial',
+        5,1,1,$8::bigint,$8::bigint+300000,$8::bigint,3,$8::bigint+600000,3)`,
+      [
+        order,
+        a,
+        org,
+        customerA,
+        t.epoch,
+        owner.subject,
+        { quote: { kind: 'tracking', depth: 100, items } },
+        at(today - 1, 5),
+      ],
+    )
+    const result = await service.orderKeywords(reader, a, order)
+    assert.equal(result.depth, 100)
+    assert.deepEqual(
+      result.items.map((i) => [i.id, i.state, i.position]),
+      [
+        [rosen, 'delivered', 15],
+        [teich, 'missing', null],
+      ],
+    )
+    assert.equal(await code(() => service.orderKeywords(owner, b, order)), 'not_found')
+    assert.equal(await code(() => service.orderKeywords(other, a, order)), 'not_found')
+  })
+
+  await suite.test('readers see every read, other tenants none', async () => {
+    assert.equal((await service.serp(reader, a, base)).analyzed, 4)
+    for (const run of [
+      () => service.heatmap(other, a, base),
+      () => service.scatter(other, a, base),
+      () => service.groups(other, a, { ...base, by: 'page' }),
+      () => service.cannibalization(other, a, base),
+      () => service.overlap(other, a, base),
+      () => service.competitorHeatmap(other, a, base),
+      () => service.serp(other, a, base),
+      () => service.serpKeywords(other, a, base),
+      () => service.serpPage(other, a, rosen),
+    ])
+      assert.equal(await code(run), 'not_found')
+    assert.equal(await code(() => service.serpPage(owner, b, rosen)), 'not_found')
+  })
+
+  await suite.test('an older reading never replaces a newer page 1', async () => {
+    await read(rosen, at(today - 2), serp({ 9: page('rosen') }, { page: [pageItem()] }))
+    const after = await t.admin.query<{ observed_at: string }>(
+      'SELECT observed_at FROM data.rank_serp_page WHERE keyword_id=$1',
+      [rosen],
+    )
+    assert.equal(after.rows[0]?.observed_at, String(at(today - 1)))
+  })
+})
+
+function pageItem() {
+  return { type: 'organic', absolute: 1, organic: 1, title: 'Alt', url: null, host: null, text: null }
+}

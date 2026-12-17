@@ -18,7 +18,7 @@ await test('first daily cap binds today’s open holds, serialized edits and sub
   const who = { ...owner, expectedAccess: (await info()).accessRevision }
   const set = (revision: number, maximumCents: number) =>
     service.change(who, org, { revision, change: { action: 'dailyLimit', maximumCents } })
-  const daily = async () => (await service.funds(who, org)).limits[0]
+  const daily = async () => (await service.funds(who, org)).limits.find((l) => l.period === 'daily')
   const before = await info()
   const { operationId } = await startAudit(t.app, owner, a, randomUUID(), standard, euro)
   await assert.rejects(set(before.revision, 99), { code: 'limit_reached' })

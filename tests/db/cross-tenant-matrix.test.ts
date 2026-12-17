@@ -317,9 +317,7 @@ await test('cross-tenant matrix: foreign org, foreign site within agency, object
     )
     await denied('owner → discovery run 1 of a through b', () => discovery.get(ownerA, b, 1))
     await denied('editor → discovery runs of b', () => discovery.list(editor, b))
-    await denied('reader → discovery budget change on a', () =>
-      discovery.setBudget(reader, a, { monthlyCents: 100000, version: 0 }),
-    )
+    await denied('reader → delete discovery run a/1', () => discovery.remove(reader, a, 1))
     await denied('other → discovery budget of agency org', () => discovery.budget(otherC, a))
 
     // Every case ran. A foreign and a random run ID give the same denial.

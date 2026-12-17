@@ -11,6 +11,10 @@ export function euro(cents: number, locale: Locale) {
     .join('')
 }
 
+// Provider cost on the operator's own access: nothing spent shows a dash, not 0,00 €.
+export const cost = (cents: number | null | undefined, locale: Locale) =>
+  cents ? euro(cents, locale) : '–'
+
 export const decimal = (value: string, locale: Locale) =>
   locale === 'de' ? value.replace('.', ',') : value
 export const usd = (value: string, locale: Locale) => decimal(value, locale) + ' USD'

@@ -149,9 +149,6 @@ import {
   type CreateListInput,
   DeleteListResult,
   DeleteSavedViewResult,
-  SuggestionStatus,
-  Suggestions,
-  type SuggestionQuery,
   Detail,
   Library,
   KeywordLists,
@@ -177,21 +174,12 @@ import {
   type UpdateListInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
-  type OrderId,
   KeywordQuote,
   KeywordOrder,
   KeywordOrders,
   type ConfirmOrder,
   type QuoteRequest,
 } from '@crawlfoundry/contracts/keyword-orders'
-import {
-  RankCampaigns,
-  RankCampaign,
-  RankHistory,
-  type CampaignCommand,
-  CampaignMatrix,
-  type CampaignWindow,
-} from '@crawlfoundry/contracts/rank-campaigns'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import type { SettingsApi } from '@crawlfoundry/server/settings'
 import type { SessionApi } from '@crawlfoundry/server/session'
@@ -635,11 +623,6 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     modules: (signal: AbortSignal) =>
       read(settings.modules.$get({ param }, { init: { signal } }), Modules),
     toggleModule: (json: Toggle) => read(settings.modules.$post({ param, json }), Modules),
-    suggestionStatus: (signal: AbortSignal) =>
-      read(terms.suggestions.$get({ param }, { init: { signal } }), SuggestionStatus),
-    suggest: (json: SuggestionQuery) => read(terms.suggest.$post({ param, json }), Suggestions),
-    suggestQuestions: (json: SuggestionQuery) =>
-      read(terms['suggest-questions'].$post({ param, json }), Suggestions),
     compare: (json: ComparisonQuery, signal: AbortSignal) =>
       read(terms.compare.$post({ param, json }, { init: { signal } }), Comparison),
     contentRankings: (auditId: AuditId, urlId: UrlId, signal: AbortSignal) =>
@@ -650,26 +633,6 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         ContentRankings,
       ),
-    rankCampaigns: (page: number, signal: AbortSignal) =>
-      read(
-        terms.campaigns.page[':page'].$get(
-          { param: { ...param, page: String(page) } },
-          { init: { signal } },
-        ),
-        RankCampaigns,
-      ),
-    rankHistory: (id: OrderId, signal: AbortSignal) =>
-      read(
-        terms.campaigns[':id'].runs.$get({ param: { ...param, id } }, { init: { signal } }),
-        RankHistory,
-      ),
-    campaignMatrix: (id: OrderId, json: CampaignWindow, signal: AbortSignal) =>
-      read(
-        terms.campaigns[':id'].matrix.$post({ param: { ...param, id }, json }, { init: { signal } }),
-        CampaignMatrix,
-      ),
-    changeCampaign: (json: CampaignCommand) =>
-      read(terms.campaigns.$post({ param, json }), RankCampaign),
     keywordOrders: (signal: AbortSignal) =>
       read(terms.orders.$get({ param }, { init: { signal } }), KeywordOrders),
     keywordQuote: (json: QuoteRequest) => read(terms.quotes.$post({ param, json }), KeywordQuote),

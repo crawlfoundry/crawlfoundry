@@ -61,6 +61,7 @@ export const fundsMessages = {
   fundsSlice: ['{start}–{end} von {count}', '{start}–{end} of {count}'],
   fundsLimits: ['Verbrauchsgrenzen', 'Usage limits'],
   fundsDaily: ['Heute (UTC)', 'Today (UTC)'],
+  fundsMonthly: ['Dieser Monat', 'This month'],
   fundsParallel: ['Gleichzeitig', 'Concurrent'],
   fundsLifetime: ['Gesamt', 'All time'],
   fundsPages: ['Seiten', 'Pages'],

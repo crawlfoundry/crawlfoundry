@@ -2,33 +2,26 @@
 
 Einmalige Prüfung und Zeitplan sind getrennte Entscheidungen. Ein Import, das Beobachten eines Keywords und das Öffnen gespeicherter Suchergebnisse lösen keinen Einkauf aus. In der Standardinstallation bleiben automatische Abrufe ausgeschaltet. Die Tests verwenden simulierte Antworten und Preise. Echte Zeitpläne erfordern im Eigenbetrieb ein freigegebenes [DataForSEO-Konto](../market-supplier.md#deutsch) mit aktivierten Keywords.
 
-Öffne die [SERP-Merkmale](rank-features.md), um für eine gespeicherte Messung die Quellen von KI-Übersichten, Snippets und lokalen Ergebnissen zu prüfen.
+Wiederkehrende Ranking-Prüfungen laufen als gemeinsamer Zeitplan, wie Audits und Berichte. Alle Zeitpläne der Website stehen unter **Geplant**. Öffne die [SERP-Merkmale](rank-features.md), um für eine gespeicherte Messung die Quellen von KI-Übersichten, Snippets und lokalen Ergebnissen zu prüfen.
 
 ## Zeitplan einrichten
 
-1. Wähle unter **Rankings** die beobachteten Keywords einer Website. Alle müssen zu demselben Land, derselben Sprache und demselben Gerät gehören. Die Auswahl bezieht sich auf die Google-Suche ohne Ortszusatz.
-2. Öffne **Daten abrufen** und prüfe das Angebot für eine frische Positionsmessung bis Platz 10 oder 100. Sind bereits Abrufe für dieselben Begriffe offen, warte auf deren Abschluss.
-3. Wähle **Zeitplan einrichten**. Gib dem Plan einen Namen, wähle täglich, wöchentlich oder monatlich und begrenze ihn auf 1 bis 366 Termine. Der erste Termin kann sofort oder in den nächsten 90 Tagen liegen. Alle Zeiten gelten in UTC.
-4. Prüfe Ziel, Zahler, Laufzeit des Tarifs, Kosten je Termin und Obergrenze für den gesamten Plan. Bestätige erst dann den Zeitplan. Damit ist das Angebot verbraucht. Über dasselbe Angebot kann keine zusätzliche Einzelprüfung ausgelöst werden.
+1. Wähle unter **Rankings** beobachtete Keywords eines Landes, einer Sprache und eines Geräts. Keywords mit einem benannten Ort wie `Munich,Bavaria,Germany` werden dort gemessen.
+2. Öffne **Daten abrufen** und prüfe den Preis für eine frische Top-10- oder Top-100-Prüfung.
+3. Wähle **Zeitplan einrichten**. Der Zeitplan-Dialog öffnet sich mit deinen Keywords, der Tiefe und dem Preis einer Prüfung als Obergrenze je Lauf.
+4. Wähle Rhythmus, Uhrzeit und Zeitzone. Lege die **Obergrenze je Lauf** und die **Obergrenze je Monat** fest. Beide sind Pflicht und halten einen Lauf auf, der mehr kosten würde.
+5. Setze bei Bedarf **Endet am**. Der letzte Lauf findet an diesem Tag statt. Ohne Enddatum läuft der Zeitplan, bis du ihn pausierst oder löschst.
 
-Monatspläne behalten den ursprünglichen Kalendertag. Ein Plan ab 31. Januar läuft beispielsweise am letzten Februartag und danach am 31. März. Beginnt die Auftragsvergabe mehr als fünf Minuten nach dem Termin, entfällt dieser ohne Kosten. Solange ein früherer Auftrag noch läuft, wartet die Vergabe.
+Ein Zeitplan kann auch alle beobachteten Keywords, die markierten oder ein Schlagwort messen, auf Wunsch nur ein Gerät oder ein Land. Jeder Lauf misst jedes Keyword der Auswahl, auch lokale. Ein Auftrag fasst bis zu 100 Keywords, eine größere Auswahl wird zu mehreren Aufträgen desselben Laufs. Der Lauf startet nur, wenn alle zusammen in die Obergrenzen passen, und bucht, was alle zusammen gekostet haben.
 
-## Was ein Termin bedeutet
+## Läufe, Lücken und Kosten
 
-Unter **Zeitpläne** siehst du die angenommenen Aufträge und ihre Ergebnisse. Jeder angenommene Auftrag belegt einen Termin, auch bei Teillieferung oder Fehler. Nur bestätigte Leistungen werden nach den Bedingungen des Angebots abgerechnet. Offene Reservierungen und die Zahl gelieferter Ergebnisse sind getrennt zu prüfen. Aus einem fehlenden Ergebnis folgt kein Rankingverlust.
+Es gelten die Rechte und Budgets der Person, die den Zeitplan angelegt hat. Ein Lauf, der eine Obergrenze, das Guthaben oder ein Tageslimit überschreiten würde, startet nicht und nennt den Grund. **Jetzt ausführen** startet einen zusätzlichen Lauf und lässt den geplanten Termin unverändert. Ein Termin, der während eines Ausfalls verpasst wurde, erscheint als Lücke, und der Zeitplan läuft ab dem letzten fälligen Termin weiter. Verpasste Termine werden nie einzeln nachgeholt. Eine fehlende Messung belegt keinen Ranking-Verlust.
 
-Die Berechtigung gilt für genau diese Auswahl, Website, Organisation, Kostenstelle und Preisversion. Sie bleibt nach dem Abmelden erhalten. Ein Wechsel der Rechte, der Website-Zuordnung, der Quelle oder des Tarifs kann die Ausführung sperren. Endet die Beobachtung eines geplanten Keywords, ist der Plan gesperrt, bis du das Keyword entfernst.
+## Beenden und wieder aktivieren
 
-## Keywords ändern
+Nach seinem Enddatum zeigt ein Zeitplan **Beendet** und startet keine Läufe mehr, weder geplant noch von Hand. Seine Läufe und Messungen bleiben erhalten. Wähle **Wieder aktivieren** und setze ein neues Enddatum oder keines, um weiterzumachen. Ein Enddatum muss in der Zukunft liegen.
 
-Die ursprünglich freigebende Person kann über **Keywords bearbeiten** die Auswahl ändern, solange kein Termin in Arbeit ist. Ein Plan umfasst bis zu 100 beobachtete Keywords desselben Markts. Prüfe den Preis für die neue Auswahl. Beim Hinzufügen siehst du den Mehrbetrag je Termin und den neuen Höchstbetrag und musst beides bestätigen. Das Entfernen senkt den Höchstbetrag und braucht keine weitere Bestätigung. Die Änderung gilt ab dem nächsten noch nicht zugelassenen Termin. Bereits zugelassene Termine behalten Auswahl und Preis. Messwerte entfernter Keywords bleiben im Verlauf. Entfernst du ein gesperrtes Keyword, wird der Plan pausiert, bis du ihn fortsetzt.
+## Frühere Ranking-Kampagnen
 
-## Eine Messung nachschlagen
-
-Öffne einen Zeitplan. Du kannst bis zu zwölf angenommene Aufträge auf einmal vergleichen. Der Zeitraum im Kopf der Anwendung begrenzt die angezeigten Termine. Eine leere Zelle bedeutet, dass ein Beleg fehlt. Daraus lässt sich keine Position außerhalb der Prüftiefe ableiten. Öffne eine Position, um die damalige Zielseite und die Treffer des betreffenden Auftrags zu prüfen. Das funktioniert auch nach einem URL-Wechsel. Der [Rankingverlauf](rank-trends.md) fasst seine Vergleiche nach UTC-Tagen zusammen.
-
-## Pausieren und beenden
-
-Berechtigte Verwalter können einen Plan pausieren oder beenden. Ohne gültige Freigabe beginnt kein weiterer Abruf. Bereits gesendete Anfragen können beim Anbieter noch Kosten verursachen. Nur die ursprünglich freigebende Person darf einen zulässigen pausierten Plan nach erneuter Bestätigung fortsetzen. Die bisherige Obergrenze bleibt erhalten. Der nächste zukünftige Termin gilt. Bei geänderten Berechtigungen oder Preisen ist ein neues Angebot erforderlich.
-
-Bei einer Budgetsperre zuerst verfügbares Guthaben und Grenzen prüfen. Bei einem Konflikt mit einer laufenden Prüfung zuerst den offenen Auftrag klären. Ein beendeter Plan kann nicht fortgesetzt werden.
+Ranking-Kampagnen mit einem Gesamtbetrag für eine Anzahl von Prüfungen gibt es nicht mehr. Das Update macht aus jeder laufenden oder pausierten Kampagne einen Ranking-Zeitplan mit denselben Keywords, derselben Tiefe, demselben Rhythmus und derselben Uhrzeit in UTC. Der Preis einer Prüfung wird zur Obergrenze je Lauf, die verbleibenden Prüfungen eines Monats zur Obergrenze je Monat und der Tag der letzten verbleibenden Prüfung zum Enddatum. Eine schon zugelassene, aber noch nicht versendete Prüfung wird nicht versendet, ihre Reservierung wird freigegeben. Gemessene Prüfungen bleiben im Ranking-Verlauf.

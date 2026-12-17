@@ -14,3 +14,14 @@ export function decimal(value: bigint, divisor: bigint = scale) {
     .replace(/0+$/, '')
   return String(value / divisor) + (fraction ? '.' + fraction : '')
 }
+
+// Exact EUR of a USD amount at a stored rate, rounded up to 10 decimals (the
+// precision of stored provider costs). Cents are rounded once per order.
+export function eurOfUsd(usd: string, eurPerUsd: string) {
+  const exact = units(usd) * units(eurPerUsd)
+  const step = scale * 10n ** 8n
+  return decimal((exact + step - 1n) / step, 10n ** 10n)
+}
+export function eurOfCents(cents: number) {
+  return decimal(BigInt(cents), 100n)
+}

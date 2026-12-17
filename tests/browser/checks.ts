@@ -3,6 +3,11 @@ import type { Page } from 'playwright'
 import { AxeBuilder } from '@axe-core/playwright'
 export async function verifyLayout(page: Page, name: string) {
   await page.evaluate(() => document.fonts.ready)
+  // Measure what is painted: a resize reaches ResizeObserver layouts (the page head's
+  // fit) only in the next rendering step, before anything is shown.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
   const metrics = await page.evaluate(() => {
     const root = document.documentElement
     const actions = document.querySelectorAll('.btn.primary').length

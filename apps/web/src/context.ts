@@ -6,7 +6,10 @@ import { StructuredType } from '@crawlfoundry/contracts/evidence'
 import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/orders'
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
 import { Market } from '@crawlfoundry/contracts/keywords'
+import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
+import { RankFlag, RankingSort, RankMeasurement, SerpType } from '@crawlfoundry/contracts/rankings'
+import { ranges } from './period-range.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
 import type { workspaceApi } from './api.ts'
@@ -68,7 +71,12 @@ export const searchSchema = z.object({
     .catch(undefined),
   auditExample: z.string().max(40).optional().catch('invalid'),
   // Rule set 13. The Site Audit's desktop view. Absent means mobile (ADR 0010).
-  device: z.enum(['desktop']).optional().catch(undefined),
+  // Rankings read it the other way round: absent means desktop.
+  device: z.enum(['desktop', 'mobile']).optional().catch(undefined),
+  // The product-wide period of a page head (period-range.ts) and the comparison
+  // with the previous period.
+  range: z.enum(ranges).optional().catch(undefined),
+  compare: z.literal('1').optional().catch(undefined),
   quelle: z.enum(['b', 'g', 'a']).optional().catch(undefined),
   ansicht: z
     .enum([
@@ -89,6 +97,10 @@ export const searchSchema = z.object({
       'links',
       'statistik',
       'vergleich',
+      'wettbewerber',
+      'messungen',
+      'keywords',
+      'suchergebnisse',
     ])
     .optional()
     .catch(undefined),
@@ -144,22 +156,112 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kwGoal: z.coerce.number().int().min(1).max(10).optional().catch(undefined),
-  kwMode: z.enum(['kwSimilar', 'kwQuestions', 'kwTopics']).optional().catch(undefined),
+  // Keyword research (keyword discovery): run number in the path, view and filters
+  // in the query (ADR 0010).
+  kwRun: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
+  kwList: z.enum(['questions', 'topics', 'ai']).optional().catch(undefined),
+  kwSort: CandidateSort.optional().catch(undefined),
+  kwAsc: z.literal('1').optional().catch(undefined),
+  kwText: z.string().max(400).optional().catch(undefined),
+  // Ranges "from-to" with either side open, lists comma separated.
+  kwOut: z.string().max(400).optional().catch(undefined),
+  kwVolume: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
+  kwDifficulty: z
+    .string()
+    .regex(/^\d{0,3}-\d{0,3}$/)
+    .optional()
+    .catch(undefined),
+  kwCpc: z
+    .string()
+    .regex(/^\d{0,9}-\d{0,9}$/)
+    .optional()
+    .catch(undefined),
+  kwWords: z
+    .string()
+    .regex(/^\d{0,2}-\d{0,2}$/)
+    .optional()
+    .catch(undefined),
+  kwIntent: z
+    .string()
+    .regex(/^[a-z,]{1,80}$/)
+    .optional()
+    .catch(undefined),
+  kwFrom: z
+    .string()
+    .regex(/^[a-z_,]{1,200}$/)
+    .optional()
+    .catch(undefined),
+  kwTopic: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional()
+    .catch(undefined),
+  kwWord: z.string().max(20).optional().catch(undefined),
+  kwShow: z.enum(['new', 'questions', 'easy', 'volume']).optional().catch(undefined),
+  // Only the rows one purchase delivered.
+  kwOrder: z.uuid().toLowerCase().optional().catch(undefined),
+  // AI searches: chosen model and prompt columns by their position.
+  kwModel: z
+    .string()
+    .regex(/^[0-9,]{1,40}$/)
+    .optional()
+    .catch(undefined),
+  kwPrompt: z
+    .string()
+    .regex(/^[0-9,]{1,80}$/)
+    .optional()
+    .catch(undefined),
+  kwSize: z.coerce
+    .number()
+    .pipe(z.union([z.literal(25), z.literal(50), z.literal(100)]))
+    .optional()
+    .catch(undefined),
   kwMarket: Market.shape.market.optional().catch(undefined),
   kwLanguage: Market.shape.language.optional().catch(undefined),
   kwDevice: Market.shape.device.optional().catch(undefined),
   kwLocation: Market.shape.location.unwrap().optional().catch(undefined),
-  rnView: z
-    .enum(['rnAll', 'kwRankHistory', 'rnPages', 'rnChecks', 'rnRivals'])
+  // Rankings table: quick filter, sort, page size and column filters (ADR 0010).
+  rkShow: z.enum(['top10', 'up', 'down', 'new', 'lost', 'flagged']).optional().catch(undefined),
+  rkSort: RankingSort.optional().catch(undefined),
+  rkSize: z.coerce
+    .number()
+    .pipe(z.union([z.literal(25), z.literal(50), z.literal(100)]))
     .optional()
     .catch(undefined),
-  rnGroup: z.enum(['url', 'topic', 'directory', 'multi', 'switch']).optional().catch(undefined),
+  // Several values of one column separated by "|", "~" stands for national or no topic.
+  rkTag: z.string().max(800).optional().catch(undefined),
+  rkUrl: z.string().max(200).optional().catch(undefined),
+  rkNoUrl: z.string().max(200).optional().catch(undefined),
+  rkPos: z
+    .string()
+    .regex(/^\d{0,3}-\d{0,3}$/)
+    .optional()
+    .catch(undefined),
+  rkDelta: z
+    .string()
+    .regex(/^(-?\d{1,2})?_(-?\d{1,2})?$/)
+    .optional()
+    .catch(undefined),
+  rkFlag: RankFlag.optional().catch(undefined),
+  rkMeasured: RankMeasurement.optional().catch(undefined),
+  rkLayout: z.enum(['heatmap', 'streuung']).optional().catch(undefined),
+  rkGroup: z.enum(['verzeichnisse', 'themen']).optional().catch(undefined),
+  rkGroupSort: z
+    .enum(['keywords', 'position', 'change', 'volume', 'traffic', 'name'])
+    .optional()
+    .catch(undefined),
+  rkCPage: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
+  rkFeature: SerpType.optional().catch(undefined),
+  rkChanged: z.literal('1').optional().catch(undefined),
+  rkPlace: z.string().max(800).optional().catch(undefined),
+  rkTopic: z.string().max(800).optional().catch(undefined),
   rnDepth: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
+  // Keyword database view, columns and filters.
   kwPage: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
-  kwSource: z
-    .enum(['library', 'search', 'landing', 'related', 'autocomplete', 'questions', 'audit'])
-    .optional()
-    .catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check']).optional().catch(undefined),
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
 })

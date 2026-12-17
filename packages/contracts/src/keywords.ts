@@ -1,8 +1,22 @@
 import { z } from 'zod'
 import { WorkspaceId, AuditId, UrlId, Revision, OrganizationId } from './access.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
-import { SerpFeatures, sameFeatures } from './rank-features-schema.ts'
-export { FeatureState, SerpFeatures, featureKeys, sameFeatures } from './rank-features-schema.ts'
+import {
+  FeatureHosts,
+  PageElement,
+  SerpFeatures,
+  SerpType,
+  sameFeatures,
+} from './rank-features-schema.ts'
+export {
+  FeatureHosts,
+  FeatureState,
+  PageElement,
+  SerpFeatures,
+  SerpType,
+  featureKeys,
+  sameFeatures,
+} from './rank-features-schema.ts'
 
 export const KeywordId = z.uuid().toLowerCase().brand<'Keyword'>()
 export type KeywordId = z.infer<typeof KeywordId>
@@ -29,6 +43,17 @@ export const SavedViewName = label(60)
 export type SavedViewName = z.infer<typeof SavedViewName>
 export const Priority = z.enum(['high', 'medium', 'low'])
 export type Priority = z.infer<typeof Priority>
+// Workflow stage of a keyword, the columns of the board. New keywords start in the backlog.
+export const KeywordStatus = z.enum(['backlog', 'researched', 'in_progress', 'published', 'archived'])
+export type KeywordStatus = z.infer<typeof KeywordStatus>
+// Free labels beside lists: a keyword carries at most tagLimit of them.
+export const TagName = label(40)
+export type TagName = z.infer<typeof TagName>
+export const tagLimit = 20
+// Rows per page of the keyword database.
+export const PageSize = z.union([z.literal(25), z.literal(50), z.literal(100)])
+export type PageSize = z.infer<typeof PageSize>
+export const largestPage = 100
 export const listLimit = 1000
 export const savedViewLimit = 100
 export const bulkLimit = 10000
@@ -85,7 +110,20 @@ export type Origin = z.infer<typeof Origin>
 export const ImportOrigin = Origin.exclude(['ideas'])
 export type ImportOrigin = z.infer<typeof ImportOrigin>
 export const KeywordInput = z.strictObject({ phrase: Phrase, topic: Description.nullable() })
-export const Criterion = z.enum(['phrase', 'volume', 'difficulty', 'position', 'priority', 'changed'])
+export const Criterion = z.enum([
+  'phrase',
+  'volume',
+  'difficulty',
+  'position',
+  'priority',
+  'changed',
+  'cpc',
+  'competition',
+  'intent',
+  'status',
+  'topic',
+  'created',
+])
 const time = z.int().min(946684800000).max(8640000000000000)
 const rankDepth = z.int().min(1).max(100)
 const count = z.int().min(0).max(10000000000)
@@ -95,7 +133,7 @@ export const Intent = z.enum(['informational', 'navigational', 'commercial', 'tr
 export type Intent = z.infer<typeof Intent>
 export const PositionBand = z.enum(['top3', 'pos4_10', 'pos11_20', 'pos21_plus', 'unranked'])
 export type PositionBand = z.infer<typeof PositionBand>
-export const MatrixAxis = z.enum(['intent', 'position'])
+export const MatrixAxis = z.enum(['intent', 'position', 'status'])
 export type MatrixAxis = z.infer<typeof MatrixAxis>
 export const ListCondition = z.union([
   z.strictObject({
@@ -133,7 +171,11 @@ export const ListCondition = z.union([
   z.strictObject({
     field: z.literal('intent'),
     operator: z.enum(['in', 'not_in']),
-    values: z.array(Intent).min(1).max(4).refine((v) => new Set(v).size === v.length),
+    values: z
+      .array(Intent)
+      .min(1)
+      .max(4)
+      .refine((v) => new Set(v).size === v.length),
   }),
   z.strictObject({
     field: z.literal('intent'),
@@ -142,7 +184,11 @@ export const ListCondition = z.union([
   z.strictObject({
     field: z.literal('origin'),
     operator: z.enum(['in', 'not_in']),
-    values: z.array(Origin).min(1).max(7).refine((v) => new Set(v).size === v.length),
+    values: z
+      .array(Origin)
+      .min(1)
+      .max(7)
+      .refine((v) => new Set(v).size === v.length),
   }),
 ])
 export type ListCondition = z.infer<typeof ListCondition>
@@ -179,9 +225,17 @@ const FilterFields = z.strictObject({
   device: Device.optional(),
   language: Market.shape.language.optional(),
   tracked: z.boolean().optional(),
+  status: KeywordStatus.optional(),
+  tag: TagName.optional(),
+  volumeMin: count.optional(),
+  volumeMax: count.optional(),
+  difficultyMin: percent.optional(),
+  difficultyMax: percent.optional(),
   order: Criterion,
   desc: z.boolean(),
   page: z.int().min(1).max(10000),
+  // Absent keeps the compact page of other views (pageSize).
+  size: PageSize.optional(),
 })
 const validFilter = (v: {
   daily?: true | undefined
@@ -191,14 +245,25 @@ const validFilter = (v: {
   listId?: ListId | undefined
   topic?: string | undefined
   topicState?: 'assigned' | 'unassigned' | undefined
+  volumeMin?: number | undefined
+  volumeMax?: number | undefined
+  difficultyMin?: number | undefined
+  difficultyMax?: number | undefined
 }) =>
   (!v.daily || v.tracked) &&
+  (v.volumeMin ?? 0) <= (v.volumeMax ?? Infinity) &&
+  (v.difficultyMin ?? 0) <= (v.difficultyMax ?? 100) &&
   (!v.rankDepth || v.daily) &&
   !(v.list && v.listId) &&
   !(v.topic && v.topicState === 'unassigned')
 export const Filter = FilterFields.refine(validFilter)
 export type Filter = z.infer<typeof Filter>
-export const BulkFilter = FilterFields.omit({ page: true, order: true, desc: true }).refine(validFilter)
+export const BulkFilter = FilterFields.omit({
+  page: true,
+  order: true,
+  desc: true,
+  size: true,
+}).refine(validFilter)
 export type BulkFilter = z.infer<typeof BulkFilter>
 export const Statistics = z
   .strictObject({
@@ -247,8 +312,28 @@ export const Result = z.strictObject({
 })
 export type Result = z.infer<typeof Result>
 const results = z.array(Result).min(1).max(100)
+// Public search phrases of the page: "people also ask" questions and related
+// searches. Readings before 2026-12 carry neither.
+const serpPhrases = z.array(label(200)).max(20).optional()
+// depth is the checked depth. Usually every organic position up to it is
+// listed. ended: the search engine had no more results, verified by the
+// provider (fewer pages crawled than ordered and settled at the lower cost),
+// so the list is complete up to depth with fewer organic results.
 export const Results = z
-  .strictObject({ depth: z.int().min(1).max(100), results, features: SerpFeatures.optional() })
+  .strictObject({
+    depth: z.int().min(1).max(100),
+    results,
+    ended: z.literal(true).optional(),
+    features: SerpFeatures.optional(),
+    // Every element type of the page and the hosts behind AI overview,
+    // featured snippet and local pack. Readings before 2026-12-18 carry neither.
+    types: z.array(SerpType).max(64).optional(),
+    hosts: FeatureHosts.optional(),
+    // Page 1 in order. Moved to data.rank_serp_page on insert, never kept in the reading.
+    page: z.array(PageElement).max(60).optional(),
+    questions: serpPhrases,
+    related: serpPhrases,
+  })
   .refine((v) => {
     let organic = 0,
       absolute = 0
@@ -257,7 +342,7 @@ export const Results = z
         return false
       absolute = result.absolute
     }
-    return organic === v.depth
+    return organic === v.depth || (v.ended === true && organic < v.depth)
   })
 export type Results = z.infer<typeof Results>
 const readingSource = z.enum(['file', 'manual', 'provider'])
@@ -285,6 +370,14 @@ export const ImportKeywords = Market.extend({
   source: ImportOrigin,
   list: ListName.nullable(),
   tracked: z.boolean(),
+  // Stage of newly saved keywords. Existing keywords keep theirs.
+  status: KeywordStatus.optional(),
+  // Tags added to every imported keyword, new or existing.
+  tags: z
+    .array(TagName)
+    .max(tagLimit)
+    .refine((v) => new Set(v).size === v.length)
+    .optional(),
   maximumCents: z.literal(0),
   entries: z
     .array(KeywordInput.extend({ metrics: metrics.optional() }))
@@ -302,6 +395,9 @@ export const Keyword = Market.extend({
   // Rows saved before origins were dated carry null.
   adoptedAt: time.nullable().optional(),
   lists: z.array(ListName).max(20),
+  // Rows read before the workflow existed carry neither. The server always sends both.
+  status: KeywordStatus.optional(),
+  tags: z.array(TagName).max(tagLimit).optional(),
   tracked: z.boolean(),
   createdAt: time,
   updatedAt: time,
@@ -314,6 +410,9 @@ export const KeywordChange = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('topic'), topic: Description.nullable() }),
   z.strictObject({ type: z.literal('targetPage'), targetPage: PublicPage.nullable() }),
   z.strictObject({ type: z.literal('priority'), priority: Priority.nullable() }),
+  z.strictObject({ type: z.literal('status'), status: KeywordStatus }),
+  z.strictObject({ type: z.literal('tag'), tag: TagName }),
+  z.strictObject({ type: z.literal('untag'), tag: TagName }),
   z.strictObject({ type: z.literal('track'), enabled: z.boolean() }),
   z.strictObject({ type: z.literal('delete'), confirmed: z.literal(true) }),
 ])
@@ -416,10 +515,39 @@ export const KeywordMatrix = z.strictObject({
   rows: z.array(MatrixRow).max(200),
 })
 export type KeywordMatrix = z.infer<typeof KeywordMatrix>
-export const ViewMode = z.enum(['table', 'matrix'])
+export const ViewMode = z.enum(['table', 'matrix', 'kanban'])
 export type ViewMode = z.infer<typeof ViewMode>
 export const ViewColumns = z.enum(['standard', 'potenzial', 'ranking'])
 export type ViewColumns = z.infer<typeof ViewColumns>
+// Columns a person can show in the keyword table. The keyword itself is always shown.
+export const LibraryColumn = z.enum([
+  'intent',
+  'volume',
+  'change',
+  'trend',
+  'difficulty',
+  'cpc',
+  'competition',
+  'potential',
+  'position',
+  'movement',
+  'ranks',
+  'url',
+  'status',
+  'tags',
+  'lists',
+  'topic',
+  'priority',
+  'targetPage',
+  'source',
+  'quality',
+  'measured',
+  'market',
+  'tracked',
+  'created',
+  'updated',
+])
+export type LibraryColumn = z.infer<typeof LibraryColumn>
 export const SavedViewState = z.strictObject({
   focus: FilterFields.shape.focus.optional(),
   url: FilterFields.shape.url.optional(),
@@ -435,9 +563,22 @@ export const SavedViewState = z.strictObject({
   device: Device.optional(),
   language: Market.shape.language.optional(),
   tracked: z.boolean().optional(),
+  status: KeywordStatus.optional(),
+  tag: TagName.optional(),
+  volumeMin: FilterFields.shape.volumeMin,
+  volumeMax: FilterFields.shape.volumeMax,
+  difficultyMin: FilterFields.shape.difficultyMin,
+  difficultyMax: FilterFields.shape.difficultyMax,
   order: Criterion,
   desc: z.boolean(),
   columns: ViewColumns,
+  // Chosen columns in their order. Older views carry only the preset in columns.
+  visible: z
+    .array(LibraryColumn)
+    .max(LibraryColumn.options.length)
+    .refine((v) => new Set(v).size === v.length)
+    .optional(),
+  size: PageSize.optional(),
   mode: ViewMode.optional(),
   axis: MatrixAxis.optional(),
 })
@@ -553,7 +694,8 @@ export const Library = z.strictObject({
   positionPeriod: z.strictObject({ from: time, to: time }).optional(),
   lists: z.array(ListName).max(listLimit),
   topics: z.array(Description).max(500).optional(),
-  items: z.array(KeywordRow).max(pageSize),
+  tags: z.array(TagName).max(500).optional(),
+  items: z.array(KeywordRow).max(largestPage),
   page: Filter.shape.page,
   costCents: z.literal(0),
 })

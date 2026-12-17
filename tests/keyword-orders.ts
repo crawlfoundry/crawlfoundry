@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
+import { AutomationRunRecord, AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import {
   KeywordQuote,
@@ -79,6 +80,28 @@ export async function orderFixture(rates = exampleRates(), existingSite?: Local)
       )
     const order = (q: Quote, key = randomUUID()) =>
       user.call('keywords/orders', confirmation(q), site.fixture.a, { 'Idempotency-Key': key })
+    // Repeated rankings: a shared schedule for chosen keywords, then one run started by hand.
+    const schedule = async (keywordIds: string[], capPerRunCents: number, depth: 10 | 100 = 10) =>
+      AutomationSchedule.parse(
+        await ok(
+          await user.call('automation/schedules', {
+            toolKind: 'tracking',
+            name: 'Rankings',
+            scope: { kind: 'tracking', depth, filter: 'selected', keywordIds, fresh: true },
+            rhythm: {
+              frequency: 'weekly',
+              weekdays: [1],
+              timeOfDay: '07:00',
+              timezone: 'UTC',
+              startDate: new Date().toISOString().slice(0, 10),
+            },
+            capPerRunCents,
+            capPerMonthCents: capPerRunCents * 5,
+          }),
+        ),
+      )
+    const runSchedule = async (id: string) =>
+      AutomationRunRecord.parse(await ok(await user.call('automation/schedules/' + id + '/run', {})))
     const worker = async () => {
       const db = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
       resources.defer(() => db.close())
@@ -91,6 +114,8 @@ export async function orderFixture(rates = exampleRates(), existingSite?: Local)
       add,
       offer,
       order,
+      schedule,
+      runSchedule,
       rates,
       worker,
       [Symbol.asyncDispose]: () => resources.disposeAsync(),

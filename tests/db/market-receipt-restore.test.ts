@@ -141,7 +141,8 @@ await test('market receipt recovery after restoring a pending invoice', async (s
     (
       await admin.query<{ reserved: number; consumed: number }>(
         `SELECT c.reserved,c.consumed FROM billing.counter c JOIN billing.market_hold h
-          ON h.budget=c.budget AND h."window"=c."window" WHERE h.order_id=$1`,
+          ON h.budget=c.budget AND h."window"=c."window" JOIN billing.budget b ON b.id=c.budget
+          WHERE h.order_id=$1 AND b.period<>'monthly'`,
         [id],
       )
     ).rows

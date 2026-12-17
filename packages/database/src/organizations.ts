@@ -11,6 +11,7 @@ import {
   TeamView,
   InvitationPreview,
   OrganizationResult,
+  SpendLimit,
   type OrganizationChange,
   type CreateOrganization,
 } from '@crawlfoundry/contracts/organization'
@@ -84,6 +85,12 @@ export async function change(
   switch (cmd.action) {
     case 'dailyLimit':
       return read(tx, Result, sql`SELECT billing.daily_limit(${args},${cmd.maximumCents}) AS value`)
+    case 'monthlyLimit':
+      return read(
+        tx,
+        Result,
+        sql`SELECT billing.monthly_limit(${args},${cmd.maximumCents}::integer,${cmd.zone ?? null}::text) AS value`,
+      )
     case 'assign': {
       const parameters = sql`${args},${cmd.workspaceId},${cmd.customerId}`
       const current = await read(
@@ -125,3 +132,6 @@ export async function change(
       )
   }
 }
+
+export const spendLimit = (tx: Tx, id: string) =>
+  read(tx, SpendLimit, sql`SELECT billing.spend_limit(${id}) AS value`)

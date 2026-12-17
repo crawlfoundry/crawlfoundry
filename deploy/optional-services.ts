@@ -6,6 +6,8 @@ type Profiles = Pick<Installation, 'providers' | 'tracking'>
 export function withoutService(i: Profiles, name: 'umami' | 'suggestions' | 'market'): Profiles {
   if (name === 'umami') return { ...i, tracking: undefined }
   const p = i.providers
+  // A failed file profile falls back to the installation account. Its overlay
+  // stays in the runtime, but nothing waits for it and it is not started again.
   if (name === 'market')
     return p?.marketSupplier ? { ...i, providers: { ...p, marketSupplier: undefined } } : i
   if (!p?.suggestions) return i

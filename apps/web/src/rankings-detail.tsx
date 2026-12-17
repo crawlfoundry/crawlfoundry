@@ -1,0 +1,389 @@
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Button, Dialog, Loading, Notice, Select, TimeChart, UrlLink, urlPath } from '@crawlfoundry/ui'
+import type { KeywordHistory, RankingRow } from '@crawlfoundry/contracts/rankings'
+import type { KeywordId } from '@crawlfoundry/contracts/keywords'
+import { errorLabel } from './api.ts'
+import { usePage } from './context.ts'
+import { Delta, RowChange } from './rankings-cards.tsx'
+import { Features, Place } from './rankings-table.tsx'
+import { useHistory, type Rankings } from './rankings-data.ts'
+import { rangeName } from './period-range.ts'
+import { priceText, type Price } from './rankings-measure.tsx'
+import { cpcText } from './keyword-discovery-table.tsx'
+
+const day = 86400000
+
+// The keyword detail (E2): position, ranking page, one history with competitors
+// as thin lines, the page band on the same time axis, the top ten of any
+// measurement in the history with every page as a link and one line of facts.
+// Arrow keys move through the table.
+export function RankingDetail({
+  r,
+  rows,
+  index,
+  move,
+  close,
+  measure,
+  price,
+  untrack,
+}: {
+  r: Rankings
+  rows: RankingRow[]
+  index: number
+  move: (index: number) => void
+  close: () => void
+  measure: ((id: string) => void) | undefined
+  price: Price | undefined
+  untrack: ((id: string) => void) | undefined
+}) {
+  const { t, locale, client, site, generation } = usePage()
+  const row = rows[index]
+  const history = useHistory(r, row?.id)
+  // Only for the cost per click, the history carries everything else.
+  const detail = useQuery({
+    queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'keyword', row?.id],
+    queryFn: ({ signal }) => client.keyword((row?.id ?? '') as KeywordId, signal),
+    enabled: !!row,
+    retry: false,
+  })
+  const [shown, setShown] = useState<string[]>([])
+  const [point, setPoint] = useState<string>()
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, select, textarea')) return
+      if (event.key === 'ArrowRight' && index < rows.length - 1) move(index + 1)
+      if (event.key === 'ArrowLeft' && index > 0) move(index - 1)
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  }, [index, rows.length])
+  useEffect(() => setPoint(undefined), [row?.id])
+  if (!row) return null
+  const device = t(row.device === 'mobile' ? 'rkMobile' : 'rkDesktop')
+  const data = history.data
+  return (
+    <Dialog title={row.phrase} close={close} closeLabel={t('close')} dismissible>
+      <div className="rk-detail">
+        <div className="rk-detail-head">
+          <div>
+            <span className="rk-label">{t('rkPositionOn', { device })}</span>
+            <span className="rk-big">
+              <b>{row.position ?? '–'}</b>
+              <RowChange row={row} />
+            </span>
+          </div>
+          <div className="rk-detail-url">
+            <span className="rk-label">{t('rkUrl')}</span>
+            {row.url ? (
+              <UrlLink url={row.url} />
+            ) : (
+              <span className="rk-nil">
+                {row.depth === null
+                  ? t(row.measurement === 'measuring' ? 'rkMeasuring' : 'rkNeverMeasured')
+                  : t('rkNotFound', { depth: row.depth })}
+              </span>
+            )}
+          </div>
+        </div>
+        {history.isError ? (
+          <Notice tone="red" title={t(errorLabel(history.error))} />
+        ) : !data ? (
+          <Loading label={t('loading')} />
+        ) : (
+          <Timeline
+            data={data}
+            r={r}
+            shown={shown}
+            toggle={(h) => setShown(shown.includes(h) ? shown.filter((x) => x !== h) : [...shown, h])}
+          />
+        )}
+        <section className="rk-serp">
+          {data ? (
+            <TopTen row={row} history={data} day={point} pick={setPoint} />
+          ) : (
+            !history.isError && <Loading label={t('loading')} />
+          )}
+        </section>
+        <dl className="rk-facts">
+          <div>
+            <dt>{t('rkVolume')}</dt>
+            <dd>{row.volume === null ? '–' : row.volume.toLocaleString(locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('kdCpc')}</dt>
+            <dd>{cpcText(detail.data?.entry.metrics?.value.cpc ?? null, locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('rkPlace')}</dt>
+            <dd>
+              <Place row={row} />
+            </dd>
+          </div>
+          <div>
+            <dt>{t('rkSerp')}</dt>
+            <dd>
+              <Features row={row} />
+            </dd>
+          </div>
+          <div>
+            <dt>{t('rkBest')}</dt>
+            <dd>{data?.urls.length ? Math.min(...data.urls.map((u) => u.best)) : '–'}</dd>
+          </div>
+          {row.searchConsole && (
+            <>
+              <div>
+                <dt>{t('rkGscClicks')}</dt>
+                <dd>{row.searchConsole.clicks.toLocaleString(locale)}</dd>
+              </div>
+              <div>
+                <dt>{t('rkGscImpressions')}</dt>
+                <dd>{row.searchConsole.impressions.toLocaleString(locale)}</dd>
+              </div>
+            </>
+          )}
+        </dl>
+        <div className="actions">
+          {untrack && (
+            <Button variant="ghost" icon="unwatch" onClick={() => untrack(row.id)}>
+              {t('rkUntrack')}
+            </Button>
+          )}
+          <span className="sub rk-detail-step">
+            {t('rkStep', { index: index + 1, count: rows.length })} · {rangeName(t, r.range)}
+          </span>
+          {measure && (
+            <Button icon="refresh" className="rk-price-button" onClick={() => measure(row.id)}>
+              {t('rkMeasureNow')}
+              {price !== undefined && <b>{priceText(price, locale, t)}</b>}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+function Timeline({
+  data,
+  r,
+  shown,
+  toggle,
+}: {
+  data: KeywordHistory
+  r: Rankings
+  shown: string[]
+  toggle: (host: string) => void
+}) {
+  const { t, locale } = usePage()
+  const days = data.points.map((p) => p.day)
+  const tick = (d: string) =>
+    new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
+      Date.parse(d),
+    )
+  const others = data.competitors
+    .filter((c) => shown.includes(c.host))
+    .map((c) => {
+      const at = new Map(c.points.map((p) => [p.day, p.position]))
+      return { label: c.host, points: days.map((d) => ({ date: d, value: at.get(d) ?? null })) }
+    })
+  const urls = [...new Set(data.points.flatMap((p) => (p.url ? [p.url] : [])))]
+  return (
+    <section className="rk-history">
+      <header className="rk-detail-bar">
+        <span className="rk-label">{t('rkHistoryRange', { range: rangeName(t, r.range) })}</span>
+        <span className="rk-chips" role="group" aria-label={t('rkCompetitorLines')}>
+          {data.competitors.slice(0, 6).map((c) => (
+            <Button
+              key={c.host}
+              variant="ghost"
+              className={
+                'rk-chip' +
+                (shown.includes(c.host)
+                  ? ' other-' + (others.findIndex((o) => o.label === c.host) + 1)
+                  : '')
+              }
+              aria-pressed={shown.includes(c.host)}
+              onClick={() => toggle(c.host)}
+            >
+              <i aria-hidden="true" />
+              {c.host}
+            </Button>
+          ))}
+        </span>
+      </header>
+      {data.points.length ? (
+        <>
+          <div className="rk-detail-chart">
+            <TimeChart
+              title={t('rkHistoryOf', { keyword: data.keyword.phrase })}
+              series={{
+                label: t('rkOwnPosition'),
+                points: data.points.map((p) => ({ date: p.day, value: p.position })),
+              }}
+              others={others}
+              display={(v) => String(Math.round(v))}
+              unavailable={t('rkNotFoundShort')}
+              tick={tick}
+              reverse
+              floor={1}
+              height={170}
+            />
+          </div>
+          {urls.length > 0 && <UrlBand data={data} urls={urls} tick={tick} />}
+        </>
+      ) : (
+        <p className="sub">{t('rkNoTimeline')}</p>
+      )}
+    </section>
+  )
+}
+
+// Which own page ranked when: one coloured section per page on the time axis of the chart.
+function UrlBand({
+  data,
+  urls,
+  tick,
+}: {
+  data: KeywordHistory
+  urls: string[]
+  tick: (d: string) => string
+}) {
+  const { t } = usePage()
+  const points = data.points
+  const start = Date.parse(points[0]!.day)
+  const end = Date.parse(points.at(-1)!.day)
+  const span = Math.max(day, end - start)
+  const parts: { url: string | null; from: string; to: string; x: number; w: number }[] = []
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!
+    const last = parts.at(-1)
+    if (last && last.url === p.url) {
+      last.to = p.day
+      continue
+    }
+    parts.push({ url: p.url, from: p.day, to: p.day, x: 0, w: 0 })
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!
+    const next = parts[i + 1]
+    const a = points.length === 1 ? 0 : (Date.parse(part.from) - start) / span
+    const b = next ? (Date.parse(next.from) - start) / span : 1
+    part.x = a * 100
+    part.w = Math.max(0.6, (b - a) * 100)
+  }
+  return (
+    <div className="rk-band">
+      <span className="rk-label">{t('rkUrlShort')}</span>
+      <svg viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label={t('rkUrlBand')}>
+        {parts.map((part, i) => {
+          const label =
+            (part.url ? urlPath(part.url) : t('rkNotFoundShort')) +
+            ' · ' +
+            tick(part.from) +
+            ' – ' +
+            tick(part.to)
+          return (
+            <rect
+              key={i}
+              className={part.url ? 'url-' + ((urls.indexOf(part.url) % 4) + 1) : 'url-none'}
+              x={part.x}
+              width={part.w}
+              height={10}
+            >
+              <title>{label}</title>
+            </rect>
+          )
+        })}
+      </svg>
+      <ul className="rk-band-keys">
+        {urls.slice(0, 4).map((url, i) => (
+          <li key={url} className={'url-' + (i + 1)}>
+            <i aria-hidden="true" />
+            <UrlLink url={url} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// The first ten organic results of one measurement, stored with the history.
+// Changes compare each host with the measurement before.
+function TopTen({
+  row,
+  history,
+  day: chosen,
+  pick,
+}: {
+  row: RankingRow
+  history: KeywordHistory
+  day: string | undefined
+  pick: (day: string) => void
+}) {
+  const { t, locale, site } = usePage()
+  const points = history.points.filter((p) => p.top10.length > 0)
+  const index = Math.max(0, chosen ? points.findIndex((p) => p.day === chosen) : points.length - 1)
+  const point = points[index]
+  const before = points[index - 1]
+  const date = (d: string) =>
+    new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(d))
+  const head = (
+    <header className="rk-detail-bar">
+      <span className="rk-label">{t('rkTopAt')}</span>
+      {points.length > 1 ? (
+        <Select
+          label={t('rkTopPoint')}
+          value={point?.day ?? ''}
+          options={points.map((p) => ({ value: p.day, label: date(p.day) })).toReversed()}
+          change={pick}
+        />
+      ) : (
+        point && <span className="sub rk-num">{date(point.day)}</span>
+      )}
+    </header>
+  )
+  if (!point)
+    return (
+      <>
+        {head}
+        <p className="sub">{t('rkNoResults')}</p>
+      </>
+    )
+  const earlier = new Map(before?.top10.map((r) => [r.host, r.position]) ?? [])
+  const rows: { position: number; host: string; url: string; own: boolean }[] = [...point.top10]
+  if (point.position !== null && point.url && !rows.some((x) => x.own))
+    rows.push({ position: point.position, host: site.domain, url: point.url, own: true })
+  const latest = point === points.at(-1)
+  return (
+    <>
+      {head}
+      <ol className="rk-top">
+        {rows.map((x) => {
+          const old = before ? (earlier.get(x.host) ?? null) : undefined
+          return (
+            <li
+              key={x.position + x.url}
+              className={x.own ? 'own' : undefined}
+              aria-current={x.own ? 'true' : undefined}
+            >
+              <span className="rk-num">{x.position}</span>
+              <b className="rk-truncate">{x.host}</b>
+              <UrlLink url={x.url} />
+              {x.own && latest ? (
+                <RowChange row={row} />
+              ) : old === undefined ? (
+                <span className="rk-nil">–</span>
+              ) : old === null ? (
+                <span className="rk-state blue">{t('rkNew')}</span>
+              ) : (
+                <Delta value={old - x.position} />
+              )}
+            </li>
+          )
+        })}
+      </ol>
+    </>
+  )
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { CandidateQuery, QuoteDiscovery } from '@crawlfoundry/contracts/keyword-discovery'
+import { QuoteDiscovery } from '@crawlfoundry/contracts/keyword-discovery'
 import {
   clean,
   cluster,
@@ -13,13 +13,19 @@ import {
   questionOf,
 } from '../../packages/core/src/keyword-discovery-text.ts'
 import { body, maximumUsd, read } from '../../packages/core/src/providers/dataforseo-discovery.ts'
-import { askFanout, fanoutModels } from '../../packages/core/src/keyword-discovery-fanout.ts'
+import {
+  askFanout,
+  fanoutModels,
+  fanoutTarget,
+} from '../../packages/core/src/keyword-discovery-fanout.ts'
 import {
   cacheKey,
   lookupSuggestions,
-  titleSegments,
+  matchesQuery,
+  searchProvenance,
+  titlePhrases,
 } from '../../packages/core/src/keyword-discovery-sources.ts'
-import { csv, selectCandidates } from '../../packages/core/src/keyword-discovery.ts'
+import { csv, discoveryPrice } from '../../packages/core/src/keyword-discovery.ts'
 import type { InstallationProfile } from '../../packages/core/src/provider-settings.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 
@@ -252,10 +258,24 @@ const meter = () => {
     },
   }
 }
-await test('fanout harvests the searches a model reports and marks hidden searches as not exposed', async () => {
-  const all = fanoutModels(profile(['openai', 'gemini', 'openrouter']))
-  assert.deepEqual(all.map((m) => m.provider).sort(), ['gemini', 'openai', 'openrouter'])
-  assert.ok(all.every((m) => m.maximumCents > 0))
+await test('fanout harvests the searches a model reports and marks named searches as stated', async () => {
+  // Exactly one ChatGPT and one Gemini standard model, over OpenRouter only.
+  const standard = fanoutModels(profile(['openai', 'gemini', 'openrouter']))
+  assert.deepEqual(
+    standard.map((m) => [m.label, m.provider, m.model]),
+    [
+      ['ChatGPT', 'openrouter', 'openai/gpt-6-luna'],
+      ['Gemini', 'openrouter', 'google/gemini-3.8-flash'],
+    ],
+  )
+  assert.deepEqual(fanoutModels(profile(['openai', 'gemini'])), [])
+  assert.ok(standard.every((m) => m.maximumCents > 0))
+  const all = (['openai', 'gemini', 'openrouter'] as const).flatMap((p) => {
+    const model =
+      p === 'openai' ? 'gpt-6-luna' : p === 'gemini' ? 'gemini-3.8-flash' : 'google/gemini-3.8-flash'
+    return fanoutTarget(profile([p]), p, model) ?? []
+  })
+  assert.equal(all.length, 3)
   const question = {
     text: 'Was sollte ich über „kaffee“ wissen?',
     seed: 'kaffee',
@@ -305,7 +325,10 @@ await test('fanout harvests the searches a model reports and marks hidden search
   assert.equal(m.calls[0], `reserve openai ${openai.maximumCents}`)
   assert.match(m.calls[1] ?? '', /^settle \d+$/)
 
+  // Gemini hides its searches on OpenRouter. It is only asked which searches
+  // it would run, and those queries are stated, never observed.
   const router = all.find((x) => x.provider === 'openrouter')!
+  const asked: ProviderRequest[] = []
   const hidden = await askFanout(
     profile(['openrouter']),
     meter(),
@@ -313,8 +336,9 @@ await test('fanout harvests the searches a model reports and marks hidden search
     question,
     randomUUID(),
     () => Promise.resolve(true),
-    () =>
-      Promise.resolve(
+    (request) => {
+      asked.push(request)
+      return Promise.resolve(
         JSON.stringify({
           id: 'gen-1',
           model: 'google/gemini-3.8-flash',
@@ -323,19 +347,19 @@ await test('fanout harvests the searches a model reports and marks hidden search
               finish_reason: 'stop',
               message: {
                 role: 'assistant',
-                content: 'Kaffee ist beliebt.',
-                annotations: [
-                  { type: 'url_citation', url_citation: { url: 'https://example.org/kaffee' } },
-                ],
+                content: '{"queries":["kaffee sorten","kaffee zubereitung"]}',
               },
             },
           ],
           usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.0004 },
         }),
-      ),
+      )
+    },
   )
-  assert.equal(hidden.state, 'not_exposed')
-  assert.deepEqual(hidden.queries, [])
+  assert.equal(hidden.state, 'stated')
+  assert.deepEqual(hidden.queries, ['kaffee sorten', 'kaffee zubereitung'])
+  assert.equal(asked.length, 1)
+  assert.match(asked[0]?.url ?? '', /\/api\/v1\/chat\/completions$/)
 })
 
 await test('fanout refuses models outside the allowed list without a reservation', async () => {
@@ -380,10 +404,50 @@ await test('web suggestions for discovery send one phrase with market and langua
     cacheKey({ direct: 'google-web' }, 'kaffee', 'de', 'DE'),
     cacheKey({ direct: 'google-web' }, 'kaffee', 'de', 'AT'),
   )
-  assert.deepEqual(titleSegments(['Kaffeemaschine entkalken | Ratgeber – Muster GmbH']), [
-    'Kaffeemaschine entkalken',
-    'Muster GmbH',
-  ])
+})
+
+await test('page titles yield only search-like parts, never raw titles or calls to action', () => {
+  const titles = [
+    'Fotograf Düsseldorf: Auto, Bike & Portrait',
+    'Fotograf für Auto Shooting buchen',
+    'Kaffeemaschine entkalken | Ratgeber – Muster GmbH',
+    'Autofotografie Tipps | Muster GmbH',
+    'Hochzeit | Muster GmbH',
+    'Kontakt | Muster GmbH',
+  ]
+  const parts = titlePhrases(titles)
+  assert.deepEqual(parts, ['fotograf düsseldorf', 'kaffeemaschine entkalken', 'autofotografie tipps'])
+  // A title with a call to action and the brand on every page stay out.
+  assert.ok(!parts.some((p) => p.includes('buchen') || p.includes('muster')))
+})
+
+await test('Search Console queries match a seed by every token, by stem, prefix or as one word', () => {
+  const yes = [
+    'auto fotograf',
+    'fotograf auto düsseldorf',
+    'beste orte für autofotografie',
+    'autofotograf nrw',
+  ]
+  // Four letters are too short for a prefix: "auto" would also match "autor".
+  const no = ['auto filmen', 'fotograf hochzeit', 'auto kaufen', 'portrait', 'autor fotograf']
+  for (const q of yes) assert.ok(matchesQuery(q, 'Auto Fotograf', 'de'), q)
+  for (const q of no) assert.ok(!matchesQuery(q, 'Auto Fotograf', 'de'), q)
+  assert.ok(!matchesQuery('kaffee mahlen', 'Kaffeemaschine', 'de'))
+  assert.ok(matchesQuery('autofotograf', 'Autofotografie', 'de'))
+  assert.deepEqual(
+    searchProvenance(
+      { clicks: 3.4, impressions: 120, position: 12.345, page: 'https://example.com/auto' },
+      'Auto Fotograf',
+    ),
+    {
+      source: 'search_console',
+      seed: 'Auto Fotograf',
+      clicks: 3,
+      impressions: 120,
+      position: 12.3,
+      page: 'https://example.com/auto',
+    },
+  )
 })
 
 const row = (phrase: string, extra: Partial<Parameters<typeof csv>[0][number]> = {}) => ({
@@ -401,52 +465,21 @@ const row = (phrase: string, extra: Partial<Parameters<typeof csv>[0][number]> =
   opportunity: null,
   ...extra,
 })
-await test('listing filters, sorts with unmeasured rows last, pages and counts tabs on the server', () => {
-  const metric = (volume: number, difficulty: number) => ({
-    volume,
-    difficulty,
-    competition: null,
-    cpc: null,
-    intent: 'informational' as const,
-    trend: [],
-    measuredAt: 1,
-  })
-  const rows = [
-    row('kaffee a', { metrics: metric(10, 50) }),
-    row('kaffee b', { metrics: metric(1000, 20), saved: true }),
-    row('wie kaffee kochen'),
-    row('kaffee c', { sources: ['fanout'], metrics: metric(500, 80) }),
-  ]
-  const page = selectCandidates(
-    rows as never,
-    CandidateQuery.parse({ sort: 'volume', desc: true, pageSize: 2 }),
-    'de',
-  )
-  assert.deepEqual(
-    page.rows.map((r) => r.phrase),
-    ['kaffee b', 'kaffee c'],
-  )
-  assert.equal(page.total, 4)
-  assert.deepEqual(page.counts.tabs, { all: 4, questions: 1, fanout: 1, new: 3 })
-  const all = selectCandidates(
-    rows as never,
-    CandidateQuery.parse({ sort: 'volume', pageSize: 10 }),
-    'de',
-  )
-  assert.equal(all.rows.at(-1)?.phrase, 'wie kaffee kochen')
-  const filtered = selectCandidates(
-    rows as never,
-    CandidateQuery.parse({ volume: { min: 100 }, exclude: ['c'], onlyNew: true }),
-    'de',
-  )
-  assert.deepEqual(
-    filtered.rows.map((r) => r.phrase),
-    [],
-  )
-  assert.deepEqual(
-    selectCandidates(rows as never, CandidateQuery.parse({ tab: 'questions' }), 'de').questions,
-    [{ word: 'wie', count: 1 }],
-  )
+await test('every channel uses its one markup on the same supplier cost', () => {
+  // Discovery prices through the shared price path, never a markup of its own.
+  const price = (channel: 'cloud' | 'connect' | 'selfhost') =>
+    discoveryPrice({
+      priceVersion: 1,
+      channel,
+      currency: 'USD',
+      eurPerUnit: '0.9',
+      lines: [
+        { id: 'metrics:request', quantity: 1, unitPrice: '0.075' },
+        { id: 'metrics:row', quantity: 700, unitPrice: '0.0001' },
+      ],
+    }).maximumCents
+  // 0.145 USD × 0.9 = 0.1305 EUR, rounded up once: 14 ct. Cloud adds 50 %, Connect 40 %.
+  assert.deepEqual([price('selfhost'), price('connect'), price('cloud')], [14, 19, 20])
 })
 
 await test('CSV export neutralises spreadsheet formulas', () => {

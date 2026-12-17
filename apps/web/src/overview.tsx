@@ -52,6 +52,7 @@ function Header({
           <Button
             className="icon-only"
             icon="jobs"
+            data-help="jobs"
             aria-label={t('allJobs')}
             title={t('allJobs')}
             onClick={() => go('/dashboard', { ansicht: 'jobs' })}

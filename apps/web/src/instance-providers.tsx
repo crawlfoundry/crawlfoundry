@@ -40,7 +40,8 @@ const defaultModels: Record<string, string> = {
   gemini: 'gemini-3.8-flash',
   anthropic: 'claude-sonnet-5-5',
   perplexity: 'perplexity/sonar',
-  openrouter: 'openai/gpt-5.2',
+  // The fanout standard pair: discovery asks exactly openai/gpt-6-luna and google/gemini-3.8-flash.
+  openrouter: 'openai/gpt-6-luna',
 }
 const issues = {
   conflict: 'prvConflict',

@@ -1,7 +1,7 @@
 import { completeStatistics, normalize, pageSize } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import type { Page } from './context.ts'
-import type { Region } from './keyword-research-opportunities.ts'
+import type { Region } from './keyword-region.ts'
 
 export async function checkTerms(
   { site, client }: Pick<Page, 'site' | 'client'>,

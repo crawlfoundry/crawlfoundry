@@ -120,9 +120,23 @@ export function zonedWallClockToUtcMs(
   const verifyIso = toIsoDate(verify.year, verify.month, verify.day)
   const targetIso = toIsoDate(ymd.year, ymd.month, ymd.day)
   if (verifyIso !== targetIso) {
-    return zonedWallClockToUtcMs(ymd, { hour: 0, minute: 0 }, timeZone) + (time.hour * 60 + time.minute) * 60_000
+    return (
+      zonedWallClockToUtcMs(ymd, { hour: 0, minute: 0 }, timeZone) +
+      (time.hour * 60 + time.minute) * 60_000
+    )
   }
   return guess
+}
+
+// Exclusive end of a schedule in UTC milliseconds: the start of the day after its end date
+// in the schedule's time zone. Mirrors jobs.automation_ends_at.
+export function scheduleEndsAt(rhythm: Pick<ScheduleRhythm, 'endDate' | 'timezone'>): number | null {
+  if (!rhythm.endDate) return null
+  return zonedWallClockToUtcMs(
+    addDaysYmd(parseIsoDate(rhythm.endDate), 1),
+    { hour: 0, minute: 0 },
+    rhythm.timezone,
+  )
 }
 
 export function computeNextRunAt(
@@ -146,7 +160,10 @@ export function computeNextRunAt(
   const refZoned = zonedParts(Math.max(afterMs, 0), rhythm.timezone)
   const refIso = toIsoDate(refZoned.year, refZoned.month, refZoned.day)
   const startIso = toIsoDate(start.year, start.month, start.day)
-  const baseYmd = refIso > startIso ? addDaysYmd({ year: refZoned.year, month: refZoned.month, day: refZoned.day }, -1) : start
+  const baseYmd =
+    refIso > startIso
+      ? addDaysYmd({ year: refZoned.year, month: refZoned.month, day: refZoned.day }, -1)
+      : start
 
   if (rhythm.frequency === 'daily') {
     for (let offset = 0; offset < 400; offset++) {
@@ -177,11 +194,12 @@ export function computeNextRunAt(
   // monthly with clamping to month end (e.g. day 31 -> 28/29/30)
   const targetDay = rhythm.monthDay ?? start.day
   let year = Math.max(start.year, refZoned.year)
-  let month = year === start.year && refZoned.year === start.year
-    ? Math.max(start.month, refZoned.month)
-    : refZoned.year > start.year
-      ? refZoned.month
-      : start.month
+  let month =
+    year === start.year && refZoned.year === start.year
+      ? Math.max(start.month, refZoned.month)
+      : refZoned.year > start.year
+        ? refZoned.month
+        : start.month
   // Back up one month safely in case timezone comparison landed on previous day
   if (month === 1) {
     year -= 1
@@ -254,7 +272,10 @@ export function monthWindowMs(nowMs: number, timeZone = 'Europe/Berlin') {
     { hour: 0, minute: 0 },
     timeZone,
   )
-  const nextMonth = p.month === 12 ? { year: p.year + 1, month: 1, day: 1 } : { year: p.year, month: p.month + 1, day: 1 }
+  const nextMonth =
+    p.month === 12
+      ? { year: p.year + 1, month: 1, day: 1 }
+      : { year: p.year, month: p.month + 1, day: 1 }
   const end = zonedWallClockToUtcMs(nextMonth, { hour: 0, minute: 0 }, timeZone) - 1
   return { year: p.year, month: p.month, startMs: start, endMs: end }
 }
@@ -276,7 +297,9 @@ export function formatRhythmSummary(rhythm: ScheduleRhythm, locale: 'de' | 'en' 
   const names = locale === 'de' ? weekdaysDe : weekdaysEn
   const time = rhythm.timeOfDay
   if (rhythm.frequency === 'once') {
-    return locale === 'de' ? `Einmalig · ${rhythm.startDate} ${time}` : `Once · ${rhythm.startDate} ${time}`
+    return locale === 'de'
+      ? `Einmalig · ${rhythm.startDate} ${time}`
+      : `Once · ${rhythm.startDate} ${time}`
   }
   if (rhythm.frequency === 'daily') {
     return locale === 'de' ? `Täglich · ${time}` : `Daily · ${time}`
@@ -356,8 +379,10 @@ export function buildCalendarData(params: {
   const fromIso = toIsoDate(dayYmds[0]!.year, dayYmds[0]!.month, dayYmds[0]!.day)
   const toIso = toIsoDate(dayYmds[27]!.year, dayYmds[27]!.month, dayYmds[27]!.day)
 
-  const fromUtcMs = Date.UTC(dayYmds[0]!.year, dayYmds[0]!.month - 1, dayYmds[0]!.day, 0, 0, 0) - 86_400_000
-  const toUtcMs = Date.UTC(dayYmds[27]!.year, dayYmds[27]!.month - 1, dayYmds[27]!.day, 23, 59, 59, 999) + 86_400_000
+  const fromUtcMs =
+    Date.UTC(dayYmds[0]!.year, dayYmds[0]!.month - 1, dayYmds[0]!.day, 0, 0, 0) - 86_400_000
+  const toUtcMs =
+    Date.UTC(dayYmds[27]!.year, dayYmds[27]!.month - 1, dayYmds[27]!.day, 23, 59, 59, 999) + 86_400_000
 
   const dayMap = new Map<string, CalendarDay>()
   for (const ymd of dayYmds) {
@@ -463,7 +488,8 @@ export function buildCalendarData(params: {
           siteLabel: sched.siteLabel,
           toolKind: sched.toolKind,
           name: sched.name,
-          timeOfDay: sched.timeOfDay ?? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
+          timeOfDay:
+            sched.timeOfDay ?? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
           slotAt: sched.nextRunAt,
           status: isPaused ? 'paused' : 'planned',
           estimatedCostCents: cents(itemCents),
@@ -529,7 +555,9 @@ export function buildCalendarData(params: {
     }
     g.scheduleCount += 1
     if (s.state === 'active') g.activeCount += 1
-    g.monthCostCents = cents(g.monthCostCents + s.monthSpentCents + (s.state === 'active' ? s.estimatedRunCents : 0))
+    g.monthCostCents = cents(
+      g.monthCostCents + s.monthSpentCents + (s.state === 'active' ? s.estimatedRunCents : 0),
+    )
     g.schedules.push(s)
   }
 

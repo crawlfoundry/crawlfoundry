@@ -33,60 +33,46 @@ import { LibrarySummary, LibraryTable } from './keyword-library-view.tsx'
 import { SavedViewsControl, useKeywordViews } from './keyword-library-views.tsx'
 import { ListManagerDialog, useKeywordLists, type ListChangeEvent } from './keyword-lists-dialogs.tsx'
 import { MatrixView, toBulkFilter } from './keyword-library-matrix.tsx'
-import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
-import { RankingOverview } from './ranking.tsx'
-import { rankingFilter } from './ranking-data.ts'
-import { RankCampaigns } from './rank-campaigns.tsx'
 
 export { Intent, MarketInfo, positionText } from './keyword-library-view.tsx'
 
-export function KeywordLibrary({ tracking = false }: { tracking?: boolean }) {
-  const { site, search, sample: demo } = usePage()
-  const defaults = tracking ? rankingFilter(search) : libraryDefaults
+export function KeywordLibrary() {
+  const { site } = usePage()
+  const defaults = libraryDefaults
   const base = useLibrary(defaults)
-  const checkOther = tracking && base.data?.total === 0
-  const database = useLibrary(libraryDefaults, checkOther)
   const [preview, showPreview] = useState<boolean>()
   const [notice, inform] = useState('')
-  function render(data: Library, empty: boolean) {
-    // Keep an outstanding charge visible even after the last keyword was removed.
-    const sample = empty && (preview ?? ((!tracking || demo) && !data.hasOrders))
-    return (
-      <Contents
-        key={String(site.accessRevision) + '/' + String(sample)}
-        data={data}
-        defaults={defaults}
-        tracking={tracking}
-        example={sample}
-        toggle={empty ? () => showPreview(!sample) : undefined}
-        notice={notice}
-        inform={inform}
-      />
-    )
-  }
   return (
     <ResultPanel query={base}>
-      {(data) =>
-        checkOther ? (
-          <ResultPanel query={database}>{(all) => render(data, all.total === 0)}</ResultPanel>
-        ) : (
-          render(data, data.total === 0)
+      {(data) => {
+        const empty = data.total === 0
+        // Keep an outstanding charge visible even after the last keyword was removed.
+        const sample = empty && (preview ?? !data.hasOrders)
+        return (
+          <Contents
+            key={String(site.accessRevision) + '/' + String(sample)}
+            data={data}
+            defaults={defaults}
+            example={sample}
+            toggle={empty ? () => showPreview(!sample) : undefined}
+            notice={notice}
+            inform={inform}
+          />
         )
-      }
+      }}
     </ResultPanel>
   )
 }
 type Props = {
   data: Library
   defaults: Filter
-  tracking: boolean
   example: boolean
   toggle: (() => void) | undefined
   notice: string
   inform: (message: string) => void
 }
-function Contents({ data, defaults, tracking, example, toggle, notice, inform }: Props) {
-  const orders = useKeywordOrders(!example && (tracking || data.total > 0 || data.hasOrders === true))
+function Contents({ data, defaults, example, toggle, notice, inform }: Props) {
+  const orders = useKeywordOrders(!example && (data.total > 0 || data.hasOrders === true))
   const { t, site, locale, search, openSite, path, go, filterText, setFilterText, client } = usePage()
   const [filters, set] = useState<Filter>(() =>
     example
@@ -109,7 +95,7 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
   const [allMatching, setAllMatching] = useState(false)
   const inlineCmd = useCommand('kw-inline')
   const preset = search.kwPreset ?? 'standard'
-  const focus = focusFor(search.kwFilter, tracking, example)
+  const focus = focusFor(search.kwFilter, false, example)
   const sampleList =
     example && filters.list ? exampleLists.find((label) => label === filters.list) : undefined
   const q: Filter = {
@@ -140,11 +126,11 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
   const active = filtered || q.page > 1 || q.order !== defaults.order || q.desc !== defaults.desc
   const result = useLibrary(q, !example && active)
   const listsQuery = useKeywordLists(!example)
-  const viewsQuery = useKeywordViews(!example && !tracking)
+  const viewsQuery = useKeywordViews(!example)
   const listFilter = { ...libraryDefaults, list: q.list }
-  const listTotal = useLibrary(listFilter, !!q.list && !example && !tracking)
+  const listTotal = useLibrary(listFilter, !!q.list && !example)
   const source = active ? result.data : data
-  const examples = example ? exampleEntries(t, tracking) : []
+  const examples = example ? exampleEntries(t) : []
   const sampleGroup = q.list ? examples.filter((r) => r.lists.includes(q.list ?? '')) : examples
   const base = example ? exampleSummary(examples) : data
   const allListNames = example
@@ -157,10 +143,9 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
   const filterSummary = { ...base, lists: allListNames, topics: data.topics ?? [] }
   const measured = q.list ? listTotal.data : data
   const group = example ? exampleSummary(sampleGroup) : measured
-  const demand =
-    group && !tracking
-      ? aggregateDemand(example ? sampleGroup : (measured?.items.map(toEntry) ?? []), group.total)
-      : []
+  const demand = group
+    ? aggregateDemand(example ? sampleGroup : (measured?.items.map(toEntry) ?? []), group.total)
+    : []
   const rows = example
     ? filterExamples(examples, q, status).filter((r) => {
         if (q.topic && !r.lists.includes(q.topic)) return false
@@ -190,10 +175,8 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
   const canEdit = site.canStart
   const ready = example || !active || (!result.isError && !!result.data)
   const query: Search = {
-    ...(tracking && { rnDepth: search.rnDepth, rnView: search.rnView, rnGroup: search.rnGroup }),
-    zeit: tracking ? search.zeit : undefined,
     page: q.page > 1 ? q.page : undefined,
-    kwPreset: !tracking && preset !== 'standard' ? preset : undefined,
+    kwPreset: preset !== 'standard' ? preset : undefined,
     kwFilter: focus,
   }
   const currentViewState: SavedViewState = {
@@ -335,37 +318,18 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
       )
     })
   }
-  const browse = (r: Entry) =>
-    openSite(site, '/keyword', { ...query, term: r.id, origin: tracking ? 'tracking' : 'database' })
-  const trackingSummary = base.withSerp
-    ? [
-        t('klRanks', {
-          top: base.topTen.toLocaleString(locale),
-          total: base.withSerp.toLocaleString(locale),
-        }),
-        base.withSerp < base.total
-          ? t('klMeasured', {
-              measured: base.withSerp.toLocaleString(locale),
-              total: base.total.toLocaleString(locale),
-            })
-          : null,
-      ]
-        .filter(Boolean)
-        .join(' ')
-    : t('klTracked', { count: base.total }) + ' ' + t('klNoRank')
+  const browse = (r: Entry) => openSite(site, '/keyword', { ...query, term: r.id, origin: 'database' })
   const emptyNotice = (
     <div className="feature-pad">
       <Notice
         icon="bookmark"
-        title={t(filtered || q.page > 1 ? 'kwNoResults' : tracking ? 'kwTrackEmpty' : 'kwNoData')}
+        title={t(filtered || q.page > 1 ? 'kwNoResults' : 'kwNoData')}
         action={
           filtered || q.page > 1 ? (
             <Button onClick={reset}>{t('kwReset')}</Button>
           ) : (
             <div className="actions">
-              <Button onClick={() => openSite(site, tracking ? '/datenbank' : '/keywords')}>
-                {t(tracking ? 'kwView' : 'keywordResearch')}
-              </Button>
+              <Button onClick={() => openSite(site, '/keywords')}>{t('keywordResearch')}</Button>
               {toggle && <Button onClick={toggle}>{t('klShowExamples')}</Button>}
             </div>
           )
@@ -429,19 +393,9 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
   const canSelectAllMatching =
     !example && canEdit && pageAllChecked && total > selected.length && total <= bulkLimit
   return (
-    <div className={'stack kl' + (tracking ? ' kl-ranked' : ' kl-db kl-' + preset)}>
+    <div className={'stack kl kl-db kl-' + preset}>
       <PageHeader
-        title={t(tracking ? 'rankings' : 'keywordLibrary')}
-        context={
-          tracking &&
-          base.total > 0 && (
-            <span className="sub">
-              {!example && search.zeit && search.zeit !== 'all'
-                ? t('klTracked', { count: base.total })
-                : trackingSummary}
-            </span>
-          )
-        }
+        title={t('keywordLibrary')}
         actions={
           <>
             {example && toggle && (
@@ -459,20 +413,15 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
                 <Icon name="close" />
               </Button>
             )}
-            {tracking && !example && <AutomationHeadControl tool="tracking" />}
             {!example && <KeywordOrderHistory status={orders} />}
-            {(!tracking || !example) &&
-              ready &&
-              rows.length > 0 &&
-              !selected.length &&
-              mode === 'table' && (
-                <ExportKeywords
-                  rows={rows}
-                  tracking={tracking}
-                  scope={pages > 1 && source && !example ? { data: source, filter: q } : undefined}
-                />
-              )}
-            {canEdit && !example && !tracking && base.total === 0 && (
+            {!example && ready && rows.length > 0 && !selected.length && mode === 'table' && (
+              <ExportKeywords
+                rows={rows}
+                tracking={false}
+                scope={pages > 1 && source && !example ? { data: source, filter: q } : undefined}
+              />
+            )}
+            {canEdit && !example && base.total === 0 && (
               <Button variant="ghost" icon="folder" onClick={() => setManageLists(true)}>
                 {t('klManageLists')}
               </Button>
@@ -500,130 +449,91 @@ function Contents({ data, defaults, tracking, example, toggle, notice, inform }:
         />
       )}
       {inlineCmd.problem}
-      {tracking && !example && search.ansicht === 'automation' ? (
-        <>
-          <div>
-            <Button
-              variant="link"
-              icon="left"
-              onClick={() => navigate({ ansicht: undefined })}
-            >
-              {t('back')} · {t('rankings')}
-            </Button>
-          </div>
-          <AutomationToolView tool="tracking" />
-        </>
-      ) : (
-        <>
-          {!tracking &&
-            (!example && q.list ? (
-              <ResultPanel query={listTotal}>
-                {(value) => <LibrarySummary data={value} demand={demand} />}
-              </ResultPanel>
-            ) : (
-              group && <LibrarySummary data={group} demand={demand} />
-            ))}
-          {tracking && !example && data.total > 0 && <RankingOverview data={data} filter={defaults} />}
-          {tracking && !example && site.canStart && orders.data?.canOrder && (
-            <RankCampaigns enabled={orders.allowed} />
-          )}
-          <Panel
-            className="kl-table"
-            title={tracking && !example && data.total > 0 ? t('rnManagement') : undefined}
-          >
-            {tracking && !example && data.total > 0 && (
-              <div className="feature-pad sub">
-                {t('rnLatest')}{' '}
-                {t(
-                  orders.allowed
-                    ? 'rcAvailable'
-                    : orders.data?.canOrder
-                      ? 'rcDisabled'
-                      : canEdit
-                        ? 'rnManual'
-                        : 'rnReadOnly',
-                )}
-              </div>
-            )}
-            {base.total > 0 && (
-              <FilterBar
-                filter={q}
-                state={status}
-                preset={preset}
-                mode={mode}
-                changeMode={(nextMode) => {
-                  setMode(nextMode)
-                  clearSelection()
-                }}
-                data={filterSummary}
-                example={example}
-                canEdit={canEdit}
-                onManageLists={() => setManageLists(true)}
-                viewsControl={
-                  viewsQuery.data ? (
-                    <SavedViewsControl
-                      views={viewsQuery.data.views}
-                      activeId={activeViewId}
-                      currentState={currentViewState}
-                      canEdit={canEdit}
-                      onApply={applySavedView}
-                      onSaved={(view) => {
-                        setActiveViewId(view.id)
-                        inform(t('klViewSaved'))
-                      }}
-                      onDeleted={(id) => {
-                        if (activeViewId === id) setActiveViewId('')
-                        inform(t('klViewDeleted'))
-                      }}
-                    />
-                  ) : undefined
-                }
-                update={update}
-                reset={reset}
-                changePreset={(value) => {
-                  if (value === 'ranking' && q.order === 'difficulty')
-                    set({ ...filters, order: defaults.order, desc: defaults.desc })
-                  navigate({ kwPreset: value === 'standard' ? undefined : value })
-                }}
-              />
-            )}
-            {mode === 'matrix' && !tracking ? (
-              matrixNode
-            ) : example || !active ? (
-              table
-            ) : (
-              <ResultPanel query={result}>{() => table}</ResultPanel>
-            )}
-          </Panel>
-          {selected.length > 0 && ready && mode === 'table' && (
-            <BulkActions
-              orders={orders}
-              rows={selected}
-              list={q.list}
-              lists={allListNames}
-              manualLists={manualLists}
-              topics={data.topics ?? []}
-              allMatching={allMatching}
-              totalMatching={total}
-              canSelectAllMatching={canSelectAllMatching}
-              onSelectAllMatching={() => setAllMatching(true)}
-              filter={toBulkFilter(q)}
-              tracking={tracking}
-              clear={clearSelection}
-              done={(message) => {
+      <>
+        {!example && q.list ? (
+          <ResultPanel query={listTotal}>
+            {(value) => <LibrarySummary data={value} demand={demand} />}
+          </ResultPanel>
+        ) : (
+          group && <LibrarySummary data={group} demand={demand} />
+        )}
+        <Panel className="kl-table">
+          {base.total > 0 && (
+            <FilterBar
+              filter={q}
+              state={status}
+              preset={preset}
+              mode={mode}
+              changeMode={(nextMode) => {
+                setMode(nextMode)
                 clearSelection()
-                if (q.page > 1) navigate({ page: undefined })
-                inform(message)
+              }}
+              data={filterSummary}
+              example={example}
+              canEdit={canEdit}
+              onManageLists={() => setManageLists(true)}
+              viewsControl={
+                viewsQuery.data ? (
+                  <SavedViewsControl
+                    views={viewsQuery.data.views}
+                    activeId={activeViewId}
+                    currentState={currentViewState}
+                    canEdit={canEdit}
+                    onApply={applySavedView}
+                    onSaved={(view) => {
+                      setActiveViewId(view.id)
+                      inform(t('klViewSaved'))
+                    }}
+                    onDeleted={(id) => {
+                      if (activeViewId === id) setActiveViewId('')
+                      inform(t('klViewDeleted'))
+                    }}
+                  />
+                ) : undefined
+              }
+              update={update}
+              reset={reset}
+              changePreset={(value) => {
+                if (value === 'ranking' && q.order === 'difficulty')
+                  set({ ...filters, order: defaults.order, desc: defaults.desc })
+                navigate({ kwPreset: value === 'standard' ? undefined : value })
               }}
             />
           )}
-          {tracking && !example && data.total > 0 && <div className="sub">{t('klRankNote')}</div>}
-          {!tracking && preset === 'potenzial' && <div className="sub">{t('klScenario')}</div>}
-        </>
-      )}
+          {mode === 'matrix' ? (
+            matrixNode
+          ) : example || !active ? (
+            table
+          ) : (
+            <ResultPanel query={result}>{() => table}</ResultPanel>
+          )}
+        </Panel>
+        {selected.length > 0 && ready && mode === 'table' && (
+          <BulkActions
+            orders={orders}
+            rows={selected}
+            list={q.list}
+            lists={allListNames}
+            manualLists={manualLists}
+            topics={data.topics ?? []}
+            allMatching={allMatching}
+            totalMatching={total}
+            canSelectAllMatching={canSelectAllMatching}
+            onSelectAllMatching={() => setAllMatching(true)}
+            filter={toBulkFilter(q)}
+            tracking={false}
+            clear={clearSelection}
+            done={(message) => {
+              clearSelection()
+              if (q.page > 1) navigate({ page: undefined })
+              inform(message)
+            }}
+          />
+        )}
+        {preset === 'potenzial' && <div className="sub">{t('klScenario')}</div>}
+      </>
       {adding && (
         <AddKeywords
-          tracked={tracking}
           close={() => add(false)}
           done={(_, result) => {
             add(false)

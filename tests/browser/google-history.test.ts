@@ -7,6 +7,13 @@ import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
 import { featureClient, ok } from '../features.ts'
 
+// Readable addresses carry the workspace slug in the path (ADR 0010). Only the
+// rest of the address must stay free of search terms and domains.
+const shown = (address: string) => {
+  const url = new URL(address)
+  return url.pathname.replace(/^\/o\/[^/]+\/w\/[^/]+/, '') + url.search + url.hash
+}
+
 await test('only an explicit refresh loads Google trends and a reader can reopen the saved exact query', async () => {
   const google = googleFixture()
   google.state.daily = true
@@ -108,14 +115,15 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   await trend.locator('.monitor-days summary').click()
   await screens('google-query-trend')
   await page.keyboard.press('Escape')
-  assert.doesNotMatch(page.url(), /rosen|query|garten/)
+  assert.doesNotMatch(shown(page.url()), /rosen|query|garten/)
   let saved = google.calls.length
   assert.ok(saved > prior)
   await page.reload()
   await page.locator('.monitor-chart').waitFor()
   assert.equal(google.calls.length, saved)
   await screens('google-site-trend')
-  await click('Domain-Übersicht')
+  // Navigation entries are links now.
+  await page.getByRole('link', { name: 'Domain-Übersicht', exact: true }).first().click()
   await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
   await visible('Alle Google-Daten')
   await page
@@ -133,11 +141,10 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   await trend.locator('.monitor-chart').waitFor()
   assert.equal(await value.innerText(), '7')
   await dialog.getByRole('button', { name: 'In der Keyword-Recherche öffnen' }).click()
-  const phrase = page.getByLabel('Suchbegriff oder Thema', { exact: true })
+  const phrase = page.getByRole('combobox', { name: 'Suchbegriff' })
   await phrase.waitFor()
   assert.equal(await phrase.inputValue(), season)
-  assert.equal(await page.locator('#period-header select').inputValue(), '180')
-  assert.doesNotMatch(page.url(), /rosen|query|garten/)
+  assert.doesNotMatch(shown(page.url()), /rosen|query|garten/)
   await page.goto(report)
   await visible('rosen pflegen')
   assert.equal(google.calls.length, saved)

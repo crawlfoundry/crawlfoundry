@@ -1,4 +1,4 @@
-import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import type { RateLookup } from '@crawlfoundry/core'
 import {
   enqueueDueAutomationDeliveries,
   processAutomationDelivery,
@@ -9,7 +9,7 @@ import { automation, automationQueue, type Database } from '@crawlfoundry/databa
 export async function automationWorker(
   db: Database,
   stop: AbortSignal,
-  getRates?: () => RateCard | undefined,
+  getRates?: RateLookup,
   onError: (error: unknown) => void = (err) => console.error(err),
 ) {
   await db.queue.work(

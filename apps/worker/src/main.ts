@@ -1,16 +1,18 @@
 import { z } from 'zod'
 import { AutocompleteConfig } from '@crawlfoundry/core/providers'
 import { mountedSupplier } from '@crawlfoundry/core/market-supplier-secret'
+import { providerHub } from '@crawlfoundry/core/provider-settings'
 import { suggestionWorker } from './suggestions.ts'
 import { readFile, writeFile } from 'node:fs/promises'
 import { openDatabase } from '@crawlfoundry/database'
 import { configuration } from '@crawlfoundry/database/runtime'
 import { policy } from '@crawlfoundry/core'
-import { runSupplierWorker, runWorker } from './run.ts'
+import { runInstallationSupplier, runSupplierWorker, runWorker } from './run.ts'
 import { samples } from './sample.ts'
 import { connectCache } from './cache.ts'
 import { checkBrowser } from './fetch-client.ts'
 import { mailWorker, mountedMailKey } from './mail.ts'
+import { limitWorker } from './limits.ts'
 
 type WorkerDatabase = Awaited<ReturnType<typeof openDatabase>>
 async function startSuggestions(db: WorkerDatabase) {
@@ -23,6 +25,13 @@ async function startSuggestions(db: WorkerDatabase) {
   return () => db.close()
 }
 async function startMarket(db: WorkerDatabase) {
+  // The installation account: the derived provider key (32 bytes as hex, the
+  // format of the mail key) opens only the DataForSEO settings.
+  if (process.env.CF_MARKET_MODE === 'installation') {
+    const hub = providerHub(db, { providerKey: await mountedMailKey('/run/secrets/providers-key') })
+    await hub.refresh()
+    return runInstallationSupplier(db, hub)
+  }
   const config = await mountedSupplier(
     process.env,
     z.string().parse(process.env.CF_ORIGIN),
@@ -47,12 +56,15 @@ async function startMail(db: WorkerDatabase) {
 async function main() {
   const db = await openDatabase({ ...(await configuration('worker')), role: 'worker', policy })
   const task = z.enum(['market', 'suggestions', 'audits', 'mail']).parse(process.env.CF_TASK ?? 'audits')
-  const stop = await {
+  const stopTask = await {
     market: startMarket,
     suggestions: startSuggestions,
     audits: startAudits,
     mail: startMail,
   }[task](db)
+  // Every task rolls monthly money limits. The roll is idempotent.
+  const stopLimits = limitWorker(db)
+  const stop = () => stopLimits().then(stopTask)
   await writeFile('/tmp/cf-ready', 'ready')
   let closing = false
   const handle = () => {

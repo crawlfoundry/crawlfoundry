@@ -26,7 +26,12 @@ import {
 import type { OrganizationPage } from './organization-context.ts'
 
 type Props = OrganizationPage & { funds: Funds }
-const periods = { daily: 'fundsDaily', lifetime: 'fundsLifetime', parallel: 'fundsParallel' } as const
+const periods = {
+  daily: 'fundsDaily',
+  monthly: 'fundsMonthly',
+  lifetime: 'fundsLifetime',
+  parallel: 'fundsParallel',
+} as const
 const units = { jobs: 'jobs', pages: 'fundsPages', cents: 'fundsMoney' } as const
 const tones = { reserve: 'amber', capture: 'teal', release: 'blue' } as const
 

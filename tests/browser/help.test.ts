@@ -56,14 +56,14 @@ await test('contextual help highlights available controls, supports keyboard nav
   await page.keyboard.press('Escape')
   await closed()
   const routes = [
-    ['dashboard', '.db-controls select', 'Über alle Organisationen'],
+    ['dashboard', '.db-board .page-actions select', 'Über alle Organisationen'],
     ['uebersicht', '.ov-metric', 'Website im Überblick'],
     ['uebersicht?tab=besucher', '.monitor-metrics', 'Besucher verstehen'],
     ['uebersicht?tab=google', '.measure-table', 'Google-Suche verstehen'],
     ['einstellungen', '.settings-nav', 'Einstellungen finden'],
     ['action', '.ac-center', 'Von der Aufgabe zur Wirkung'],
-    ['audit', '.audit-issue-link', 'Prüfung erkunden'],
-    ['keywords', '.kwr-search', 'Mit einem Thema beginnen'],
+    ['audit', '.audit-screen .tabs', 'Prüfung erkunden'],
+    ['keywords', '.kd-search', 'Mit einem Thema beginnen'],
     ['datenbank', '.kl-table', 'Schnell finden'],
     ['berichte', '.rp-index tbody button.link', 'Bericht erstellen'],
     ['wissen', '.kn-blank', 'Wissen hinzufügen'],
@@ -80,7 +80,7 @@ await test('contextual help highlights available controls, supports keyboard nav
     assert.ok(total >= 2 && total <= 5, route + ' has ' + total + ' available steps')
     if (route === 'dashboard') {
       await page.keyboard.press('ArrowRight')
-      await dialog.getByText('Drei Blickwinkel', { exact: true }).waitFor()
+      await dialog.getByText('Ansicht wechseln', { exact: true }).waitFor()
       await page.keyboard.press('ArrowLeft')
       await dialog.getByText(first, { exact: true }).waitFor()
       await click('Weiter')

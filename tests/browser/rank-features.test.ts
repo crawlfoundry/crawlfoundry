@@ -8,7 +8,7 @@ import { featureResults } from '../rank-features-supplier.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
-await test('manual features, ranking counts and exact historical evidence retain their sources and dates', async () => {
+await test('manual features and exact historical evidence retain their sources and dates', async () => {
   const rates = exampleRates()
   await using p = await product({ keywordRates: rates })
   const { page, site, click, accept, dialog } = p
@@ -88,36 +88,7 @@ await test('manual features, ranking counts and exact historical evidence retain
   await page.goBack()
   await page.getByText('https://other.example/', { exact: true }).waitFor()
   assert.equal(await receipt.count(), 0)
-  await page.goto(site.origin + '/#/rankings' + base)
-  const summary = page.locator('.rn-panel summary').filter({ hasText: 'SERP-Merkmale' })
-  await summary.click()
-  const ai = page.getByRole('group', { name: 'KI-Übersicht', exact: true })
-  await ai.getByRole('button', { name: 'Unbekannt · 1' }).waitFor()
-  await ai.getByRole('button', { name: 'Eigene Domain · 1' }).click()
-  await verifyLayout(page, 'feature counts')
-  await ai.getByRole('button', { name: /Suchergebnisse für Tulpen/ }).click()
-  await dialog.getByText('Aktuelles Thema · Gartenpflege').waitFor()
-  const stamp = new Intl.DateTimeFormat('de', { dateStyle: 'medium', timeStyle: 'short' }).format(
-    metricsAt,
-  )
-  await dialog.getByText('Kennzahlen vom ' + stamp).waitFor()
-  await dialog.getByText(/Suchvolumen · 850 · Kosten pro Klick · 1,25/).waitFor()
-  await page.keyboard.press('Escape')
-  await page.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
-  await summary.filter({ hasText: '1 von 2' }).waitFor()
-  if (!(await ai.isVisible())) await summary.click()
-  const other = page.getByRole('group', { name: 'Hervorgehobenes Snippet', exact: true })
-  await other.getByRole('button', { name: 'Nur andere Domains · 1' }).click()
-  await other.getByRole('button', { name: /Gespeicherte Suchergebnisse · Rosen/ }).click()
-  const features = dialog.getByRole('group', labels)
-  await features.getByText('Eigene Domain', { exact: true }).waitFor()
-  await features.getByText('Nur andere Domains', { exact: true }).waitFor()
-  await features.getByText('Vorhanden, Zuordnung offen').waitFor()
-  await dialog.getByText('https://other.example/100', { exact: true }).waitFor()
-  assert.doesNotMatch(await dialog.innerText(), /secret|private|raw-secret/)
-  await verifyLayout(page, 'historical features')
   await accessibility(page)
-  await page.keyboard.press('Escape')
   assert.deepEqual(paid, [])
   p.clean()
 })

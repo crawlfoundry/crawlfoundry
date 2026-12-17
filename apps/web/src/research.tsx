@@ -1,11 +1,12 @@
 import { BacklinkTool } from './backlinks.tsx'
 import { PromptExplorer } from './visibility-explorer.tsx'
 import { BrandCheck } from './brand-check.tsx'
-import { Button, PageHeader, Notice } from '@crawlfoundry/ui'
+import { Button, PageHeader, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
 import { useSessionPage, type Search } from './context.ts'
-import { KeywordResearch } from './keyword-research.tsx'
+import { KeywordDiscovery } from './keyword-discovery.tsx'
 import { KeywordLibrary } from './keyword-library.tsx'
 import { KeywordDetail } from './keyword-detail.tsx'
+import { Rankings } from './rankings.tsx'
 
 function Tools() {
   const { t, go, data, search } = useSessionPage()
@@ -41,9 +42,37 @@ function Tools() {
       ) : selected === 'prompts' ? (
         <PromptExplorer global />
       ) : (
-        <KeywordResearch global />
+        <ResearchSites />
       )}
     </div>
+  )
+}
+
+// Keyword research belongs to a website: the tool page lists where it can start.
+function ResearchSites() {
+  const { t, data, openSite, href } = useSessionPage()
+  const sites = data.sites.filter((site) => site.modules?.includes('keywords'))
+  if (!sites.length) return <Notice title={t('notAvailable')} />
+  return (
+    <Panel title={t('kdPickSite')} className="kd-sites">
+      <ul>
+        {sites.map((site) => (
+          <li key={site.workspaceId}>
+            <Button
+              variant="row"
+              href={href('/keywords', { site: site.workspaceId })}
+              onClick={() => openSite(site, '/keywords')}
+            >
+              <SiteMark domain={site.domain} />
+              <span>
+                <strong>{site.domain}</strong>
+                <span className="sub">{site.organization}</span>
+              </span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 
@@ -51,6 +80,7 @@ export function Research() {
   const { path } = useSessionPage()
   if (path === '/tools') return <Tools />
   if (path === '/keyword') return <KeywordDetail />
-  if (path === '/keywords') return <KeywordResearch />
-  return <KeywordLibrary tracking={path === '/rankings'} />
+  if (path === '/keywords') return <KeywordDiscovery />
+  if (path === '/rankings') return <Rankings />
+  return <KeywordLibrary />
 }

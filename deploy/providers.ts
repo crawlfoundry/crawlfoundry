@@ -62,12 +62,18 @@ export function providerTemplates(set?: ProviderSet) {
   return [
     ...(set?.external ? ['providers.yaml'] : []),
     ...(set?.marketLibrary ? ['market-library.yaml'] : []),
-    ...(set?.marketSupplier ? ['market-supplier.yaml'] : []),
+    // A file profile, otherwise the DataForSEO account from the installation settings.
+    ...(set?.marketSupplier
+      ? ['market-supplier.yaml']
+      : set?.external
+        ? ['market-installation.yaml']
+        : []),
     ...(set?.suggestions ? ['suggestions.yaml'] : []),
   ]
 }
+export const marketService = (set?: ProviderSet) => !!(set?.marketSupplier || set?.external)
 export function providerServices(set?: ProviderSet) {
-  return [...(set?.marketSupplier ? ['market'] : []), ...(set?.suggestions ? ['suggestions'] : [])]
+  return [...(marketService(set) ? ['market'] : []), ...(set?.suggestions ? ['suggestions'] : [])]
 }
 
 export async function readProviders(input: AsyncIterable<unknown>) {

@@ -1,0 +1,2 @@
+ALTER TABLE "billing"."budget" DROP CONSTRAINT "budget_period";--> statement-breakpoint
+ALTER TABLE "billing"."budget" ADD CONSTRAINT "budget_period" CHECK ("billing"."budget"."period" in ('daily','monthly','lifetime','parallel'));

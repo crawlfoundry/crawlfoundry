@@ -1,10 +1,16 @@
 import { BlockList, isIP } from 'node:net'
 import { z } from 'zod'
-import { completeStatistics, normalize, Results, Statistics } from '@crawlfoundry/contracts/keywords'
+import {
+  completeStatistics,
+  normalize,
+  Results,
+  Statistics,
+  type PageElement,
+} from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
 import { hundredths, type Target } from './keyword-data-protocol.ts'
-import { readFeatures } from './rank-features-parser.ts'
+import { readFeatures, readHosts, readTypes } from './rank-features-parser.ts'
 
 export type Observation = {
   state: 'complete' | 'partial' | 'empty' | 'failed'
@@ -157,7 +163,55 @@ const entry = z.object({
   rank_group: z.unknown().optional(),
   rank_absolute: z.unknown().optional(),
   url: z.unknown().optional(),
+  title: z.unknown().optional(),
+  description: z.unknown().optional(),
+  text: z.unknown().optional(),
+  links: z.unknown().optional(),
 })
+// Provider text, one line, at most max characters. Shown as plain text only.
+function line(value: unknown, max: number) {
+  if (typeof value !== 'string') return null
+  const text = value
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  return text ? text.slice(0, max) : null
+}
+// Titles of the first organic results (provider data).
+const titled = 20
+// Page 1 in order, compact, for a later Google view.
+function firstPage(rows: z.infer<typeof entry>[]): PageElement[] {
+  const out: PageElement[] = []
+  let absolute = 0
+  for (const row of rows) {
+    if ((row.page ?? 1) !== 1 || !/^[a-z][a-z0-9_]{0,39}$/.test(row.type)) continue
+    const at =
+      typeof row.rank_absolute === 'number' && row.rank_absolute > absolute
+        ? row.rank_absolute
+        : absolute + 1
+    if (at > 200) break
+    absolute = at
+    // A URL whose host contradicts the stated domain is not attributed.
+    const found = publicUrl(row.url, row.domain)
+    const host = found && new URL(found.url).hostname
+    const page =
+      found && (typeof row.domain !== 'string' || row.domain.toLowerCase() === host) ? found : null
+    out.push({
+      type: row.type,
+      absolute: at,
+      organic:
+        row.type === 'organic' && typeof row.rank_group === 'number' && row.rank_group <= 100
+          ? row.rank_group
+          : null,
+      title: line(row.title, 200),
+      url: page?.url ?? null,
+      host: page ? (host ?? null) : null,
+      text: line(row.description ?? row.text, 300),
+    })
+    if (out.length === 60) break
+  }
+  return out
+}
 
 export function publicUrl(raw: unknown, indexedDomain?: unknown) {
   if (
@@ -185,6 +239,32 @@ export function publicUrl(raw: unknown, indexedDomain?: unknown) {
       return
   }
   return { url: parsed.origin + parsed.pathname, reduced: /[?#]/.test(raw) }
+}
+
+// "People also ask" elements carry the question as title. Related searches
+// are plain strings. Only short single-line phrases are kept, never answers.
+const serpPhrase = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[^\p{Cc}\p{Cs}]+$/u)
+const serpElement = z.union([serpPhrase, z.object({ title: serpPhrase })])
+export function serpPhrases(rows: readonly { type: string; items?: unknown }[], type: string) {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (row.type !== type || !Array.isArray(row.items)) continue
+    for (const item of row.items.slice(0, 50)) {
+      const parsed = serpElement.safeParse(item).data
+      const phrase = (typeof parsed === 'string' ? parsed : parsed?.title)?.replace(/\s+/gu, ' ')
+      if (!phrase || seen.has(phrase.toLowerCase())) continue
+      seen.add(phrase.toLowerCase())
+      out.push(phrase)
+      if (out.length === 20) return out
+    }
+  }
+  return out
 }
 
 export function readResults(
@@ -227,12 +307,26 @@ export function readResults(
     reduced ||= page.reduced
     // Keep absolute positions even when a non-organic feature precedes them.
     // Never project untrusted snippets, titles or provider tracking links.
-    results.push({ organic: item.rank_group, absolute: item.rank_absolute, url: page.url, title: null })
+    // Titles of the first results are kept as provider data, never as HTML.
+    results.push({
+      organic: item.rank_group,
+      absolute: item.rank_absolute,
+      url: page.url,
+      title: item.rank_group <= titled ? line(item.title, 200) : null,
+    })
   }
   // Page limits cap the charge. Features can leave fewer organic rows on a
   // fully delivered page. Never convert a gap or an unverified short list
   // into a negative ranking at the purchased depth.
   const short = results.length < depth
+  // The end of the result list: the provider crawled fewer pages than ordered
+  // and every crawled page is present. The worker also requires the lower
+  // settled cost before it counts as a check to the ordered depth.
+  const ended =
+    short &&
+    data.pages_count !== undefined &&
+    lastPage === data.pages_count &&
+    data.pages_count < depth / 10
   if (
     results.length > depth ||
     (short && !data.pages_count) ||
@@ -240,14 +334,25 @@ export function readResults(
   )
     return { state: 'partial' }
   const features = readFeatures(verified, data.item_types, domain)
+  const questions = serpPhrases(verified, 'people_also_ask')
+  const related = serpPhrases(verified, 'related_searches')
+  const types = readTypes(verified, data.item_types)
+  const hosts = readHosts(verified)
+  const page = firstPage(verified)
   const value = Results.safeParse({
-    depth: results.length,
+    depth: ended ? depth : results.length,
     results,
+    ...(ended && { ended: true as const }),
     ...(Object.keys(features).length && { features }),
+    ...(questions.length && { questions }),
+    ...(related.length && { related }),
+    ...(types && { types }),
+    ...(Object.keys(hosts).length && { hosts }),
+    ...(page.length && { page }),
   })
   if (!value.success) return { state: 'partial' }
   return {
-    state: short ? 'partial' : 'complete',
+    state: short && !ended ? 'partial' : 'complete',
     serp: value.data,
     observedAt: data.datetime,
     ...(reduced ? { urlsReduced: true } : {}),

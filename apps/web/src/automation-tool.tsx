@@ -326,6 +326,7 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                 <tbody>
                   {schedules.map((s) => {
                     const active = s.state === 'active'
+                    const ended = s.state === 'ended'
                     return (
                       <tr key={s.id} className="auto-row">
                         <td>
@@ -337,7 +338,11 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                         <td>
                           <div className="auto-stack-sm">
                             <span>{formatRhythm(s.rhythm, locale).split(' · ')[0]}</span>
-                            <small>{active ? s.rhythm.timeOfDay : t('autoStatePaused')}</small>
+                            <small>
+                              {active
+                                ? s.rhythm.timeOfDay
+                                : t(ended ? 'autoStateEnded' : 'autoStatePaused')}
+                            </small>
                           </div>
                         </td>
                         <td>
@@ -382,9 +387,26 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                               <div className="auto-row-icons">
                                 <Button
                                   variant="ghost"
-                                  aria-label={active ? t('autoPause') : t('autoResume')}
-                                  title={active ? t('autoPause') : t('autoResume')}
+                                  aria-label={
+                                    active
+                                      ? t('autoPause')
+                                      : ended
+                                        ? t('autoReactivate')
+                                        : t('autoResume')
+                                  }
+                                  title={
+                                    active
+                                      ? t('autoPause')
+                                      : ended
+                                        ? t('autoReactivate')
+                                        : t('autoResume')
+                                  }
                                   onClick={() => {
+                                    // An ended schedule runs again with a new end date or none.
+                                    if (ended) {
+                                      setEditing(s)
+                                      return
+                                    }
                                     runOnRow(s.id, async () => {
                                       await (active
                                         ? automationApi.pause(

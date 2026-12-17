@@ -36,7 +36,7 @@ import { usePage } from './context.ts'
 import { localTime } from './delimited.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { euro, usd } from './order-money.tsx'
-import { intervals, utc } from './rank-campaign-form.tsx'
+import { intervals, utc } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { Locale, Translate } from './messages.ts'
 

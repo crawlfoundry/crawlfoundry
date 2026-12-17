@@ -21,10 +21,6 @@
 .rc-entry .feature-row {
   flex-wrap: wrap;
 }
-.rc-terms .btn.link {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .rc-history summary {
   cursor: pointer;
   padding-block: 6px;

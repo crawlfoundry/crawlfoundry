@@ -1,16 +1,12 @@
 import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
 import type { SmtpOptions } from '@crawlfoundry/core/mail'
 import { developerGoogle, LocalGoogleFiles } from './developer-google.ts'
+import { readLinkedUmami } from './developer-link.ts'
 import { createHmac, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
-import { readFile } from 'node:fs/promises'
-import {
-  GoogleConfig,
-  AutocompleteConfig,
-  openLinkedUmami,
-  LocalVisibility,
-} from '@crawlfoundry/core/providers'
+import { readFile, stat } from 'node:fs/promises'
+import { GoogleConfig, AutocompleteConfig, LocalVisibility } from '@crawlfoundry/core/providers'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
 import { join } from 'node:path'
@@ -24,7 +20,6 @@ import { seed } from '@crawlfoundry/database/testing'
 import { trackingLogin } from './monitoring.ts'
 import { policy, connectionKey, createMarketLibrary, type MarketLibrary } from '@crawlfoundry/core'
 import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
-import { keywordRates, readLocalSupplier } from '@crawlfoundry/core/dataforseo'
 import { migrate, type Connections } from '@crawlfoundry/database/migrate'
 import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
 import { sessions, hashPassword } from '@crawlfoundry/server/auth'
@@ -113,7 +108,7 @@ type LocalOptions = {
   web?: boolean
   events?: ServerOptions['events']
   mail?: SmtpOptions
-  // Keyword discovery runner pace and recorded transports for tests.
+  // Keyword discovery suggestion source and recorded transports for tests.
   discovery?: ServerOptions['discovery']
 }
 type StartOptions = LocalOptions & {
@@ -268,16 +263,17 @@ export async function developer(home: string, port: number) {
   const marketLibrary = await optionalConfig('market-library', {
     parse: (input) => createMarketLibrary(input, { external: true }),
   })
-  const marketSupplier = await readLocalSupplier(join(home, '..'))
-  const rates = marketSupplier && keywordRates(marketSupplier)
+  // DataForSEO comes only from the provider settings. The former file is not read.
+  if (await stat(join(home, '..', 'dataforseo.json')).catch(() => undefined))
+    console.warn(
+      'dataforseo.json is no longer read. Enter the account under Settings → Instance → Providers or use corepack pnpm providers:import.',
+    )
   const autocomplete = await optionalConfig('autocomplete', AutocompleteConfig)
   const visibility = await optionalConfig('visibility', LocalVisibility)
   // The public contact for the crawler user agent, from CF_CRAWL_CONTACT or crawl.json.
   const crawl = await optionalConfig('crawl', LocalCrawl)
   const contact = process.env.CF_CRAWL_CONTACT ?? crawl?.contact
   const providers: ServerOptions['providers'] = {
-    ...(marketSupplier && { marketSupplier }),
-    ...(rates && { keywordRates: rates }),
     ...(visibility ? { visibility } : {}),
     external: true,
     ...(tracking ? { tracking } : {}),
@@ -299,17 +295,18 @@ export async function developer(home: string, port: number) {
     async (resources) => {
       const pg = resources.use(await developerPostgres(home, 'app'))
       await migrate(pg.urls.migrate, pg.epoch, policy, { requireActive: true })
-      const linked = await readFile(join(home, '..', 'umami.enc'), 'utf8').catch((e: unknown) => {
-        if (e instanceof Error && 'code' in e && e.code === 'ENOENT') return null
-        throw new Error('Cannot read the linked Umami configuration')
-      })
+      const linked = await readLinkedUmami(join(home, '..'), connectionKey(pg.signing, pg.epoch)).catch(
+        () => {
+          throw new Error('Cannot read the linked Umami configuration')
+        },
+      )
       if (googleFiles) {
         const local = await developerGoogle(googleFiles, port, resources).catch(() => {
           throw new Error('Invalid local Google configuration')
         })
         Object.assign(providers, local)
       }
-      if (linked) providers.linkedUmami = openLinkedUmami(connectionKey(pg.signing, pg.epoch), linked)
+      if (linked.length) providers.linkedUmami = linked
       return pg
     },
     'cfdev',
@@ -385,7 +382,13 @@ async function start<T>(
           }
         : {}),
       ...(options.events ? { events: options.events } : {}),
-      ...(options.discovery ? { discovery: options.discovery } : {}),
+      // Discovery uses the same suggestion source as the live suggestions,
+      // the gateway included.
+      ...(options.discovery || config
+        ? {
+            discovery: { ...options.discovery, autocomplete: options.discovery?.autocomplete ?? config },
+          }
+        : {}),
       ...(options.web ? { webRoot: join(root, 'apps/web/dist') } : {}),
     })
     resources.defer(() => service.close())
@@ -442,6 +445,29 @@ async function start<T>(
       await aligning
       await stopSupplier?.()
     })
+    // Keyword discovery tasks run in the worker role with their own provider view.
+    const { discoveryWorker } = await import('@crawlfoundry/worker/discovery')
+    const { limitWorker } = await import('@crawlfoundry/worker/limits')
+    const { installationMeter } = await import('@crawlfoundry/core/provider-settings')
+    const discoveryDb = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
+    resources.defer(() => discoveryDb.close())
+    resources.defer(limitWorker(discoveryDb))
+    const discoveryHub = providerHub(discoveryDb, key, marketSupplier ? { marketSupplier } : {})
+    await discoveryHub.refresh().catch(() => console.error('Provider settings could not be loaded'))
+    resources.defer(
+      await discoveryWorker(
+        discoveryDb,
+        {
+          profile: () => discoveryHub.profile(),
+          autocomplete: () =>
+            options.discovery?.autocomplete ?? discoveryHub.profile().autocomplete ?? config,
+          meter: installationMeter(discoveryDb),
+          supplier: discoveryHub.supplier,
+          send: options.discovery?.send,
+        },
+        { refresh: () => discoveryHub.refresh() },
+      ),
+    )
     const server = serve({ fetch: service.app.fetch, port, hostname: '127.0.0.1' })
     await once(server, 'listening')
     resources.defer(async () => {

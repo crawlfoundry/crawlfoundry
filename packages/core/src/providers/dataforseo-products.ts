@@ -51,6 +51,9 @@ const organic = {
   path: 'serp/google/organic/task_post',
   metadata: { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic' },
   baseUsd: '0.0006',
+  // Every page after the first of a deep search costs 0.75 of the first:
+  // depth 100 = 0.0006 x (1 + 0.75 x 9) = 0.00465 USD (confirmed by a receipt).
+  nextPageUsd: '0.00045',
   rowUsd: null,
 } as const
 export const products = {

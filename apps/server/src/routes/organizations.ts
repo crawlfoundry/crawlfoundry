@@ -7,6 +7,7 @@ import {
   ActivityPage,
   OrganizationResult,
   OrgView,
+  SpendLimit,
   TeamView,
   OrganizationAvailability,
   OrganizationCommand,
@@ -116,6 +117,14 @@ export function organizationRoutes(
         c,
         Funds,
         await org.funds(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/spend-limit', async (c) =>
+      respond(
+        c,
+        SpendLimit,
+        await org.spendLimit(await session(c.req.raw), id(c.req.param('organizationId'))),
         200,
       ),
     )

@@ -8,7 +8,7 @@ import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { linkProfile, type LinkProfile } from './domain-overview-data.ts'
 import { ResultPanel } from './feature-state.tsx'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 
 export function LocalLinks({ market }: { market: Market }) {
   const { t, site, locale, openSite, search } = usePage()

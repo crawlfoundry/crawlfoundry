@@ -40,7 +40,15 @@ async function observe(mock: ReturnType<typeof rankings>, domain: string | null 
     domain,
   )
   assert.deepEqual(mock.calls, ['POST', 'GET'])
-  assert.doesNotMatch(JSON.stringify(reply), /secret|private|references|html|item_types/)
+  // Page 1 keeps provider titles, snippets and public URLs as plain text.
+  // Everything else never forwards raw provider data.
+  const pages = reply.items.map((item) => item.serp?.page ?? [])
+  const rest = reply.items.map((item) => ({
+    ...item,
+    serp: item.serp && { ...item.serp, page: undefined },
+  }))
+  assert.doesNotMatch(JSON.stringify(rest), /secret|private|references|html|item_types/)
+  assert.doesNotMatch(JSON.stringify(pages), /references|html|item_types|\?key/)
   const value = Results.parse(reply.items[0]?.serp)
   assert.equal(value.results[2]?.organic, 3)
   return value

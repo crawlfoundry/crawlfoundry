@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { TrafficReport } from '@crawlfoundry/contracts/monitoring'
-import { adapters, ProviderResponse, searchConsole, type Transport } from '@crawlfoundry/core/providers'
+import {
+  adapters,
+  ProviderResponse,
+  searchConsole,
+  sealLinkedUmami,
+  type Transport,
+} from '@crawlfoundry/core/providers'
+import { readLinkedUmami } from '../../tools/developer-link.ts'
 import { analyticsFixture } from '../tracking.ts'
 
 await test('a linked Umami site can predate its registration but never a reset or workspace boundary', async () => {
@@ -63,16 +73,22 @@ await test('a linked Umami site can predate its registration but never a reset o
       ])
     return transport(input)
   }
+  const binding = {
+    address: 'https://metrics.example',
+    scriptOrigin: 'https://source.example',
+    id: remote,
+    workspaceId: identity.site,
+    domain: identity.domain,
+    token: 'test-session',
+  }
+  // A second workspace of the same instance has its own binding and site.
+  const other = { site: WorkspaceId.parse(randomUUID()), domain: 'other.example' }
+  const otherSite = randomUUID()
+  const neighbour = { ...binding, id: otherSite, workspaceId: other.site, domain: other.domain }
+  assert.throws(() => adapters({ ...providers, linkedUmami: [binding, { ...binding, id: otherSite }] }))
   const api = adapters({
     ...providers,
-    linkedUmami: {
-      address: 'https://metrics.example',
-      scriptOrigin: 'https://source.example',
-      id: remote,
-      workspaceId: identity.site,
-      domain: identity.domain,
-      token: 'test-session',
-    },
+    linkedUmami: [binding, neighbour],
     externalSend: send,
     now: () => now,
   })
@@ -86,7 +102,15 @@ await test('a linked Umami site can predate its registration but never a reset o
   )
   await assert.rejects(api.read({ ...request, identity: { ...identity, domain: 'foreign.example' } }))
   await assert.rejects(api.read({ ...request, target: randomUUID() }))
+  await assert.rejects(api.read({ ...request, target: otherSite }))
+  await assert.rejects(api.read({ ...request, identity: { ...identity, ...other } }))
+  await assert.rejects(
+    api.candidates(request.login, { ...identity, site: WorkspaceId.parse(randomUUID()) }),
+  )
   assert.equal(calls, 0)
+  assert.equal(api.linkedSite(identity), remote)
+  assert.equal(api.linkedSite(other), otherSite)
+  assert.equal(api.linkedSite({ site: other.site, domain: identity.domain }), undefined)
   const data = TrafficReport.parse(await api.read(request))
   assert.equal(data.current.availableFrom, undefined)
   assert.deepEqual(data.current.period, { from: '2026-02-28', to: '2026-03-30' })
@@ -119,4 +143,33 @@ await test('a readable property need not establish Google site ownership', async
   assert.equal(await api.owner(target, 'garten.example'), true)
   assert.equal(await api.owner(target, 'other.example'), false)
   assert.equal(await api.owner(target + 'path/', 'garten.example'), false)
+})
+
+await test('developer bindings keep the original file and reject a file under a foreign workspace', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cf-linked-'))
+  try {
+    const key = randomBytes(32)
+    const site = (domain: string) => ({
+      address: 'https://metrics.example',
+      scriptOrigin: 'https://source.example',
+      id: randomUUID(),
+      workspaceId: randomUUID(),
+      domain,
+      token: 'test-session',
+    })
+    assert.deepEqual(await readLinkedUmami(dir, key), [])
+    const first = site('garten.example'),
+      second = site('other.example')
+    await writeFile(join(dir, 'umami.enc'), sealLinkedUmami(key, first))
+    await mkdir(join(dir, 'umami'))
+    await writeFile(join(dir, 'umami', second.workspaceId + '.enc'), sealLinkedUmami(key, second))
+    assert.deepEqual(
+      (await readLinkedUmami(dir, key)).map((s) => s.workspaceId),
+      [first.workspaceId, second.workspaceId],
+    )
+    await writeFile(join(dir, 'umami', randomUUID() + '.enc'), sealLinkedUmami(key, site('x.example')))
+    await assert.rejects(readLinkedUmami(dir, key))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

@@ -85,6 +85,7 @@ const reasons = {
   site_crawl_unscheduled: 'autoReasonSiteCrawl',
   offline_workspace: 'autoReasonSiteCrawl',
   site_busy: 'autoReasonSiteBusy',
+  missed: 'autoReasonMissed',
   creator_permission: 'autoReasonCreatorPermission',
   crawl_limit: 'autoReasonCrawlLimit',
   crawler_offline: 'autoReasonCrawlerOffline',

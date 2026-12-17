@@ -85,7 +85,7 @@ corepack pnpm dev:tracking /path/to/umami
 corepack pnpm dev:local
 ```
 
-For purchased SEO data use [DataForSEO](docs/market-supplier.md) with a workspace-bound account and price preview. Live purchasing is disabled until configured. The private file for persistent development is `dataforseo.json`. The demo never reads it.
+For purchased SEO data use [DataForSEO](docs/market-supplier.md) with a workspace-bound account and price preview. Live purchasing is disabled until configured. Store the account under Settings → Instance → Providers. The demo never uses it.
 
 Optional server configuration lives in the private `CrawlFoundry/developer` directory. Keep the files out of the repository. Restart the app after changes.
 
@@ -98,8 +98,9 @@ Optional server configuration lives in the private `CrawlFoundry/developer` dire
 - [Read daily search and visitor data and review counts](docs/measurement-reader.md) with separate REST and MCP grants.
 - [Inspect an approved action plan](docs/agent-plans.md) and [cancel a running audit](docs/cancel-audit.md).
 - [Review ranking changes and demand](docs/rank-trends.md) and [inspect search result features](docs/rank-features.md).
+- [How the server computes ranking summaries, tables and competitors](docs/rankings-read.md).
 - [Try the payment simulator](docs/checkout.md) with a disposable test balance.
-- [Ranking schedules](docs/ranking-schedules.md) explains one-time checks, recurring checks, pause and cost limits.
+- [Ranking schedules](docs/ranking-schedules.md) explains one-time checks, recurring checks, end dates and cost ceilings.
 - [Local rankings](docs/area-tracking.md) compares coverage by measurement point and device.
 - [Review content](docs/content.md) with search and audit evidence.
 - [Enable the optional offline Chromium renderer](docs/renderer.md) for JavaScript sites.
@@ -141,7 +142,7 @@ Add `--simulate-market` to try [market purchases](docs/market-supplier.md) with 
 
 1. Choose **Open demo** and **garten.example**. In **Keyword database**, select **Add keywords**, enter a few sample terms and enable **Track position**. Preview and save the selection.
 2. In **Rankings**, select those terms and choose **Get data** and **Check price**. The preview places no order. Choose **Confirm test request** for a single check.
-3. If you started a single check, wait for it to finish. For a separate [schedule](docs/ranking-schedules.md), review a fresh quote and choose **Set up schedule**. Set **Max. checks** to 1, start immediately and choose **Activate test schedule**. Keep the demo running until **Schedules** shows the completed request. Open **Details and history** to inspect the result.
+3. If you started a single check, wait for it to finish. For a [schedule](docs/ranking-schedules.md), review a fresh quote and choose **Set up schedule**. Keep the suggested ceilings, save and choose **Run now** under **Planned**. Keep the demo running until the run shows as completed.
 
 The simulation runs only in this temporary demo. Restarting clears all data and the test balance.
 

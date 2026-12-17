@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
-import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
+import { providerHub, providerKey, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { providerSettings } from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
@@ -96,8 +96,9 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
   assert.ok((await service.save(owner, ai('gemini', 10))).ok)
   const worker = await t.worker()
   try {
-    // Only the application process meters requests.
-    await assert.rejects(providerSettings.reserve(worker, 'openai', randomUUID(), 1))
+    // The worker meters requests as well, because keyword discovery runs
+    // there. Both processes share one allowance per provider.
+    assert.equal(await providerSettings.reserve(worker, 'anthropic', randomUUID(), 1), 'not_configured')
     const first = randomUUID()
     assert.equal(await providerSettings.reserve(t.app, 'openai', first, 6), 'ok')
     // A retried request is not reserved twice.
@@ -112,6 +113,12 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
     assert.equal(await providerSettings.reserve(t.app, 'openai', randomUUID(), -1), 'conflict')
     const view = await service.view(owner)
     assert.equal(view.items.find((item) => item.kind === 'openai')?.usage.monthCents, 7)
+    // The market worker holds only the derived provider key and opens no AI secret.
+    const full = providerHub(t.app, key)
+    const market = providerHub(worker, { providerKey: providerKey(key) })
+    await Promise.all([full.refresh(), market.refresh()])
+    assert.ok(full.profile().ai.openai)
+    assert.deepEqual(market.profile().ai, {})
 
     // Two requests race for the last allowance. Exactly one is admitted.
     const raced = await Promise.all([

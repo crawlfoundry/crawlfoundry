@@ -6,8 +6,8 @@ type Topic = { [K in Names]: `${K}Text` extends Names ? K : never }[Names]
 export type Hint = readonly [selector: string, topic: Topic]
 
 const dashboard: Hint[] = [
-  ['.db-title:has(.db-controls > .select:first-child select:enabled)', 'hpScope'],
-  ['.db-navigation .tabs', 'hpDashTabs'],
+  ['.db-board > .page-head .page-actions > .select:first-child select:enabled', 'hpScope'],
+  ['.db-board > .page-head .tabs', 'hpDashTabs'],
   ['.db-summaries button.db-metric', 'hpMetrics'],
   ['.db-states button', 'hpStatus'],
   ['.db-tools .search input', 'hpFind'],
@@ -16,13 +16,13 @@ const dashboard: Hint[] = [
 ]
 const overview: Hint[] = [
   ['main .tabs', 'hpOverviewTabs'],
-  ['.ov-subtitle .badge', 'hpExample'],
+  ['main .page-actions > .badge', 'hpExample'],
   ['button.ov-metric', 'hpOverviewCards'],
   ['button.ov-link', 'hpOverviewTools'],
-  ['.ov-jobs', 'hpJobs'],
+  ['main [data-help="jobs"]', 'hpJobs'],
 ]
 const settings: Hint[] = [
-  ['.settings-nav button.active', 'hpSettings'],
+  ['.settings-nav .btn.active', 'hpSettings'],
   ['.settings-fields .field.text input', 'hpWebsiteFields'],
   ['.settings-fields > .field .select select', 'hpCrawler'],
   ['.site-settings-main .feature-pad .feature-row button', 'hpConnection'],
@@ -30,22 +30,22 @@ const settings: Hint[] = [
 ]
 const actions: Hint[] = [
   ['.ac-center .tabs', 'hpActions'],
-  ['.ac-plan .notice button', 'hpActionAudit'],
-  ['.ac-plan .stack.compact .badge, .ac-agents .badge', 'hpExample'],
+  ['.ac-start button', 'hpActionAudit'],
+  ['.ac-center .page-actions > .badge, .ac-agents .badge', 'hpExample'],
   ['.ac-board button.ac-card', 'hpWork'],
-  ['.ac-center .page-heading .actions button:first-child', 'hpJobs'],
+  ['.ac-center [data-help="jobs"]', 'hpJobs'],
 ]
 const audit: Hint[] = [
   ['.audit-screen .tabs', 'hpAuditTabs'],
-  ['.audit-health .panel-title button', 'hpRuns'],
+  ['.audit-screen .run-picker', 'hpRuns'],
   ['.audit-severity, .audit-chips button', 'hpSeverity'],
   ['.audit-issue-link button', 'hpFinding'],
-  ['.audit-screen .page-heading .actions button.primary', 'hpAuditStart'],
+  ['.audit-screen .page-actions .btn.primary', 'hpAuditStart'],
 ]
 const keywords: Hint[] = [
-  ['.kwr-search input', 'hpKeyword'],
-  ['.kwr-search .segment', 'hpModes'],
-  ['.kwr-area .feature-pair .feature-list button.row', 'hpTry'],
+  ['.kd-search .suggest-field input', 'hpKeyword'],
+  ['.kd-cards, .kd-bar', 'hpModes'],
+  ['.kd-table tbody button.kd-phrase', 'hpTry'],
 ]
 const database: Hint[] = [
   ['.kl-tools .search input', 'hpFind'],
@@ -54,7 +54,7 @@ const database: Hint[] = [
   ['.kl-table .kl-name button', 'hpKeywordOpen'],
 ]
 const reports: Hint[] = [
-  ['.stack:has(> .rp-index, > .rp-empty) > .page-heading .actions button.primary', 'hpNewReport'],
+  ['.stack:has(> .rp-index, > .rp-empty) > .page-head .page-actions .btn.primary', 'hpNewReport'],
   ['.rp-index tbody button.link', 'hpReports'],
   ['.rp-index .rp-foot button[aria-expanded]', 'hpMoreReports'],
   ['.rp-option select:has(option[value="quarter"])', 'hpReportDates'],
@@ -63,7 +63,7 @@ const reports: Hint[] = [
 ]
 const knowledge: Hint[] = [
   [
-    '.kn-blank button.primary, .stack:has(> .kn-library) > .page-heading .actions button.primary',
+    '.kn-blank button.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
     'hpKnowledge',
   ],
   ['.kn-library .segment', 'hpKnowledgeTabs'],
@@ -79,7 +79,6 @@ const views: Partial<Record<Route, Hint[]>> = {
   '/action': actions,
   '/audit': audit,
   '/keywords': keywords,
-  '/tools': keywords,
   '/datenbank': database,
   '/berichte': reports,
   '/wissen': knowledge,
@@ -101,8 +100,8 @@ export function hints(path: Route, tab?: Search['tab']): Hint[] {
       google
         ? ['.measure-table .segment', 'hpGoogleGroups']
         : ['.monitor-tables tbody button', 'hpVisitorRows'],
-      ['.ov-jobs + button', google ? 'hpConnectGoogle' : 'hpConnectVisit'],
-      ['.ov-subtitle .badge', 'hpExample'],
+      ['main [data-help="jobs"] + .btn', google ? 'hpConnectGoogle' : 'hpConnectVisit'],
+      ['main .page-actions > .badge', 'hpExample'],
     ]
   }
   return views[path] ?? []

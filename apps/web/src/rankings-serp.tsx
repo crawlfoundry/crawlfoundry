@@ -1,0 +1,421 @@
+import { Button, DataTable, Icon, Loading, type Column } from '@crawlfoundry/ui'
+import type { SerpKeywords, SerpOverview, SerpType } from '@crawlfoundry/contracts/rankings'
+import { usePage } from './context.ts'
+import { LoadProblem } from './evidence.tsx'
+import { tableQuery, type Rankings } from './rankings-data.ts'
+import { useSerp, useSerpKeywords } from './rankings-depth.ts'
+import { Bar } from './rankings-heatmap.tsx'
+import { serpIcon, serpLabel } from './rankings-serp-types.ts'
+import { KeywordSearch, RankPager } from './rankings-table.tsx'
+import type { Label } from './messages.ts'
+
+type Item = SerpKeywords['items'][number]
+type Feature = SerpOverview['features'][number]
+// The three features whose sources are stored per host.
+const owned: [Item['owners'][number]['feature'], SerpType, Label][] = [
+  ['ai', 'ai_overview', 'rkSerpAi'],
+  ['snippet', 'featured_snippet', 'rkSerpSnippet'],
+  ['local', 'local_pack', 'rkSerpLocal'],
+]
+
+// Search results (F1, kept lean): which features the result pages show and
+// how often the own site is in them, who appears, what changed, and the
+// keywords with the feature columns only.
+export function RankingSerp({ r }: { r: Rankings }) {
+  const { t, locale, search, go, path } = usePage()
+  const query = tableQuery(r, search)
+  const overview = useSerp(r, query)
+  const changes = useSerpKeywords(r, query, { changed: true, pageSize: 25 })
+  const list = useSerpKeywords(r, query, {
+    type: search.rkFeature,
+    changed: search.rkChanged === '1',
+  })
+  const n = (v: number) => v.toLocaleString(locale)
+  const pick = (type: SerpType | undefined, changed = false) =>
+    go(path, {
+      ...search,
+      rkFeature: type,
+      rkChanged: changed ? '1' : undefined,
+      page: undefined,
+    })
+  const data = overview.data
+  const features = data?.features.toSorted((a, b) => b.share - a.share).slice(0, 13) ?? []
+  const byType = new Map(data?.features.map((f) => [f.type, f]) ?? [])
+  return (
+    <>
+      {overview.isError ? (
+        <LoadProblem
+          error={overview.error}
+          retry={() => {
+            overview.refetch().catch(() => undefined)
+          }}
+        />
+      ) : (
+        <div className="rk-cards">
+          <section className="panel rk-card rk-landscape">
+            <header className="panel-title">
+              <h2>{t('rkSerpFeatures')}</h2>
+              {data && (
+                <span
+                  className="sub"
+                  title={data.unknown ? t('rkSerpUnknown', { count: data.unknown }) : undefined}
+                >
+                  {t('rkSerpAnalyzed', { count: n(data.analyzed) })}
+                </span>
+              )}
+            </header>
+            {!data ? (
+              <Loading label={t('loading')} />
+            ) : features.length ? (
+              <ul className="rk-landscape-list">
+                {features.map((f) => (
+                  <li key={f.type}>
+                    <Button
+                      variant="ghost"
+                      aria-pressed={search.rkFeature === f.type}
+                      onClick={() => pick(search.rkFeature === f.type ? undefined : f.type)}
+                    >
+                      <span className="rk-serp-icon">
+                        <Icon name={serpIcon(f.type)} />
+                      </span>
+                      <bdi className="rk-truncate">{serpLabel(f.type, t)}</bdi>
+                      <Bar parts={[{ value: f.share, className: 'shared' }]} />
+                      <b className="rk-num">{n(Math.round(f.share))} %</b>
+                      <span className="sub rk-num">
+                        {f.owners?.own ? t('rkSerpOwnCount', { count: f.owners.own }) : '–'}
+                      </span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="sub rk-empty-list">{t('rkSerpNone')}</p>
+            )}
+          </section>
+          <section className="panel rk-card rk-owners">
+            <header className="panel-title">
+              <h2>{t('rkSerpOwners')}</h2>
+              <span className="sub">{t('rkSerpOwnersSub')}</span>
+            </header>
+            {!data ? (
+              <Loading label={t('loading')} />
+            ) : (
+              <ul className="rk-owner-list">
+                {owned.map(([, type, label]) => (
+                  <Owners key={type} label={t(label)} type={type} feature={byType.get(type)} />
+                ))}
+              </ul>
+            )}
+          </section>
+          <Changes data={changes.data} />
+        </div>
+      )}
+      <section className="panel rk-table-panel">
+        <div className="table-filters">
+          <div className="table-filter-row" role="group" aria-label={t('kdFilters')}>
+            <KeywordSearch />
+            <span className="table-quick" role="group" aria-label={t('rkQuick')}>
+              <Chip
+                on={!search.rkFeature && !search.rkChanged}
+                label={t('rkAll')}
+                pick={() => pick(undefined)}
+              />
+              {owned.map(([, type, label]) => (
+                <Chip
+                  key={type}
+                  on={search.rkFeature === type}
+                  label={t(label)}
+                  count={byType.get(type)?.keywords}
+                  pick={() => pick(type)}
+                />
+              ))}
+              <Chip
+                on={search.rkChanged === '1'}
+                label={t('rkSerpChanged')}
+                count={data?.changes}
+                pick={() => pick(undefined, true)}
+              />
+              {search.rkFeature && !owned.some(([, type]) => type === search.rkFeature) && (
+                <Chip on label={serpLabel(search.rkFeature, t)} pick={() => pick(undefined)} />
+              )}
+            </span>
+          </div>
+        </div>
+        <SerpTable data={list.data} error={list.error} retry={() => list.refetch()} />
+      </section>
+    </>
+  )
+}
+
+function Chip({
+  on,
+  label,
+  count,
+  pick,
+}: {
+  on: boolean
+  label: string
+  count?: number | undefined
+  pick: () => void
+}) {
+  const { locale } = usePage()
+  return (
+    <Button variant="ghost" className="table-chip" aria-pressed={on} onClick={pick}>
+      {label}
+      {count !== undefined && <b>{count.toLocaleString(locale)}</b>}
+    </Button>
+  )
+}
+
+function Owners({
+  label,
+  type,
+  feature,
+}: {
+  label: string
+  type: SerpType
+  feature: Feature | undefined
+}) {
+  const { t, locale } = usePage()
+  const owners = feature?.owners
+  const total = owners ? owners.own + owners.competitor + owners.other + owners.unknown : 0
+  const parts = [
+    ['own', 'rkSerpOwnerOwn'],
+    ['competitor', 'rkSerpOwnerRival'],
+    ['other', 'rkSerpOwnerOther'],
+    ['unknown', 'rkSerpOwnerUnknown'],
+  ] as const
+  return (
+    <li>
+      <span className="rk-owner-head">
+        <span className="rk-serp-icon">
+          <Icon name={serpIcon(type)} />
+        </span>
+        <b>{label}</b>
+        <span className="sub rk-num">
+          {feature ? t('rkSerpOnPages', { count: feature.keywords.toLocaleString(locale) }) : '–'}
+        </span>
+      </span>
+      {owners && total > 0 ? (
+        <>
+          <span
+            className="rk-owner-bar"
+            role="img"
+            aria-label={parts.map(([k, l]) => t(l) + ' ' + owners[k]).join(' · ')}
+          >
+            <Bar
+              parts={parts.map(([key]) => ({
+                value: (100 * owners[key]) / total,
+                className: 'owner-' + key,
+              }))}
+            />
+          </span>
+          <span className="rk-owner-keys sub">
+            {parts
+              .filter(([key]) => owners[key] > 0)
+              .map(([key, l]) => (
+                <span key={key}>
+                  <i className={'rk-key owner-' + key} aria-hidden="true" />
+                  {t(l)} {owners[key].toLocaleString(locale)}
+                </span>
+              ))}
+          </span>
+        </>
+      ) : (
+        <span className="sub">{t('rkSerpNoOwners')}</span>
+      )}
+    </li>
+  )
+}
+
+// The newest feature changes of the selection, newest first.
+function Changes({ data }: { data: SerpKeywords | undefined }) {
+  const { t, locale } = usePage()
+  const day = (value: string) =>
+    new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
+      Date.parse(value),
+    )
+  const all = (data?.items ?? [])
+    .flatMap((item) => item.changes.map((c) => ({ ...c, phrase: item.phrase, id: item.id })))
+    .toSorted((a, b) => b.day.localeCompare(a.day))
+  const added = all.filter((c) => c.change === 'added').length
+  return (
+    <section className="panel rk-card rk-serp-changes">
+      <header className="panel-title">
+        <h2>{t('rkSerpChanges')}</h2>
+        {data && (
+          <span className="sub rk-ahead-keys">
+            <i className="rk-key added" aria-hidden="true" />
+            {t('rkSerpAdded', { count: added })}
+            <i className="rk-key removed" aria-hidden="true" />
+            {t('rkSerpRemoved', { count: all.length - added })}
+          </span>
+        )}
+      </header>
+      {!data ? (
+        <Loading label={t('loading')} />
+      ) : all.length ? (
+        <ul className="rk-change-list">
+          {all.slice(0, 8).map((c, i) => (
+            <li key={c.id + c.type + c.day + i}>
+              <span className={'rk-change-mark ' + c.change} aria-hidden="true">
+                {c.change === 'added' ? '+' : '–'}
+              </span>
+              <bdi className="rk-truncate">{c.phrase}</bdi>
+              <span
+                className="rk-serp-icon"
+                title={t(c.change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', {
+                  feature: serpLabel(c.type, t),
+                })}
+              >
+                <Icon name={serpIcon(c.type)} />
+                <span className="sr">
+                  {t(c.change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', {
+                    feature: serpLabel(c.type, t),
+                  })}
+                </span>
+              </span>
+              <span className="sub rk-num">{day(c.day)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sub rk-empty-list">{t('rkSerpNoChanges')}</p>
+      )}
+    </section>
+  )
+}
+
+function SerpTable({
+  data,
+  error,
+  retry,
+}: {
+  data: SerpKeywords | undefined
+  error: unknown
+  retry: () => unknown
+}) {
+  const { t, search, go, path } = usePage()
+  const ownerCell = (item: Item, feature: Item['owners'][number]['feature'], type: SerpType) => {
+    const entry = item.owners.find((o) => o.feature === feature)
+    if (!entry) {
+      if (item.types === null)
+        return (
+          <span className="rk-nil" title={t('rkSerpUnknownRow')}>
+            ?
+          </span>
+        )
+      return item.types.includes(type) ? (
+        <span className="sub">{t('rkSerpPresent')}</span>
+      ) : (
+        <span className="rk-nil">–</span>
+      )
+    }
+    if (entry.owner === 'own')
+      return (
+        <span className="rk-serp-own">
+          <Icon name={serpIcon(type)} />
+          {t('rkSerpOwnerOwn')}
+        </span>
+      )
+    const hosts = entry.hosts
+    return hosts.length ? (
+      <span className="rk-serp-hosts" title={hosts.join(' · ')}>
+        <Icon name={serpIcon(type)} />
+        <code>{hosts[0]}</code>
+        {hosts.length > 1 && <span className="sub">+{hosts.length - 1}</span>}
+      </span>
+    ) : (
+      <span className="sub">{t('rkSerpPresent')}</span>
+    )
+  }
+  const columns: Column<Item>[] = [
+    {
+      id: 'phrase',
+      title: t('rkKeyword'),
+      mobile: true,
+      display: (item) => <bdi className="rk-truncate">{item.phrase}</bdi>,
+    },
+    {
+      id: 'position',
+      title: t('rkPositionShort'),
+      numeric: true,
+      display: (item) =>
+        item.position === null ? (
+          <span className="rk-nil">–</span>
+        ) : (
+          <b className="rk-num">{item.position}</b>
+        ),
+    },
+    ...owned.map(([feature, type, label]): Column<Item> => ({
+      id: feature,
+      title: t(label),
+      display: (item) => ownerCell(item, feature, type),
+    })),
+    {
+      id: 'types',
+      title: t('rkSerpMore'),
+      display: (item) => {
+        if (item.types === null)
+          return (
+            <span className="rk-nil" title={t('rkSerpUnknownRow')}>
+              ?
+            </span>
+          )
+        const others = item.types.filter((type) => !owned.some(([, o]) => o === type))
+        return others.length ? (
+          <span className="rk-features">
+            {others.slice(0, 6).map((type) => (
+              <span key={type} className="rk-feature" title={serpLabel(type, t)}>
+                <Icon name={serpIcon(type)} />
+                <span className="sr">{serpLabel(type, t)}</span>
+              </span>
+            ))}
+            {others.length > 6 && <span className="sub">+{others.length - 6}</span>}
+          </span>
+        ) : (
+          <span className="rk-nil">–</span>
+        )
+      },
+    },
+  ]
+  if (error)
+    return (
+      <LoadProblem
+        error={error}
+        retry={() => {
+          Promise.resolve(retry()).catch(() => undefined)
+        }}
+      />
+    )
+  if (!data) return <Loading label={t('loading')} />
+  return (
+    <>
+      <div className="rk-table">
+        <DataTable
+          caption={t('rkSerpCaption')}
+          rows={data.items}
+          columns={columns}
+          identify={(item) => item.id}
+          empty={<p className="sub rk-empty-list">{t('rkNoRows')}</p>}
+        />
+      </div>
+      {data.total > 0 && (
+        <div className="rk-table-foot">
+          <RankPager
+            page={data.page}
+            pageSize={data.pageSize}
+            total={data.total}
+            change={({ page, pageSize }) =>
+              go(path, {
+                ...search,
+                page: page > 1 ? page : undefined,
+                rkSize: pageSize === 25 || pageSize === 100 ? pageSize : undefined,
+              })
+            }
+          />
+        </div>
+      )}
+    </>
+  )
+}

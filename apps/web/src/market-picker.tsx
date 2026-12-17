@@ -17,7 +17,7 @@ import { useSiteQuery, ResultPanel } from './feature-state.tsx'
 import { inScope, earlier, globalLinks, type MarketTarget } from './market-data.ts'
 import { MarketImport } from './market-import.tsx'
 import { MarketLibrary } from './market-library.tsx'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 import { periodStart } from './period.ts'
 
 type Catalog = { items: DocumentInfo[]; choose: (id: string | undefined) => void }

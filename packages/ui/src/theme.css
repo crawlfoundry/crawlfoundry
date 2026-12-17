@@ -22,6 +22,7 @@
 @import './account.css';
 @import './action.css';
 @import './keyword-research.css';
+@import './keyword-discovery.css';
 @import './keyword-library.css';
 @import './keyword-orders.css';
 @import './google-index.css';
@@ -29,7 +30,9 @@
 @import './domain-overview.css';
 @import './market.css';
 @import './ranking.css';
-@import './rank-trends.css';
+@import './table-tools.css';
+@import './selection-bar.css';
+@import './rankings.css';
 @import './area-tracking.css';
 @import './rank-campaign.css';
 @import './reports.css';

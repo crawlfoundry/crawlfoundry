@@ -49,7 +49,8 @@ export type ProviderOptions = {
   marketSupplier?: MarketSupplier
   marketLibrary?: MarketLibrary
   visibility?: LocalVisibility
-  linkedUmami?: LinkedUmami
+  // One binding per workspace. Each grants only its own workspace and domain.
+  linkedUmami?: readonly LinkedUmami[]
   keywordRates?: RateCard
   tracking?: ManagedUmami
   proxyVisitor?: boolean
@@ -66,11 +67,11 @@ export type ProviderOptions = {
 export function adapters(options: ProviderOptions) {
   const { tracking, external, externalSend, trackingSend } = options
   const remote = () => externalSend ?? providerHttp()
-  const linked = options.linkedUmami ? LinkedUmami.parse(options.linkedUmami) : undefined
+  const linked = z.array(LinkedUmami).parse(options.linkedUmami ?? [])
+  if (new Set(linked.map((site) => site.workspaceId)).size !== linked.length)
+    throw new Error('Duplicate linked Umami workspace')
   const link = (identity: { site: string; domain: string }) =>
-    linked && linked.workspaceId === identity.site && linked.domain === identity.domain
-      ? linked
-      : undefined
+    linked.find((site) => site.workspaceId === identity.site && site.domain === identity.domain)
   function own(
     login: Extract<Login, { provider: 'umami' }>,
     identity: { site: string; domain: string },

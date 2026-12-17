@@ -12,7 +12,9 @@ export const dailyQueue = 'daily-report-v1'
 export const editionQueue = 'report-edition-v1'
 export const mailQueue = 'mail-v1'
 export const automationQueue = 'automation-v1'
-const orderQueues = [keywordQueue, marketQueue]
+// Wake-up of one keyword discovery task. The task row is the durable state.
+export const discoveryQueue = 'keyword-discovery-v1'
+const orderQueues = [keywordQueue, marketQueue, discoveryQueue]
 export const deliveryQueues = [
   queueName,
   suggestionsQueue,

@@ -47,7 +47,11 @@ export function useKeywordMatrix(query: KeywordMatrixQuery, enabled = true) {
   )
 }
 
-export function buildExampleMatrix(rows: Entry[], axis: MatrixAxis, workspaceId: KeywordMatrix['workspaceId']): KeywordMatrix {
+export function buildExampleMatrix(
+  rows: Entry[],
+  axis: MatrixAxis,
+  workspaceId: KeywordMatrix['workspaceId'],
+): KeywordMatrix {
   const columns =
     axis === 'intent'
       ? ['informational', 'navigational', 'commercial', 'transactional', 'unknown']
@@ -240,13 +244,15 @@ export function MatrixView({
             {t('klMonth')}
           </span>
         </div>
-        <DataTable
-          caption={t(axis === 'intent' ? 'klMatrixByIntent' : 'klMatrixByPosition')}
-          rows={matrix.rows}
-          columns={columns}
-          identify={(row) => row.topic ?? '__unassigned__'}
-          empty={empty}
-        />
+        <div className="kl-matrix">
+          <DataTable
+            caption={t(axis === 'intent' ? 'klMatrixByIntent' : 'klMatrixByPosition')}
+            rows={matrix.rows}
+            columns={columns}
+            identify={(row) => row.topic ?? '__unassigned__'}
+            empty={empty}
+          />
+        </div>
       </>
     )
   }

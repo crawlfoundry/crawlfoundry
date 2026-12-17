@@ -13,7 +13,6 @@ import { Preferences } from '@crawlfoundry/contracts/settings'
 import { DataWorkList, WorkList, openWorkLimit, workListLimit } from '@crawlfoundry/contracts/evidence'
 import { locationCodes } from '@crawlfoundry/core/providers'
 import { readEntries } from '../../apps/web/src/keyword-input.ts'
-import { groupLimit } from '../../apps/web/src/keyword-research-groups.ts'
 import { pickLimit } from '../../apps/web/src/domain-overview-picks.ts'
 import { trendLimit } from '../../apps/web/src/domains-trend-data.ts'
 
@@ -44,7 +43,6 @@ await test('an import takes 200 keywords and rejects 201, without a charge', () 
   assert.ok(
     MutationResult.safeParse({ workspaceId: randomUUID(), ids, changed: 200, costCents: 0 }).success,
   )
-  assert.equal(groupLimit, 200)
   assert.equal(pickLimit, 200)
 })
 

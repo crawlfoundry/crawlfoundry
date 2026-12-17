@@ -145,7 +145,7 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
      c.reserved,c.consumed,EXISTS(SELECT FROM data.keyword_reading WHERE order_id=j.id) AS readings,
      EXISTS(SELECT FROM billing.keyword_journal WHERE order_id=j.id AND amount<>0) AS debited
      FROM jobs.keyword_order j JOIN billing.keyword_hold h ON h.order_id=j.id JOIN billing.budget b ON b.id=h.budget
-     JOIN billing.counter c ON c.budget=b.id AND c."window"=h."window" WHERE j.id=$1 AND b.unit='cents' AND b.kind='organization'`,
+     JOIN billing.counter c ON c.budget=b.id AND c."window"=h."window" WHERE j.id=$1 AND b.unit='cents' AND b.kind='organization' AND b.period='daily'`,
         [id],
       )
     ).rows

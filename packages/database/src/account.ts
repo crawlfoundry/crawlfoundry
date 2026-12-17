@@ -7,7 +7,8 @@ import { StorageError, type Database, type Principal, type Tx } from './connecti
 
 export async function read(tx: Tx) {
   const result = await tx.execute(
-    sql`SELECT app.personal_account() || jsonb_strip_nulls(jsonb_build_object('appearance',app.personal_appearance())) AS value`,
+    sql`SELECT app.personal_account() || jsonb_strip_nulls(jsonb_build_object('appearance',app.personal_appearance(),
+      'purchases',app.personal_purchases())) AS value`,
   )
   const value = AccountState.nullable().parse(result.rows[0]?.value)
   if (!value) throw new StorageError('forbidden')
@@ -34,6 +35,13 @@ export async function update(db: Database, actor: Principal, change: Change) {
         sql`SELECT app.choose_appearance(${appearance?.locale ?? null},${appearance?.theme ?? null},${expected}) AS status`,
       )
       return z.enum(['saved', 'conflict']).parse(saved.rows[0]?.status) === 'saved' ? read(tx) : null
+    })
+  if (change.action === 'purchases')
+    return db.write(actor, async (tx) => {
+      await tx.execute(
+        sql`SELECT app.choose_purchases(${change.purchases.quiet},${change.purchases.limitCents})`,
+      )
+      return read(tx)
     })
   const name = change.action === 'profile' ? change.name : null
   const previous = change.action === 'password' ? change.previousHash : null

@@ -5,7 +5,7 @@ import type { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discover
 import { type AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
 import { providerHttp, result, type Transport } from './providers/provider-http.ts'
 import { ProviderError } from './fault.ts'
-import { fold, matchesSeed, tokens } from './keyword-discovery-text.ts'
+import { fold, matchesSeed, stem, tokens } from './keyword-discovery-text.ts'
 import type { Found } from './keyword-discovery-text.ts'
 
 // Free autocomplete lookups of keyword discovery. The cache key binds the
@@ -72,7 +72,7 @@ export async function lookupSuggestions(
 }
 
 // Local phrases that relate to the seeds: Search Console queries, saved
-// keywords and page titles of the last site audit.
+// keywords and cleaned page titles of the last site audit.
 export function localMatches(
   seeds: readonly string[],
   language: DiscoveryLanguage,
@@ -86,20 +86,84 @@ export function localMatches(
   }
   return out
 }
-// Title segments between separators, two to six words long.
-export function titleSegments(titles: readonly string[]) {
-  return titles.flatMap((title) =>
-    title
-      .split(/\s[|–—:·•]\s|\s-\s/u)
-      .map((part) => part.trim())
-      .filter((part) => {
-        const n = part.split(/\s+/u).length
-        return n >= 2 && n <= 6
-      }),
+
+// A Search Console query belongs to a seed when every seed token occurs in it
+// by stem or as a word prefix of at least five letters ("fotograf" in
+// "fotografie", "fotografie" for "fotograf" but not "kaffee" for
+// "kaffeemaschine"), or when it contains the seed written as one word
+// ("autofotograf" in "beste orte fuer autofotografie"). Quality before
+// quantity: a query that shares one word only ("auto filmen") stays out.
+export function matchesQuery(query: string, seed: string, language: DiscoveryLanguage) {
+  const needed = tokens(seed, language)
+  if (!needed.length) return false
+  const words = tokens(query, language)
+  const stems = new Set(words.map(stem))
+  const covered = needed.every(
+    (t) =>
+      stems.has(stem(t)) ||
+      (t.length >= 5 &&
+        words.some(
+          (w) => w.startsWith(t) || (w.length >= 5 && t.startsWith(w) && t.length - w.length <= 3),
+        )),
   )
+  if (covered) return true
+  const whole = needed.join('')
+  return needed.length > 1 && whole.length >= 8 && fold(query).replaceAll(' ', '').includes(whole)
 }
-export function mainToken(seed: string, language: DiscoveryLanguage) {
-  return [...tokens(seed, language)].sort((a, b) => b.length - a.length)[0] ?? fold(seed)
+
+// Provenance of a Search Console query: its figures at collection time.
+export function searchProvenance(
+  row: { clicks: number; impressions: number; position: number | null; page: string | null },
+  seed: string,
+): Found['provenance'] {
+  return {
+    source: 'search_console',
+    seed,
+    clicks: Math.max(0, Math.round(row.clicks)),
+    impressions: Math.max(0, Math.round(row.impressions)),
+    ...(row.position !== null && row.position >= 1
+      ? { position: Math.min(1000, Math.round(row.position * 10) / 10) }
+      : {}),
+    ...(row.page ? { page: row.page.slice(0, 1100) } : {}),
+  }
+}
+
+// Words of calls to action and site furniture. A title part with one of them
+// is copy, not a search.
+const copyWords = new Set(
+  (
+    'jetzt hier mehr kontakt anfragen anfrage buchen termin impressum datenschutz startseite home ' +
+    'willkommen ueber uns blog news aktuelles galerie portfolio shop warenkorb login ' +
+    'now here more contact book booking about us welcome gallery cart privacy imprint'
+  ).split(' '),
+)
+// Page titles and headings are no keywords. A title only yields parts that
+// read like a search: split at every separator and list sign, two to four
+// words, letters and digits only, no calls to action. A part on more than a
+// fifth of the pages (brand, slogan) stays out.
+export function titlePhrases(titles: readonly string[]) {
+  const parts = titles.map((title) => [
+    ...new Set(
+      title
+        .split(/\s[|–—·•-]\s|[|–—:·•,;!?&()[\]"“”„/+]/u)
+        .map((part) => part.replace(/\s+/gu, ' ').trim())
+        .filter((part) => {
+          const words = part.split(' ')
+          return (
+            words.length >= 2 &&
+            words.length <= 4 &&
+            words.every((w) => /^[\p{L}\p{N}][\p{L}\p{N}'.-]*$/u.test(w)) &&
+            !words.some((w) => copyWords.has(fold(w)))
+          )
+        })
+        .map((part) => part.toLowerCase()),
+    ),
+  ])
+  const seen = new Map<string, number>()
+  for (const list of parts)
+    for (const part of list) seen.set(fold(part), (seen.get(fold(part)) ?? 0) + 1)
+  const common = Math.max(2, Math.ceil(titles.length / 5))
+  return [...new Set(parts.flat())].filter((part) => (seen.get(fold(part)) ?? 0) < common)
 }
 
 // Metrics of a saved reading, reused for free inside the freshness window.

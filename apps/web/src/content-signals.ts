@@ -1,5 +1,5 @@
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import type { Observations, StructuredType } from '@crawlfoundry/contracts/evidence'
+import { ruleLevel, type Observations, type StructuredType } from '@crawlfoundry/contracts/evidence'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -149,7 +149,8 @@ export function recommendation(page: PageInsight, search: PageSearch) {
   if (page.status === 410 && page.incoming > 0) return { action: 'ctRemove', reason: 'ctGone' } as const
   if (page.status === 404 && !search.stale && (search.row?.clicks ?? 0) > 0)
     return { action: 'ctRedirect', reason: 'ctMissingTarget' } as const
-  const issue = firstIssue(page.issues)
+  // Notices are hints in the audit. Only errors and warnings make a refresh the next step.
+  const issue = firstIssue(page.issues.filter((rule) => ruleLevel(rule) !== 'info'))
   if (issue) return { action: 'ctRefresh', reason: issue } as const
   if (search.overlap && (search.declining || search.losingPosition))
     return { action: 'ctMerge', reason: 'ctOverlapReview' } as const

@@ -20,7 +20,7 @@ import { ProviderSet, providerTemplates } from './providers.ts'
 import { Tracking, trackingFiles } from './tracking.ts'
 import { RendererImage, rendererFiles, rendererReady, startRenderer } from './renderer.ts'
 import { proxyDefinition } from './proxy.ts'
-import { derivedMailKey } from './mail.ts'
+import { derivedMailKey, derivedProviderKey } from './mail.ts'
 const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
 export const Mode = z.enum(['caddy', 'nginx'])
 export const Instance = z.strictObject({
@@ -119,6 +119,16 @@ export function checkProviderFiles(i: Installation, prepare = false) {
     ...(active ? trackingFiles : []),
     ...(i.renderer ? rendererFiles : []),
   ]
+  // The market worker of the installation account opens the provider
+  // settings with a derived key. Older installations receive it here.
+  const providerKey = join(i.home, 'secrets', 'providers-key')
+  if (providerTemplates(i.providers).includes('market-installation.yaml') && !existsSync(providerKey))
+    localFile(
+      providerKey,
+      derivedProviderKey(readFileSync(join(i.home, 'secrets', 'signing'), 'utf8').trim(), i.epoch) +
+        '\n',
+      0o444,
+    )
   for (const name of [
     'compose.yaml',
     i.mode + '.yaml',

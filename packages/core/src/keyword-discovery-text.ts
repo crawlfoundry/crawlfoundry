@@ -187,6 +187,19 @@ export function matchesSeed(phrase: string, seed: string, language: DiscoveryLan
   return needed.length > 0 && needed.every((t) => words.has(t))
 }
 
+// Autocomplete falls back to shorter prefixes when a long word has few
+// completions: "autofotografie b" returns "autofoto booth london". A
+// suggestion relates to its seed when every seed token occurs, or when it
+// contains most of the seed written without spaces ("auto fotografie kurs",
+// "autofotograf hamburg").
+export function relatesToSeed(phrase: string, seed: string, language: DiscoveryLanguage) {
+  if (matchesSeed(phrase, seed, language)) return true
+  const compact = (text: string) => fold(text).replaceAll(' ', '')
+  const whole = compact(seed)
+  const length = Math.max(5, Math.ceil(whole.length * 0.8))
+  return whole.length >= 5 && compact(phrase).includes(whole.slice(0, length))
+}
+
 // Light suffix stemming, enough to group plural and inflected forms.
 export function stem(token: string) {
   if (/^\d+$/.test(token) || token.length <= 4) return token
@@ -214,10 +227,26 @@ const topicId = (label: string) => createHash('sha256').update(label).digest('he
 // Groups candidates by their most distinctive shared term (unigram or bigram
 // of stems). Terms shared by most of the run, usually the seed, are ignored.
 // Candidates that share three or more result URLs join the same topic.
-export function cluster(rows: readonly ClusterInput[], language: DiscoveryLanguage): Cluster[] {
+export function cluster(
+  rows: readonly ClusterInput[],
+  language: DiscoveryLanguage,
+  seeds: readonly string[] = [],
+): Cluster[] {
+  // Parts of a seed never name a topic: "auto", "fotografi" and "auto
+  // fotografi" of the seed "autofotografie" say nothing new.
+  const wholeSeeds = seeds.map((s) => fold(s).replaceAll(' ', '')).filter((s) => s.length >= 3)
+  // A pair with a seed part ("objektiv autofotografi") is named by its other word.
+  const ofSeed = (gram: string) =>
+    [gram.replaceAll(' ', ''), ...(gram.includes(' ') ? gram.split(' ') : [])].some((part) =>
+      wholeSeeds.some((s) => s.includes(part)),
+    )
   const grams = new Map<string, string[]>()
   const surface = new Map<string, Map<string, number>>()
+  // The grams of each candidate, so choosing its topic never scans all grams.
+  const own = new Map<string, Set<string>>()
   for (const row of rows) {
+    const mine = own.get(row.key) ?? new Set<string>()
+    own.set(row.key, mine)
     const words = fold(row.phrase).split(' ')
     const parts = words
       .map((w) => ({ w, s: stem(w) }))
@@ -226,6 +255,7 @@ export function cluster(rows: readonly ClusterInput[], language: DiscoveryLangua
     const note = (gram: string, form: string) => {
       if (seen.has(gram)) return
       seen.add(gram)
+      mine.add(gram)
       const list = grams.get(gram) ?? []
       list.push(row.key)
       grams.set(gram, list)
@@ -242,14 +272,13 @@ export function cluster(rows: readonly ClusterInput[], language: DiscoveryLangua
   const common = Math.max(3, Math.ceil(rows.length * 0.6))
   const score = (gram: string) => {
     const n = grams.get(gram)?.length ?? 0
-    return n >= 2 && n < common ? n * (gram.includes(' ') ? 1.5 : 1) : 0
+    return n >= 2 && n < common && !ofSeed(gram) ? n * (gram.includes(' ') ? 1.5 : 1) : 0
   }
   const assigned = new Map<string, string>()
   for (const row of rows) {
     let best = ''
     let bestScore = 0
-    for (const [gram, keys] of grams) {
-      if (!keys.includes(row.key)) continue
+    for (const gram of own.get(row.key) ?? []) {
       const s = score(gram)
       if (s > bestScore || (s === bestScore && s > 0 && gram < best)) {
         best = gram

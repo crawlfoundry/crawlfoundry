@@ -5,26 +5,34 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  CandidateDetail,
+  CandidateDetailQuery,
   CandidatePage,
   CandidateQuery,
   ConfirmDiscovery,
   CreateRun,
+  DeletedRun,
   DiscoveryBudget,
   DiscoveryOrder,
   DiscoveryOrders,
+  DiscoveryPrice,
   DiscoveryQuote,
+  DiscoveryReceipt,
   ExtendRun,
   FanoutMatrix,
   FanoutModels,
+  SearchConsoleStarts,
+  CompetitorSuggestions,
   LiveSuggest,
   LiveSuggestions,
+  PriceDiscovery,
   QuoteDiscovery,
   RunList,
+  RunListQuery,
   RunNumber,
   RunSummary,
   SaveCandidates,
   SavedCandidates,
-  SetDiscoveryBudget,
   Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Fault, type KeywordDiscovery } from '@crawlfoundry/core'
@@ -41,230 +49,308 @@ const Number = z
 export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDiscovery) {
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   const run = (raw: string | undefined) => input(Number, raw)
-  return new Hono()
-    .basePath('/api/v1/workspaces/:workspaceId/keyword-discovery')
-    .use('*', async (c, next) => {
-      if (new URL(c.req.url).search) throw new Fault('invalid_request')
-      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
-        throw new Fault('forbidden')
-      await next()
-    })
-    .get('/runs', async (c) =>
-      respond(
-        c,
-        RunList,
-        await discovery.list(await actor(c.req.raw), site(c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .post(
-      '/runs',
-      validator('json', (raw) => input(CreateRun, raw)),
-      async (c) =>
+  return (
+    new Hono()
+      .basePath('/api/v1/workspaces/:workspaceId/keyword-discovery')
+      .use('*', async (c, next) => {
+        if (new URL(c.req.url).search) throw new Fault('invalid_request')
+        if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+          throw new Fault('forbidden')
+        await next()
+      })
+      .get('/runs', async (c) =>
+        respond(
+          c,
+          RunList,
+          await discovery.list(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .post(
+        '/runs/list',
+        validator('json', (raw) => input(RunListQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            RunList,
+            await discovery.list(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/runs',
+        validator('json', (raw) => input(CreateRun, raw)),
+        async (c) =>
+          respond(
+            c,
+            RunSummary,
+            await discovery.create(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            202,
+          ),
+      )
+      .get('/runs/:number', async (c) =>
         respond(
           c,
           RunSummary,
-          await discovery.create(
-            await actor(c.req.raw),
-            site(c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
-          202,
-        ),
-    )
-    .get('/runs/:number', async (c) =>
-      respond(
-        c,
-        RunSummary,
-        await discovery.get(
-          await actor(c.req.raw),
-          site(c.req.param('workspaceId')),
-          run(c.req.param('number')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/runs/:number/seeds',
-      validator('json', (raw) => input(ExtendRun, raw)),
-      async (c) =>
-        respond(
-          c,
-          RunSummary,
-          await discovery.extend(
+          await discovery.get(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             run(c.req.param('number')),
-            c.req.valid('json'),
-          ),
-          202,
-        ),
-    )
-    .post(
-      '/runs/:number/candidates',
-      validator('json', (raw) => input(CandidateQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          CandidatePage,
-          await discovery.candidates(
-            await actor(c.req.raw),
-            site(c.req.param('workspaceId')),
-            run(c.req.param('number')),
-            c.req.valid('json'),
           ),
           200,
         ),
-    )
-    .post(
-      '/runs/:number/export',
-      validator('json', (raw) => input(CandidateQuery, raw)),
-      async (c) => {
-        const number = run(c.req.param('number'))
-        const text = await discovery.exportCsv(
-          await actor(c.req.raw),
-          site(c.req.param('workspaceId')),
-          number,
-          c.req.valid('json'),
-        )
-        return respondDownload(c, {
-          name: `keyword-discovery-${number}.csv`,
-          type: 'text/csv; charset=utf-8',
-          body: Readable.from([text]),
-        })
-      },
-    )
-    .get('/runs/:number/topics', async (c) =>
-      respond(
-        c,
-        Topics,
-        await discovery.topics(
-          await actor(c.req.raw),
-          site(c.req.param('workspaceId')),
-          run(c.req.param('number')),
-        ),
-        200,
-      ),
-    )
-    .get('/runs/:number/fanout', async (c) =>
-      respond(
-        c,
-        FanoutMatrix,
-        await discovery.fanout(
-          await actor(c.req.raw),
-          site(c.req.param('workspaceId')),
-          run(c.req.param('number')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/runs/:number/save',
-      validator('json', (raw) => input(SaveCandidates, raw)),
-      async (c) =>
+      )
+      // Deletes a run with candidates, orders and topics. Open work is a conflict.
+      .delete('/runs/:number', async (c) =>
         respond(
           c,
-          SavedCandidates,
-          await discovery.save(
+          DeletedRun,
+          await discovery.remove(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             run(c.req.param('number')),
-            c.req.valid('json'),
           ),
           200,
         ),
-    )
-    .post(
-      '/runs/:number/quotes',
-      validator('json', (raw) => input(QuoteDiscovery, raw)),
-      async (c) =>
+      )
+      .post(
+        '/runs/:number/seeds',
+        validator('json', (raw) => input(ExtendRun, raw)),
+        async (c) =>
+          respond(
+            c,
+            RunSummary,
+            await discovery.extend(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            202,
+          ),
+      )
+      .post(
+        '/runs/:number/candidates',
+        validator('json', (raw) => input(CandidateQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CandidatePage,
+            await discovery.candidates(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Detail of one candidate: position history and related candidates.
+      .post(
+        '/runs/:number/detail',
+        validator('json', (raw) => input(CandidateDetailQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CandidateDetail,
+            await discovery.detail(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // The highest competitor price before a domain is chosen. Stores nothing.
+      .post(
+        '/runs/:number/price',
+        validator('json', (raw) => input(PriceDiscovery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DiscoveryPrice,
+            await discovery.price(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .get('/runs/:number/orders/:id/receipt', async (c) =>
         respond(
           c,
-          DiscoveryQuote,
-          await discovery.quote(
+          DiscoveryReceipt,
+          await discovery.receipt(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             run(c.req.param('number')),
-            c.req.valid('json'),
+            input(z.uuid(), c.req.param('id')),
           ),
           200,
         ),
-    )
-    .get('/runs/:number/orders', async (c) =>
-      respond(
-        c,
-        DiscoveryOrders,
-        await discovery.orders(
-          await actor(c.req.raw),
-          site(c.req.param('workspaceId')),
-          run(c.req.param('number')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/runs/:number/orders',
-      validator('json', (raw) => input(ConfirmDiscovery, raw)),
-      async (c) =>
+      )
+      .post(
+        '/runs/:number/export',
+        validator('json', (raw) => input(CandidateQuery, raw)),
+        async (c) => {
+          const number = run(c.req.param('number'))
+          const text = await discovery.exportCsv(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            number,
+            c.req.valid('json'),
+          )
+          return respondDownload(c, {
+            name: `keyword-discovery-${number}.csv`,
+            type: 'text/csv; charset=utf-8',
+            body: Readable.from([text]),
+          })
+        },
+      )
+      .get('/runs/:number/topics', async (c) =>
         respond(
           c,
-          DiscoveryOrder,
-          await discovery.confirm(
+          Topics,
+          await discovery.topics(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             run(c.req.param('number')),
-            input(z.uuid(), c.req.header('Idempotency-Key')),
-            c.req.valid('json'),
           ),
-          202,
+          200,
         ),
-    )
-    .get('/fanout-models', async (c) =>
-      respond(
-        c,
-        FanoutModels,
-        await discovery.models(await actor(c.req.raw), site(c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .get('/budget', async (c) =>
-      respond(
-        c,
-        DiscoveryBudget,
-        await discovery.budget(await actor(c.req.raw), site(c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .put(
-      '/budget',
-      validator('json', (raw) => input(SetDiscoveryBudget, raw)),
-      async (c) =>
+      )
+      .get('/runs/:number/fanout', async (c) =>
+        respond(
+          c,
+          FanoutMatrix,
+          await discovery.fanout(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+          ),
+          200,
+        ),
+      )
+      .post(
+        '/runs/:number/save',
+        validator('json', (raw) => input(SaveCandidates, raw)),
+        async (c) =>
+          respond(
+            c,
+            SavedCandidates,
+            await discovery.save(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/runs/:number/quotes',
+        validator('json', (raw) => input(QuoteDiscovery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DiscoveryQuote,
+            await discovery.quote(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .get('/runs/:number/orders', async (c) =>
+        respond(
+          c,
+          DiscoveryOrders,
+          await discovery.orders(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            run(c.req.param('number')),
+          ),
+          200,
+        ),
+      )
+      .post(
+        '/runs/:number/orders',
+        validator('json', (raw) => input(ConfirmDiscovery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DiscoveryOrder,
+            await discovery.confirm(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              input(z.uuid(), c.req.header('Idempotency-Key')),
+              c.req.valid('json'),
+            ),
+            202,
+          ),
+      )
+      .get('/fanout-models', async (c) =>
+        respond(
+          c,
+          FanoutModels,
+          await discovery.models(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/search-console', async (c) =>
+        respond(
+          c,
+          SearchConsoleStarts,
+          await discovery.starts(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/competitors', async (c) =>
+        respond(
+          c,
+          CompetitorSuggestions,
+          await discovery.competitors(await actor(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/budget', async (c) =>
         respond(
           c,
           DiscoveryBudget,
-          await discovery.setBudget(
-            await actor(c.req.raw),
-            site(c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
+          await discovery.budget(await actor(c.req.raw), site(c.req.param('workspaceId'))),
           200,
         ),
-    )
-    .post(
-      '/suggest',
-      validator('json', (raw) => input(LiveSuggest, raw)),
-      async (c) =>
-        respond(
-          c,
-          LiveSuggestions,
-          await discovery.live(
-            await actor(c.req.raw),
-            site(c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/suggest',
+        validator('json', (raw) => input(LiveSuggest, raw)),
+        async (c) =>
+          respond(
+            c,
+            LiveSuggestions,
+            await discovery.live(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
+      )
+  )
 }
 type Routes = ReturnType<typeof keywordDiscoveryRoutes>
 export type KeywordDiscoveryApi = ApplyGlobalResponse<

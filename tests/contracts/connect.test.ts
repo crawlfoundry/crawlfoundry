@@ -230,10 +230,14 @@ await test('two disposable installations approve one test relay, pay only in the
     assert.deepEqual(
       (
         await t.db.query(
-          "SELECT consumed,reserved FROM billing.counter c JOIN billing.budget b ON b.id=c.budget WHERE b.unit='cents' AND b.kind='organization'",
+          "SELECT b.period,consumed,reserved FROM billing.counter c JOIN billing.budget b ON b.id=c.budget WHERE b.unit='cents' AND b.kind='organization' ORDER BY b.period",
         )
       ).rows,
-      [{ consumed: 14, reserved: 0 }],
+      // The daily limit and the default monthly limit count the same charge.
+      [
+        { period: 'daily', consumed: 14, reserved: 0 },
+        { period: 'monthly', consumed: 14, reserved: 0 },
+      ],
     )
     await ok(await operator({ action: 'dailyLimit', maximumCents: 28 }, 'change'))
     const queued = await t.offer(await t.add(['Lilac']))

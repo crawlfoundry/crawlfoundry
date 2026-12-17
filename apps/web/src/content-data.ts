@@ -1,4 +1,4 @@
-import type { Finding, Rule } from '@crawlfoundry/contracts/evidence'
+import { ruleLevel, ruleVersion, type Finding, type Rule } from '@crawlfoundry/contracts/evidence'
 import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import type { Result } from '@crawlfoundry/contracts/keywords'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
@@ -154,8 +154,9 @@ export function firstIssue(issues: Rule[]) {
   return issues.toSorted((a, b) => rank[a] - rank[b])[0]
 }
 
-// Both versions cover the same seven HTML checks. Additional findings
-// can be actionable without changing this score.
+// Every rule set from version 2 to the current one checks the seven HTML checks
+// alike (audit-stats comparableRules). Additional findings and notices, such as a
+// missing self-referencing canonical, can be actionable without changing this score.
 const htmlChecks = new Set([
   'title',
   'heading',
@@ -167,9 +168,13 @@ const htmlChecks = new Set([
 ])
 export function assessPage(findings: Finding[], version: number | null) {
   const ordered = [...findings].sort((a, b) => rank[a.rule] - rank[b.rule])
-  const checks = new Set(ordered.map(({ rule }) => rule.replace(/_(missing|multiple)$/, '')))
+  const checks = new Set(
+    ordered
+      .filter(({ rule }) => ruleLevel(rule) !== 'info')
+      .map(({ rule }) => rule.replace(/_(missing|multiple)$/, '')),
+  )
   const passed =
-    (version === 2 || version === 3 || version === 4) && !checks.has('http_error')
+    version !== null && version >= 2 && version <= ruleVersion && !checks.has('http_error')
       ? [...htmlChecks].filter((check) => !checks.has(check)).length
       : null
   return { ordered, passed }

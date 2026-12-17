@@ -15,7 +15,8 @@
     "./mail": "./src/mail.ts",
     "./provider-settings": "./src/provider-settings.ts",
     "./audit-image": "./src/audit-image.ts",
-    "./automation-schedule": "./src/automation-schedule.ts"
+    "./automation-schedule": "./src/automation-schedule.ts",
+    "./rankings": "./src/rankings.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

@@ -18,6 +18,7 @@ import {
   ScheduleId,
   ScheduleRhythm,
   type ScheduleState,
+  type TrackingScopeConfig,
   UnifiedScheduleRow,
   type CreateScheduleInput,
   type UpdateScheduleInput,
@@ -85,7 +86,8 @@ export const DueSchedule = z.strictObject({
 export type DueSchedule = z.infer<typeof DueSchedule>
 
 const ClaimResult = z.discriminatedUnion('decision', [
-  z.strictObject({ decision: z.literal('duplicate') }),
+  // stale: a planned date that already has a run. The caller moves the schedule on.
+  z.strictObject({ decision: z.literal('duplicate'), stale: z.boolean().optional() }),
   z.strictObject({ decision: z.literal('paused') }),
   z.strictObject({ decision: z.literal('skipped'), runId: AutomationRunId, reason: z.string() }),
   z.strictObject({
@@ -136,6 +138,8 @@ const ClaimResult = z.discriminatedUnion('decision', [
     decision: z.literal('admit_tracking'),
     runId: AutomationRunId,
     delivery: KeywordDelivery,
+    // Every order of the run. A run holds at most 100 keywords per order.
+    deliveries: z.array(KeywordDelivery).min(1),
     workspaceId: WorkspaceId,
     organizationId: OrganizationId,
     scheduleName: z.string(),
@@ -419,13 +423,10 @@ export async function claimAndAdmitSlot(
   queue: Database['queue'],
   scheduleId: ScheduleId,
   slotAt: number,
-  monthStart: number,
-  monthEnd: number,
-  estimatedCents: number,
-  trackingPlan: OrderPlan | null = null,
+  trackingPlans: OrderPlan[] | null = null,
 ): Promise<ClaimResult | null> {
   const result = await tx.execute(
-    sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${monthStart},${monthEnd},${estimatedCents},${trackingPlan ? JSON.stringify(trackingPlan) : null}::jsonb) AS value`,
+    sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${trackingPlans ? JSON.stringify(trackingPlans) : null}::jsonb) AS value`,
   )
   const parsed = ClaimResult.nullable().parse(result.rows[0]?.value ?? null)
   if (!parsed) return null
@@ -434,7 +435,7 @@ export async function claimAndAdmitSlot(
   } else if (parsed.decision === 'admit_site_crawl') {
     await enqueueAudit(tx, queue, parsed.operationId, true)
   } else if (parsed.decision === 'admit_tracking') {
-    await keywordOrders.enqueue(tx, queue, parsed.delivery)
+    for (const delivery of parsed.deliveries) await keywordOrders.enqueue(tx, queue, delivery)
   } else if (parsed.decision === 'admit_report') {
     await enqueueEdition(tx, queue, parsed.delivery)
   }
@@ -479,6 +480,42 @@ export async function advanceSchedule(
   )
 }
 
+// "Run now" records its result and leaves the planned date alone.
+export async function noteRun(
+  tx: Tx,
+  scheduleId: ScheduleId,
+  lastRunAt: number,
+  lastResult: Record<string, unknown>,
+) {
+  await tx.execute(
+    sql`SELECT jobs.note_automation_run(${scheduleId},${lastRunAt},${JSON.stringify(lastResult)}::jsonb)`,
+  )
+}
+
+// Marks a missed planned date as a gap and moves the schedule to the latest due date.
+export async function missSlot(
+  tx: Tx,
+  scheduleId: ScheduleId,
+  slotAt: number,
+  nextRunAt: number,
+  missed: number,
+) {
+  const result = await tx.execute(
+    sql`SELECT jobs.miss_automation_slot(${scheduleId},${slotAt},${nextRunAt},${missed}) AS value`,
+  )
+  return result.rows[0]?.value === true
+}
+
+// The schedule of one queued slot, if that slot is still its due date.
+export async function dueSlot(db: Database, scheduleId: ScheduleId, slotAt: number, atMs: number) {
+  return db.process(async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT jobs.due_automation_slot(${scheduleId},${slotAt},${atMs}) AS value`,
+    )
+    return DueSchedule.nullable().parse(result.rows[0]?.value ?? null)
+  })
+}
+
 // Closes a due slot that could not start, so the next schedule is not blocked.
 export async function failSlot(
   db: Database,
@@ -517,13 +554,9 @@ export async function enqueueSlotJob(
 export async function completeRuns(
   db: Database,
   atMs: number,
-  monthStart: number,
-  monthEnd: number,
 ): Promise<CompletedRunNotificationPayload[]> {
   return db.process(async (tx) => {
-    const result = await tx.execute(
-      sql`SELECT jobs.complete_automation_runs(${atMs},${monthStart},${monthEnd}) AS value`,
-    )
+    const result = await tx.execute(sql`SELECT jobs.complete_automation_runs(${atMs}) AS value`)
     return z.array(CompletedRunNotificationPayload).parse(result.rows[0]?.value ?? [])
   })
 }
@@ -602,15 +635,14 @@ export async function markDigestSent(tx: Tx, ids: string[]): Promise<void> {
   await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[])`)
 }
 
+// Every keyword the scope names, local ones included. Nothing is cut silently.
 export async function loadTrackingKeywordsForSchedule(
   tx: Tx,
   workspaceId: WorkspaceId,
-  filter: 'all' | 'starred' | 'tag' | 'selected',
-  tag?: string,
-  keywordIds?: string[],
+  scope: TrackingScopeConfig,
 ): Promise<Keyword[]> {
   const result = await tx.execute(
-    sql`SELECT jobs.automation_tracking_keywords(${workspaceId},${filter},${tag ?? null},${sql.param(keywordIds ?? [])}::uuid[]) AS value`,
+    sql`SELECT jobs.automation_tracking_keywords(${workspaceId},${scope.filter},${scope.tag ?? null},${sql.param(scope.keywordIds ?? [])}::uuid[],${scope.device ?? null},${scope.market ?? null}) AS value`,
   )
   return z.array(Keyword).parse(result.rows[0]?.value ?? [])
 }

@@ -1,0 +1,67 @@
+import { discoveryRunner, type RunnerDeps } from '@crawlfoundry/core'
+import { discoveryQueue, keywordDiscovery, type Database } from '@crawlfoundry/database'
+
+// Keyword discovery tasks in the worker. A queue message wakes the worker for
+// one task. The claim in the database decides what runs: at most two tasks
+// per organization and a bounded number per provider lane, fair across
+// organizations. A periodic pass picks up tasks whose wake-up was spent while
+// there was no room, takes over expired leases and sweeps old quotes.
+export async function discoveryWorker(
+  db: Database,
+  deps: RunnerDeps,
+  // refresh reloads the provider settings, so saved keys apply without a restart.
+  options: { slots?: number; every?: number; refresh?: () => Promise<unknown> } = {},
+) {
+  const runner = discoveryRunner(db, deps)
+  const slots = options.slots ?? 4
+  const running = new Set<Promise<void>>()
+  let stopped = false
+  const start = (wanted: string | null) => {
+    if (stopped || running.size >= slots) return false
+    const work: Promise<void> = runner
+      .step(wanted)
+      .then((found) => {
+        // A finished task frees room: the next due task follows at once.
+        if (found) start(null)
+      })
+      .catch(() => console.error('Keyword discovery: worker step failed'))
+      .finally(() => running.delete(work))
+    running.add(work)
+    return true
+  }
+  await db.queue.work(
+    discoveryQueue,
+    { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
+    (jobs) => {
+      for (const entry of jobs) {
+        const job = keywordDiscovery.Delivery.parse(entry.data)
+        if (entry.id !== job.id) throw new Error('Unexpected discovery delivery identity')
+        start(job.id)
+      }
+      return Promise.resolve()
+    },
+  )
+  let pass: Promise<void> | undefined
+  let ticks = 0
+  const tick = () => {
+    pass ??= (async () => {
+      if (ticks % 3 === 0) await options.refresh?.()
+      if (ticks++ % 12 === 0) await runner.sweep()
+      // Fill the free slots. A step without a due task ends at once.
+      for (let free = slots - running.size; free > 0; free--) start(null)
+    })()
+      .catch(() => console.error('Keyword discovery: periodic pass failed'))
+      .finally(() => {
+        pass = undefined
+      })
+  }
+  const timer = setInterval(tick, options.every ?? 5000)
+  tick()
+  return async () => {
+    stopped = true
+    clearInterval(timer)
+    await db.queue.offWork(discoveryQueue)
+    await pass
+    await Promise.all(running)
+  }
+}

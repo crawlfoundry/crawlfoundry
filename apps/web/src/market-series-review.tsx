@@ -3,7 +3,7 @@ import { Badge, Button, Notice } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
 import { BudgetAmounts, euro, usd } from './order-money.tsx'
-import { CampaignMarket, intervals, utc } from './rank-campaign-form.tsx'
+import { CampaignMarket, intervals, utc } from './series-cadence.tsx'
 import type { Target } from './market-series-data.ts'
 
 export function SeriesTarget({ domain, market }: Target) {

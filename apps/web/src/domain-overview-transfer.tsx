@@ -14,7 +14,7 @@ import {
 } from './domain-overview-picks.ts'
 import { RankingTable } from './domain-overview-table.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 
 // The selection outlives filters, searches, groups and pages within one scope.
 export function usePicks(scope: string) {

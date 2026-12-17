@@ -1,9 +1,17 @@
 import { hkdfSync } from 'node:crypto'
 
 // Matches connectionKey + mailKey without importing the database runtime into the installer bundle.
+const connection = (signing: string, epoch: string) =>
+  Buffer.from(hkdfSync('sha256', signing, epoch, 'crawl-foundry/website-connections/v1', 32))
 export function derivedMailKey(signing: string, epoch: string) {
-  const connection = Buffer.from(
-    hkdfSync('sha256', signing, epoch, 'crawl-foundry/website-connections/v1', 32),
-  )
-  return Buffer.from(hkdfSync('sha256', connection, '', 'crawl-foundry/mail/v1', 32)).toString('hex')
+  return Buffer.from(
+    hkdfSync('sha256', connection(signing, epoch), '', 'crawl-foundry/mail/v1', 32),
+  ).toString('hex')
+}
+// Matches connectionKey + providerKey. Opens the installation provider
+// settings, which the market worker needs for the DataForSEO account.
+export function derivedProviderKey(signing: string, epoch: string) {
+  return Buffer.from(
+    hkdfSync('sha256', connection(signing, epoch), '', 'crawl-foundry/providers/v1', 32),
+  ).toString('hex')
 }

@@ -29,8 +29,7 @@ import { exampleEntries } from './keyword-library-examples.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { MarketInfo, Status, positionText } from './keyword-library-view.tsx'
 import { inPeriod } from './ranking-data.ts'
-import { ObservedResults } from './ranking-evidence.tsx'
-import { MultiplePages } from './ranking-views.tsx'
+import { MultiplePages, ObservedResults } from './ranking-evidence.tsx'
 
 export function KeywordDetail() {
   const { t, search } = usePage()

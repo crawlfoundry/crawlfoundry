@@ -11,14 +11,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
 import type { Database } from '@crawlfoundry/database'
-import {
-  addresses,
-  admitMarketSeries,
-  admitRankings,
-  digest,
-  Fault,
-  needsSetup,
-} from '@crawlfoundry/core'
+import { addresses, admitMarketSeries, digest, Fault, needsSetup } from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
 import { codeFor, problem } from './transport.ts'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
@@ -39,8 +32,8 @@ import { organizationRoutes } from './routes/organizations.ts'
 import { sharedReportRoutes } from './routes/shared-reports.ts'
 import { keywordRoutes } from './routes/keywords.ts'
 import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
-import { discoveryJobs } from './discovery.ts'
-import type { DiscoveryDeps } from '@crawlfoundry/core'
+import { rankingRoutes } from './routes/rankings.ts'
+import { keywordDiscoveryService, type DiscoveryDeps } from '@crawlfoundry/core'
 import { connectTestRoutes } from './routes/connect-test.ts'
 import type { ConnectTest } from '@crawlfoundry/core'
 import { settingsRoutes } from './routes/settings.ts'
@@ -78,9 +71,9 @@ export type ServerOptions = {
   events?: { interval?: number; listen?: boolean }
   // The crawler's fetch service for audit image previews. Without it previews are unavailable.
   imagePreview?: FetchPage
-  // Keyword discovery: runner pace and recorded transports for tests.
+  // Keyword discovery: suggestion source and recorded transports for tests.
+  // Tasks run in the worker (apps/worker/src/discovery.ts).
   discovery?: {
-    interval?: number
     autocomplete?: ReturnType<DiscoveryDeps['autocomplete']>
     send?: DiscoveryDeps['send']
   }
@@ -290,23 +283,29 @@ export async function createApp(options: ServerOptions) {
   if (Object.keys(ai.ai).length || ai.dataforseo?.settings.aiSearch)
     visibility.configure(installationVisibility(ai), meter)
   hub.subscribe((next) => visibility.configure(installationVisibility(next), meter))
-  const discovery = discoveryJobs(
-    db,
-    {
-      profile: () => hub.profile(),
-      autocomplete: () =>
-        options.discovery?.autocomplete ??
-        hub.profile().autocomplete ??
-        (options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
-          ? { direct: options.providers.suggestionDirect }
-          : undefined),
-      meter,
-      supplier: hub.supplier,
-      send: options.discovery?.send,
-    },
-    options.discovery?.interval,
+  const discovery = keywordDiscoveryService(db, {
+    profile: () => hub.profile(),
+    autocomplete: () =>
+      options.discovery?.autocomplete ??
+      hub.profile().autocomplete ??
+      (options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
+        ? { direct: options.providers.suggestionDirect }
+        : undefined),
+    meter,
+    // Discovery buys only on self-hosted installations until it has a wallet.
+    channel: (scope) => hub.rates(scope)?.channel ?? hub.keywordProfile()?.channel ?? 'selfhost',
+    send: options.discovery?.send,
+  })
+  app.route('/', keywordDiscoveryRoutes(services, discovery))
+  app.route(
+    '/',
+    rankingRoutes(
+      services,
+      connect?.side === 'local'
+        ? connect.rates
+        : { profile: () => hub.keywordProfile(), rates: hub.rates },
+    ),
   )
-  app.route('/', keywordDiscoveryRoutes(services, discovery.service))
   app.route(
     '/',
     documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),
@@ -415,31 +414,6 @@ export async function createApp(options: ServerOptions) {
         reloading = undefined
       })
   }, 10000)
-  // A file profile has one card. An installation profile derives one card
-  // for each workspace, and each card admits only its own schedules.
-  async function cards() {
-    if (!hub.installation()) {
-      const card = options.providers?.keywordRates
-      return card && (card.simulated || card.direct) ? [card] : []
-    }
-    return (await hub.scopes()).flatMap((scope) => hub.rates(scope) ?? [])
-  }
-  async function checkDue() {
-    for (const card of await cards()) {
-      // Keep transactions independent and allow a burst at the same UTC minute.
-      for (let i = 0; i < 20 && !halt.signal.aborted; i++) {
-        if (!(await admitRankings(db, card))) break
-      }
-    }
-  }
-  let checkRankings: Promise<void> | undefined
-  const rankTimer = setInterval(() => {
-    checkRankings ??= checkDue()
-      .catch(() => console.error('Scheduled ranking check failed'))
-      .finally(() => {
-        checkRankings = undefined
-      })
-  }, 3000)
   async function suppliers() {
     if (!hub.installation()) {
       const supplier = options.providers?.marketSupplier
@@ -474,7 +448,6 @@ export async function createApp(options: ServerOptions) {
       clearInterval(auditTimer)
       clearInterval(connectTimer)
       clearInterval(dailyTimer)
-      clearInterval(rankTimer)
       clearInterval(seriesTimer)
       clearInterval(providerTimer)
       await Promise.all([
@@ -485,9 +458,7 @@ export async function createApp(options: ServerOptions) {
         running,
         auditSlot,
         settling,
-        checkRankings,
         visibility.close(),
-        discovery.close(),
       ])
     },
   }

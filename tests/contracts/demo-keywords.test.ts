@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import { Detail, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { KeywordOrder, KeywordOrders, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
-import { campaignBudget, RankCampaign, RankHistory } from '@crawlfoundry/contracts/rank-campaigns'
+import { AutomationRunRecord, AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import { local } from '../../tools/local.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
@@ -26,7 +26,7 @@ await test('the demo server timer and forked sample worker finish a confirmed ra
   const { a, org, foreignOrg } = demo.fixture
   const { call } = await featureClient(demo, 'owner')
   const orders = 'keywords/orders'
-  const campaigns = 'keywords/campaigns'
+  const schedules = 'automation/schedules'
   const status = KeywordOrders.parse(await ok(await call(orders)))
   assert.equal(status.enabled, true)
   assert.equal(status.simulated, true)
@@ -87,26 +87,28 @@ await test('the demo server timer and forked sample worker finish a confirmed ra
   assert.equal((await quote(1, 'metrics')).maximumCents, 0)
   const rank = await quote(1, 'tracking')
   assert.equal(rank.simulated, true)
-  const offer = confirmation(rank)
+  // Repeated rankings are a shared schedule with ceilings per run and per month.
   const command = {
-    action: 'schedule',
-    title: 'Demo',
-    firstAt: null,
-    cadence: 'daily',
-    confirmed: true,
-    targets: targets(1),
-    offer,
-    ...campaignBudget(offer, 1),
+    toolKind: 'tracking',
+    name: 'Demo',
+    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds: ids, fresh: true },
+    rhythm: {
+      frequency: 'daily',
+      timeOfDay: '07:00',
+      timezone: 'UTC',
+      startDate: new Date().toISOString().slice(0, 10),
+    },
+    capPerRunCents: rank.maximumCents,
+    capPerMonthCents: rank.maximumCents * 31,
   }
-  await expectProblem(await call(campaigns, { ...command, confirmed: false }), 400)
-  const plan = RankCampaign.parse(await ok(await call(campaigns, command)))
-  assert.equal(plan.simulated, true)
-  assert.equal(RankCampaign.parse(await ok(await call(campaigns, command))).id, plan.id)
+  await expectProblem(await call(schedules, { ...command, capPerMonthCents: undefined }), 400)
+  const plan = AutomationSchedule.parse(await ok(await call(schedules, command)))
+  assert.equal(plan.state, 'active')
+  const run = AutomationRunRecord.parse(await ok(await call(schedules + '/' + plan.id + '/run', {})))
+  assert.equal(run.status, 'started')
   const done = await finished('tracking')
+  assert.equal(done.id, run.keywordOrderId)
   assert.equal(done.chargedCents, rank.maximumCents)
-  const history = RankHistory.parse(await ok(await call(campaigns + '/' + plan.id + '/runs')))
-  assert.deepEqual(history.runs, [{ scheduledAt: plan.firstAt, order: done }])
-  assert.deepEqual(history.phrases, phrases)
   const detail = Detail.parse(await ok(await call('keywords/' + ids[0])))
   assert.equal(detail.entry.metrics?.value.volume, 40)
   assert.equal(detail.entry.position?.organic, 3)

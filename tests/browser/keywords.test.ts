@@ -3,12 +3,14 @@ import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { local } from '../../tools/local.ts'
 import { verifyLayout, accessibility } from './checks.ts'
+import { serveBundle } from './bundle.ts'
 
-await test('keywords, search results and tracking use the selected site with a private input and revocable access', async () => {
+await test('keywords, search results and tracking use the selected site and revocable access', async () => {
   await using t = await local({ web: true, worker: false })
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
+    await serveBundle(context, t.origin)
     const page = await context.newPage()
     const errors: string[] = []
     page.setDefaultTimeout(9000)
@@ -17,7 +19,13 @@ await test('keywords, search results and tracking use the selected site with a p
       const url = new URL(req.url())
       if (url.origin !== t.origin || url.search.includes('Rosen')) errors.push('Unexpected request')
     })
-    const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+    // Navigation entries are links, actions are buttons.
+    const click = (name: string) =>
+      page
+        .getByRole('button', { name, exact: true })
+        .or(page.getByRole('link', { name, exact: true }))
+        .first()
+        .click()
     const dialog = page.getByRole('dialog')
     const accept = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
     const screens = async (name: string) => {
@@ -38,20 +46,7 @@ await test('keywords, search results and tracking use the selected site with a p
     await click('Keyword-Recherche')
     await page.getByRole('heading', { name: 'Keyword-Recherche' }).waitFor()
     await screens('kw-research')
-    await page
-      .getByRole('searchbox', { name: 'Suchbegriff oder Thema' })
-      .fill('Wie funktioniert Rosen schneiden?')
-    await click('Fragen')
-    await click('Suchen')
-    const question = page.getByRole('checkbox', { name: 'Wie funktioniert Rosen schneiden?' })
-    await question.check()
-    await click('In Datenbank speichern')
-    await dialog.getByLabel('Liste (optional)').fill('Garten')
-    await accept('Vorschau')
-    await accept('Auswahl speichern')
-    await dialog.waitFor({ state: 'hidden' })
     await click('Keyword-Datenbank')
-    await page.getByRole('button', { name: 'Wie funktioniert Rosen schneiden?' }).waitFor()
     await click('Keywords hinzufügen')
     await dialog.locator('input[type=file]').setInputFiles({
       name: 'metrics.csv',
@@ -78,23 +73,17 @@ await test('keywords, search results and tracking use the selected site with a p
     await screens('kw-detail')
     assert.ok(!page.url().includes('Rosen'))
     await click('Rankings')
-    await page.getByText('https://garten.example/rosen/', { exact: true }).waitFor()
+    // Rankings show a ranking URL as a link with its path, the full address in the title.
+    await page.locator('a.url-link[title="https://garten.example/rosen/"]').first().waitFor()
     await screens('kw-ranks')
     const saved = page.url()
-    await click('Werkzeuge')
-    await page.getByRole('searchbox', { name: 'Suchbegriff oder Thema' }).fill('Private Auswahl')
-    await click('Suchen')
-    await page.getByRole('checkbox', { name: 'Private Auswahl', exact: true }).check()
-    await click('In Datenbank speichern')
-    const target = dialog.getByRole('combobox', { name: 'Zielwebsite' })
-    assert.equal(await target.inputValue(), '')
-    await target.selectOption(t.fixture.b)
-    await accept('Vorschau')
-    await accept('Auswahl speichern')
-    await dialog.waitFor({ state: 'hidden' })
-    await page.waitForURL((url) => url.hash.startsWith('#/datenbank') && url.hash.includes(t.fixture.b))
-    await page.getByRole('button', { name: 'Private Auswahl', exact: true }).waitFor()
-    assert.ok(page.url().includes(t.fixture.b))
+    // The global tool entry lists the websites, the research itself belongs to one.
+    await page.goto(t.origin + '/#/tools?tool=keywords')
+    const sites = page.locator('.kd-sites .btn.row')
+    await sites.first().waitFor()
+    assert.ok((await sites.count()) >= 2)
+    await sites.filter({ hasNotText: 'garten.example' }).first().click()
+    await page.getByRole('heading', { name: 'Keyword-Recherche' }).waitFor()
     await click('Einstellungen')
     await click('Module')
     await click('Deaktivieren')

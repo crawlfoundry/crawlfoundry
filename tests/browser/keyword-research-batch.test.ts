@@ -100,10 +100,12 @@ await test('a local batch opens saved evidence and first readings without orders
   await visible('No initial reading')
   await click('Details for Tulpen pflanzen')
   await button('Add search results').waitFor()
-  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
-  assert.equal(params.get('term'), empty)
+  // Readable address: the keyword in the path, origin and period in the query.
+  const address = new URL(page.url())
+  assert.ok(address.pathname.endsWith('/keywords/k/' + empty), address.pathname)
+  const params = address.searchParams
   assert.equal(params.get('origin'), 'research')
-  assert.equal(params.get('zeit'), '60')
+  assert.equal(params.get('period'), '60')
   assert.equal(params.get('kwDevice'), 'desktop')
   assert.doesNotMatch(page.url(), /Rosen|Tulpen/i)
   assert.deepEqual(writes, [])

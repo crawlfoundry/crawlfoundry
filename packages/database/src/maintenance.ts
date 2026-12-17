@@ -217,11 +217,40 @@ async function marketAlerts(db: Client) {
     .parse(result.rows)
 }
 
+// Discovery tasks with a paid request without receipt. The task keeps the
+// maximum in the operator ledger, the customer hold ends at heldUntil.
+async function discoveryAlerts(db: Client) {
+  if ((await db.query("SELECT 1 WHERE to_regclass('data.discovery_send') IS NOT NULL")).rowCount !== 1)
+    return []
+  const result = await db.query(`SELECT t.id AS reference,t.kind,t.finished_at::text AS "finishedAt",
+    t.maximum_cents AS "maximumCents",t.charged_cents AS "chargedCents",t.held_cents AS "heldCents",
+    t.held_until::text AS "heldUntil",
+    (SELECT count(*)::int FROM data.discovery_send s WHERE s.task_id=t.id AND s.state='sent') AS open
+    FROM data.discovery_task t WHERE t.state='unresolved'
+      AND t.finished_at<extract(epoch FROM statement_timestamp())*1000-3600000
+    ORDER BY t.finished_at DESC LIMIT 10`)
+  return z
+    .array(
+      z.strictObject({
+        reference: z.uuid(),
+        kind: z.string(),
+        finishedAt: z.string().nullable(),
+        maximumCents: z.int(),
+        chargedCents: z.int().nullable(),
+        heldCents: z.int(),
+        heldUntil: z.string().nullable(),
+        open: z.int(),
+      }),
+    )
+    .parse(result.rows)
+}
+
 async function status(db: Client) {
   const keywordPending = await pendingKeywords(db)
   const marketPending = await pendingMarket(db)
   const review = await keywordAlerts(db)
   const marketReview = await marketAlerts(db)
+  const discoveryReview = await discoveryAlerts(db)
   const result = await db.query(`SELECT paused,operator_id IS NOT NULL AS installed,
     backup_at::text AS "backupAt",verified_at::text AS "verifiedAt",
     (SELECT max(at)::text FROM app.system_event WHERE event='backup_failed' AND at>=coalesce(recovered_at,0)) AS "failedAt",
@@ -258,6 +287,7 @@ async function status(db: Client) {
     ...(marketPending ? { marketPending } : {}),
     ...(review.length ? { keywordAlerts: review } : {}),
     ...(marketReview.length ? { marketAlerts: marketReview } : {}),
+    ...(discoveryReview.length ? { discoveryAlerts: discoveryReview } : {}),
   }
 }
 async function user(db: Client, mail: string) {

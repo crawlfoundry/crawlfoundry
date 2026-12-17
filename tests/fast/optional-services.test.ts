@@ -19,7 +19,11 @@ await test('failed services never attach their credentials to the app or change 
   assert.equal(noTerms.tracking, tracking)
   assert.equal(noTerms.providers?.id, providers.id)
   assert.equal(noTerms.providers?.direct, undefined)
-  assert.deepEqual(providerTemplates(noTerms.providers), ['providers.yaml', 'market-library.yaml'])
+  assert.deepEqual(providerTemplates(noTerms.providers), [
+    'providers.yaml',
+    'market-library.yaml',
+    'market-installation.yaml',
+  ])
   const noStats = withoutService(config, 'umami')
   assert.equal(noStats.tracking, undefined)
   assert.equal(noStats.providers, providers)

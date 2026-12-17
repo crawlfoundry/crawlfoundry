@@ -7,9 +7,9 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
 
-await test('audited sites offer real title and link ideas and local list checks without an external provider', async () => {
+await test('audited sites check keyword lists locally with audit pages and without an external provider', async () => {
   await using p = await product()
-  const { site, page, click, visible, dialog, screens } = p
+  const { site, page, click, visible, dialog } = p
   const { owner, org, a } = site.fixture
   const { workspaceId } = await registerSite(site.db, owner, a, {
     domain: 'gartenbau.example',
@@ -71,29 +71,8 @@ await test('audited sites offer real title and link ideas and local list checks 
   })
   await page.reload()
   await page.goto(site.origin + '/#/keywords?site=' + workspaceId)
-  await visible('Begriffe aus dem Site Audit')
-  await page.getByRole('button', { name: /^Anleitung zum Rückschnitt / }).waitFor()
-  await page.getByRole('searchbox', { name: 'Suchbegriff oder Thema' }).fill('Rosen')
-  await click('Suchen')
+  await click('Keyword-Liste prüfen')
   const table = page.getByRole('table')
-  await table.getByRole('button', { name: 'Wann Rosen schneiden?', exact: true }).waitFor()
-  await table.getByRole('button', { name: 'Anleitung zum Rückschnitt', exact: true }).waitFor()
-  assert.doesNotMatch(await table.innerText(), /Suchvolumen|alpenrad|Gärtnerei/)
-  assert.doesNotMatch(page.url(), /rosen/i)
-  await screens('kw-research-audit')
-  await click('Fragen')
-  await page.getByRole('table', { name: 'Fragen' }).waitFor()
-  assert.equal(await table.locator('tbody tr').count(), 1)
-  await click('Passende Keywords')
-  await page.getByRole('checkbox', { name: 'Seite auswählen' }).check()
-  await click('Einmalig prüfen')
-  await visible('2 neue Keywords speichern')
-  assert.equal(await table.locator('tbody tr').count(), 2)
-  assert.equal(await table.getByText('/schnitt/', { exact: true }).count(), 2)
-  await screens('kw-research-list')
-  await click('2 neue Keywords speichern')
-  assert.equal(await dialog.getByLabel('Position beobachten').isChecked(), false)
-  await p.accept('Abbrechen')
   const list = page.getByLabel('Ein Suchbegriff pro Zeile')
   await list.fill('Rosen\nrosen\n  ROSEN \nRasen pflegen')
   await click('Einmalig prüfen')
@@ -111,18 +90,6 @@ await test('audited sites offer real title and link ideas and local list checks 
     .getByRole('alert')
     .getByText(/höchstens 20/)
     .waitFor()
-  assert.deepEqual(writes, [])
-  await page.goto(site.origin + '/#/keywords?site=' + a)
-  await visible('Probier eine Suche')
-  await page.goto(site.origin + '/#/tools?tool=keywords')
-  await page.getByRole('searchbox', { name: 'Suchbegriff oder Thema' }).fill('Rosen')
-  await click('Suchen')
-  await page.getByRole('combobox', { name: 'Zielwebsite' }).selectOption(workspaceId)
-  await click('Auf dieser Website recherchieren')
-  await table.getByRole('button', { name: 'Anleitung zum Rückschnitt', exact: true }).waitFor()
-  assert.doesNotMatch(page.url(), /rosen/i)
-  await click('Sprache wechseln · EN')
-  await visible('Site audit · 2')
   assert.deepEqual(writes, [])
   p.clean()
 })

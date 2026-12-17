@@ -91,6 +91,12 @@ import {
   Unplug,
   UserRound,
   X,
+  Smartphone,
+  ArrowLeftRight,
+  Tag,
+  EyeOff,
+  MapPin,
+  Ellipsis,
 } from 'lucide-react'
 
 const icons = {
@@ -164,6 +170,12 @@ const icons = {
   eye: Eye,
   activity: Activity,
   folder: FolderOpen,
+  phone: Smartphone,
+  compare: ArrowLeftRight,
+  tag: Tag,
+  unwatch: EyeOff,
+  place: MapPin,
+  more: Ellipsis,
 }
 export type SymbolName = keyof typeof icons
 export type Tone = 'neutral' | 'teal' | 'blue' | 'amber' | 'red' | 'purple'
@@ -285,7 +297,23 @@ export function PageTabs<T extends string>({
   tabs: HeaderTabs<T> | undefined
   children: ReactNode
 }) {
-  return <AreaTabs.Provider value={tabs as unknown as HeaderTabs<string>}>{children}</AreaTabs.Provider>
+  // The shared head only ever reports one of the area's own ids back.
+  const own = (id: string) => tabs?.items.find((item) => item.id === id)?.id
+  const link = tabs?.href
+  const value: HeaderTabs<string> | undefined = tabs && {
+    ...tabs,
+    change: (id) => {
+      const known = own(id)
+      if (known !== undefined) tabs.change(known)
+    },
+    href:
+      link &&
+      ((id) => {
+        const known = own(id)
+        return known === undefined ? '' : link(known)
+      }),
+  }
+  return <AreaTabs.Provider value={value}>{children}</AreaTabs.Provider>
 }
 const fits = ['full', 'compact', 'wrap'] as const
 // Picks the first layout in which nothing in the head is cut or scrolls:
@@ -984,3 +1012,18 @@ export function Trend({
 }
 
 export { TimeChart, type ChartEvents, type SeriesPoint } from './monitor-report.tsx'
+export { SuggestField } from './suggest-field.tsx'
+export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
+export { Pager, type PagerText } from './pager.tsx'
+export { UrlLink, urlPath } from './url-link.tsx'
+export {
+  TableFilters,
+  type FilterField,
+  type FilterValue,
+  type FilterValues,
+  type QuickFilter,
+  type SavedFilterView,
+  type TableFilterText,
+} from './table-filters.tsx'
+export { StackChart, type StackColumn } from './stack-chart.tsx'
+export { SelectionBar, type SelectionAction } from './selection-bar.tsx'

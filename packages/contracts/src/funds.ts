@@ -28,7 +28,7 @@ const Booking = z.strictObject({
 const Limit = z.strictObject({
   domain: WebsiteDomain.nullable(),
   unit: z.enum(['jobs', 'pages', 'cents']),
-  period: z.enum(['daily', 'lifetime', 'parallel']),
+  period: z.enum(['daily', 'monthly', 'lifetime', 'parallel']),
   maximum: count,
   reserved: count,
   consumed: count,

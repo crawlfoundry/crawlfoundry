@@ -1,0 +1,56 @@
+# Lesemodell für Rankings
+
+Die Ranking-Seiten lesen Zusammenfassungen, Diagramme und Keyword-Tabellen vom Server. Der Browser erhält eine Seite mit Zeilen und rechnet nie alle Keywords selbst zusammen. Jede Anfrage gilt für eine Website, einen Zeitraum von bis zu 16 Monaten und optionale Filter für Gerät, Markt, Sprache, Ort, Liste, Thema, verfolgte Keywords und eine Suche im Suchbegriff.
+
+## Was gespeichert wird
+
+Jede gespeicherte Messung von Suchergebnissen erzeugt zusätzlich einen **Ranking-Punkt**: ein Keyword, ein UTC-Tag, die organische Position, die geprüfte Tiefe, die rankende URL und die Merkmale der Suchergebnisse. Eine spätere Messung am selben Tag ersetzt die frühere. Je Keyword, Datenprofil und Tag zählt eine Messung, die neueste. Fallen eine Messung eines Datenlieferanten und eine manuelle Messung auf denselben Tag, zählt die neuere, die andere bleibt aus allen Summen heraus. Ein Punkt behält außerdem das damals bekannte Suchvolumen aus der Keyword-Bibliothek oder, wenn dort keines steht, das neueste Volumen, das die Keyword-Recherche für denselben Suchbegriff, Markt und dieselbe Sprache gekauft hat, und die Zahl eigener Seiten in seinen Ergebnissen. Zu jedem Punkt bleibt die Ergebnisliste als schmale Zeilen mit Host, URL und Position erhalten. Verläufe von Wettbewerbern und URLs bleiben dadurch lesbar, nachdem vollständige Ergebnislisten nach 400 Tagen ins Archiv wandern.
+
+Je Keyword hält die Datenbank außerdem die zwei neuesten Messungen bereit. Aktuelle Stände und die Änderung seit der vorigen Messung lesen deshalb nie den ganzen Verlauf. Je Website, Tag und Ausschnitt (Gerät, Markt, Sprache, Ort und Thema) führt die Datenbank **Tagessummen**: gemessene Keywords, rankende Keywords, die Positionsgruppen 1, 2–3, 4–10, 11–20, 21–30, 31–40, 41–50 und 51–100, nicht gefunden, nicht tief genug geprüft und die Volumensummen. Diese Summen ändern sich in derselben Transaktion wie die Messung und folgen einem geänderten Thema. Daraus führt sie die **Stand-Schritte**: je Tag und Ausschnitt die Änderung des unten beschriebenen Stands. Ein Diagramm liest den Stand jedes Tages, indem es die Schritte aufaddiert. Je Tag und Ausschnitt führt sie außerdem **Host-Summen** je Wettbewerber: Keywords, Top 3, Top 10, Positions- und Klicksummen. Der Worker berechnet sie innerhalb von etwa einer Minute nach einer Messung. Hosts unter 0,5 % der Keywords des Tages bleiben weg, die eigene Website und feste Wettbewerber nie. Filter für Listen, verfolgte Keywords oder eine Suche lesen direkt aus den Punkten.
+
+Messungen eines Datenlieferanten bleiben nur sichtbar, solange das Datenprofil aktiv ist, mit dem sie gekauft wurden. Das gilt wie auf den Keyword-Seiten. Manuelle und importierte Messungen sind immer sichtbar.
+
+## Der Stand eines Tages
+
+Alle Kacheln, Diagramme, Wettbewerberverläufe und Verteilungen nutzen eine Definition. Der Stand eines Tages enthält je Keyword seine neueste Messung bis einschließlich dieses Tages, egal wie alt sie ist. Ein Keyword zählt ab seiner ersten Messung und behält seine letzte bekannte Position, bis die nächste Messung sie ersetzt. Ein Tag fällt deshalb nie auf null, nur weil an ihm bloß einige Keywords gemessen wurden. Der letzte Tag des gewählten Zeitraums ist **aktuell**, der letzte Tag des gleich langen Zeitraums davor ist **vorher**.
+
+Die Keyword-Zahl ist die Zahl der **beobachteten Keywords** im gewählten Ausschnitt: verfolgte Keywords und jedes Keyword mit einer Messung. Gemessene Keywords sind der Teil davon, der einen Stand hat. Die Tabelle listet alle beobachteten Keywords, auch die ohne Messung, und kennzeichnet jede Zeile als gemessen, wird gemessen (offener Auftrag) oder noch nie gemessen. Kacheln und Tabelle zählen dieselben Zeilen.
+
+## So werden die Werte berechnet
+
+- **Sichtbarkeit** vergleicht die geschätzten Klicks aller gemessenen Keywords mit den Klicks auf Position 1. Die Positionen 1–10 folgen der Klickkurve der Keyword-Bibliothek. Tiefere Positionen und Fehlanzeigen zählen als kein Klick.
+- **Sichtbarkeit nach Suchvolumen** gewichtet jedes Keyword mit seinem Suchvolumen zur Zeit der Messung. Keywords ohne bekanntes Volumen bleiben draußen, und die Zahl der Keywords mit Volumen steht daneben. Wenige Volumen würden den Anteil verzerren. Gewichtet wird deshalb nur, wenn mindestens 80 % der gemessenen Keywords am letzten Tag des Zeitraums ein Volumen haben. Sonst gilt der ungewichtete Anteil über alle gemessenen Keywords. Eine Anfrage entscheidet einmal für den ganzen Zeitraum, die Vorperiode und alle Hosts, damit eine Linie nie zwischen beiden Rechnungen springt. Wettbewerber werden wie die eigene Website mit dem Volumen jedes Keywords gewichtet, die eigene Website zeigt dort denselben Wert wie die Kachel.
+- **Durchschnittliche Position** berücksichtigt nur rankende Keywords.
+- **Nicht gefunden** setzt eine Prüfung bis Position 100 voraus, auch wenn Google seine Ergebnisliste früher beendet und der Anbieter das belegt hat (docs/providers.md, „Ende der Ergebnisliste“). Eine flachere Prüfung ohne Treffer zählt als **nicht tief genug geprüft** und nie als Verlust oder Ersatzrang.
+- Die Zusammenfassung vergleicht jede aktuelle Messung mit der vorherigen. Tabellen und Gewinner-Listen können auch mit dem Stand zu Beginn des Zeitraums vergleichen, der neuesten Messung vor seinem ersten Tag.
+- **Änderungen** vergleichen eine Messung mit der vorherigen Messung desselben Keywords oder mit dem Stand zu Beginn des Zeitraums. Die Zustände sind gestiegen, gefallen, unverändert, neu, verloren, erste Messung und unbekannt. **Neu** ist ein Ranking ohne früheres Ranking, auch bei der allerersten Messung. Eine erste Messung ohne Ranking ist **erste Messung**. Ein neues Ranking unterhalb der früheren Prüftiefe bleibt unbekannt.
+- **Wettbewerber** nutzen denselben Stand: An jedem Tag zählt jeder Host mit der Ergebnisliste der neuesten Messung jedes Keywords bis zu diesem Tag. Die eigene Website zeigt dieselbe Sichtbarkeit wie die Kachel. Mit einem Filter für Liste, verfolgte Keywords oder Suche rechnet der Server das direkt aus den Ergebnislisten statt aus den Host-Summen. Messungen ohne gespeicherte Ergebnisliste, etwa archivierte Positionen, zählen nicht. Bis zu zehn feste Wettbewerber je Website erscheinen immer. Eigene Seiten zählen nie als Wettbewerber.
+- **Auffällig** markiert ein Keyword, das die Top 100 oder die Top 10 verlassen hat, mindestens 10 Positionen verloren hat, seine rankende Seite gewechselt hat, mit zwei oder mehr eigenen Seiten rankt oder mit einer anderen Seite als seiner Zielseite. Jede Zeile nennt alle Gründe, den wichtigsten zuerst.
+- **Search Console** zeigt die durchschnittliche Position aus den neuesten importierten Google-Search-Daten für dieselbe Suchanfrage. Sie steht neben dem gemessenen Rang und ersetzt ihn nie.
+
+## Datentiefe
+
+Derselbe Abruf der Suchergebnisse liefert mehr als Positionen, ohne Mehrkosten je Messung. Jede Messung speichert die Elementtypen der Ergebnisseite (KI-Übersicht, Featured Snippet, Fragen, Local Pack, Bilder, Videos, Shopping und die übrigen DataForSEO-Elementtypen, 47 insgesamt) als Bits an ihrem Punkt und die Hosts hinter den Quellen der KI-Übersicht, dem Featured Snippet und dem Local Pack, höchstens 20 je Merkmal, in schmalen Zeilen wie die Ergebniszeilen. Die Titel der ersten 20 Ergebnisse bleiben als Anbieterangabe in der Messung. Seite 1 der neuesten Messung je Keyword und Datenprofil wird kompakt in Reihenfolge gehalten (Typ, Position, Titel, URL, Host, Snippet auf 300 Zeichen gekürzt) und nur als reiner Text gelesen. Messungen von davor haben keine Elementtypen und keine Merkmal-Hosts: Jede Abfrage zeigt sie als unbekannt, nie als fehlend. KI-Übersicht, Featured Snippet und Local Pack älterer Messungen zählen weiter mit ihrem gespeicherten Zustand.
+
+Alle Abfragen nutzen die Auswahl der Keyword-Tabelle (Zeitraum, Filter, Spaltenfilter) und den Stand am letzten Tag des Zeitraums:
+
+- **Heatmap**: Keyword × Messtag des Zeitraums, jeweils eine Seite der Tabelle. Bei mehr Tagen als Spalten (höchstens 60) teilen sich die Tage in gleich große Gruppen, eine Zelle zeigt die neueste Messung ihrer Gruppe. „Nicht gefunden“ zeigt die geprüfte Tiefe, etwa „> 10“.
+- **Suchnachfrage und Klicks**: Die Übersicht summiert das Volumen je Positionsklasse (1–3, 4–10, 11–20, 21–100, nicht gefunden) und zählt Keywords auf 11–20 als knapp vor den Top 10. Geschätzte Klicks pro Monat sind Volumen × Klickrate der Position (`basis.clickRates`, Positionen 11–100 zählen 0) und eine Schätzung. Der Verlauf trägt beides für jeden Tag. Die Tabelle ergänzt Klickpreis aus den Keyword-Daten, geschätzte Klicks und die Elementtypen.
+- **Streudiagramm**: Position × Volumen jedes gemessenen Keywords mit Volumen. Über 2.000 Keywords verschmelzen die Punkte zu Zellen aus Position und Volumen.
+- **Seiten, Verzeichnisse, Themen und Listen**: Keywords, Ø Position, Änderung gegen die frühere Messung, Volumen, geschätzte Klicks und eine überschneidungsfreie Verteilung (1–3, 4–10, 11–20, 21–100, nicht gefunden, jenseits der Tiefe). Verzeichnisse tragen ihren Host und reichen bis drei Ebenen.
+- **Kannibalisierung**: Keywords mit mehreren eigenen Seiten in ihrer neuesten Ergebnisliste oder einem Wechsel der rankenden Seite zwischen zwei Messungen des Zeitraums, mit den konkurrierenden Seiten und den Wechseln.
+- **Wettbewerber**: jeder fremde Host der neuesten Ergebnislisten mit gemeinsamen Keywords, vor dir, hinter dir, nur Wettbewerber gefunden, Top 3, Top 10, Ø Position, KI-Zitaten und Snippets, dazu ein Raster Keyword × fester Wettbewerber.
+- **Suchergebnisse**: analysierte und unbekannte Seiten, eigene KI-Zitate und Snippets, Änderungen der Elementtypen zwischen aufeinanderfolgenden Messungen, der Anteil jedes Elementtyps und wer in KI-Übersicht, Snippet und Local Pack erscheint (eigen, fester Wettbewerber, anderer Host, unbekannt).
+- **Messungen**: die Keywords eines Auftrags mit geliefert, fehlend oder ausstehend.
+
+Merkmal-Hosts älter als 400 Tage gehen mit den Ergebniszeilen. Seite 1 behält eine Zeile je Keyword und Datenprofil.
+
+## Exporte
+
+Der CSV-Export nutzt dieselben Filter und dieselbe Sortierung wie die Tabelle und enthält bis zu 10.000 Keywords. Der Header `X-Crawl-Truncated` nennt die Gesamtzahl, wenn mehr Keywords passen.
+
+## Upgrades und Grenzen
+
+Das Upgrade füllt die Punkte einmal aus gespeicherten Messungen und archivierten Positionen. Archivierte Positionen haben keine Ergebnisliste und deshalb weder Wettbewerberzeilen noch Merkmale. Ein erneuter Lauf ändert nichts. Das Upgrade auf den Stand eines Tages ergänzt fehlende Volumen aus der Keyword-Recherche, baut die Stand-Schritte auf und berechnet die Host-Summen aller gespeicherten Tage innerhalb weniger Minuten neu.
+
+Ergebniszeilen, die älter als 400 Tage sind, gehen einmal in die Host-Summen ein und werden dann gelöscht. Wettbewerberverläufe bleiben so für jeden älteren Zeitraum lesbar. Punkte, Tagessummen und die zwei neuesten Messungen je Keyword bleiben. Sie wachsen wie das Positionsarchiv um eine Zeile je Keyword und gemessenem Tag. Die Rohmessungen behalten ihre Grenzen von 365 Messungen und 400 Tagen je Keyword. Der Worker führt diese Pflege jede Minute für höchstens etwa fünf Sekunden aus.

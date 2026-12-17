@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { Finding } from '@crawlfoundry/contracts/evidence'
+import { Finding, ruleVersion } from '@crawlfoundry/contracts/evidence'
 import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
   assessPage,
@@ -37,8 +37,14 @@ await test('technical coverage reflects measured HTML only and keeps the first c
   assert.equal(assessPage([jsonld], 4).passed, 7)
   assert.equal(assessPage([...rows, jsonld], 4).passed, 5)
   assert.equal(assessPage([{ ...title, rule: 'http_error', status: 404 }], 4).passed, null)
-  assert.equal(assessPage([], 5).passed, null)
-  assert.equal(assessPage(rows, 5).passed, null)
+  // Later rule sets check the seven HTML checks alike. Notices such as a missing
+  // self-referencing canonical do not count against them, an unknown set has no score.
+  const canonical = Finding.parse({ ...description, rule: 'canonical_missing' })
+  assert.equal(assessPage([], 5).passed, 7)
+  assert.equal(assessPage(rows, ruleVersion).passed, 5)
+  assert.equal(assessPage([...rows, canonical], ruleVersion).passed, 5)
+  assert.equal(assessPage([{ ...description, rule: 'canonical_multiple' }], ruleVersion).passed, 6)
+  assert.equal(assessPage([], ruleVersion + 1).passed, null)
   assert.equal(assessPage([{ ...title, rule: 'http_error', status: 404 }], 2).passed, null)
 })
 

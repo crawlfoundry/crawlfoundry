@@ -20,6 +20,10 @@ const numbers = new Map<string, Numbers | null>()
 const jobs = new Map<string, { org: string; number: number; workspaceId: string } | null>()
 const slugs = new Map<string, { org: string; ws?: string } | null>()
 const pending = new Map<string, Promise<void>>()
+// An object newer than a loaded table (a package created a moment ago) reloads that
+// table once. Objects still missing afterwards stay unknown without further requests.
+const wanted = new Map<string, Set<string>>()
+const probed = new Set<string>()
 let version = 0
 const listeners = new Set<() => void>()
 function changed() {
@@ -38,6 +42,8 @@ export const addressStore = {
     jobs.clear()
     slugs.clear()
     pending.clear()
+    wanted.clear()
+    probed.clear()
     changed()
   },
 }
@@ -103,6 +109,10 @@ export function load(data: Dashboard, needs: Need[]) {
           const site = data.sites.find((s) => s.workspaceId === need.workspaceId)
           if (!site) return Promise.resolve()
           const key = numberKey(site)
+          const probes = wanted.get(key)
+          if (numbers.get(key) !== undefined && !probes?.size) return Promise.resolve()
+          for (const probe of probes ?? []) probed.add(key + '|' + probe)
+          wanted.delete(key)
           return once('n:' + key, async () => {
             try {
               const value = await read(
@@ -208,6 +218,17 @@ export function addressBook(data: Dashboard, version = 0): AddressBook {
     const site = data.sites.find((s) => s.workspaceId === workspaceId)
     return site ? numbers.get(numberKey(site)) : null
   }
+  // A miss in a loaded table asks for one reload before it counts as unknown.
+  const miss = (workspaceId: string, probe: string) => {
+    const site = data.sites.find((s) => s.workspaceId === workspaceId)
+    if (!site) return null
+    const key = numberKey(site)
+    if (probed.has(key + '|' + probe)) return null
+    const set = wanted.get(key) ?? new Set<string>()
+    set.add(probe)
+    wanted.set(key, set)
+    return undefined
+  }
   return {
     directory: Boolean(data.directory),
     orgSlug: (id) => orgSlugs.get(id),
@@ -216,11 +237,13 @@ export function addressBook(data: Dashboard, version = 0): AddressBook {
     siteId: (org, slug) => siteIds.get(org + '/' + slug),
     number(kind, workspaceId, id) {
       const value = tableOf(workspaceId)
-      return value === undefined ? undefined : (value?.[kind].byId.get(id) ?? null)
+      if (!value) return value
+      return value[kind].byId.get(id) ?? miss(workspaceId, kind + ':' + id)
     },
     object(kind, workspaceId, n) {
       const value = tableOf(workspaceId)
-      return value === undefined ? undefined : (value?.[kind].byNumber.get(n) ?? null)
+      if (!value) return value
+      return value[kind].byNumber.get(n) ?? miss(workspaceId, kind + '#' + n)
     },
     job(operationId) {
       const value = jobs.get(operationId)

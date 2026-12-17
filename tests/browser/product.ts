@@ -5,6 +5,7 @@ import { Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Permission } from '@crawlfoundry/contracts/organization'
 import { local } from '../../tools/local.ts'
 import { verifyLayout, accessibility } from './checks.ts'
+import { serveBundle } from './bundle.ts'
 
 export async function product(
   providers?: ProviderOptions,
@@ -40,6 +41,7 @@ export async function product(
       (url) => url.origin !== site.origin && !['blob:', 'data:'].includes(url.protocol),
       (route) => route.abort('blockedbyclient'),
     )
+    await serveBundle(context, site.origin)
     const auth = 'https://accounts.google.com/o/oauth2/v2/auth'
     // Synthetic consent never leaves the test browser. Only the local callback
     // receives the fake code and its own single-use state.

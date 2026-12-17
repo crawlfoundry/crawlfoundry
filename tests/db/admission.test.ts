@@ -51,7 +51,8 @@ async function totals({ admin, fixture }: TestSystem) {
    (SELECT count(*)::int FROM pgboss.job WHERE name='audit-v1') AS deliveries,
    (SELECT sum(revision)::int FROM app.workspace) AS revision,
    (SELECT coalesce(sum(amount),0)::int FROM billing.journal WHERE entry='reserve') AS ledger,
-   (SELECT count(*)::int FROM billing.hold) AS holds FROM billing.wallet WHERE organization_id=$1`,
+   (SELECT count(*)::int FROM billing.hold h JOIN billing.budget b ON b.id=h.budget
+     WHERE b.period<>'monthly') AS holds FROM billing.wallet WHERE organization_id=$1`,
     [fixture.org],
   )
   return result.rows[0]

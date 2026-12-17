@@ -571,11 +571,13 @@ const routeTree = rootRoute.addChildren([
 // Old hash addresses from bookmarks, e-mails and MCP answers. Invitation and OAuth
 // tokens were consumed by their modules before this point.
 // A same-document jump to an old address (a pasted link, an old bookmark on an open
-// tab) arrives as a hash change and is translated the same way.
+// tab) arrives as a hash change and is translated the same way. The old hash stays in
+// the address until the translated one replaces it, so a reload before the session
+// data arrives still opens the requested view.
 function translateLegacyHash() {
   const legacy = readLegacyHash(window.location.hash)
   if (legacy?.kind !== 'view') return
-  window.history.replaceState(null, '', '/')
+  window.history.replaceState(null, '', '/' + window.location.hash)
   pendingView.set(legacy.route, legacy.search)
 }
 translateLegacyHash()

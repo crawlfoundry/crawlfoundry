@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { featureKeys, type SerpFeatures } from '@crawlfoundry/contracts/keywords'
+import {
+  featureKeys,
+  SerpType,
+  type FeatureHosts,
+  type SerpFeatures,
+} from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 
 const kinds = { ai: 'ai_overview', snippet: 'featured_snippet', local: 'local_pack' } as const
@@ -72,4 +77,29 @@ export function readFeatures(items: Item[], types: unknown, domain?: string | nu
           : 'present'
   }
   return features
+}
+
+// Every known element type of the page (item_types plus the types seen) and
+// sitelinks of organic results. Unknown provider types are dropped. Without
+// an item_types list and without a known type the page stays unknown.
+export function readTypes(items: (Item & { links?: unknown })[], types: unknown) {
+  const declared = inventory.safeParse(types).data
+  const seen = new Set<string>([...(declared ?? []), ...items.map((item) => item.type)])
+  if (items.some((item) => item.type === 'organic' && Array.isArray(item.links) && item.links.length))
+    seen.add('sitelinks')
+  const known = SerpType.options.filter((type) => seen.has(type))
+  return declared || known.length ? known : undefined
+}
+
+// The hosts behind AI overview sources, the featured snippet and the local pack.
+export function readHosts(items: Item[]): FeatureHosts {
+  const out: FeatureHosts = {}
+  for (const key of featureKeys) {
+    const matches = items.filter((item) => item.type === kinds[key])
+    if (!matches.length) continue
+    const sources = key === 'ai' ? matches.flatMap(citations) : matches
+    const hosts = [...new Set(sources.map(host).filter((name): name is string => !!name))].slice(0, 20)
+    if (hosts.length) out[key] = hosts
+  }
+  return out
 }

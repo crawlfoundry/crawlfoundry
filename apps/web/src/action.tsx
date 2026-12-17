@@ -249,6 +249,7 @@ function WorkspaceActions({
             <Button
               icon="jobs"
               className="icon-only"
+              data-help="jobs"
               aria-label={t('allJobs')}
               title={t('allJobs')}
               onClick={() => go('/dashboard', { ansicht: 'jobs' })}

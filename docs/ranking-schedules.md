@@ -2,33 +2,26 @@
 
 A one-off check and a schedule require separate approval. Importing or tracking keywords and opening saved results do not purchase data. Automatic retrieval is off in a standard installation. The tests use simulated responses and rates. Live schedules require a [DataForSEO account](market-supplier.md) with keywords enabled in the self-hosted installation.
 
-Use [SERP features](rank-features.md) to check which saved AI overviews, snippets and local results included your domain.
+Repeated ranking checks run as a shared schedule, like audits and reports. Every schedule of the website is listed under **Planned**. Use [SERP features](rank-features.md) to check which saved AI overviews, snippets and local results included your domain.
 
 ## Set up a schedule
 
-1. In **Rankings**, select tracked keywords for a single site, country, language and device. The search context is Google without an additional location.
-2. Open **Get data**. Review the quote for a fresh top 10 or top 100 ranking check. Resolve pending requests for the same terms first.
-3. Choose **Set up schedule**. Give the schedule a name, choose daily, weekly or monthly checks and set a limit of 1 to 366 checks. Start now or within the next 90 days. All times are UTC.
-4. Check the target, payer, rate expiry and the maximum cost per check and for the entire schedule. Confirm the schedule. This consumes the offer and prevents an additional one-off purchase against the same quote.
+1. In **Rankings**, select tracked keywords of one country, language and device. Keywords with a named place such as `Munich,Bavaria,Germany` are measured there.
+2. Open **Get data** and review the price for a fresh top 10 or top 100 check.
+3. Choose **Set up schedule**. The schedule dialog opens with your keywords, the depth and the price of one check as the ceiling per run.
+4. Choose the rhythm, the time and the time zone. Set the **ceiling per run** and the **ceiling per month**. Both are required and block a run that would cost more.
+5. Optionally set **Ends on**. The last run takes place on that day. Without an end date the schedule runs until you pause or delete it.
 
-Monthly checks keep the original day of the month. A January 31 start uses the last day of February, then March 31. Checks over five minutes late are skipped without charge. The scheduler waits while an earlier order is pending.
+A schedule can also measure all tracked keywords, the starred ones or one tag, optionally only one device or country. Each run measures every keyword of the selection, local ones included. Orders hold up to 100 keywords, so a larger selection becomes several orders of the same run. The run is admitted only if all of them fit the ceilings together, and it books what all of them charged.
 
-## Read the history
+## Runs, gaps and costs
 
-**Schedules** shows admitted orders and their outcomes. Every admitted order takes one slot, including partial deliveries and failures. Only confirmed deliveries count towards the final charge under the quoted terms. Distinguish outstanding holds from delivered results. A missing measurement cannot establish a ranking loss.
+Only the creator's rights and budgets apply. A run that would exceed a ceiling, the balance or a daily limit does not start and says why. **Run now** starts one extra run and leaves the planned date unchanged. A date missed while the installation was down is shown as a gap and the schedule continues from the latest due date. Missed dates are never caught up one by one. A missing measurement cannot establish a ranking loss.
 
-Approval covers the specified selection, website, organization, customer and rate. It survives sign-out. Changes to access, customer assignment, the configured source or rates can block further checks. Turning off tracking for a scheduled keyword blocks the schedule until you remove the keyword.
+## End and reactivate
 
-## Change keywords
+After its end date a schedule shows **Ended** and starts no more runs, planned or by hand. Its runs and measurements stay. Choose **Reactivate** and set a new end date or none to continue. An end date must lie in the future.
 
-The original approver can choose **Edit keywords** while no check is pending. A schedule holds up to 100 tracked keywords in the same market. Check the price for the new selection. Adding keywords shows the additional cost per check and the new maximum and requires your confirmation. Removing keywords lowers the maximum without further confirmation. The change applies from the next check that has not been admitted. Admitted checks keep their selection and price. Measurements of removed keywords remain in the history. Removing a blocked keyword pauses the schedule until you resume it.
+## Former rank campaigns
 
-## Find a specific result
-
-Open a schedule to inspect the positions for up to twelve accepted orders at a time. The header range limits the displayed dates. An empty cell has no supporting measurement. It does not imply a position outside the search depth. Open a position to see the landing page and results from that order, even after a later check changes the URL. The [ranking trends](rank-trends.md) view groups measurements by UTC day for its own comparisons.
-
-## Pause or end
-
-Authorized managers can pause or end a schedule. Approval is checked again before dispatch. A previously dispatched request may still incur a supplier cost. Only the original approver can resume an eligible schedule after confirming its terms again. The existing limit applies and the next future date is used. Changed rates or permissions require a new offer.
-
-For a budget block, check the available balance and limits. For a conflicting check, resolve the pending order first. An ended schedule cannot be resumed.
+Rank campaigns with a total amount for a number of checks are replaced. The update turns every running or paused campaign into a tracking schedule with the same keywords, depth, rhythm and time in UTC. The price of one check becomes the ceiling per run, the remaining checks of one month the ceiling per month, and the date of the last remaining check the end date. A check that was admitted but not yet sent is not sent and its reservation is released. Measured checks stay in the ranking history.

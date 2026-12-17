@@ -5,12 +5,15 @@ import { dirname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import { PgBoss } from 'pg-boss'
-import { keywordSource, readLocalSupplier } from '@crawlfoundry/core/dataforseo'
+import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import type { Database } from '@crawlfoundry/database'
 import { runSupplierWorker } from '@crawlfoundry/worker/run'
-import { mountedSupplier } from '@crawlfoundry/core/market-supplier-secret'
+import { mountedSupplier, productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { productionProviders } from '../../apps/server/src/production-providers.ts'
 import { withoutService } from '../../deploy/optional-services.ts'
+import { derivedProviderKey } from '../../deploy/mail.ts'
+import { connectionKey } from '@crawlfoundry/core'
+import { providerKey } from '@crawlfoundry/core/provider-settings'
 import {
   prepareAutocomplete,
   prepareProviders,
@@ -55,6 +58,28 @@ await test('market credentials and egress stay separate from the audit worker', 
   assert.doesNotMatch(worker, /ports:|volumes:|valkey|browser|suggestions/)
 })
 
+await test('without a file profile the market worker serves the installation account', async () => {
+  const set = { id: randomUUID(), external: true, google: false, suggestions: false }
+  assert.deepEqual(providerTemplates(set), ['providers.yaml', 'market-installation.yaml'])
+  assert.deepEqual(providerServices(set), ['market'])
+  assert.deepEqual(providerTemplates({ ...set, marketSupplier: true }), [
+    'providers.yaml',
+    'market-supplier.yaml',
+  ])
+  assert.deepEqual(providerServices({ ...set, external: false, suggestions: true }), ['suggestions'])
+  const overlay = await readFile(resolve('deploy/templates/market-installation.yaml'), 'utf8')
+  assert.match(overlay, /CF_MARKET_MODE: installation/)
+  assert.match(overlay, /secrets: \[worker, providers-key\]/)
+  assert.match(overlay, /networks: \[state, market-outbound\]/)
+  assert.doesNotMatch(overlay, /\n {2}app:|signing|market-supplier|ports:|volumes:/)
+  // The installer derives the same key the application uses, never the signing secret itself.
+  const signing = randomBytes(32).toString('hex')
+  assert.equal(
+    derivedProviderKey(signing, epoch),
+    providerKey(connectionKey(signing, epoch)).toString('hex'),
+  )
+})
+
 async function installation(t: TestContext) {
   const staging = resolve('.agent-work/staging')
   await mkdir(staging, { recursive: true })
@@ -96,7 +121,8 @@ await test('paid market service requires explicit external selection and a priva
   assert.deepEqual(providerServices(providers), ['market'])
   assert.ok(!JSON.stringify(providers).includes(supplier.bearer))
   const fallback = withoutService({ providers, tracking: undefined }, 'market')
-  assert.deepEqual(providerTemplates(fallback.providers), ['providers.yaml'])
+  // Without the file profile the installation account takes over. The app never waits for it.
+  assert.deepEqual(providerTemplates(fallback.providers), ['providers.yaml', 'market-installation.yaml'])
   assert.equal(providers.marketSupplier, true)
 
   // Changing suggestions rotates the active copy, even when the import was edited.
@@ -152,23 +178,8 @@ await test('developer and rotated production credentials bind the same keyword r
     keywords: true,
     domainSnapshot: { rows: 50 },
   }
-  assert.equal(await readLocalSupplier(home), undefined)
-  const localFile = join(home, 'dataforseo.json')
-  for (const invalid of [
-    JSON.stringify({ ...config, dailyBudgetCents: 501 }),
-    JSON.stringify({ ...config, keepCopy: false }),
-    JSON.stringify(config).padEnd(16385),
-    '{',
-  ]) {
-    await writeFile(localFile, invalid, { mode: 0o600 })
-    await assert.rejects(readLocalSupplier(home), {
-      message: 'Invalid local market supplier configuration',
-    })
-  }
-  for (const file of ['dataforseo.json', 'market-supplier.json'])
-    await writeFile(join(home, file), JSON.stringify(config), { mode: 0o600 })
-  const local = await readLocalSupplier(home)
-  assert.ok(local)
+  await writeFile(join(home, 'market-supplier.json'), JSON.stringify(config), { mode: 0o600 })
+  const local = productionSupplier.parse(config)
   const providers = prepareProviders(target, await parse({ marketSupplier: true, external: true }))
   const active = prepareAutocomplete({ ...target, providers }, true)
   assert.ok(active?.marketSupplier)

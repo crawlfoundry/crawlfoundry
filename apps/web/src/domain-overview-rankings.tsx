@@ -3,7 +3,7 @@ import type { Comparison } from '@crawlfoundry/contracts/keywords'
 import { Button, Field, Icon, Panel, Segments, Select, type SymbolName } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 import { score } from './domains-data.ts'
 import { RivalGroup } from './domains-rival-group.tsx'
 import {

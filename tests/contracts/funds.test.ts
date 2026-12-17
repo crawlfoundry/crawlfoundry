@@ -43,8 +43,9 @@ await test('the payer sees holds, partial settlement and release exactly once, w
   assert.equal(before.bookings.length, 2)
   assert.equal(before.usage.reservations, 2)
   assert.equal(before.usage.chargedCents, 0)
-  assert.equal(before.limits.length, 2)
-  assert.equal(before.limits[1]?.reserved, 1)
+  // Daily limit, the organization's default monthly limit and the site limit.
+  assert.equal(before.limits.length, 3)
+  assert.equal(before.limits[2]?.reserved, 1)
 
   const worker = await t.worker()
   try {
@@ -73,6 +74,7 @@ await test('the payer sees holds, partial settlement and release exactly once, w
   })
   assert.deepEqual(after.limits, [
     { domain: null, unit: 'cents', period: 'daily', maximum: 500, reserved: 100, consumed: 80 },
+    { domain: null, unit: 'cents', period: 'monthly', maximum: 5000, reserved: 100, consumed: 80 },
     { domain: 'garten.example', unit: 'jobs', period: 'parallel', maximum: 2, reserved: 0, consumed: 0 },
   ])
   const entries = after.bookings.filter((row) => row.reference === operationId)
@@ -91,7 +93,7 @@ await test('the payer sees holds, partial settlement and release exactly once, w
   const finance = await read(reader)
   assert.deepEqual(finance.usage, after.usage)
   assert.deepEqual(finance.wallet, after.wallet)
-  assert.deepEqual(finance.limits, [after.limits[0]])
+  assert.deepEqual(finance.limits, after.limits.slice(0, 2))
   assert.deepEqual(
     finance.bookings,
     after.bookings.map((b) => ({ ...b, domain: null })),

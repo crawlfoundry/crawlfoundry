@@ -14,7 +14,7 @@ import { measuredWindow } from './monitor-report-data.ts'
 import { metricValue, formatDay, range } from './analytics-labels.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { rankingFilter } from './ranking-data.ts'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 import { linkProfile, searchHighlights, type LinkProfile } from './domain-overview-data.ts'
 import { coverageLabel } from './audit-source.ts'
 

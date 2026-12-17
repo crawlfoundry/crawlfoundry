@@ -12,6 +12,7 @@ import { checkTracking, verifyTracking } from './tracking-control.ts'
 import {
   prepareAutocomplete,
   prepareProviders,
+  marketService,
   providerServices,
   removeProviderFiles,
   type ProviderSet,
@@ -129,7 +130,7 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
   }
   if (i.tracking?.state === 'enabled') start('umami')
   if (i.providers?.suggestions) start('suggestions')
-  if (i.providers?.marketSupplier) start('market')
+  if (marketService(i.providers)) start('market')
   compose(runtime, [
     'up',
     '-d',
@@ -251,7 +252,7 @@ function replaceProviders(i: Installation, prepare: () => ProviderSet | undefine
     checkProviderFiles(next, true)
     // Avoid downtime when orders are open, then recheck with admission closed.
     const ensureSettled = () => {
-      if (!previous?.marketSupplier) return
+      if (!marketService(previous)) return
       const { marketPending, keywordPending } = control(i, { action: 'status' })
       if (marketPending || keywordPending)
         throw new Error('Resolve open market and keyword orders before changing providers')

@@ -33,7 +33,7 @@ import { displayDate, usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
 
 type DisplayMode = 'calendar' | 'website'
-type StateFilter = '' | 'active' | 'paused'
+type StateFilter = '' | 'active' | 'paused' | 'ended'
 type Creating = { workspaceId: WorkspaceId; domain: string; toolKind: AutomationToolKind }
 
 const dayMs = 86_400_000
@@ -677,14 +677,21 @@ export function AutomationPlannedView({
     const target = data.sites.find((s) => s.workspaceId === row.workspaceId)
     if (!target?.canStart) return null
     const paused = sched.state !== 'active'
+    const ended = sched.state === 'ended'
+    const toggle = ended ? t('autoReactivate') : paused ? t('autoResume') : t('autoPause')
     return (
       <>
         <div className="auto-row-icons">
           <Button
             variant="ghost"
-            aria-label={paused ? t('autoResume') : t('autoPause')}
-            title={paused ? t('autoResume') : t('autoPause')}
+            aria-label={toggle}
+            title={toggle}
             onClick={() => {
+              // An ended schedule runs again with a new end date or none.
+              if (ended) {
+                setEditing(sched)
+                return
+              }
               runOnRow(sched.id, async () => {
                 await (paused
                   ? automationApi.resume(
@@ -942,6 +949,7 @@ export function AutomationPlannedView({
               { value: '', label: t('autoAllStates') },
               { value: 'active', label: t('autoStateActive') },
               { value: 'paused', label: t('autoStatePaused') },
+              { value: 'ended', label: t('autoStateEnded') },
             ]}
             change={setStateFilter}
           />
@@ -1088,7 +1096,11 @@ export function AutomationPlannedView({
                         <td>
                           <div className="auto-stack-sm">
                             <span>{rhythm}</span>
-                            <small className="sub">{active ? rhythmSub : t('autoStatePaused')}</small>
+                            <small className="sub">
+                              {active
+                                ? rhythmSub
+                                : t(row.state === 'ended' ? 'autoStateEnded' : 'autoStatePaused')}
+                            </small>
                           </div>
                         </td>
                         <td>

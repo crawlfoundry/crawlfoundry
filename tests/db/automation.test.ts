@@ -637,11 +637,8 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
           a,
           'start',
           async (tx) =>
-            (
-              await tx.execute(
-                sql`SELECT jobs.claim_automation_slot(${foreign.id},${now},0,${now * 2},0,NULL) AS v`,
-              )
-            ).rows[0]?.v,
+            (await tx.execute(sql`SELECT jobs.claim_automation_slot(${foreign.id},${now}) AS v`)).rows[0]
+              ?.v,
         )
         assert.equal(claimed, null)
         await assert.rejects(
@@ -658,7 +655,9 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         )
         await assert.rejects(
           asMember(owner, a, 'read', (tx) =>
-            tx.execute(sql`SELECT jobs.automation_tracking_keywords(${c},'all',NULL,ARRAY[]::uuid[])`),
+            tx.execute(
+              sql`SELECT jobs.automation_tracking_keywords(${c},'all',NULL,ARRAY[]::uuid[],NULL,NULL)`,
+            ),
           ),
           { code: 'forbidden' },
         )
@@ -672,7 +671,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         // A reader of the same website may read but not start or advance.
         await assert.rejects(
           asMember(reader, a, 'read', (tx) =>
-            tx.execute(sql`SELECT jobs.claim_automation_slot(${created.id},${now},0,${now * 2},0,NULL)`),
+            tx.execute(sql`SELECT jobs.claim_automation_slot(${created.id},${now})`),
           ),
           { code: 'forbidden' },
         )
@@ -685,7 +684,9 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         // Worker-only functions stay closed to the app role.
         for (const call of [
           sql`SELECT jobs.due_automation_schedules(${now},5)`,
-          sql`SELECT jobs.complete_automation_runs(${now},0,${now})`,
+          sql`SELECT jobs.complete_automation_runs(${now})`,
+          sql`SELECT jobs.due_automation_slot(${created.id},${now},${now})`,
+          sql`SELECT jobs.miss_automation_slot(${created.id},${now},${now * 2},1)`,
           sql`SELECT jobs.fail_automation_slot(${created.id},${now},NULL,'x')`,
           sql`SELECT app.pending_automation_digests(${now})`,
         ]) {

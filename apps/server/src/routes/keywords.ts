@@ -3,7 +3,6 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
 import {
-  OrderId,
   KeywordOrder,
   KeywordOrders,
   KeywordQuote,
@@ -11,14 +10,6 @@ import {
   QuoteRequest,
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
-import {
-  CampaignCommand,
-  CampaignWindow,
-  CampaignMatrix,
-  RankCampaign,
-  RankCampaigns,
-  RankHistory,
-} from '@crawlfoundry/contracts/rank-campaigns'
 import { UrlInput } from '@crawlfoundry/contracts/reader'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
@@ -93,67 +84,6 @@ export function keywordRoutes(
         throw new Fault('forbidden')
       await next()
     })
-    .get('/campaigns/page/:page', async (c) =>
-      respond(
-        c,
-        RankCampaigns,
-        await orders.campaigns.list(
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          input(
-            z
-              .string()
-              .regex(/^[1-9]\d{0,3}$/)
-              .transform(Number),
-            c.req.param('page'),
-          ),
-        ),
-        200,
-      ),
-    )
-    .get('/campaigns/:id/runs', async (c) =>
-      respond(
-        c,
-        RankHistory,
-        await orders.campaigns.runs(
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          input(OrderId, c.req.param('id')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/campaigns/:id/matrix',
-      validator('json', (raw) => input(CampaignWindow, raw)),
-      async (c) =>
-        respond(
-          c,
-          CampaignMatrix,
-          await orders.campaigns.matrix(
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            input(OrderId, c.req.param('id')),
-            c.req.valid('json'),
-          ),
-          200,
-        ),
-    )
-    .post(
-      '/campaigns',
-      validator('json', (raw) => input(CampaignCommand, raw)),
-      async (c) =>
-        respond(
-          c,
-          RankCampaign,
-          await orders.campaigns.change(
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
-          200,
-        ),
-    )
     .get('/orders', async (c) =>
       respond(
         c,
@@ -272,12 +202,10 @@ export function keywordRoutes(
         respond(
           c,
           KeywordMatrix,
-          await library(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            { kind: 'matrix', input: c.req.valid('json') },
-          ),
+          await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
+            kind: 'matrix',
+            input: c.req.valid('json'),
+          }),
           200,
         ),
     )
@@ -285,12 +213,9 @@ export function keywordRoutes(
       respond(
         c,
         KeywordLists,
-        await library(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          { kind: 'lists' },
-        ),
+        await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
+          kind: 'lists',
+        }),
         200,
       ),
     )
@@ -347,12 +272,9 @@ export function keywordRoutes(
       respond(
         c,
         SavedViews,
-        await library(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          { kind: 'views' },
-        ),
+        await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
+          kind: 'views',
+        }),
         200,
       ),
     )

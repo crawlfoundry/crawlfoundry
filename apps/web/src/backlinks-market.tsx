@@ -21,7 +21,7 @@ import {
   type LinkView,
 } from './backlinks-data.ts'
 import { Counts } from './backlinks-overview.tsx'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 import type { Locale, Translate } from './messages.ts'
 import { Pages } from './documents.tsx'
 

@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AccountChange, type AccountState } from '@crawlfoundry/contracts/account'
-import { Button, Dialog, Field, PageHeader, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Field, PageHeader, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import type { Label } from './messages.ts'
+import { euro } from './order-money.tsx'
+import { accountKey } from './purchase-preference.ts'
 
 type Action = AccountChange['action']
 type Feedback = { action: Action; error: boolean; message: Label }
@@ -14,9 +16,9 @@ const saved = {
   revoke: 'acRevoked',
   password: 'acChanged',
   appearance: 'acDefaultSaved',
+  purchases: 'acSaved',
 } as const
 const failed = { current: 'acWrong', same: 'acSame', conflict: 'acConflict' } as const
-const accountKey = (session: string, generation: number) => ['account', session, generation]
 
 function useChanges(reload: () => void) {
   const { t, data, feed, generation } = useSessionPage()
@@ -81,7 +83,31 @@ function useChanges(reload: () => void) {
 type Changes = ReturnType<typeof useChanges>
 type SectionProps = { state: AccountState; changes: Changes }
 
-function AppearanceSettings({ changes }: { changes: Changes }) {
+// Small market data purchases below the limit skip the confirmation dialog.
+function QuietPurchases({ state, changes }: SectionProps) {
+  const { t, locale } = useSessionPage()
+  const { purchases } = state
+  return (
+    <div className="setting-item">
+      <span>
+        {t('kdQuietPurchases')}
+        <span className="sub">
+          {t('kdQuietPurchasesHint', { limit: euro(purchases.limitCents, locale) })}
+        </span>
+        {changes.notice('purchases')}
+      </span>
+      <Check
+        label={t('kdQuietPurchases')}
+        hiddenLabel
+        checked={purchases.quiet}
+        disabled={changes.busy}
+        change={(quiet) => changes.save({ action: 'purchases', purchases: { ...purchases, quiet } })}
+      />
+    </div>
+  )
+}
+
+function AppearanceSettings({ state, changes }: SectionProps) {
   const { t, locale, dark, data, toggleLocale, toggleTheme } = useSessionPage()
   const { save, busy, notice, setFeedback } = changes
   const current = data.appearance?.choice
@@ -116,6 +142,7 @@ function AppearanceSettings({ changes }: { changes: Changes }) {
           {t(dark ? 'light' : 'dark')}
         </Button>
       </div>
+      <QuietPurchases state={state} changes={changes} />
       <div className="settings-fields stack compact">
         <strong>{t('acDefaults')}</strong>
         <p className="sub">
@@ -199,7 +226,7 @@ function Profile({ state, changes }: SectionProps) {
           </fieldset>
         </form>
       </Panel>
-      <AppearanceSettings changes={changes} />
+      <AppearanceSettings state={state} changes={changes} />
     </>
   )
 }

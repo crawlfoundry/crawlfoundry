@@ -53,6 +53,9 @@ function hint(secret: string) {
 export type DataForSeoProfile = {
   settings: DataForSeoSettings
   password: string
+  // False in processes without the installation key. They price and admit,
+  // but never send a request.
+  opened: boolean
   grantId: string
   priceVersion: number
   validUntil: number
@@ -67,18 +70,34 @@ export type InstallationProfile = {
 export type ProviderScope = { org: string; site: string; customer: string }
 
 const Secret = z.string().min(1).max(4096)
-export function openProfile(rows: store.RuntimeRow[], key: Buffer): InstallationProfile {
+// Satisfies the profile schema where the password is not available. It never
+// leaves this module because such a profile yields no supplier.
+const withheld = '*'
+// Without the key only the DataForSEO prices are read and no secret is opened.
+export function openProfile(
+  rows: store.RuntimeRow[],
+  key?: Buffer,
+  dataforseoOnly = false,
+): InstallationProfile {
   const profile: InstallationProfile = { ai: {} }
   for (const row of rows) {
+    if ((!key || dataforseoOnly) && row.kind !== 'dataforseo') continue
     // A row that cannot be opened, for example after a key change, stays off.
     try {
-      const secret = row.sealed
-        ? Secret.parse(openSealed(key, row.sealed, binding(row.kind, row.settings)))
-        : null
-      if (row.kind === 'dataforseo' && secret && row.priceVersion && row.validUntil)
+      const secret =
+        row.sealed && key
+          ? Secret.parse(openSealed(key, row.sealed, binding(row.kind, row.settings)))
+          : null
+      if (
+        row.kind === 'dataforseo' &&
+        (secret || (!key && row.sealed)) &&
+        row.priceVersion &&
+        row.validUntil
+      )
         profile.dataforseo = {
           settings: DataForSeoSettings.parse(row.settings),
-          password: secret,
+          password: secret ?? withheld,
+          opened: secret !== null,
           grantId: row.grantId,
           priceVersion: row.priceVersion,
           validUntil: row.validUntil,
@@ -242,16 +261,25 @@ export type ProviderHub = ReturnType<typeof providerHub>
 // Holds the opened installation profile in the processes that own the key.
 // Settings saved here apply immediately. Other processes poll for changes.
 // While no installation profile exists, a file profile keeps working.
+// Without a connection key the hub only prices, for example in the schedule
+// worker. It then returns no supplier and never holds a secret.
+// A process that holds only the derived provider key, like the market worker,
+// passes it as { providerKey } and opens the DataForSEO account alone.
 export function providerHub(
   db: Database,
-  connectionKey: Buffer,
+  connectionKey: Buffer | { providerKey: Buffer } | undefined,
   fallback: {
     marketSupplier?: MarketSupplier | undefined
     keywordRates?: RateCard | undefined
     autocomplete?: boolean
   } = {},
 ) {
-  const key = providerKey(connectionKey)
+  const derivedOnly = !!connectionKey && !Buffer.isBuffer(connectionKey)
+  const key = !connectionKey
+    ? undefined
+    : Buffer.isBuffer(connectionKey)
+      ? providerKey(connectionKey)
+      : connectionKey.providerKey
   let profile: InstallationProfile = { ai: {} }
   let signature = ''
   let derived = new Map<string, { supplier: MarketSupplier; rates: RateCard | undefined } | null>()
@@ -263,7 +291,7 @@ export function providerHub(
     const rows = await store.runtime(db)
     const next = JSON.stringify(rows.map((row) => [row.kind, row.version, row.sealed]))
     if (next === signature) return false
-    profile = openProfile(rows, key)
+    profile = openProfile(rows, key, derivedOnly)
     signature = next
     derived = new Map()
     for (const listen of listeners) listen(profile)
@@ -300,7 +328,11 @@ export function providerHub(
     return entry ?? undefined
   }
   const supplier = (s: ProviderScope) =>
-    profile.dataforseo ? forScope(s)?.supplier : fallback.marketSupplier
+    profile.dataforseo
+      ? profile.dataforseo.opened
+        ? forScope(s)?.supplier
+        : undefined
+      : fallback.marketSupplier
   const rates = (s: ProviderScope) => (profile.dataforseo ? forScope(s)?.rates : fallback.keywordRates)
   return {
     refresh,
@@ -315,7 +347,8 @@ export function providerHub(
     rates,
     // All workspace grants of the installation account share this scope.
     marketScope() {
-      const found = profile.dataforseo && forScope({ org: nil, site: nil, customer: nil })?.supplier
+      const found =
+        profile.dataforseo?.opened && forScope({ org: nil, site: nil, customer: nil })?.supplier
       return found ? supplierScope(found) : undefined
     },
     // The workspaces known to this process, reloaded on demand.
@@ -330,7 +363,7 @@ export function providerHub(
     // Market orders name the derived workspace grant. A grant of a changed
     // or removed profile resolves to nothing.
     async supplierByGrant(grantId: string) {
-      if (!profile.dataforseo) return undefined
+      if (!profile.dataforseo?.opened) return undefined
       for (const attempt of [0, 1]) {
         if (attempt) await loadSites()
         for (const scope of sites.values()) {
@@ -498,7 +531,7 @@ export function installationVisibility(profile: InstallationProfile): Installati
     }
   }
   const account = profile.dataforseo
-  if (account?.settings.aiSearch)
+  if (account?.opened && account.settings.aiSearch)
     result.dataforseo = {
       login: account.settings.login,
       password: account.password,

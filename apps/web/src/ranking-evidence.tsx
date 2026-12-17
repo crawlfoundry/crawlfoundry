@@ -1,63 +1,23 @@
 import { useState, type ReactNode } from 'react'
-import { Badge, Button, Dialog } from '@crawlfoundry/ui'
-import { pageSize, type KeywordRow, type Position } from '@crawlfoundry/contracts/keywords'
+import { Badge, Button, Dialog, Panel } from '@crawlfoundry/ui'
+import {
+  sameFeatures,
+  type Detail,
+  type KeywordRow,
+  type Position,
+  type Result,
+} from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { SearchResults } from './keyword-detail-results.tsx'
 import { currency, readingLabel } from './keyword-library-data.ts'
 import { MarketInfo, positionText } from './keyword-library-view.tsx'
-import { matchesResults, samePosition, type Ranking } from './ranking-data.ts'
 
-export function RankingList<T>({
-  rows,
-  children,
-}: {
-  rows: T[]
-  children: (visible: T[]) => ReactNode
-}) {
-  const { t } = usePage()
-  const [limit, setLimit] = useState(pageSize)
-  return (
-    <>
-      {children(rows.slice(0, limit))}
-      {rows.length > limit && (
-        <div className="rn-foot feature-row split">
-          <span className="sub">
-            {limit} / {rows.length}
-          </span>
-          <Button icon="down" onClick={() => setLimit(limit + pageSize)}>
-            {t('rnMore')}
-          </Button>
-        </div>
-      )}
-    </>
-  )
-}
+// Saved search results behind a measured position, used by the keyword detail
+// and the order review. The rankings page itself lives in rankings.tsx.
 
-export function Keyword({ entry }: { entry: Ranking }) {
-  const { openSite, site, search } = usePage()
-  return (
-    <div className="kl-name">
-      <Button
-        variant="link"
-        onClick={() =>
-          openSite(site, '/keyword', {
-            term: entry.row.id,
-            origin: 'tracking',
-            zeit: search.zeit,
-            rnDepth: search.rnDepth,
-          })
-        }
-      >
-        <bdi>{entry.row.phrase}</bdi>
-      </Button>
-      <MarketInfo row={entry.row} />
-    </div>
-  )
-}
-
-export function Reading({ point }: { point: Position }) {
+function Reading({ point }: { point: Position }) {
   const { t, locale } = usePage()
   const date = new Date(point.observedAt).toISOString()
   return (
@@ -71,7 +31,7 @@ export function Reading({ point }: { point: Position }) {
   )
 }
 
-export function RankUrl({ url, rank }: { url: string; rank: number }) {
+function RankUrl({ url, rank }: { url: string; rank: number }) {
   const { t } = usePage()
   return (
     <div className="rn-url">
@@ -80,7 +40,7 @@ export function RankUrl({ url, rank }: { url: string; rank: number }) {
   )
 }
 
-export function Evidence({ point }: { point: Position }) {
+function Evidence({ point }: { point: Position }) {
   const { t } = usePage()
   return (
     <>
@@ -94,41 +54,17 @@ export function Evidence({ point }: { point: Position }) {
   )
 }
 
-export function SavedResults({
-  entry,
-  point = entry.position,
-  children,
-}: {
-  entry: Ranking
-  point?: Position | null
-  children?: ReactNode
-}) {
-  const { search } = usePage()
-  if (!point) return children ?? null
-  // An exact-depth selection can point to an older SERP even for the last visible day.
-  const current =
-    !search.rnDepth && samePosition(point, entry.position) && samePosition(point, entry.row.position)
-  return (
-    <ObservedResults row={entry.row} point={point} {...(current && { entry })}>
-      {children}
-    </ObservedResults>
-  )
-}
-
 type Observation = {
   row: KeywordRow
   point: Position | Pick<Position, 'observedAt' | 'source' | 'depth'>
-  entry?: Ranking
 }
 
 export function ObservedResults({ children, ...observation }: Observation & { children?: ReactNode }) {
   const { t, locale } = usePage()
   const [open, show] = useState<boolean>()
-  const { row, point, entry } = observation
+  const { row, point } = observation
   const date = displayDate(point.observedAt, locale)
-  const title = entry
-    ? t('rnShowResults', { phrase: row.phrase, date })
-    : [t('rnSavedResults'), row.phrase, date].join(' · ')
+  const title = [t('rnSavedResults'), row.phrase, date].join(' · ')
   return (
     <>
       <Button
@@ -146,24 +82,11 @@ export function ObservedResults({ children, ...observation }: Observation & { ch
 }
 
 // Only mount a query for inspected points. Keep it while the originating row stays visible.
-function SavedPanel({
-  row,
-  point,
-  entry,
-  open,
-  close,
-}: Observation & { open: boolean; close: () => void }) {
+function SavedPanel({ row, point, open, close }: Observation & { open: boolean; close: () => void }) {
   const { t, locale, site, client } = usePage()
   const { id, version } = row
   const { observedAt, source, depth: minimumDepth } = point
-  const query = useSiteQuery(['ranking-results', id, version, point, !!entry], async (signal) => {
-    if (entry) {
-      const data = await client.keyword(id, signal)
-      if (data.workspaceId !== site.workspaceId || data.entry.id !== id)
-        throw new RequestError('forbidden')
-      if (!entry.position || !matchesResults(entry, data)) throw new RequestError('conflict')
-      return { position: entry.position, results: data.results }
-    }
+  const query = useSiteQuery(['ranking-results', id, version, point], async (signal) => {
     const data = await client.keywordResults({ id, version, observedAt, source, minimumDepth }, signal)
     if (data.workspaceId !== site.workspaceId || data.id !== id) throw new RequestError('forbidden')
     if (
@@ -210,51 +133,56 @@ function SavedPanel({
   )
 }
 
-export function Point({
-  reading,
-  entry,
-  row,
-}: { reading: Position | undefined } & (
-  { entry: Ranking; row?: never } | { entry?: never; row: KeywordRow }
-)) {
-  const { t, locale } = usePage()
-  const rank = reading?.organic
-  const tone = !reading
-    ? 'missing'
-    : rank == null
-      ? 'outside'
-      : rank <= 3
-        ? 'top3'
-        : rank <= 10
-          ? 'top10'
-          : rank <= 20
-            ? 'top20'
-            : 'further'
-  const title = reading
-    ? [
-        displayDate(reading.observedAt, locale),
-        t(readingLabel(reading.source)),
-        t('rnDepthValue', { n: reading.depth }),
-        positionText(reading, t),
-        reading.url,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : t('rnMissing')
-  const point = (
-    <span className={'rn-point rn-' + tone} title={title}>
-      <span aria-hidden="true">{reading ? (rank ?? '>' + String(reading.depth)) : '–'}</span>
-      <span className="sr">{title}</span>
-    </span>
+function samePosition(a: Position | null, b: Position | null) {
+  return !!(
+    a &&
+    b &&
+    a.observedAt === b.observedAt &&
+    a.source === b.source &&
+    a.depth === b.depth &&
+    sameFeatures(a.features, b.features) &&
+    a.absolute === b.absolute &&
+    a.organic === b.organic &&
+    a.url === b.url
   )
-  if (!reading) return point
-  return entry ? (
-    <SavedResults entry={entry} point={reading}>
-      {point}
-    </SavedResults>
-  ) : (
-    <ObservedResults row={row} point={reading}>
-      {point}
-    </ObservedResults>
+}
+
+function belongsTo(url: string, domain: string) {
+  const host = new URL(url).hostname
+  return host === domain || host.endsWith('.' + domain)
+}
+
+// Only simultaneous organic hits can support a multiple-URL warning.
+export function multiplePages(results: Pick<Result, 'url' | 'organic'>[], domain: string) {
+  const pages = new Map<string, number>()
+  for (const { url, organic } of results) {
+    if (organic == null || pages.has(url)) continue
+    if (belongsTo(url, domain)) pages.set(url, organic)
+  }
+  return pages.size > 1 ? [...pages] : []
+}
+
+export function MultiplePages({ data }: { data: Detail }) {
+  const { t, locale, site } = usePage()
+  const result = data.results
+  if (!result) return null
+  const pages = multiplePages(result.value.results, site.domain)
+  if (!pages.length) return null
+  return (
+    <Panel
+      className="rn-multiple"
+      title={t('rnMultiple')}
+      tools={<span className="sub">{displayDate(result.observedAt, locale)}</span>}
+    >
+      <div className="feature-pad stack compact">
+        <p>{t('rnCannibal')}</p>
+        {pages.map(([url, rank]) => (
+          <div key={url} className="feature-row">
+            <Badge tone="amber">{rank}</Badge>
+            {url}
+          </div>
+        ))}
+      </div>
+    </Panel>
   )
 }

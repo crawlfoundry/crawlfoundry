@@ -91,7 +91,6 @@ export {
   importSite,
 } from './audit.ts'
 
-export { admitRankings } from './rank-campaigns.ts'
 export { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 export * as pricing from './pricing.ts'
 export * as sharedReports from './shared-reports.ts'

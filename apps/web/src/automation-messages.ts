@@ -16,6 +16,8 @@ export const automationMessages = {
   autoConfirmDelete: ['Diesen Zeitplan wirklich löschen?', 'Really delete this schedule?'],
   autoStateActive: ['Aktiv', 'Active'],
   autoStatePaused: ['Pausiert', 'Paused'],
+  autoStateEnded: ['Beendet', 'Ended'],
+  autoReactivate: ['Wieder aktivieren', 'Reactivate'],
   autoStateCompleted: ['Abgeschlossen', 'Completed'],
   autoStateFailed: ['Fehlgeschlagen', 'Failed'],
   autoStateStarted: ['Läuft', 'Running'],
@@ -39,7 +41,11 @@ export const automationMessages = {
   autoTimeOfDay: ['Uhrzeit', 'Time'],
   autoTimezone: ['Zeitzone', 'Time zone'],
   autoStartDate: ['Startdatum', 'Start date'],
-  autoEndDate: ['Enddatum (optional)', 'End date (optional)'],
+  autoEndDate: ['Endet am', 'Ends on'],
+  autoTrackingSelected: [
+    '{count, plural, one {# ausgewähltes Keyword} other {# ausgewählte Keywords}}',
+    '{count, plural, one {# selected keyword} other {# selected keywords}}',
+  ],
   autoAuditMode: ['Prüfmodus', 'Audit mode'],
   autoAuditModeSite: ['Website crawlen', 'Crawl website'],
   autoRunNumber: ['Lauf {number}', 'Run {number}'],
@@ -223,6 +229,10 @@ export const automationMessages = {
   autoReasonSiteCrawl: [
     'Hochgeladene Exporte lassen sich nicht planen',
     'Uploaded exports cannot be scheduled',
+  ],
+  autoReasonMissed: [
+    'Termin verpasst, als Lücke vermerkt. Der Zeitplan läuft ab dem letzten fälligen Termin weiter',
+    'Date missed and noted as a gap. The schedule continues from the latest due date',
   ],
   autoReasonSiteBusy: [
     'Website wurde gerade gecrawlt, Termin übersprungen',

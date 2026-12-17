@@ -2,7 +2,9 @@
 
 [Deutsch](de/autocomplete.md) · [Local development](../README.md) · [Self-hosting](installation.md)
 
-Autocomplete is off by default. Choose one source for the installation. Opening keyword research, typing and opening the dialog do not send a query. Review the search term, country, language and destination, then choose **Get suggestions**. Only people with write access to the site and access to the Keywords module can request suggestions.
+Autocomplete is off by default. Choose one source for the installation. Only people with write access to the site and access to the Keywords module can request suggestions.
+
+Once a source is configured, the seed field of [keyword discovery](keyword-discovery.md) shows suggestions while you type. After a short pause and from three characters on, the browser asks the Crawl Foundry server. The server sends the phrase, country and language to the source. The browser never contacts Google, and the outbound request carries no user, organization or site. A discovery run asks the source for its expansions in the same way. In the keyword list, **Get suggestions** still asks only after you review the search term, country, language and destination.
 
 The operator can also choose the source under **Settings → Instance → Providers** ([Providers](providers.md)). A saved setting takes precedence over the file below and applies after the next restart.
 
@@ -36,4 +38,6 @@ For a custom gateway, use the [complete provider configuration](../deploy/templa
 - **Direct web search** sends a single HTTPS GET to `suggestqueries.google.com/complete/search` with the phrase, country and language. The request URL contains the search term. Keep URLs out of outbound logs. This mode uses no account, cookies, browser or gateway. The source may decline requests or change its response format.
 - **Gateway** supports additional search types. Replace the direct object with `address` and `token`. Use a public HTTPS origin for self-hosting. Local development also accepts a path and loopback HTTP on `127.0.0.1`. The worker posts `query`, `locale`, `country` and `vertical` as JSON to `/v1/suggest` with bearer authentication. Do not mix gateway fields with `direct`.
 
-Results are private to the user, site and current access grant. The cache lasts up to 30 days. **Refresh suggestions** asks for new results. New requests and refreshes share the limits of 20 per user and 60 per organization per minute, with up to eight pending at once per organization. A valid empty list means no matches. On failure, wait 20 seconds before retrying. The worker never redirects, automatically resends a failed lookup or switches sources. Previously saved keywords remain available.
+Keyword discovery keeps suggestions in an installation-wide cache for seven days. The key is a hash of source, phrase, country and language, without user or site. A repeated phrase is answered from that cache without a request. Uncached lookups while typing are limited to 30 per person and minute. A run asks at most 400 phrases, at four per second.
+
+Suggestions in the keyword list are private to the user, site and current access grant. The cache lasts up to 30 days. **Refresh suggestions** asks for new results. New requests and refreshes share the limits of 20 per user and 60 per organization per minute, with up to eight pending at once per organization. A valid empty list means no matches. On failure, wait 20 seconds before retrying. The worker never redirects, automatically resends a failed lookup or switches sources. Previously saved keywords remain available.

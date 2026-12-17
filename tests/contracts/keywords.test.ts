@@ -15,7 +15,6 @@ import { Modules } from '@crawlfoundry/contracts/modules'
 import { local } from '../../tools/local.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
-import { rankingDays, rankingRow } from '../../apps/web/src/ranking-data.ts'
 import { rankChange } from '../../apps/web/src/keyword-library-data.ts'
 
 await test('tracked rankings retain yesterday across twelve checks today and compare the latest two raw readings', async () => {
@@ -78,18 +77,7 @@ await test('tracked rankings retain yesterday across twelve checks today and com
   assert.ok(comparison.rows.every((row) => row.volume === null && !('stats' in row)))
   assert.equal(a.history?.length, 12)
   assert.equal(a.previous?.observedAt, today + 10)
-  const recent = rankingRow(a, '7', today + 11)
-  const other = rankingRow(b, '7', today + 11)
-  const days = rankingDays([recent, other])
-  assert.equal(days.length, 2)
-  assert.deepEqual([...recent.daily.keys()].reverse(), days)
-  assert.deepEqual(
-    [...recent.daily.values()].map((point) => point.organic),
-    [1, null],
-  )
   assert.equal(rankChange(a), 1)
-  assert.equal(recent.delta, 'new')
-  assert.equal(other.delta, null)
   const byDay = Library.parse(
     await ok(await viewer.call('keywords/search', { ...query, daily: true, rankDepth: 2 })),
   )
@@ -97,7 +85,7 @@ await test('tracked rankings retain yesterday across twelve checks today and com
   assert.ok(first)
   assert.equal(first.position?.observedAt, today + 11)
   assert.equal(first.previous?.observedAt, today - 1)
-  assert.equal(rankChange(first), recent.delta)
+  assert.equal(rankChange(first), 'new')
   assert.equal(byDay.summary?.new, 1)
   assert.equal(byDay.summary?.up, 0)
   assert.deepEqual(first.rankDepths, [2])
@@ -118,9 +106,6 @@ await test('tracked rankings retain yesterday across twelve checks today and com
     { organic: 1, url: 'https://nachbar.example/1' },
     { organic: 2, url: 'https://nachbar.example/2' },
   ])
-  const daily = rankingRow(extended, 'all', today + 11).daily
-  assert.equal(daily.size, 12)
-  assert.equal([...daily.values()].at(-1)?.observedAt, today - 11 * day)
 })
 
 await test('an imported library and SERP history belong to one explicitly chosen site and remain free on replay', async () => {

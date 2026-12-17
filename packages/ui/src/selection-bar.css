@@ -1,0 +1,88 @@
+/* Floating selection actions (SelectionBar): one row, as wide as its content,
+   fixed at the bottom centre. The table below keeps its height. Actions that do
+   not fit move into the "more" menu, so the bar never wraps. */
+.floating-selection {
+  position: fixed;
+  z-index: 20;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100vw - 20px);
+  padding: 5px 5px 5px 14px;
+  background: var(--surface);
+  border: 1px solid var(--strong);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 34px #15243b29;
+  white-space: nowrap;
+}
+.floating-selection-count {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 6px;
+}
+.floating-selection-count .btn.link {
+  min-height: 0;
+  padding: 0;
+}
+.floating-selection-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+.floating-selection .btn {
+  min-height: 34px;
+}
+.floating-selection-actions .btn b,
+.floating-selection-menu .btn b {
+  margin-left: 4px;
+  color: var(--sub);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.floating-selection-more {
+  position: relative;
+}
+.floating-selection-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--strong);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 34px #15243b29;
+}
+.floating-selection-menu .btn {
+  justify-content: flex-start;
+}
+.floating-selection-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 6px;
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (min-width: 1031px) {
+  /* Centred over the content next to the sidebar. */
+  .floating-selection {
+    left: calc(50% + var(--rail, 0px) / 2);
+    max-width: calc(100vw - var(--rail, 0px) - 48px);
+  }
+}
+@media (max-width: 1030px) {
+  /* Above the bottom navigation. */
+  .floating-selection {
+    bottom: 80px;
+  }
+}

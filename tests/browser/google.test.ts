@@ -12,6 +12,13 @@ import { accessibility } from './checks.ts'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
 
+// Readable addresses carry the workspace slug in the path (ADR 0010). Only the
+// rest of the address must stay free of search terms and domains.
+const shown = (address: string) => {
+  const url = new URL(address)
+  return url.pathname.replace(/^\/o\/[^/]+\/w\/[^/]+/, '') + url.search + url.hash
+}
+
 await test('Google consent returns to the right site, requires explicit property selection, and renders actual data only', async () => {
   const { providers, calls, property, map, url, scope, state } = googleFixture()
   const requests: string[] = []
@@ -31,7 +38,7 @@ await test('Google consent returns to the right site, requires explicit property
   await accept('Mit Google verbinden')
   await visible('Google-Konto verbunden. Wähle jetzt die passende Property.')
   assert.equal(new URL(page.url()).origin, site.origin)
-  assert.ok(page.url().includes(site.fixture.a))
+  assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\//)
   assert.ok(!page.url().includes('state=') && !page.url().includes('code='))
   await accept('Properties abrufen')
   await dialog.getByLabel('Property auswählen').waitFor()
@@ -189,7 +196,7 @@ await test('Google consent returns to the right site, requires explicit property
     await accept('Zur Prüfung übernehmen')
     await addresses.waitFor()
     assert.equal(await addresses.inputValue(), url + '\n' + url + '/rot')
-    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    assert.doesNotMatch(shown(page.url()), /rosen|garten|term=/)
     assert.equal(await keep.isChecked(), false)
     assert.equal(calls.length, after)
     await page.goBack()
@@ -201,7 +208,7 @@ await test('Google consent returns to the right site, requires explicit property
     await click('In Google-Index öffnen')
     await addresses.waitFor()
     assert.equal(await addresses.inputValue(), url)
-    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    assert.doesNotMatch(shown(page.url()), /rosen|garten|term=/)
     assert.equal(await keep.isChecked(), false)
     assert.equal(calls.length, after)
     await accessibility(page)
@@ -211,9 +218,11 @@ await test('Google consent returns to the right site, requires explicit property
     await select('Seiten')
     await select(url)
     await accept('Für die Indexprüfung übernehmen')
-    await page.waitForURL(/ansicht=index/)
+    await page.waitForURL((url) => url.pathname.endsWith('/audit/index'))
+    // The path changes before the index view takes over the handed-over address.
+    for (let i = 0; i < 50 && (await addresses.inputValue()) !== url; i++) await page.waitForTimeout(100)
     assert.equal(await addresses.inputValue(), url)
-    assert.doesNotMatch(page.url(), /rosen|garten|term=/)
+    assert.doesNotMatch(shown(page.url()), /rosen|garten|term=/)
     await page.reload()
     assert.equal(await addresses.inputValue(), '')
     await page.goBack()
@@ -226,10 +235,12 @@ await test('Google consent returns to the right site, requires explicit property
       exact: true,
     })
     await create.waitFor()
-    assert.doesNotMatch(page.url(), /rosen|garten|pflegen|term=/)
-    const route = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
-    assert.equal(route.get('report'), auditId)
-    assert.equal(route.get('auditDetail'), 'findings')
+    assert.doesNotMatch(shown(page.url()), /rosen|garten|pflegen|term=/)
+    // Readable address: the run number and the page in the path, the detail in the query.
+    const opened = new URL(page.url())
+    const reading = /\/audit\/runs\/\d+\/page\/~([0-9a-f-]{36})$/.exec(opened.pathname)
+    assert.ok(reading, opened.pathname)
+    assert.equal(opened.searchParams.get('detail'), 'findings')
     const created = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/work-packages'),
     )
@@ -237,11 +248,11 @@ await test('Google consent returns to the right site, requires explicit property
     const task = WorkPackage.parse(await (await created).json())
     assert.equal(task.before.state, 'retained')
     assert.equal(task.before.auditId, auditId)
-    assert.equal(task.before.snapshot?.urlId, route.get('url'))
+    assert.equal(task.before.snapshot?.urlId, reading[1])
     assert.equal(task.before.snapshot?.path, '/rosen')
     assert.equal(task.before.snapshot?.rule, 'title_missing')
     await visible('Manuell umgesetzt')
-    assert.ok(page.url().includes(task.packageId))
+    await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
     assert.equal(calls.length, after)
   } finally {
     await admin.end()
@@ -278,8 +289,8 @@ await test('Google consent returns to the right site, requires explicit property
   await visible('0 von 2 Quellen mit Messwerten für die Auswahl')
   const beforeResearch = calls.length
   await page.goto(site.origin + '/#/keywords?site=' + site.fixture.a)
-  await visible('Erster Abruf mit dem neuen Zugang steht aus.')
-  assert.doesNotMatch(await page.locator('.kwr-area').innerText(), /rosen pflegen|alpenrad.de/i)
+  await page.locator('.kd-search').waitFor()
+  assert.doesNotMatch(await page.locator('.kd-area').innerText(), /rosen pflegen|alpenrad.de/i)
   assert.equal(calls.length, beforeResearch)
   await page.goto(website)
   await click('Verbindung trennen')
@@ -323,9 +334,9 @@ await test('Google consent returns to the right site, requires explicit property
       (await page.getByText('Redaktion', { exact: true }).count()),
     1,
   )
-  await matrix.getByRole('button', { name: /Google Analytics 4 · Besucher · garten.example/ }).click()
+  await matrix.getByRole('link', { name: /Google Analytics 4 · Besucher · garten.example/ }).click()
   await visible('16')
-  assert.ok(page.url().includes('tab=besucher') && page.url().includes(site.fixture.a))
+  assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\/overview\/visitors$/)
   assert.deepEqual(requests, [scope.gsc, scope.gsc, scope.ga4])
   p.clean()
 })

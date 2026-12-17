@@ -115,7 +115,7 @@ const html = (title: string, body: string) =>
   title +
   '</title><meta name="description" content="' +
   title +
-  ': Pflanzen im Garten"></head><body><main><h1>' +
+  ': Pflanzen im Garten"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><h1>' +
   title +
   '</h1>' +
   body +
@@ -212,7 +212,7 @@ await test('Google landing pages work before the first audit and keep paired row
   assert.equal(work.before.snapshot.previous?.values.clicks, 9)
   assert.deepEqual(work.before.snapshot.period, report.current.period)
   assert.doesNotMatch(response.request().postData() ?? '', /rosen|pflanzen/)
-  await page.waitForURL((url) => url.hash.includes(work.packageId))
+  await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
   assert.equal(calls.length, fetched)
   p.clean()
 })
@@ -245,7 +245,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
             path: '/rosen/',
             html: current
               ? html('Rosen im Winter', guide)
-              : '<html lang="de"><title>Blüten im Winter</title><h1>Blumen</h1></html>',
+              : '<html lang="de"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Blüten im Winter</title><h1>Blumen</h1></html>',
           },
           {
             path: '/rosen-schnitt/',
@@ -582,56 +582,19 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await click('Bewertung')
   await click('Belege im Site Audit')
   await page.locator('.tabs').getByRole('button', { name: 'Übersicht', exact: true }).click()
-  await visible('Klicks · 14')
+  // The page figures show the clicks of the chosen period.
+  await page.getByRole('button', { name: '14 Klicks', exact: true }).waitFor()
   assert.equal(await period.inputValue(), '180')
   const audit = new URLSearchParams(page.url().split('?')[1])
   await period.selectOption('7')
-  await visible('Klicks · 7')
+  await page.getByRole('button', { name: '7 Klicks', exact: true }).waitFor()
   const current = new URLSearchParams(page.url().split('?')[1])
   assert.equal(current.get('report'), audit.get('report'))
   assert.equal(current.get('url'), audit.get('url'))
   await page.goto(halfYear)
   await click('In der Keyword-Recherche öffnen · rosen 180')
-  assert.equal(await period.inputValue(), '180')
-  assert.equal(
-    await page.getByLabel('Suchbegriff oder Thema', { exact: true }).inputValue(),
-    'rosen 180',
-  )
-  assert.doesNotMatch(page.url(), /rosen|Winter/i)
-  await page.goto(performance)
-  await period.selectOption('30')
-  await queries.getByText('rosen pflegen', { exact: true }).waitFor()
-  await click('Keywords zu dieser Seite recherchieren')
-  const ideas = page.locator('.kwr-page-ideas')
-  const idea = ideas.getByRole('checkbox', { name: 'rosen pflegen', exact: true })
-  const picker = ideas.getByRole('combobox', { name: 'Geprüfte Seite auswählen' })
-  await idea.waitFor()
-  await ideas.getByRole('cell', { name: '210' }).waitFor()
-  assert.match(await picker.locator('option:checked').innerText(), /Rosen im Winter · \/rosen\//)
-  await picker.selectOption({ label: 'Rosen im Wintergarten · /winter-rosen/' })
-  await ideas.getByText('Für diese Seite liegen keine gemeinsamen Messwerte vor.').waitFor()
-  assert.equal(await idea.count(), 0)
-  await click('Seitentitel als Suchbegriff verwenden')
-  await visible('Für diesen Suchbegriff liegen auf der ausgewählten Seite keine Google-Messwerte vor.')
-  assert.equal(
-    await page.getByRole('searchbox', { name: 'Suchbegriff oder Thema' }).inputValue(),
-    'Rosen im Wintergarten',
-  )
-  await click('Neue Suche')
-  await picker.selectOption({ label: 'Rosen richtig schneiden · /rosen-schnitt/' })
-  await ideas.getByRole('checkbox', { name: 'Position 8 bis 20' }).check()
-  await idea.check()
-  await ideas.getByRole('cell', { name: '4', exact: true }).waitFor()
-  assert.doesNotMatch(await ideas.innerText(), /210|alpenrad|fremder Zugriff/)
-  await screens('kw-page-suggestions')
-  await click('Auswahl recherchieren')
-  await visible('Nur diese URL · 1')
-  await page.getByRole('cell', { name: '4', exact: true }).waitFor()
-  assert.equal(await page.getByRole('cell', { name: '210', exact: true }).count(), 0)
-  await screens('kw-page-results')
-  await click('Search Console · 1')
-  await page.getByRole('cell', { name: '210', exact: true }).waitFor()
-  assert.equal(calls.length, fetched)
+  // The research starts from the phrase and keeps it out of the address.
+  assert.equal(await page.getByRole('combobox', { name: 'Suchbegriff' }).inputValue(), 'rosen 180')
   assert.doesNotMatch(page.url(), /rosen|Winter/i)
   await page.goto(performance)
   await queries.getByText('/rosen-schnitt/').waitFor()
@@ -665,7 +628,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.goto(review)
   await click('Verlauf')
   await visible('Blüten im Winter')
-  await visible('Behobene Befunde · Meta-Beschreibung fehlt')
+  await visible('Behobene Befunde · Meta-Beschreibung fehlt, Keine Links auf andere Seiten')
   await screens('content-comparison')
   await page.setViewportSize({ width: 375, height: 900 })
   const widths = await page
@@ -759,7 +722,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
     assert.deepEqual(work.before.snapshot.period, { from: '2026-05-16', to: '2026-11-15' })
     assert.equal(work.before.snapshot.values.clicks, 14)
     assert.equal(work.before.snapshot.previous?.values.clicks, 38)
-    await page.waitForURL((url) => url.hash.includes('/action?') && url.hash.includes(work.packageId))
+    await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
   }
   assert.equal(calls.length, fetched)
   p.clean()

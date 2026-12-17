@@ -1,0 +1,930 @@
+/* Keyword research: search, sources and prices, result views, detail and purchase dialogs. */
+
+.suggest-field {
+  position: relative;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.suggest-field .field.search {
+  width: 100%;
+}
+.suggest-list {
+  position: absolute;
+  z-index: 30;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  box-shadow: 0 12px 32px #11192e1f;
+  padding: 4px;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+.suggest-list [role='listbox'] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.suggest-list [role='option'] {
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.suggest-list [role='option'][aria-selected='true'],
+.suggest-list [role='option']:hover {
+  background: var(--inset);
+}
+.suggest-note {
+  padding: 4px 10px 6px;
+  color: var(--sub);
+  font-size: 0.85rem;
+}
+
+/* Search panel: query line, then cards before the first search or a flat bar after it. */
+.kd-search.panel {
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+.kd-query {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.kd-query > .select {
+  flex: 0 1 15rem;
+  min-width: 11rem;
+}
+.kd-readonly {
+  margin: 0;
+}
+
+.kd-cards {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.kd-cards > .notice {
+  grid-column: 1 / -1;
+}
+.kd-card,
+.btn.kd-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  justify-items: start;
+  gap: 6px;
+  min-height: 8.5rem;
+  height: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  text-align: left;
+  white-space: normal;
+  font-weight: 400;
+}
+.btn.kd-card:hover {
+  border-color: var(--strong);
+  background: var(--inset);
+}
+.kd-card.off {
+  opacity: 0.62;
+}
+.kd-card .sub {
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.kd-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kd-card-head strong {
+  font-weight: 600;
+}
+.kd-card-price {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.btn.kd-pay b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin-inline-start: 6px;
+}
+.kd-source {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--inset);
+  color: var(--sub);
+}
+.kd-source svg {
+  width: 13px;
+  height: 13px;
+}
+.kd-source.search_console,
+.kd-source.saved,
+.kd-source.audit {
+  color: var(--teal);
+}
+.kd-source.related,
+.kd-source.serp_related,
+.kd-source.competitor {
+  color: var(--blue);
+}
+.kd-source.fanout,
+.kd-source.fanout_stated {
+  color: var(--purple);
+}
+.kd-sources {
+  display: inline-flex;
+  gap: 3px;
+}
+
+/* Result panel: the tool row stands, selected rows get a floating bar. */
+.kd-results.panel {
+  padding: 0;
+  overflow: clip;
+}
+.kd-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  min-height: 56px;
+}
+.kd-words .btn {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 2px 8px;
+  min-width: 6.5rem;
+  padding: 6px 10px;
+  text-align: left;
+}
+.kd-words .btn b {
+  font-variant-numeric: tabular-nums;
+  justify-self: end;
+}
+.kd-words .btn .as-meter {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.kd-words .btn[aria-pressed='true'] {
+  background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--strong);
+}
+
+.kd-table {
+  overflow-x: auto;
+}
+.kd-table table {
+  table-layout: auto;
+}
+.kd-table th,
+.kd-table td {
+  padding-inline: 8px;
+  width: 1%;
+  white-space: nowrap;
+}
+/* The keyword column takes the remaining width and may wrap, figures stay on one line. */
+.kd-table:not(.kd-matrix) :is(th, td):nth-child(2),
+.kd-matrix :is(th, td):first-child {
+  width: 100%;
+  min-width: 12rem;
+  white-space: normal;
+}
+.kd-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.kd-table:not(.kd-matrix) th:first-child,
+.kd-table:not(.kd-matrix) td:first-child {
+  width: 40px;
+  padding-inline-start: 12px;
+}
+.btn.link.kd-phrase {
+  min-width: 0;
+  max-width: 28rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--fg);
+  font-weight: 500;
+  line-height: 1.36;
+}
+.btn.link.kd-phrase:hover {
+  color: var(--teal);
+}
+.kd-difficulty {
+  display: inline-grid;
+  grid-template-columns: 3rem auto;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.kd-difficulty .as-meter {
+  min-width: 0;
+}
+.kd-difficulty b.teal,
+.kd-big small.up,
+.kd-trend small.up {
+  color: var(--teal);
+}
+.kd-difficulty b.amber {
+  color: var(--amber);
+}
+.kd-difficulty b.red,
+.kd-big small.down,
+.kd-trend small.down {
+  color: var(--red);
+}
+.kd-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.kd-trend svg {
+  width: 4rem;
+  height: 20px;
+}
+.kd-intent {
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+.kd-position {
+  display: grid;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.kd-open {
+  display: inline-block;
+  width: 2.2rem;
+  border-bottom: 1px dotted var(--strong);
+  height: 0.6em;
+}
+.btn.kd-save {
+  color: var(--sub);
+}
+.btn.kd-save.done {
+  color: var(--teal);
+}
+.kd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Topics: bubble chart beside the ranked list, equal height. */
+.kd-topics-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.kd-topic-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kd-chart {
+  position: relative;
+  min-height: 300px;
+}
+.kd-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.kd-grid line {
+  stroke: var(--line);
+}
+.kd-axis {
+  fill: var(--sub);
+  font-size: 11px;
+}
+.kd-bubble,
+.kd-bubble:focus,
+.kd-bubble:focus-visible {
+  cursor: pointer;
+  outline: none;
+}
+.kd-bubble circle {
+  fill: color-mix(in srgb, var(--tone, var(--teal)) 26%, transparent);
+  stroke: var(--tone, var(--teal));
+  stroke-width: 1.5;
+  transition: opacity 0.15s;
+}
+.kd-bubble text {
+  fill: var(--fg);
+  font-size: 11px;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+}
+.kd-bubble.active circle,
+.kd-bubble:focus-visible circle {
+  stroke-width: 3;
+  fill: color-mix(in srgb, var(--tone, var(--teal)) 45%, transparent);
+}
+.kd-bubble.dim {
+  opacity: 0.35;
+}
+.kd-bubble.teal,
+.kd-dot.teal {
+  --tone: var(--teal);
+}
+.kd-bubble.amber,
+.kd-dot.amber {
+  --tone: var(--amber);
+}
+.kd-bubble.red,
+.kd-dot.red {
+  --tone: var(--red);
+}
+.kd-bubble.neutral,
+.kd-dot.neutral {
+  --tone: var(--sub);
+}
+.kd-bubble.blue,
+.kd-dot.blue {
+  --tone: var(--blue);
+}
+.kd-chart-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: 300px;
+  border: 1px dashed var(--line);
+  border-radius: var(--control);
+  color: var(--sub);
+  text-align: center;
+  padding: 16px;
+}
+.kd-rank {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+.kd-rank .btn {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 4rem 4rem 2rem;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 400;
+}
+.kd-rank .btn[aria-pressed='true'] {
+  background: var(--inset);
+}
+.kd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone, var(--teal));
+}
+.kd-rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kd-rank-volume,
+.kd-rank-score {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* AI searches: one quiet mark per model and query, explained once in the legend. */
+.kd-model {
+  display: grid;
+  line-height: 1.25;
+}
+.kd-model .sub {
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+.kd-mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.kd-mark.observed {
+  background: var(--purple);
+}
+.kd-mark.stated {
+  box-shadow: inset 0 0 0 2px var(--purple);
+}
+.kd-mark.none {
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line);
+}
+.kd-prompt {
+  display: block;
+  max-width: 20rem;
+  color: var(--sub);
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kd-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.kd-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Dialogs: purchase, setup, receipts, save and the two-column keyword detail. */
+dialog:has(.kd-detail) {
+  width: min(640px, calc(100vw - 28px));
+}
+.kd-order {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.kd-order > div,
+.kd-order > span:nth-child(2) {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kd-price {
+  display: grid;
+  justify-items: end;
+  text-align: right;
+}
+.kd-price b {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 620;
+}
+.kd-short {
+  margin: 0;
+  color: var(--amber);
+}
+.kd-models {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.kd-models ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.kd-models li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.kd-models li .sub {
+  margin-left: auto;
+}
+.kd-receipts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.kd-receipts .btn.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  text-align: start;
+}
+.kd-receipts .btn.row > span:nth-child(2) {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kd-receipt-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  border-block: 1px solid var(--line);
+}
+.kd-receipt-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-variant-numeric: tabular-nums;
+}
+.kd-receipt-items li + li {
+  border-top: 1px solid var(--line);
+}
+.kd-receipt-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.kd-receipt-facts > div {
+  display: grid;
+  gap: 2px;
+}
+.kd-receipt-facts dt {
+  color: var(--sub);
+  font-size: 0.85rem;
+}
+.kd-receipt-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.kd-receipt-facts dd .sub {
+  margin-inline-start: 6px;
+}
+.kd-runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.kd-related-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 8px 16px;
+}
+
+/* Address links in the research tables keep to their column, the detail gives them the row. */
+.kd-area .url-link {
+  max-width: 14rem;
+}
+.kd-detail .url-link {
+  max-width: 100%;
+}
+.kd-receipt-price {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kd-detail {
+  display: grid;
+  gap: 16px;
+}
+.kd-detail-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.kd-detail-columns > section {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  min-width: 0;
+}
+.kd-label {
+  color: var(--sub);
+  font-size: 0.85rem;
+  font-weight: 560;
+}
+.kd-big {
+  margin: 0;
+  font-size: 1.9rem;
+  font-weight: 640;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.kd-big small {
+  font-size: 0.9rem;
+  font-weight: 560;
+  margin-inline-start: 8px;
+}
+.kd-big.muted {
+  color: var(--sub);
+}
+.kd-curve {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin-block: 6px 2px;
+}
+.kd-curve polygon {
+  fill: color-mix(in srgb, var(--teal) 14%, transparent);
+}
+.kd-curve polyline {
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.kd-curve circle {
+  fill: var(--teal);
+}
+.kd-big-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.kd-big-line .kd-curve {
+  height: 36px;
+  margin: 0;
+}
+.kd-curve.position polygon {
+  fill: none;
+}
+.kd-detail-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.kd-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.kd-facts > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kd-facts dt {
+  color: var(--sub);
+  font-size: 0.82rem;
+}
+.kd-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.kd-related {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.kd-related li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.kd-related li > svg {
+  flex: none;
+  color: var(--sub);
+}
+.kd-related .btn.link {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  color: var(--fg);
+}
+.kd-related .sub {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.kd-move {
+  display: inline-flex;
+  gap: 4px;
+  margin-inline-end: auto;
+}
+
+.kd-toast {
+  position: fixed;
+  z-index: 60;
+  inset-inline-end: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(30rem, calc(100vw - 40px));
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  box-shadow: 0 12px 32px #11192e24;
+}
+
+.kd-sites ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+.kd-sites .btn.row > span {
+  display: grid;
+  text-align: left;
+}
+
+@media (max-width: 1240px) {
+  .kd-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .kd-topics-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  /* The start page has no tabs, so the shared bar does not wrap by itself. */
+  .kd-area .page-bar {
+    flex-wrap: wrap;
+  }
+  .kd-area .page-actions {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  .kd-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kd-card,
+  .btn.kd-card {
+    min-height: 0;
+  }
+  .kd-query > :not(.suggest-field) {
+    flex: 1 1 100%;
+  }
+  .kd-query .select,
+  .kd-query .select select {
+    width: 100%;
+  }
+  .kd-table:not(.kd-matrix) :is(th, td):nth-child(2),
+  .kd-matrix :is(th, td):first-child {
+    min-width: 9rem;
+  }
+  .kd-detail-columns,
+  .kd-facts {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .kd-detail-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kd-filter-end {
+    margin-inline-start: 0;
+  }
+  .kd-receipt-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kd-rank .btn {
+    grid-template-columns: 10px minmax(0, 1fr) auto 2rem;
+  }
+  .kd-rank .btn .as-meter,
+  .kd-rank-volume {
+    display: none;
+  }
+}
+
+/* Start page: earlier runs below the search, as wide as the search card. */
+.kd-earlier .kd-run-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+}
+.kd-run-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+}
+.kd-run-list li:first-child {
+  border-top: 0;
+}
+.kd-run-list .btn.row {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 5.5rem 7.5rem 5.5rem;
+  align-items: center;
+  gap: 4px 16px;
+  min-width: 0;
+  padding: 10px 8px;
+  text-align: left;
+}
+.kd-run-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kd-run-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kd-run-count {
+  display: grid;
+  justify-items: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .kd-run-list .btn.row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .kd-run-list .kd-run-count + .kd-run-count,
+  .kd-run-list .kd-run-icons {
+    display: none;
+  }
+}
+
+.kd-run-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+}
+.kd-run-icons .kd-run-bought {
+  color: var(--accent, var(--teal));
+}
+.kd-run-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+}
+.kd-run-busy {
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.kd-run-busy svg {
+  width: 13px;
+  height: 13px;
+}
+.kd-starts {
+  display: grid;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+.kd-starts p {
+  margin: 0;
+}
+.kd-start-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kd-start-list .btn {
+  border: 1px solid var(--line);
+}
+.kd-start-list .btn b {
+  color: var(--sub);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

@@ -22,10 +22,12 @@ import { KeywordOrderButton, useKeywordOrders } from './keyword-orders.tsx'
 import { checkTerms } from './keyword-research-check.ts'
 import { batchReadings, exactQuery, type Idea } from './keyword-research-data.ts'
 import { auditPaths } from './keyword-research-audit.ts'
-import { regionParams, type Region } from './keyword-research-opportunities.ts'
-import { useResearchSnapshot } from './keyword-research-query.tsx'
-import type { Save } from './keyword-research-results.tsx'
+import { regionParams, type Region } from './keyword-region.ts'
+import { RequestError } from './api.ts'
+import { searchSnapshot } from './source-measurement.ts'
+import { useSourceWindow } from './window-report.tsx'
 
+export type Save = (terms: string[], tracked: boolean, topic?: string) => void
 type Props = { selection: Region; initial: string[]; close: () => void; save: Save; audit: Idea[] }
 
 export function Batch({ selection, initial, close, save, audit }: Props) {
@@ -314,4 +316,29 @@ function Results({
       </ResultPanel>
     </>
   )
+}
+
+// Stored Google queries of the selected window, never estimated volume.
+function useResearchSnapshot() {
+  const { site, client } = usePage()
+  const allowed = site.modules?.includes('googleSearch') === true
+  const google = useSiteQuery(
+    ['source', 'googleSearch'],
+    async (signal) => {
+      const state = await client.source('googleSearch', signal)
+      if (state.workspaceId !== site.workspaceId || state.feature !== 'googleSearch')
+        throw new RequestError('forbidden')
+      return state
+    },
+    allowed,
+  )
+  const source = allowed && !google.isError ? google.data : undefined
+  const native = searchSnapshot(source, site.workspaceId)
+  const { report, controls: periodTools } = useSourceWindow(
+    'googleSearch',
+    native ? source?.source : undefined,
+    source?.canRefresh === true,
+  )
+  const snapshot = report?.kind === 'search' ? report : undefined
+  return { allowed, google, snapshot, periodTools, stale: !!snapshot && !!google.data?.source?.failure }
 }

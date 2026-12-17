@@ -208,17 +208,7 @@ export function Queries({ page, summary, data }: QueryContext) {
                       aria-label={t('gpResearch') + ' · ' + phrase}
                       onClick={() => {
                         setFilterText(phrase, '/keywords')
-                        openSite(
-                          site,
-                          '/keywords',
-                          summary && 'urlId' in page
-                            ? {
-                                report: summary.auditId,
-                                url: page.urlId,
-                                kwSource: 'landing',
-                              }
-                            : {},
-                        )
+                        openSite(site, '/keywords')
                       }}
                     >
                       <bdi>{query.name}</bdi>

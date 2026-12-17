@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { admitRankings, keywordOrderService } from '@crawlfoundry/core'
+import { automationService, keywordOrderService } from '@crawlfoundry/core'
 import { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
-import { RankCampaign, RankCampaigns, campaignBudget } from '@crawlfoundry/contracts/rank-campaigns'
+import { Cents } from '@crawlfoundry/contracts/access'
 import { confirmation, exampleRates, orderFixture } from '../keyword-orders.ts'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
@@ -62,45 +62,6 @@ await test('own-account requests check local daily costs and rolling exposure ev
   assert.equal(busy.availability?.availableCents, 18)
   assert.equal(busy.availability?.reason, 'capacity')
   await expectProblem(await t.order(busy), 429)
-})
-
-await test('a paused campaign shows current coverage for one check independently of its lifetime cap', async () => {
-  const day = 86400000
-  await using t = await orderFixture(exampleRates({ validUntil: Date.now() + 40 * day }))
-  const targets = await t.add(['Blüte'])
-  const q = await t.offer(targets, { kind: 'tracking', depth: 100, fresh: true })
-  const path = 'keywords/campaigns'
-  const offer = confirmation(q)
-  const plan = RankCampaign.parse(
-    await ok(
-      await t.user.call(path, {
-        action: 'schedule',
-        title: 'Blumen',
-        cadence: 'daily',
-        firstAt: Date.now() + day,
-        targets,
-        offer,
-        ...campaignBudget(offer, 30),
-        confirmed: true,
-      }),
-    ),
-  )
-  const paused = RankCampaign.parse(
-    await ok(await t.user.call(path, { action: 'pause', id: plan.id, version: plan.version })),
-  )
-  assert.equal(paused.availability?.reason, null)
-  const current = async () => RankCampaigns.parse(await ok(await t.user.call(path + '/page/1'))).items[0]
-  await t.db.query(
-    "INSERT INTO billing.budget VALUES(gen_random_uuid(),'organization',$1,'cents','daily',15)",
-    [t.site.fixture.org],
-  )
-  assert.equal((await current())?.availability?.availableCents, 15)
-  assert.equal((await current())?.availability?.reason, null)
-  await t.db.query("UPDATE billing.budget SET maximum=14 WHERE subject=$1 AND unit='cents'", [
-    t.site.fixture.org,
-  ])
-  assert.equal((await current())?.availability?.reason, 'limit')
-  assert.equal((await t.db.query('SELECT FROM billing.keyword_journal')).rowCount, 0)
 })
 
 await test('direct allowance spans both order types, survives a new epoch and isolates the workspace', async () => {
@@ -188,49 +149,22 @@ await test('direct allowance spans both order types, survives a new epoch and is
   await service.admit(owner, a, randomUUID(), confirmation(next))
   assert.equal(await remaining(a, Date.now()), 18)
 
-  const schedule = async (term: string, firstAt: number | null) => {
-    const targets = await t.add([term])
-    const offer = confirmation(
-      await service.quote(owner, a, {
-        targets,
-        kind: 'tracking',
-        depth: 10,
-        fresh: true,
-      }),
-    )
-    const approval = { offer, ...campaignBudget(offer, 2), confirmed: true as const }
-    const plan = await service.campaigns.change(owner, a, {
-      action: 'schedule',
-      title: term,
-      cadence: 'daily',
-      firstAt,
-      targets,
-      ...approval,
-    })
-    return { plan, approval }
-  }
-  const { plan, approval } = await schedule('Knospe', Date.now() + 600000)
-  const paused = await service.campaigns.change(owner, a, {
-    action: 'pause',
-    id: plan.id,
-    version: plan.version,
+  // A scheduled ranking run draws on the same direct allowance of this website only.
+  const runs = (binding: typeof direct) =>
+    automationService(site.db, () => ({ ...rates, direct: binding }))
+  const stem = await t.add(['Stängel'])
+  const planned = await runs(direct).createSchedule(owner, a, {
+    toolKind: 'tracking',
+    name: 'Stängel',
+    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds: [stem[0]!.id], fresh: true },
+    rhythm: { frequency: 'daily', timeOfDay: '07:00', timezone: 'UTC', startDate: '2026-01-01' },
+    capPerRunCents: Cents.parse(5),
+    capPerMonthCents: Cents.parse(50),
   })
-  assert.ok(paused.resumeAt)
-  const resume = {
-    action: 'resume' as const,
-    id: plan.id,
-    version: paused.version,
-    resumeAt: paused.resumeAt,
-    ...approval,
-  }
-  const changed = keywordOrderService(site.db, {
-    ...rates,
-    direct: { ...direct, grantId: randomUUID() },
-  })
-  await assert.rejects(changed.campaigns.change(owner, a, resume), { code: 'conflict' })
-  assert.equal((await service.campaigns.change(owner, a, resume)).state, 'active')
-  await schedule('Stängel', null)
-  assert.equal(await admitRankings(site.db, { ...rates, direct: { ...direct, workspaceId: b } }), false)
-  assert.equal(await admitRankings(site.db, rates), true)
+  const foreign = await runs({ ...direct, workspaceId: b }).runNow(owner, a, planned.id)
+  assert.notEqual(foreign.status, 'started')
+  assert.equal(foreign.keywordOrderId, null)
+  assert.equal(await remaining(a, Date.now()), 18)
+  assert.equal((await runs(direct).runNow(owner, a, planned.id)).status, 'started')
   assert.equal(await remaining(a, Date.now()), 16)
 })

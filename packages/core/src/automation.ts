@@ -28,7 +28,7 @@ import {
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { type Keyword, normalize } from '@crawlfoundry/contracts/keywords'
+import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import {
   automation,
@@ -48,12 +48,13 @@ import {
   computeNextRunAt,
   monthWindowMs,
   occurrencesInRange,
+  scheduleEndsAt,
   toIsoDate,
   upcomingRuns,
   zonedParts,
   zonedWallClockToUtcMs,
 } from './automation-schedule.ts'
-import { basis, preparePlan } from './keyword-quote.ts'
+import { basis, preparePlan, purchaseKey } from './keyword-quote.ts'
 import { moduleCommand } from './modules.ts'
 
 export {
@@ -63,8 +64,18 @@ export {
   formatScopeSummary,
   monthWindowMs,
   occurrencesInRange,
+  scheduleEndsAt,
   upcomingRuns,
 } from './automation-schedule.ts'
+
+// A new or moved end date must lie in the future. An unchanged one may lie in the past,
+// so an ended schedule can still be renamed (jobs.guard_automation_end repeats this).
+function checkEnd(rhythm: ScheduleRhythm, nowMs: number, before?: ScheduleRhythm) {
+  const end = scheduleEndsAt(rhythm)
+  if (end === null) return
+  if (before && before.endDate === rhythm.endDate && before.timezone === rhythm.timezone) return
+  if (end <= nowMs) throw new Fault('invalid_request')
+}
 
 type EstimateOutcome = {
   estimatedRunCents: number
@@ -105,9 +116,32 @@ async function runWorkspaceCommand<T>(
   return mod ? moduleCommand(mod, db, actor, site, exec) : workspaceCommand(db, actor, site, exec)
 }
 
-function fallbackPerKeywordCents(depth: 10 | 100): number {
-  return depth === 100 ? 6 : 2
+// An order holds at most 100 keywords. A ranking run is split into orders of that size,
+// and keywords that share one purchase stay in the same order.
+const orderSize = 100
+export function trackingChunks(site: WorkspaceId, keywords: readonly Keyword[]): Keyword[][] {
+  const groups = new Map<string, Keyword[]>()
+  for (const keyword of keywords) {
+    const key = purchaseKey(site, 'tracking', keyword)
+    const group = groups.get(key)
+    if (group) group.push(keyword)
+    else groups.set(key, [keyword])
+  }
+  const chunks: Keyword[][] = []
+  let current: Keyword[] = []
+  for (const group of groups.values()) {
+    if (current.length > 0 && current.length + group.length > orderSize) {
+      chunks.push(current)
+      current = []
+    }
+    current.push(...group)
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
 }
+
+const purchases = (site: WorkspaceId, chunk: readonly Keyword[]) =>
+  new Set(chunk.map((keyword) => purchaseKey(site, 'tracking', keyword))).size
 
 async function estimateScopeCost(
   tx: Tx,
@@ -115,7 +149,6 @@ async function estimateScopeCost(
   toolKind: AutomationToolKind,
   config: ScheduleScope,
   rates: RateCard | undefined,
-  nowMs: number,
 ): Promise<EstimateOutcome> {
   if (toolKind === 'audit' || toolKind === 'reports') {
     return {
@@ -128,44 +161,24 @@ async function estimateScopeCost(
   }
 
   if (toolKind === 'tracking' && config.kind === 'tracking') {
-    const keywords: Keyword[] = await automation.loadTrackingKeywordsForSchedule(
-      tx,
-      scope.site,
-      config.filter,
-      config.tag,
-      config.keywordIds,
-    )
-    const count = keywords.length
-    if (count === 0) {
-      return {
-        estimatedRunCents: 0,
-        itemCount: 0,
-        cachedCount: 0,
-        priceValidUntil: rates?.validUntil ?? null,
-        rateVersion: rates?.priceVersion ?? null,
-      }
-    }
-    const uniqueKeys = new Set(
-      keywords.map((k) => `${k.market}|${k.language}|${k.device}|${normalize(k.phrase)}`),
-    )
-    const payable = uniqueKeys.size
-    const cachedCount = count - payable
-    if (rates && rates.validUntil > nowMs) {
-      const price = basis(rates, 'tracking', config.depth, payable)
-      return {
-        estimatedRunCents: price.maximumCents,
-        itemCount: count,
-        cachedCount,
-        priceValidUntil: rates.validUntil,
-        rateVersion: rates.priceVersion,
-      }
-    }
+    const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
+    const chunks = trackingChunks(scope.site, keywords)
+    const payable = chunks.reduce((sum, chunk) => sum + purchases(scope.site, chunk), 0)
+    // The price of every order of one run from the installation's price list. A list that
+    // expired still names the real price. Without a list the price is unknown.
+    const estimatedRunCents = rates
+      ? chunks.reduce(
+          (sum, chunk) =>
+            sum + basis(rates, 'tracking', config.depth, purchases(scope.site, chunk)).maximumCents,
+          0,
+        )
+      : 0
     return {
-      estimatedRunCents: payable * fallbackPerKeywordCents(config.depth),
-      itemCount: count,
-      cachedCount,
-      priceValidUntil: null,
-      rateVersion: null,
+      estimatedRunCents,
+      itemCount: keywords.length,
+      cachedCount: keywords.length - payable,
+      priceValidUntil: rates?.validUntil ?? null,
+      rateVersion: rates?.priceVersion ?? null,
     }
   }
 
@@ -611,7 +624,7 @@ export function automationService(db: Database, getRates?: RateLookup) {
 
       const rates = getRates?.(scope)
       const [est, balance, unified, snap] = await Promise.all([
-        estimateScopeCost(tx, scope, req.toolKind, req.scope, rates, n),
+        estimateScopeCost(tx, scope, req.toolKind, req.scope, rates),
         readBalance(tx, scope.org),
         automation.listUnifiedSchedules(tx, scope, startMs, endMs),
         automation.auditQuotaSnapshot(tx, scope, startMs, endMs),
@@ -672,6 +685,7 @@ export function automationService(db: Database, getRates?: RateLookup) {
       const n = now()
       const { startMs, endMs } = monthWindowMs(n, input.rhythm.timezone)
       const state = input.state ?? 'active'
+      checkEnd(input.rhythm, n)
       const nextRunAt = state === 'active' ? computeNextRunAt(input.rhythm, n, true) : null
       await checkScheduleInput(
         tx,
@@ -685,7 +699,7 @@ export function automationService(db: Database, getRates?: RateLookup) {
       )
       if (input.scope.kind !== input.toolKind) throw new Fault('invalid_request')
       await checkReportSchedule(tx, scope, input.scope, input.rhythm, null, startMs, endMs)
-      const est = await estimateScopeCost(tx, scope, input.toolKind, input.scope, getRates?.(scope), n)
+      const est = await estimateScopeCost(tx, scope, input.toolKind, input.scope, getRates?.(scope))
       const rules = defaultRulesForCreator(input.rules, scope.actor)
       return automation.createSchedule(
         tx,
@@ -743,13 +757,15 @@ export function automationService(db: Database, getRates?: RateLookup) {
       )
 
       const nextRhythm = input.rhythm ?? existing.rhythm
-      const nextState = input.state ?? existing.state
+      checkEnd(nextRhythm, n, existing.rhythm)
+      // Saving an ended schedule without a state reactivates it with the saved end date.
+      const nextState = input.state ?? (existing.state === 'ended' ? 'active' : existing.state)
       const nextScope = input.scope ?? existing.scope
       await checkReportSchedule(tx, scope, nextScope, nextRhythm, scheduleId, startMs, endMs)
       const nextRunAt =
         nextState === 'active' ? computeNextRunAt(nextRhythm, n, true) : existing.nextRunAt
       const est = input.scope
-        ? (await estimateScopeCost(tx, scope, existing.toolKind, nextScope, getRates?.(scope), n))
+        ? (await estimateScopeCost(tx, scope, existing.toolKind, nextScope, getRates?.(scope)))
             .estimatedRunCents
         : existing.estimatedRunCents
 
@@ -757,7 +773,7 @@ export function automationService(db: Database, getRates?: RateLookup) {
         tx,
         scope,
         scheduleId,
-        input,
+        existing.state === 'ended' ? { ...input, state: nextState } : input,
         nextRunAt,
         est,
         startMs,
@@ -799,6 +815,8 @@ export function automationService(db: Database, getRates?: RateLookup) {
       const { startMs, endMs } = monthBounds(n)
       const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
       if (!existing) throw new Fault('not_found')
+      // An ended schedule needs a new end date or none, set by saving it.
+      if (existing.state === 'ended') throw new Fault('conflict')
       const nextRunAt = computeNextRunAt(existing.rhythm, n, true)
       const updated = await automation.setScheduleState(
         tx,
@@ -826,149 +844,6 @@ export function automationService(db: Database, getRates?: RateLookup) {
     })
   }
 
-  async function buildTrackingPlanIfNeeded(
-    tx: Tx,
-    scope: Pick<Scope, 'site' | 'org'>,
-    schedule: Pick<AutomationSchedule, 'toolKind' | 'scope'>,
-    nowMs: number,
-  ) {
-    if (schedule.toolKind !== 'tracking' || schedule.scope.kind !== 'tracking') return null
-    const rates = getRates?.(scope)
-    if (!rates || rates.validUntil <= nowMs) return null
-    const keywords = await automation.loadTrackingKeywordsForSchedule(
-      tx,
-      scope.site,
-      schedule.scope.filter,
-      schedule.scope.tag,
-      schedule.scope.keywordIds,
-    )
-    if (keywords.length === 0) return null
-    const oid = OrderId.parse(randomUUID())
-    return preparePlan(
-      scope,
-      oid,
-      rates,
-      {
-        kind: 'tracking',
-        depth: schedule.scope.depth,
-        fresh: schedule.scope.fresh ?? false,
-        targets: keywords.map((k) => ({ id: k.id, version: k.version })),
-      },
-      keywords,
-      new Map(),
-      nowMs,
-    )
-  }
-
-  async function executeSlotTransaction(
-    tx: Tx,
-    queue: Database['queue'],
-    schedule: {
-      id: ScheduleId
-      workspaceId: WorkspaceId
-      organizationId: OrganizationId
-      toolKind: AutomationToolKind
-      name: string
-      scope: ScheduleScope
-      rhythm: ScheduleRhythm
-      nextRunAt: number | null
-      estimatedRunCents: number
-    },
-    slotAt: number,
-    nowMs: number,
-    advanceNextRun: boolean,
-  ) {
-    const { startMs, endMs } = monthWindowMs(slotAt, schedule.rhythm.timezone)
-    const trackingPlan = await buildTrackingPlanIfNeeded(
-      tx,
-      { site: schedule.workspaceId, org: schedule.organizationId },
-      schedule,
-      nowMs,
-    )
-    const estCents = trackingPlan ? trackingPlan.quote.maximumCents : schedule.estimatedRunCents
-
-    const claim = await automation.claimAndAdmitSlot(
-      tx,
-      queue,
-      schedule.id,
-      slotAt,
-      startMs,
-      endMs,
-      estCents,
-      trackingPlan,
-    )
-    if (!claim) throw new Fault('not_found')
-
-    const nextRunAt = advanceNextRun
-      ? computeNextRunAt(schedule.rhythm, slotAt + 1, false)
-      : schedule.nextRunAt
-    if (claim.decision !== 'duplicate' && claim.decision !== 'paused' && claim.decision !== 'deferred') {
-      const lastRes: Record<string, unknown> = {
-        runId: claim.runId,
-        status: runStatus(claim.decision),
-        ...(claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
-          ? { operationId: claim.operationId }
-          : {}),
-        ...(claim.decision === 'admit_tracking' ? { keywordOrderId: claim.delivery.id } : {}),
-        ...('reason' in claim ? { reason: claim.reason } : {}),
-      }
-      await automation.advanceSchedule(tx, schedule.id, nextRunAt, nowMs, lastRes)
-    }
-
-    if (claim.decision === 'blocked_quota') {
-      await emitForDecision(
-        tx,
-        queue,
-        schedule.id,
-        'threshold_reached',
-        `${schedule.name}: Kontingent erreicht`,
-        `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`,
-        { runId: claim.runId, reason: claim.reason },
-        nowMs,
-        schedule.rhythm.timezone,
-      )
-    } else if (claim.decision === 'blocked_budget') {
-      await emitForDecision(
-        tx,
-        queue,
-        schedule.id,
-        'budget_low',
-        `${schedule.name}: Kostenlimit oder Guthaben erreicht`,
-        `Geplante Ausführung wurde wegen Kostenlimit blockiert (${claim.reason}).`,
-        { runId: claim.runId, reason: claim.reason },
-        nowMs,
-        schedule.rhythm.timezone,
-      )
-    } else if (claim.decision === 'failed') {
-      await emitForDecision(
-        tx,
-        queue,
-        schedule.id,
-        'failed',
-        `${schedule.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
-        `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
-        { runId: claim.runId, reason: claim.reason },
-        nowMs,
-        schedule.rhythm.timezone,
-        claim.reason === 'creator_permission',
-      )
-    } else if (claim.decision === 'completed') {
-      await emitForDecision(
-        tx,
-        queue,
-        schedule.id,
-        'finished',
-        `${schedule.name}: Abgeschlossen`,
-        `Automatisierte Ausführung abgeschlossen.`,
-        { runId: claim.runId, costCents: claim.costCents },
-        nowMs,
-        schedule.rhythm.timezone,
-      )
-    }
-
-    return claim
-  }
-
   async function runNow(
     actor: Principal,
     workspaceId: WorkspaceId,
@@ -983,8 +858,12 @@ export function automationService(db: Database, getRates?: RateLookup) {
       async (tx, scope, queue) => {
         const found = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
         if (!found) throw new Fault('not_found')
-        const decision = await executeSlotTransaction(tx, queue, found, n, n, false)
-        if (decision.decision === 'duplicate' || decision.decision === 'paused')
+        const decision = await runSlot(tx, queue, found, n, n, false, getRates)
+        if (
+          decision.decision === 'duplicate' ||
+          decision.decision === 'paused' ||
+          decision.decision === 'missed'
+        )
           throw new Fault('conflict')
         if (decision.decision === 'deferred') throw new Fault('unavailable')
         // The member who pressed the button, recorded after the unchanged claim.
@@ -1291,7 +1170,6 @@ export function automationService(db: Database, getRates?: RateLookup) {
     listMembers,
     jobBackref,
     jobLinks,
-    executeSlotTransaction,
   }
 }
 
@@ -1307,6 +1185,173 @@ function thresholdBreached(
   return false
 }
 
+// The ranking orders of one run: every keyword of the scope in orders of at most 100.
+async function trackingPlans(
+  tx: Tx,
+  schedule: Pick<automation.DueSchedule, 'workspaceId' | 'organizationId' | 'toolKind' | 'scope'>,
+  nowMs: number,
+  getRates?: RateLookup,
+) {
+  if (schedule.toolKind !== 'tracking' || schedule.scope.kind !== 'tracking') return null
+  const scope = { site: schedule.workspaceId, org: schedule.organizationId }
+  const rates = getRates?.(scope)
+  if (!rates || rates.validUntil <= nowMs) return null
+  const config = schedule.scope
+  const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
+  if (keywords.length === 0) return null
+  return trackingChunks(scope.site, keywords).map((chunk) =>
+    preparePlan(
+      scope,
+      OrderId.parse(randomUUID()),
+      rates,
+      {
+        kind: 'tracking',
+        depth: config.depth,
+        fresh: config.fresh ?? false,
+        targets: chunk.map((k) => ({ id: k.id, version: k.version })),
+      },
+      chunk,
+      new Map(),
+      nowMs,
+    ),
+  )
+}
+
+type SlotSchedule = Pick<
+  automation.DueSchedule,
+  'id' | 'workspaceId' | 'organizationId' | 'toolKind' | 'name' | 'scope' | 'rhythm'
+>
+
+// One slot of one schedule, planned by the worker or started by "Run now". A planned date
+// moves on under the claim's lock. "Run now" never moves the planned date.
+async function runSlot(
+  tx: Tx,
+  queue: Database['queue'],
+  schedule: SlotSchedule,
+  slotAt: number,
+  nowMs: number,
+  planned: boolean,
+  getRates?: RateLookup,
+) {
+  // A planned date whose successor is already due was missed. It stays visible as a gap and
+  // the schedule moves to the latest due date. Missed report editions keep their own rule.
+  if (planned && schedule.toolKind !== 'reports') {
+    let latest = slotAt
+    let missed = 0
+    for (
+      let next = computeNextRunAt(schedule.rhythm, slotAt + 1, false);
+      next !== null && next <= nowMs && missed < 100_000;
+      next = computeNextRunAt(schedule.rhythm, next + 1, false)
+    ) {
+      latest = next
+      missed++
+    }
+    if (missed > 0) {
+      await automation.missSlot(tx, schedule.id, slotAt, latest, missed)
+      return { decision: 'missed' as const }
+    }
+  }
+  const plans = await trackingPlans(tx, schedule, nowMs, getRates)
+  const claim = await automation.claimAndAdmitSlot(tx, queue, schedule.id, slotAt, plans)
+  if (!claim) throw new Fault('not_found')
+
+  const lastRes =
+    claim.decision === 'duplicate' || claim.decision === 'paused' || claim.decision === 'deferred'
+      ? null
+      : {
+          runId: claim.runId,
+          status: runStatus(claim.decision),
+          ...(claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
+            ? { operationId: claim.operationId }
+            : {}),
+          ...(claim.decision === 'admit_tracking' ? { keywordOrderId: claim.delivery.id } : {}),
+          ...('reason' in claim ? { reason: claim.reason } : {}),
+        }
+  if (planned) {
+    // A deferred date stays due and is tried again on the next tick.
+    if (lastRes || (claim.decision === 'duplicate' && claim.stale === true))
+      await automation.advanceSchedule(
+        tx,
+        schedule.id,
+        computeNextRunAt(schedule.rhythm, slotAt + 1, false),
+        lastRes ? nowMs : null,
+        lastRes,
+      )
+  } else if (lastRes) {
+    await automation.noteRun(tx, schedule.id, nowMs, lastRes)
+  }
+
+  const zone = schedule.rhythm.timezone
+  if (claim.decision === 'blocked_quota') {
+    await emitForDecision(
+      tx,
+      queue,
+      schedule.id,
+      'threshold_reached',
+      `${schedule.name}: Kontingent erreicht`,
+      `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`,
+      { runId: claim.runId, reason: claim.reason },
+      nowMs,
+      zone,
+    )
+  } else if (claim.decision === 'blocked_budget') {
+    await emitForDecision(
+      tx,
+      queue,
+      schedule.id,
+      'budget_low',
+      `${schedule.name}: Kostenlimit oder Guthaben erreicht`,
+      `Geplante Ausführung wurde wegen Kostenlimit blockiert (${claim.reason}).`,
+      { runId: claim.runId, reason: claim.reason },
+      nowMs,
+      zone,
+    )
+  } else if (claim.decision === 'failed') {
+    await emitForDecision(
+      tx,
+      queue,
+      schedule.id,
+      'failed',
+      `${schedule.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
+      `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
+      { runId: claim.runId, reason: claim.reason },
+      nowMs,
+      zone,
+      claim.reason === 'creator_permission',
+    )
+  } else if (claim.decision === 'completed') {
+    await emitForDecision(
+      tx,
+      queue,
+      schedule.id,
+      'finished',
+      `${schedule.name}: Abgeschlossen`,
+      `Automatisierte Ausführung abgeschlossen.`,
+      { runId: claim.runId, costCents: claim.costCents },
+      nowMs,
+      zone,
+    )
+  }
+  return claim
+}
+
+// One due slot in its own transaction. A slot that cannot start is closed as failed and the
+// schedule moves to its next date, so it never blocks the others.
+async function plannerSlot(
+  db: Database,
+  item: automation.DueSchedule,
+  n: number,
+  getRates?: RateLookup,
+) {
+  try {
+    await db.process((tx) => runSlot(tx, db.queue, item, item.nextRunAt, n, true, getRates))
+  } catch (error) {
+    const next = computeNextRunAt(item.rhythm, item.nextRunAt + 1, false)
+    const closed = await automation.failSlot(db, item.id, item.nextRunAt, next, 'start_error')
+    if (!closed) throw error
+  }
+}
+
 export async function runAutomationPlannerTick(
   db: Database,
   getRates?: RateLookup,
@@ -1314,126 +1359,8 @@ export async function runAutomationPlannerTick(
 ) {
   const n = clock()
   const due = await automation.dueSchedules(db, n, 20)
-  for (const item of due) {
-    try {
-      await plannerSlot(db, item, n, getRates)
-    } catch (error) {
-      // One schedule that cannot start must not block the others. The slot is closed
-      // as failed and the schedule moves to its next date.
-      const next = computeNextRunAt(item.rhythm, item.nextRunAt + 1, false)
-      const closed = await automation.failSlot(db, item.id, item.nextRunAt, next, 'start_error')
-      if (!closed) throw error
-    }
-  }
+  for (const item of due) await plannerSlot(db, item, n, getRates)
   return due.length
-}
-
-async function plannerSlot(
-  db: Database,
-  item: automation.DueSchedule,
-  n: number,
-  getRates?: RateLookup,
-) {
-  {
-    await db.process(async (tx) => {
-      const queue = db.queue
-      const { startMs, endMs } = monthWindowMs(item.nextRunAt, item.rhythm.timezone)
-      let trackingPlan = null
-      if (item.toolKind === 'tracking' && item.scope.kind === 'tracking') {
-        const rates = getRates?.({ site: item.workspaceId })
-        if (rates && rates.validUntil > n) {
-          const keywords = await automation.loadTrackingKeywordsForSchedule(
-            tx,
-            item.workspaceId,
-            item.scope.filter,
-            item.scope.tag,
-            item.scope.keywordIds,
-          )
-          if (keywords.length > 0) {
-            trackingPlan = preparePlan(
-              { site: item.workspaceId, org: item.organizationId },
-              OrderId.parse(randomUUID()),
-              rates,
-              {
-                kind: 'tracking',
-                depth: item.scope.depth,
-                fresh: item.scope.fresh ?? false,
-                targets: keywords.map((k) => ({ id: k.id, version: k.version })),
-              },
-              keywords,
-              new Map(),
-              n,
-            )
-          }
-        }
-      }
-      const est = trackingPlan ? trackingPlan.quote.maximumCents : item.estimatedRunCents
-      const claim = await automation.claimAndAdmitSlot(
-        tx,
-        queue,
-        item.id,
-        item.nextRunAt,
-        startMs,
-        endMs,
-        est,
-        trackingPlan,
-      )
-      if (!claim) return
-
-      const nextRunAt = computeNextRunAt(item.rhythm, item.nextRunAt + 1, false)
-      // A deferred date stays due and is tried again on the next tick.
-      if (
-        claim.decision !== 'duplicate' &&
-        claim.decision !== 'paused' &&
-        claim.decision !== 'deferred'
-      ) {
-        await automation.advanceSchedule(tx, item.id, nextRunAt, n, {
-          runId: claim.runId,
-          status: runStatus(claim.decision),
-          ...('reason' in claim ? { reason: claim.reason } : {}),
-        })
-      }
-
-      if (claim.decision === 'blocked_quota') {
-        await emitForDecision(
-          tx,
-          queue,
-          item.id,
-          'threshold_reached',
-          `${item.name}: Kontingent erreicht`,
-          `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`,
-          { runId: claim.runId, reason: claim.reason },
-          n,
-          item.rhythm.timezone,
-        )
-      } else if (claim.decision === 'blocked_budget') {
-        await emitForDecision(
-          tx,
-          queue,
-          item.id,
-          'budget_low',
-          `${item.name}: Kostenlimit oder Guthaben erreicht`,
-          `Geplante Ausführung wurde wegen Kostenlimit blockiert (${claim.reason}).`,
-          { runId: claim.runId, reason: claim.reason },
-          n,
-          item.rhythm.timezone,
-        )
-      } else if (claim.decision === 'failed') {
-        await emitForDecision(
-          tx,
-          queue,
-          item.id,
-          'failed',
-          `${item.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
-          `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
-          { runId: claim.runId, reason: claim.reason },
-          n,
-          item.rhythm.timezone,
-          claim.reason === 'creator_permission',
-        )
-      }
-    })
-  }
 }
 
 export async function enqueueDueAutomationDeliveries(db: Database, clock: () => number = Date.now) {
@@ -1459,14 +1386,15 @@ export async function processAutomationDelivery(
   getRates?: RateLookup,
   clock: () => number = Date.now,
 ) {
-  // Executes idempotently under the DB unique (schedule_id, slot_at) barrier.
-  await runAutomationPlannerTick(db, getRates, () => Math.max(clock(), delivery.slotAt))
+  // Exactly the queued schedule and date, idempotent under the (schedule_id, slot_at) barrier.
+  const n = Math.max(clock(), delivery.slotAt)
+  const item = await automation.dueSlot(db, delivery.scheduleId, delivery.slotAt, n)
+  if (item) await plannerSlot(db, item, n, getRates)
 }
 
 export async function reconcileAutomationCompletions(db: Database, clock: () => number = Date.now) {
   const n = clock()
-  const { startMs, endMs } = monthWindowMs(n, 'Europe/Berlin')
-  const completed = await automation.completeRuns(db, n, startMs, endMs)
+  const completed = await automation.completeRuns(db, n)
   if (completed.length > 0) {
     await db.process(async (tx) => {
       const queue = db.queue

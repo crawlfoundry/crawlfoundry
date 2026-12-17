@@ -169,8 +169,9 @@ export function SearchPerformance({ page, summary, data }: QueryContext) {
                 <Button
                   icon="search"
                   onClick={() => {
-                    setFilterText('', '/keywords')
-                    openSite(site, '/keywords', { report: summary.auditId, url: page.urlId })
+                    // The page's strongest Google query is the natural first search.
+                    setFilterText(reading.matches[0]?.query.name ?? '', '/keywords')
+                    openSite(site, '/keywords')
                   }}
                 >
                   {t('krPageAction')}

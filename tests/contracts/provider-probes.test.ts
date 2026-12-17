@@ -25,6 +25,7 @@ const profile: InstallationProfile = {
       monthlyLimitCents: 5000,
     },
     password: 'dfs-password-1234',
+    opened: true,
     grantId: '6f1c4f5e-3b0a-4c49-9e0f-2a8f5c1d7b10',
     priceVersion: 1,
     validUntil: Date.now() + 86400000,

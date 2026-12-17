@@ -4,7 +4,7 @@ import type { Comparison, Market } from '@crawlfoundry/contracts/keywords'
 import { Button, Check, DataTable, Panel } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { comparisonGroup, overviewRivals, type RivalPoint } from './domains-rival-data.ts'
-import { regionParams } from './keyword-research-opportunities.ts'
+import { regionParams } from './keyword-region.ts'
 
 function scale(values: number[]) {
   const max = Math.max(1, ...values)

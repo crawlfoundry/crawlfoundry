@@ -15,6 +15,7 @@
     "./documents": "./src/routes/documents.ts",
     "./keywords": "./src/routes/keywords.ts",
     "./keyword-discovery": "./src/routes/keyword-discovery.ts",
+    "./rankings": "./src/routes/rankings.ts",
     "./audit-insights": "./src/routes/audit-insights.ts",
     "./audit-stats": "./src/routes/audit-stats.ts",
     "./audit-crawl-log": "./src/routes/audit-crawl-log.ts",

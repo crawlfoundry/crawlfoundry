@@ -85,7 +85,7 @@ corepack pnpm dev:tracking /pfad/zu/umami
 corepack pnpm dev:local
 ```
 
-Für eingekaufte SEO-Daten verwenden wir [DataForSEO](../market-supplier.md#deutsch) mit einem an den Workspace gebundenen Konto und Preisvorschau. Echte Käufe sind bis zur Einrichtung deaktiviert. Die private Datei für die dauerhafte lokale Entwicklung heißt `dataforseo.json`. Die Demo liest diese Datei nie.
+Für eingekaufte SEO-Daten verwenden wir [DataForSEO](../market-supplier.md#deutsch) mit einem an den Workspace gebundenen Konto und Preisvorschau. Echte Käufe sind bis zur Einrichtung deaktiviert. Das Konto speicherst du unter Einstellungen → Instanz → Anbieter. Die Demo nutzt es nie.
 
 Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlFoundry/developer`. Halte die Dateien aus dem Repository heraus. Starte die Anwendung nach Änderungen neu.
 
@@ -98,8 +98,9 @@ Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlF
 - [Tageswerte und Prüfzahlen lesen](messwerte-lesen.md) beschreibt die getrennten Berechtigungen für REST und MCP.
 - [Arbeitspläne prüfen](agent-plans.md) und [laufende Prüfungen abbrechen](pruefung-abbrechen.md).
 - [Positionsänderungen und Suchnachfrage](rank-trends.md) sowie [Merkmale der Suchergebnisse](rank-features.md) auswerten.
+- [So berechnet der Server Ranking-Übersichten, Tabellen und Wettbewerber](rankings-lesemodell.md).
 - [Testguthaben aufladen](aufladung.md) und eine Erstattung in der lokalen Demo prüfen.
-- [Ranking-Zeitpläne](ranking-zeitplaene.md) erklärt Einzelprüfungen, automatische Termine, Pausen und Preisgrenzen.
+- [Ranking-Zeitpläne](ranking-zeitplaene.md) erklärt Einzelprüfungen, automatische Termine, Enddaten und Obergrenzen.
 - [Gebietsmessung](gebietsmessung.md) vergleicht die Abdeckung nach Messpunkt und Gerät.
 - [Content prüfen](content.md) verbindet Google-Daten und Crawl-Befunde.
 - [Öffentliche HTTPS-Prüfungen freigeben](https-freigabe.md) und [Netzzugriff isolieren](https-netz.md) erläutern die Voraussetzungen für einen Website-Abruf.
@@ -140,7 +141,7 @@ Ergänze `--simulate-market`, um [Marktdaten](../market-supplier.md) mit demselb
 
 1. Wähle **Demo öffnen** und **garten.example**. Klicke in der **Keyword-Datenbank** auf **Keywords hinzufügen**, gib einige Beispielbegriffe ein und aktiviere **Position beobachten**. Prüfe die Vorschau und speichere die Auswahl.
 2. Wähle die Begriffe unter **Rankings** aus. Klicke auf **Daten abrufen** und **Preis prüfen**. Die Vorschau löst keinen Auftrag aus. Mit **Testabruf bestätigen** startest du eine einzelne Messung.
-3. Falls du eine einzelne Messung gestartet hast, warte auf das Ergebnis. Für einen eigenen [Zeitplan](ranking-zeitplaene.md) prüfst du ein neues Angebot und wählst **Zeitplan einrichten**. Setze **Max. Termine** auf 1, wähle den sofortigen Start und klicke auf **Testzeitplan aktivieren**. Lass die Demo laufen, bis der Auftrag unter **Zeitpläne** abgeschlossen ist. Öffne **Details und Verlauf** für das Ergebnis.
+3. Falls du eine einzelne Messung gestartet hast, warte auf das Ergebnis. Für einen [Zeitplan](ranking-zeitplaene.md) prüfst du ein neues Angebot und wählst **Zeitplan einrichten**. Behalte die vorgeschlagenen Obergrenzen, speichere und wähle unter **Geplant** **Jetzt ausführen**. Lass die Demo laufen, bis der Lauf als abgeschlossen erscheint.
 
 Die Simulation läuft nur in dieser temporären Demo. Beim Neustart werden die Daten und das Testguthaben zurückgesetzt.
 

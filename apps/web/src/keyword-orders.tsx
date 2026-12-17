@@ -14,8 +14,8 @@ import { useCommand } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { activeOrder, HistoryDialog, OrderSummary, State } from './keyword-orders-history.tsx'
 import { Bounds, matches, Options, quoteCounts, Selection } from './keyword-orders-review.tsx'
-import { campaignIssue } from './rank-campaign-data.ts'
-import { ScheduleDialog } from './rank-campaign-form.tsx'
+import { AutomationModal } from './automation-modal.tsx'
+import { scheduleIssue } from './ranking-schedule.ts'
 
 export function useKeywordOrders(real: boolean) {
   const { client, site } = usePage()
@@ -275,15 +275,21 @@ function OrderDialog({
   const uncertain = !!quote && retryable
   const trackingQuote =
     path === '/rankings' && tracking && quote?.kind === 'tracking' && !uncertain && !error ? quote : null
-  const scheduleIssue = trackingQuote && campaignIssue(rows, trackingQuote)
-  if (scheduling && trackingQuote && !scheduleIssue && validUntil)
+  const planIssue = trackingQuote && scheduleIssue(rows, trackingQuote)
+  // Rankings repeat only as a shared schedule with ceilings per run and per month.
+  if (scheduling && trackingQuote && !planIssue && validUntil)
     return (
-      <ScheduleDialog
-        rows={rows}
-        quote={trackingQuote}
-        validUntil={validUntil}
-        back={() => schedule(false)}
-        close={close}
+      <AutomationModal
+        workspaceId={site.workspaceId}
+        domain={site.domain}
+        toolKind="tracking"
+        preset={{
+          keywordIds: rows.map((row) => row.id),
+          depth: trackingQuote.depth === 100 ? 100 : 10,
+          capPerRunCents: trackingQuote.maximumCents,
+        }}
+        close={() => schedule(false)}
+        saved={close}
       />
     )
   const issue = uncertain
@@ -332,7 +338,7 @@ function OrderDialog({
             <Selection kind={options.kind} rows={rows} {...(quote ? { quote } : {})} />
             {invalid && <Notice tone="amber" title={t(invalid)} />}
             {quote && counts && <Bounds quote={quote} counts={counts} />}
-            {scheduleIssue && <p className="sub">{t(scheduleIssue)}</p>}
+            {planIssue && <p className="sub">{t(planIssue)}</p>}
             {noNewUnits &&
               (counts.pending ? (
                 <Notice icon="clock" tone="amber" title={t('koPendingOnly')} />
@@ -358,7 +364,7 @@ function OrderDialog({
                   {t('koCheck')}
                 </Button>
               )}
-              {trackingQuote && !scheduleIssue && validUntil && !expired && (
+              {trackingQuote && !planIssue && validUntil && !expired && (
                 <Button disabled={busy} icon="clock" onClick={() => schedule(true)}>
                   {t('rcSchedule')}
                 </Button>

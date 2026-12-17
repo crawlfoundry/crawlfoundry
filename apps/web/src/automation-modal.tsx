@@ -33,6 +33,8 @@ type Props = {
   choices?: Array<{ workspaceId: WorkspaceId; domain: string; label: string }>
   // A scheduled report issues editions of this report.
   reportId?: string
+  // A ranking schedule for chosen keywords, opened from a priced check.
+  preset?: { keywordIds: string[]; depth: 10 | 100; capPerRunCents: Cents }
 }
 
 const WEEKDAYS: Array<{ n: WeekdayNumber; de: string; en: string }> = [
@@ -98,6 +100,7 @@ export function AutomationModal({
   saved,
   choices,
   reportId,
+  preset,
 }: Props) {
   const { data, locale, site, t } = usePage()
   const qc = useQueryClient()
@@ -142,20 +145,33 @@ export function AutomationModal({
     existing?.scope.kind === 'audit' ? existing.scope.maxPages : auditPageLimit,
   )
   const [trackingDepth, setTrackingDepth] = useState<10 | 100>(
-    existing?.scope.kind === 'tracking' ? existing.scope.depth : 10,
+    existing?.scope.kind === 'tracking' ? existing.scope.depth : (preset?.depth ?? 10),
   )
   const [trackingFilter, setTrackingFilter] = useState<'all' | 'starred' | 'tag' | 'selected'>(
-    existing?.scope.kind === 'tracking' ? existing.scope.filter : 'all',
+    existing?.scope.kind === 'tracking' ? existing.scope.filter : preset ? 'selected' : 'all',
   )
+  // Chosen keywords and fresh checks stay as saved. Former rank campaigns use both.
+  const chosenKeywords =
+    existing?.scope.kind === 'tracking' ? existing.scope.keywordIds : preset?.keywordIds
+  const freshChecks = existing?.scope.kind === 'tracking' ? existing.scope.fresh : preset && true
   const [trackingTag, setTrackingTag] = useState(
     existing?.scope.kind === 'tracking' ? (existing.scope.tag ?? '') : '',
   )
 
+  // A priced check suggests its maximum per run and room for a daily run all month.
   const [capPerRunRaw, setCapPerRunRaw] = useState(
-    existing ? formatEurInput(existing.capPerRunCents) : '5,00',
+    existing
+      ? formatEurInput(existing.capPerRunCents)
+      : preset
+        ? formatEurInput(preset.capPerRunCents)
+        : '5,00',
   )
   const [capPerMonthRaw, setCapPerMonthRaw] = useState(
-    existing ? formatEurInput(existing.capPerMonthCents) : '50,00',
+    existing
+      ? formatEurInput(existing.capPerMonthCents)
+      : preset
+        ? formatEurInput(preset.capPerRunCents * 31)
+        : '50,00',
   )
 
   const initRule = (ev: NotificationEvent, fallbackOn: boolean) => {
@@ -223,6 +239,8 @@ export function AutomationModal({
         depth: trackingDepth,
         filter: trackingFilter,
         ...(trackingFilter === 'tag' && trackingTag.trim() ? { tag: trackingTag.trim() } : {}),
+        ...(trackingFilter === 'selected' ? { keywordIds: chosenKeywords ?? [] } : {}),
+        ...(freshChecks ? { fresh: true } : {}),
       }
     }
     if (effectiveTool === 'reports') {
@@ -237,6 +255,8 @@ export function AutomationModal({
     trackingDepth,
     trackingFilter,
     trackingTag,
+    chosenKeywords,
+    freshChecks,
     domain,
     site.domain,
   ])
@@ -583,6 +603,14 @@ export function AutomationModal({
                       { value: 'all', label: t('autoTrackingAll') },
                       { value: 'starred', label: t('autoTrackingStarred') },
                       { value: 'tag', label: t('autoTrackingTag') },
+                      ...(chosenKeywords?.length
+                        ? [
+                            {
+                              value: 'selected' as const,
+                              label: t('autoTrackingSelected', { count: chosenKeywords.length }),
+                            },
+                          ]
+                        : []),
                     ]}
                     change={setTrackingFilter}
                   />

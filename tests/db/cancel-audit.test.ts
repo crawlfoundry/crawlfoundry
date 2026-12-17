@@ -80,7 +80,15 @@ await test('concurrent cancellation of one queued job releases every hold once a
     (await t.admin.query('SELECT FROM billing.counter WHERE reserved<>0 OR consumed<>0')).rowCount,
     0,
   )
-  assert.equal((await t.admin.query('SELECT FROM billing.hold WHERE settled')).rowCount, 3)
+  // Holds of the registered limits. The default monthly limit holds as well.
+  assert.equal(
+    (
+      await t.admin.query(
+        "SELECT FROM billing.hold h JOIN billing.budget b ON b.id=h.budget WHERE settled AND b.period<>'monthly'",
+      )
+    ).rowCount,
+    3,
+  )
   const worker = await t.worker()
   try {
     await processAudit(worker, never, operationId)

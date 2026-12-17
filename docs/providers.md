@@ -27,7 +27,7 @@ The installation operator connects external providers under **Settings → Insta
 
 ### Effect
 
-Saved settings apply at once in the application. Another application process picks them up within 10 seconds. The local supplier worker switches to the installation account within 15 seconds. Autocomplete changes apply after the next restart. A provider configuration file (`dataforseo.json`, `autocomplete.json`, `visibility.json`) stays the fallback while no setting exists for that provider. The production Docker market service still reads its file profile.
+Saved settings apply at once in the application. Another application process picks them up within 10 seconds. The local supplier worker switches to the installation account within 15 seconds. Scheduled ranking checks price with the same account and pick up changes within 15 seconds. Autocomplete changes apply after the next restart. On a self-hosted installation a mounted provider file (`market-supplier.json`, `autocomplete.json`, `visibility.json`) stays the fallback while no setting exists for that provider. Local development no longer reads `dataforseo.json`. In production Docker the market service runs with the installation account whenever external providers are enabled and no `market-supplier.json` profile is selected. It receives only a key derived for provider settings (`secrets/providers-key`), opens nothing but the DataForSEO account and picks up a changed account within 10 seconds. A selected file profile keeps its own market service as before.
 
 ### OpenRouter
 
@@ -55,6 +55,10 @@ Recognized names: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `
 ### Local searches
 
 A keyword with a location in the DataForSEO format `City,Region,Country` (for example `Munich,Bavaria,Germany`) is measured in that place for search results and ranking checks. Keyword data stays national. Ranking campaigns still measure nationally.
+
+### End of the result list
+
+A search result or ranking order buys a depth of 10 or 100 positions. Google sometimes shows fewer results, for example 27 organic results on three pages. DataForSEO then crawls fewer pages than ordered and settles only those on the result request. When the result is successful, every crawled page is present, fewer pages were crawled than ordered and the settled amount is lower than the order amount, the list counts as checked to the ordered depth. The keyword is delivered completely, a keyword without an own result counts as **not found** to that depth, and the order is not partial. The lower settled amount is booked as the actual provider cost. A result without this proof (an aborted crawl, an error, fewer results on a full set of pages or an amount that does not drop) stays a partial delivery that proves only the positions it lists. Orders for 10 positions crawl a single page and never prove an early end.
 
 ### Adding a DataForSEO product
 
@@ -87,7 +91,7 @@ Der Betreiber der Installation verbindet externe Anbieter unter **Einstellungen 
 
 ### Wirkung
 
-Gespeicherte Angaben gelten in der Anwendung sofort. Ein weiterer Anwendungsprozess übernimmt sie innerhalb von 10 Sekunden. Der lokale Lieferanten-Worker wechselt innerhalb von 15 Sekunden auf das Installationskonto. Änderungen der Autovervollständigung gelten nach dem nächsten Neustart. Eine Anbieterdatei (`dataforseo.json`, `autocomplete.json`, `visibility.json`) bleibt Rückfall, solange für diesen Anbieter nichts gespeichert ist. Der Marktdienst im Produktions-Docker liest weiterhin sein Dateiprofil.
+Gespeicherte Angaben gelten in der Anwendung sofort. Ein weiterer Anwendungsprozess übernimmt sie innerhalb von 10 Sekunden. Der lokale Lieferanten-Worker wechselt innerhalb von 15 Sekunden auf das Installationskonto. Geplante Ranking-Prüfungen rechnen mit demselben Konto und übernehmen Änderungen innerhalb von 15 Sekunden. Änderungen der Autovervollständigung gelten nach dem nächsten Neustart. Im Eigenbetrieb bleibt eine eingebundene Anbieterdatei (`market-supplier.json`, `autocomplete.json`, `visibility.json`) Rückfall, solange für diesen Anbieter nichts gespeichert ist. Die lokale Entwicklung liest `dataforseo.json` nicht mehr. Im Produktions-Docker läuft der Marktdienst mit dem Installationskonto, sobald externe Anbieter aktiv sind und kein Profil `market-supplier.json` gewählt ist. Er erhält nur einen für Anbietereinstellungen abgeleiteten Schlüssel (`secrets/providers-key`), öffnet ausschließlich das DataForSEO-Konto und übernimmt ein geändertes Konto innerhalb von 10 Sekunden. Ein gewähltes Dateiprofil behält wie bisher seinen eigenen Marktdienst.
 
 ### OpenRouter
 
@@ -115,6 +119,10 @@ Erkannte Namen: `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `OP
 ### Lokale Suchen
 
 Ein Keyword mit einem Ort im DataForSEO-Format `Stadt,Region,Land` (zum Beispiel `Munich,Bavaria,Germany`) wird für Suchergebnisse und Ranking-Prüfungen an diesem Ort gemessen. Keyword-Daten bleiben national. Ranking-Kampagnen messen weiterhin national.
+
+### Ende der Ergebnisliste
+
+Ein Auftrag für Suchergebnisse oder Rankings kauft eine Tiefe von 10 oder 100 Positionen. Google zeigt manchmal weniger Ergebnisse, zum Beispiel 27 organische Treffer auf drei Seiten. DataForSEO ruft dann weniger Seiten ab als bestellt und rechnet beim Abholen nur diese ab. Ist das Ergebnis erfolgreich, liegt jede abgerufene Seite vor, wurden weniger Seiten abgerufen als bestellt und ist der abgerechnete Betrag niedriger als der Auftragsbetrag, gilt die Liste als bis zur bestellten Tiefe geprüft. Das Keyword ist vollständig geliefert, ein Keyword ohne eigenen Treffer zählt bis zu dieser Tiefe als **nicht gefunden**, und der Auftrag ist nicht teilweise. Der niedrigere abgerechnete Betrag wird als tatsächliche Anbieterkosten verbucht. Ein Ergebnis ohne diesen Beleg (abgebrochener Abruf, Fehler, weniger Treffer auf allen bestellten Seiten oder ein Betrag, der nicht sinkt) bleibt eine Teillieferung und belegt nur die Positionen, die es enthält. Aufträge für 10 Positionen rufen eine einzige Seite ab und belegen nie ein vorzeitiges Ende.
 
 ### Neues DataForSEO-Produkt
 

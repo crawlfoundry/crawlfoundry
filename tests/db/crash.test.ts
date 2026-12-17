@@ -125,6 +125,8 @@ await test('death with an accepted effect, takeover, old worker return and exact
         { reserved: 0, consumed: 0 },
         { reserved: 0, consumed: 3 },
         { reserved: 0, consumed: 80 },
+        // The organization's default monthly limit counts the same charge.
+        { reserved: 0, consumed: 80 },
       ],
     )
     assert.equal((await t.admin.query('SELECT id FROM data.audit')).rowCount, 1)

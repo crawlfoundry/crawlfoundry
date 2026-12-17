@@ -3,6 +3,7 @@ import type { OrganizationApi } from '@crawlfoundry/server/organizations'
 import {
   OrganizationResult,
   OrgView,
+  SpendLimit,
   TeamView,
   OrganizationAvailability,
   InvitationPreview,
@@ -45,6 +46,9 @@ export function orgApi(session: string, org: Organization) {
     balance: (signal: AbortSignal) =>
       read(api.balance.$get({ param }, options(signal)), AvailableBalance),
     funds: (signal: AbortSignal) => read(api.funds.$get({ param }, options(signal)), Funds),
+    // Monthly money limit. Change it with change({ action: 'monthlyLimit', ... }).
+    spendLimit: (signal: AbortSignal) =>
+      read(api['spend-limit'].$get({ param }, options(signal)), SpendLimit),
     billingReport: (json: BillingRequest, signal: AbortSignal) =>
       read(api['billing-report'].$post({ param, json }, options(signal)), BillingReport),
     billingProfile: (signal: AbortSignal) =>

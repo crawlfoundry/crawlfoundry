@@ -1,0 +1,544 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Button,
+  Check,
+  DataTable,
+  Field,
+  Icon,
+  Pager,
+  TableFilters,
+  Trend,
+  UrlLink,
+  type Column,
+  type FilterField,
+  type FilterValue,
+  type FilterValues,
+  type PagerText,
+  type QuickFilter,
+  type TableFilterText,
+} from '@crawlfoundry/ui'
+import {
+  CandidateSort,
+  DiscoverySource,
+  type CandidatePage,
+} from '@crawlfoundry/contracts/keyword-discovery'
+import { Intent } from '@crawlfoundry/contracts/keywords'
+import { usePage, type Search } from './context.ts'
+import { Meter } from './audit-statistics-charts.tsx'
+import {
+  difficultyBand,
+  filtered,
+  listOf,
+  pageSizes,
+  rangeAddress,
+  readRange,
+  sourceIcon,
+  trendChange,
+  type Row,
+  type View,
+} from './keyword-discovery-view.ts'
+import type { Label, Locale } from './messages.ts'
+
+export type Selection = { all: boolean; keys: string[] }
+export const noSelection: Selection = { all: false, keys: [] }
+export const sourceLabels: Record<DiscoverySource, Label> = {
+  seed: 'kdSrcSeed',
+  autocomplete: 'kdSrcAutocomplete',
+  questions: 'kdSrcQuestions',
+  search_console: 'kdSrcSearchConsole',
+  saved: 'kdSrcSaved',
+  audit: 'kdSrcAudit',
+  serp_related: 'kdSrcSerp',
+  related: 'kdSrcRelated',
+  competitor: 'kdSrcCompetitor',
+  fanout: 'kdSrcFanout',
+  fanout_stated: 'kdSrcFanoutStated',
+}
+const orderKindLabels = {
+  related: 'kdSrcRelated',
+  competitor: 'kdSrcCompetitor',
+  fanout: 'kdSrcFanout',
+} as const
+export const intentLabels: Record<Intent, Label> = {
+  informational: 'kdIntentInfo',
+  navigational: 'kdIntentNav',
+  commercial: 'kdIntentCommercial',
+  transactional: 'kdIntentTransactional',
+}
+const bandTone = { easy: 'teal', medium: 'amber', hard: 'red' } as const
+export const bandLabels = { easy: 'kdBandEasy', medium: 'kdBandMedium', hard: 'kdBandHard' } as const
+
+export function SourceMarks({ sources }: { sources: DiscoverySource[] }) {
+  const { t } = usePage()
+  const names = sources.map((s) => t(sourceLabels[s])).join(', ')
+  return (
+    <span className="kd-sources" title={names}>
+      <span className="sr">{names}</span>
+      {sources
+        .filter((s, i) => sources.findIndex((o) => sourceIcon[o] === sourceIcon[s]) === i)
+        .slice(0, 4)
+        .map((s) => (
+          <span key={s} className={'kd-source ' + s} aria-hidden="true">
+            <Icon name={sourceIcon[s]} />
+          </span>
+        ))}
+    </span>
+  )
+}
+
+export function Difficulty({ value }: { value: number }) {
+  const { t } = usePage()
+  const band = difficultyBand(value)
+  return (
+    <span className="kd-difficulty" title={t(bandLabels[band])}>
+      <Meter value={value} total={100} tone={bandTone[band]} />
+      <b className={bandTone[band]}>{value}</b>
+    </span>
+  )
+}
+
+export function TrendCell({ trend }: { trend: { month: string; volume: number }[] }) {
+  const { t, locale } = usePage()
+  const change = trendChange(trend)
+  if (trend.length < 2) return <span className="sub">–</span>
+  return (
+    <span className="kd-trend">
+      <Trend label={t('kdTrendLabel')} values={trend.map((p) => p.volume)} />
+      {change !== null && (
+        <small className={change > 0 ? 'up' : change < 0 ? 'down' : ''}>
+          {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
+        </small>
+      )}
+    </span>
+  )
+}
+
+export function cpcText(cpc: { minor: number; currency: string } | null, locale: string) {
+  if (!cpc) return '–'
+  return (cpc.minor / 100).toLocaleString(locale, { style: 'currency', currency: cpc.currency })
+}
+
+// The candidate table: selection, sorting in the head, one click opens the detail.
+export function CandidateTable({
+  page,
+  selection,
+  select,
+  open,
+  save,
+}: {
+  page: CandidatePage
+  selection: Selection
+  select: (next: Selection) => void
+  open: (index: number) => void
+  save: (key: string) => void
+}) {
+  const { t, locale, search, go, path, site } = usePage()
+  const shift = useRef(false)
+  const anchor = useRef<number | null>(null)
+  const rows = page.rows
+  const chosen = (row: Row) => selection.all || selection.keys.includes(row.key)
+  const pageChosen = rows.length > 0 && rows.every(chosen)
+  function toggle(index: number, on: boolean) {
+    const row = rows[index]
+    if (!row) return
+    let keys = selection.all ? rows.map((r) => r.key) : selection.keys
+    const range =
+      shift.current && anchor.current !== null
+        ? rows
+            .slice(Math.min(anchor.current, index), Math.max(anchor.current, index) + 1)
+            .map((r) => r.key)
+        : [row.key]
+    keys = on ? [...new Set([...keys, ...range])] : keys.filter((k) => !range.includes(k))
+    anchor.current = index
+    select({ all: false, keys })
+  }
+  const measured = (row: Row, value: (m: NonNullable<Row['metrics']>) => ReactNode) =>
+    row.metrics ? (
+      value(row.metrics)
+    ) : (
+      <span className="kd-open" title={t('kdNotLoaded')}>
+        <span className="sr">{t('kdNotLoaded')}</span>
+      </span>
+    )
+  const sortable = () => 0
+  const columns: Column<Row>[] = [
+    {
+      id: 'select',
+      title: t('kdSelectPage'),
+      mobile: true,
+      header: (
+        <Check
+          hiddenLabel
+          label={t('kdSelectPage')}
+          checked={pageChosen}
+          change={(on) =>
+            select(
+              on
+                ? { all: false, keys: [...new Set([...selection.keys, ...rows.map((r) => r.key)])] }
+                : { all: false, keys: selection.keys.filter((k) => !rows.some((r) => r.key === k)) },
+            )
+          }
+        />
+      ),
+      display: (row) => (
+        <span
+          className="kd-pick"
+          onClickCapture={(event) => {
+            shift.current = event.shiftKey
+          }}
+        >
+          <Check
+            hiddenLabel
+            label={t('kdSelectRow', { keyword: row.phrase })}
+            checked={chosen(row)}
+            change={(on) => toggle(rows.indexOf(row), on)}
+          />
+        </span>
+      ),
+    },
+    {
+      id: 'phrase',
+      title: t('kdKeyword'),
+      mobile: true,
+      sort: sortable,
+      sortLabel: t('kdSortBy', { column: t('kdKeyword') }),
+      display: (row) => (
+        <Button variant="link" className="kd-phrase" onClick={() => open(rows.indexOf(row))}>
+          <bdi>{row.phrase}</bdi>
+        </Button>
+      ),
+    },
+    {
+      id: 'sources',
+      title: t('kdSource'),
+      display: (row) => <SourceMarks sources={row.sources} />,
+    },
+    {
+      id: 'volume',
+      title: t('kdVolume'),
+      numeric: true,
+      mobile: true,
+      sort: sortable,
+      sortLabel: t('kdSortBy', { column: t('kdVolume') }),
+      display: (row) =>
+        measured(row, (m) => (m.volume === null ? '–' : m.volume.toLocaleString(locale))),
+    },
+    {
+      id: 'trend',
+      title: t('kdTrend'),
+      display: (row) => measured(row, (m) => <TrendCell trend={m.trend} />),
+    },
+    {
+      id: 'difficulty',
+      title: t('kdDifficulty'),
+      sort: sortable,
+      sortLabel: t('kdSortBy', { column: t('kdDifficulty') }),
+      display: (row) =>
+        measured(row, (m) => (m.difficulty === null ? '–' : <Difficulty value={m.difficulty} />)),
+    },
+    {
+      id: 'intent',
+      title: t('kdIntent'),
+      display: (row) =>
+        measured(row, (m) =>
+          m.intent ? <span className={'kd-intent ' + m.intent}>{t(intentLabels[m.intent])}</span> : '–',
+        ),
+    },
+    {
+      id: 'cpc',
+      title: t('kdCpc'),
+      numeric: true,
+      sort: sortable,
+      sortLabel: t('kdSortBy', { column: t('kdCpc') }),
+      display: (row) => measured(row, (m) => cpcText(m.cpc, locale)),
+    },
+    {
+      id: 'position',
+      title: t('kdPosition'),
+      sort: sortable,
+      sortLabel: t('kdSortBy', { column: t('kdPosition') }),
+      display: (row) =>
+        row.position ? (
+          <span className="kd-position">
+            <b>{Math.round(row.position.position)}</b>
+            {row.position.url && <UrlLink url={row.position.url} />}
+          </span>
+        ) : (
+          <span className="sub">–</span>
+        ),
+    },
+    {
+      id: 'save',
+      title: t('kdSaved'),
+      mobile: true,
+      header: <span className="sr">{t('kdSaved')}</span>,
+      display: (row) => (
+        <Button
+          variant="ghost"
+          icon={row.saved ? 'checked' : 'bookmark'}
+          className={'kd-save' + (row.saved ? ' done' : '')}
+          disabled={row.saved || !site.canStart}
+          aria-label={t(row.saved ? 'kdIsSaved' : 'kdSaveOne', { keyword: row.phrase })}
+          title={t(row.saved ? 'kdIsSaved' : 'kdSaveOne', { keyword: row.phrase })}
+          onClick={() => save(row.key)}
+        />
+      ),
+    },
+  ]
+  const sort = search.kwSort ?? 'volume'
+  return (
+    <div className="kd-table">
+      <DataTable
+        caption={t('kdTableCaption')}
+        rows={rows}
+        columns={columns}
+        identify={(row) => row.key}
+        marked={chosen}
+        empty={null}
+        serverSort={{
+          column: sort,
+          descending: search.kwAsc !== '1',
+          change: (column, descending) => {
+            const parsed = CandidateSort.safeParse(column)
+            if (!parsed.success) return
+            // A new column starts with its natural direction: A–Z, big volume first.
+            const fresh = parsed.data !== sort
+            const desc = fresh ? parsed.data !== 'phrase' && parsed.data !== 'position' : descending
+            go(
+              path,
+              { ...search, kwSort: parsed.data, kwAsc: desc ? undefined : '1', page: undefined },
+              true,
+            )
+          },
+        }}
+      />
+    </div>
+  )
+}
+// Real pages with the shared pager: range, page numbers and 25, 50 or 100 rows.
+export function TablePager({ total, page, size }: { total: number; page: number; size: number }) {
+  const { t, locale, search, go, path } = usePage()
+  return (
+    <Pager
+      page={page}
+      pageSize={size}
+      total={total}
+      sizes={[...pageSizes]}
+      change={(next) =>
+        go(path, {
+          ...search,
+          page: next.page > 1 ? next.page : undefined,
+          kwSize:
+            next.pageSize === 50
+              ? undefined
+              : next.pageSize === 25 || next.pageSize === 100
+                ? next.pageSize
+                : undefined,
+        })
+      }
+      text={pagerText(t, locale)}
+    />
+  )
+}
+export function pagerText(t: ReturnType<typeof usePage>['t'], locale: Locale): PagerText {
+  const n = (value: number) => value.toLocaleString(locale)
+  return {
+    label: t('kdPages'),
+    range: (from, to, all) => t('kdRange', { from: n(from), to: n(to), total: n(all) }),
+    perPage: t('kdPerPageShort'),
+    previous: t('pagerPrevious'),
+    next: t('pagerNext'),
+    page: (number) => t('kdPageNumber', { page: number }),
+    format: n,
+  }
+}
+
+export function filterText(
+  t: ReturnType<typeof usePage>['t'],
+  format: (n: number) => string,
+): TableFilterText {
+  return {
+    label: t('kdFilters'),
+    quick: t('kdQuick'),
+    filter: t('kdFilterButton'),
+    apply: t('kdApply'),
+    reset: t('kdReset'),
+    removeAll: t('kdRemoveAll'),
+    remove: (tag) => t('kdRemoveTag', { tag }),
+    matches: (count) => t('kdMatches', { count }),
+    contains: t('kdContains'),
+    excludes: t('kdExcludes'),
+    from: t('kdRangeFrom'),
+    to: t('kdRangeTo'),
+    views: t('kdSavedViews'),
+    viewName: t('kdViewName'),
+    saveView: t('kdSaveView'),
+    deleteView: (name) => t('kdDeleteView', { name }),
+    noViews: t('kdNoViews'),
+    close: t('close'),
+    cancel: t('cancel'),
+    format,
+  }
+}
+
+const rangeValue = (value: string | undefined): FilterValue | undefined => {
+  const range = readRange(value)
+  return range ? { kind: 'range', from: range.min ?? null, to: range.max ?? null } : undefined
+}
+const rangeOf = (value: FilterValue | undefined) =>
+  value?.kind === 'range' ? rangeAddress(value.from, value.to) : undefined
+const choiceOf = (value: FilterValue | undefined) =>
+  value?.kind === 'choice' && value.values.length ? value.values.join(',') : undefined
+
+// The standing filter bar: a text search, quick filters, one condition per column
+// in a dialog and the active conditions as removable tags with the match count.
+// Every filter sits in the address and starts on page one.
+export function FilterBar({
+  view,
+  total,
+  questions,
+  counts,
+  orders,
+  exportCsv,
+  exporting,
+}: {
+  view: View
+  total: number | undefined
+  questions: number | undefined
+  // Rows per origin, for the counts in the source filter.
+  counts: Partial<Record<DiscoverySource, number>> | undefined
+  // Rows per purchase that delivered them, newest first.
+  orders: CandidatePage['counts']['orders'] | undefined
+  exportCsv: () => void
+  exporting: boolean
+}) {
+  const { t, locale, search, go, path } = usePage()
+  const format = (n: number) => n.toLocaleString(locale)
+  const [text, setText] = useState(search.kwText ?? '')
+  const typed = useRef(search.kwText ?? '')
+  useEffect(() => {
+    if ((search.kwText ?? '') !== typed.current) {
+      typed.current = search.kwText ?? ''
+      setText(typed.current)
+    }
+  }, [search.kwText])
+  useEffect(() => {
+    if (text === typed.current) return
+    const timer = setTimeout(() => {
+      typed.current = text
+      go(path, { ...search, kwText: text.trim() || undefined, page: undefined }, true)
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [text])
+  // Discrete filter choices add a history entry, so Back undoes them one by one.
+  const set = (patch: Partial<Search>) => go(path, { ...search, ...patch, page: undefined })
+  const quick: QuickFilter[] = [
+    {
+      id: 'all',
+      label: t('kdQuickAll'),
+      count: total !== undefined && !filtered(search) ? total : undefined,
+    },
+    { id: 'new', label: t('kdOnlyNew') },
+    ...(view === 'all'
+      ? [{ id: 'questions', label: t('kdOnlyQuestions'), count: questions, tone: 'purple' as const }]
+      : []),
+    { id: 'easy', label: t('kdQuickEasy'), tone: 'teal' },
+    { id: 'volume', label: t('kdQuickVolume') },
+  ]
+  const fields: FilterField[] = [
+    { id: 'phrase', label: t('kdKeyword'), kind: 'text' },
+    { id: 'volume', label: t('kdVolume'), kind: 'range', min: 0 },
+    { id: 'difficulty', label: t('kdDifficulty'), kind: 'range', min: 0, max: 100 },
+    { id: 'cpc', label: t('kdCpcCents'), kind: 'range', min: 0 },
+    { id: 'words', label: t('kdWords'), kind: 'range', min: 1, max: 40 },
+    {
+      id: 'intent',
+      label: t('kdIntent'),
+      kind: 'choice',
+      options: Intent.options.map((v) => ({ value: v, label: t(intentLabels[v]) })),
+    },
+    {
+      id: 'source',
+      label: t('kdSource'),
+      kind: 'choice',
+      // Origins with rows first, each with its count. Empty ones stay choosable.
+      options: DiscoverySource.options
+        .filter((v) => v !== 'serp_related')
+        .map((v) => {
+          const count = counts?.[v]
+          return { value: v, label: t(sourceLabels[v]), ...(count !== undefined ? { count } : {}) }
+        })
+        .sort((a, b) => (b.count ?? 0) - (a.count ?? 0)),
+    },
+    ...(orders?.length || search.kwOrder
+      ? [
+          {
+            id: 'order',
+            label: t('kdPurchase'),
+            kind: 'choice' as const,
+            multiple: false,
+            options: (orders ?? []).map((o, i, all) => ({
+              value: o.id,
+              label: t(orderKindLabels[o.kind]) + ' · ' + t('kdPurchaseNumber', { n: all.length - i }),
+              count: o.count,
+            })),
+          },
+        ]
+      : []),
+  ]
+  const values: FilterValues = {}
+  if (search.kwOrder) values.order = { kind: 'choice', values: [search.kwOrder] }
+  if (search.kwOut) values.phrase = { kind: 'text', op: 'excludes', text: search.kwOut }
+  const ranges = {
+    volume: search.kwVolume,
+    difficulty: search.kwDifficulty,
+    cpc: search.kwCpc,
+    words: search.kwWords,
+  }
+  for (const [id, value] of Object.entries(ranges)) {
+    const range = rangeValue(value)
+    if (range) values[id] = range
+  }
+  const intents = listOf(search.kwIntent, Intent.options)
+  if (intents.length) values.intent = { kind: 'choice', values: intents }
+  const sources = listOf(search.kwFrom, DiscoverySource.options)
+  if (sources.length) values.source = { kind: 'choice', values: sources }
+  return (
+    <TableFilters
+      lead={
+        <Field label={t('kdContains')} placeholder={t('kdContainsHint')} value={text} change={setText} />
+      }
+      end={
+        <Button icon={exporting ? 'loading' : 'download'} disabled={exporting} onClick={exportCsv}>
+          {t('kdCsv')}
+        </Button>
+      }
+      quick={quick}
+      quickValue={search.kwShow ?? 'all'}
+      quickChange={(id) =>
+        set({
+          kwShow:
+            id === 'new' || id === 'questions' || id === 'easy' || id === 'volume' ? id : undefined,
+        })
+      }
+      fields={fields}
+      values={values}
+      change={(next) => {
+        const phrase = next.phrase?.kind === 'text' ? next.phrase : undefined
+        set({
+          kwOut: phrase?.op === 'excludes' ? phrase.text.trim() || undefined : undefined,
+          ...(phrase?.op === 'contains' ? { kwText: phrase.text.trim() || undefined } : {}),
+          kwVolume: rangeOf(next.volume),
+          kwDifficulty: rangeOf(next.difficulty),
+          kwCpc: rangeOf(next.cpc),
+          kwWords: rangeOf(next.words),
+          kwIntent: choiceOf(next.intent),
+          kwFrom: choiceOf(next.source),
+          kwOrder: next.order?.kind === 'choice' ? next.order.values[0] : undefined,
+        })
+      }}
+      total={filtered(search) ? total : undefined}
+      text={filterText(t, format)}
+    />
+  )
+}

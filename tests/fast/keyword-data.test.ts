@@ -107,8 +107,9 @@ function organicRows(depth = 10) {
     rank_group: i + 1,
     rank_absolute: i + 2,
     url: 'https://pages.example/item/' + String(i + 1),
-    title: 'raw-secret',
-    description: 'keyword from another task',
+    // Public provider text: titles of the first 20 results and page 1 keep it.
+    title: 'Provider title ' + String(i + 1),
+    description: 'Provider snippet',
   }))
 }
 function results(items: Row[] = organicRows()) {
@@ -411,11 +412,14 @@ await test('tracking accepts only a complete verified organic order and safely r
   assert.deepEqual(ranking.results[4], {
     organic: 5,
     absolute: 6,
-    title: null,
+    title: 'Provider title 5',
     url: 'https://shop.example/shop',
   })
+  // Titles stop after position 20.
+  assert.equal(ranking.results[19]?.title, 'Provider title 20')
+  assert.equal(ranking.results[20]?.title, null)
   assert.equal(ranking.results[99]?.absolute, 101)
-  assert.doesNotMatch(JSON.stringify(result), /raw-secret|private|details|Testbegriff|another task/)
+  assert.doesNotMatch(JSON.stringify(result), /raw-secret|private|details|Testbegriff/)
 })
 
 await test('a capped, contiguous search page proves only its organic depth', async () => {
@@ -453,6 +457,107 @@ await test('a capped, contiguous search page proves only its organic depth', asy
     assert.notEqual(missing.state, 'complete')
     assert.equal(missing.serp, undefined)
   }
+})
+
+await test('a deep search that ends early is checked to the ordered depth', async () => {
+  // The live case: 27 organic results on three of ten ordered pages.
+  const { get, poll } = await order({ ...serp, depth: 100 })
+  const rows = organicRows(27).map((item, i) => ({
+    ...item,
+    page: Math.floor(i / 10) + 1,
+    domain: 'pages.example',
+  }))
+  const ended = first((await poll(get({ ...results(rows), pages_count: 3 }))).items)
+  assert.equal(ended.state, 'complete')
+  assert.deepEqual([ended.serp?.depth, ended.serp?.ended, ended.serp?.results.length], [100, true, 27])
+  assert.ok(Results.safeParse(ended.serp).success)
+  // All ten pages crawled, or a missing page: no proof of the end.
+  for (const value of [
+    { ...results(rows), pages_count: 10 },
+    { ...results(rows.slice(0, 20)), pages_count: 3 },
+  ]) {
+    const item = first((await poll(get(value))).items)
+    assert.notEqual(item.state, 'complete')
+    assert.equal(item.serp?.ended, undefined)
+  }
+})
+
+await test('one purchase keeps every element type, feature hosts and page 1', async () => {
+  const { get, poll } = await order()
+  const rows = organicRows(10).map((item) => ({ ...item, page: 1, domain: 'pages.example' }))
+  const value = {
+    ...results([
+      {
+        type: 'ai_overview',
+        rank_absolute: 1,
+        page: 1,
+        references: [
+          { domain: 'rival.example', url: 'https://rival.example/a' },
+          { domain: 'own.example', url: 'https://own.example/b' },
+        ],
+      },
+      {
+        type: 'featured_snippet',
+        rank_absolute: 2,
+        page: 1,
+        domain: 'rival.example',
+        url: 'https://rival.example/snippet',
+        title: 'Snippet title',
+        description: 'x'.repeat(400),
+      },
+      {
+        type: 'local_pack',
+        rank_absolute: 3,
+        page: 1,
+        domain: 'maps.example',
+        url: 'https://maps.example/',
+      },
+      { type: 'unknown_widget', rank_absolute: 4, page: 1 },
+      ...rows.map((row, i) => ({ ...row, rank_absolute: i + 5, links: i === 0 ? [{}] : undefined })),
+      { type: 'people_also_ask', rank_absolute: 15, page: 2 },
+    ]),
+    item_types: [
+      'ai_overview',
+      'featured_snippet',
+      'local_pack',
+      'organic',
+      'people_also_ask',
+      'unknown_widget',
+    ],
+  }
+  const item = first((await poll(get(value))).items)
+  const serp = Results.parse(item.serp)
+  assert.deepEqual(serp.types, [
+    'ai_overview',
+    'featured_snippet',
+    'people_also_ask',
+    'local_pack',
+    'sitelinks',
+  ])
+  assert.deepEqual(serp.hosts, {
+    ai: ['rival.example', 'own.example'],
+    snippet: ['rival.example'],
+    local: ['maps.example'],
+  })
+  // Page 1 in order, the page-2 element left out, texts cut to 300 characters.
+  assert.deepEqual(
+    serp.page?.map((e) => [e.type, e.absolute, e.organic]),
+    [
+      ['ai_overview', 1, null],
+      ['featured_snippet', 2, null],
+      ['local_pack', 3, null],
+      ['unknown_widget', 4, null],
+      ...rows.map((_, i) => ['organic', i + 5, i + 1]),
+    ],
+  )
+  assert.equal(serp.page?.[1]?.text?.length, 300)
+  assert.equal(serp.page?.[1]?.host, 'rival.example')
+  assert.equal(serp.page?.[4]?.title, 'Provider title 1')
+  // A type list without known features is a known empty page. Without a
+  // type list and without a known type the page stays unknown.
+  const only = { ...results(rows), item_types: ['organic'] }
+  assert.deepEqual(Results.parse(first((await poll(get(only))).items).serp).types, [])
+  assert.equal(Results.parse(first((await poll(get(results(rows)))).items).serp).types, undefined)
 })
 
 await test('SERP never persists a shortened or gapped ranking as a loss', async () => {

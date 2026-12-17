@@ -164,6 +164,11 @@ await test('overlap only prompts a review with comparable drops for both this UR
     recommendation({ ...target, issues: ['description_missing'] }, active).reason,
     'description_missing',
   )
+  // Notices are hints: they neither replace the merge review nor become the reason.
+  assert.equal(
+    recommendation({ ...target, issues: ['canonical_missing', 'links_weak'] }, active).action,
+    'ctMerge',
+  )
   const missing = {
     ...target,
     issues: ['http_error'] as PageInsight['issues'],

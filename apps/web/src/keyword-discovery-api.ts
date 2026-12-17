@@ -3,26 +3,33 @@ import type { z } from 'zod'
 import { Problem, type Site } from '@crawlfoundry/contracts/access'
 import type { KeywordDiscoveryApi } from '@crawlfoundry/server/keyword-discovery'
 import {
+  CandidateDetail,
   CandidatePage,
+  CompetitorSuggestions,
+  DeletedRun,
   DiscoveryBudget,
   DiscoveryOrder,
   DiscoveryOrders,
+  DiscoveryPrice,
   DiscoveryQuote,
+  DiscoveryReceipt,
   FanoutMatrix,
   FanoutModels,
   LiveSuggestions,
   RunList,
   RunSummary,
   SavedCandidates,
+  SearchConsoleStarts,
   Topics,
   CandidateQuery,
   type ConfirmDiscovery,
   type CreateRun,
   type ExtendRun,
   type LiveSuggest,
+  RunListQuery,
+  PriceDiscovery,
   QuoteDiscovery,
   type SaveCandidates,
-  type SetDiscoveryBudget,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { read, RequestError } from './api.ts'
 
@@ -38,9 +45,17 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
   const runs = route.runs[':number']
   return {
     list: (signal: AbortSignal) => read(route.runs.$get({ param }, { init: { signal } }), RunList),
+    // One page of runs, newest first, with total.
+    listPage: (json: RunListQuery, signal: AbortSignal) =>
+      read(
+        route.runs.list.$post({ param, json: RunListQuery.parse(json) }, { init: { signal } }),
+        RunList,
+      ),
     create: (json: CreateRun) => read(route.runs.$post({ param, json }), RunSummary),
     get: (number: number, signal: AbortSignal) =>
       read(runs.$get({ param: runParam(number) }, { init: { signal } }), RunSummary),
+    // Deletes a run. A run with open orders or an open hold answers 409.
+    remove: (number: number) => read(runs.$delete({ param: runParam(number) }), DeletedRun),
     extend: (number: number, json: ExtendRun) =>
       read(runs.seeds.$post({ param: runParam(number), json }), RunSummary),
     candidates: (number: number, json: z.input<typeof CandidateQuery>, signal: AbortSignal) =>
@@ -50,6 +65,12 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
           { init: { signal } },
         ),
         CandidatePage,
+      ),
+    // Position history and related candidates of one candidate. Free.
+    detail: (number: number, key: string, signal: AbortSignal) =>
+      read(
+        runs.detail.$post({ param: runParam(number), json: { key } }, { init: { signal } }),
+        CandidateDetail,
       ),
     topics: (number: number, signal: AbortSignal) =>
       read(runs.topics.$get({ param: runParam(number) }, { init: { signal } }), Topics),
@@ -62,6 +83,20 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
         runs.quotes.$post({ param: runParam(number), json: QuoteDiscovery.parse(json) }),
         DiscoveryQuote,
       ),
+    // Highest competitor price before a domain is chosen. Creates no offer.
+    price: (number: number, json: z.input<typeof PriceDiscovery>, signal: AbortSignal) =>
+      read(
+        runs.price.$post(
+          { param: runParam(number), json: PriceDiscovery.parse(json) },
+          { init: { signal } },
+        ),
+        DiscoveryPrice,
+      ),
+    receipt: (number: number, id: string, signal: AbortSignal) =>
+      read(
+        runs.orders[':id'].receipt.$get({ param: { ...runParam(number), id } }, { init: { signal } }),
+        DiscoveryReceipt,
+      ),
     // The key stays the same when the person retries the same confirmation.
     confirm: (number: number, json: ConfirmDiscovery, key: string) =>
       read(
@@ -72,9 +107,13 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
       read(runs.orders.$get({ param: runParam(number) }, { init: { signal } }), DiscoveryOrders),
     models: (signal: AbortSignal) =>
       read(route['fanout-models'].$get({ param }, { init: { signal } }), FanoutModels),
+    // Free starting points and competitor suggestions from stored data.
+    starts: (signal: AbortSignal) =>
+      read(route['search-console'].$get({ param }, { init: { signal } }), SearchConsoleStarts),
+    competitors: (signal: AbortSignal) =>
+      read(route.competitors.$get({ param }, { init: { signal } }), CompetitorSuggestions),
     budget: (signal: AbortSignal) =>
       read(route.budget.$get({ param }, { init: { signal } }), DiscoveryBudget),
-    setBudget: (json: SetDiscoveryBudget) => read(route.budget.$put({ param, json }), DiscoveryBudget),
     suggest: (json: LiveSuggest, signal: AbortSignal) =>
       read(route.suggest.$post({ param, json }, { init: { signal } }), LiveSuggestions),
     // CSV text of the filtered run, every page, in the chosen order.

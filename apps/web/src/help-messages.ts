@@ -17,10 +17,10 @@ export const helpMessages = {
     'Wähle eine Organisation oder sieh alle Websites, auf die du Zugriff hast.',
     'Choose one organization or see all the websites you can access.',
   ],
-  hpDashTabs: ['Drei Blickwinkel', 'Three views'],
+  hpDashTabs: ['Ansicht wechseln', 'Switch views'],
   hpDashTabsText: [
-    '„Websites“ zeigt die Entwicklung. „Aufträge“ führt zu den einzelnen Läufen. „Dienste“ ordnet die Aufträge nach Website und Werkzeug.',
-    'Websites shows trends. Jobs leads to individual runs. Services groups jobs by website and tool.',
+    '„Websites“ zeigt die Entwicklung. „Dienste“ ordnet die Aufträge nach Website und Werkzeug. Unter „Aufträge“ trennst du laufende und geplante Aufträge.',
+    'Websites shows trends. Services groups jobs by website and tool. Under Jobs you switch between running and scheduled jobs.',
   ],
   hpMetrics: ['Datenquelle wechseln', 'Switch data sources'],
   hpMetricsText: [
@@ -174,18 +174,18 @@ export const helpMessages = {
   ],
   hpKeyword: ['Mit einem Thema beginnen', 'Start with a topic'],
   hpKeywordText: [
-    'Gib einen Suchbegriff oder ein Thema ein. Prüfe vor einem Abruf den gewählten Modus und die angezeigten Kosten.',
-    'Enter a search term or topic. Check the selected mode and any displayed cost before fetching results.',
+    'Gib einen Suchbegriff ein. Kostenlose Quellen liefern sofort Ergebnisse, ab drei Zeichen erscheinen Vorschläge.',
+    'Enter a search term. Free sources return results at once, suggestions appear from three characters.',
   ],
-  hpModes: ['Art der Recherche', 'Choose a research mode'],
+  hpModes: ['Quellen und Preise', 'Sources and prices'],
   hpModesText: [
-    'Wechsle zwischen passenden Keywords, Fragen und Themen. Die Auswahl bestimmt, wie die Ergebnisse aufbereitet werden.',
-    'Switch between related keywords, questions and topics to change how results are presented.',
+    'Kostenlose Quellen laufen sofort. Kennzahlen, Verwandte, Wettbewerber und KI-Suchen kaufst du einzeln, der Preis steht am Knopf.',
+    'Free sources run at once. Metrics, related keywords, competitors and AI searches are bought one by one, the price is on the button.',
   ],
-  hpTry: ['Beispiel ausprobieren', 'Try an example'],
+  hpTry: ['Keyword ansehen', 'Inspect a keyword'],
   hpTryText: [
-    'Öffne einen der vorbereiteten Begriffe, um die Ergebnisansicht kennenzulernen.',
-    'Open one of the prepared terms to explore the results view.',
+    'Öffne ein Keyword für Nachfrage, deine Position und verwandte Begriffe.',
+    'Open a keyword for demand, your position and related terms.',
   ],
   hpLists: ['Liste wählen', 'Choose a list'],
   hpListsText: [
