@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { DomainReport } from '@crawlfoundry/contracts/domain-report'
-import type { LinkReport } from '@crawlfoundry/contracts/link-report'
+import type { AnyLinkReport, LinkReport } from '@crawlfoundry/contracts/link-report'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type {
   AnalysisModule,
@@ -211,8 +211,18 @@ export function pageRows(figures: Figures | undefined) {
   return report?.rows ?? []
 }
 
+// One market module to buy. A link gap also names the rival whose links the domain lacks.
+export type Line = { domain: string; module: AnalysisModule; rival?: string | undefined }
+export type Gap = { domain: string; rival: string }
+
 // Binding maximum per module, previewed without an offer.
-export function usePrices(domains: string[], market: Market, period: { from: string }, enabled = true) {
+export function usePrices(
+  domains: string[],
+  gaps: Gap[],
+  market: Market,
+  period: { from: string },
+  enabled = true,
+) {
   const api = usePoolApi()
   const { site, generation } = usePage()
   const { from, to } = marketWindow(period)
@@ -223,31 +233,154 @@ export function usePrices(domains: string[], market: Market, period: { from: str
       site.workspaceId,
       site.accessRevision,
       domains,
+      gaps,
       market,
       from,
       to,
     ],
-    queryFn: ({ signal }) => api.prices({ domains, market, from, to }, signal),
+    queryFn: ({ signal }) => api.prices({ domains, gaps, market, from, to }, signal),
     enabled: enabled && domains.length > 0 && site.canStart,
     ...read,
   })
 }
 export function priceOf(
-  prices: { items: { domain: string; module: AnalysisModule; maximumCents: number }[] } | undefined,
-  lines: { domain: string; module: AnalysisModule }[],
+  prices:
+    | {
+        items: {
+          domain: string
+          module: AnalysisModule
+          rival?: string | undefined
+          maximumCents: number
+        }[]
+      }
+    | undefined,
+  lines: Line[],
 ) {
   let sum = 0
   for (const line of lines) {
-    const item = prices?.items.find((p) => p.domain === line.domain && p.module === line.module)
+    const item = prices?.items.find(
+      (p) => p.domain === line.domain && p.module === line.module && p.rival === line.rival,
+    )
     if (!item) return undefined
     sum += item.maximumCents
   }
   return sum
 }
 
+// Saved link gaps of a domain: the newest module per rival inside the period window.
+export type LinkGap = Extract<AnyLinkReport, { type: 'linkGap' }>
+export function useLinkGaps(
+  domain: string | undefined,
+  market: Market,
+  period: { from: string },
+  enabled = true,
+) {
+  const { client, site, generation } = usePage()
+  const { from, to } = marketWindow(period)
+  const query = useQuery({
+    queryKey: [
+      'competitor-gaps',
+      generation,
+      site.workspaceId,
+      site.accessRevision,
+      domain,
+      market,
+      from,
+      to,
+    ],
+    enabled: enabled && !!domain && !!site.modules?.includes('backlinks'),
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const kind = 'linkReport' as const
+      const index = await client.browse(
+        { kind, domain, market, from, to, page: 1, reportType: 'linkGap' },
+        signal,
+      )
+      if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+      const newest = index.items
+        .filter((item) => item.kind === kind && item.reportType === 'linkGap')
+        .toSorted(
+          (x, y) =>
+            (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') || y.updatedAt - x.updatedAt,
+        )
+        .slice(0, 20)
+      const gaps = new Map<string, { date: string; report: LinkGap }>()
+      for (const item of newest) {
+        const id = DocumentId.parse(item.id)
+        const doc = await client.document(kind, id, signal)
+        const body = reportBody(doc, site.workspaceId, id, 'linkGap', {
+          domain: domain!,
+          market,
+          from,
+          to,
+        })
+        if (!body) throw new RequestError('proxy')
+        const report = body.report
+        if (report.type === 'linkGap' && !gaps.has(report.rival))
+          gaps.set(report.rival, { date: body.date, report })
+      }
+      return gaps
+    },
+  })
+  return { gaps: query.data ?? new Map<string, { date: string; report: LinkGap }>(), query }
+}
+
 // The modules a domain lacks in the period window.
-export function missing(figures: Figures | undefined, modules: readonly AnalysisModule[]) {
+export function missing(
+  figures: Figures | undefined,
+  modules: readonly Exclude<AnalysisModule, 'linkGap'>[],
+) {
   return modules.filter((m) =>
     m === 'totals' ? !figures?.totals : m === 'linkTotals' ? !figures?.links : !figures?.pages,
   )
+}
+
+// Numbers in the language of the interface.
+export function formats(locale: string, eurPerUsd: string | null) {
+  const int = (v: number | null | undefined) => (v == null ? '–' : Math.round(v).toLocaleString(locale))
+  const dec = (v: number | null | undefined, digits = 1) =>
+    v == null
+      ? '–'
+      : v.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  // From ten thousand in thousands with the unit of the language, as "27,2 Tsd.".
+  const thousand = locale.startsWith('de') ? '\u00a0Tsd.' : 'k'
+  const short = (v: number, options: Intl.NumberFormatOptions = {}) => {
+    if (Math.abs(v) < 1e4)
+      return new Intl.NumberFormat(locale, { maximumFractionDigits: 0, ...options }).format(v)
+    const huge = Math.abs(v) >= 1e6
+    const parts = new Intl.NumberFormat(locale, {
+      ...options,
+      maximumFractionDigits: 1,
+      minimumFractionDigits: 0,
+    }).formatToParts(huge ? v / 1e6 : v / 1e3)
+    const last = parts.findLastIndex((p) => p.type === 'integer' || p.type === 'fraction')
+    const unit = huge ? (locale.startsWith('de') ? '\u00a0Mio.' : 'M') : thousand
+    return parts.map((p, i) => p.value + (i === last ? unit : '')).join('')
+  }
+  const big = (v: number | null | undefined) => (v == null ? '–' : short(v))
+  const rate = eurPerUsd === null ? null : Number(eurPerUsd)
+  // Supplier values arrive in US dollars. The operator rate shows them in euros.
+  const money = (usd: number | null | undefined) =>
+    usd == null
+      ? '–'
+      : short(usd * (rate ?? 1), { style: 'currency', currency: rate === null ? 'USD' : 'EUR' })
+  const pct = (v: number | null | undefined) => (v == null ? '–' : dec(v) + ' %')
+  const signed = (v: number, digits = 0) =>
+    (v > 0 ? '+' : v < 0 ? '−' : '') + (digits ? dec(Math.abs(v), digits) : int(Math.abs(v)))
+  return { int, dec, big, money, pct, signed, currency: rate === null ? 'USD' : 'EUR' }
+}
+
+// Days of the period over the days of an average month: monthly supplier
+// estimates become an estimated sum of the period.
+export function monthsOf(period: { from: string; to: string }) {
+  const days = (Date.parse(period.to) - Date.parse(period.from)) / 86400000 + 1
+  return Math.max(1, days) / 30.4375
+}
+
+// Authority of the link index on 0 to 100 with a status, as on the backlinks page.
+export function authorityOf(rank: number | null | undefined) {
+  if (rank == null) return undefined
+  const value = Math.round(rank / 10)
+  const tone = value >= 60 ? 'good' : value >= 30 ? 'warn' : 'bad'
+  return { value, tone } as const
 }

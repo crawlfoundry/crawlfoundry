@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { Day } from './analytics.ts'
 import { DomainReport } from './domain-report.ts'
 import { Description, Market } from './keywords.ts'
-import { LinkReport, linkReportScope } from './link-report.ts'
+import { AnyLinkReport, LinkReport, anyLinkReportScope, linkReportScope } from './link-report.ts'
 import { belongsTo } from './market-snapshots.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -18,14 +18,27 @@ export const LinkReportType = z.enum([
   'linkDays',
   'linkChanges',
 ])
-export const DocumentReportType = z.enum([...DomainReportType.options, ...LinkReportType.options])
+// The link gap is bought and stored like a link module, but read on its own.
+export const LinkGapType = z.literal('linkGap')
+export const DocumentReportType = z.enum([
+  ...DomainReportType.options,
+  ...LinkReportType.options,
+  LinkGapType.value,
+])
 export type DocumentReportType = z.infer<typeof DocumentReportType>
-export const MarketReportType = z.enum([...DomainReportType.options, 'paid', ...LinkReportType.options])
+export const MarketReportType = z.enum([
+  ...DomainReportType.options,
+  'paid',
+  ...LinkReportType.options,
+  LinkGapType.value,
+])
 export type MarketReportType = z.infer<typeof MarketReportType>
 
 export const MarketReport = z
   .strictObject({ type: MarketReportType, rival: WebsiteDomain.optional() })
-  .refine((report) => (report.type === 'gap') === (report.rival !== undefined))
+  .refine(
+    (report) => (report.type === 'gap' || report.type === 'linkGap') === (report.rival !== undefined),
+  )
 export type MarketReport = z.infer<typeof MarketReport>
 
 export function isLinkReport(type: string): type is LinkReport['type'] {
@@ -34,8 +47,11 @@ export function isLinkReport(type: string): type is LinkReport['type'] {
 export function isDomainReport(type: string): type is DomainReport['type'] {
   return (DomainReportType.options as readonly string[]).includes(type)
 }
+export function isAnyLinkReport(type: string): type is AnyLinkReport['type'] {
+  return isLinkReport(type) || type === 'linkGap'
+}
 export function reportKind(type: MarketReportType) {
-  return isLinkReport(type) ? ('marketLinks' as const) : ('domainSnapshot' as const)
+  return isAnyLinkReport(type) ? ('marketLinks' as const) : ('domainSnapshot' as const)
 }
 export function reportFits(kind: 'domainSnapshot' | 'marketLinks', report?: MarketReport) {
   return !report || reportKind(report.type) === kind
@@ -56,6 +72,7 @@ export const reportSource = {
   linkHistory: 'Link history',
   linkDays: 'Daily links',
   linkChanges: 'New and lost links',
+  linkGap: 'Link gap',
 } as const satisfies Record<MarketReportType, string>
 
 // Completed calendar months up to the month before `day`.
@@ -119,12 +136,22 @@ const domainValid = (row: Info & { report: DomainReport }) =>
 const linkValid = (row: Info & { report: LinkReport }) =>
   counted(row, row.report.rows) && linkReportScope(row.report, row.domain, row.date)
 
+// Link gap deliveries and documents share the link report kind with a wider report.
+const anyLinkFields = { kind: z.literal('linkReport'), ...info, report: AnyLinkReport }
+const anyLinkValid = (row: Info & { report: AnyLinkReport }) =>
+  counted(row, row.report.rows) && anyLinkReportScope(row.report, row.domain, row.date)
+export const AnyLinkReportDelivery = z.strictObject(anyLinkFields).refine(anyLinkValid)
+export const AnyLinkReportDocument = z
+  .strictObject({ ...anyLinkFields, ...delivery })
+  .refine(anyLinkValid)
+export type AnyLinkReportDocument = z.infer<typeof AnyLinkReportDocument>
+
 // A supplier delivery before publication. Only a purchase can add the marker.
 export const DomainReportDelivery = z.strictObject(domainFields).refine(domainValid)
 export const LinkReportDelivery = z.strictObject(linkFields).refine(linkValid)
 export const MarketReportDelivery = z.discriminatedUnion('kind', [
   DomainReportDelivery,
-  LinkReportDelivery,
+  AnyLinkReportDelivery,
 ])
 export type MarketReportDelivery = z.infer<typeof MarketReportDelivery>
 

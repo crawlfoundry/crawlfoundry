@@ -77,6 +77,8 @@ export const products = {
   // The same series per day, and the links and domains gained and lost per day.
   linkDays: backlinks('timeseries_summary'),
   linkChanges: backlinks('timeseries_new_lost_summary'),
+  // Referring domains of a rival that do not link to the domain.
+  linkGap: backlinks('domain_intersection'),
   relatedKeywords: labs('related_keywords'),
   keywordSuggestions: labs('keyword_suggestions'),
   keywordIdeas: labs('keyword_ideas'),

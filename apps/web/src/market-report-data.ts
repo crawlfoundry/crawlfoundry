@@ -2,12 +2,13 @@ import { ownerOf, sameMarket, type DocumentInfo, type Stored } from '@crawlfound
 import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
 import { rivalLimit, type Market } from '@crawlfoundry/contracts/keywords'
 import {
+  isAnyLinkReport,
   isLinkReport,
   reportKind,
   reportRowLimit,
   type DocumentReportType,
   type DomainReportDocument,
-  type LinkReportDocument,
+  type AnyLinkReportDocument,
   type MarketReport,
   type MarketReportType,
 } from '@crawlfoundry/contracts/market-reports'
@@ -21,7 +22,7 @@ export type ReportType = MarketReportType
 // Paid results arrive as an ordinary domain snapshot. All other modules have their own document.
 export type BodyType = DocumentReportType
 export type ReportRequest = MarketReport
-export type ReportBody = DomainReportDocument | LinkReportDocument
+export type ReportBody = DomainReportDocument | AnyLinkReportDocument
 export type ReportScope = { domain: string; market: Market; from: string; to: string }
 
 export const reportNames = {
@@ -38,6 +39,7 @@ export const reportNames = {
   linkPages: 'mrLinkPages',
   linkDays: 'mrLinkDays',
   linkChanges: 'mrLinkChanges',
+  linkGap: 'mrLinkGap',
 } as const satisfies Record<ReportType, string>
 export const reportHints = {
   totals: 'mrTotalsHint',
@@ -53,12 +55,13 @@ export const reportHints = {
   linkPages: 'mrLinkPagesHint',
   linkDays: 'mrLinkDaysHint',
   linkChanges: 'mrLinkChangesHint',
+  linkGap: 'mrLinkGapHint',
 } as const satisfies Record<ReportType, string>
 
 export const documentKind = (type: ReportType) =>
   type === 'paid'
     ? ('domainSnapshot' as const)
-    : isLinkReport(type)
+    : isAnyLinkReport(type)
       ? ('linkReport' as const)
       : ('domainReport' as const)
 export const sameReport = (a: ReportRequest | undefined, b: ReportRequest | undefined) =>

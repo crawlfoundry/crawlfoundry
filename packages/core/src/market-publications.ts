@@ -6,7 +6,7 @@ import { DocumentId, DomainSnapshot, MarketLinks, SnapshotInfo } from '@crawlfou
 import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import {
   DomainReportDocument,
-  LinkReportDocument,
+  AnyLinkReportDocument,
   MarketReportDelivery,
 } from '@crawlfoundry/contracts/market-reports'
 import { MarketGateway, gatewayReader } from './providers/market-gateway.ts'
@@ -33,7 +33,7 @@ const publication = z
   })
   .refine((value) => !!value.bodies || !!value.gateway)
 type RecordBody = DomainSnapshot | MarketLinks
-type Purchased = RecordBody | DomainReportDocument | LinkReportDocument
+type Purchased = RecordBody | DomainReportDocument | AnyLinkReportDocument
 type Publication = z.infer<typeof publication>
 const metadata = z.object(SnapshotInfo.shape)
 export type Entry = {
@@ -75,7 +75,7 @@ function reportEntry(grant: Entry['grant'], raw: MarketReportDelivery) {
   const body =
     parsed.kind === 'domainReport'
       ? DomainReportDocument.parse({ ...parsed, delivery: 'purchase' })
-      : LinkReportDocument.parse({ ...parsed, delivery: 'purchase' })
+      : AnyLinkReportDocument.parse({ ...parsed, delivery: 'purchase' })
   const serialized = JSON.stringify(body)
   const size = Buffer.byteLength(serialized)
   if (size > 2 * 1024 * 1024) throw new Error('Market report limit exceeded')

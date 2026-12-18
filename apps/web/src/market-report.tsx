@@ -4,7 +4,7 @@ import type { DomainMetrics, DomainReport } from '@crawlfoundry/contracts/domain
 import { rivalLimit, type Market } from '@crawlfoundry/contracts/keywords'
 import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketQuote } from '@crawlfoundry/contracts/market-orders'
-import type { LinkReport } from '@crawlfoundry/contracts/link-report'
+import type { AnyLinkReport } from '@crawlfoundry/contracts/link-report'
 import {
   Badge,
   Button,
@@ -62,7 +62,7 @@ import type { TableLabel } from './market-report-messages.ts'
 import type { Locale, Translate } from './messages.ts'
 
 type Target = { domain: string; market: Market }
-type Report = DomainReport | LinkReport
+type Report = DomainReport | AnyLinkReport
 type Only<T extends Report['type']> = Extract<Report, { type: T }>
 
 const count = (value: number | undefined, locale: Locale) =>

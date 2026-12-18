@@ -1,26 +1,38 @@
 import { useState } from 'react'
-import { Button, Loading, Notice, PageHeader, Table } from '@crawlfoundry/ui'
+import { Button, Loading, Notice, PageHeader, Segments, Table } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { linkRow, missing, pageRows, totalsRow, useDuel, type Side } from './competitors-data.ts'
+import {
+  authorityOf,
+  linkRow,
+  missing,
+  pageRows,
+  shortHost,
+  totalsRow,
+  useDuel,
+  type Line,
+  type Side,
+} from './competitors-data.ts'
 import { Glyph, LineChart, Mark, Meter } from './competitors-chart.tsx'
 import {
-  BandBar,
-  BandLegend,
+  Authority,
   Card,
   DomainName,
   FetchButton,
+  dayList,
   latestOf,
-  pct,
+  seriesOf,
   usePriceText,
   useSpan,
+  type Metric,
   type Shared,
 } from './competitors.tsx'
 
-// Two domains of the pool against each other. The pair lives in the address.
+// Two domains of the pool against each other. The pair lives in the address and
+// the own website always stands on the left.
 export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string }) {
-  const { t, locale, search, go, path } = usePage()
+  const { t, search, go, path } = usePage()
   const span = useSpan()
   const duel = useDuel(shared.r, a, b)
   const ia = shared.data.hosts.findIndex((h) => h.host === a)
@@ -29,13 +41,16 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
   const valid = ia >= 0 && ib >= 0 && ia !== ib
   const A = valid ? shared.sides[ia]! : undefined
   const B = valid ? shared.sides[ib]! : undefined
-  const lines = valid
-    ? [a, b].flatMap((domain) =>
-        missing(shared.figures.get(domain), ['totals', 'linkTotals', 'pages']).map((module) => ({
-          domain,
-          module,
-        })),
-      )
+  const lines: Line[] = valid
+    ? [
+        ...[a, b].flatMap((domain) =>
+          missing(shared.figures.get(domain), ['totals', 'linkTotals', 'pages']).map((module) => ({
+            domain,
+            module,
+          })),
+        ),
+        ...(shared.gaps.has(b) ? [] : [{ domain: a, module: 'linkGap' as const, rival: b }]),
+      ]
     : []
   const price = usePriceText(shared, lines)
   return (
@@ -52,7 +67,7 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
           B && (
             <span className="ca-pair">
               <DomainName side={A} />
-              <span className="ca-vs">vs</span>
+              <span className="ca-vs">{t('caVersus')}</span>
               <DomainName side={B} />
             </span>
           )
@@ -88,22 +103,23 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
       ) : !duel.data ? (
         <Loading label={t('loading')} />
       ) : (
-        <DuelBody
-          shared={shared}
-          A={A}
-          B={B}
-          ia={ia}
-          ib={ib}
-          data={duel.data}
-          span={span}
-          locale={locale}
-        />
+        <DuelBody shared={shared} A={A} B={B} ia={ia} ib={ib} data={duel.data} span={span} />
       )}
     </>
   )
 }
 
 type DuelData = NonNullable<ReturnType<typeof useDuel>['data']>
+type Row = {
+  label: string
+  note: string
+  a: number | null | undefined
+  b: number | null | undefined
+  text: (v: number) => string
+  // Smaller is better: positions and lost keywords.
+  low?: boolean
+}
+
 function DuelBody({
   shared,
   A,
@@ -112,7 +128,6 @@ function DuelBody({
   ib,
   data,
   span,
-  locale,
 }: {
   shared: Shared
   A: Side
@@ -121,9 +136,9 @@ function DuelBody({
   ib: number
   data: DuelData
   span: string
-  locale: string
 }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
+  const { fmt } = shared
   const ha = shared.data.hosts[ia]!
   const hb = shared.data.hosts[ib]!
   const la = latestOf(shared.timeline, A)
@@ -132,183 +147,183 @@ function DuelBody({
   const tb = totalsRow(shared.figures.get(B.host))
   const ka = linkRow(shared.figures.get(A.host))
   const kb = linkRow(shared.figures.get(B.host))
-  const n = (v: number | null | undefined) => (v == null ? '–' : Math.round(v).toLocaleString(locale))
-  type Row = {
-    label: string
-    a: number | null | undefined
-    b: number | null | undefined
-    text: (v: number) => string
-    low?: boolean
-    note?: string
-  }
+  const cited = (i: number) =>
+    shared.data.answers.total
+      ? shared.data.answers.models.reduce((sum, m) => sum + (m.cited[i] ?? 0), 0)
+      : null
+  const sum = (v: number | undefined) => (v == null ? undefined : v * shared.months)
+  const now = t('caNow')
+  const inSpan = t('caIn', { span })
+  const sumSpan = t('caSumIn', { span })
   const rows: Row[] = [
-    { label: t('caKeywordsCol'), a: ha.keywords, b: hb.keywords, text: n },
-    { label: t('caTop3'), a: ha.top3, b: hb.top3, text: n },
-    { label: t('caTop10'), a: ha.top10, b: hb.top10, text: n },
-    { label: t('caVisibility'), a: la?.visibility, b: lb?.visibility, text: (v) => pct(v, locale) },
+    { label: t('caVisibility'), note: now, a: la?.visibility, b: lb?.visibility, text: fmt.pct },
+    { label: t('caTop10'), note: now, a: ha.top10, b: hb.top10, text: fmt.int },
+    { label: t('caTop3'), note: now, a: ha.top3, b: hb.top3, text: fmt.int },
+    { label: t('caNewTop10'), note: inSpan, a: ha.entered, b: hb.entered, text: fmt.int },
+    { label: t('caLostTop10'), note: inSpan, a: ha.left, b: hb.left, text: fmt.int, low: true },
     {
       label: t('caAvg'),
+      note: now,
       a: la?.averagePosition,
       b: lb?.averagePosition,
-      text: (v) => v.toFixed(1),
+      text: (v) => fmt.dec(v),
       low: true,
     },
+    { label: t('caAiMentions'), note: inSpan, a: cited(ia), b: cited(ib), text: fmt.int },
     {
-      label: t('caWon'),
-      a: ha.entered,
-      b: hb.entered,
-      text: (v) => '+' + n(v),
-      note: t('caIn', { span }),
+      label: t('caTraffic'),
+      note: sumSpan,
+      a: sum(ta?.organic?.traffic),
+      b: sum(tb?.organic?.traffic),
+      text: fmt.big,
     },
     {
-      label: t('caLost'),
-      a: ha.left,
-      b: hb.left,
-      text: (v) => (v ? '−' + n(v) : '0'),
-      low: true,
-      note: t('caIn', { span }),
+      label: t('caValue'),
+      note: sumSpan,
+      a: sum(ta?.organic?.trafficValueUsd),
+      b: sum(tb?.organic?.trafficValueUsd),
+      text: fmt.money,
     },
-    ...(ta || tb
-      ? [
-          {
-            label: t('caTraffic'),
-            a: ta?.organic?.traffic,
-            b: tb?.organic?.traffic,
-            text: n,
-            note: t('caTrafficNote'),
-          },
-          {
-            label: t('caValue'),
-            a: ta?.organic?.trafficValueUsd,
-            b: tb?.organic?.trafficValueUsd,
-            text: (v: number) => n(v) + ' USD',
-          },
-        ]
-      : []),
-    ...(ka || kb
-      ? [
-          { label: t('caAuthority'), a: ka?.rank, b: kb?.rank, text: n },
-          { label: t('caDomains'), a: ka?.domains, b: kb?.domains, text: n },
-        ]
-      : []),
+    {
+      label: t('caKeywordsMarket'),
+      note: now,
+      a: ta?.organic?.keywords,
+      b: tb?.organic?.keywords,
+      text: fmt.big,
+    },
+    { label: t('caDomainsShort'), note: now, a: ka?.domains, b: kb?.domains, text: fmt.big },
+    {
+      label: t('caAuthority'),
+      note: t('caScale'),
+      a: authorityOf(ka?.rank)?.value,
+      b: authorityOf(kb?.rank)?.value,
+      text: fmt.int,
+    },
   ]
-  const both = data.points.filter((p) => p.a !== null && p.b !== null)
   const winsA = data.points.filter((p) => (p.a ?? 999) < (p.b ?? 999)).length
   const winsB = data.points.filter((p) => (p.b ?? 999) < (p.a ?? 999)).length
-  const beats = data.points.filter((p) => p.b !== null && (p.a ?? 999) > p.b).slice(0, 8)
-  const timeline = shared.timeline
-  const days = [...new Set((timeline?.own.points ?? []).map((p) => p.day))].sort()
-  const series = (side: Side) => {
-    const s = side.own ? timeline?.own : timeline?.items.find((i) => i.host === side.host)
-    const byDay = new Map((s?.points ?? []).map((p) => [p.day, p.sample ? p.visibility : null]))
-    return days.map((d) => byDay.get(d) ?? null)
-  }
-  const pages = pageRows(shared.figures.get(B.host)).slice(0, 8)
-  const pageLines = missing(shared.figures.get(B.host), ['pages']).map((module) => ({
-    domain: B.host,
-    module,
-  }))
-  const models = shared.data.answers.models
+  const both = data.points.filter((p) => p.a !== null && p.b !== null)
+  const beats = data.points.filter((p) => p.b !== null && (p.a ?? 999) > p.b).slice(0, 5)
+  const beatsTotal = data.points.filter((p) => p.b !== null && (p.a ?? 999) > p.b).length
+  const nameA = A.own ? t('caYou') : shortHost(A.host)
+  const nameB = shortHost(B.host)
   return (
     <>
       <div className="ca-duel-top">
         <Card
           title={t('caPair')}
-          note={t('caPairWins', { a: A.host, b: B.host, wa: n(winsA), wb: n(winsB) })}
+          note={t('caPairNote')}
+          tools={
+            <span className="ca-pair-score">
+              <span className={'ca-score ' + A.tone}>
+                <Mark side={A} />
+                {t('caAheadCount', { count: fmt.int(winsA), name: nameA })}
+              </span>
+              <span className={'ca-score ' + B.tone}>
+                <Mark side={B} />
+                {t('caAheadCount', { count: fmt.int(winsB), name: nameB })}
+              </span>
+            </span>
+          }
         >
           <div className="ca-pairs">
             <Table caption={t('caPair')}>
               <tbody>
-                {rows.map((row) => {
-                  // Positions: the better (smaller) one gets the longer bar.
-                  const position = row.label === t('caAvg')
-                  const bar = (v: number | null | undefined) => (v == null ? 0 : position ? 101 - v : v)
-                  const max = Math.max(bar(row.a), bar(row.b)) || 1
-                  const better =
-                    row.a == null || row.b == null || row.a === row.b
-                      ? undefined
-                      : row.a < row.b === !!row.low
-                        ? 'a'
-                        : 'b'
-                  return (
-                    <tr key={row.label}>
-                      <td className={'ca-pair-val a' + (better === 'a' ? ' lead' : '')}>
-                        {row.a == null ? '–' : row.text(row.a)}
-                      </td>
-                      <td className="ca-pair-bar a">
-                        <Meter flip parts={[{ share: bar(row.a) / max, color: A.color }]} />
-                      </td>
-                      <th scope="row">
-                        {row.label}
-                        {row.note && <small>{row.note}</small>}
-                      </th>
-                      <td className="ca-pair-bar b">
-                        <Meter parts={[{ share: bar(row.b) / max, color: B.color }]} />
-                      </td>
-                      <td className={'ca-pair-val b' + (better === 'b' ? ' lead' : '')}>
-                        {row.b == null ? '–' : row.text(row.b)}
-                      </td>
-                    </tr>
-                  )
-                })}
+                {rows.map((row) => (
+                  <PairRow key={row.label} row={row} A={A} B={B} nameA={nameA} nameB={nameB} />
+                ))}
               </tbody>
             </Table>
           </div>
         </Card>
-        <Card title={t('caField')} note={t('caShared', { count: n(both.length) })}>
+        <Card
+          title={t('caField')}
+          note={t('caShared', { count: fmt.int(both.length) })}
+          foot={
+            <span className="ca-legend">
+              <span>
+                <Mark side={A} /> {t('caLeadTo', { domain: nameA })}
+              </span>
+              <span>
+                <Mark side={B} /> {t('caLeadTo', { domain: nameB })}
+              </span>
+              <span className="ca-grow" />
+              <span>{t('caFieldMissing')}</span>
+            </span>
+          }
+        >
           <Field A={A} B={B} points={data.points} />
-          <p className="ca-foot">{t('caFieldNote', { a: A.host })}</p>
         </Card>
       </div>
       <div className="ca-cards">
-        <Card title={t('caHistory')} note={t('caVisibility')}>
-          {timeline ? (
-            <LineChart
-              days={days}
-              lines={[
-                { key: A.host, side: A, values: series(A) },
-                { key: B.host, side: B, values: series(B) },
-              ]}
-              format={(v) => pct(v, locale)}
-              dayText={(d) => formatDay(d, locale as 'de', false)}
-              height={150}
-              label={t('caHistory')}
-            />
-          ) : (
-            <Loading label={t('loading')} />
-          )}
+        <DuelHistory shared={shared} A={A} B={B} />
+        <Card
+          title={t('caDistribution')}
+          note={t('caShareAsOf', {
+            date: shared.data.day ? formatDay(shared.data.day, locale, false) : '–',
+          })}
+          foot={
+            <span className="ca-legend">
+              <span>
+                <Mark side={A} /> {nameA} · {t('caKeywordCount', { count: fmt.int(ha.keywords) })}
+              </span>
+              <span>
+                <Mark side={B} /> {nameB} · {t('caKeywordCount', { count: fmt.int(hb.keywords) })}
+              </span>
+            </span>
+          }
+        >
+          <MirrorBands A={A} B={B} a={ha.bands} b={hb.bands} fmt={fmt} />
         </Card>
-        <Card title={t('caDistribution')} note={<BandLegend />}>
-          <ul className="ca-rows">
-            {[
-              [A, ha],
-              [B, hb],
-            ].map(([side, host]) => (
-              <li key={(side as Side).host} className={(side as Side).own ? 'own' : undefined}>
-                <DomainName side={side as Side} />
-                <BandBar host={host as typeof ha} side={side as Side} />
-                <b>{n((host as typeof ha).keywords)}</b>
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <Card title={t('caLeads')} note={t('caLeadsCount', { count: n(data.changes) })}>
+        <Card
+          title={t('caLeads')}
+          note={`${nameA} · ${nameB} · ${t('caIn', { span })}`}
+          foot={
+            <span className="ca-legend">
+              <span>
+                {t('caLeadsFoot', { count: fmt.int(data.changes), shown: data.recent.length })}
+              </span>
+            </span>
+          }
+        >
           {data.recent.length ? (
-            <ul className="ca-list">
-              {data.recent.map((r) => {
-                const side = r.leader === 'a' ? A : B
-                return (
-                  <li key={r.phrase + r.day}>
-                    <bdi className="ca-truncate">{r.phrase}</bdi>
-                    <span className="ca-lead">
-                      <Mark side={side} />
-                      {t('caLeadTo', { domain: side.own ? t('caYou') : side.host })}
-                    </span>
-                    <span className="sub">{formatDay(r.day, locale as 'de', false)}</span>
-                  </li>
-                )
-              })}
-            </ul>
+            <div className="ca-mini ca-list-table">
+              <Table caption={t('caLeads')}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caKeyword')}</th>
+                    <th scope="col">{nameA}</th>
+                    <th scope="col">{nameB}</th>
+                    <th scope="col">{t('caAhead')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.recent.map((r) => {
+                    const side = r.leader === 'a' ? A : B
+                    return (
+                      <tr key={r.phrase + r.day}>
+                        <th scope="row">
+                          <bdi className="ca-truncate">{r.phrase}</bdi>
+                          <small>{formatDay(r.day, locale, false)}</small>
+                        </th>
+                        <td>
+                          <Rank value={r.a} />
+                        </td>
+                        <td>
+                          <Rank value={r.b} />
+                        </td>
+                        <td>
+                          <span className={'ca-leader ' + (side === A ? 'up' : 'down')}>
+                            <span aria-hidden="true">{side === A ? '▲' : '▼'}</span>
+                            {side === A ? nameA : nameB}
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </Table>
+            </div>
           ) : (
             <Notice icon="info" title={t('caLeadsNone')} />
           )}
@@ -316,85 +331,415 @@ function DuelBody({
       </div>
       <div className="ca-cards">
         <Card
-          title={A.own ? t('caBeats', { domain: B.host }) : t('caBeatsOther', { a: B.host, b: A.host })}
-        >
-          {beats.length ? (
-            <ul className="ca-list">
-              {beats.map((p) => (
-                <li key={p.phrase}>
-                  <bdi className="ca-truncate">{p.phrase}</bdi>
-                  <span className="ca-chips">
-                    <span className={'ca-chip lead ' + B.tone}>{p.b}</span>
-                    <span className="ca-chip muted">{p.a ?? '–'}</span>
-                  </span>
-                  <span className="sub">{p.volume === null ? '–' : n(p.volume)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Notice icon="info" title={t('caBeatsNone', { domain: B.host })} />
-          )}
-        </Card>
-        <Card title={t('caPages', { domain: B.host })}>
-          {pages.length ? (
-            <ul className="ca-list">
-              {pages.map((p) => (
-                <li key={p.url}>
-                  <bdi className="ca-truncate" title={p.url}>
-                    {p.url.replace(/^https?:\/\/[^/]+/, '') || '/'}
-                  </bdi>
-                  <span className="sub">{n(p.organic?.traffic)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : pageLines.length ? (
-            <div className="ca-card-empty">
-              <p className="sub">{t('caEmptyCard')}</p>
-              <FetchButton shared={shared} lines={pageLines} domain={B.host} label={t('caPagesFetch')} />
-            </div>
-          ) : (
-            <Notice icon="info" title={t('caPagesNone')} />
-          )}
-        </Card>
-        <Card
-          title={t('caAiDuel')}
-          note={
-            shared.data.answers.total
-              ? t('caAiNote', { count: n(shared.data.answers.total) })
-              : undefined
+          title={A.own ? t('caBeats', { domain: nameB }) : t('caBeatsOther', { a: nameB, b: nameA })}
+          note={t('caBeatsNote')}
+          foot={
+            <span className="ca-legend">
+              <span>
+                {t('caBeatsFoot', {
+                  count: fmt.int(beatsTotal),
+                  date: shared.data.day ? formatDay(shared.data.day, locale, false) : '–',
+                })}
+              </span>
+            </span>
           }
         >
-          {models.length ? (
-            <div className="ca-mini">
-              <Table caption={t('caAiDuel')}>
+          {beats.length ? (
+            <div className="ca-mini ca-list-table">
+              <Table caption={t('caBeats', { domain: nameB })}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caKeyword')}</th>
+                    <th scope="col" className="number">
+                      {t('caVolume')}
+                    </th>
+                    <th scope="col">{nameA}</th>
+                    <th scope="col">{nameB}</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  {models.map((m) => (
-                    <tr key={m.model}>
+                  {beats.map((p) => (
+                    <tr key={p.phrase}>
                       <th scope="row">
-                        <bdi className="ca-truncate">{m.model}</bdi>
+                        <bdi className="ca-truncate">{p.phrase}</bdi>
                       </th>
-                      {[
-                        [A, m.cited[ia] ?? 0],
-                        [B, m.cited[ib] ?? 0],
-                      ].map(([side, v]) => (
-                        <td key={(side as Side).host} className="number">
-                          <span className="ca-cite">
-                            <Mark side={side as Side} />
-                            {t('caAiCited', { count: n(v as number), total: n(m.answers) })}
-                          </span>
-                        </td>
-                      ))}
+                      <td className="number">{fmt.int(p.volume)}</td>
+                      <td>
+                        <Rank value={p.a} />
+                      </td>
+                      <td>
+                        <Rank value={p.b} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </Table>
             </div>
           ) : (
-            <Notice icon="bot" title={t('caAiNone')} />
+            <Notice icon="info" title={t('caBeatsNone', { domain: nameB })} />
           )}
         </Card>
+        <TopPages shared={shared} B={B} data={data} nameA={nameA} nameB={nameB} />
+        <DuelGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
       </div>
     </>
+  )
+}
+
+// One row of the pair: values beside their bars and the factor of the better side.
+function PairRow({
+  row,
+  A,
+  B,
+  nameA,
+  nameB,
+}: {
+  row: Row
+  A: Side
+  B: Side
+  nameA: string
+  nameB: string
+}) {
+  const { t, locale } = usePage()
+  const { a, b } = row
+  // Positions: the better (smaller) one gets the longer bar.
+  const bar = (v: number | null | undefined) =>
+    v == null ? 0 : row.low && row.label === t('caAvg') ? 101 - v : v
+  const max = Math.max(bar(a), bar(b)) || 1
+  const better = a == null || b == null || a === b ? undefined : a < b === !!row.low ? 'a' : 'b'
+  const factor = (() => {
+    if (a == null || b == null) return undefined
+    if (a === b) return t('caEven')
+    const [good, bad] = better === 'a' ? [a, b] : [b, a]
+    const name = better === 'a' ? nameA : nameB
+    const ratio = row.low ? bad / good : good / bad
+    if (!Number.isFinite(ratio) || bad === 0 || good === 0) return t('caOnly', { name })
+    return '×' + ratio.toLocaleString(locale, { maximumFractionDigits: 1 }) + ' ' + name
+  })()
+  return (
+    <tr>
+      <td className={'ca-pair-val a' + (better === 'a' ? ' lead' : '')}>
+        {a == null ? '–' : row.text(a)}
+      </td>
+      <td className="ca-pair-bar a">
+        <Meter flip parts={[{ share: bar(a) / max, color: A.color }]} />
+      </td>
+      <th scope="row">
+        {row.label}
+        <small>{row.note}</small>
+      </th>
+      <td className="ca-pair-bar b">
+        <Meter parts={[{ share: bar(b) / max, color: B.color }]} />
+      </td>
+      <td className={'ca-pair-val b' + (better === 'b' ? ' lead' : '')}>
+        {b == null ? '–' : row.text(b)}
+      </td>
+      <td className="ca-factor-cell">
+        {factor && (
+          <span className={'ca-factor ' + (better === 'a' ? A.tone : better === 'b' ? B.tone : '')}>
+            {better === 'a' && <span aria-hidden="true">◀ </span>}
+            {factor}
+            {better === 'b' && <span aria-hidden="true"> ▶</span>}
+          </span>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+// A position as a chip in the colour of its rank band, a dashed chip without one.
+function Rank({ value }: { value: number | null }) {
+  if (value === null) return <span className="ca-rankchip none">–</span>
+  const band = value <= 3 ? 1 : value <= 10 ? 2 : value <= 20 ? 3 : value <= 50 ? 4 : 5
+  return <span className={'ca-rankchip r' + band}>{value}</span>
+}
+
+function DuelHistory({ shared, A, B }: { shared: Shared; A: Side; B: Side }) {
+  const { t, locale } = usePage()
+  const [metric, setMetric] = useState<Metric>('visibility')
+  const { fmt } = shared
+  const days = dayList(shared.timeline)
+  const format = (v: number) =>
+    metric === 'visibility' ? fmt.pct(v) : metric === 'top10' ? fmt.int(v) : fmt.dec(v)
+  return (
+    <Card
+      title={t('caHistory')}
+      tools={
+        <Segments
+          label={t('caMetric')}
+          value={metric}
+          options={[
+            { value: 'visibility', label: t('caVisibility') },
+            { value: 'top10', label: t('caTop10') },
+            { value: 'position', label: t('caAvgShort') },
+          ]}
+          change={(next) => setMetric(next)}
+        />
+      }
+      foot={
+        <span className="ca-legend">
+          <span>
+            <Mark side={A} /> {A.own ? t('caYou') : shortHost(A.host)}
+          </span>
+          <span>
+            <Mark side={B} /> {shortHost(B.host)}
+          </span>
+          <span className="ca-grow" />
+          <span>{t('caHistoryFoot')}</span>
+        </span>
+      }
+    >
+      {shared.timeline ? (
+        <LineChart
+          days={days}
+          lines={[
+            { key: A.host, side: A, values: seriesOf(shared.timeline, A, days, metric) },
+            { key: B.host, side: B, values: seriesOf(shared.timeline, B, days, metric) },
+          ]}
+          format={format}
+          dayText={(d) => formatDay(d, locale, false)}
+          invert={metric === 'position'}
+          height={230}
+          width={330}
+          label={t('caHistory')}
+        />
+      ) : (
+        <Loading label={t('loading')} />
+      )}
+    </Card>
+  )
+}
+
+const bandNames = ['1–3', '4–10', '11–20', '21–50', '51–100']
+// Share of each rank band, the left side mirrored against the right.
+function MirrorBands({
+  A,
+  B,
+  a,
+  b,
+  fmt,
+}: {
+  A: Side
+  B: Side
+  a: number[]
+  b: number[]
+  fmt: Shared['fmt']
+}) {
+  const { t } = usePage()
+  const ta = a.reduce((x, y) => x + y, 0)
+  const tb = b.reduce((x, y) => x + y, 0)
+  const share = (v: number, total: number) => (total ? (v / total) * 100 : 0)
+  const max = Math.max(1, ...a.map((v) => share(v, ta)), ...b.map((v) => share(v, tb)))
+  return (
+    <div className="ca-mini ca-mirror">
+      <Table caption={t('caDistribution')}>
+        <thead>
+          <tr>
+            <th scope="col" className="number">
+              {A.own ? t('caYou') : shortHost(A.host)}
+            </th>
+            <th scope="col">
+              <span className="ca-hidden">{A.host}</span>
+            </th>
+            <th scope="col">{t('caBand')}</th>
+            <th scope="col">
+              <span className="ca-hidden">{B.host}</span>
+            </th>
+            <th scope="col">{shortHost(B.host)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bandNames.map((name, i) => (
+            <tr key={name}>
+              <td className="number ca-num">{fmt.int(share(a[i] ?? 0, ta))} %</td>
+              <td className="ca-bar-cell">
+                <Meter flip parts={[{ share: share(a[i] ?? 0, ta) / max, color: A.color }]} />
+              </td>
+              <th scope="row">
+                <span className={'ca-band-chip r' + (i + 1)}>{name}</span>
+              </th>
+              <td className="ca-bar-cell">
+                <Meter parts={[{ share: share(b[i] ?? 0, tb) / max, color: B.color }]} />
+              </td>
+              <td className="ca-num">{fmt.int(share(b[i] ?? 0, tb))} %</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </div>
+  )
+}
+
+// Pages of the rival from the own measurement. The paid page module adds traffic.
+function TopPages({
+  shared,
+  B,
+  data,
+  nameA,
+  nameB,
+}: {
+  shared: Shared
+  B: Side
+  data: DuelData
+  nameA: string
+  nameB: string
+}) {
+  const { t } = usePage()
+  const { fmt } = shared
+  const paid = new Map(pageRows(shared.figures.get(B.host)).map((p) => [stripped(p.url), p]))
+  const lines = missing(shared.figures.get(B.host), ['pages']).map((module) => ({
+    domain: B.host,
+    module,
+  }))
+  const pages = data.pages.slice(0, 5)
+  return (
+    <Card
+      title={t('caPages', { domain: nameB })}
+      note={paid.size ? t('caPagesPaidNote') : t('caPagesNote')}
+      foot={
+        <span className="ca-legend">
+          <span>{t('caPagesFoot', { count: fmt.int(data.pages.length) })}</span>
+          <span className="ca-grow" />
+          {lines.length > 0 && <FetchButton shared={shared} lines={lines} domain={B.host} />}
+        </span>
+      }
+    >
+      {pages.length ? (
+        <div className="ca-mini ca-list-table">
+          <Table caption={t('caPages', { domain: nameB })}>
+            <thead>
+              <tr>
+                <th scope="col">{t('caPage')}</th>
+                <th scope="col" className="number">
+                  {paid.size ? t('caTrafficMonth') : t('caVolume')}
+                </th>
+                <th scope="col">{nameA}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pages.map((p) => {
+                const traffic = paid.get(stripped(p.url))?.organic?.traffic
+                return (
+                  <tr key={p.url}>
+                    <th
+                      scope="row"
+                      title={t('caPageKeywords', { count: fmt.int(p.keywords), best: p.best })}
+                    >
+                      <bdi className="ca-truncate">{pathOf(p.url)}</bdi>
+                    </th>
+                    <td className="number">{fmt.int(paid.size ? traffic : p.volume)}</td>
+                    <td>
+                      <span className={'ca-have ' + (p.shared ? 'yes' : 'no')}>
+                        {p.shared
+                          ? t('caHave', { count: fmt.int(p.shared), total: fmt.int(p.keywords) })
+                          : t('caMissing')}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </Table>
+        </div>
+      ) : (
+        <Notice icon="info" title={t('caPagesNone', { domain: nameB })} />
+      )}
+    </Card>
+  )
+}
+const pathOf = (url: string) => {
+  const path = url.replace(/^https?:\/\/[^/]+/, '') || '/'
+  try {
+    return decodeURI(path)
+  } catch {
+    return path
+  }
+}
+const stripped = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
+
+// Referring domains of the rival that do not link to the left side.
+function DuelGap({
+  shared,
+  A,
+  B,
+  nameA,
+  nameB,
+}: {
+  shared: Shared
+  A: Side
+  B: Side
+  nameA: string
+  nameB: string
+}) {
+  const { t, locale } = usePage()
+  const { fmt } = shared
+  const gap = shared.gaps.get(B.host)
+  const rows = (gap?.report.rows ?? [])
+    .toSorted((x, y) => (y.rank ?? 0) - (x.rank ?? 0) || y.links - x.links)
+    .slice(0, 5)
+  const lines: Line[] = [{ domain: A.host, module: 'linkGap', rival: B.host }]
+  return (
+    <Card
+      title={t('caLinkGap')}
+      note={
+        gap
+          ? t('caAsOf', { date: formatDay(gap.date, locale, false) })
+          : t('caLinkGapDuel', { a: nameA, b: nameB })
+      }
+      foot={
+        <span className="ca-legend">
+          {gap && (
+            <span>
+              {t('caLinkGapDuelFoot', { count: fmt.int(gap.report.rows.length), name: nameA })}
+            </span>
+          )}
+          <span className="ca-grow" />
+          <FetchButton
+            shared={shared}
+            lines={lines}
+            domain={B.host}
+            label={gap ? t('caRefresh') : t('caFetch')}
+          />
+        </span>
+      }
+    >
+      {rows.length ? (
+        <div className="ca-mini ca-list-table">
+          <Table caption={t('caLinkGap')}>
+            <thead>
+              <tr>
+                <th scope="col">{t('caReferrer')}</th>
+                <th scope="col" className="number">
+                  {t('caLinksCount')}
+                </th>
+                <th scope="col" className="number">
+                  {t('caAuthority')}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.domain}>
+                  <th scope="row">
+                    <bdi className="ca-truncate">{row.domain}</bdi>
+                  </th>
+                  <td className="number">{fmt.int(row.links)}</td>
+                  <td className="number">
+                    <Authority value={authorityOf(row.rank)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      ) : (
+        <Notice
+          icon="link"
+          title={t(gap ? 'caLinkGapEmpty' : 'caLinkGapNone')}
+          description={t('caLinkGapDuelText', { a: nameA, b: nameB })}
+        />
+      )}
+    </Card>
   )
 }
 
@@ -410,11 +755,12 @@ function Field({
 }) {
   const { t } = usePage()
   const [hover, setHover] = useState<number>()
-  const size = 220
-  const pad = 22
+  const size = 300
+  const pad = 24
+  const end = size - 8
   // Logarithmic: the first page gets most of the room, a missing side sits on the edge.
   const scale = (v: number | null) =>
-    pad + (Math.log(Math.min(v ?? 101, 101)) / Math.log(101)) * (size - pad - 16)
+    pad + (Math.log(Math.min(v ?? 101, 101)) / Math.log(101)) * (end - pad)
   const shown = points.slice(0, 600)
   const p = hover === undefined ? undefined : shown[hover]
   return (
@@ -425,14 +771,16 @@ function Field({
         aria-label={t('caField')}
         onPointerLeave={() => setHover(undefined)}
       >
-        <line x1={pad} y1={pad} x2={size - 16} y2={size - 16} className="ca-grid" />
-        <rect x={pad} y={pad} width={size - pad - 16} height={size - pad - 16} className="ca-frame" />
+        <path d={`M${pad} ${pad}L${end} ${end}L${end} ${pad}Z`} className="ca-zone b" />
+        <path d={`M${pad} ${pad}L${end} ${end}L${pad} ${end}Z`} className="ca-zone a" />
+        <line x1={pad} y1={pad} x2={end} y2={end} className="ca-grid" />
+        <rect x={pad} y={pad} width={end - pad} height={end - pad} className="ca-frame" />
         {[1, 3, 10, 30, 100].map((v) => (
           <g key={v}>
-            <text x={scale(v)} y={pad - 6} className="ca-tick" textAnchor="middle">
+            <text x={scale(v)} y={pad - 7} className="ca-tick" textAnchor="middle">
               {v}
             </text>
-            <text x={pad - 4} y={scale(v) + 3} className="ca-tick" textAnchor="end">
+            <text x={pad - 5} y={scale(v) + 4} className="ca-tick" textAnchor="end">
               {v}
             </text>
           </g>
@@ -446,20 +794,12 @@ function Field({
                 color={lead.color}
                 x={scale(point.a)}
                 y={scale(point.b)}
-                r={hover === i ? 4.5 : 3}
+                r={hover === i ? 5.5 : 3.8}
               />
             </g>
           )
         })}
       </svg>
-      <div className="ca-field-axes">
-        <span>
-          <Mark side={A} /> <bdi>{A.own ? t('caYou') : A.host}</bdi> →
-        </span>
-        <span>
-          <Mark side={B} /> <bdi>{B.own ? t('caYou') : B.host}</bdi> ↓
-        </span>
-      </div>
       {p && (
         <div className="ca-tip static" role="status">
           <b>{p.phrase}</b>

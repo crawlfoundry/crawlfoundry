@@ -103,3 +103,32 @@ export function linkReportScope(report: LinkReport, domain: string, day: string)
     report.rows.every((row) => belongsTo(new URL(row.url).hostname, domain))
   )
 }
+
+// Link gap: referring domains that link to the rival but not to the domain.
+// A module of its own, kept apart from LinkReport so link evidence lists stay unchanged.
+export const LinkGapReport = z.strictObject({
+  type: z.literal('linkGap'),
+  rival: WebsiteDomain,
+  rows: z.array(live.safeExtend({ domain: WebsiteDomain, spam: spam.optional() })).max(1000),
+})
+export type LinkGapReport = z.infer<typeof LinkGapReport>
+export const AnyLinkReport = z.union([LinkReport, LinkGapReport])
+export type AnyLinkReport = z.infer<typeof AnyLinkReport>
+
+export function linkGapScope(report: LinkGapReport, domain: string, day: string) {
+  return (
+    !belongsTo(report.rival, domain) &&
+    !belongsTo(domain, report.rival) &&
+    report.rows.every(
+      (row) =>
+        (!row.first || row.first <= day) &&
+        !belongsTo(row.domain, domain) &&
+        !belongsTo(row.domain, report.rival),
+    )
+  )
+}
+export function anyLinkReportScope(report: AnyLinkReport, domain: string, day: string) {
+  return report.type === 'linkGap'
+    ? linkGapScope(report, domain, day)
+    : linkReportScope(report, domain, day)
+}

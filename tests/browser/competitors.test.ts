@@ -4,7 +4,7 @@ import { Detail, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
-await test('competitor research verifies suggested overlap and landing pages before selecting keywords for a list', async () => {
+await test('competitor research compares a linked rival and checks landing pages before selecting keywords for a list', async () => {
   await using p = await product()
   const { site, page, dialog, visible, click, accept, screens } = p
   const path = site.origin + '/#/domains?site=' + site.fixture.a
@@ -12,15 +12,10 @@ await test('competitor research verifies suggested overlap and landing pages bef
   page.on('request', (r) => {
     if (r.method() === 'GET' && /\/keywords\/[a-f0-9-]+$/.test(r.url())) details.push(r.url())
   })
-  await page.goto(path)
-  await visible('Beispieldaten · alpenrad.de')
-  await page.getByRole('button', { name: /velo-magazin.de Magazin/ }).click()
-  await accept('Domain einsetzen')
-  const input = page.getByRole('searchbox', { name: /Domain eingeben/ })
-  assert.equal(await input.inputValue(), 'velo-magazin.de')
-  await click('Analysieren')
-  await visible('Keine passenden Suchergebnisse')
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
+  // The pool overview replaced the suggestion cards. A link with rivals keeps
+  // the direct comparison of the domain research.
+  await page.goto(path + '&rivals=velo-magazin.de')
+  await visible('garten.example im Vergleich mit velo-magazin.de')
   assert.equal(details.length, 0)
 
   const owner = await featureClient(site, 'owner')
@@ -100,14 +95,8 @@ await test('competitor research verifies suggested overlap and landing pages bef
     )
   }
 
-  await page.goto(path)
+  await page.goto(path + '&rivals=shop.example')
   await page.reload()
-  const shop = page.getByRole('button', { name: /^shop\.example Bei 3/ })
-  await shop.getByText('2 gemeinsame Keywords').waitFor()
-  await shop.getByText('Bei einem Keyword vor dir').waitFor()
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
-  await screens('competitors-suggestions')
-  await shop.click()
   await visible('garten.example im Vergleich mit shop.example')
   await click('Chancen')
   const ideas = page.getByRole('table', { name: 'Chancen' })

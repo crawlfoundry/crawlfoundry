@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { reportKind } from '@crawlfoundry/contracts/market-reports'
+import { PublicPage } from '@crawlfoundry/contracts/keywords'
+import { reportKind, type MarketReport } from '@crawlfoundry/contracts/market-reports'
 import {
   AnalysisPrices,
   AnalysisModule,
@@ -34,7 +35,7 @@ import {
 import { Fault } from './fault.ts'
 import { previewMarket } from './market-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import type { SupplierSource } from './providers/market-supplier.ts'
+import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 // The competitor pool of a website (docs/competitors.md): readers of the
 // keyword module see it, editors change it. Row security repeats both in SQL.
@@ -121,6 +122,11 @@ export function competitorPoolService(db: Database) {
 // The competitor analysis (docs/competitors.md, "Analysis"): readers of the
 // keyword module read the own measurement of the pool for free. Prices are
 // previews only, a purchase always takes its own quote and confirmation.
+// The operator rate for supplier values in US dollars, if the supplier states one.
+function rateOf(c: ReturnType<typeof supplierFor>) {
+  return c?.dataforseo?.eurPerUsd ?? c?.eurPerUsd ?? null
+}
+
 export function competitorAnalysisService(db: Database, supplier?: SupplierSource) {
   const read = <S extends z.ZodType>(
     actor: Principal,
@@ -174,6 +180,7 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
               cited: m.cited,
             })),
           },
+          eurPerUsd: rateOf(supplierFor(supplier, s)),
         }
       })
     },
@@ -190,8 +197,10 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
           if (!(await analysis.confirmedHost(tx, s, host))) throw new Fault('not_found')
           return host
         }
-        const a = await side(q.a)
-        const b = await side(q.b)
+        // The own website always stands on the left.
+        const [first, second] = poolHost(q.b) === own ? [q.b, q.a] : [q.a, q.b]
+        const a = await side(first)
+        const b = await side(second)
         const data = await analysis.duel(tx, s, q, a, b, duelPointLimit)
         return {
           workspaceId: s.site,
@@ -201,6 +210,7 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
           total: data.total,
           points: data.points,
           changes: data.changes,
+          pages: data.pages.filter((p) => PublicPage.safeParse(p.url).success),
           recent: data.recent.map((r) => ({ ...r, day: rankings.isoDay(r.day) })),
         }
       })
@@ -210,30 +220,46 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
       const q = PriceQuery.parse(input)
       return read(actor, id, AnalysisPrices, async (tx, s) => {
         const canBuy = (await settings.preferences(tx, s)).canManage
+        const preview = (domain: string, report: MarketReport) =>
+          previewMarket(
+            s,
+            {
+              selection: {
+                kind: reportKind(report.type),
+                domain,
+                market: q.market,
+                from: q.from,
+                to: q.to,
+                page: 1,
+              },
+              refresh: false,
+              report,
+            },
+            supplier,
+          )
+        const gaps = !canBuy
+          ? []
+          : q.gaps.flatMap(({ domain, rival }) => {
+              if (poolHost(domain) === poolHost(rival)) return []
+              const price = preview(domain, { type: 'linkGap', rival })
+              return price
+                ? [{ domain, rival, module: 'linkGap' as const, maximumCents: price.maximumCents }]
+                : []
+            })
         const items = !canBuy
           ? []
           : q.domains.flatMap((domain) =>
               AnalysisModule.options.flatMap((module) => {
-                const price = previewMarket(
-                  s,
-                  {
-                    selection: {
-                      kind: reportKind(module),
-                      domain,
-                      market: q.market,
-                      from: q.from,
-                      to: q.to,
-                      page: 1,
-                    },
-                    refresh: false,
-                    report: { type: module },
-                  },
-                  supplier,
-                )
+                if (module === 'linkGap') return []
+                const price = preview(domain, { type: module })
                 return price ? [{ domain, module, maximumCents: price.maximumCents }] : []
               }),
             )
-        return { workspaceId: s.site, canBuy: canBuy && items.length > 0, items }
+        return {
+          workspaceId: s.site,
+          canBuy: canBuy && items.length + gaps.length > 0,
+          items: [...items, ...gaps],
+        }
       })
     },
   }

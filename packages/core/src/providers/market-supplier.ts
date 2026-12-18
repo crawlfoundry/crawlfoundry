@@ -4,13 +4,13 @@ import { Window } from '@crawlfoundry/contracts/analytics'
 import { sameMarket, type DomainSnapshot, type MarketLinks } from '@crawlfoundry/contracts/documents'
 import { MarketDelivery, MarketPlan, MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { DomainReport } from '@crawlfoundry/contracts/domain-report'
-import type { LinkReport } from '@crawlfoundry/contracts/link-report'
+import type { AnyLinkReport } from '@crawlfoundry/contracts/link-report'
 import {
+  AnyLinkReportDelivery,
   DomainReportDelivery,
-  LinkReportDelivery,
+  isAnyLinkReport,
   MarketReport,
   MarketReportDelivery,
-  isLinkReport,
   reportFits,
   reportRowLimit,
   reportSource,
@@ -39,6 +39,13 @@ const supplier = z
     // One account scope then covers every workspace of the installation.
     account: z.uuid().optional(),
     simulated: z.boolean(),
+    // Operator rate to show supplier values in US dollars as euros. A direct
+    // DataForSEO profile states its own rate.
+    eurPerUsd: z
+      .string()
+      .regex(/^(?:0|[1-9]\d{0,3})(?:\.\d{1,6})?$/)
+      .refine((value) => /[1-9]/.test(value))
+      .optional(),
     validUntil: z.int().positive(),
     dailyBudgetCents: z.int().positive().max(100_000_000),
     domainSnapshot: rate.optional(),
@@ -234,7 +241,7 @@ function sampleReport(
   report: MarketReport,
   date: string,
   phrases: string[],
-): DomainReport | LinkReport {
+): DomainReport | AnyLinkReport {
   const { domain, rows } = request
   const url = (i: number) => 'https://' + domain + '/guide/' + (i + 1)
   const list = phrases.slice(0, rows)
@@ -301,6 +308,20 @@ function sampleReport(
             rows: days.map((day, i) => ({ date: day, newLinks: i, lostLinks: 0, newDomains: i % 2 })),
           }
     }
+    case 'linkGap': {
+      const kinds = ['magazin', 'verzeichnis', 'blog', 'portal', 'verband', 'ratgeber', 'news', 'forum']
+      return {
+        type: 'linkGap',
+        rival: report.rival ?? '',
+        rows: kinds.slice(0, Math.min(rows, kinds.length)).map((name, i) => ({
+          domain: name + '-' + (i + 1) + '.example',
+          links: 12 - i,
+          rank: 520 - i * 45,
+          spam: 4 + i * 3,
+          first: date,
+        })),
+      }
+    }
     case 'paid':
       throw new Error('Paid keywords are a snapshot')
   }
@@ -331,8 +352,8 @@ function sample(request: z.infer<typeof order>): Body {
         ['pages', 'gap', 'anchors', 'referrers', 'linkPages'].includes(report.type) &&
         rows < topics.length,
     }
-    return isLinkReport(report.type)
-      ? LinkReportDelivery.parse({ ...shared, kind: 'linkReport', report: content })
+    return isAnyLinkReport(report.type)
+      ? AnyLinkReportDelivery.parse({ ...shared, kind: 'linkReport', report: content })
       : DomainReportDelivery.parse({ ...shared, kind: 'domainReport', report: content })
   }
   const pages = topics

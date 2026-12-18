@@ -111,6 +111,7 @@ export function LineChart({
   dayText,
   invert = false,
   height = 120,
+  width = 280,
   label,
 }: {
   days: string[]
@@ -120,12 +121,13 @@ export function LineChart({
   // Positions: smaller is better and sits on top.
   invert?: boolean
   height?: number
+  // Close to the drawn width, so ticks keep their size.
+  width?: number
   label: string
 }) {
   const id = useId()
   const [at, setAt] = useState<number>()
-  const width = 280
-  const left = 34
+  const left = 38
   const top = 8
   const bottom = 18
   const all = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
@@ -285,5 +287,71 @@ export function Meter({
         return w > 0 ? rect : null
       })}
     </svg>
+  )
+}
+
+// A small trend line of one domain for a table row, without axes.
+export function Sparkline({
+  values,
+  side,
+  invert = false,
+  label,
+}: {
+  values: (number | null)[]
+  side: Side
+  invert?: boolean
+  label: string
+}) {
+  const width = 72
+  const height = 22
+  const known = values.filter((v): v is number => v !== null)
+  if (known.length < 2) return <span className="ca-spark empty" aria-hidden="true" />
+  const low = Math.min(...known)
+  const high = Math.max(...known)
+  const n = Math.max(1, values.length - 1)
+  const x = (i: number) => 2 + ((width - 6) * i) / n
+  const y = (v: number) => {
+    const share = (v - low) / (high - low || 1)
+    return 3 + (height - 6) * (invert ? share : 1 - share)
+  }
+  let d = ''
+  let pen = false
+  let last: [number, number] | undefined
+  values.forEach((v, i) => {
+    if (v === null) {
+      pen = false
+      return
+    }
+    d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)
+    pen = true
+    last = [x(i), y(v)]
+  })
+  return (
+    <svg className="ca-spark" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
+      <path d={d} className={'ca-line' + (side.own ? ' own' : '')} stroke={side.color} />
+      {last && <circle cx={last[0]} cy={last[1]} r={2.2} fill={side.color} />}
+    </svg>
+  )
+}
+
+// Change within the period: arrow, sign and the good or bad tone.
+export function Delta({
+  value,
+  text,
+  invert = false,
+}: {
+  value: number | null | undefined
+  text: string
+  // For positions: a falling number is an improvement.
+  invert?: boolean
+}) {
+  if (value == null) return <span className="ca-delta flat">–</span>
+  const good = invert ? value < 0 : value > 0
+  const tone = value === 0 ? 'flat' : good ? 'up' : 'down'
+  return (
+    <span className={'ca-delta ' + tone}>
+      {value !== 0 && <span aria-hidden="true">{good ? '▲' : '▼'}</span>}
+      {text}
+    </span>
   )
 }

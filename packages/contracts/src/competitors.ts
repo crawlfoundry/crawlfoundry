@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
-import { Market, Phrase } from './keywords.ts'
+import { Market, Phrase, PublicPage } from './keywords.ts'
+import { DecimalAmount } from './order-money.ts'
 import { Period, RankingFilter } from './rankings.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -160,6 +161,8 @@ export const CompetitorAnalysis = z.strictObject({
       .array(z.strictObject({ model: z.string().min(1).max(100), answers: count, cited: perHost }))
       .max(12),
   }),
+  // Operator rate for supplier values in US dollars, null without a direct supplier.
+  eurPerUsd: DecimalAmount.nullable(),
 })
 export type CompetitorAnalysis = z.infer<typeof CompetitorAnalysis>
 
@@ -189,6 +192,20 @@ export const CompetitorDuel = z.strictObject({
     .max(duelPointLimit),
   // Keywords whose better side changed between two result lists in the period.
   changes: count,
+  // Pages of b in the newest result lists, the most searched keywords first.
+  // shared counts the keywords of a page on which a ranks as well.
+  pages: z
+    .array(
+      z.strictObject({
+        url: PublicPage,
+        keywords: count,
+        top10: count,
+        best: rank,
+        volume: count,
+        shared: count,
+      }),
+    )
+    .max(8),
   // The newest changes, the most searched first on the same day.
   recent: z
     .array(
@@ -205,13 +222,18 @@ export const CompetitorDuel = z.strictObject({
 export type CompetitorDuel = z.infer<typeof CompetitorDuel>
 
 // Binding maximum per module as a fresh quote would state it, without an offer.
-export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages'])
+export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages', 'linkGap'])
 export type AnalysisModule = z.infer<typeof AnalysisModule>
 export const PriceQuery = z.strictObject({
   domains: z
     .array(WebsiteDomain)
     .min(1)
     .max(poolLimit + 1),
+  // Link gaps: links of the rival the domain lacks, one module per pair.
+  gaps: z
+    .array(z.strictObject({ domain: WebsiteDomain, rival: WebsiteDomain }))
+    .max(poolLimit * 2)
+    .default([]),
   market: Market,
   from: Day,
   to: Day,
@@ -222,8 +244,15 @@ export const AnalysisPrices = z.strictObject({
   // The person may buy: editor of the website with an active supplier.
   canBuy: z.boolean(),
   items: z
-    .array(z.strictObject({ domain: WebsiteDomain, module: AnalysisModule, maximumCents: count }))
-    .max((poolLimit + 1) * AnalysisModule.options.length),
+    .array(
+      z.strictObject({
+        domain: WebsiteDomain,
+        module: AnalysisModule,
+        rival: WebsiteDomain.optional(),
+        maximumCents: count,
+      }),
+    )
+    .max((poolLimit + 1) * AnalysisModule.options.length + poolLimit * 2),
 })
 export type AnalysisPrices = z.infer<typeof AnalysisPrices>
 // Below this binding maximum a module starts at once. From it, a confirmation shows first.

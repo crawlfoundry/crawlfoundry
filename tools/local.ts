@@ -197,6 +197,7 @@ export function local(
           bearer: randomUUID(),
           keepCopy: true,
           simulated: true,
+          eurPerUsd: '0.92',
           priceVersion: 1,
           // Covers the longest monthly domain schedule in the disposable simulation.
           validUntil: Date.now() + 366 * 86400000,

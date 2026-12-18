@@ -752,7 +752,7 @@ input::placeholder {
   --mark: var(--viz-bad);
 }
 .purple {
-  --tone: color-mix(in srgb, var(--viz-source-search-clicks) 76%, var(--fg));
+  --tone: color-mix(in srgb, var(--viz-source-search-clicks) 60%, var(--fg));
   --soft: var(--viz-source-search-clicks-soft);
   --mark: var(--viz-source-search-clicks);
 }

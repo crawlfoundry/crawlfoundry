@@ -9,9 +9,9 @@ import { AreaInfo, AreaMeasurement } from './area-measurement.ts'
 import {
   DocumentReportType,
   DomainReportDocument,
-  LinkReportDocument,
+  AnyLinkReportDocument,
   isDomainReport,
-  isLinkReport,
+  isAnyLinkReport,
 } from './market-reports.ts'
 export * from './market-snapshots.ts'
 export * from './area-measurement.ts'
@@ -313,7 +313,7 @@ export const DocumentBody = z.discriminatedUnion('kind', [
   AreaMeasurement,
   MarketLinks,
   DomainReportDocument,
-  LinkReportDocument,
+  AnyLinkReportDocument,
   Competitor,
   Prompt,
   Answer,
@@ -397,7 +397,7 @@ export const Browse = z
     ({ kind, reportType }) =>
       !reportType ||
       (kind === 'domainReport' && isDomainReport(reportType)) ||
-      (kind === 'linkReport' && isLinkReport(reportType)),
+      (kind === 'linkReport' && isAnyLinkReport(reportType)),
   )
   .refine(({ kind, domain, market, from, to, comparable }) =>
     kind === 'areaMeasurement' || kind === 'domainReport' || kind === 'linkReport'

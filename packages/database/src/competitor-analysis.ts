@@ -183,8 +183,20 @@ export async function duel(
       seq AS (SELECT l.*,lag(l.leader) OVER (PARTITION BY l.id ORDER BY l.day) AS prev FROM lead l
         WHERE l.leader IS NOT NULL),
       changed AS MATERIALIZED (SELECT x.*,r.phrase,r.volume FROM seq x JOIN sel r ON r.id=x.id
-        WHERE x.prev IS NOT NULL AND x.prev<>x.leader)
+        WHERE x.prev IS NOT NULL AND x.prev<>x.leader),
+      bh AS MATERIALIZED (SELECT DISTINCT ON (r.id,data.rank_page(h.url)) r.id,r.volume,
+          data.rank_page(h.url) AS page,h.url,h.organic,x.a
+        FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
+        JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day
+          AND h.profile=r.profile AND h.organic IS NOT NULL AND h.url IS NOT NULL
+          AND ${b === null ? sql`false` : belongs(sql`h.host`, sql`${b}::text`)}
+        ORDER BY r.id,data.rank_page(h.url),h.organic)
     SELECT (SELECT count(*) FROM latest) AS total,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('url',g.url,'keywords',g.keywords,'top10',g.top10,
+          'best',g.best,'volume',g.volume,'shared',g.shared) ORDER BY g.volume DESC,g.keywords DESC,g.url),'[]')
+        FROM (SELECT min(url) AS url,count(*) AS keywords,count(*) FILTER (WHERE organic<=10) AS top10,
+            min(organic) AS best,coalesce(sum(volume),0) AS volume,count(*) FILTER (WHERE a IS NOT NULL) AS shared
+          FROM bh GROUP BY page ORDER BY coalesce(sum(volume),0) DESC,count(*) DESC,min(url) LIMIT 8) g) AS pages,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',l.phrase,'volume',l.volume,'a',l.a,'b',l.b)
         ORDER BY l.volume DESC NULLS LAST,l.phrase),'[]') FROM (
         SELECT * FROM latest ORDER BY volume DESC NULLS LAST,phrase LIMIT ${limit}) l) AS points,
@@ -199,6 +211,16 @@ export async function duel(
       total: n,
       points: z.array(z.object({ phrase: z.string(), volume: n.nullable(), a: side_, b: side_ })),
       changes: n,
+      pages: z.array(
+        z.object({
+          url: z.string(),
+          keywords: n,
+          top10: n,
+          best: n,
+          volume: n,
+          shared: n,
+        }),
+      ),
       recent: z.array(
         z.object({
           phrase: z.string(),

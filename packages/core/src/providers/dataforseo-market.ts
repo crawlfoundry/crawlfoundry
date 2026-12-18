@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
 import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
 import {
+  AnyLinkReportDelivery,
   DomainReportDelivery,
   LinkReportDelivery,
   isDomainReport,
@@ -12,6 +13,7 @@ import {
 } from '@crawlfoundry/contracts/market-reports'
 import { domainReportParams, readDomainReport } from './dataforseo-domain-report.ts'
 import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
+import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
 import { usdCostCents } from '../pricing.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
 import { dataAccount } from './dataforseo-client.ts'
@@ -60,6 +62,11 @@ function moduleRequest(plan: MarketPlan, tag: string, day: string) {
   const report = plan.report
   if (!report || report.type === 'paid') return undefined
   const { path, metadata } = products[report.type]
+  if (report.type === 'linkGap') {
+    const { body, defaults, optional } = linkGapParams(domain, report.rival, plan.rows)
+    const sent = { ...body, tag }
+    return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
+  }
   if (isLinkReport(report.type)) {
     const { body, defaults, optional } = linkReportParams(report.type, domain, plan.rows, day)
     const sent = { ...body, tag }
@@ -125,6 +132,16 @@ function read(
   if (report.type === 'paid') return readMarketValues(selection, result, day, rows, 'paid')
   const { domain, market } = selection
   const info = { domain, market, date: day, source: reportSource[report.type] }
+  if (report.type === 'linkGap') {
+    const value = readLinkGap(selection, result, day, rows, report.rival)
+    return AnyLinkReportDelivery.parse({
+      kind: 'linkReport',
+      ...info,
+      partial: value.partial,
+      ...(value.total !== undefined && { total: value.total }),
+      report: value.report,
+    })
+  }
   if (isLinkReport(report.type)) {
     const value = readLinkReport(report.type, selection, result, day, rows)
     // A history request returns every touched month, never a list total.

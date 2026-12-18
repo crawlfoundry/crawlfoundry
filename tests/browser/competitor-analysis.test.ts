@@ -6,7 +6,11 @@ import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
-import { DomainReportDocument, LinkReportDocument } from '@crawlfoundry/contracts/market-reports'
+import {
+  AnyLinkReportDocument,
+  DomainReportDocument,
+  LinkReportDocument,
+} from '@crawlfoundry/contracts/market-reports'
 import { Answer } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
@@ -185,6 +189,33 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
         }),
       })
     }
+    // Link gaps of the own website against the first two rivals: referring
+    // domains of the rival that do not link to the own website.
+    for (const [i, rival] of [rivals[0]!, rivals[1]!].entries())
+      docs.push({
+        kind: 'linkReport',
+        body: AnyLinkReportDocument.parse({
+          kind: 'linkReport',
+          domain: 'garten.example',
+          market,
+          date: today,
+          partial: false,
+          source: 'Synthetischer Test',
+          delivery: 'purchase',
+          total: 6,
+          report: {
+            type: 'linkGap',
+            rival,
+            rows: Array.from({ length: 6 - i * 2 }, (_, n) => ({
+              domain: `${['gartenblog', 'rosenforum', 'pflanzen-magazin', 'hobby-garten', 'natur-ratgeber', 'balkon-welt'][n]}.example`,
+              links: 14 - n * 2,
+              rank: 610 - n * 70 - i * 20,
+              spam: 3 + n * 4,
+              first: iso(now - (40 + n * 9) * dayMs),
+            })),
+          },
+        }),
+      })
     const prompt = randomUUID()
     for (let n = 0; n < 8; n++)
       docs.push({
@@ -266,6 +297,20 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await table.waitFor()
   await page.locator('.ca-multiples .ca-multiple').first().waitFor()
   await shot('ueberblick-3M-light')
+  // Euro values, authority on 0 to 100 and the link gap of both fetched rivals.
+  await table.getByText(/€/).first().waitFor()
+  await table.getByText('mittel', { exact: true }).first().waitFor()
+  const gap = page.locator('.ca-gap-table')
+  await gap.getByText('gartenblog.example').waitFor()
+  assert.equal(await gap.locator('tbody tr').count(), 6)
+  // The domain opens its detail with the stored market modules.
+  await page.getByRole('button', { name: 'Details zu ' + rivals[0] + ' öffnen' }).click()
+  const detail = page.getByRole('dialog', { name: rivals[0]! })
+  await detail.getByText('Link-Kennzahlen').waitFor()
+  await detail.getByRole('button', { name: 'Keyword-Vergleich öffnen' }).waitFor()
+  if (shots) await page.screenshot({ path: `${shots}/detail-light.png` })
+  await page.keyboard.press('Escape')
+  await detail.waitFor({ state: 'hidden' })
 
   // Two ticked rows: the action bar offers the duel.
   await page.getByRole('checkbox', { name: rivals[0] + ' auswählen' }).check()
@@ -327,6 +372,14 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   )
   await page.locator('.ca-pairs').waitFor()
   await shot('duell-dark')
+  // The own website stands left even when the address names it second.
+  await page.goto(
+    site.origin +
+      `/#/domains?site=${site.fixture.a}&zeit=90&cpView=duel&cpA=${rivals[0]}&cpB=garten.example`,
+  )
+  await page.locator('.ca-pairs').waitFor()
+  assert.match((await page.locator('.ca-pair').textContent()) ?? '', /^garten\.example/)
+  await page.getByText('gartenblog.example').waitFor()
   await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
   await page.reload()
 
