@@ -33,7 +33,10 @@ verglichen mit dem gleich langen Zeitraum davor. Eine Quelle, deren Tage früher
 (Search Console), behält den Zeitraum und nennt ihren letzten Tag als **Daten bis …**.
 
 Nach dem Erstellen fragt **Regelmäßig senden** zuerst die Empfänger der Ausgaben ab und
-öffnet dann den gemeinsamen Zeitplan-Dialog mit Start- und Enddatum.
+öffnet dann den gemeinsamen Zeitplan-Dialog mit Start- und Enddatum. Später öffnet **Versand an
+Kunden** im Bericht oder ein Klick auf die Empfänger in der Liste denselben Ablauf: Empfänger und
+Notiz ändern, dann den bestehenden Zeitplan samt Enddatum. Die Platzverteilung zeigt Legende,
+Werte und Achse, Verläufe eine Werteskala, damit Druck und Link ohne Überfahren lesbar sind.
 
 ## Kapitel
 

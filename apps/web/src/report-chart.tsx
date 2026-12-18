@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { FillBar, StackChart, Table, type ChartSource } from '@crawlfoundry/ui'
+import { FillBar, Table, type ChartSource } from '@crawlfoundry/ui'
 import type { ReportChart, ReportTable } from '@crawlfoundry/contracts/documents'
 import { formatDay } from './analytics-labels.ts'
 import type { Locale } from './messages.ts'
@@ -35,21 +35,7 @@ export function ReportChartView({
   const current = values[shown]
   const format = (v: number | null | undefined) =>
     v === null || v === undefined ? '–' : v.toLocaleString(locale, { maximumFractionDigits: 1 })
-  if (chart.kind === 'stack')
-    return (
-      <figure className="rp-chart" aria-label={title}>
-        <StackChart
-          title={title}
-          columns={chart.labels.map((date, i) => ({
-            date,
-            values: chart.series.map((s) => s.values[i] ?? 0),
-          }))}
-          parts={chart.series.map((s) => s.name)}
-          tick={(text) => label(text, locale)}
-          display={(v) => format(v)}
-        />
-      </figure>
-    )
+  if (chart.kind === 'stack') return <StackView chart={chart} locale={locale} title={title} />
   if (chart.kind === 'bars') {
     return (
       <figure className="rp-chart rp-bars" aria-label={title} data-viz={source}>
@@ -81,49 +67,143 @@ export function ReportChartView({
           {series.name} · {label(chart.labels[shown] ?? '', locale)}
         </span>
       </figcaption>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
-        onMouseLeave={() => setActive(undefined)}
-      >
-        <defs>
-          <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
-            <stop className="rp-chart-stop" offset="0" stopOpacity={0.42} />
-            <stop className="rp-chart-stop" offset="1" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        {area && <polygon points={area} fill={'url(#' + fill + ')'} />}
-        <polyline className="rp-chart-line" points={line} fill="none" />
-        {values.map((v, i) =>
-          v === null ? null : (
-            <rect
-              key={i}
-              x={i * step - step / 2}
-              y={0}
-              width={step}
-              height={height}
-              className={'rp-chart-hit' + (i === shown ? ' on' : '')}
-              tabIndex={0}
-              role="img"
-              aria-label={label(chart.labels[i] ?? '', locale) + ': ' + format(v)}
-              onMouseEnter={() => setActive(i)}
-              onFocus={() => setActive(i)}
+      <div className="rp-chart-plot">
+        <span className="rp-chart-scale" aria-hidden="true">
+          <span>{format(max)}</span>
+          <span>{format(max / 2)}</span>
+          <span>0</span>
+        </span>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+          onMouseLeave={() => setActive(undefined)}
+        >
+          <defs>
+            <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
+              <stop className="rp-chart-stop" offset="0" stopOpacity={0.42} />
+              <stop className="rp-chart-stop" offset="1" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          {area && <polygon points={area} fill={'url(#' + fill + ')'} />}
+          <polyline className="rp-chart-line" points={line} fill="none" />
+          {values.map((v, i) =>
+            v === null ? null : (
+              <rect
+                key={i}
+                x={i * step - step / 2}
+                y={0}
+                width={step}
+                height={height}
+                className={'rp-chart-hit' + (i === shown ? ' on' : '')}
+                tabIndex={0}
+                role="img"
+                aria-label={label(chart.labels[i] ?? '', locale) + ': ' + format(v)}
+                onMouseEnter={() => setActive(i)}
+                onFocus={() => setActive(i)}
+              />
+            ),
+          )}
+          {current !== null && current !== undefined && (
+            <circle
+              className="rp-chart-dot"
+              cx={point(current, shown)[0]}
+              cy={point(current, shown)[1]}
+              r={4}
             />
-          ),
-        )}
-        {current !== null && current !== undefined && (
-          <circle
-            className="rp-chart-dot"
-            cx={point(current, shown)[0]}
-            cy={point(current, shown)[1]}
-            r={4}
-          />
-        )}
-      </svg>
+          )}
+        </svg>
+      </div>
       <div className="rp-chart-axis" aria-hidden="true">
         <span>{label(chart.labels[0] ?? '', locale)}</span>
+        {chart.labels.length > 2 && (
+          <span>{label(chart.labels[Math.floor(chart.labels.length / 2)] ?? '', locale)}</span>
+        )}
         <span>{label(chart.labels.at(-1) ?? '', locale)}</span>
       </div>
+    </figure>
+  )
+}
+
+// Position groups of the rankings, in the order of the stored series. The same ladder
+// colours as the ranking distribution in the rankings area (heat-*).
+const ladder = ['top3', 'top10', 'top20', 'top50', 'notFound'] as const
+// Stacked columns that read without hover: a value scale, counts in the segments, a day
+// under every column and a legend with the newest values, so print and public copies
+// show which colour is which group.
+function StackView({ chart, locale, title }: { chart: ReportChart; locale: Locale; title: string }) {
+  const n = (v: number) => v.toLocaleString(locale)
+  const totals = chart.labels.map((_, i) => chart.series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0))
+  const total = Math.max(1, ...totals)
+  const width = 600
+  const height = 220
+  const pad = { left: 44, right: 8, top: 8, bottom: 24 }
+  const plot = height - pad.top - pad.bottom
+  const slot = (width - pad.left - pad.right) / Math.max(1, chart.labels.length)
+  const bar = Math.max(10, Math.min(64, slot * 0.55))
+  const left = (i: number) => pad.left + slot * i + (slot - bar) / 2
+  const y = (v: number) => pad.top + plot - (v / total) * plot
+  const grid = [0, 0.5, 1].map((f) => Math.round(f * total))
+  const last = chart.labels.length - 1
+  return (
+    <figure className="rp-chart rp-stack" aria-label={title}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
+        {grid.map((v) => (
+          <g key={v} className="rk-scatter-grid">
+            <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} />
+            <text x={pad.left - 8} y={y(v) + 4} textAnchor="end">
+              {n(v)}
+            </text>
+          </g>
+        ))}
+        {chart.labels.map((day, i) => {
+          let at = 0
+          return (
+            <g key={i}>
+              {chart.series.map((s, k) => {
+                const value = s.values[i] ?? 0
+                const h = (value / total) * plot
+                at += value
+                const heat = ladder[k] ?? 'top50'
+                return h > 0 ? (
+                  <g key={k}>
+                    <rect
+                      className={'rk-dist-bar heat-' + heat}
+                      x={left(i)}
+                      y={y(at)}
+                      width={bar}
+                      height={Math.max(1, h - 1)}
+                    >
+                      <title>{s.name + ': ' + n(value)}</title>
+                    </rect>
+                    {h >= 14 && bar >= 24 && (
+                      <text
+                        className={'rk-dist-count heat-' + heat}
+                        x={left(i) + bar / 2}
+                        y={y(at) + h / 2 + 4}
+                        textAnchor="middle"
+                      >
+                        {n(value)}
+                      </text>
+                    )}
+                  </g>
+                ) : null
+              })}
+              <text className="rk-dist-day" x={left(i) + bar / 2} y={height - 6} textAnchor="middle">
+                {label(day, locale)}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+      <ul className="rp-legend">
+        {chart.series.map((s, k) => (
+          <li key={k}>
+            <i className={'heat-' + (ladder[k] ?? 'top50')} aria-hidden="true" />
+            {s.name}
+            <b>{n(s.values[last] ?? 0)}</b>
+          </li>
+        ))}
+      </ul>
     </figure>
   )
 }

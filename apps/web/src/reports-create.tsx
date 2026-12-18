@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { startTransition, useEffect, useState, type ReactNode } from 'react'
 import {
   Button,
   Check,
   ChipInput,
   Dialog,
   Icon,
+  Loading,
   Notice,
   PeriodPicker,
   ReadonlyField,
@@ -17,7 +18,7 @@ import { effectiveBrand, recipientLimit } from '@crawlfoundry/contracts/shared-r
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
-import { translator } from './messages.ts'
+import { translator, type Label } from './messages.ts'
 import { periodSteps, periodStep, defaultStep } from './period.ts'
 import { rangeOptions } from './period-range.ts'
 import { ReportPage } from './shared-reports-document.tsx'
@@ -25,6 +26,7 @@ import { publicLinkApi } from './shared-reports-api.ts'
 import { sourceName } from './source-info.tsx'
 import { deliveryApi } from './reports-api.ts'
 import { AutomationModal } from './automation-modal.tsx'
+import { useWorkspaceSchedules } from './automation-api.ts'
 import {
   sourceIcons,
   sourceStatus,
@@ -176,12 +178,14 @@ function PlanRecipients({
   suggestions,
   close,
   next,
+  skip = 'rsLater',
 }: {
   report: Stored['id']
   initial: string[]
   suggestions: string[]
   close: () => void
   next: () => void
+  skip?: Label
 }) {
   const { t, site, data } = usePage()
   const api = deliveryApi(data.identity.session, site)
@@ -204,7 +208,7 @@ function PlanRecipients({
         )}
         {problem}
         <div className="actions">
-          <Button onClick={next}>{t('rsLater')}</Button>
+          <Button onClick={next}>{t(skip)}</Button>
           <Button
             variant="primary"
             icon="clock"
@@ -230,7 +234,93 @@ function PlanRecipients({
   )
 }
 
+// Delivery of an existing report: recipients and note, then the schedule with its end
+// date. Opens from the report detail at any time, not only right after creating.
+export function PlanButton({
+  report,
+  draft = false,
+  children,
+}: {
+  report: Stored['id']
+  draft?: boolean
+  children?: ReactNode
+}) {
+  const { t, site, data } = usePage()
+  const [step, setStep] = useState<'recipients' | 'schedule'>()
+  const schedules = useWorkspaceSchedules(site.workspaceId, site.canStart && step !== undefined)
+  const delivery = deliveryApi(data.identity.session, site)
+  const suggestions = useSiteQuery(
+    ['report-recipients'],
+    (signal) => delivery.recipients(signal),
+    step !== undefined,
+  )
+  if (!site.canStart || draft) return children ?? null
+  const existing = schedules.data?.items
+    .map((item) => item.automationSchedule)
+    .find(
+      (item) =>
+        item?.toolKind === 'reports' &&
+        item.scope.kind === 'reports' &&
+        'reportId' in item.scope &&
+        item.scope.reportId === report,
+    )
+  const close = () => setStep(undefined)
+  return (
+    <>
+      {children ? (
+        <Button variant="link" title={t('rsPlanEdit')} onClick={() => setStep('recipients')}>
+          {children}
+        </Button>
+      ) : (
+        <Button icon="mail" onClick={() => setStep('recipients')}>
+          {t('rsPlanEdit')}
+        </Button>
+      )}
+      {step === 'recipients' && (
+        <PlanRecipients
+          report={report}
+          initial={[]}
+          suggestions={suggestions.data ?? []}
+          close={close}
+          next={() => setStep('schedule')}
+          skip="rsPlanNext"
+        />
+      )}
+      {step === 'schedule' && (
+        <AutomationModal
+          workspaceId={site.workspaceId}
+          domain={site.domain}
+          toolKind="reports"
+          reportId={report}
+          existing={existing ?? null}
+          close={close}
+          saved={close}
+        />
+      )}
+    </>
+  )
+}
+
+// The dialog opens on the click itself. Building the draft from every stored source can
+// take a moment with much data, so it renders afterwards as an interruptible transition
+// and the click never waits for it.
 export function CreateReportModal({ close }: { close: () => void }) {
+  const { t } = usePage()
+  const wide = useWide()
+  const [ready, setReady] = useState(false)
+  useEffect(() => startTransition(() => setReady(true)), [])
+  if (!ready)
+    return (
+      <Dialog title={t('rpCreate')} closeLabel={t('close')} close={close}>
+        <div className={'rs-create rs-opening ' + (wide ? 'rs-wide' : 'rs-compact')}>
+          <Loading label={t('loading')} />
+        </div>
+      </Dialog>
+    )
+  return <CreateReportForm close={close} />
+}
+
+function CreateReportForm({ close }: { close: () => void }) {
   const { t, locale, site, data, search, go, client, openSite } = usePage()
   const wide = useWide()
   const [theme, setTheme] = useState<Theme>('seo')

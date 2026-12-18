@@ -194,7 +194,7 @@ function rankedRows(rows: Ranked[] | undefined, locale: Locale) {
 
 const pathOf = (url: string | null | undefined) => (url ? (URL.parse(url)?.pathname ?? url) : '–')
 // Six monthly columns of the position groups from the stored day sums (last day of
-// each month slice), drawn with the product's stack chart tones.
+// each month slice), drawn with the position ladder of the rankings distribution.
 function withDistribution(chapter: Chapter, data: Readings, language: Locale): Chapter {
   const points = data.rankDepth?.timeline?.points ?? []
   if (points.length < 2) return chapter
@@ -215,6 +215,7 @@ function withDistribution(chapter: Chapter, data: Readings, language: Locale): C
       group((g) => g.pos4_10, 'rsGroup4to10'),
       group((g) => g.pos11_20, 'rsGroup11to20'),
       group((g) => g.pos21_30 + g.pos31_40 + g.pos41_50 + g.pos51_100, 'rsGroup21to100'),
+      { name: t('rsGroupNone'), values: months.map((p) => p.notFound + p.beyond) },
     ],
   }
   return chapter.section.chart ? chapter : { ...chapter, section: { ...chapter.section, chart } }

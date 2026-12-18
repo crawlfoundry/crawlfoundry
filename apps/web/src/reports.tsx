@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   Button,
   DataTable,
@@ -31,13 +31,13 @@ import { examples, exampleReport, type Example } from './reports-examples.ts'
 import { deliveryApi } from './reports-api.ts'
 import { SourceBoard } from './reports-board.tsx'
 import { sourceOrder } from './reports-chapters.ts'
-import { CreateReportModal, useReportDraft, useSourceStatus } from './reports-create.tsx'
+import { CreateReportModal, PlanButton, useReportDraft, useSourceStatus } from './reports-create.tsx'
 import { BrandModal } from './reports-brand.tsx'
 import { MeasurementCoverage } from './reports-measurement.tsx'
 import { CreateReport, EditReport, ReportsBack } from './reports-editor.tsx'
 
 type Row = {
-  id: string
+  id: DocumentInfo['id']
   title: string
   theme: 'seo' | 'work'
   period: string
@@ -95,7 +95,7 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
   const ids = rows.map((r) => r.id)
   const activity = useSiteQuery(
     ['report-activity', ids],
-    (signal) => api.activity(ids as DocumentInfo['id'][], signal),
+    (signal) => api.activity(ids, signal),
     ids.length > 0 && site.canStart,
   )
   const find = (id: string) => activity.data?.items.find((item) => item.id === id)
@@ -164,14 +164,18 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
             title: t('rsRecipients'),
             display: (r) => {
               const list = find(r.id)?.recipients ?? []
-              return list.length ? (
-                <span className="rs-avatars" title={list.map((x) => x.address).join(', ')}>
-                  {list.slice(0, 3).map((x) => (
-                    <span key={x.address}>{x.address.slice(0, 2).toUpperCase()}</span>
-                  ))}
-                </span>
-              ) : (
-                '–'
+              return (
+                <PlanButton report={r.id} draft={r.draft}>
+                  {list.length ? (
+                    <span className="rs-avatars" title={list.map((x) => x.address).join(', ')}>
+                      {list.slice(0, 3).map((x) => (
+                        <span key={x.address}>{x.address.slice(0, 2).toUpperCase()}</span>
+                      ))}
+                    </span>
+                  ) : (
+                    '–'
+                  )}
+                </PlanButton>
               )
             },
           },
@@ -303,11 +307,17 @@ function hasMeasurements(modules: readonly string[] | undefined) {
   return modules?.includes('monitoring') || modules?.includes('googleSearch')
 }
 
+// The data board builds a full draft from every stored source. It lives in its own
+// component, so opening a dialog on the page never rebuilds it.
+const ReportSources = memo(function ReportSources() {
+  const sources = useSourceStatus()
+  return sources.length > 0 ? <SourceBoard states={sources} /> : null
+})
+
 function ReportsIndex({ example }: { example?: Example | undefined }) {
   const { t, site, openSite, locale, filterText, search } = usePage()
   const [creating, setCreating] = useState(false)
   const [branding, setBranding] = useState(false)
-  const sources = useSourceStatus()
   const page = example ? 1 : Math.min(search.page ?? 1, 5000)
   const filter = example ? '' : filterText
   const status = example ? 'all' : (ReportStatus.safeParse(search.filter).data ?? 'all')
@@ -382,7 +392,7 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
         </>
       ) : (
         <>
-          {sources.length > 0 && <SourceBoard states={sources} />}
+          <ReportSources />
           {query.isError ? (
             <ResultPanel query={query}>{() => null}</ResultPanel>
           ) : !valid ? (
@@ -429,6 +439,7 @@ function Actions({
       )}
       {!draft && <ReportRelease record={record} preview={preview} />}
       {!draft && <PublicReportLinks record={record} />}
+      {!draft && <PlanButton report={record.id} />}
       <ScheduleButton record={record} />
       <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
       <RemoveDocument record={record} done={() => openSite(site, '/berichte')} />

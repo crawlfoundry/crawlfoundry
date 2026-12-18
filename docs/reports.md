@@ -32,7 +32,10 @@ compared with the equally long period before. A source whose days end earlier (S
 Console) keeps the period and names its last day as **Data until …**.
 
 After creating, **Send regularly** first asks for the recipients of the editions, then
-opens the shared schedule dialog with start and end date.
+opens the shared schedule dialog with start and end date. Later, **Customer delivery** on a
+report or a click on the recipients in the list opens the same flow: change recipients and note,
+then the existing schedule with its end date. The position distribution shows a legend, values
+and an axis, trends a value scale, so print and link read without hovering.
 
 ## Chapters
 

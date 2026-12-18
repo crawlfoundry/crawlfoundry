@@ -205,12 +205,15 @@ export const reportsStudioMessages = {
   rsGroup4to10: ['Platz 4–10', 'Positions 4–10'],
   rsGroup11to20: ['Platz 11–20', 'Positions 11–20'],
   rsGroup21to100: ['Platz 21–100', 'Positions 21–100'],
+  rsGroupNone: ['Nicht rankend', 'Not ranking'],
   rsPlanTitle: ['Regelmäßig an Kunden senden', 'Send to customers regularly'],
   rsPlanText: [
     'Jede neue Ausgabe geht mit eigenem Link an diese Empfänger. Fehlt zum Termin eine Messung, nennt die Ausgabe das.',
     'Each new edition goes to these recipients with its own link. When a measurement is missing on the date, the edition says so.',
   ],
   rsPlanSave: ['Empfänger speichern', 'Save recipients'],
+  rsPlanEdit: ['Versand an Kunden', 'Customer delivery'],
+  rsPlanNext: ['Weiter zum Zeitplan', 'Continue to schedule'],
   rsPlanSaved: ['Empfänger gespeichert', 'Recipients saved'],
   rsPlanReader: [
     'Nur Mitglieder mit Verwaltungsrecht legen Empfänger fest.',
