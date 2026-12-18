@@ -1032,4 +1032,4 @@ export {
 export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
 export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
-export { Meter, Placed, ToneStack } from './tone-parts.tsx'
+export { Bars, Meter, Placed, ToneStack } from './tone-parts.tsx'

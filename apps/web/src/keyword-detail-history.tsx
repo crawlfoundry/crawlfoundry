@@ -1,0 +1,250 @@
+import { useState } from 'react'
+import { Badge, Button, Dialog, Pager, Segments, Table, UrlLink } from '@crawlfoundry/ui'
+import type { Detail, KeywordRow, Position } from '@crawlfoundry/contracts/keywords'
+import { displayDate, usePage } from './context.ts'
+import { currency, readingLabel } from './keyword-library-data.ts'
+import { useLibrary } from './keyword-library-query.ts'
+import { DifficultyBar } from './keyword-library-table.tsx'
+import { intentName, positionText } from './keyword-library-view.tsx'
+import { ObservedResults } from './ranking-evidence.tsx'
+import { detailPagerText } from './keyword-detail-pager.ts'
+
+type MetricReading = Detail['metricsHistory'][number]
+const key = ({ source, observedAt }: Pick<Position, 'source' | 'observedAt'>) =>
+  source + '-' + observedAt
+
+// Every stored position and every stored measurement of figures, ten per page.
+// A measurement opens as a dialog with all its values.
+export function HistoryCard({ data }: { data: Detail }) {
+  const { t, locale } = usePage()
+  const [part, setPart] = useState<'positions' | 'metrics'>(
+    data.history.length || !data.metricsHistory.length ? 'positions' : 'metrics',
+  )
+  const [paging, setPaging] = useState({ page: 1, size: 10 })
+  const [opened, open] = useState<MetricReading>()
+  const rows = part === 'positions' ? data.history : data.metricsHistory
+  const pages = Math.max(1, Math.ceil(rows.length / paging.size))
+  const page = Math.min(paging.page, pages)
+  const from = (page - 1) * paging.size
+  const date = (at: number) => displayDate(at, locale)
+  return (
+    <section className="panel kd-history" aria-label={t('kdHistory')}>
+      <header className="kd-chart-head">
+        <h2>{t('kdHistory')}</h2>
+        <span className="kd-chart-end">
+          <Segments
+            label={t('kdHistory')}
+            value={part}
+            change={(next) => {
+              setPart(next)
+              setPaging({ page: 1, size: paging.size })
+            }}
+            options={[
+              { value: 'positions', label: t('kdPositions') },
+              { value: 'metrics', label: t('kwMetrics') },
+            ]}
+          />
+        </span>
+      </header>
+      {rows.length === 0 ? (
+        <p className="kd-none">–</p>
+      ) : part === 'positions' ? (
+        <div className="kd-table">
+          <Table caption={t('kwRankHistory')}>
+            <thead>
+              <tr>
+                <th>{t('checkedAt')}</th>
+                <th className="num">{t('kwOrganic')}</th>
+                <th className="num">{t('kwDepth')}</th>
+                <th>{t('kwUrl')}</th>
+                <th>{t('source')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.history.slice(from, from + paging.size).map((p) => (
+                <tr key={key(p)}>
+                  <td>
+                    {p.compact ? (
+                      date(p.observedAt)
+                    ) : (
+                      <ObservedResults row={data.entry} point={p}>
+                        {date(p.observedAt)}
+                      </ObservedResults>
+                    )}
+                  </td>
+                  <td className="num">{positionText(p, t)}</td>
+                  <td className="num">{p.depth}</td>
+                  <td>{p.url ? <UrlLink url={p.url} /> : <span className="kt-nil">–</span>}</td>
+                  <td className="sub">{t(readingLabel(p.source))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      ) : (
+        <div className="kd-table">
+          <Table caption={t('kwHistorical')}>
+            <thead>
+              <tr>
+                <th>{t('checkedAt')}</th>
+                <th className="num">{t('kwVolume')}</th>
+                <th>{t('kwDifficulty')}</th>
+                <th className="num">{t('klCost')}</th>
+                <th>{t('source')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.metricsHistory.slice(from, from + paging.size).map((r) => (
+                <tr key={key(r)}>
+                  <td>
+                    <Button
+                      variant="link"
+                      aria-haspopup="dialog"
+                      aria-label={t('kdMetricOpen', { date: date(r.observedAt) })}
+                      onClick={() => open(r)}
+                    >
+                      {date(r.observedAt)}
+                    </Button>
+                  </td>
+                  <td className="num">{r.value.volume?.toLocaleString(locale) ?? '–'}</td>
+                  <td>
+                    <DifficultyBar value={r.value.difficulty} />
+                  </td>
+                  <td className="num">{currency(r.value.cpc, locale)}</td>
+                  <td className="sub">{t(readingLabel(r.source))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+      {rows.length > 10 && (
+        <div className="kd-pager">
+          <Pager
+            page={page}
+            pageSize={paging.size}
+            total={rows.length}
+            sizes={[10, 25, 50, 100]}
+            change={(next) => setPaging({ page: next.page, size: next.pageSize })}
+            text={detailPagerText(t, locale)}
+          />
+        </div>
+      )}
+      {opened && <Measurement reading={opened} close={() => open(undefined)} />}
+    </section>
+  )
+}
+
+function Measurement({ reading, close }: { reading: MetricReading; close: () => void }) {
+  const { t, locale } = usePage()
+  const v = reading.value
+  const facts: [string, string][] = [
+    [t('kwVolume'), v.volume?.toLocaleString(locale) ?? '–'],
+    [t('kwDifficulty'), v.difficulty == null ? '–' : String(v.difficulty)],
+    [t('kwIntent'), intentName(v.intent, t)],
+    [t('klCost'), currency(v.cpc, locale)],
+    [t('kwCompetition'), v.competition == null ? '–' : v.competition + ' / 100'],
+  ]
+  return (
+    <Dialog
+      title={t('kdMeasurement', { date: displayDate(reading.observedAt, locale) })}
+      closeLabel={t('close')}
+      close={close}
+    >
+      <div className="kd-measure">
+        <Badge>{t(readingLabel(reading.source))}</Badge>
+        <dl className="kd-facts">
+          {facts.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {v.trend.length > 0 && (
+          <div className="kd-table">
+            <Table caption={t('klMonthDisplay')}>
+              <thead>
+                <tr>
+                  <th>{t('klMonthDisplay')}</th>
+                  <th className="num">{t('kwVolume')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {v.trend.map((p) => (
+                  <tr key={p.month}>
+                    <td>{p.month.slice(0, 7)}</td>
+                    <td className="num">{p.volume.toLocaleString(locale)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
+// Saved keywords of the same topic, or sharing the longest word of the phrase.
+export function RelatedCard({ row }: { row: KeywordRow }) {
+  const { t, locale, site, openSite } = usePage()
+  const word = row.phrase
+    .split(/\s+/)
+    .filter((w) => w.length >= 4)
+    .sort((a, b) => b.length - a.length)[0]
+  const query = useLibrary(
+    {
+      page: 1,
+      size: 9,
+      order: 'volume',
+      desc: true,
+      ...(row.topic ? { topic: row.topic } : word ? { text: word } : {}),
+    },
+    !!(row.topic || word),
+  )
+  const items = (query.data?.items ?? []).filter((item) => item.id !== row.id).slice(0, 8)
+  return (
+    <section className="panel kd-related" aria-label={t('kdRelated')}>
+      <header className="kd-chart-head">
+        <h2>{t('kdRelated')}</h2>
+        {query.data && (
+          <span className="sub">{t('kdRelatedBy', { term: row.topic ?? word ?? '' })}</span>
+        )}
+      </header>
+      {items.length === 0 ? (
+        <p className="kd-none">–</p>
+      ) : (
+        <div className="kd-table">
+          <Table caption={t('kdRelated')}>
+            <thead>
+              <tr>
+                <th>{t('keyword')}</th>
+                <th className="num">{t('kwVolume')}</th>
+                <th>{t('kwDifficulty')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <Button
+                      variant="link"
+                      onClick={() => openSite(site, '/keyword', { term: item.id, origin: 'database' })}
+                    >
+                      {item.phrase}
+                    </Button>
+                  </td>
+                  <td className="num">{item.metrics?.value.volume?.toLocaleString(locale) ?? '–'}</td>
+                  <td>
+                    <DifficultyBar value={item.metrics?.value.difficulty} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+    </section>
+  )
+}

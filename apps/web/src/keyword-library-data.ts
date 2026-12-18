@@ -122,19 +122,3 @@ export function toEntry(row: KeywordRow): Entry {
     change: monthChange(row.metrics?.value.trend ?? []),
   }
 }
-// Do not join months with missing observations or add a partial page as if it were the entire library.
-export function aggregateDemand(rows: Entry[], total: number) {
-  if (!rows.length || rows.length !== total) return []
-  const series = rows.map(({ metrics }) => recentDemand(metrics?.trend ?? []))
-  const first = series[0]
-  if (
-    !first ||
-    series.some(
-      (points) =>
-        points.length !== first.length ||
-        points.some((p, i) => p.date !== first[i]?.date || p.value === null),
-    )
-  )
-    return []
-  return first.map((_, i) => series.reduce((sum, points) => sum + (points[i]?.value ?? 0), 0))
-}

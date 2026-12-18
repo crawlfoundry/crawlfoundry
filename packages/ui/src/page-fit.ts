@@ -6,7 +6,9 @@ import { useLayoutEffect, useState } from 'react'
 // that starts too far down for its smallest page gets one screen of its own
 // below the sticky top bar. Fewer rows than fit simply end the card early.
 // `ref` goes on the card, which holds one table body.
-export function usePageFit({ enabled = true, min = 5, max = 100 } = {}) {
+// `stretched`: the card may be taller than its content (a grid row or a
+// minimum height), so its chrome is measured from its children.
+export function usePageFit({ enabled = true, min = 5, max = 100, stretched = false } = {}) {
   const [node, ref] = useState<HTMLElement | null>(null)
   const [rows, setRows] = useState(() =>
     Math.min(max, Math.max(min, Math.floor((globalThis.innerHeight - 380) / 44) || min)),
@@ -28,7 +30,7 @@ export function usePageFit({ enabled = true, min = 5, max = 100 } = {}) {
         const card = node.getBoundingClientRect()
         const inner = body.getBoundingClientRect().height
         const row = inner / shown
-        const chrome = card.height - inner
+        const chrome = (stretched ? natural(node) : card.height) - inner
         const top = card.top + window.scrollY
         const page = document.documentElement
         // Space the page keeps below the card, such as its bottom padding.
@@ -56,6 +58,20 @@ export function usePageFit({ enabled = true, min = 5, max = 100 } = {}) {
       window.removeEventListener('resize', measure)
       if (wrap) wrap.style.minHeight = ''
     }
-  }, [node, enabled, min, max])
+  }, [node, enabled, min, max, stretched])
   return { ref, rows: enabled ? rows : undefined }
+}
+
+// Height of a card's content without the free space of a stretched card.
+function natural(node: HTMLElement) {
+  const style = getComputedStyle(node)
+  const frame = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'] as const
+  let height = frame.reduce((sum, key) => sum + (parseFloat(style[key]) || 0), 0)
+  for (const child of node.children) {
+    if (!(child instanceof HTMLElement)) continue
+    const own = getComputedStyle(child)
+    if (own.position === 'absolute' || own.position === 'fixed') continue
+    height += child.offsetHeight
+  }
+  return height
 }

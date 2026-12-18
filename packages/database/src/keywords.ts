@@ -264,6 +264,32 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
   return sql`SELECT DISTINCT ON (observed_at / 86400000) observed_at,source,depth,obs
     FROM (${source}) combined ORDER BY observed_at / 86400000 DESC,${newest} LIMIT ${limit}`
 }
+// The newest metrics per keyword: own readings first, gaps filled from keyword
+// research of the website in the same market and language (free, already paid
+// for there). Matches research by the folded phrase like rankings do.
+function knownMetrics(s: Scope, ids: SQL) {
+  return sql`SELECT coalesce(o.keyword_id,r.keyword_id) AS keyword_id,'metrics'::text AS kind,
+   CASE WHEN r.keyword_id IS NULL THEN o.observed_at WHEN o.keyword_id IS NULL THEN r.observed_at
+     ELSE greatest(o.observed_at,r.observed_at) END AS observed_at,
+   coalesce(o.source,'file') AS source,
+   CASE WHEN r.keyword_id IS NULL THEN o.value WHEN o.keyword_id IS NULL THEN r.value
+     ELSE r.value || jsonb_strip_nulls(o.value - 'trend') || jsonb_build_object('trend',
+       CASE WHEN jsonb_array_length(coalesce(o.value->'trend','[]'::jsonb))>0 THEN o.value->'trend' ELSE r.value->'trend' END)
+   END AS value
+  FROM (SELECT keyword_id,observed_at,source,value FROM data.keyword_metrics(${s.site},${ids})) o
+  FULL JOIN (
+   SELECT DISTINCT ON (k.id) k.id AS keyword_id,d.measured_at AS observed_at,jsonb_build_object(
+     'volume',d.volume,'difficulty',d.difficulty,'competition',d.competition,
+     'cpc',CASE WHEN d.cpc_minor IS NULL THEN NULL ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,
+     'intent',d.intent,'trend',d.trend) AS value
+   FROM data.keyword k JOIN data.discovery_metric d ON d.workspace_id=k.workspace_id AND d.market=k.market
+     AND d.language=k.language AND d.key=data.rank_fold(k.normalized)
+   WHERE k.workspace_id=${s.site} AND (${ids} IS NULL OR k.id=ANY(${ids}))
+     AND (d.volume IS NOT NULL OR d.difficulty IS NOT NULL OR d.competition IS NOT NULL
+       OR d.cpc_minor IS NOT NULL OR d.intent IS NOT NULL OR jsonb_array_length(d.trend)>0)
+   ORDER BY k.id,d.measured_at DESC
+  ) r ON r.keyword_id=o.keyword_id`
+}
 // Whole workspace: metrics and the two newest positions of every keyword are
 // resolved once per statement (cf_metrics, cf_positions) instead of per row,
 // so tables, sums, lists and the matrix scale to many keywords.
@@ -284,7 +310,7 @@ function recentCtes(
   const exact = rankDepth === undefined ? sql`` : sql`AND depth = ${rankDepth}`
   return [
     sql`cf_metrics AS MATERIALIZED (
- SELECT keyword_id,kind,observed_at,source,value FROM data.keyword_metrics(${s.site},NULL::uuid[]))`,
+ ${knownMetrics(s, sql`NULL::uuid[]`)})`,
     sql`cf_positions AS MATERIALIZED (
  SELECT keyword_id,(array_agg(obs ORDER BY rn))[1] AS latest,(array_agg(obs ORDER BY rn))[2] AS prior
  FROM (
@@ -338,7 +364,7 @@ function recent(
       ? sql`SELECT observed_at,source,obs FROM (${dailyPositions(positionSeries(s, sql`k.id`, since, rankDepth), 2)}) daily`
       : sql`SELECT observed_at,source,obs FROM (${positionSeries(s, sql`k.id`, since, rankDepth, 2)}) combined ORDER BY ${newest} LIMIT 2`
   const metrics = sql`LEFT JOIN (
- SELECT keyword_id,kind,source,value,observed_at,${readingProjection} AS metrics FROM data.keyword_metrics(${s.site},${sql.param(id ? [id] : null)}::uuid[])
+ SELECT keyword_id,kind,source,value,observed_at,${readingProjection} AS metrics FROM (${knownMetrics(s, sql`${sql.param(id ? [id] : null)}::uuid[]`)}) known
  ) m ON m.keyword_id=k.id`
   if (wholeSet({ addresses, daily, id }))
     return sql`LEFT JOIN (SELECT keyword_id,kind,source,value,observed_at,${readingProjection} AS metrics FROM cf_metrics) m ON m.keyword_id=k.id

@@ -1,41 +1,30 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Button, Dialog, Field, Notice, PageHeader, Select } from '@crawlfoundry/ui'
 import {
-  Badge,
-  Button,
-  DataTable,
-  Dialog,
-  PageHeader,
-  Icon,
-  Notice,
-  Panel,
-  Trend,
-} from '@crawlfoundry/ui'
-import { KeywordId, type Detail, type Position } from '@crawlfoundry/contracts/keywords'
+  KeywordId,
+  KeywordStatus,
+  type Detail,
+  type KeywordChange,
+  type KeywordRow,
+} from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
-import { displayDate, usePage } from './context.ts'
+import { usePage } from './context.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { Measure } from './keyword-dialogs.tsx'
-import { KeywordOrderButton, KeywordOrderHistory, useKeywordOrders } from './keyword-orders.tsx'
-import { KeywordMetrics, Scenarios } from './keyword-detail-metrics.tsx'
-import { ExampleResults, SearchResults } from './keyword-detail-results.tsx'
-import {
-  comparableRanks,
-  libraryDefaults,
-  readingLabel,
-  toEntry,
-  type Entry,
-} from './keyword-library-data.ts'
-import { exampleEntries } from './keyword-library-examples.ts'
-import { useLibrary } from './keyword-library-query.ts'
-import { MarketInfo, Status, positionText } from './keyword-library-view.tsx'
-import { inPeriod } from './ranking-data.ts'
-import { MultiplePages, ObservedResults } from './ranking-evidence.tsx'
+import { KeywordOrderButton, useKeywordOrders } from './keyword-orders.tsx'
+import { OrderStatus } from './keyword-library-orders.tsx'
+import { ClickCard, DemandCard, MetricCards } from './keyword-detail-metrics.tsx'
+import { SearchResults } from './keyword-detail-results.tsx'
+import { HistoryCard, RelatedCard } from './keyword-detail-history.tsx'
+import { stageTone } from './keyword-library-rail.tsx'
+import { stageLabel } from './keyword-lists-rules.tsx'
+import { useKeywordLists } from './keyword-lists-dialogs.tsx'
+import { useKeywordTags } from './keyword-library-tags.tsx'
 
 export function KeywordDetail() {
   const { t, search } = usePage()
   const id = KeywordId.safeParse(search.term)
   if (id.success) return <LoadDetail id={id.data} key={id.data} />
-  if (search.term == null || search.term.startsWith('example-')) return <LoadExample key={search.term} />
   return <Notice title={t('notAvailable')} />
 }
 function LoadDetail({ id }: { id: KeywordId }) {
@@ -50,274 +39,31 @@ function LoadDetail({ id }: { id: KeywordId }) {
   })
   return (
     <ResultPanel query={query}>
-      {(data) => <Details data={data} row={toEntry(data.entry)} saved={saved} notice={notice} />}
+      {(data) => <Details data={data} saved={saved} notice={notice} />}
     </ResultPanel>
   )
 }
-function LoadExample() {
-  const { t, search, openSite, site } = usePage()
-  const query = useLibrary(libraryDefaults)
-  const id = search.term ?? 'example-k6'
-  return (
-    <ResultPanel query={query}>
-      {(data) => {
-        const row =
-          data.total === 0
-            ? (exampleEntries(t).find((r) => r.id === id) ??
-              exampleEntries(t, true).find((r) => r.id === id))
-            : undefined
-        return row ? (
-          <Details row={row} />
-        ) : (
-          <Notice
-            title={t('notAvailable')}
-            action={<Button onClick={() => openSite(site, '/datenbank')}>{t('kwView')}</Button>}
-          />
-        )
-      }}
-    </ResultPanel>
-  )
-}
-export function Recent({ at, days }: { at: number; days: number }) {
-  const { locale, t } = usePage()
-  const recent = Date.now() - at <= days * 86400000
-  return (
-    <div className="feature-row">
-      <span className="sub">{displayDate(at, locale)}</span>
-      <Badge tone={recent ? 'teal' : 'amber'}>{t(recent ? 'kwNew' : 'kwOutdated')}</Badge>
-    </div>
-  )
-}
 
-type MetricReading = Detail['metricsHistory'][number]
-const measurementKey = ({ source, observedAt }: Pick<Position, 'source' | 'observedAt'>) =>
-  source + '-' + observedAt
+type Dialogs = 'choose' | 'metrics' | 'serp' | 'list' | 'tags' | 'delete'
 
-function MetricDetails({ metrics }: { metrics: MetricReading }) {
-  const { t, locale } = usePage()
-  return (
-    <div className="feature-pad stack compact">
-      <div className="feature-row">
-        <Badge>{t(readingLabel(metrics.source))}</Badge>
-        {metrics.value.competition != null && (
-          <span>
-            {t('kwCompetition')} · {metrics.value.competition} / 100
-          </span>
-        )}
-      </div>
-      {metrics.value.difficulty != null && <p className="sub">{t('kwDifficultyNote')}</p>}
-      {!!metrics.value.trend.length && (
-        <details>
-          <summary>{t('klMonthDisplay')}</summary>
-          {metrics.value.trend.map((v) => (
-            <div key={v.month} className="feature-row split">
-              <span>{v.month.slice(0, 7)}</span>
-              <strong>{v.volume.toLocaleString(locale)}</strong>
-            </div>
-          ))}
-        </details>
-      )}
-    </div>
-  )
-}
-
-const historyPageSize = 50
-
-function History({ data }: { data: Detail }) {
-  const { t, locale, search } = usePage()
-  const [expanded, expand] = useState<string>()
-  const { entry, metricsHistory } = data
-  const periodKey = search.zeit ?? '30'
-  const [expandedPeriod, setExpandedPeriod] = useState<string>()
-  const showAll = expandedPeriod === periodKey
-  const scope = `${entry.id}:${periodKey}:${showAll}`
-  const [page, setPage] = useState({ scope, limit: historyPageSize })
-  const visibleLimit = page.scope === scope ? page.limit : historyPageSize
-  const period = inPeriod(data.history, periodKey, Date.now())
-  const history = showAll ? data.history : period
-  const visible = history.slice(0, visibleLimit)
-  const values = comparableRanks(history)
-  const metrics = entry.metrics
-  return (
-    <>
-      <Panel
-        title={t('kwRankHistory')}
-        className="kl-history"
-        tools={history[0] && <Recent at={history[0].observedAt} days={1} />}
-      >
-        {!!history.length && (
-          <div className="feature-row split feature-pad">
-            <p className="sub">
-              {t('kwRankingHint')} {t('rnHistoryLimit')}
-            </p>
-            {values.length > 1 && (
-              <Trend values={values} reverse label={t('kwPosition') + ' ' + values.join(', ')} />
-            )}
-          </div>
-        )}
-        <div className="history-table">
-          <DataTable<Position>
-            caption={t('kwRankHistory')}
-            rows={visible}
-            identify={measurementKey}
-            columns={[
-              {
-                id: 'when',
-                title: t('checkedAt'),
-                mobile: true,
-                display: (p) =>
-                  p.compact ? (
-                    displayDate(p.observedAt, locale)
-                  ) : (
-                    <ObservedResults row={data.entry} point={p}>
-                      {displayDate(p.observedAt, locale)}
-                    </ObservedResults>
-                  ),
-              },
-              { id: 'organic', title: t('kwOrganic'), mobile: true, display: (p) => positionText(p, t) },
-              { id: 'abs', title: t('kwAbs'), display: (p) => p.absolute ?? '–' },
-              { id: 'depth', title: t('kwDepth'), mobile: true, display: (p) => p.depth },
-              {
-                id: 'url',
-                title: t('kwUrl'),
-                display: (p) =>
-                  p.url ? (
-                    <div className="kl-url" title={p.url}>
-                      {new URL(p.url).pathname}
-                    </div>
-                  ) : (
-                    '–'
-                  ),
-              },
-              {
-                id: 'source',
-                title: t('source'),
-                display: (p) => t(readingLabel(p.source)),
-              },
-            ]}
-            empty={
-              <div className="feature-pad sub">
-                {t(data.history.length ? 'rnPeriodEmpty' : 'kwNoHistory')}
-              </div>
-            }
-          />
-        </div>
-        {(history.length > visibleLimit || data.history.length > period.length) && (
-          <div className="rn-foot feature-row split">
-            <div className="feature-row">
-              <span className="sub">
-                {Math.min(visibleLimit, history.length).toLocaleString(locale)} /{' '}
-                {history.length.toLocaleString(locale)}
-                {data.historyMore && showAll ? '+' : ''}
-              </span>
-              {data.history.length > period.length && (
-                <Button
-                  variant="link"
-                  onClick={() => setExpandedPeriod(showAll ? undefined : periodKey)}
-                >
-                  {showAll
-                    ? t('kwPeriodHistory')
-                    : t('kwAllHistory', { n: data.history.length.toLocaleString(locale) })}
-                </Button>
-              )}
-            </div>
-            {history.length > visibleLimit && (
-              <Button
-                icon="down"
-                onClick={() => setPage({ scope, limit: visibleLimit + historyPageSize })}
-              >
-                {t('rnMore')}
-              </Button>
-            )}
-          </div>
-        )}
-      </Panel>
-      {metrics && (
-        <Panel
-          className="kl-history"
-          title={t('kwMetrics')}
-          tools={<Recent at={metrics.observedAt} days={30} />}
-        >
-          <MetricDetails metrics={metrics} />
-          {metricsHistory.length > 1 && (
-            <div className="history-table">
-              <DataTable<MetricReading>
-                caption={t('kwHistorical')}
-                rows={metricsHistory}
-                identify={measurementKey}
-                detail={(r) =>
-                  expanded === measurementKey(r) && (
-                    <>
-                      <KeywordMetrics row={toEntry({ ...entry, metrics: r })} />
-                      <MetricDetails metrics={r} />
-                    </>
-                  )
-                }
-                columns={[
-                  {
-                    id: 'when',
-                    title: t('checkedAt'),
-                    mobile: true,
-                    display: (r) => {
-                      const key = measurementKey(r)
-                      const active = expanded === key
-                      return (
-                        <Button
-                          variant="link"
-                          icon={active ? 'up' : 'down'}
-                          aria-expanded={active}
-                          onClick={() => expand(active ? undefined : key)}
-                        >
-                          {displayDate(r.observedAt, locale)}
-                        </Button>
-                      )
-                    },
-                  },
-                  {
-                    id: 'volume',
-                    title: t('kwVolume'),
-                    mobile: true,
-                    display: (r) => r.value.volume?.toLocaleString(locale) ?? '–',
-                  },
-                  {
-                    id: 'difficulty',
-                    title: t('kwDifficulty'),
-                    mobile: true,
-                    display: (r) => r.value.difficulty ?? '–',
-                  },
-                  {
-                    id: 'source',
-                    title: t('source'),
-                    display: (r) => t(readingLabel(r.source)),
-                  },
-                ]}
-                empty={null}
-              />
-            </div>
-          )}
-        </Panel>
-      )}
-      {(metrics || entry.position) && <div className="sub">{t('kwFreshness')}</div>}
-    </>
-  )
-}
+// The keyword as one page: head with every action, four figure cards, demand
+// and click potential, the stored search results as a list or as Google shows
+// them, then history and related keywords. Missing figures show a dash.
 function Details({
   data,
-  row,
   saved,
   notice,
 }: {
-  data?: Detail
-  row: Entry
-  saved?: boolean
-  notice?: (value: boolean) => void
+  data: Detail
+  saved: boolean
+  notice: (value: boolean) => void
 }) {
-  const { t, client, site, openSite, search, sample, locale } = usePage()
+  const { t, client, site, openSite, search } = usePage()
   const { run, problem, pending } = useCommand()
-  const [dialog, open] = useState<'choose' | 'metrics' | 'serp' | null>(null)
-  const entry = data?.entry
-  const orders = useKeywordOrders(!!entry)
-  const manual = sample && !orders.allowed
+  const [dialog, open] = useState<Dialogs | null>(null)
+  const entry = data.entry
+  const orders = useKeywordOrders(true)
+  const editable = site.canStart
   const back =
     search.origin === 'tracking'
       ? '/rankings'
@@ -327,148 +73,117 @@ function Details({
   const backTitle = t(
     back === '/rankings' ? 'rankings' : back === '/keywords' ? 'keywordResearch' : 'keywordLibrary',
   )
-  // Source, market and lists of the keyword close its figure cards.
-  const facts = (
-    <>
-      {row.lists.map((list) => (
-        <span className="kl-planned" key={list}>
-          {list}
-        </span>
-      ))}
-      {entry ? (
-        <MarketInfo row={entry} />
-      ) : (
-        <span>
-          {t('checkedAt')} ·{' '}
-          {new Intl.DateTimeFormat(locale, { dateStyle: 'long', timeZone: 'UTC' }).format(
-            Date.UTC(2026, 11, 7),
-          )}
-        </span>
-      )}
-      {entry?.metrics && (
-        <span>
-          {t('kwMetrics')} · {t(readingLabel(entry.metrics.source))} ·{' '}
-          {displayDate(entry.metrics.observedAt, locale)}
-        </span>
-      )}
-      {entry?.position && (
-        <span>
-          {t('kwPosition')} · {positionText(entry.position, t)}
-        </span>
-      )}
-    </>
+  const change = (next: KeywordChange, after?: () => void) =>
+    run(async () => {
+      await client.modifyKeywords({ targets: [{ id: entry.id, version: entry.version }], change: next })
+      after?.()
+    })
+  const stage = entry.status ?? 'backlog'
+  const missing = entry.metrics?.value.volume == null
+  const order = editable && (
+    <KeywordOrderButton
+      status={orders}
+      rows={[entry]}
+      tracking={search.origin === 'tracking'}
+      disabled={pending || !!dialog}
+    />
   )
   return (
-    <div className="stack kl kl-detail">
+    <div className="stack kl kd">
       <PageHeader
         lead={
-          <span className="kl-bread">
-            <Button
-              variant="link"
-              onClick={() =>
-                openSite(site, back, {
-                  zeit: search.zeit,
-                  page: search.page,
-                  kwFilter: search.kwFilter,
-                  kwPreset: search.kwPreset,
-                  rnDepth: search.origin === 'tracking' ? search.rnDepth : undefined,
-                })
-              }
-            >
-              {backTitle}
-            </Button>
-            <Icon name="next" />
-          </span>
+          <Button
+            variant="ghost"
+            icon="left"
+            className="icon-only"
+            aria-label={t('kdBack', { name: backTitle })}
+            title={t('kdBack', { name: backTitle })}
+            onClick={() =>
+              openSite(site, back, {
+                page: search.page,
+                kwFilter: search.kwFilter,
+                kwPreset: search.kwPreset,
+                rnDepth: search.origin === 'tracking' ? search.rnDepth : undefined,
+              })
+            }
+          />
         }
-        title={<bdi>{row.phrase}</bdi>}
+        title={<bdi>{entry.phrase}</bdi>}
         context={
-          <>
-            {!entry && <Badge tone="amber">{t('krExample')}</Badge>}
-            <Status row={row} />
-          </>
+          <span className="kd-context">
+            <span className={'kt-stage look-' + stageTone[stage]}>
+              <i />
+              {editable ? (
+                <Select
+                  label={t('klStageOf', { phrase: entry.phrase })}
+                  value={stage}
+                  disabled={pending}
+                  options={KeywordStatus.options.map((s) => ({ value: s, label: t(stageLabel[s]) }))}
+                  change={(status) => change({ type: 'status', status })}
+                />
+              ) : (
+                t(stageLabel[stage])
+              )}
+            </span>
+            <Tags row={entry} />
+          </span>
         }
         actions={
           <>
-            {entry && <KeywordOrderHistory status={orders} />}
-            {entry && site.canStart && (
+            <OrderStatus status={orders} />
+            {editable && (
               <>
-                <KeywordOrderButton
-                  status={orders}
-                  rows={[entry]}
-                  tracking={search.origin === 'tracking'}
-                  disabled={pending || !!dialog}
-                />
                 <Button
                   icon="trend"
                   disabled={pending}
-                  onClick={() =>
-                    run(() =>
-                      client.modifyKeywords({
-                        targets: [{ id: entry.id, version: entry.version }],
-                        change: { type: 'track', enabled: !entry.tracked },
-                      }),
-                    )
-                  }
+                  aria-pressed={entry.tracked}
+                  onClick={() => change({ type: 'track', enabled: !entry.tracked })}
                 >
-                  {t(entry.tracked ? 'kwStop' : 'kwStartTracking')}
+                  {t(entry.tracked ? 'kdTracked' : 'kdTrack')}
                 </Button>
-                {!manual && (
-                  <Button icon="edit" variant="ghost" disabled={pending} onClick={() => open('choose')}>
-                    {t('klMeasurements')}
-                  </Button>
-                )}
-                {manual && (
-                  <>
-                    <Button icon="edit" onClick={() => open('metrics')}>
-                      {t('kwAddMetrics')}
-                    </Button>
-                    <Button
-                      icon="plus"
-                      variant={dialog ? 'plain' : 'primary'}
-                      onClick={() => open('serp')}
-                    >
-                      {t('kwAddSerp')}
-                    </Button>
-                  </>
-                )}
+                <Button icon="list" disabled={pending} onClick={() => open('list')}>
+                  {t('kdList')}
+                </Button>
+                <Button icon="tag" disabled={pending} onClick={() => open('tags')}>
+                  {t('klTags')}
+                </Button>
+                {!missing && order}
+                <Button
+                  variant="ghost"
+                  icon="edit"
+                  className="icon-only"
+                  aria-label={t('klMeasurements')}
+                  title={t('klMeasurements')}
+                  disabled={pending}
+                  onClick={() => open('choose')}
+                />
+                <Button
+                  variant="ghost"
+                  icon="trash"
+                  className="icon-only"
+                  aria-label={t('kdDelete')}
+                  title={t('kdDelete')}
+                  disabled={pending}
+                  onClick={() => open('delete')}
+                />
               </>
-            )}
-            {!entry && row.url && row.position && (
-              <Button icon="trend" onClick={() => openSite(site, '/rankings')}>
-                {t('klViewRank', { rank: row.position })}
-              </Button>
             )}
           </>
         }
       />
       {problem}
-      {saved && (
-        <Notice
-          tone="teal"
-          title={t('kwMeasured')}
-          icon="done"
-          action={
-            <Button
-              variant="ghost"
-              icon="close"
-              aria-label={t('close')}
-              onClick={() => notice?.(false)}
-            />
-          }
-        />
-      )}
-      <KeywordMetrics row={row} footer={facts} />
-      <Scenarios row={row} />
-      {data ? (
-        <>
-          <MultiplePages data={data} />
-          <SearchResults data={data} id={KeywordId.safeParse(row.id).data} />
-          <History data={data} />
-        </>
-      ) : (
-        <ExampleResults id={row.id} />
-      )}
-      {site.canStart && dialog === 'choose' && entry && (
+      <MetricCards row={entry} enrich={missing ? order : undefined} />
+      <div className="kd-two">
+        <DemandCard row={entry} />
+        <ClickCard row={entry} />
+      </div>
+      <SearchResults data={data} id={entry.id} phrase={entry.phrase} />
+      <div className="kd-two">
+        <HistoryCard data={data} />
+        <RelatedCard row={entry} />
+      </div>
+      {saved && <Receipt close={() => notice(false)} />}
+      {dialog === 'choose' && (
         <Dialog title={t('klMeasurements')} closeLabel={t('close')} close={() => open(null)}>
           <div className="stack">
             <p>{t('klRecorded')}</p>
@@ -483,17 +198,208 @@ function Details({
           </div>
         </Dialog>
       )}
-      {site.canStart && dialog && dialog !== 'choose' && entry && (
+      {(dialog === 'metrics' || dialog === 'serp') && (
         <Measure
           entry={entry}
           kind={dialog}
           close={() => open(null)}
           done={() => {
             open(null)
-            notice?.(true)
+            notice(true)
           }}
         />
       )}
+      {dialog === 'list' && (
+        <ListDialog row={entry} busy={pending} change={change} close={() => open(null)} />
+      )}
+      {dialog === 'tags' && (
+        <TagDialog row={entry} busy={pending} change={change} close={() => open(null)} />
+      )}
+      {dialog === 'delete' && (
+        <Dialog title={t('kdDelete')} closeLabel={t('close')} close={() => open(null)}>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault()
+              change({ type: 'delete', confirmed: true }, () => openSite(site, back))
+            }}
+          >
+            <p>{t('kdDeleteConfirm', { phrase: entry.phrase })}</p>
+            {problem}
+            <div className="actions end">
+              <Button onClick={() => open(null)}>{t('cancel')}</Button>
+              <Button variant="primary" type="submit" icon="trash" disabled={pending}>
+                {t('klDelete')}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
+  )
+}
+
+// A short confirmation at the foot of the window that fades after a while.
+function Receipt({ close }: { close: () => void }) {
+  const { t } = usePage()
+  useEffect(() => {
+    const timer = window.setTimeout(close, 6000)
+    return () => window.clearTimeout(timer)
+  }, [close])
+  return (
+    <span className="kl-toast" role="status">
+      {t('kwMeasured')}
+    </span>
+  )
+}
+
+function Tags({ row }: { row: KeywordRow }) {
+  const tags = useKeywordTags(!!row.tags?.length)
+  const color = new Map(tags.data?.tags.map((g) => [g.name, g.color]) ?? [])
+  if (!row.tags?.length) return null
+  return (
+    <span className="kt-tags">
+      {row.tags.map((tag) => (
+        <span key={tag} className={'kt-tag look-' + (color.get(tag) ?? 'slate')}>
+          {tag}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+type Change = (next: KeywordChange, after?: () => void) => void
+function ListDialog({
+  row,
+  busy,
+  change,
+  close,
+}: {
+  row: KeywordRow
+  busy: boolean
+  change: Change
+  close: () => void
+}) {
+  const { t } = usePage()
+  const lists = useKeywordLists()
+  const manual = (lists.data?.lists ?? []).filter((l) => l.mode === 'manual')
+  const open = manual.filter((l) => !row.lists.includes(l.name))
+  const [name, setName] = useState('')
+  const chosen = name || open[0]?.name || ''
+  return (
+    <Dialog title={t('kdListTitle')} closeLabel={t('close')} close={close}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const list = chosen.trim()
+          if (list) change({ type: 'add', list }, close)
+        }}
+      >
+        {row.lists.length > 0 && (
+          <ul className="kd-chips" aria-label={t('kdInLists')}>
+            {row.lists.map((list) => (
+              <li key={list}>
+                {list}
+                <Button
+                  variant="ghost"
+                  icon="close"
+                  className="icon-only"
+                  aria-label={t('kdListRemove', { list })}
+                  disabled={busy || !manual.some((l) => l.name === list)}
+                  onClick={() => change({ type: 'remove', list })}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        {open.length > 0 ? (
+          <Select
+            label={t('kdListChoose')}
+            value={chosen}
+            options={open.map((l) => ({ value: l.name, label: l.name }))}
+            change={setName}
+          />
+        ) : (
+          <Field label={t('kdListNew')} value={name} change={setName} maxLength={80} />
+        )}
+        <div className="actions end">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button variant="primary" type="submit" icon="plus" disabled={busy || !chosen.trim()}>
+            {t('kdListAdd')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function TagDialog({
+  row,
+  busy,
+  change,
+  close,
+}: {
+  row: KeywordRow
+  busy: boolean
+  change: Change
+  close: () => void
+}) {
+  const { t } = usePage()
+  const tags = useKeywordTags()
+  const own = row.tags ?? []
+  const offered = (tags.data?.tags ?? []).filter((g) => !own.includes(g.name))
+  const [name, setName] = useState('')
+  return (
+    <Dialog title={t('klTags')} closeLabel={t('close')} close={close}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const tag = name.trim()
+          if (tag) change({ type: 'tag', tag }, () => setName(''))
+        }}
+      >
+        {own.length > 0 && (
+          <ul className="kd-chips" aria-label={t('klTags')}>
+            {own.map((tag) => (
+              <li key={tag}>
+                {tag}
+                <Button
+                  variant="ghost"
+                  icon="close"
+                  className="icon-only"
+                  aria-label={t('kdTagRemove', { tag })}
+                  disabled={busy}
+                  onClick={() => change({ type: 'untag', tag })}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+        <Field label={t('kdTagNew')} value={name} change={setName} maxLength={40} />
+        {offered.length > 0 && (
+          <div className="kl-choices">
+            {offered.slice(0, 12).map((g) => (
+              <Button
+                key={g.id}
+                variant="ghost"
+                disabled={busy}
+                onClick={() => change({ type: 'tag', tag: g.name })}
+              >
+                <i className={'kr-dot look-' + g.color} />
+                {g.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        <div className="actions end">
+          <Button onClick={close}>{t('close')}</Button>
+          <Button variant="primary" type="submit" icon="plus" disabled={busy || !name.trim()}>
+            {t('kdTagAdd')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   )
 }

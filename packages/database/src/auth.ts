@@ -63,5 +63,12 @@ export async function authConnection(url: string, epoch: string, policy: string)
   const close = async () => {
     await Promise.all([db.end(), gate.end()])
   }
-  return { db, duringLogin, close }
+  // The database clock decides whether a session has ended, as in every SQL check.
+  const live = async (sessionId: string) =>
+    (
+      await db.query('SELECT 1 FROM auth.session WHERE id=$1 AND "expiresAt">clock_timestamp()', [
+        sessionId,
+      ])
+    ).rowCount === 1
+  return { db, duringLogin, live, close }
 }

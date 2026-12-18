@@ -9,7 +9,6 @@ import {
 import { usePage } from './context.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { stageTone } from './keyword-library-rail.tsx'
-import { DifficultyBar } from './keyword-library-table.tsx'
 import { stageLabel } from './keyword-lists-rules.tsx'
 
 // Cards per page of a column. Every column pages on its own.
@@ -106,18 +105,22 @@ function Stage({
                 event.dataTransfer.effectAllowed = 'move'
               }}
             >
-              <Button variant="ghost" className="kb-phrase" onClick={() => open(row)}>
-                {row.phrase}
-              </Button>
-              <span className="kb-facts">
-                <span>{row.metrics?.value.volume == null ? '–' : n(row.metrics.value.volume)}</span>
-                <DifficultyBar value={row.metrics?.value.difficulty} />
-                {(row.tags ?? []).slice(0, 1).map((tag) => (
-                  <span key={tag} className={'kt-tag look-' + (color.get(tag) ?? 'slate')}>
-                    {tag}
+              <span className="kb-top">
+                {editable && (
+                  <span className="kb-grip" aria-hidden="true">
+                    ⋮⋮
                   </span>
-                ))}
+                )}
+                <Button
+                  variant="ghost"
+                  className="kb-phrase"
+                  title={row.phrase}
+                  onClick={() => open(row)}
+                >
+                  {row.phrase}
+                </Button>
               </span>
+              <Facts row={row} color={color} />
               {editable && (
                 <span className="kb-move">
                   <Button
@@ -174,3 +177,35 @@ function Stage({
 }
 // Rows being dragged, by id. Drag data only carries the id.
 const cards = new Map<string, KeywordRow>()
+
+// Volume, position and tag colours: only what is known, so a card stays one line.
+function Facts({ row, color }: { row: KeywordRow; color: Map<string, string> }) {
+  const { t, locale } = usePage()
+  const volume = row.metrics?.value.volume
+  const organic = row.position?.organic
+  const tags = row.tags ?? []
+  if (volume == null && organic == null && tags.length === 0)
+    return <span className="kb-facts sub">{t('klNoFigures')}</span>
+  return (
+    <span className="kb-facts">
+      {volume != null && (
+        <span title={t('klVolume')}>
+          {volume.toLocaleString(locale)}
+          <small> {t('klVolumeShort')}</small>
+        </span>
+      )}
+      {organic != null && (
+        <span className="kb-pos" title={t('kwPosition')}>
+          #{organic}
+        </span>
+      )}
+      {tags.length > 0 && (
+        <span className="kb-tags" title={tags.join(', ')}>
+          {tags.slice(0, 4).map((tag) => (
+            <i key={tag} className={'kr-dot look-' + (color.get(tag) ?? 'slate')} />
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}

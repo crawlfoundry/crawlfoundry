@@ -31,6 +31,55 @@ async function shoot(page: Page, name: string, widths = [1480, 1100, 375], modal
   await page.waitForLoadState('networkidle')
 }
 
+// The automatic page size settles after a size change: wait for a stable count.
+async function settle(page: Page) {
+  // The shown rows stay while the next page size loads, so the count must hold
+  // for a while and agree with the pager's range.
+  let last = -1
+  let steady = 0
+  for (let round = 0; round < 60; round++) {
+    await page.waitForTimeout(150)
+    const count = await page.locator('main .kt tbody tr').count()
+    const range =
+      (await page
+        .locator('main .pager')
+        .first()
+        .textContent()
+        .catch(() => '')) ?? ''
+    const shown = /1[–-](\d+)/.exec(range)?.[1]
+    steady = count === last && count > 0 && (!shown || Number(shown) === count) ? steady + 1 : 0
+    if (steady >= 5) return count
+    last = count
+  }
+  return last
+}
+// Rail and card end at the window edge with the pager at the foot, or, when
+// the window is too low, the card ends right below its pager.
+async function fitsWindow(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height })
+  await page.waitForLoadState('networkidle')
+  const rows = await settle(page)
+  const box = await page.evaluate(() => {
+    const card = document.querySelector('.kl-main')?.getBoundingClientRect()
+    const pager = document.querySelector('.kl-main .pager')?.getBoundingClientRect()
+    const rail = document.querySelector('.kr')?.getBoundingClientRect()
+    const figures = document.querySelector('.kr-foot')?.getBoundingClientRect()
+    return {
+      card: card?.bottom ?? 0,
+      pager: pager?.bottom ?? 0,
+      rail: rail?.bottom ?? 0,
+      figures: figures?.bottom ?? 0,
+      scroll: window.scrollY,
+    }
+  })
+  assert.ok(box.pager > 0, 'pager shown at ' + width + 'x' + height)
+  assert.ok(box.card - box.pager < 24, 'no empty band below the pager ' + JSON.stringify(box))
+  assert.ok(Math.abs(box.rail - box.card) < 2, 'rail and card end together ' + JSON.stringify(box))
+  assert.ok(box.figures <= box.rail + 1, 'rail figures inside the rail ' + JSON.stringify(box))
+  if (rows > 5) assert.ok(height - box.card < 72, 'card reaches the window edge ' + JSON.stringify(box))
+  return rows
+}
+
 const market = {
   market: 'DE',
   language: 'de',
@@ -119,7 +168,7 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
 
   // Selecting rows opens the bottom bar in one row with status, tags and lists.
   // The automatic page size settles after the size changes of the shots.
-  await page.waitForFunction(() => document.querySelectorAll('main .kt tbody tr').length === 12)
+  await settle(page)
   await main.getByRole('checkbox', { name: 'Seite auswählen' }).check()
   const bar = page.getByRole('region', { name: 'Auswahl' })
   // When the window holds fewer than 12 rows, the bar offers all matches.
@@ -191,7 +240,18 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await main.getByRole('button', { name: 'hochbeet anlegen', exact: true }).click()
   await main.getByRole('columnheader', { name: 'Bewegung' }).waitFor()
   await main.getByText('▲1', { exact: true }).first().waitFor()
-  await shoot(page, '09-detail', [1480, 375])
+  assert.equal(await page.getByRole('combobox', { name: 'Zeitraum' }).count(), 0)
+  await shoot(page, '09-detail', [1480, 1100, 375])
+  await page
+    .getByRole('radio', { name: 'Google-Ansicht' })
+    .or(page.getByRole('button', { name: 'Google-Ansicht', exact: true }))
+    .first()
+    .click()
+  await main.locator('.kd-google').getByText('▲1', { exact: true }).first().waitFor()
+  await shoot(page, '10-google', [1480, 375])
+  await page.setViewportSize({ width: 1568, height: 562 })
+  await page.screenshot({ path: shots + '10-google-light-1568x562.png' })
+  await page.setViewportSize({ width: 1480, height: 900 })
   await page.goBack()
   await rows.first().waitFor()
 
@@ -260,9 +320,15 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await page.reload()
   await rows.first().waitFor()
   await rail.getByRole('button', { name: /Alle Keywords\s*1\.240/ }).waitFor()
-  const fitted = await rows.count()
+  const fitted = await settle(page)
   assert.ok(fitted >= 5 && fitted <= 100, 'auto page size ' + fitted)
   await shoot(page, '08-many')
+  // Low and tall windows: rows fill the card, the pager stays at its foot.
+  const low = await fitsWindow(page, 1568, 562)
+  await page.screenshot({ path: shots + '08-many-light-1568x562.png' })
+  const tall = await fitsWindow(page, 1480, 1300)
+  assert.ok(tall > low, 'a taller window shows more rows ' + low + ' / ' + tall)
+  await fitsWindow(page, 1480, 900)
   await main.getByRole('checkbox', { name: 'Seite auswählen' }).check()
   await page.getByRole('button', { name: /Alle 1\.240 Treffer wählen/ }).click()
   await page

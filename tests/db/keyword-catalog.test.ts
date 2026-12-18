@@ -8,6 +8,7 @@ import {
   createKeywordTag,
   deleteKeywordTag,
   importKeywords,
+  keyword,
   keywordScatter,
   keywordSerpMoves,
   keywordTags,
@@ -268,4 +269,95 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
   assert.equal(moves.urls.find((u) => u.url === 'https://rival.example/hochbeet')?.previous, 2)
   assert.equal(moves.hosts.find((h) => h.host === 'rival.example')?.topTen, 1)
   await assert.rejects(keywordSerpMoves(t.app, owner, b, { id: target }), /not_found/)
+})
+
+await test('keyword database reads research metrics and ranking positions it did not buy itself', async () => {
+  await using t = await setup()
+  const { a, editor, reader } = t.fixture
+  const phrases = ['Gärtner Köln', 'hochbeet holz', 'kompost']
+  const [research, ranked, both] = (
+    await importKeywords(t.app, editor, a, {
+      ...market,
+      source: 'manual',
+      list: null,
+      tracked: false,
+      maximumCents: 0,
+      entries: phrases.map((phrase) => ({ phrase, topic: null })),
+    })
+  ).ids
+  assert.ok(research && ranked && both)
+  // Research is matched on the folded phrase in the same market and language.
+  await t.admin.query(
+    `INSERT INTO data.discovery_metric(workspace_id,market,language,key,phrase,volume,difficulty,cpc_minor,cpc_currency,intent,trend,measured_at)
+     VALUES ($1,'DE','de','gaertner koeln','gärtner köln',880,31,120,'EUR','commercial',$3,$2),
+            ($1,'DE','de','kompost','kompost',2400,null,null,null,null,'[]',$2),
+            ($1,'AT','de','hochbeet holz','hochbeet holz',99,null,null,null,null,'[]',$2)`,
+    [
+      a,
+      at(today - 2),
+      JSON.stringify([
+        { month: '2026-10-01', volume: 700 },
+        { month: '2026-11-01', volume: 880 },
+      ]),
+    ],
+  )
+  // Own readings win field by field, research fills the gaps.
+  await addReading(t.app, editor, a, {
+    id: both,
+    reading: {
+      kind: 'metrics',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 5),
+      value: {
+        volume: null,
+        difficulty: 12,
+        competition: null,
+        cpc: null,
+        intent: 'informational',
+        trend: [],
+      },
+    },
+  })
+  await addReading(t.app, editor, a, {
+    id: ranked,
+    reading: {
+      kind: 'serp',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 1),
+      value: serp(4, 2),
+    },
+  })
+  const rows = await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, size: 10 })
+  const row = (id: string) => rows.items.find((item) => item.id === id)
+  const metrics = (id: string) => row(id)?.metrics?.value
+  const value = metrics(research)
+  assert.ok(value && 'volume' in value)
+  assert.deepEqual(
+    [value.volume, value.difficulty, value.cpc?.minor, value.intent, value.trend.length],
+    [880, 31, 120, 'commercial', 2],
+  )
+  const mixed = metrics(both)
+  assert.ok(mixed && 'volume' in mixed)
+  assert.deepEqual([mixed.volume, mixed.difficulty, mixed.intent], [2400, 12, 'informational'])
+  // Research of another market does not count, the ranking position does.
+  assert.equal(row(ranked)?.metrics ?? null, null)
+  assert.equal(row(ranked)?.position?.organic, 4)
+  // Filters and the "no data" quick filter see the same values.
+  const measured = await library(t.app, reader, a, {
+    page: 1,
+    order: 'volume',
+    desc: true,
+    volumeMin: 1000,
+  })
+  assert.deepEqual(
+    measured.items.map((item) => item.id),
+    [both],
+  )
+  // The keyword detail reads the same merged values.
+  const detail = await keyword(t.app, reader, a, research)
+  const single = detail.entry.metrics?.value
+  assert.ok(single && 'volume' in single)
+  assert.equal(single.volume, 880)
 })

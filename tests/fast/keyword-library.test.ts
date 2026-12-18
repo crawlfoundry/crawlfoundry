@@ -1,9 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { KeywordId, KeywordRow, type Position } from '@crawlfoundry/contracts/keywords'
+import { KeywordRow, type Position } from '@crawlfoundry/contracts/keywords'
 import {
-  aggregateDemand,
   comparableRanks,
   estimateClicks,
   monthChange,
@@ -11,12 +10,7 @@ import {
   recentDemand,
   toEntry,
 } from '../../apps/web/src/keyword-library-data.ts'
-import { exampleEntries } from '../../apps/web/src/keyword-library-examples.ts'
-import { translator } from '../../apps/web/src/messages.ts'
 
-const t = translator('de')
-const sample = exampleEntries(t)
-const rankings = exampleEntries(t, true)
 const position: Position = {
   organic: 4,
   absolute: 5,
@@ -25,17 +19,10 @@ const position: Position = {
   observedAt: Date.now(),
   source: 'manual',
 }
-await test('the two example views share stable drill-down IDs and demand needs every row', () => {
-  assert.equal(aggregateDemand(sample, 20).length, 12)
-  assert.equal(aggregateDemand(sample, 21).length, 0)
-  assert.ok([...sample, ...rankings].every((row) => !row.saved && !KeywordId.safeParse(row.id).success))
-  const calculator = sample.find((row) => row.id === 'example-k6')
-  assert.deepEqual(
-    calculator,
-    rankings.find((row) => row.id === 'example-k6'),
-  )
-  assert.equal(estimateClicks(calculator?.metrics?.volume, 3), 726)
-  assert.equal(estimateClicks(calculator?.metrics?.volume, 1), 1822)
+await test('click estimates follow the click rate of the target position', () => {
+  assert.equal(estimateClicks(6600, 3), 726)
+  assert.equal(estimateClicks(6600, 1), 1822)
+  assert.equal(estimateClicks(null, 1), null)
 })
 await test('a rank change requires two comparable observations and charts stop at gaps', () => {
   const earlier = { ...position, observedAt: position.observedAt - 1000, organic: 6 }
@@ -107,6 +94,4 @@ await test('zero demand is measured, not a missing value, and missing months do 
     },
   })
   assert.equal(row.metrics?.volume, 0)
-  assert.deepEqual(aggregateDemand([row], 1), [])
-  assert.deepEqual(aggregateDemand([empty, ...sample], 21), [])
 })

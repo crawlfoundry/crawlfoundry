@@ -152,105 +152,130 @@ export function ListRail({
   const withVolume = lib?.summary?.volumeCount ?? 0
   return (
     <nav className="kr panel" aria-label={t('klRail')}>
-      <ul>{item('all', none, () => choose({}), <Icon name="layers" />, t('klAllKeywords'), total)}</ul>
-      {head(t('klMyLists'), { label: t('klCreateManual'), icon: 'plus', run: () => create('manual') })}
-      <ul>
-        {manual.map((l) =>
-          item(
-            'l' + l.id,
-            list === l.name,
-            () => choose({ list: l.name }),
-            <span className={'kr-icon look-' + l.color}>
-              <Icon name={l.icon} />
-            </span>,
-            l.name,
-            l.count,
-            () => editList(l),
-          ),
-        )}
-        {manual.length === 0 && canEdit && (
-          <li className="kr-item kr-offer">
-            <Button variant="ghost" onClick={() => create('manual')}>
-              <Icon name="plus" />
-              <span className="kr-name">{t('klCreateList')}</span>
-            </Button>
-          </li>
-        )}
-      </ul>
-      {head(t('klSmartLists'), { label: t('klCreateSmart'), icon: 'plus', run: () => create('smart') })}
-      <ul>
-        {smart.map((l) =>
-          item(
-            's' + l.id,
-            list === l.name,
-            () => choose({ list: l.name }),
-            <span className={'kr-icon look-' + l.color}>
-              <Icon name={l.icon} />
-            </span>,
-            l.name,
-            l.count,
-            () => editList(l),
-          ),
-        )}
-        {canEdit &&
-          open.slice(0, smart.length ? 1 : 3).map((s) => (
-            <li key={s.name} className="kr-item kr-offer">
-              <Button variant="ghost" onClick={() => suggest(s)} title={t('klSuggestHint')}>
-                <Icon name="plus" />
-                <span className="kr-name">{t(s.name)}</span>
-              </Button>
-            </li>
-          ))}
-      </ul>
-      {head(t('klTags'), { label: t('klTagsManage'), icon: 'edit', run: editTags })}
-      <ul>
-        {tags.map((g) =>
-          item(
-            't' + g.id,
-            tag === g.name,
-            () => choose({ tag: g.name }),
-            <i className={'kr-dot look-' + g.color} />,
-            g.name,
-            g.count,
-          ),
-        )}
-        {tags.length === 0 && <li className="kr-none sub">{t('klNoTags')}</li>}
-      </ul>
-      {head(t('klStage'))}
-      <ul>
-        {KeywordStatus.options.map((s) =>
-          item(
-            'st' + s,
-            stage === s,
-            () => choose({ stage: s }),
-            <i className={'kr-dot look-' + stageTone[s]} />,
-            t(stageLabel[s]),
-            stages?.[s] ?? 0,
-          ),
-        )}
-      </ul>
-      <dl className="kr-figures" aria-label={t('klFigures')}>
-        <div>
-          <dt>{t('klVolume')}</dt>
-          <dd>{lib?.summary?.volume == null ? '–' : compact(lib.summary.volume, locale)}</dd>
+      <div className="kr-body">
+        <div className="kr-scroll">
+          <ul>
+            {item('all', none, () => choose({}), <Icon name="layers" />, t('klAllKeywords'), total)}
+          </ul>
+          {head(t('klMyLists'), {
+            label: t('klCreateManual'),
+            icon: 'plus',
+            run: () => create('manual'),
+          })}
+          <ul>
+            {manual.map((l) =>
+              item(
+                'l' + l.id,
+                list === l.name,
+                () => choose({ list: l.name }),
+                <span className={'kr-icon look-' + l.color}>
+                  <Icon name={l.icon} />
+                </span>,
+                l.name,
+                l.count,
+                () => editList(l),
+              ),
+            )}
+            {manual.length === 0 && canEdit && (
+              <li className="kr-item kr-offer">
+                <Button variant="ghost" onClick={() => create('manual')}>
+                  <Icon name="plus" />
+                  <span className="kr-name">{t('klCreateList')}</span>
+                </Button>
+              </li>
+            )}
+          </ul>
+          {head(t('klSmartLists'), {
+            label: t('klCreateSmart'),
+            icon: 'plus',
+            run: () => create('smart'),
+          })}
+          <ul>
+            {smart.map((l) =>
+              item(
+                's' + l.id,
+                list === l.name,
+                () => choose({ list: l.name }),
+                <span className={'kr-icon look-' + l.color}>
+                  <Icon name={l.icon} />
+                </span>,
+                l.name,
+                l.count,
+                () => editList(l),
+              ),
+            )}
+          </ul>
+          {canEdit && open.length > 0 && (
+            <ul className="kr-suggest" aria-label={t('klSuggested')}>
+              {open.slice(0, smart.length ? 1 : 3).map((s) => (
+                <li key={s.name} className="kr-item kr-offer">
+                  <Button variant="ghost" onClick={() => suggest(s)} title={t('klSuggestHint')}>
+                    <span className={'kr-icon look-' + s.color}>
+                      <Icon name={s.icon} />
+                    </span>
+                    <span className="kr-name">{t(s.name)}</span>
+                    <span className="kr-add">
+                      <Icon name="plus" />
+                      <span className="sr">{t('klSuggestAdd')}</span>
+                    </span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {head(t('klTags'), { label: t('klTagsManage'), icon: 'edit', run: editTags })}
+          <ul>
+            {tags.map((g) =>
+              item(
+                't' + g.id,
+                tag === g.name,
+                () => choose({ tag: g.name }),
+                <i className={'kr-dot look-' + g.color} />,
+                g.name,
+                g.count,
+              ),
+            )}
+            {tags.length === 0 && <li className="kr-none sub">{t('klNoTags')}</li>}
+          </ul>
+          {head(t('klStage'))}
+          <ul>
+            {KeywordStatus.options.map((s) =>
+              item(
+                'st' + s,
+                stage === s,
+                () => choose({ stage: s }),
+                <i className={'kr-dot look-' + stageTone[s]} />,
+                t(stageLabel[s]),
+                stages?.[s] ?? 0,
+              ),
+            )}
+          </ul>
         </div>
-        <div>
-          <dt>{t('klAvgDifficulty')}</dt>
-          <dd>{lib?.summary?.difficulty == null ? '–' : n(Math.round(lib.summary.difficulty))}</dd>
+        <div className="kr-foot">
+          <dl className="kr-figures" aria-label={t('klFigures')}>
+            <div>
+              <dt>{t('klVolume')}</dt>
+              <dd>{lib?.summary?.volume == null ? '–' : compact(lib.summary.volume, locale)}</dd>
+            </div>
+            <div>
+              <dt>{t('klAvgDifficulty')}</dt>
+              <dd>{lib?.summary?.difficulty == null ? '–' : n(Math.round(lib.summary.difficulty))}</dd>
+            </div>
+            <div>
+              <dt>{t('klTopTen')}</dt>
+              <dd>{lib ? n(lib.topTen) : '–'}</dd>
+            </div>
+            <div>
+              <dt>{t('klTracked')}</dt>
+              <dd>{lib ? n(lib.tracked) : '–'}</dd>
+            </div>
+          </dl>
+          <p className="kr-coverage sub">
+            {t('klCoverage', { count: n(withVolume), total: n(figures.scope) })}
+          </p>
+          <StageBar stages={lib?.stages} label={t('klStage')} />
         </div>
-        <div>
-          <dt>{t('klTopTen')}</dt>
-          <dd>{lib ? n(lib.topTen) : '–'}</dd>
-        </div>
-        <div>
-          <dt>{t('klTracked')}</dt>
-          <dd>{lib ? n(lib.tracked) : '–'}</dd>
-        </div>
-      </dl>
-      <p className="kr-coverage sub">
-        {t('klCoverage', { count: n(withVolume), total: n(figures.scope) })}
-      </p>
-      <StageBar stages={lib?.stages} label={t('klStage')} />
+      </div>
     </nav>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import {
   Button,
   Field,
@@ -24,7 +24,8 @@ import { useLibrary } from './keyword-library-query.ts'
 import { ResultPanel, useCommand } from './feature-state.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
 import { SelectionActions } from './keyword-library-actions.tsx'
-import { KeywordOrderButton, KeywordOrderHistory, useKeywordOrders } from './keyword-orders.tsx'
+import { KeywordOrderButton, useKeywordOrders } from './keyword-orders.tsx'
+import { OrderStatus } from './keyword-library-orders.tsx'
 import { ExportKeywords } from './keyword-library-export.tsx'
 import { toEntry } from './keyword-library-data.ts'
 import { useKeywordViews } from './keyword-library-views.tsx'
@@ -90,7 +91,9 @@ function Contents({ base }: { base: Library }) {
     enabled: search.kbSize === undefined && (search.kbMode ?? 'table') === 'table',
     min: 5,
     max: 100,
+    stretched: true,
   })
+  const fill = useFillWindow()
   const state = readState(search, filterText, fit.rows ?? 25)
   const { filter, mode, columns } = state
   const canEdit = site.canStart
@@ -340,7 +343,7 @@ function Contents({ base }: { base: Library }) {
         tabs={tabs}
         actions={
           <>
-            <KeywordOrderHistory status={orders} />
+            <OrderStatus status={orders} />
             {enrich && (
               <span className="kl-enrich" title={t('klEnrichHint', { count: n(missingOnPage.length) })}>
                 <KeywordOrderButton
@@ -384,7 +387,7 @@ function Contents({ base }: { base: Library }) {
       />
       {inline.problem}
       {views.problem}
-      <div className="kl-layout">
+      <div className="kl-layout" ref={fill}>
         <ListRail
           total={base.total}
           lists={lists}
@@ -649,4 +652,34 @@ function Contents({ base }: { base: Library }) {
       )}
     </div>
   )
+}
+
+// Rail and card reach the bottom of the window side by side, so the pager and
+// the rail figures sit at its edge. One column on narrow screens grows freely.
+function useFillWindow() {
+  const [node, ref] = useState<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (!node) return
+    const measure = () => {
+      node.style.minHeight = ''
+      if (getComputedStyle(node).gridTemplateColumns.split(' ').length < 2) return
+      const box = node.getBoundingClientRect()
+      // The bottom padding of the containers below the layout.
+      let below = 0
+      for (let up = node.parentElement; up && up !== document.body; up = up.parentElement) {
+        const style = getComputedStyle(up)
+        below += (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0)
+      }
+      below = Math.min(64, below)
+      node.style.minHeight =
+        Math.max(360, window.innerHeight - (box.top + window.scrollY) - below) + 'px'
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      node.style.minHeight = ''
+    }
+  }, [node])
+  return ref
 }

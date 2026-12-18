@@ -30,7 +30,7 @@ export async function sessions(
   cookiePrefix: 'cf' | 'cfdev' = 'cf',
 ): Promise<Sessions> {
   if (secret.length < 32) throw new Error('Missing local authentication secret')
-  const { db, duringLogin, close } = await authConnection(url, epoch, policy)
+  const { db, duringLogin, live, close } = await authConnection(url, epoch, policy)
   const auth = betterAuth({
     baseURL: origin,
     secret,
@@ -81,6 +81,9 @@ export async function sessions(
         expires - sessionIdleSeconds * 1000 + renewal <= now &&
         Math.min(now + sessionIdleSeconds * 1000, end) - expires >= renewal
       ) {
+        // Better Auth compares with this server's clock. If it runs behind the database,
+        // a session that SQL already treats as ended must not be extended.
+        if (!(await live(session.session.id))) throw new Fault('unauthorized')
         const renewed = await auth.api.getSession({
           headers,
           query: { disableCookieCache: true },

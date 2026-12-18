@@ -53,3 +53,44 @@ export function Placed({
     </div>
   )
 }
+
+// Vertical bars with a label below each. The highlighted bars show their value
+// on top; every bar names its value on hover and to screen readers.
+export function Bars({
+  label,
+  items,
+  className = '',
+}: {
+  label: string
+  items: {
+    key: string
+    label: string
+    value: number
+    shown: string
+    title: string
+    tone?: 'on' | 'own' | undefined
+  }[]
+  className?: string
+}) {
+  const top = Math.max(1, ...items.map((item) => item.value))
+  return (
+    <div className={'tone-bars ' + className} role="list" aria-label={label}>
+      {items.map((item) => (
+        <div
+          key={item.key}
+          role="listitem"
+          className={'tone-bar' + (item.tone ? ' ' + item.tone : '')}
+          title={item.title}
+          aria-label={item.title}
+          tabIndex={0}
+        >
+          <span className="tone-bar-value">{item.tone ? item.shown : ''}</span>
+          <span className="tone-bar-track">
+            <i style={{ height: Math.max(2, (item.value / top) * 100) + '%' }} />
+          </span>
+          <span className="tone-bar-label">{item.label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}

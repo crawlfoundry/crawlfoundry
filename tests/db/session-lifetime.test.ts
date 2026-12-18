@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { dashboard } from '@crawlfoundry/core'
 import type { Principal } from '@crawlfoundry/database'
 import { hashPassword, sessions, sessionIdleSeconds } from '@crawlfoundry/server/auth'
@@ -85,6 +85,25 @@ await test('a session slides with use, ends after seven idle days and never outl
     ])
     await assert.rejects(dashboard(t.app, actor), unauthorized)
     await assert.rejects(auth.actor(headers()), unauthorized)
+
+    // The database clock decides. A server clock that runs behind never revives an ended session.
+    const lagging = await auth.login({ email, password }, new Headers({ origin }))
+    const behind = () => new Headers({ origin, cookie: cookieOf(lagging) })
+    const ended = await auth.actor(behind())
+    assert.ok(ended.kind === 'session')
+    await t.admin.query(`UPDATE auth.session SET "expiresAt"=now()-interval '1 second' WHERE id=$1`, [
+      ended.sessionId,
+    ])
+    const stopped = await expiry(ended.sessionId)
+    mock.timers.enable({ apis: ['Date'], now: Date.now() - 60000 })
+    try {
+      const late = behind()
+      await assert.rejects(auth.actor(late), unauthorized)
+      assert.deepEqual(auth.renewed(late), [])
+    } finally {
+      mock.timers.reset()
+    }
+    assert.deepEqual(await expiry(ended.sessionId), stopped)
 
     // A session used every day still ends 30 days after sign-in.
     const second = await auth.login({ email, password }, new Headers({ origin }))

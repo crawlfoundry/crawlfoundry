@@ -30,7 +30,7 @@ export function SitePeriod() {
     if (search.entry !== 'new' && search.entry !== 'messung') return null
   } else if (path === '/keywords') {
     if (!google && !site.modules?.includes('competition')) return null
-  } else if (!['/domain', '/gebiet', '/keyword', '/backlinks', '/domains'].includes(path)) return null
+  } else if (!['/domain', '/gebiet', '/backlinks', '/domains'].includes(path)) return null
   return (
     <Select
       label={t('dbRange')}
