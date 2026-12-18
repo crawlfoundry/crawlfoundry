@@ -55,6 +55,7 @@ import { auditSource, linkAudit } from './backlinks-audit.ts'
 import { useObservedPages } from './content-source.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import { BacklinksSearchGap } from './backlinks-search-gap.tsx'
+import { BacklinkSituation } from './backlinks-situation.tsx'
 
 const examples = [
   [example, 'blMain'],
@@ -949,7 +950,23 @@ function ImportedLinks() {
   )
 }
 
+// The situation (B2) is the page. Saved imports, the website's own link list and
+// pages without links keep their addresses.
 export function Backlinks() {
+  const { search } = usePage()
+  const legacy =
+    search.ansicht === 'seiten' ||
+    search.ansicht === 'links' ||
+    search.ansicht === 'bestand' ||
+    search.term !== undefined ||
+    search.linkDoc !== undefined ||
+    search.entry !== undefined ||
+    search.linkSample !== undefined ||
+    search.url !== undefined
+  return legacy ? <Inventories /> : <BacklinkSituation />
+}
+
+function Inventories() {
   const { site, t, search, openSite } = usePage()
   const view =
     search.ansicht === 'seiten'
@@ -973,7 +990,7 @@ export function Backlinks() {
             if (id !== view)
               openSite(site, '/backlinks', {
                 ...linkContext(search),
-                ansicht: id === 'market' ? 'links' : id === 'searchGap' ? 'seiten' : undefined,
+                ansicht: id === 'market' ? 'links' : id === 'searchGap' ? 'seiten' : 'bestand',
               })
           },
         }}

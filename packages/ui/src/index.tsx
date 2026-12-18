@@ -1088,7 +1088,7 @@ export {
 export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
 export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
-export { Bars, ChartFrame, Meter, Part, Pinned, Placed, ToneStack } from './tone-parts.tsx'
+export { Bars, ChartFrame, Meter, Part, Pinned, Placed, Share, ToneStack } from './tone-parts.tsx'
 export {
   BrandFrame,
   ChipInput,

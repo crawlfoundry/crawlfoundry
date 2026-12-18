@@ -288,6 +288,19 @@ function sampleReport(
         type: 'linkHistory',
         rows: sampleMonths(date, rows, true).map((day, i) => ({ date: day, links: i + 1 })),
       }
+    case 'linkDays':
+    case 'linkChanges': {
+      // The last complete days before the delivery date, oldest first.
+      const days = Array.from({ length: Math.min(rows, 3) }, (_, i) =>
+        new Date(Date.parse(date) - (Math.min(rows, 3) - i) * 86400000).toISOString().slice(0, 10),
+      )
+      return report.type === 'linkDays'
+        ? { type: 'linkDays', rows: days.map((day, i) => ({ date: day, links: i + 1, domains: 1 })) }
+        : {
+            type: 'linkChanges',
+            rows: days.map((day, i) => ({ date: day, newLinks: i, lostLinks: 0, newDomains: i % 2 })),
+          }
+    }
     case 'paid':
       throw new Error('Paid keywords are a snapshot')
   }

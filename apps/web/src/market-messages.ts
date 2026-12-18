@@ -79,6 +79,8 @@ export const marketMessages = {
   mrAnchors: ['Ankertexte', 'Anchor texts'],
   mrReferrers: ['Verweisende Domains', 'Referring domains'],
   mrLinkPages: ['Linkziele', 'Link targets'],
+  mrLinkDays: ['Tagesverlauf der Links', 'Daily link course'],
+  mrLinkChanges: ['Neue und verlorene Links', 'New and lost links'],
   mrTotalsHint: [
     'Organische und bezahlte Gesamtwerte mit acht Ranggruppen und Bewegungen im gewählten Markt.',
     'Organic and paid totals with eight position groups and movements in the selected market.',
@@ -122,6 +124,14 @@ export const marketMessages = {
   mrLinkPagesHint: [
     'Seiten dieser Domain mit den meisten eingehenden Links.',
     'Pages of this domain with the most inbound links.',
+  ],
+  mrLinkDaysHint: [
+    'Links, verweisende Domains und Autorität je abgeschlossenem Tag.',
+    'Links, referring domains and authority for each completed day.',
+  ],
+  mrLinkChangesHint: [
+    'Gewonnene und verlorene Links und Domains je abgeschlossenem Tag.',
+    'Links and domains gained and lost on each completed day.',
   ],
   mrModule: ['1 Modul · {name}', '1 module · {name}'],
   mrMissing: ['Noch kein gespeicherter Stand im Zeitraum', 'No saved data in this period'],

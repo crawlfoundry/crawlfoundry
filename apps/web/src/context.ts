@@ -64,6 +64,18 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   linkSample: z.literal('alpenrad').optional().catch(undefined),
+  // Backlinks: one list of the situation, its sort column, text search, page size
+  // and an earlier day to read the situation as of (ADR 0010).
+  blDomain: z.string().max(253).optional().catch(undefined),
+  blTable: z.enum(['domains', 'links', 'anchors', 'pages']).optional().catch(undefined),
+  blSort: z.string().max(20).optional().catch(undefined),
+  blText: z.string().max(200).optional().catch(undefined),
+  blSize: z.enum(['10', '25', '50', '100']).optional().catch(undefined),
+  blAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .catch(undefined),
   // Every page reads the value as one of the six fixed-day steps (period.ts), or the
   // calendar months of the stored reports.
   zeit: z.preprocess(
@@ -117,6 +129,7 @@ export const searchSchema = z.object({
       'messungen',
       'keywords',
       'suchergebnisse',
+      'bestand',
     ])
     .optional()
     .catch(undefined),

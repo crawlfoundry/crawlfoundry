@@ -1,0 +1,1327 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type {
+  BacklinkLinkRow,
+  BacklinkModule,
+  BacklinkPart,
+  BacklinkPrices,
+  BacklinkSource,
+  BacklinkTableName,
+  BacklinkView,
+} from '@crawlfoundry/contracts/backlinks'
+import { directStartCents } from '@crawlfoundry/contracts/backlinks'
+import type { MarketQuote } from '@crawlfoundry/contracts/market-orders'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import {
+  Button,
+  Check,
+  Dialog,
+  Field,
+  Icon,
+  Loading,
+  Notice,
+  PageHeader,
+  Select,
+  Share,
+  Table,
+} from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
+import { displayDate, usePage, type Search } from './context.ts'
+import { useCommand } from './feature-state.tsx'
+import { LoadProblem } from './evidence.tsx'
+import { euro } from './order-money.tsx'
+import { reportNames } from './market-report-data.ts'
+import { Card, CourseCard, LinkMap, Mark, RivalsCard, ScoreCard, Status } from './backlinks-charts.tsx'
+import { BacklinkList, DomainDetail, LinkDetail } from './backlinks-tables.tsx'
+import {
+  authorityTone,
+  backlinkSearch,
+  longDay,
+  number,
+  pageKey,
+  percent,
+  spamTone,
+  tableSearch,
+  useBacklinkPrices,
+  useBacklinkTarget,
+  useBacklinkView,
+  useSearchPages,
+  type BacklinkTarget,
+  type SearchPage,
+} from './backlinks-state.ts'
+
+const today = () => new Date().toISOString().slice(0, 10)
+const sourceNames = {
+  profile: ['b2SrcProfile', 'b2SrcProfileHint'],
+  domains: ['b2SrcDomains', 'b2SrcRows'],
+  links: ['b2SrcLinks', 'b2SrcRows'],
+  anchors: ['b2SrcAnchors', 'b2SrcRows'],
+  rivals: ['b2SrcRivals', 'b2SrcRivalsHint'],
+} as const
+const tableTitles = {
+  domains: 'b2Table_domains',
+  links: 'b2Table_links',
+  anchors: 'b2Table_anchors',
+  pages: 'b2Table_pages',
+} as const
+const sum = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.maximumCents, 0)
+
+// ---------------------------------------------------------------- purchase
+
+type Fetch = ReturnType<typeof useFetch>
+function useFetch(target: BacklinkTarget, prices: BacklinkPrices | undefined, refresh: () => void) {
+  const { client, t } = usePage()
+  const command = useCommand('backlinks-fetch')
+  const [off, setOff] = useState<BacklinkSource[]>([])
+  const [review, setReview] = useState<{ parts: BacklinkPart[]; quotes: MarketQuote[] }>()
+  const [waiting, setWaiting] = useState<{ since: number; modules: BacklinkModule[] }>()
+  const sources = prices?.sources ?? []
+  const chosen = sources.filter((s) => !off.includes(s.id))
+  const parts = chosen.flatMap((s) => s.parts)
+  const total = sum(parts)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = window.setInterval(() => {
+      if (Date.now() - waiting.since > 180000) setWaiting(undefined)
+      else refresh()
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [waiting, refresh])
+  async function quote(part: BacklinkPart) {
+    if (!prices) throw new RequestError('proxy')
+    const day = today()
+    const value = await client.quoteMarket({
+      selection: {
+        kind: 'marketLinks',
+        domain: part.domain,
+        market: prices.market,
+        from: day,
+        to: day,
+        page: 1,
+      },
+      refresh: true,
+      rows: part.rows,
+      ...(part.module !== 'links' && { report: { type: part.module } }),
+    })
+    if (
+      value.domain !== part.domain ||
+      value.kind !== 'marketLinks' ||
+      (part.module === 'links' ? value.report !== undefined : value.report?.type !== part.module)
+    )
+      throw new RequestError('forbidden')
+    return value
+  }
+  async function buy(quotes: MarketQuote[]) {
+    for (const q of quotes) {
+      if (!q.maximumCents || q.pending || q.documentId) continue
+      try {
+        await client.buyMarket({
+          id: q.id,
+          priceVersion: q.priceVersion,
+          maximumCents: q.maximumCents,
+          confirmed: true,
+          ...(q.pricing && { externalUsd: q.pricing.externalUsd }),
+        })
+      } catch (error) {
+        // A lost answer may follow an accepted order. The poll shows what arrived.
+        if (!(
+          error instanceof RequestError &&
+          ['network', 'unavailable', 'proxy', 'internal_error'].includes(error.code)
+        ))
+          throw error
+      }
+    }
+  }
+  const started = (list: BacklinkPart[]) =>
+    setWaiting({
+      since: Date.now(),
+      modules: list.filter((p) => p.domain === target.domain).map((p) => p.module),
+    })
+  function start() {
+    if (!parts.length || command.pending || !prices?.canBuy) return
+    const list = parts
+    command.run(
+      async () => {
+        const quotes = await Promise.all(list.map(quote))
+        const price = sum(quotes)
+        const short = quotes.some((q) => q.availableCents < price)
+        // Under the threshold a purchase starts at once (decision of the product owner).
+        if (price < directStartCents && !short) {
+          await buy(quotes)
+          return { quotes, bought: true }
+        }
+        return { quotes, bought: false }
+      },
+      ({ quotes, bought }) => {
+        if (bought) started(list)
+        else setReview({ parts: list, quotes })
+      },
+    )
+  }
+  function confirm() {
+    if (!review || command.pending) return
+    const current = review
+    if (current.quotes.some((q) => q.expiresAt <= Date.now())) return
+    command.run(
+      () => buy(current.quotes),
+      () => {
+        setReview(undefined)
+        started(current.parts)
+      },
+    )
+  }
+  return {
+    sources,
+    chosen,
+    parts,
+    total,
+    off,
+    toggle: (id: BacklinkSource, on: boolean) => setOff(on ? off.filter((x) => x !== id) : [...off, id]),
+    start,
+    confirm,
+    review,
+    cancel: () => setReview(undefined),
+    waiting: !!waiting,
+    pending: command.pending,
+    problem: command.problem,
+    canBuy: !!prices?.canBuy,
+    label: t('b2Fetch'),
+  }
+}
+
+function FetchButton({ fetch }: { fetch: Fetch }) {
+  const { t, locale } = usePage()
+  return (
+    <Button
+      variant="primary"
+      icon={fetch.waiting || fetch.pending ? 'loading' : 'refresh'}
+      disabled={!fetch.canBuy || !fetch.parts.length || fetch.pending || fetch.waiting}
+      title={fetch.canBuy ? undefined : t('b2NoBuyRight')}
+      onClick={fetch.start}
+    >
+      {fetch.waiting ? t('b2Fetching') : t('b2FetchPrice', { price: euro(fetch.total, locale) })}
+    </Button>
+  )
+}
+
+function ReviewDialog({ fetch }: { fetch: Fetch }) {
+  const { t, locale, site } = usePage()
+  const review = fetch.review
+  if (!review) return null
+  const total = sum(review.quotes)
+  const available = Math.min(...review.quotes.map((q) => q.availableCents))
+  const expires = Math.min(...review.quotes.map((q) => q.expiresAt))
+  const short = available < total
+  const simulated = review.quotes.some((q) => q.simulated)
+  const module = (part: BacklinkPart) =>
+    part.module === 'links' ? t('b2SrcLinks') : t(reportNames[part.module])
+  return (
+    <Dialog title={t('b2ReviewTitle')} close={fetch.cancel} closeLabel={t('close')}>
+      <div className="bl2-review">
+        <div className="bl2-lines">
+          <Table caption={t('b2ReviewTitle')}>
+            <thead>
+              <tr>
+                <th>{t('b2Item')}</th>
+                <th>{t('b2Domain')}</th>
+                <th className="num">{t('b2Rows')}</th>
+                <th className="num">{t('b2Price')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {review.parts.map((part, i) => (
+                <tr key={part.domain + part.module}>
+                  <td>{module(part)}</td>
+                  <td>
+                    <bdi>{part.domain}</bdi>
+                  </td>
+                  <td className="num">{number(review.quotes[i]?.rows ?? part.rows, locale)}</td>
+                  <td className="num">{euro(review.quotes[i]?.maximumCents ?? 0, locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={3}>{t('b2MaxTotal')}</td>
+                <td className="num">
+                  <strong>{euro(total, locale)}</strong>
+                </td>
+              </tr>
+            </tfoot>
+          </Table>
+        </div>
+        <dl className="confirmation">
+          <dt>{t('b2Payer')}</dt>
+          <dd>
+            <bdi>{site.organization}</bdi> · {euro(available, locale)}
+          </dd>
+          <dt>{t('koValid')}</dt>
+          <dd>{displayDate(expires, locale)}</dd>
+        </dl>
+        <p className="sub">{t(simulated ? 'b2SimulatedNote' : 'b2BillingNote')}</p>
+        {short ? (
+          <Notice tone="amber" title={t('mlOverBudget')} />
+        ) : (
+          <div className="bl2-detail-actions">
+            <Button onClick={fetch.cancel}>{t('cancel')}</Button>
+            <Button variant="primary" icon="check" disabled={fetch.pending} onClick={fetch.confirm}>
+              {t('b2BuyFor', { price: euro(total, locale) })}
+            </Button>
+          </div>
+        )}
+        {fetch.problem}
+      </div>
+    </Dialog>
+  )
+}
+
+function SourcesCard({
+  fetch,
+  view,
+  prices,
+  history,
+  other,
+}: {
+  fetch: Fetch
+  view: BacklinkView | undefined
+  prices: {
+    isError: boolean
+    error: unknown
+    refetch: () => Promise<unknown>
+    data?: BacklinkPrices | undefined
+  }
+  history: () => void
+  other: () => void
+}) {
+  const { t, locale } = usePage()
+  const stand = view && Object.values(view.modules).toSorted().at(-1)
+  const paid = fetch.sources.filter((s) => s.maximumCents > 0).length
+  return (
+    <Card
+      title={t('b2Sources')}
+      note={
+        fetch.sources.length
+          ? t('b2SourcesNote', { count: fetch.chosen.length, total: fetch.sources.length, paid })
+          : undefined
+      }
+      className="bl2-sources"
+      foot={
+        <div className="bl2-source-actions">
+          <Button icon="globe" onClick={other}>
+            {t('b2OtherDomain')}
+          </Button>
+          <Button icon="history" disabled={!view?.states.length} onClick={history}>
+            {t('b2History', { count: view?.states.length ?? 0 })}
+          </Button>
+        </div>
+      }
+    >
+      {prices.isError ? (
+        <LoadProblem
+          error={prices.error}
+          retry={() => {
+            prices.refetch().catch(() => undefined)
+          }}
+        />
+      ) : !prices.data ? (
+        <Loading label={t('loading')} />
+      ) : !fetch.sources.length ? (
+        <p className="sub">{t('b2NoOffer')}</p>
+      ) : (
+        <>
+          <ul className="bl2-source-list">
+            {fetch.sources.map((source) => {
+              const [name, hint] = sourceNames[source.id]
+              const date =
+                view &&
+                source.parts
+                  .filter((p) => p.domain === view.domain)
+                  .map((p) => view.modules[p.module])
+                  .filter(Boolean)
+                  .toSorted()
+                  .at(-1)
+              return (
+                <li key={source.id} className={fetch.off.includes(source.id) ? 'off' : undefined}>
+                  <Check
+                    label={t(name)}
+                    checked={!fetch.off.includes(source.id)}
+                    disabled={fetch.waiting}
+                    change={(on) => fetch.toggle(source.id, on)}
+                  />
+                  <span className="sub bl2-source-hint">
+                    {source.rows !== null
+                      ? t('b2SrcRows', { count: number(source.rows, locale) })
+                      : t(hint, { count: source.parts.length })}
+                    {date && ' · ' + t('b2StandShort', { date: longDay(date, locale) })}
+                  </span>
+                  <b className="bl2-num">{euro(source.maximumCents, locale)}</b>
+                </li>
+              )
+            })}
+          </ul>
+          <div className="bl2-source-sum">
+            <span className="sub">
+              {stand ? t('b2Stand', { date: longDay(stand, locale) }) : t('b2NoStand')}
+            </span>
+            <strong>
+              {t('b2Sum')} {euro(fetch.total, locale)}
+            </strong>
+          </div>
+        </>
+      )}
+      {!fetch.review && fetch.problem}
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- next steps
+
+type Step = {
+  id: string
+  mark: 'lost' | 'warn' | 'spam' | 'new' | 'active'
+  title: string
+  detail: string
+  count: number
+  go: () => void
+}
+function NextSteps({ steps }: { steps: Step[] }) {
+  const { t, locale } = usePage()
+  return (
+    <Card title={t('b2NextSteps')} className="bl2-steps">
+      {steps.length ? (
+        <ul className="bl2-step-list">
+          {steps.map((step) => (
+            <li key={step.id}>
+              <Button variant="ghost" onClick={step.go}>
+                <span className={'bl2-step-icon ' + step.mark}>
+                  <Mark kind={step.mark === 'warn' ? 'spam' : step.mark} />
+                </span>
+                <span className="bl2-step-text">
+                  <strong>{step.title}</strong>
+                  <span className="sub">{step.detail}</span>
+                </span>
+                <b className="bl2-num">{number(step.count, locale)}</b>
+                <Icon name="next" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="sub">{t('b2NoSteps')}</p>
+      )}
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- cards
+
+function TargetPages({
+  view,
+  pages,
+  more,
+}: {
+  view: BacklinkView
+  pages: Map<string, SearchPage> | undefined | 'loading'
+  more: ReactNode
+}) {
+  const { t, locale } = usePage()
+  const search = pages instanceof Map ? pages : undefined
+  return (
+    <Card
+      title={t('b2TargetPages')}
+      note={search ? t('b2TargetGsc') : t('b2TargetLinks')}
+      className="bl2-targets"
+      foot={more}
+    >
+      <div className="bl2-mini">
+        <Table caption={t('b2TargetPages')}>
+          <thead>
+            <tr>
+              <th>{t('b2Page')}</th>
+              <th className="num">{t('b2Links')}</th>
+              <th className="num">{t('b2DomainsShort')}</th>
+              {search && <th className="num">{t('b2Clicks')}</th>}
+              {search && <th className="num">{t('b2AvgPosition')}</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {view.pages.map((page) => {
+              const gsc = search?.get(pageKey(page.url) ?? '')
+              return (
+                <tr key={page.url}>
+                  <td>
+                    <code className="bl2-path">{URL.parse(page.url)?.pathname ?? page.url}</code>
+                    {page.status !== null && page.status >= 400 && (
+                      <span className="bl2-code bad">
+                        <Mark kind="lost" /> {page.status}
+                      </span>
+                    )}
+                  </td>
+                  <td className="num">
+                    <b>{number(page.links, locale)}</b>
+                  </td>
+                  <td className="num">{page.domains === null ? '–' : number(page.domains, locale)}</td>
+                  {search && <td className="num">{gsc ? number(gsc.clicks, locale) : '–'}</td>}
+                  {search && (
+                    <td className="num">
+                      {gsc?.position == null
+                        ? '–'
+                        : gsc.position.toLocaleString(locale, { maximumFractionDigits: 1 })}
+                    </td>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+        </Table>
+      </div>
+    </Card>
+  )
+}
+
+const anchorKinds = ['brand', 'topic', 'url', 'generic', 'empty'] as const
+const kindLabel = {
+  brand: 'b2KindBrand',
+  topic: 'b2KindTopic',
+  url: 'b2KindUrl',
+  generic: 'b2KindGeneric',
+  empty: 'b2KindEmpty',
+} as const
+function AnchorsCard({
+  anchors,
+  open,
+}: {
+  anchors: NonNullable<BacklinkView['anchors']>
+  open: (filter?: string) => void
+}) {
+  const { t, locale } = usePage()
+  const tone = anchors.risk >= 70 ? 'bad' : anchors.risk >= 40 ? 'warn' : 'good'
+  return (
+    <Card
+      title={t('b2Anchors')}
+      note={t('b2AnchorsNote', { count: number(anchors.distinct, locale) })}
+      className="bl2-anchors"
+    >
+      <div className="bl2-stack" role="img" aria-label={t('b2AnchorsShare')}>
+        {anchors.groups.map((g) => (
+          <Share key={g.kind} size="grow" value={g.links} className={'bl2-kind-bar k-' + g.kind} />
+        ))}
+      </div>
+      <ul className="bl2-share-list">
+        {anchorKinds.map((kind) => {
+          const links = anchors.groups.find((g) => g.kind === kind)?.links ?? 0
+          return (
+            <li key={kind}>
+              <Button variant="ghost" onClick={() => open(kind)}>
+                <span className={'bl2-swatch k-' + kind} aria-hidden="true" />
+                <span>{t(kindLabel[kind])}</span>
+                <b className="bl2-num">{number(links, locale)}</b>
+                <span className="sub bl2-num">{percent(links, anchors.total, locale)}</span>
+              </Button>
+            </li>
+          )
+        })}
+      </ul>
+      <Button variant="ghost" className={'bl2-risk ' + tone} onClick={() => open('topic')}>
+        <span
+          className={'bl2-step-icon ' + (tone === 'good' ? 'new' : tone === 'warn' ? 'warn' : 'lost')}
+        >
+          <Mark kind={tone === 'good' ? 'new' : tone === 'warn' ? 'spam' : 'lost'} />
+        </span>
+        <span className="bl2-step-text">
+          <strong>
+            {t('b2AnchorRisk', { value: anchors.risk })} ·{' '}
+            {t(tone === 'good' ? 'b2Unremarkable' : tone === 'warn' ? 'b2Watch' : 'b2Suspicious')}
+          </strong>
+          <span className="sub bl2-clip">
+            {anchors.top
+              ? t('b2TopTopic', {
+                  anchor: anchors.top.anchor,
+                  share: percent(anchors.top.links, anchors.total, locale),
+                })
+              : t('b2NoTopic')}
+          </span>
+        </span>
+      </Button>
+    </Card>
+  )
+}
+
+function Split({
+  title,
+  rows,
+  total,
+  names,
+}: {
+  title: string
+  rows: { name: string; count: number }[]
+  total: number
+  names: (name: string) => string
+}) {
+  const { locale } = usePage()
+  const top = rows[0]
+  return (
+    <div className="bl2-split">
+      <div className="bl2-split-head">
+        <strong>{title}</strong>
+        {top && (
+          <span className="sub">
+            {names(top.name)} {percent(top.count, total, locale)}
+          </span>
+        )}
+      </div>
+      <div className="bl2-stack">
+        {rows.slice(0, 5).map((row, i) => (
+          <Share key={row.name} size="grow" value={row.count} className={'bl2-part p' + i} />
+        ))}
+      </div>
+      <div className="bl2-split-legend">
+        {rows.slice(0, 5).map((row, i) => (
+          <span key={row.name}>
+            <span className={'bl2-swatch p' + i} aria-hidden="true" />
+            {names(row.name)} <b>{percent(row.count, total, locale)}</b>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+function FeaturesCard({
+  features,
+  more,
+}: {
+  features: NonNullable<BacklinkView['features']>
+  more: ReactNode
+}) {
+  const { t } = usePage()
+  const total = (rows: { count: number }[]) => rows.reduce((n, r) => n + r.count, 0)
+  const name = (prefix: string) => (value: string) => {
+    const key = prefix + value
+    const known = [
+      'b2Type_text',
+      'b2Type_image',
+      'b2Type_redirect',
+      'b2Type_other',
+      'b2Pos_content',
+      'b2Pos_sidebar',
+      'b2Pos_footer',
+      'b2Pos_navigation',
+      'b2Pos_header',
+      'b2Pos_other',
+    ]
+    return known.includes(key) ? t(key as 'b2Type_text') : value
+  }
+  return (
+    <Card title={t('b2Features')} className="bl2-features" foot={more}>
+      {features.attributes.length > 0 && (
+        <Split
+          title={t('b2Attribute')}
+          rows={features.attributes}
+          total={total(features.attributes)}
+          names={(v) => v}
+        />
+      )}
+      {features.types.length > 0 && (
+        <Split
+          title={t('b2LinkType')}
+          rows={features.types}
+          total={total(features.types)}
+          names={name('b2Type_')}
+        />
+      )}
+      {features.locations.length > 0 && (
+        <Split
+          title={t('b2Position')}
+          rows={features.locations}
+          total={total(features.locations)}
+          names={name('b2Pos_')}
+        />
+      )}
+    </Card>
+  )
+}
+
+const signalsReady = ({ signals: s }: BacklinkView) =>
+  s.spam !== null ||
+  (s.follow !== null && !!s.links) ||
+  s.brokenPages !== null ||
+  s.brokenLinks !== null ||
+  s.redirects !== null ||
+  s.ips !== null ||
+  (!!s.domains && !!s.links)
+function SignalsCard({ view }: { view: BacklinkView }) {
+  const { t, locale } = usePage()
+  const s = view.signals
+  const tiles: ReactNode[] = []
+  if (s.spam !== null)
+    tiles.push(
+      <div key="spam" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2SpamSignals')}</span>
+        <span className="bl2-tile-value">
+          <b>{s.spam}</b>
+          <Status
+            tone={spamTone(s.spam) === 'good' ? 'good' : spamTone(s.spam)}
+            label={t(
+              spamTone(s.spam) === 'bad'
+                ? 'b2Suspicious'
+                : spamTone(s.spam) === 'warn'
+                  ? 'b2Watch'
+                  : 'b2Unremarkable',
+            )}
+          />
+        </span>
+        <span className="sub">
+          {s.spamLinks !== null && s.spamDomains !== null
+            ? t('b2SpamFrom', {
+                links: number(s.spamLinks, locale),
+                domains: number(s.spamDomains, locale),
+              })
+            : t('b2SpamScoreHint')}
+        </span>
+      </div>,
+    )
+  if (s.follow !== null && s.links)
+    tiles.push(
+      <div key="follow" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2FollowShare')}</span>
+        <span className="bl2-tile-value">
+          <b>{percent(s.follow, s.links, locale)}</b>
+        </span>
+        <span className="sub">{t('b2FollowHint', { count: number(s.follow, locale) })}</span>
+      </div>,
+    )
+  if (s.brokenPages !== null || s.brokenLinks !== null)
+    tiles.push(
+      <div key="broken" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2BrokenTargets')}</span>
+        <span className="bl2-tile-value">
+          <b>{number(s.brokenPages ?? 0, locale)}</b>
+          {(s.brokenPages ?? 0) > 0 && (
+            <span className="bl2-code bad">
+              <Mark kind="lost" /> 4xx
+            </span>
+          )}
+        </span>
+        <span className="sub">{t('b2BrokenHint', { count: number(s.brokenLinks ?? 0, locale) })}</span>
+      </div>,
+    )
+  if (s.redirects !== null)
+    tiles.push(
+      <div key="redirects" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2Redirects')}</span>
+        <span className="bl2-tile-value">
+          <b>{number(s.redirects, locale)}</b>
+        </span>
+        <span className="sub">{t('b2RedirectsHint')}</span>
+      </div>,
+    )
+  if (s.ips !== null)
+    tiles.push(
+      <div key="ips" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2Ips')}</span>
+        <span className="bl2-tile-value">
+          <b>{number(s.ips, locale)}</b>
+        </span>
+        <span className="sub">
+          {s.subnets === null ? '' : t('b2Subnets', { count: number(s.subnets, locale) })}
+        </span>
+      </div>,
+    )
+  if (s.domains && s.links)
+    tiles.push(
+      <div key="density" className="bl2-tile">
+        <span className="bl2-fact-label">{t('b2LinksPerDomain')}</span>
+        <span className="bl2-tile-value">
+          <b>{(s.links / s.domains).toLocaleString(locale, { maximumFractionDigits: 1 })}</b>
+        </span>
+        <span className="sub">{t('b2LinksPerDomainHint')}</span>
+      </div>,
+    )
+  if (!tiles.length) return null
+  return (
+    <Card title={t('b2Signals')} className="bl2-signals">
+      <div className="bl2-tiles">{tiles}</div>
+    </Card>
+  )
+}
+
+function AuthorityCard({
+  authority,
+  more,
+}: {
+  authority: NonNullable<BacklinkView['authority']>
+  more: ReactNode
+}) {
+  const { t, locale } = usePage()
+  const [hover, setHover] = useState<number>()
+  const peak = Math.max(1, ...authority.buckets)
+  const groups = { good: 0, warn: 0, bad: 0 }
+  authority.buckets.forEach((count, i) => (groups[authorityTone(i * 10)] += count))
+  return (
+    <Card
+      title={t('b2AuthorityTitle')}
+      note={
+        <Status
+          tone={authorityTone(authority.median)}
+          label={t('b2Median', { value: authority.median })}
+        />
+      }
+      className="bl2-authority-card"
+      foot={more}
+    >
+      <div
+        className="bl2-histogram"
+        role="img"
+        aria-label={t('b2AuthorityAria', { count: authority.domains })}
+      >
+        {authority.buckets.map((count, i) => (
+          <div
+            key={i}
+            className="bl2-bin"
+            onPointerEnter={() => setHover(i)}
+            onPointerLeave={() => setHover(undefined)}
+            title={t('b2BinTitle', { from: i * 10, to: i * 10 + 9, count })}
+          >
+            <span className={'bl2-bin-count' + (hover === i ? ' on' : '')}>{number(count, locale)}</span>
+            <Share
+              size="height"
+              value={Math.max(2, (count / peak) * 100)}
+              className={'bl2-bin-bar ' + authorityTone(i * 10)}
+            />
+            <span className="bl2-axis-label">{i * 10}</span>
+          </div>
+        ))}
+      </div>
+      <div className="bl2-legend">
+        {(['good', 'warn', 'bad'] as const).map((tone) => (
+          <span key={tone}>
+            <span className={'bl2-swatch ' + tone} aria-hidden="true" />
+            {t(tone === 'good' ? 'b2Strong' : tone === 'warn' ? 'b2Middle' : 'b2Weak')}{' '}
+            <b>{number(groups[tone], locale)}</b>
+          </span>
+        ))}
+        <span className="sub">
+          {t('b2MedianOf', { value: authority.median, count: number(authority.domains, locale) })}
+        </span>
+      </div>
+    </Card>
+  )
+}
+
+function OriginCard({ origin }: { origin: NonNullable<BacklinkView['origin']> }) {
+  const { t, locale } = usePage()
+  const regions = useMemo(() => new Intl.DisplayNames(locale, { type: 'region' }), [locale])
+  const list = (rows: { name: string; count: number }[], name: (v: string) => string) => {
+    const total = origin.links || rows.reduce((n, r) => n + r.count, 0)
+    const peak = Math.max(1, ...rows.map((r) => r.count))
+    return (
+      <ul className="bl2-bars-list">
+        {rows.slice(0, 6).map((row) => (
+          <li key={row.name}>
+            <span className="bl2-clip">{name(row.name)}</span>
+            <span className="bl2-hbar">
+              <Share value={(row.count / peak) * 100} />
+            </span>
+            <b className="bl2-num">{percent(row.count, total, locale)}</b>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+  const country = (code: string) => {
+    try {
+      return /^[A-Z]{2}$/u.test(code) ? (regions.of(code) ?? code) : code
+    } catch {
+      return code
+    }
+  }
+  return (
+    <Card
+      title={t('b2Origin')}
+      note={t('b2OriginNote', { count: number(origin.links, locale) })}
+      className="bl2-origin"
+    >
+      <div className="bl2-origin-grid">
+        {origin.tlds.length > 0 && (
+          <div>
+            <strong className="bl2-fact-label">{t('b2Tlds')}</strong>
+            {list(origin.tlds, (v) => '.' + v.replace(/^\./u, ''))}
+          </div>
+        )}
+        {origin.countries.length > 0 && (
+          <div>
+            <strong className="bl2-fact-label">{t('b2Countries')}</strong>
+            {list(origin.countries, country)}
+          </div>
+        )}
+      </div>
+    </Card>
+  )
+}
+
+function More({ label, go }: { label: string; go: () => void }) {
+  return (
+    <Button variant="ghost" className="bl2-more" onClick={go}>
+      <span>{label}</span>
+      <Icon name="next" />
+    </Button>
+  )
+}
+
+// A row of cards of equal height. Cards without data leave no hole.
+function Row({ children, wide }: { children: ReactNode[]; wide?: boolean }) {
+  const shown = children.filter(Boolean)
+  if (!shown.length) return null
+  return (
+    <div className={'bl2-row n' + shown.length + (wide && shown.length === 2 ? ' wide' : '')}>
+      {shown}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- page
+
+function EmptyStart({ fetch, own, domain }: { fetch: Fetch; own: boolean; domain: string }) {
+  const { t, locale } = usePage()
+  const items = ['b2EmptyCourse', 'b2EmptyMap', 'b2EmptyLists', 'b2EmptyRivals'] as const
+  return (
+    <section className="panel bl2-card bl2-empty-start">
+      <div className="bl2-empty-body">
+        <span className="bl2-empty-icon" aria-hidden="true">
+          <Icon name="link" />
+        </span>
+        <h2>{t(own ? 'b2EmptyTitle' : 'b2EmptyForeign', { domain })}</h2>
+        <p className="sub">{t('b2EmptyLead')}</p>
+        <ul>
+          {items.map((key) => (
+            <li key={key}>
+              <Icon name="check" />
+              {t(key)}
+            </li>
+          ))}
+        </ul>
+        <div className="bl2-empty-action">
+          <Icon name="wallet" />
+          <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function DomainChoice({
+  target,
+  rivals,
+  other,
+}: {
+  target: BacklinkTarget
+  rivals: string[]
+  other: () => void
+}) {
+  const { t, site, search, go } = usePage()
+  const list = [...new Set([site.domain, ...(target.own ? [] : [target.domain]), ...rivals])]
+  return (
+    <Select
+      label={t('b2DomainChoice')}
+      className="select bl2-domain"
+      value={target.domain}
+      options={[
+        ...list.map((domain) => ({
+          value: domain,
+          label: domain === site.domain ? t('b2OwnSite', { domain }) : domain,
+        })),
+        { value: '+', label: t('b2OtherDomainMenu') },
+      ]}
+      change={(value) => {
+        if (value === '+') return other()
+        go(
+          '/backlinks',
+          backlinkSearch(search, {
+            blDomain: value === site.domain ? undefined : value,
+            blAt: undefined,
+            blTable: search.blTable,
+          }),
+        )
+      }}
+    />
+  )
+}
+
+function OtherDomain({ close }: { close: () => void }) {
+  const { t, search, go, site } = usePage()
+  const [value, setValue] = useState('')
+  const parsed = WebsiteDomain.safeParse(
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//u, '')
+      .replace(/\/.*$/u, '')
+      .replace(/^www\./u, ''),
+  )
+  return (
+    <Dialog title={t('b2OtherDomain')} close={close} closeLabel={t('close')} dismissible>
+      <form
+        className="bl2-other"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!parsed.success) return
+          go(
+            '/backlinks',
+            backlinkSearch(search, {
+              blDomain: parsed.data === site.domain ? undefined : parsed.data,
+              blAt: undefined,
+            }),
+          )
+          close()
+        }}
+      >
+        <Field
+          type="text"
+          label={t('b2DomainInput')}
+          placeholder="example.com"
+          value={value}
+          change={setValue}
+          maxLength={253}
+        />
+        <p className="sub">{t('b2OtherHint')}</p>
+        <div className="bl2-detail-actions">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={!parsed.success}>
+            {t('b2Check')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function HistoryDialog({ view, close }: { view: BacklinkView; close: () => void }) {
+  const { t, locale, search, go } = usePage()
+  const pick = (date: string | undefined) => {
+    go('/backlinks', backlinkSearch(search, { blAt: date }))
+    close()
+  }
+  const name = (m: BacklinkModule) => (m === 'links' ? t('b2SrcLinks') : t(reportNames[m]))
+  return (
+    <Dialog title={t('b2HistoryTitle')} close={close} closeLabel={t('close')} dismissible>
+      <ul className="bl2-history">
+        <li>
+          <Button variant="ghost" aria-pressed={!search.blAt} onClick={() => pick(undefined)}>
+            <strong>{t('b2Latest')}</strong>
+            <span className="sub">{t('b2LatestHint')}</span>
+          </Button>
+        </li>
+        {view.states.map((state) => (
+          <li key={state.date}>
+            <Button
+              variant="ghost"
+              aria-pressed={search.blAt === state.date}
+              onClick={() => pick(state.date)}
+            >
+              <strong>{longDay(state.date, locale)}</strong>
+              <span className="sub">{state.modules.map(name).join(' · ')}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </Dialog>
+  )
+}
+
+export function BacklinkSituation() {
+  const { t, locale, search, go, site } = usePage()
+  const target = useBacklinkTarget()
+  const view = useBacklinkView(target)
+  const prices = useBacklinkPrices(target.domain, true)
+  const { refetch } = view
+  const refresh = useMemo(
+    () => () => {
+      refetch().catch(() => undefined)
+    },
+    [refetch],
+  )
+  const fetch = useFetch(target, prices.data, refresh)
+  const data = view.data
+  const pages = useSearchPages(target.span, target.own && !!data?.pages.length)
+  const [dialog, setDialog] = useState<'other' | 'history'>()
+  const [domain, setDomain] = useState<string>()
+  const [link, setLink] = useState<BacklinkLinkRow>()
+  const table = search.blTable
+  const open = (name: BacklinkTableName, patch: Partial<Search> = {}) =>
+    go('/backlinks', tableSearch(search, name, patch))
+  const home = () => go('/backlinks', backlinkSearch(search, {}))
+  const rivals = data?.rivals.filter((r) => !r.own).map((r) => r.domain) ?? []
+  const empty = data && Object.keys(data.modules).length === 0
+  const header = (
+    <PageHeader
+      lead={
+        table && (
+          <Button variant="ghost" icon="left" className="bl2-back" onClick={home}>
+            {t('blTitle')}
+          </Button>
+        )
+      }
+      title={table ? t(tableTitles[table]) : t('blTitle')}
+      context={
+        <>
+          <DomainChoice target={target} rivals={rivals} other={() => setDialog('other')} />
+          {target.at && (
+            <Button
+              icon="close"
+              className="bl2-at"
+              title={t('b2BackToLatest')}
+              onClick={() => go('/backlinks', backlinkSearch(search, { blAt: undefined }))}
+            >
+              {t('b2StandShort', { date: longDay(target.at, locale) })}
+            </Button>
+          )}
+        </>
+      }
+      actions={<FetchButton fetch={fetch} />}
+    />
+  )
+  const overlays = (
+    <>
+      <ReviewDialog fetch={fetch} />
+      {dialog === 'other' && <OtherDomain close={() => setDialog(undefined)} />}
+      {dialog === 'history' && data && <HistoryDialog view={data} close={() => setDialog(undefined)} />}
+      {domain && (
+        <DomainDetail
+          target={target}
+          domain={domain}
+          close={() => setDomain(undefined)}
+          links={(d) => {
+            setDomain(undefined)
+            open('links', { blText: d, filter: undefined, page: undefined })
+          }}
+          check={(d) => {
+            setDomain(undefined)
+            go(
+              '/backlinks',
+              backlinkSearch(search, { blDomain: d === site.domain ? undefined : d, blAt: undefined }),
+            )
+          }}
+        />
+      )}
+      {link && (
+        <LinkDetail
+          row={link}
+          close={() => setLink(undefined)}
+          narrow={(text) => {
+            setLink(undefined)
+            open('links', { blText: text, page: undefined })
+          }}
+        />
+      )}
+    </>
+  )
+  if (table)
+    return (
+      <div className="stack bl2">
+        {header}
+        <BacklinkList
+          key={table}
+          target={target}
+          table={table}
+          openDomain={setDomain}
+          openLink={setLink}
+        />
+        {overlays}
+      </div>
+    )
+  if (view.isError)
+    return (
+      <div className="stack bl2">
+        {header}
+        <LoadProblem
+          error={view.error}
+          retry={() => {
+            view.refetch().catch(() => undefined)
+          }}
+        />
+      </div>
+    )
+  if (!data)
+    return (
+      <div className="stack bl2">
+        {header}
+        <Loading label={t('loading')} />
+      </div>
+    )
+  const sources = (
+    <SourcesCard
+      key="sources"
+      fetch={fetch}
+      view={data}
+      prices={prices}
+      history={() => setDialog('history')}
+      other={() => setDialog('other')}
+    />
+  )
+  if (empty)
+    return (
+      <div className="stack bl2">
+        {header}
+        <Row wide>
+          {[<EmptyStart key="start" fetch={fetch} own={target.own} domain={target.domain} />, sources]}
+        </Row>
+        {overlays}
+      </div>
+    )
+  const unlinked =
+    pages instanceof Map && data.linked.length
+      ? [...pages.entries()].filter(([key, page]) => page.clicks > 0 && !data.linked.includes(key))
+      : []
+  const stepGo = {
+    lost: () => open('domains', { filter: 'lost' }),
+    broken: () => open('pages', { filter: 'broken' }),
+    spam: () => open('domains', { filter: 'spam' }),
+  }
+  const steps: Step[] = [
+    ...data.steps.flatMap((step): Step[] =>
+      step.id === 'unlinked'
+        ? []
+        : step.count === 0
+          ? []
+          : [
+              {
+                id: step.id,
+                mark: step.id === 'lost' ? 'lost' : step.id === 'spam' ? 'spam' : 'warn',
+                title: t(
+                  step.id === 'lost'
+                    ? 'b2StepLost'
+                    : step.id === 'broken'
+                      ? 'b2StepBroken'
+                      : 'b2StepSpam',
+                ),
+                detail: t(
+                  step.id === 'lost'
+                    ? 'b2StepLostHint'
+                    : step.id === 'broken'
+                      ? 'b2StepBrokenHint'
+                      : 'b2StepSpamHint',
+                  {
+                    count: number(step.detail, locale),
+                  },
+                ),
+                count: step.count,
+                go: stepGo[step.id],
+              },
+            ],
+    ),
+    ...(unlinked.length
+      ? [
+          {
+            id: 'unlinked',
+            mark: 'new' as const,
+            title: t('b2StepUnlinked'),
+            detail: t('b2StepUnlinkedHint'),
+            count: unlinked.length,
+            go: () => go('/backlinks', { ansicht: 'seiten', zeit: search.zeit }),
+          },
+        ]
+      : []),
+  ]
+  const act = (action: NonNullable<BacklinkView['score']>['action']) => {
+    if (action === 'fixBrokenTargets') return open('pages', { filter: 'broken' })
+    if (action === 'reviewSpam') return open('domains', { filter: 'spam' })
+    if (action === 'stopLosses') return open('domains', { filter: 'lost' })
+    if (action === 'diversifyAnchors') return open('anchors', { filter: 'topic' })
+    if (action === 'keepMomentum') return open('domains', { filter: 'new' })
+    if (action === 'buildAuthority') return open('domains', { filter: 'strong' })
+    return go('/backlinks', { ansicht: 'seiten', zeit: search.zeit })
+  }
+  const hasDomains = !!data.modules.referrers
+  const hasLinks = !!data.modules.links
+  return (
+    <div className="stack bl2">
+      {header}
+      <Row wide>
+        {[
+          data.course || data.totals ? <CourseCard key="course" view={data} /> : null,
+          data.score ? <ScoreCard key="score" score={data.score} act={act} /> : null,
+        ]}
+      </Row>
+      <div className={'bl2-row' + (data.map.length ? ' wide n2' : ' n2')}>
+        {data.map.length > 0 ? <LinkMap view={data} open={setDomain} /> : <NextSteps steps={steps} />}
+        <div className="bl2-column">
+          {sources}
+          {data.map.length > 0 && <NextSteps steps={steps} />}
+        </div>
+      </div>
+      <Row>
+        {[
+          data.rivals.length > 1 ? (
+            <RivalsCard
+              key="rivals"
+              view={data}
+              gap={<More label={t('b2CompareRivals')} go={() => go('/domains', {})} />}
+            />
+          ) : null,
+          data.pages.length ? (
+            <TargetPages
+              key="pages"
+              view={data}
+              pages={pages}
+              more={
+                unlinked.length ? (
+                  <More
+                    label={t('b2UnlinkedMore', { count: unlinked.length })}
+                    go={() => go('/backlinks', { ansicht: 'seiten', zeit: search.zeit })}
+                  />
+                ) : (
+                  <More label={t('b2AllPages')} go={() => open('pages')} />
+                )
+              }
+            />
+          ) : null,
+        ]}
+      </Row>
+      <Row>
+        {[
+          data.anchors ? (
+            <AnchorsCard
+              key="anchors"
+              anchors={data.anchors}
+              open={(filter) => open('anchors', { filter })}
+            />
+          ) : null,
+          data.features ? (
+            <FeaturesCard
+              key="features"
+              features={data.features}
+              more={
+                hasLinks ? (
+                  <More
+                    label={t('b2AllLinks', { count: number(data.features.links, locale) })}
+                    go={() => open('links')}
+                  />
+                ) : null
+              }
+            />
+          ) : null,
+          signalsReady(data) ? <SignalsCard key="signals" view={data} /> : null,
+        ]}
+      </Row>
+      <Row>
+        {[
+          data.authority ? (
+            <AuthorityCard
+              key="authority"
+              authority={data.authority}
+              more={
+                hasDomains ? (
+                  <More
+                    label={t('b2StrongDomainsMore')}
+                    go={() => open('domains', { filter: 'strong' })}
+                  />
+                ) : null
+              }
+            />
+          ) : null,
+          data.origin ? <OriginCard key="origin" origin={data.origin} /> : null,
+        ]}
+      </Row>
+      {overlays}
+    </div>
+  )
+}

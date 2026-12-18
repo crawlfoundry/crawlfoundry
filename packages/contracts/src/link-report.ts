@@ -24,10 +24,21 @@ const metrics = z
   )
 const live = metrics.safeExtend({ first: Day.optional(), broken: count.optional() })
 const distribution = z.array(z.strictObject({ name: Description, count })).max(10)
+// 0 to 100, higher reads as more likely spam. The supplier's own scale.
+const spam = z.int().min(0).max(100)
 const summary = live.safeExtend({
   brokenPages: count.optional(),
   tlds: distribution.optional(),
   platforms: distribution.optional(),
+  // Link attributes (nofollow, ugc, sponsored …), link types (anchor, image,
+  // redirect …), places in the document and countries of the referring domains.
+  attributes: distribution.optional(),
+  types: distribution.optional(),
+  locations: distribution.optional(),
+  countries: distribution.optional(),
+  ips: count.optional(),
+  subnets: count.optional(),
+  spam: spam.optional(),
 })
 const anchor = live.safeExtend({
   anchor: z
@@ -39,6 +50,17 @@ const anchor = live.safeExtend({
     .nullable(),
 })
 const page = live.safeExtend({ url: PublicPage, status: z.int().min(100).max(599).optional() })
+// One day of the link index: totals at that day, or links and domains gained and lost on it.
+const day = metrics.safeExtend({ date: Day.refine((value) => value >= '2019-01-01') })
+const change = z.strictObject({
+  date: Day.refine((value) => value >= '2019-01-01'),
+  newLinks: count,
+  lostLinks: count,
+  newDomains: count.optional(),
+  lostDomains: count.optional(),
+})
+const ascending = <T extends { date: string }>(rows: T[]) =>
+  rows.every((row, i) => row.date > (rows[i - 1]?.date ?? ''))
 const month = metrics.safeExtend({
   date: Day.refine(
     (day) => day >= '2019-01-31' && new Date(Date.parse(day) + 86400000).getUTCDate() === 1,
@@ -50,7 +72,7 @@ export const LinkReport = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('anchors'), rows: z.array(anchor).max(1000) }),
   z.strictObject({
     type: z.literal('referrers'),
-    rows: z.array(live.safeExtend({ domain: WebsiteDomain })).max(1000),
+    rows: z.array(live.safeExtend({ domain: WebsiteDomain, spam: spam.optional() })).max(1000),
   }),
   z.strictObject({ type: z.literal('linkPages'), rows: z.array(page).max(1000) }),
   z.strictObject({
@@ -60,12 +82,20 @@ export const LinkReport = z.discriminatedUnion('type', [
       .max(120)
       .refine((rows) => rows.every((row, i) => row.date > (rows[i - 1]?.date ?? ''))),
   }),
+  z.strictObject({ type: z.literal('linkDays'), rows: z.array(day).max(1000).refine(ascending) }),
+  z.strictObject({
+    type: z.literal('linkChanges'),
+    rows: z.array(change).max(1000).refine(ascending),
+  }),
 ])
 export type LinkReport = z.infer<typeof LinkReport>
 
 export function linkReportScope(report: LinkReport, domain: string, day: string) {
   if (report.type === 'linkHistory')
     return report.rows.every((row) => row.date.slice(0, 7) < day.slice(0, 7))
+  // Daily series end with the last complete day.
+  if (report.type === 'linkDays' || report.type === 'linkChanges')
+    return report.rows.every((row) => row.date < day)
   if (report.rows.some((row) => row.first && row.first > day)) return false
   if (report.type === 'referrers') return report.rows.every((row) => !belongsTo(row.domain, domain))
   return (

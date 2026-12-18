@@ -74,6 +74,9 @@ export const products = {
   referrers: backlinks('referring_domains'),
   linkPages: backlinks('domain_pages'),
   linkHistory: backlinks('timeseries_summary'),
+  // The same series per day, and the links and domains gained and lost per day.
+  linkDays: backlinks('timeseries_summary'),
+  linkChanges: backlinks('timeseries_new_lost_summary'),
   relatedKeywords: labs('related_keywords'),
   keywordSuggestions: labs('keyword_suggestions'),
   keywordIdeas: labs('keyword_ideas'),

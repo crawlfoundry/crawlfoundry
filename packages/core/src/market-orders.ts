@@ -2,6 +2,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { ownerOf } from '@crawlfoundry/contracts/documents'
 import { QuoteMarket, type MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { ConfirmMarket, MarketQuote } from '@crawlfoundry/contracts/market-orders'
+import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import {
   admissions,
   modules,
@@ -50,6 +51,24 @@ export async function purchasing(
       },
     }),
     ...(order && { order }),
+  }
+}
+// The binding maximum and rows of one module as a fresh quote would state them,
+// without creating an offer. Undefined when nothing can be bought.
+export function previewMarket(s: Scope, input: QuoteMarket, supplier?: SupplierSource) {
+  const request = QuoteMarket.parse(input)
+  const config = current(s, request.selection, supplier)
+  const rate = config?.[request.selection.kind]
+  if (!config || !rate || unavailable(request.selection, config)) return undefined
+  // Wanted rows stay within the offer. A fixed offer always sells its own row count.
+  const day = new Date().toISOString().slice(0, 10)
+  const limit = request.report ? reportRowLimit(request.report.type, rate.rows, day) : rate.rows
+  const rows = request.rows === undefined || !canVary(config) ? undefined : Math.min(request.rows, limit)
+  try {
+    const plan = terms({ ...request, rows }, config)
+    return { rows: plan.rows, maximumCents: plan.maximumCents, direct: !!config.dataforseo }
+  } catch {
+    return undefined
   }
 }
 export function quoteMarket(

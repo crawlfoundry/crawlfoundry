@@ -83,6 +83,23 @@ export function Meter({ value, className = '' }: { value: number; className?: st
   )
 }
 
+// A part sized by a share: a width or height in percent, or a flex weight.
+export function Share({
+  value,
+  size = 'width',
+  className,
+}: {
+  value: number
+  size?: 'width' | 'height' | 'grow'
+  className?: string | undefined
+}) {
+  const style =
+    size === 'grow'
+      ? { flexGrow: Math.max(0, value) }
+      : { [size]: Math.min(100, Math.max(0, value)) + '%' }
+  return <span className={className} style={style} aria-hidden="true" />
+}
+
 // Content placed at a share of its positioned parent, such as a chart tip.
 export function Placed({
   x,

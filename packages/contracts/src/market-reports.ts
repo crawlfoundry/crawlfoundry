@@ -9,7 +9,15 @@ import { WebsiteDomain } from './settings.ts'
 // Each module is a separate purchase with its own consent, reuse and receipt.
 // Paid search keywords stay a domain snapshot with paid hits and their own source.
 export const DomainReportType = z.enum(['totals', 'history', 'pages', 'rivals', 'gap'])
-export const LinkReportType = z.enum(['linkTotals', 'anchors', 'referrers', 'linkPages', 'linkHistory'])
+export const LinkReportType = z.enum([
+  'linkTotals',
+  'anchors',
+  'referrers',
+  'linkPages',
+  'linkHistory',
+  'linkDays',
+  'linkChanges',
+])
 export const DocumentReportType = z.enum([...DomainReportType.options, ...LinkReportType.options])
 export type DocumentReportType = z.infer<typeof DocumentReportType>
 export const MarketReportType = z.enum([...DomainReportType.options, 'paid', ...LinkReportType.options])
@@ -46,6 +54,8 @@ export const reportSource = {
   referrers: 'Referring domains',
   linkPages: 'Linked pages',
   linkHistory: 'Link history',
+  linkDays: 'Daily links',
+  linkChanges: 'New and lost links',
 } as const satisfies Record<MarketReportType, string>
 
 // Completed calendar months up to the month before `day`.
@@ -55,6 +65,11 @@ export function completedMonths(type: 'history' | 'linkHistory', day: string) {
   return Math.max(0, Math.min(120, year * 12 + month - start))
 }
 
+// Complete days before `day` back to the first day of the link index.
+export function completedDays(day: string) {
+  return Math.max(0, Math.min(1000, (Date.parse(Day.parse(day)) - Date.parse('2019-01-01')) / 86400000))
+}
+
 // Upper bound for one purchase. Every module, including both histories, stays
 // within the operator's approved row limit. A history is also bounded by the
 // completed months, so the smaller limit always wins.
@@ -62,6 +77,7 @@ export function reportRowLimit(type: MarketReportType, operatorRows: number, day
   const approved = Number.isInteger(operatorRows) ? Math.max(0, Math.min(1000, operatorRows)) : 0
   if (type === 'totals' || type === 'linkTotals') return Math.min(1, approved)
   if (type === 'history' || type === 'linkHistory') return Math.min(completedMonths(type, day), approved)
+  if (type === 'linkDays' || type === 'linkChanges') return Math.min(completedDays(day), approved)
   return approved
 }
 

@@ -12,7 +12,7 @@ await test('backlinks keep the free example separate from website history, filte
   page.on('request', (request) => {
     if (request.url().endsWith('/documents/save')) stores.push(request.url())
   })
-  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b)
+  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b + '&ansicht=bestand')
   await visible('Vorschläge für alpenrad.de')
   await screens('backlinks-start')
   await page.getByRole('button', { name: /tourismus-toelzer-land.de/ }).click()
@@ -204,7 +204,7 @@ await test('the sample keeps evidence, URL scope and keyboard selection local ac
     )
       writes.push(req.url())
   })
-  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b)
+  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b + '&ansicht=bestand')
   await visible('Probier ein Beispiel')
   const field = page.getByRole('searchbox', { name: 'Domain oder URL' })
   await field.fill('alpenrad.de/?private=hidden')

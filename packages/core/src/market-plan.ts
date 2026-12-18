@@ -61,7 +61,9 @@ export function terms(
   const limit = report ? reportRowLimit(report.type, rate.rows, day) : rate.rows
   if (limit < 1) throw new Fault('unavailable')
   const history = report?.type === 'history' || report?.type === 'linkHistory'
-  const rows = requested ?? (history ? Math.min(limit, 12) : limit)
+  // Daily series cover the longest period and the one before it by default.
+  const daily = report?.type === 'linkDays' || report?.type === 'linkChanges'
+  const rows = requested ?? (history ? Math.min(limit, 12) : daily ? Math.min(limit, 960) : limit)
   if (rows > limit || (!canVary(c) && rows !== rate.rows)) throw new Fault('invalid_request')
   // The direct price follows the approved quantity. A simulation keeps its fixed ceiling.
   const price = c.dataforseo && marketPrice(selection.kind, rows, c.dataforseo.eurPerUsd, report?.type)

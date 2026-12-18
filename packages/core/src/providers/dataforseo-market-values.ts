@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { belongsTo, DomainSnapshot, MarketLink, MarketLinks } from '@crawlfoundry/contracts/documents'
+import {
+  belongsTo,
+  DomainSnapshot,
+  LinkAttribute,
+  MarketLink,
+  MarketLinks,
+} from '@crawlfoundry/contracts/documents'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { reportSource } from '@crawlfoundry/contracts/market-reports'
 import { locationCodes } from './dataforseo-products.ts'
@@ -62,7 +68,48 @@ const backlink = z.object({
   anchor: z.string().nullish(),
   page_from_rank: z.int().min(0).max(1000).nullish(),
   url_to_status_code: z.int().nullish(),
+  // Optional facts never reject a delivery. An unreadable value counts as absent.
+  domain_from_rank: z.int().min(0).max(1000).nullish().catch(null),
+  domain_from_country: z.string().nullish().catch(null),
+  page_from_title: z.string().nullish().catch(null),
+  page_from_external_links: z.int().nonnegative().nullish().catch(null),
+  text_pre: z.string().nullish().catch(null),
+  text_post: z.string().nullish().catch(null),
+  semantic_location: z.string().nullish().catch(null),
+  item_type: z.string().nullish().catch(null),
+  attributes: z.array(z.string()).nullish().catch(null),
+  backlink_spam_score: z.int().min(0).max(100).nullish().catch(null),
 })
+
+// Supplier names of a document's sections, read as one of the product's places.
+const places: Record<string, MarketLink['position']> = {
+  article: 'content',
+  main: 'content',
+  section: 'content',
+  aside: 'sidebar',
+  footer: 'footer',
+  nav: 'navigation',
+  header: 'header',
+}
+const kinds: Record<string, MarketLink['type']> = {
+  anchor: 'text',
+  image: 'image',
+  redirect: 'redirect',
+}
+// An optional text keeps only a valid trimmed form. Longer text is cut at the edge
+// that lies away from the link.
+function text(raw: string | null | undefined, max: number, keep: 'start' | 'end' = 'start') {
+  const clean = raw
+    ?.replace(/[\p{Cc}\p{Cs}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!clean) return undefined
+  return clean.length <= max
+    ? clean
+    : keep === 'start'
+      ? clean.slice(0, max).trim()
+      : clean.slice(-max).trim()
+}
 
 function page(raw: string, host: string) {
   const clean = publicUrl(raw)
@@ -90,6 +137,30 @@ function readLink(raw: unknown, domain: string, day: string) {
       authority: { name: 'Page rank', value: link.page_from_rank, max: 1000 },
     }),
     ...(link.url_to_status_code && { status: link.url_to_status_code }),
+    ...details(link),
+  }
+}
+
+function details(link: z.infer<typeof backlink>) {
+  const attributes = LinkAttribute.options.filter((name) => link.attributes?.includes(name))
+  const type = link.item_type ? (kinds[link.item_type] ?? 'other') : undefined
+  const position = link.semantic_location ? (places[link.semantic_location] ?? 'other') : undefined
+  const title = text(link.page_from_title, 300)
+  const before = text(link.text_pre, 200, 'end')
+  const after = text(link.text_post, 200)
+  const country = link.domain_from_country?.toUpperCase()
+  return {
+    ...(attributes.length > 0 && { attributes }),
+    ...(type && { type }),
+    ...(position && { position }),
+    ...(title && { title }),
+    ...(before && { before }),
+    ...(after && { after }),
+    ...(link.domain_from_rank != null && { domainRank: link.domain_from_rank }),
+    ...(country && /^[A-Z]{2}$/.test(country) && { country }),
+    ...(link.page_from_external_links != null && { outbound: link.page_from_external_links }),
+    ...(link.last_seen && { seen: link.last_seen }),
+    ...(link.backlink_spam_score != null && { spam: link.backlink_spam_score }),
   }
 }
 

@@ -17,7 +17,8 @@
     "./audit-image": "./src/audit-image.ts",
     "./automation-schedule": "./src/automation-schedule.ts",
     "./rankings": "./src/rankings.ts",
-    "./competitors": "./src/competitors.ts"
+    "./competitors": "./src/competitors.ts",
+    "./backlinks": "./src/backlinks.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

@@ -25,6 +25,14 @@ function months(day: string, rows: number) {
   }
 }
 
+// Daily series end with yesterday and reach `rows` days back.
+function days(day: string, rows: number) {
+  const end = Date.parse(day) - 86400000
+  const from = new Date(end - (rows - 1) * 86400000).toISOString().slice(0, 10)
+  if (from < '2019-01-01') throw new Error('Unsupported history range')
+  return { date_from: from, date_to: new Date(end).toISOString().slice(0, 10) }
+}
+
 export function linkReportParams(
   type: Type,
   domain: string,
@@ -45,6 +53,14 @@ export function linkReportParams(
     throw new Error('Invalid link report request')
   const target = { target: domain }
   const scope = { include_subdomains: true, rank_scale: 'one_thousand' }
+  if (type === 'linkDays' || type === 'linkChanges') {
+    // The gained and lost series has no rank and takes no rank scale.
+    const defaults =
+      type === 'linkDays'
+        ? { ...scope, group_range: 'day' }
+        : { include_subdomains: true, group_range: 'day' }
+    return { body: { ...target, ...defaults, ...days(day, rows) }, defaults, optional: {} }
+  }
   if (type === 'linkHistory') {
     const defaults = { ...scope, group_range: 'month' }
     return { body: { ...target, ...defaults, ...months(day, rows) }, defaults, optional: {} }
@@ -83,15 +99,27 @@ const live = metrics.extend({
   referring_links_attributes: z.object({ nofollow: count.nullish() }).nullish(),
 })
 const groups = z.record(z.string(), count).nullish()
+const spamScore = z.int().min(0).max(100).nullish().catch(null)
 const summary = live.extend({
   broken_pages: count.nullish(),
   referring_links_tld: groups,
   referring_links_platform_types: groups,
+  referring_links_attributes: groups,
+  referring_links_types: groups.catch(null),
+  referring_links_semantic_locations: groups.catch(null),
+  referring_links_countries: groups.catch(null),
+  referring_ips: count.nullish().catch(null),
+  referring_subnets: count.nullish().catch(null),
+  backlinks_spam_score: spamScore,
   items: z.never().optional(),
   items_count: z.never().optional(),
 })
 const anchor = live.extend({ type: z.literal('backlinks_anchor'), anchor: z.string().nullable() })
-const referrer = live.extend({ type: z.literal('backlinks_referring_domain'), domain: WebsiteDomain })
+const referrer = live.extend({
+  type: z.literal('backlinks_referring_domain'),
+  domain: WebsiteDomain,
+  backlinks_spam_score: spamScore,
+})
 const page = z.object({
   type: z.literal('backlinks_domain_page'),
   page: z.string(),
@@ -103,6 +131,14 @@ const history = metrics.extend({
   type: z.literal('backlinks_timeseries_summary'),
   date,
   backlinks_nofollow: count.nullish(),
+})
+const change = z.object({
+  type: z.literal('backlinks_timeseries_new_lost_summary'),
+  date,
+  new_backlinks: count,
+  lost_backlinks: count,
+  new_referring_domains: count.nullish(),
+  lost_referring_domains: count.nullish(),
 })
 const list = z.object({
   items_count: count,
@@ -142,10 +178,14 @@ export function readLinkReport(
     if (!linkReportScope(report, domain, day)) throw new Error('Invalid link report data')
     return { report, total, partial: partial || rows.length < total }
   }
+  // The ten largest named groups. Unnamed or cut groups mark the report partial.
   function distribution(raw: Record<string, number>) {
-    const entries = Object.entries(raw)
-    partial ||= entries.length >= 10 || Object.hasOwn(raw, '')
-    return entries.filter(([name]) => name !== '').map(([name, count]) => ({ name, count }))
+    const entries = Object.entries(raw).filter(([name]) => name !== '' && name.length <= 64)
+    partial ||= entries.length >= 10 || Object.keys(raw).length > entries.length
+    return entries
+      .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 10)
+      .map(([name, count]) => ({ name, count }))
   }
   if (type === 'linkTotals') {
     const row = summary.parse(value)
@@ -158,6 +198,19 @@ export function readLinkReport(
           ...(row.referring_links_platform_types && {
             platforms: distribution(row.referring_links_platform_types),
           }),
+          ...(row.referring_links_attributes && {
+            attributes: distribution(row.referring_links_attributes),
+          }),
+          ...(row.referring_links_types && { types: distribution(row.referring_links_types) }),
+          ...(row.referring_links_semantic_locations && {
+            locations: distribution(row.referring_links_semantic_locations),
+          }),
+          ...(row.referring_links_countries && {
+            countries: distribution(row.referring_links_countries),
+          }),
+          ...(row.referring_ips != null && { ips: row.referring_ips }),
+          ...(row.referring_subnets != null && { subnets: row.referring_subnets }),
+          ...(row.backlinks_spam_score != null && { spam: row.backlinks_spam_score }),
         },
       ],
       1,
@@ -188,11 +241,45 @@ export function readLinkReport(
     })
     return result(rows, limit)
   }
+  if (type === 'linkDays' || type === 'linkChanges') {
+    const range = z.object({ date_from: Day, date_to: Day, group_range: z.literal('day') }).parse(value)
+    if (
+      range.date_from !== body.date_from ||
+      range.date_to !== body.date_to ||
+      (data.total_count !== undefined && data.total_count > limit)
+    )
+      throw new Error('Invalid history range')
+    const inside = (date: string) => {
+      if (date < range.date_from || date > range.date_to) throw new Error('Invalid day')
+      return date
+    }
+    const rows = items.map((item) => {
+      if (type === 'linkDays') {
+        const row = history.parse(item)
+        return { ...values(row, row.backlinks_nofollow), date: inside(row.date) }
+      }
+      const row = change.parse(item)
+      return {
+        date: inside(row.date),
+        newLinks: row.new_backlinks,
+        lostLinks: row.lost_backlinks,
+        ...(row.new_referring_domains != null && { newDomains: row.new_referring_domains }),
+        ...(row.lost_referring_domains != null && { lostDomains: row.lost_referring_domains }),
+      }
+    })
+    return result(rows, limit)
+  }
   if (data.total_count === undefined) throw new Error('Missing report total')
   const rows = items.flatMap((item): unknown[] => {
     if (type === 'referrers') {
       const row = referrer.parse(item)
-      return [{ ...values(row), domain: row.domain }]
+      return [
+        {
+          ...values(row),
+          domain: row.domain,
+          ...(row.backlinks_spam_score != null && { spam: row.backlinks_spam_score }),
+        },
+      ]
     }
     if (type === 'anchors') {
       const row = anchor.parse(item)

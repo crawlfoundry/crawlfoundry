@@ -67,6 +67,7 @@ await test('summary keeps zeros and distinct nofollow dimensions without retaini
           nofollow: 3,
           tlds: [{ name: 'co.uk', count: 7 }],
           platforms: [{ name: 'blogs', count: 8 }],
+          attributes: [{ name: 'nofollow', count: 3 }],
         },
       ],
     },

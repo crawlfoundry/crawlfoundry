@@ -36,6 +36,8 @@ export const reportNames = {
   anchors: 'mrAnchors',
   referrers: 'mrReferrers',
   linkPages: 'mrLinkPages',
+  linkDays: 'mrLinkDays',
+  linkChanges: 'mrLinkChanges',
 } as const satisfies Record<ReportType, string>
 export const reportHints = {
   totals: 'mrTotalsHint',
@@ -49,6 +51,8 @@ export const reportHints = {
   anchors: 'mrAnchorsHint',
   referrers: 'mrReferrersHint',
   linkPages: 'mrLinkPagesHint',
+  linkDays: 'mrLinkDaysHint',
+  linkChanges: 'mrLinkChangesHint',
 } as const satisfies Record<ReportType, string>
 
 export const documentKind = (type: ReportType) =>

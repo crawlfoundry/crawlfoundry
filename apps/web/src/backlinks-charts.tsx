@@ -1,0 +1,748 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Button, Placed, Share, TimeChart } from '@crawlfoundry/ui'
+import type { BacklinkPoint, BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { usePage } from './context.ts'
+import {
+  authorityTone,
+  longDay,
+  monthName,
+  number,
+  percent,
+  scoreTone,
+  shortDay,
+  toneWord,
+  type Tone,
+} from './backlinks-state.ts'
+
+export function useWidth<T extends HTMLElement>(fallback = 600) {
+  const ref = useRef<T>(null)
+  const [width, setWidth] = useState(fallback)
+  const [height, setHeight] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => {
+      setWidth(Math.max(1, el.clientWidth))
+      setHeight(el.clientHeight)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  return { ref, width, height }
+}
+
+// A small sign that never rests on colour alone: a triangle for gained, a cross
+// for lost, a square for spam and a dot for the rest.
+export function Mark({ kind }: { kind: 'new' | 'lost' | 'spam' | 'active' | 'up' | 'down' }) {
+  return <span className={'bl2-mark ' + kind} aria-hidden="true" />
+}
+
+// A tooltip over a chart with marked gained and lost lines. The left edge is
+// kept inside the frame.
+type TipLine = { text: string; mark?: 'new' | 'lost' }
+function Tip({
+  x,
+  y,
+  frame,
+  height,
+  width = 210,
+  title,
+  lines,
+  className,
+}: {
+  x: number
+  y: number
+  frame: number
+  height: number
+  width?: number
+  title: string
+  lines: TipLine[]
+  className: string
+}) {
+  const left = Math.max(0, Math.min(frame - width, x - width / 2))
+  return (
+    <Placed
+      x={frame ? left / frame : 0}
+      y={height ? y / height : 0}
+      className={'monitor-tooltip bl2-tip ' + className}
+      role="tooltip"
+    >
+      <strong>{title}</strong>
+      {lines.map((line, i) => (
+        <span key={i}>
+          {line.mark && <Mark kind={line.mark} />} {line.text}
+        </span>
+      ))}
+    </Placed>
+  )
+}
+
+export function Delta({ value, unit = '' }: { value: number | null; unit?: string }) {
+  const { locale } = usePage()
+  if (value === null || value === 0)
+    return value === 0 ? <span className="bl2-delta flat">± 0{unit}</span> : null
+  return (
+    <span className={'bl2-delta ' + (value > 0 ? 'up' : 'down')}>
+      <Mark kind={value > 0 ? 'up' : 'down'} />
+      {Math.abs(value).toLocaleString(locale)}
+      {unit}
+    </span>
+  )
+}
+
+export function Status({ tone, label }: { tone: Tone; label?: string }) {
+  const { t } = usePage()
+  return <span className={'bl2-status ' + tone}>{label ?? t(toneWord[tone])}</span>
+}
+
+export function Meter({ value, tone }: { value: number; tone: Tone }) {
+  return (
+    <span className={'bl2-meter ' + tone} aria-hidden="true">
+      <Share value={Math.max(2, value)} />
+    </span>
+  )
+}
+
+export function Card({
+  title,
+  note,
+  className = '',
+  foot,
+  children,
+}: {
+  title: string
+  note?: ReactNode
+  className?: string
+  foot?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className={'panel bl2-card ' + className}>
+      <header className="panel-title">
+        <h2>{title}</h2>
+        {note && <span className="sub bl2-note">{note}</span>}
+      </header>
+      <div className="bl2-body">{children}</div>
+      {foot && <footer className="bl2-foot">{foot}</footer>}
+    </section>
+  )
+}
+
+// ---------------------------------------------------------------- course
+
+export type Metric = 'domains' | 'links' | 'authority' | 'changes'
+const pick = (metric: Metric, p: BacklinkPoint) =>
+  metric === 'domains'
+    ? p.domains
+    : metric === 'links'
+      ? p.links
+      : metric === 'authority'
+        ? p.authority
+        : p.newDomains
+
+function Bars({
+  points,
+  unit,
+  hover,
+  setHover,
+}: {
+  points: BacklinkPoint[]
+  unit: 'day' | 'month'
+  hover: number | undefined
+  setHover: (index: number | undefined) => void
+}) {
+  const { t, locale } = usePage()
+  const { ref, width } = useWidth<HTMLDivElement>()
+  const height = 54
+  const middle = height / 2
+  const domains = points.some((p) => p.newDomains !== null)
+  const gained = (p: BacklinkPoint) => (domains ? p.newDomains : p.newLinks)
+  const lost = (p: BacklinkPoint) => (domains ? p.lostDomains : p.lostLinks)
+  const peak = Math.max(1, ...points.map((p) => Math.max(gained(p) ?? 0, lost(p) ?? 0)))
+  const length = points.length
+  const x = (i: number) => (length === 1 ? width / 2 : (i * width) / (length - 1))
+  const bar = Math.max(2, Math.min(14, (width / Math.max(1, length)) * 0.6))
+  const shown = hover === undefined ? undefined : points[hover]
+  const label = (day: string) => (unit === 'day' ? longDay(day, locale) : monthName(day, locale))
+  return (
+    <div className="daily-plot monitor-chart bl2-bars" data-viz="backlinks">
+      <div className="daily-scale" aria-hidden="true">
+        <span>
+          <Mark kind="new" /> {t('b2New')}
+        </span>
+        <span>
+          <Mark kind="lost" /> {t('b2LostShort')}
+        </span>
+      </div>
+      <div
+        className="daily-frame"
+        ref={ref}
+        onPointerMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect()
+          const point = ((e.clientX - box.left) * (length - 1)) / Math.max(1, box.width)
+          setHover(Math.max(0, Math.min(length - 1, Math.round(point))))
+        }}
+        onPointerLeave={() => setHover(undefined)}
+      >
+        <svg
+          role="img"
+          aria-label={t(domains ? 'b2BarsDomains' : 'b2BarsLinks')}
+          width="100%"
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+        >
+          <line x1={0} x2={width} y1={middle} y2={middle} stroke="var(--viz-grid)" />
+          {points.map((p, i) => {
+            const up = gained(p) ?? 0
+            const down = lost(p) ?? 0
+            const h = (v: number) => (v / peak) * (middle - 3)
+            return (
+              <g key={p.date} opacity={hover === undefined || hover === i ? 1 : 0.55}>
+                {up > 0 && (
+                  <rect
+                    x={x(i) - bar / 2}
+                    y={middle - h(up) - 1}
+                    width={bar}
+                    height={h(up)}
+                    rx={1.5}
+                    fill="var(--viz-new)"
+                  />
+                )}
+                {down > 0 && (
+                  <rect
+                    x={x(i) - bar / 2}
+                    y={middle + 1}
+                    width={bar}
+                    height={h(down)}
+                    rx={1.5}
+                    fill="var(--viz-lost)"
+                  />
+                )}
+              </g>
+            )
+          })}
+        </svg>
+        {shown && hover !== undefined && (
+          <Tip
+            x={x(hover)}
+            y={0}
+            frame={width}
+            height={height}
+            width={190}
+            className="bl2-bar-tip"
+            title={label(shown.date)}
+            lines={[
+              {
+                mark: 'new',
+                text:
+                  t('b2New') +
+                  ' · ' +
+                  (gained(shown) === null ? '–' : number(gained(shown) ?? 0, locale)),
+              },
+              {
+                mark: 'lost',
+                text:
+                  t('b2Lost') + ' · ' + (lost(shown) === null ? '–' : number(lost(shown) ?? 0, locale)),
+              },
+            ]}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function CourseCard({ view }: { view: BacklinkView }) {
+  const { t, locale } = usePage()
+  const [metric, setMetric] = useState<Metric>('domains')
+  const [hover, setHover] = useState<number>()
+  const { totals, before, changes, course, score } = view
+  const delta = (now: number | null | undefined, then: number | null | undefined) =>
+    now === null || now === undefined || then === null || then === undefined ? null : now - then
+  const cells: { id: Metric; label: string; value: ReactNode; foot: ReactNode; ready: boolean }[] = [
+    {
+      id: 'domains',
+      label: t('b2Domains'),
+      value: totals?.domains == null ? '–' : number(totals.domains, locale),
+      foot: <Delta value={delta(totals?.domains, before?.domains)} />,
+      ready: !!course?.points.some((p) => p.domains !== null),
+    },
+    {
+      id: 'links',
+      label: t('b2Backlinks'),
+      value: totals ? number(totals.links, locale) : '–',
+      foot: <Delta value={delta(totals?.links, before?.links)} />,
+      ready: !!course?.points.some((p) => p.links !== null),
+    },
+    {
+      id: 'authority',
+      label: t('b2Strength'),
+      value: score ? score.total : '–',
+      foot: score && <Status tone={scoreTone(score.total)} />,
+      ready: !!course?.points.some((p) => p.authority !== null),
+    },
+    {
+      id: 'changes',
+      label: t('b2NewLost'),
+      value: changes ? (
+        <span className="bl2-pair-values">
+          <span className="bl2-up">
+            <Mark kind="new" />
+            {changes.current.newDomains === null ? '–' : number(changes.current.newDomains, locale)}
+          </span>
+          <span className="bl2-down">
+            <Mark kind="lost" />
+            {changes.current.lostDomains === null ? '–' : number(changes.current.lostDomains, locale)}
+          </span>
+        </span>
+      ) : (
+        '–'
+      ),
+      foot: <span className="sub">{t('b2DomainsIn', { days: spanDays(view) })}</span>,
+      ready: !!course?.points.some((p) => p.newDomains !== null),
+    },
+  ]
+  const active = cells.find((c) => c.id === metric && c.ready) ?? cells.find((c) => c.ready)
+  const shown = active?.id ?? 'domains'
+  const titles = {
+    domains: 'b2Domains',
+    links: 'b2Backlinks',
+    authority: 'b2Authority',
+    changes: 'b2NewDomains',
+  } as const
+  const tick = (day: string) =>
+    course?.unit === 'month' ? monthName(day, locale) : shortDay(day, locale)
+  const series = (points: BacklinkPoint[], label: string) => ({
+    label,
+    points: points.map((p) => ({ date: p.date, value: pick(shown, p) })),
+  })
+  return (
+    <section className="panel bl2-card bl2-course">
+      <div className="bl2-cells" role="group" aria-label={t('b2Course')}>
+        {cells.map((cell) => (
+          <Button
+            key={cell.id}
+            variant="ghost"
+            className="bl2-cell"
+            aria-pressed={cell.id === shown}
+            disabled={!cell.ready}
+            onClick={() => setMetric(cell.id)}
+          >
+            <span className="bl2-cell-label">{cell.label}</span>
+            <span className="bl2-cell-value">{cell.value}</span>
+            <span className="bl2-cell-foot">{cell.foot}</span>
+          </Button>
+        ))}
+      </div>
+      {course && course.points.length > 0 ? (
+        <div className="bl2-chart">
+          <TimeChart
+            title={t(titles[shown])}
+            series={series(course.points, t('b2CurrentPeriod'))}
+            previous={
+              course.previous.length === course.points.length
+                ? series(course.previous, t('b2PreviousPeriod'))
+                : undefined
+            }
+            display={(v) => Math.round(v).toLocaleString(locale)}
+            tick={tick}
+            date={(day) => (course.unit === 'month' ? monthName(day, locale) : longDay(day, locale))}
+            source="backlinks"
+            height={186}
+            hover={{ index: hover, change: setHover }}
+          />
+          {course.points.some((p) => p.newLinks !== null) && (
+            <Bars points={course.points} unit={course.unit} hover={hover} setHover={setHover} />
+          )}
+        </div>
+      ) : (
+        <p className="bl2-empty sub">{t('b2NoCourse')}</p>
+      )}
+    </section>
+  )
+}
+
+const spanDays = (view: BacklinkView) =>
+  Math.round((Date.parse(view.period.to) - Date.parse(view.period.from)) / 86400000) + 1
+
+// ---------------------------------------------------------------- score
+
+const actionLabels = {
+  earnFirstLinks: ['b2ActFirst', 'b2ActFirstHint'],
+  fixBrokenTargets: ['b2ActBroken', 'b2ActBrokenHint'],
+  reviewSpam: ['b2ActSpam', 'b2ActSpamHint'],
+  stopLosses: ['b2ActLosses', 'b2ActLossesHint'],
+  diversifyAnchors: ['b2ActAnchors', 'b2ActAnchorsHint'],
+  buildAuthority: ['b2ActAuthority', 'b2ActAuthorityHint'],
+  keepMomentum: ['b2ActKeep', 'b2ActKeepHint'],
+} as const
+
+export function ScoreCard({
+  score,
+  act,
+}: {
+  score: NonNullable<BacklinkView['score']>
+  act: (action: keyof typeof actionLabels) => void
+}) {
+  const { t } = usePage()
+  const tone = scoreTone(score.total)
+  const radius = 52
+  const length = Math.PI * radius
+  const parts = [
+    ['strength', 'b2PartStrength', 40],
+    ['quality', 'b2PartQuality', 25],
+    ['diversity', 'b2PartDiversity', 15],
+    ['momentum', 'b2PartMomentum', 20],
+  ] as const
+  const [title, hint] = actionLabels[score.action]
+  return (
+    <Card title={t('b2Strength')} className="bl2-score">
+      <div className="bl2-gauge">
+        <svg viewBox="0 0 132 76" role="img" aria-label={t('b2ScoreOf', { value: score.total })}>
+          <path
+            d="M 14 70 A 52 52 0 0 1 118 70"
+            fill="none"
+            stroke="var(--viz-neutral-soft)"
+            strokeWidth={11}
+            strokeLinecap="round"
+          />
+          <path
+            d="M 14 70 A 52 52 0 0 1 118 70"
+            fill="none"
+            className={'bl2-arc ' + tone}
+            strokeWidth={11}
+            strokeLinecap="round"
+            strokeDasharray={`${(length * score.total) / 100} ${length}`}
+          />
+        </svg>
+        <b className="bl2-gauge-value">{score.total}</b>
+        <div className="bl2-gauge-side">
+          <Status tone={tone} />
+          <span className="sub">{t('b2OfHundred')}</span>
+          <Delta value={score.change} />
+        </div>
+      </div>
+      <dl className="bl2-parts">
+        {parts.map(([id, label, weight]) => {
+          const value = score.parts[id]
+          return (
+            <div key={id}>
+              <dt>{t(label)}</dt>
+              <dd className="sub">{weight} %</dd>
+              <dd>
+                {value === null ? (
+                  <span className="sub">–</span>
+                ) : (
+                  <Meter value={value} tone={scoreTone(value)} />
+                )}
+              </dd>
+              <dd className="bl2-num">{value ?? '–'}</dd>
+              <dd>
+                {value === null ? (
+                  <span className="sub">{t('b2NotMeasured')}</span>
+                ) : (
+                  <Status tone={scoreTone(value)} />
+                )}
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
+      <div className="bl2-next">
+        <span>
+          <strong>{t(title)}</strong>
+          <span className="sub">{t(hint)}</span>
+        </span>
+        <Button variant="link" onClick={() => act(score.action)}>
+          {t('b2Open')}
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- link map
+
+type Dot = BacklinkView['map'][number]
+export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: string) => void }) {
+  const { t, locale } = usePage()
+  const { ref, width, height: frame } = useWidth<HTMLDivElement>(700)
+  const [hover, setHover] = useState<Dot>()
+  const height = Math.max(320, frame)
+  const left = 34
+  const bottom = 22
+  const plot = Math.max(10, width - left - 10)
+  const end = Date.parse(view.period.to) + 86400000
+  const span = Math.max(365, 2 * spanDays(view)) * 86400000
+  const start = end - span
+  const band = plot * 0.1
+  const x = (first: string | null) => {
+    const time = first ? Date.parse(first) : NaN
+    if (!Number.isFinite(time) || time < start) return left + band * 0.5
+    return left + band + ((time - start) / span) * (plot - band)
+  }
+  const y = (authority: number) => 8 + ((100 - authority) / 100) * (height - bottom - 16)
+  const dots = view.map.filter((d) => d.authority !== null)
+  const radius = (links: number) => Math.min(9, 2.6 + Math.sqrt(links) * 0.9)
+  const periodX = x(view.period.from)
+  const ticks = Array.from({ length: 4 }, (_, i) => start + ((i + 1) * span) / 5)
+  const counts = {
+    active: view.map.filter((d) => d.state === 'active' && !d.spam).length,
+    new: view.map.filter((d) => d.state === 'new').length,
+    lost: view.map.filter((d) => d.state === 'lost').length,
+    spam: view.map.filter((d) => d.spam).length,
+  }
+  function nearest(px: number, py: number) {
+    let best: Dot | undefined
+    let distance = 16
+    for (const d of dots) {
+      const dx = x(d.first) - px
+      const dy = y(d.authority ?? 0) - py
+      const r = Math.hypot(dx, dy)
+      if (r < distance) {
+        distance = r
+        best = d
+      }
+    }
+    return best
+  }
+  const shape = (d: Dot, cx: number, cy: number) => {
+    const r = radius(d.links)
+    if (d.state === 'lost')
+      return (
+        <path
+          d={`M${cx - r} ${cy - r}L${cx + r} ${cy + r}M${cx + r} ${cy - r}L${cx - r} ${cy + r}`}
+          stroke="var(--viz-lost)"
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
+      )
+    if (d.spam)
+      return <rect x={cx - r} y={cy - r} width={2 * r} height={2 * r} rx={1.5} fill="var(--viz-bad)" />
+    if (d.state === 'new')
+      return (
+        <path
+          d={`M${cx} ${cy - r * 1.2}L${cx + r * 1.1} ${cy + r * 0.8}L${cx - r * 1.1} ${cy + r * 0.8}Z`}
+          fill="var(--viz-new)"
+        />
+      )
+    return (
+      <circle
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill="var(--viz-source-backlinks)"
+        fillOpacity={0.5}
+        stroke="var(--viz-source-backlinks)"
+        strokeOpacity={0.8}
+      />
+    )
+  }
+  return (
+    <Card
+      title={t('b2Map')}
+      note={t('b2MapNote', { count: view.map.length })}
+      className="bl2-map"
+      foot={
+        <div className="bl2-legend">
+          <span>
+            <Mark kind="active" /> {t('b2Active')} · {number(counts.active, locale)}
+          </span>
+          <span>
+            <Mark kind="new" /> {t('b2NewInPeriod')} · {number(counts.new, locale)}
+          </span>
+          <span>
+            <Mark kind="lost" /> {t('b2LostInPeriod')} · {number(counts.lost, locale)}
+          </span>
+          <span>
+            <Mark kind="spam" /> {t('b2SpamSignal')} · {number(counts.spam, locale)}
+          </span>
+          <span className="sub">{t('b2SizeLinks')}</span>
+        </div>
+      }
+    >
+      <div className="bl2-map-frame" ref={ref}>
+        <svg
+          width="100%"
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          aria-label={t('b2MapAria', { count: dots.length })}
+          onPointerMove={(e) => {
+            const box = e.currentTarget.getBoundingClientRect()
+            setHover(nearest(e.clientX - box.left, e.clientY - box.top))
+          }}
+          onPointerLeave={() => setHover(undefined)}
+          onClick={() => hover && open(hover.domain)}
+          className={hover ? 'pick' : undefined}
+        >
+          <rect
+            x={periodX}
+            y={4}
+            width={Math.max(0, left + plot - periodX)}
+            height={height - bottom - 4}
+            fill="var(--viz-neutral-soft)"
+            opacity={0.7}
+          />
+          {[0, 30, 60, 100].map((v) => (
+            <g key={v}>
+              <line x1={left} x2={left + plot} y1={y(v)} y2={y(v)} stroke="var(--viz-grid)" />
+              <text x={left - 6} y={y(v) + 4} textAnchor="end" className="bl2-axis">
+                {v}
+              </text>
+            </g>
+          ))}
+          <line
+            x1={left + band}
+            x2={left + band}
+            y1={4}
+            y2={height - bottom}
+            stroke="var(--viz-grid)"
+            strokeDasharray="3 4"
+          />
+          <text x={left + band / 2} y={height - 6} textAnchor="middle" className="bl2-axis">
+            {t('b2Older')}
+          </text>
+          {ticks.map((time) => (
+            <text
+              key={time}
+              x={x(new Date(time).toISOString().slice(0, 10))}
+              y={height - 6}
+              textAnchor="middle"
+              className="bl2-axis"
+            >
+              {monthName(new Date(time).toISOString().slice(0, 10), locale)}
+            </text>
+          ))}
+          <text x={left + plot} y={height - 6} textAnchor="end" className="bl2-axis">
+            {t('b2Today')}
+          </text>
+          {dots.map((d) => (
+            <g key={d.domain + d.state} opacity={hover && hover !== d ? 0.75 : 1}>
+              {shape(d, x(d.first), y(d.authority ?? 0))}
+            </g>
+          ))}
+          {hover && (
+            <circle
+              cx={x(hover.first)}
+              cy={y(hover.authority ?? 0)}
+              r={radius(hover.links) + 4}
+              fill="none"
+              stroke="var(--viz-hover)"
+            />
+          )}
+        </svg>
+        {hover && (
+          <Tip
+            x={x(hover.first)}
+            y={y(hover.authority ?? 0) + (y(hover.authority ?? 0) < height / 2 ? 14 : -14)}
+            frame={width}
+            height={height}
+            className={y(hover.authority ?? 0) < height / 2 ? 'bl2-map-tip' : 'bl2-map-tip above'}
+            title={hover.domain}
+            lines={[
+              {
+                text:
+                  t('b2Authority') +
+                  ' · ' +
+                  (hover.authority ?? '–') +
+                  (hover.authority === null ? '' : ' · ' + t(toneWord[authorityTone(hover.authority)])),
+              },
+              { text: t('b2Links') + ' · ' + number(hover.links, locale) },
+              { text: t('b2FirstSeen') + ' · ' + (hover.first ? longDay(hover.first, locale) : '–') },
+              {
+                text:
+                  t('b2State') +
+                  ' · ' +
+                  t(
+                    hover.spam
+                      ? 'b2SpamSignal'
+                      : hover.state === 'new'
+                        ? 'b2NewInPeriod'
+                        : hover.state === 'lost'
+                          ? 'b2Lost'
+                          : 'b2Active',
+                  ),
+                ...(hover.state === 'new'
+                  ? { mark: 'new' as const }
+                  : hover.state === 'lost'
+                    ? { mark: 'lost' as const }
+                    : {}),
+              },
+            ]}
+          />
+        )}
+      </div>
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------- rivals
+
+export function RivalsCard({ view, gap }: { view: BacklinkView; gap: ReactNode }) {
+  const { t, locale } = usePage()
+  const days = [...new Set(view.rivals.flatMap((r) => r.points.map((p) => p.date)))].toSorted()
+  const line = (rival: BacklinkView['rivals'][number]) => {
+    const values = new Map(rival.points.map((p) => [p.date, p.domains]))
+    return {
+      label: rival.domain,
+      points: days.map((date) => ({ date, value: values.get(date) ?? null })),
+    }
+  }
+  const own = view.rivals.find((r) => r.own)
+  const others = view.rivals.filter((r) => !r.own)
+  const growth = (rival: BacklinkView['rivals'][number]) => {
+    const known = rival.points.filter((p) => p.domains !== null)
+    const first = known[0]?.domains
+    const last = known.at(-1)?.domains
+    return first && last !== undefined && last !== null && known.length > 1
+      ? (last - first) / first
+      : null
+  }
+  const months = days.length
+  return (
+    <Card title={t('b2Rivals')} note={t('b2RivalsNote', { months })} className="bl2-rivals" foot={gap}>
+      {own && days.length > 1 && (
+        <TimeChart
+          title={t('b2Rivals')}
+          series={line(own)}
+          others={others.map(line)}
+          display={(v) => Math.round(v).toLocaleString(locale)}
+          tick={(day) => monthName(day, locale)}
+          source="backlinks"
+          height={150}
+          legend={false}
+        />
+      )}
+      <ul className="bl2-rival-list">
+        {view.rivals.map((rival) => {
+          const last = rival.points.filter((p) => p.domains !== null).at(-1)?.domains
+          const change = growth(rival)
+          return (
+            <li key={rival.domain} className={rival.own ? 'own' : undefined}>
+              <span className={'bl2-swatch ' + (rival.own ? 'own' : 'other')} aria-hidden="true" />
+              <span className="bl2-rival-name">{rival.domain}</span>
+              {rival.date ? (
+                <>
+                  <b className="bl2-num">{last == null ? '–' : number(last, locale)}</b>
+                  {change === null ? (
+                    <span className="sub">–</span>
+                  ) : (
+                    <span className={'bl2-delta ' + (change > 0 ? 'up' : change < 0 ? 'down' : 'flat')}>
+                      <Mark kind={change >= 0 ? 'up' : 'down'} />
+                      {percent(Math.abs(change), 1, locale)}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="sub bl2-span2">{t('b2NotFetched')}</span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </Card>
+  )
+}
