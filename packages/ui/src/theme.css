@@ -1736,42 +1736,128 @@ dialog .nav-section {
   }
 }
 
-#period-header:empty {
-  display: none;
+/* The bell of the top bar and its anchored list of notifications. */
+.nt {
+  position: relative;
+  display: flex;
 }
-#period-header {
-  margin-left: auto;
+.nt > span {
+  display: contents;
+}
+.btn.nt-bell {
+  position: relative;
+}
+.nt-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--red);
+  color: var(--surface);
+  font:
+    600 10px/16px 'IBM Plex Mono',
+    monospace;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.nt-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(70vh, 520px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow:
+    0 12px 32px #14244124,
+    0 2px 6px #1424410f;
+  outline: none;
+  overflow: hidden;
+}
+.nt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.nt-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.btn.nt-item {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 8px;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+}
+.nt-dot {
   flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
 }
-#period-header:not(:empty) + .utilities {
-  margin-left: 0;
+.nt-item[data-unread='true'] .nt-dot {
+  background: var(--red);
 }
-#period-header select {
-  width: 9.5rem;
-  font-variant-numeric: tabular-nums;
+.nt-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.nt-text b {
+  font-size: 13px;
+  font-weight: 520;
+}
+.nt-item[data-unread='true'] .nt-text b {
+  font-weight: 650;
+}
+.nt-text small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.nt-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.nt-note[role='alert'] {
+  color: var(--red);
 }
 @media (max-width: 760px) {
-  .top:has(#period-header:not(:empty)) {
-    flex-wrap: wrap;
-    height: auto;
-    padding-block: 4px;
+  .nt {
+    position: static;
   }
-  #period-header {
-    order: 10;
-    flex-basis: 100%;
-  }
-  #period-header .select,
-  #period-header select {
-    width: 100%;
-  }
-  #period-header:not(:empty) + .utilities {
-    margin-left: auto;
+  .nt-pop {
+    top: calc(var(--header) + 4px);
+    right: 12px;
   }
 }
 
 /* The page head of every area. One 48 px row: title, tabs, context, actions.
    PageHeader picks data-fit so nothing is cut: full, then without the visible
-   title, then tabs in a second row. Pages never style their head. */
+   title (compact), then with a page's short forms (tight), then tabs in a second row. Pages never style their head. */
 /* The only place that sets the space between the head line and the first content.
    A head inside a stack cancels the stack gap, so every area keeps the same 12 px
    as the dashboard. Areas never add their own space below the head. */
@@ -1865,6 +1951,88 @@ dialog .nav-section {
   padding: 0;
   justify-content: center;
 }
+/* A period in a card head sits at the end of one row and folds into its select
+   when the card is too narrow for the segments. */
+.panel-title:has(> .period-picker) {
+  flex-wrap: nowrap;
+}
+.panel-title:has(> .period-picker) > h2 {
+  flex: none;
+  white-space: nowrap;
+}
+.panel-title > .period-picker {
+  margin-left: auto;
+  /* The control is taller than a card title. The head keeps the height of its neighbours. */
+  margin-block: -8px;
+}
+/* Folding tabs: what fits stays, the rest waits behind "More". The row is clipped
+   only until the fit is known, the menu is placed on the viewport. */
+.page-bar > .tabs[data-more] {
+  position: relative;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+.page-bar > .tabs[data-more] > .btn {
+  flex: none;
+}
+.page-bar[data-fit='wrap'] > .tabs[data-more] {
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+}
+.tabs-over {
+  position: absolute;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tabs-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow:
+    0 12px 32px #14244124,
+    0 2px 6px #1424410f;
+}
+.page-bar > .tabs .tabs-menu .btn.ghost {
+  min-height: 36px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  border-bottom: 0;
+  border-radius: var(--control);
+  margin: 0;
+}
+.page-bar > .tabs .tabs-menu .btn.ghost:hover:not(:disabled),
+.page-bar > .tabs .tabs-menu .btn.active {
+  background: var(--inset);
+}
+.page-bar > .tabs .tabs-menu .btn small {
+  margin-left: auto;
+  padding-left: 16px;
+}
+/* A page marks the long and the short form of a note or link in its head. The
+   long form stays the name for assistive technology when the short one shows. */
+.page-bar .head-short {
+  display: none;
+}
+.page-bar[data-fit='tight'] .head-long,
+.page-bar[data-fit='wrap'] .head-long {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.page-bar[data-fit='tight'] .head-short,
+.page-bar[data-fit='wrap'] .head-short {
+  display: inline;
+}
 /* Dialogs opened from the head keep normal text flow. */
 .page-bar dialog {
   white-space: normal;
@@ -1879,14 +2047,16 @@ dialog .nav-section {
 .page-status > * {
   flex: 1;
 }
-.page-bar[data-fit='compact'] > h1 {
+.page-bar[data-fit='compact'] > h1,
+.page-bar[data-fit='tight'] > h1 {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
-.page-bar[data-fit='compact'] > .tabs {
+.page-bar[data-fit='compact'] > .tabs,
+.page-bar[data-fit='tight'] > .tabs {
   gap: 0 12px;
 }
 .page-bar[data-fit='wrap'] {

@@ -19,7 +19,8 @@ import {
   documentPage,
   type DocumentInfo,
 } from '@crawlfoundry/contracts/documents'
-import { searchSchema, usePage } from './context.ts'
+import { usePage } from './context.ts'
+import { periodSteps } from './period.ts'
 import { Pages, useSave } from './documents.tsx'
 import { translator, type Label, type Locale } from './messages.ts'
 import { ReportPage } from './shared-reports-document.tsx'
@@ -438,7 +439,7 @@ function Editor({
   configure: (locked: boolean) => ReactNode
   reordered?: boolean
 }) {
-  const { t, site, locale, go, setFilterText } = usePage()
+  const { t, site, locale, go, href, search, setFilterText } = usePage()
   const [layout, setLayout] = useState<Layout>(initial?.body.layout ?? 'letter')
   const [customTitle, setTitle] = useState(initial?.title)
   const [customIntro, setIntro] = useState(initial?.body.intro)
@@ -446,18 +447,20 @@ function Editor({
   const saved = useRef(false)
   const edited = dirty || reordered
   const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => {
+    shouldBlockFn: ({ next }) => {
       if (!edited || saved.current) return false
-      const before = searchSchema.parse(current.search)
-      const after = searchSchema.parse(next.search)
-      return (
-        current.pathname !== next.pathname ||
-        before.entry !== 'new' ||
-        after.entry !== 'new' ||
-        before.site !== after.site ||
-        before.task !== after.task ||
-        before.zeit === after.zeit
-      )
+      // Only another period of this draft keeps the edits. The address module names
+      // those targets, so the check follows the readable addresses.
+      const query = Object.entries(next.search as Record<string, unknown>)
+      return ![undefined, ...periodSteps.months].some((zeit) => {
+        if (zeit === search.zeit) return false
+        const target = new URL(href('/berichte', { ...search, zeit }), location.origin)
+        return (
+          target.pathname === next.pathname &&
+          target.searchParams.size === query.length &&
+          query.every(([name, value]) => target.searchParams.get(name) === String(value))
+        )
+      })
     },
     enableBeforeUnload: edited,
     withResolver: true,

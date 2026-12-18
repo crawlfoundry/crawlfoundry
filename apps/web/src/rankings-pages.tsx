@@ -96,18 +96,12 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
       display: (g) => n(g.keywords),
     },
     {
-      id: 'distribution',
-      title: t('rkSpread'),
-      display: (g) => <Spread group={g} />,
-    },
-    {
       id: 'position',
-      title: t('rkAverageShort'),
-      numeric: true,
+      title: t('rkPositions'),
       mobile: true,
       sort: sortable,
-      sortLabel: sortLabel(t('rkAverageShort')),
-      display: (g) => <b className="rk-num">{one(g.averagePosition)}</b>,
+      sortLabel: sortLabel(t('rkPositions')),
+      display: (g) => <Spread group={g} average={one(g.averagePosition)} />,
     },
     {
       id: 'change',
@@ -198,7 +192,7 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
         ) : (
           <span className="rk-traffic" title={t('rkTrafficHint')}>
             <b className="rk-num">{n(Math.round(g.traffic))}</b>
-            <Bar parts={[{ value: (100 * g.traffic) / most, className: 'shared' }]} />
+            {g.traffic > 0 && <Bar parts={[{ value: (100 * g.traffic) / most, className: 'shared' }]} />}
           </span>
         ),
     },
@@ -260,7 +254,7 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
           <Loading label={t('loading')} />
         ) : (
           <>
-            <div className="rk-table">
+            <div className="rk-table rk-group-table">
               <DataTable
                 caption={t('rkGroupCaption')}
                 rows={data.items}
@@ -336,21 +330,34 @@ function UrlSearch() {
   )
 }
 
-function Spread({ group }: { group: Group }) {
-  const { t } = usePage()
+// Average position and the keywords per position class in one cell. The
+// title names every class with its count.
+function Spread({ group, average }: { group: Group; average: string }) {
+  const { t, locale } = usePage()
   const total = classes.reduce((sum, [key]) => sum + group.distribution[key], 0)
-  const text = classes
-    .filter(([key]) => group.distribution[key] > 0)
-    .map(([key, label]) => t(label) + ' ' + group.distribution[key])
-    .join(' · ')
+  const text =
+    t('rkPosition') +
+    ' ' +
+    average +
+    ' · ' +
+    classes
+      .filter(([key]) => group.distribution[key] > 0)
+      .map(([key, label]) => t(label) + ': ' + group.distribution[key].toLocaleString(locale))
+      .join(' · ')
   return (
-    <span className="rk-spread" title={text} role="img" aria-label={text}>
-      <Bar
-        parts={classes.map(([key]) => ({
-          value: (100 * group.distribution[key]) / Math.max(1, total),
-          className: 'heat-' + (key === 'top100' ? 'top50' : key === 'beyond' ? 'notFound' : key),
-        }))}
-      />
+    <span className="rk-spread" title={text}>
+      <b className="rk-num" aria-hidden="true">
+        {average}
+      </b>
+      {total > 0 && (
+        <Bar
+          parts={classes.map(([key]) => ({
+            value: (100 * group.distribution[key]) / total,
+            className: 'heat-' + (key === 'top100' ? 'top50' : key === 'beyond' ? 'notFound' : key),
+          }))}
+        />
+      )}
+      <span className="sr">{text}</span>
     </span>
   )
 }

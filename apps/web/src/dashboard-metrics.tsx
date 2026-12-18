@@ -139,7 +139,11 @@ export function columnLabels(source: 'b' | 'g', visits: boolean): Label[] {
     : [visits ? 'msVisits' : 'msVisitors', 'msViews', 'dbBounce', 'dbDuration']
 }
 
-export function periodCaption(reading: Reading, locale: Locale, t: Translate) {
+export function periodCaption(
+  reading: Pick<Reading, 'from' | 'to' | 'limited' | 'fetchedAt'>,
+  locale: Locale,
+  t: Translate,
+) {
   if (!reading.from) return ''
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
   return (
@@ -241,9 +245,9 @@ export function Summaries({
   return (
     <div className="db-summaries">
       {(['b', 'g'] as const).map((key, i) => {
-        const { count, first, series, mixed, stale } = aggregate(rows, key)
+        const { count, period, series, stale } = aggregate(rows, key)
         const titles = columnLabels(key, visits)
-        const info = first && !mixed ? periodCaption(first, locale, t) : ''
+        const info = period ? periodCaption(period, locale, t) : ''
         return (
           <Button
             key={key}
@@ -274,18 +278,16 @@ export function Summaries({
                 </span>
               ))}
             </span>
-            {!example && first && !mixed && (
+            {!example && period?.from && (
               <small className="db-window">
                 {new Intl.DateTimeFormat(locale, {
                   day: 'numeric',
                   month: 'short',
                   timeZone: 'UTC',
-                }).formatRange(new Date(first.from), new Date(first.to))}
+                }).formatRange(new Date(period.from), new Date(period.to))}
               </small>
             )}
-            {(mixed || stale) && (
-              <small className="db-note">{t(mixed ? 'dbRangeMismatch' : 'dbOlder')}</small>
-            )}
+            {stale && <small className="db-note">{t('dbOlder')}</small>}
           </Button>
         )
       })}

@@ -11,6 +11,8 @@ import {
   keyword,
   keywordScatter,
   keywordSerpMoves,
+  keywordStages,
+  saveKeywordStages,
   keywordTags,
   library,
   modifyKeywords,
@@ -222,6 +224,13 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
     scatter.cells.reduce((sum, cell) => sum + cell.count, 0),
     8,
   )
+  // Fixed difficulty axis, volume in whole decades, keywords without volume counted.
+  assert.equal(scatter.difficulty[0], 0)
+  assert.equal(scatter.difficulty.at(-1), 100)
+  assert.equal(Math.log10(scatter.volume[0] ?? 0) % 1, 0)
+  assert.equal(Math.log10(scatter.volume.at(-1) ?? 0) % 1, 0)
+  assert.equal(scatter.unmeasured, 4)
+  assert.equal(scatter.pending.length, 0)
   const q = scatter.quadrants
   assert.equal(q.quick + q.big + q.niche + q.hold, 8)
   assert.ok(scatter.median)
@@ -360,4 +369,114 @@ await test('keyword database reads research metrics and ranking positions it did
   const single = detail.entry.metrics?.value
   assert.ok(single && 'volume' in single)
   assert.equal(single.volume, 880)
+})
+
+await test('keyword stages: own board columns per website, moves on removal, selection of all matches minus exceptions', async () => {
+  await using t = await setup()
+  const { a, b, editor, reader, owner, other } = t.fixture
+  const ids = (
+    await importKeywords(t.app, editor, a, {
+      ...market,
+      source: 'manual',
+      list: 'Beet',
+      tracked: false,
+      maximumCents: 0,
+      entries: Array.from({ length: 6 }, (_, i) => ({ phrase: 'beet ' + i, topic: null })),
+    })
+  ).ids.map((id) => KeywordId.parse(id))
+  // Without stored columns the five standard columns apply.
+  const start = await keywordStages(t.app, reader, a)
+  assert.deepEqual(
+    start.stages.map((s) => [s.key, s.name, s.count]),
+    [
+      ['backlog', null, 6],
+      ['researched', null, 0],
+      ['in_progress', null, 0],
+      ['published', null, 0],
+      ['archived', null, 0],
+    ],
+  )
+  // A new column, a renamed backlog and a new order.
+  const saved = await saveKeywordStages(t.app, editor, a, {
+    stages: [
+      { key: 'backlog', name: 'Ideen', color: 'slate' },
+      { name: 'Briefing', color: 'purple' },
+      ...start.stages.slice(1).map(({ key, name, color }) => ({ key, name, color })),
+    ],
+  })
+  const briefing = saved.stages[1]
+  assert.ok(briefing)
+  assert.equal(briefing.name, 'Briefing')
+  assert.match(briefing.key, /^s[0-9a-f]{10}$/)
+  assert.equal(saved.stages[0]?.name, 'Ideen')
+  // Select all matches of the filter, except two: four keywords move.
+  const moved = await modifyKeywords(t.app, editor, a, {
+    kind: 'bulk',
+    input: {
+      selection: { kind: 'filter', filter: {}, except: [ids[0]!, ids[1]!] },
+      change: { type: 'status', status: briefing.key },
+    },
+  })
+  assert.equal('changed' in moved ? moved.changed : -1, 4)
+  assert.equal((await keywordStages(t.app, reader, a)).stages[1]?.count, 4)
+  // A column that does not exist on this website is refused.
+  await assert.rejects(
+    modifyKeywords(t.app, editor, a, {
+      kind: 'bulk',
+      input: {
+        selection: { kind: 'ids', ids: [ids[0]!] },
+        change: { type: 'status', status: 'nowhere' },
+      },
+    }),
+    /invalid_request/,
+  )
+  // Removing the column hands its keywords to the chosen target.
+  const after = await saveKeywordStages(t.app, editor, a, {
+    stages: saved.stages
+      .filter((s) => s.key !== briefing.key)
+      .map(({ key, name, color }) => ({ key, name, color })),
+    moves: [{ from: briefing.key, to: 'published' }],
+  })
+  assert.equal(after.stages.find((s) => s.key === 'published')?.count, 4)
+  assert.equal(after.stages.length, 5)
+  // The backlog stays, other websites and readers cannot change or read the columns.
+  await assert.rejects(
+    async () =>
+      saveKeywordStages(t.app, editor, a, { stages: [{ key: 'published', name: null, color: 'teal' }] }),
+    /Invalid input/,
+  )
+  await assert.rejects(keywordStages(t.app, other, a), /not_found/)
+  await assert.rejects(
+    saveKeywordStages(t.app, reader, a, { stages: [{ key: 'backlog', name: null, color: 'slate' }] }),
+    /forbidden|not_found/,
+  )
+  assert.equal((await keywordStages(t.app, owner, b)).stages[0]?.name, null)
+
+  // The matrix keeps keywords with volume but without difficulty in their own lane.
+  await addReading(t.app, editor, a, {
+    id: ids[2]!,
+    reading: {
+      kind: 'metrics',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 1),
+      value: {
+        volume: 320,
+        difficulty: null,
+        competition: null,
+        cpc: null,
+        intent: null,
+        trend: [],
+      },
+    },
+  })
+  const lane = await keywordScatter(t.app, reader, a, { filter: {}, color: 'status' })
+  assert.equal(lane.plotted, 0)
+  assert.equal(lane.unmeasured, 5)
+  assert.deepEqual(
+    lane.pending.map((cell) => [cell.count, cell.samples]),
+    [[1, ['beet 2']]],
+  )
+  assert.deepEqual([lane.volume[0], lane.volume.at(-1)], [100, 1000])
+  assert.equal(lane.median, null)
 })

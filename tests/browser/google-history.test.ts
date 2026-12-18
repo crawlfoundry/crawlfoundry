@@ -71,12 +71,10 @@ await test('a chosen period loads its Google report once, a query trend only on 
   assert.equal(await detailPicker.count(), 0)
   assert.equal(await dialog.locator('details').count(), 0)
   await page.keyboard.press('Escape')
-  // The period belongs to the page head, not to the shell.
-  assert.equal(await page.locator('#period-header select').count(), 0)
+  // The period belongs to the page head: six steps, the same on every page.
   assert.deepEqual(await period.options(), [
     '7 Tage',
     '1 Monat',
-    '2 Monate',
     '3 Monate',
     '6 Monate',
     '12 Monate',
@@ -136,7 +134,7 @@ await test('a chosen period loads its Google report once, a query trend only on 
     .getByRole('table', { name: 'Seiten mit den meisten Google-Klicks' })
     .getByText(/garten.example/)
     .waitFor()
-  assert.equal(await page.locator('#period-header select').inputValue(), '180')
+  assert.equal(await periodPicker(page).selected(), 180)
   await screens('domain-overview')
   await click('Alle Google-Daten')
   await visible(season)

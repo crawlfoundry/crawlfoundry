@@ -122,10 +122,6 @@ export const customerMessages = {
   cuUnavailable: ['Modul nicht aktiv', 'Module disabled'],
   cuDisconnected: ['Nicht verbunden', 'Not connected'],
   cuMissing: ['Keine Messwerte', 'No measurements'],
-  cuDifferent: [
-    'Unterschiedliche Zeiträume. Die Werte stehen bei der jeweiligen Website.',
-    'Different date ranges. See each website for its metrics.',
-  ],
   cuPartial: ['Teilauszug', 'Partial data'],
   cuMeasure: ['Zur Auswertung', 'Open report'],
 } as const

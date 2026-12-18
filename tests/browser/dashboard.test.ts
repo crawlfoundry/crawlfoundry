@@ -9,6 +9,7 @@ import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 import { verifyLayout } from './checks.ts'
 
 await test('personal dashboard keeps the owned registry visible and isolates example drill-downs', async () => {
@@ -63,7 +64,7 @@ await test('personal dashboard keeps the owned registry visible and isolates exa
     .waitFor()
   await select('Eigentümer').selectOption('mine')
   assert.ok((await registry.locator('.db-site').count()) < 15)
-  await page.locator('#period-header').getByRole('combobox', { name: 'Zeitraum' }).selectOption('7')
+  await periodPicker(page).choose(7)
   await input.fill('alpenrad.de')
   await visible('1 Website')
   await click('alpenrad.de')
@@ -101,7 +102,7 @@ await test('personal dashboard keeps the owned registry visible and isolates exa
   const { db, fixture } = p.site
   const audit = await startAudit(db, fixture.owner, fixture.a, randomUUID(), standard)
   await visible('1 Auftrag')
-  await click('Websites')
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
   await totals.getByRole('button', { name: /Aufträge 1 von 2 Websites/ }).click()
   assert.doesNotMatch(await main.innerText(), /Beispieldaten|Agenten|291\.329/)
   await registry.getByRole('button', { name: 'garten.example · Wartet · 1' }).click()
@@ -109,9 +110,11 @@ await test('personal dashboard keeps the owned registry visible and isolates exa
   assert.equal(await select('Status').inputValue(), 'queued')
   assert.equal(await select('Website filtern').inputValue(), fixture.a)
   await click('Lauf öffnen')
-  await visible(audit.operationId)
+  // The run names itself by number and date, never by its internal ID.
   await click('Zurück zu den Aufträgen')
+  assert.doesNotMatch(await main.innerText(), new RegExp(audit.operationId))
   assert.equal(await select('Status').inputValue(), 'queued')
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
   await click('Dienste')
   await registry.getByRole('button', { name: 'Wartet', exact: true }).click()
   await visible('1 Auftrag')
@@ -152,19 +155,19 @@ await test('dashboard reads authorized traffic and Search Console totals without
   await visible('1 von 2 Websites')
   assert.deepEqual((await figures()).slice(0, 4), ['1', '6', '19', '210'])
   assert.doesNotMatch(await main.innerText(), /Beispieldaten|291\.329|alpenrad/)
-  const period = page.locator('#period-header').getByRole('combobox', { name: 'Zeitraum' })
-  assert.equal(await period.locator('option:checked').innerText(), '1 Monat')
+  const period = periodPicker(page)
+  assert.equal(await period.selected(), 30)
   await registry.getByText('1:15').waitFor()
   await metrics.getByRole('button', { name: /Search Console/ }).click()
   await registry.getByText('4,7').waitFor()
-  assert.equal(await period.locator('option:checked').innerText(), '1 Monat')
-  await period.selectOption('7')
+  assert.equal(await period.selected(), 30)
+  await period.choose(7)
   await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
-  assert.equal(await period.inputValue(), '7')
+  assert.equal(await period.selected(), 7)
   assert.deepEqual((await figures()).slice(2, 4), ['–', '–'])
   await page.reload()
   await visible('1 von 2 Websites')
-  assert.equal(await period.inputValue(), '7')
+  assert.equal(await period.selected(), 7)
   await main.getByRole('combobox', { name: 'Website filtern' }).selectOption(site.fixture.b)
   await visible('0 von 1 Website')
   assert.deepEqual((await figures()).slice(0, 4), ['–', '–', '–', '–'])

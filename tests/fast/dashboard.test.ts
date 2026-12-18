@@ -110,7 +110,7 @@ await test('dashboard weights positions by impressions and never invents search 
   assert.deepEqual(searchReading(empty, 'all')?.values, [0, 0, null, null])
 })
 
-await test('website totals keep sources, full job counts, stale state and different date ranges separate', () => {
+await test('website totals keep sources, full job counts and stale state, and add websites across their date ranges', () => {
   const raw = WorkspaceOverview.parse({
     workspaceId: randomUUID(),
     organizationId: randomUUID(),
@@ -134,15 +134,25 @@ await test('website totals keep sources, full job counts, stale state and differ
   assert.equal(aggregate([a, b], 'g').series[0]?.value, 31)
   assert.equal(aggregate([a], 'g').series[1]?.value, null)
   assert.ok(a.b)
-  const mismatch = aggregate(
+  // Websites report on their own days. The cards add them instead of refusing a total.
+  const shifted = aggregate(
     [a, { ...b, b: { ...a.b, from: previous.from, to: previous.to, stale: true } }],
     'b',
   )
-  assert.ok(mismatch.stale && mismatch.mixed)
-  assert.deepEqual(mismatch.series, [
-    { value: null, line: [] },
-    { value: null, line: [] },
-  ])
+  assert.ok(shifted.stale)
+  assert.equal(shifted.count, 2)
+  assert.deepEqual(shifted.period, { from: previous.from, to: period.to, fetchedAt })
+  assert.deepEqual(
+    shifted.series.map((part) => part.value),
+    [24, 132],
+  )
+  assert.equal(shifted.series[0]?.line.length, 60)
+  assert.deepEqual(shifted.series[1]?.line.slice(28, 32), [2, 8, 2, 2])
+  // A connected website without any figure counts as not connected and never empties the total.
+  const silent = aggregate([a, { ...b, b: { ...a.b, values: [null, null, null, null] } }], 'b')
+  assert.equal(silent.count, 1)
+  assert.equal(silent.series[0]?.value, 12)
+  assert.deepEqual(silent.period, { from: period.from, to: period.to, fetchedAt })
 })
 
 await test('the isolated Alpenrad example matches the reference totals across 45 websites', () => {

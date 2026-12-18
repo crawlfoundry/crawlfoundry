@@ -11,6 +11,7 @@ import { samples } from '@crawlfoundry/worker/sample'
 import type { Link } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('saved backlinks reveal only comparable URL changes and exact HTTP audit targets', async () => {
   await using p = await product()
@@ -122,8 +123,8 @@ await test('saved backlinks reveal only comparable URL changes and exact HTTP au
   await click('wordpress.com')
   await dialog.getByRole('button', { name: source, exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await page.getByRole('combobox', { name: 'Zeitraum', exact: true }).selectOption('90')
-  await page.waitForURL(/[?&]period=90(?:&|$)/)
+  await periodPicker(page).choose(84)
+  await page.waitForURL(/[?&]period=84(?:&|$)/)
   await page.getByRole('button', { name: /Defekte Ziele.*1$/ }).click()
   await visible('2 von 4 Links')
   const filter = page.getByRole('combobox', { name: 'Zielstatus' })
@@ -154,7 +155,7 @@ await test('saved backlinks reveal only comparable URL changes and exact HTTP au
   await page.getByRole('navigation', { name: 'Bereiche der URL' }).waitFor()
   // Run number and page sit in the path, the period in the English query (ADR 0010).
   assert.match(new URL(page.url()).pathname, /\/audit\/runs\/\d+\/page\/~[a-f0-9-]{36}$/, auditId)
-  assert.match(page.url(), /[?&]period=90(?:&|$)/)
+  assert.match(page.url(), /[?&]period=84(?:&|$)/)
   await visible('/winter/')
   await page.route('**/audits/*/insights?*', (route) => route.abort(), { times: 1 })
   await page.goto(route + '&filter=broken')

@@ -97,6 +97,7 @@ import {
   EyeOff,
   MapPin,
   Ellipsis,
+  Bell,
 } from 'lucide-react'
 
 const icons = {
@@ -176,6 +177,7 @@ const icons = {
   unwatch: EyeOff,
   place: MapPin,
   more: Ellipsis,
+  bell: Bell,
 }
 export type SymbolName = keyof typeof icons
 export type Tone = 'neutral' | 'teal' | 'blue' | 'amber' | 'red' | 'purple'
@@ -286,6 +288,9 @@ export type HeaderTabs<T extends string> = {
   change: (id: T) => void
   // Tabs that lead to their own address render as real links.
   href?: ((id: T) => string) | undefined
+  // Name of the button that holds the tabs without room. With it the title always
+  // stays and the head keeps one geometry on every tab.
+  more?: string | undefined
 }
 // An area with its own sections (the organization) hands its tabs to the head
 // of whichever page it shows.
@@ -315,17 +320,32 @@ export function PageTabs<T extends string>({
   }
   return <AreaTabs.Provider value={value}>{children}</AreaTabs.Provider>
 }
-const fits = ['full', 'compact', 'wrap'] as const
+// The shell decides which pages carry a period. Their head shows it right before
+// the actions, so the choice sits in the same place everywhere.
+const HeadPeriod = createContext<ReactNode>(null)
+export function PagePeriod({ period, children }: { period: ReactNode; children: ReactNode }) {
+  return <HeadPeriod.Provider value={period}>{children}</HeadPeriod.Provider>
+}
+const fits = ['full', 'compact', 'tight', 'wrap'] as const
 // Picks the first layout in which nothing in the head is cut or scrolls:
-// one row, then one row without the visible title, then tabs in a second row.
+// one row, then one row without the visible title, then the same with the short
+// forms a page offers for its notes and links, then tabs in a second row.
 function fitHead(bar: HTMLElement) {
   const tabs = bar.querySelector(':scope > .tabs')
+  // Folding tabs take what the row leaves them. Only a row without room for the
+  // fold button itself moves them below, the title stays in both.
+  const folding = tabs?.hasAttribute('data-more')
   for (const fit of fits) {
-    if (fit === 'compact' && !tabs) continue
+    const titled = fit === 'full' || fit === 'wrap'
+    if (!titled && (!tabs || folding)) continue
     bar.dataset.fit = fit
-    // The title is only visually hidden in the compact fit.
-    const parts = [bar, ...bar.children].filter((part) => fit !== 'compact' || part.tagName !== 'H1')
-    const over = parts.some((part) => part.scrollWidth > part.clientWidth + 1)
+    // The title is only visually hidden in the compact fits.
+    const parts = [bar, ...bar.children].filter(
+      (part) => (titled || part.tagName !== 'H1') && !(folding && part === tabs),
+    )
+    const over =
+      parts.some((part) => part.scrollWidth > part.clientWidth + 1) ||
+      (folding && tabs && tabs.clientWidth < 96)
     if (!over) return
   }
 }
@@ -349,6 +369,7 @@ export function PageHeader<T extends string>({
 }) {
   const area = useContext(AreaTabs)
   const shown = tabs ?? (area as HeaderTabs<T> | undefined)
+  const period = useContext(HeadPeriod)
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const bar = ref.current
@@ -375,9 +396,10 @@ export function PageHeader<T extends string>({
         {lead && <div className="page-lead">{lead}</div>}
         <h1 tabIndex={-1}>{title}</h1>
         {shown && <Tabs {...shown} />}
-        {(context || actions) && (
+        {(context || period || actions) && (
           <div className="page-actions">
             {context}
+            {period}
             {actions}
           </div>
         )}
@@ -396,7 +418,9 @@ export function PageTools({ children, end }: { children?: ReactNode; end?: React
     </div>
   )
 }
-export function Tabs<T extends string>({ label, items, selected, change, href }: HeaderTabs<T>) {
+export function Tabs<T extends string>(tabs: HeaderTabs<T>) {
+  const { label, items, selected, change, href, more } = tabs
+  if (more) return <MoreTabs {...tabs} more={more} />
   return (
     <nav className="tabs" aria-label={label}>
       {items.map((row) => (
@@ -536,12 +560,15 @@ export function Dialog({
   close,
   closeLabel,
   children,
+  actions,
 }: {
   title: string
   close: () => void
   closeLabel: string
   dismissible?: boolean
   children: ReactNode
+  // Small buttons beside the close button, such as a refresh.
+  actions?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
@@ -583,6 +610,7 @@ export function Dialog({
     >
       <div className="dialog-heading">
         <h2 id={id}>{title}</h2>
+        {actions}
         <Button variant="ghost" icon="close" aria-label={closeLabel} onClick={close} />
       </div>
       <div className="dialog-content">{children}</div>
@@ -1017,6 +1045,7 @@ export function Trend({
 export { TimeChart, type ChartEvents, type SeriesPoint } from './monitor-report.tsx'
 export { SuggestField } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
+import { MoreTabs } from './more-tabs.tsx'
 export { Pager, type PagerText } from './pager.tsx'
 export { usePageFit } from './page-fit.ts'
 export { UrlLink, urlPath } from './url-link.tsx'

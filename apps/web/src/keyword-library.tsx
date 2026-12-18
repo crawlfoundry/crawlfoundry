@@ -13,6 +13,7 @@ import {
 import {
   Intent as IntentSchema,
   type Filter,
+  type KeywordId,
   type KeywordList,
   type KeywordRow,
   type KeywordStatus,
@@ -24,7 +25,8 @@ import { useLibrary } from './keyword-library-query.ts'
 import { ResultPanel, useCommand } from './feature-state.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
 import { SelectionActions } from './keyword-library-actions.tsx'
-import { KeywordOrderButton, useKeywordOrders } from './keyword-orders.tsx'
+import { useKeywordOrders } from './keyword-orders.tsx'
+import { PricedOrder } from './keyword-library-price.tsx'
 import { OrderStatus } from './keyword-library-orders.tsx'
 import { ExportKeywords } from './keyword-library-export.tsx'
 import { toEntry } from './keyword-library-data.ts'
@@ -44,6 +46,7 @@ import {
   OpportunityMatrix,
   quadrantRange,
   useScatter,
+  type CellRange,
   type Quadrant,
 } from './keyword-library-scatter.tsx'
 import { TagsDialog, useKeywordTags } from './keyword-library-tags.tsx'
@@ -77,7 +80,8 @@ export function KeywordLibrary() {
   )
 }
 
-type Selected = { scope: string; rows: KeywordRow[]; all: boolean }
+// all: every match of the view across pages, except the unticked keywords.
+type Selected = { scope: string; rows: KeywordRow[]; all: boolean; except: KeywordId[] }
 type Dialogs =
   | { kind: 'add' }
   | { kind: 'columns' }
@@ -102,6 +106,12 @@ function Contents({ base }: { base: Library }) {
   const tableFilter: Filter = mode === 'matrix' ? { ...filter, size: 10 } : filter
   const result = useLibrary(tableFilter, mode === 'table' || mode === 'matrix')
   const scatter = useScatter(scope, mode === 'matrix')
+  // The matrix offers figures for keywords without them, one order of 100 at most.
+  const unmeasured = useLibrary(
+    { ...scope, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
+    mode === 'matrix' && canEdit,
+  )
+  const [lit, light] = useState<CellRange>()
   const listsQuery = useKeywordLists()
   const tagsQuery = useKeywordTags()
   const viewsQuery = useKeywordViews(true)
@@ -109,7 +119,7 @@ function Contents({ base }: { base: Library }) {
   const views = useCommand('kw-views')
   const [toast, inform] = useState('')
   const [dialog, open] = useState<Dialogs>()
-  const [picked, select] = useState<Selected>({ scope: '', rows: [], all: false })
+  const [picked, select] = useState<Selected>({ scope: '', rows: [], all: false, except: [] })
   useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => inform(''), 4000)
@@ -129,7 +139,19 @@ function Contents({ base }: { base: Library }) {
     [go, path, search, site.workspaceId],
   )
   const key = JSON.stringify(scope) + mode
-  const chosen = picked.scope === key ? picked : { scope: key, rows: [], all: false }
+  const chosen = picked.scope === key ? picked : { scope: key, rows: [], all: false, except: [] }
+  const none = { scope: key, rows: [], all: false, except: [] }
+  // Ticks a set of rows on or off, as exceptions while all matches are chosen.
+  function tick(rowsTicked: KeywordRow[], on: boolean) {
+    const ids = new Set(rowsTicked.map((r) => r.id))
+    if (chosen.all) {
+      const except = chosen.except.filter((id) => !ids.has(id))
+      select({ ...chosen, except: on ? except : [...except, ...ids] })
+    } else {
+      const rest = chosen.rows.filter((r) => !ids.has(r.id))
+      select({ ...chosen, rows: on ? [...rest, ...rowsTicked] : rest })
+    }
+  }
   const lists = listsQuery.data?.lists ?? []
   const tags = tagsQuery.data?.tags ?? []
   const manualLists = lists.filter((l) => l.mode === 'manual').map((l) => l.name)
@@ -137,6 +159,7 @@ function Contents({ base }: { base: Library }) {
   const data = result.data
   const rows = data?.items ?? []
   const total = data?.total ?? 0
+  const selectedCount = chosen.all ? Math.max(0, total - chosen.except.length) : chosen.rows.length
   const withoutData = data ? data.total - data.withMetrics : 0
   const missingOnPage = rows.filter((r) => !r.metrics)
   const filtered = !!(filterText.trim() || filterKeys.some((k) => search[k] !== undefined))
@@ -222,8 +245,23 @@ function Contents({ base }: { base: Library }) {
       tags={tags}
       order={filter.order}
       desc={filter.desc}
-      selected={chosen.rows}
-      select={(next) => select({ scope: key, rows: next, all: false })}
+      checked={(row) =>
+        chosen.all ? !chosen.except.includes(row.id) : chosen.rows.some((r) => r.id === row.id)
+      }
+      tick={tick}
+      lit={
+        lit &&
+        ((row) => {
+          const v = row.metrics?.value.volume
+          const d = row.metrics?.value.difficulty ?? null
+          if (v == null || v < lit.volume[0] || v > lit.volume[1]) return false
+          return lit.difficulty === null
+            ? d === null
+            : d !== null && d >= lit.difficulty[0] && d <= lit.difficulty[1]
+        })
+      }
+      everything={chosen.all && !chosen.except.length}
+      chooseEverything={(on) => select(on ? { ...none, all: true } : none)}
       sort={(order, desc) => navigate(sortSearch(order, desc))}
       open={browse}
       setStage={setStage}
@@ -282,7 +320,7 @@ function Contents({ base }: { base: Library }) {
             kbMode: undefined,
             page: undefined,
             kbTopic: topic ?? '~',
-            kbStatus: (column as KeywordStatus | undefined) ?? undefined,
+            kbStatus: column ?? undefined,
           })
         }
         empty={empty}
@@ -305,6 +343,19 @@ function Contents({ base }: { base: Library }) {
                 page: undefined,
               })
             }}
+            light={light}
+            enrich={
+              canEdit &&
+              unmeasured.data &&
+              unmeasured.data.items.length > 0 && (
+                <PricedOrder
+                  status={orders}
+                  rows={unmeasured.data.items}
+                  disabled={inline.pending}
+                  label={t('klEnrichCount', { count: n(unmeasured.data.items.length) })}
+                />
+              )
+            }
             table={
               <div className="km-table">
                 <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
@@ -323,7 +374,7 @@ function Contents({ base }: { base: Library }) {
       </>
     )
   // One primary action at a time: buying figures wins while the page lacks them.
-  const enrich = canEdit && missingOnPage.length > 0 && !chosen.rows.length && mode === 'table'
+  const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table'
   const activeList = lists.find((l) => l.name === filter.list)
   const tabs = {
     label: t('klModes'),
@@ -346,12 +397,7 @@ function Contents({ base }: { base: Library }) {
             <OrderStatus status={orders} />
             {enrich && (
               <span className="kl-enrich" title={t('klEnrichHint', { count: n(missingOnPage.length) })}>
-                <KeywordOrderButton
-                  status={orders}
-                  rows={missingOnPage}
-                  tracking={false}
-                  disabled={inline.pending}
-                />
+                <PricedOrder status={orders} rows={missingOnPage} disabled={inline.pending} />
               </span>
             )}
             <Button
@@ -375,7 +421,7 @@ function Contents({ base }: { base: Library }) {
             )}
             {canEdit && (
               <Button
-                {...(enrich || chosen.rows.length ? {} : { variant: 'primary' as const })}
+                {...(enrich || selectedCount ? {} : { variant: 'primary' as const })}
                 icon="plus"
                 onClick={() => open({ kind: 'add' })}
               >
@@ -419,6 +465,11 @@ function Contents({ base }: { base: Library }) {
             )
           }
           editTags={() => open({ kind: 'tags' })}
+          editStages={
+            canEdit && mode !== 'board'
+              ? () => navigate({ kbMode: 'board', page: undefined })
+              : undefined
+          }
           editList={(list) => open({ kind: 'list', list })}
         />
         <section
@@ -559,21 +610,27 @@ function Contents({ base }: { base: Library }) {
           {content}
         </section>
       </div>
-      {chosen.rows.length > 0 && (mode === 'table' || mode === 'matrix') && (
+      {selectedCount > 0 && (mode === 'table' || mode === 'matrix') && (
         <SelectionActions
           rows={chosen.rows}
           all={chosen.all}
+          except={chosen.except}
           total={total}
+          exportScope={
+            data
+              ? { data, filter: { ...scope, order: filter.order, desc: filter.desc, page: 1 } }
+              : undefined
+          }
           filter={scope}
           list={filter.list}
           manualLists={manualLists}
           tags={tags.map((g) => g.name)}
           topics={base.topics ?? []}
           orders={orders}
-          selectAll={() => select({ ...chosen, all: true })}
-          clear={() => select({ scope: key, rows: [], all: false })}
+          selectAll={() => select({ ...none, all: true })}
+          clear={() => select(none)}
           done={(message) => {
-            select({ scope: key, rows: [], all: false })
+            select(none)
             inform(message)
           }}
         />

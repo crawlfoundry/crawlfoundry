@@ -3,7 +3,7 @@ import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select }
 import { Market, comparisonLimit, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 import type { Settings } from '@crawlfoundry/contracts/settings'
-import { RequestError } from './api.ts'
+import { RequestError, errorLabel } from './api.ts'
 import { usePage, type Search } from './context.ts'
 import { periodStart } from './period.ts'
 import { Library, Pages, RemoveDocument, useDocument, useDocuments } from './documents.tsx'
@@ -21,6 +21,7 @@ import { MarketPicker } from './market-picker.tsx'
 import { MarketComparison } from './domains-snapshot.tsx'
 import { comparisonGroup } from './domains-rival-data.ts'
 import { DomainTrend } from './domains-trend.tsx'
+import { CompetitorPool, usePoolMembers } from './competitor-pool.tsx'
 
 function MarketDialog({
   initial,
@@ -87,7 +88,7 @@ function ComparisonView({
   editing: boolean
 }) {
   const { site, t, locale, client, openSite, sample, search: route, go: navigate } = usePage()
-  const zeit = route.zeit ?? '30'
+  const zeit = route.zeit ?? '28'
   const since = periodStart(zeit)
   const target =
     route.term && route.term !== site.domain
@@ -143,6 +144,8 @@ function ComparisonView({
     !route.marketDoc,
   )
   const saved = useDocuments('competitor')
+  const members = usePoolMembers()
+  const [poolProblem, setPoolProblem] = useState<unknown>()
   const active = focused && domains.includes(focused) ? focused : domains[0]
   const filters = useResultFilters(JSON.stringify([input, active]))
   const targets = [site.domain, ...domains]
@@ -306,6 +309,24 @@ function ComparisonView({
             <Button icon="search" onClick={() => overview(active)}>
               {t('domainOverview')}
             </Button>
+            {members.hosts.has(active) ? (
+              <Button icon="check" disabled>
+                {t('cpSaved')}
+              </Button>
+            ) : (
+              members.canManage &&
+              !members.full && (
+                <Button
+                  icon="plus"
+                  onClick={() => {
+                    setPoolProblem(undefined)
+                    members.confirm(active, 'analysis').catch(setPoolProblem)
+                  }}
+                >
+                  {t('cpSave')}
+                </Button>
+              )
+            )}
             {site.canStart && record?.body.domain !== active && (
               <Button icon="bookmark" onClick={() => edit({ domain: active, market: market.market })}>
                 {t('dmSave')}
@@ -348,7 +369,7 @@ function ComparisonView({
                 const first = (page - 1) * comparisonLimit
                 const showExample =
                   sample &&
-                  zeit === '30' &&
+                  zeit === '28' &&
                   !route.term &&
                   !active &&
                   !data.total &&
@@ -440,7 +461,16 @@ function ComparisonView({
           )
         }
       </MarketPicker>
+      {poolProblem !== undefined && (
+        <Notice
+          alert
+          tone="red"
+          title={t(errorLabel(poolProblem))}
+          action={<Button onClick={() => setPoolProblem(undefined)}>{t('close')}</Button>}
+        />
+      )}
       {active && <DomainTrend own={site.domain} rivals={domains} market={market} />}
+      <CompetitorPool source="analysis" compare={canAdd ? (host) => add(host) : undefined} />
       {!record && (
         <ResultPanel query={saved}>
           {({ total, workspaceId }) =>

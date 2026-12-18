@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -31,6 +32,11 @@ import {
   type UpdateListInput,
   Description,
   KeywordStatus,
+  type SaveStagesInput,
+  StageName,
+  defaultStages,
+  stageLimit,
+  type DefaultStage,
   TagName,
   Intent,
   staleAfter,
@@ -402,7 +408,7 @@ const momentum = sql`CASE WHEN ${priorMonth}>0
   THEN round((${lastMonth}-${priorMonth})*100/${priorMonth}) END`
 const priorityScore = sql`CASE k.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 END`
 // Board order: the stage a keyword has reached.
-const statusScore = sql`array_position(ARRAY['backlog','researched','in_progress','published','archived'],k.status)`
+const statusScore = sql`coalesce((SELECT st.position FROM data.keyword_stage st WHERE st.workspace_id=k.workspace_id AND st.key=k.status),array_position(ARRAY['backlog','researched','in_progress','published','archived'],k.status) - 1,99)`
 const comparable = sql`p.latest->>'source'=p.prior->>'source' AND p.latest->>'depth'=p.prior->>'depth'`
 const focuses = {
   tracked: sql`k.tracked`,
@@ -593,10 +599,9 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
    ) AS lists,
    ARRAY(SELECT DISTINCT topic FROM data.keyword WHERE workspace_id=${s.site} AND topic IS NOT NULL ORDER BY topic LIMIT 500) AS topics,
    ARRAY(SELECT DISTINCT unnest(tags) AS tag FROM data.keyword WHERE workspace_id=${s.site} ORDER BY tag LIMIT 500) AS tags,
-   jsonb_build_object(${sql.join(
-     KeywordStatus.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE k.status=${v})`),
-     sql`,`,
-   )}) AS stages,
+   (SELECT coalesce(jsonb_object_agg(st,n),'{}'::jsonb) FROM (
+     SELECT k.status AS st,count(*)::int AS n FROM sel k ${selected} GROUP BY k.status
+   ) g) AS stages,
    jsonb_build_object(${sql.join(
      Intent.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE ${intentCol}=${v})`),
      sql`,`,
@@ -998,7 +1003,9 @@ function parseKeyword(row: unknown) {
 export async function bulkSelect(
   tx: Tx,
   s: Scope,
-  selection: { kind: 'ids'; ids: KeywordId[] } | { kind: 'filter'; filter: BulkFilter },
+  selection:
+    | { kind: 'ids'; ids: KeywordId[] }
+    | { kind: 'filter'; filter: BulkFilter; except?: KeywordId[] | undefined },
 ) {
   if (selection.kind === 'ids') {
     const res = await tx.execute(
@@ -1008,8 +1015,11 @@ export async function bulkSelect(
   }
   const filter = await buildFilter(tx, s, selection.filter)
   const joins = recent(s, selection.filter)
+  const except = selection.except?.length
+    ? sql` AND NOT (k.id=ANY(${sql.param(selection.except)}::uuid[]))`
+    : sql``
   const res = await tx.execute(
-    sql`${withRecent(recentCtes(s, selection.filter))}SELECT ${keywordProjection} FROM data.keyword k ${joins} WHERE ${filter} ORDER BY k.id LIMIT ${bulkLimit + 1}`,
+    sql`${withRecent(recentCtes(s, selection.filter))}SELECT ${keywordProjection} FROM data.keyword k ${joins} WHERE ${filter}${except} ORDER BY k.id LIMIT ${bulkLimit + 1}`,
   )
   if (res.rows.length > bulkLimit) return { status: 'limit_reached' as const }
   return { status: 'ok' as const, rows: res.rows.map(parseKeyword) }
@@ -1020,7 +1030,7 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
     query.axis === 'intent'
       ? ['informational', 'navigational', 'commercial', 'transactional', 'unknown']
       : query.axis === 'status'
-        ? [...KeywordStatus.options]
+        ? (await stages(tx, s)).map((stage) => stage.key)
         : ['top3', 'pos4_10', 'pos11_20', 'pos21_plus', 'unranked']
   const bucket =
     query.axis === 'intent'
@@ -1257,33 +1267,34 @@ export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
     sql`,`,
   )},
   raw AS (SELECT count(*)::int AS total,count(v) FILTER (WHERE d IS NOT NULL)::int AS plotted,
-    min(d) FILTER (WHERE v IS NOT NULL)::int AS dmin,max(d) FILTER (WHERE v IS NOT NULL)::int AS dmax,
-    min(v) FILTER (WHERE d IS NOT NULL)::float8 AS vmin,max(v) FILTER (WHERE d IS NOT NULL)::float8 AS vmax,
+    count(v) FILTER (WHERE d IS NULL)::int AS pending,
+    min(v)::float8 AS vmin,max(v)::float8 AS vmax,
     round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v) FILTER (WHERE d IS NOT NULL))::bigint AS mv,
     round(percentile_cont(0.5) WITHIN GROUP (ORDER BY d) FILTER (WHERE v IS NOT NULL))::int AS md FROM b),
-  lo AS (SELECT raw.*,greatest(0,floor(dmin/5.0)*5)::int AS dfrom,greatest(1,vmin) AS vlow FROM raw),
-  hi AS (SELECT lo.*,least(100,greatest(dfrom+5,ceil((dmax+1)/5.0)*5))::int AS dto,greatest(vlow*10,vmax+1) AS vhigh FROM lo),
-  st AS (SELECT hi.*,greatest(1,ceil((dto-dfrom)/${scatterColumns}::numeric))::int AS dstep,ln(vhigh)-ln(vlow) AS span FROM hi),
+  st AS (SELECT raw.*,power(10,floor(log(greatest(1,vmin))))::float8 AS vlow,
+    greatest(power(10,floor(log(greatest(1,vmin)))+1),power(10,ceil(log(greatest(1,vmax)+1))))::float8 AS vhigh FROM raw),
   g AS (SELECT b.*,
-      least(ceil((st.dto-st.dfrom)::numeric/st.dstep)::int-1,greatest(0,floor((d-st.dfrom)::float8/st.dstep)))::int AS x,
-      least(${scatterRows - 1},greatest(0,floor((ln(greatest(v,1))-ln(st.vlow))/st.span*${scatterRows})))::int AS y,
+      CASE WHEN d IS NULL THEN NULL ELSE least(${scatterColumns - 1},greatest(0,floor(d*${scatterColumns}/100.0)))::int END AS x,
+      least(${scatterRows - 1},greatest(0,floor((ln(greatest(v,1))-ln(st.vlow))/(ln(st.vhigh)-ln(st.vlow))*${scatterRows})))::int AS y,
       v>=st.mv AS large,d<st.md AS easy
-    FROM b,st WHERE v IS NOT NULL AND d IS NOT NULL)
+    FROM b,st WHERE v IS NOT NULL)
   SELECT (SELECT to_jsonb(raw) FROM raw) AS stats,
     (SELECT coalesce(jsonb_agg(cell ORDER BY cell.y,cell.x),'[]') FROM (
       SELECT x,y,count(*)::int AS count,mode() WITHIN GROUP (ORDER BY c) AS lead,
-        (array_agg(phrase ORDER BY v DESC,phrase))[1:3] AS samples FROM g GROUP BY x,y) cell) AS cells,
+        (array_agg(phrase ORDER BY v DESC,phrase))[1:3] AS samples FROM g WHERE x IS NOT NULL GROUP BY x,y) cell) AS cells,
+    (SELECT coalesce(jsonb_agg(cell ORDER BY cell.y),'[]') FROM (
+      SELECT y,count(*)::int AS count,(array_agg(phrase ORDER BY v DESC,phrase))[1:3] AS samples
+      FROM g WHERE x IS NULL GROUP BY y) cell) AS pending,
     (SELECT jsonb_build_object('quick',count(*) FILTER (WHERE large AND easy),'big',count(*) FILTER (WHERE large AND NOT easy),
-      'niche',count(*) FILTER (WHERE NOT large AND easy),'hold',count(*) FILTER (WHERE NOT large AND NOT easy)) FROM g) AS quadrants`)
+      'niche',count(*) FILTER (WHERE NOT large AND easy),'hold',count(*) FILTER (WHERE NOT large AND NOT easy)) FROM g WHERE x IS NOT NULL) AS quadrants`)
   const result = z
-    .object({ stats: z.unknown(), cells: z.unknown(), quadrants: z.unknown() })
+    .object({ stats: z.unknown(), cells: z.unknown(), pending: z.unknown(), quadrants: z.unknown() })
     .parse(statement.rows[0])
   const stats = z
     .strictObject({
       total: z.int(),
       plotted: z.int(),
-      dmin: z.int().nullable(),
-      dmax: z.int().nullable(),
+      pending: z.int(),
       vmin: z.number().nullable(),
       vmax: z.number().nullable(),
       mv: z.coerce.number().nullable(),
@@ -1291,41 +1302,40 @@ export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
     })
     .parse(result.stats)
   const empty = { quick: 0, big: 0, niche: 0, hold: 0 }
-  if (
-    !stats.plotted ||
-    stats.dmin === null ||
-    stats.dmax === null ||
-    stats.vmin === null ||
-    stats.vmax === null
+  // Difficulty always spans 0 to 100. Volume spans whole decades on a log scale.
+  const difficultyEdges = Array.from(
+    { length: scatterColumns + 1 },
+    (_, i) => (i * 100) / scatterColumns,
   )
+  if (stats.vmin === null || stats.vmax === null)
     return {
       workspaceId: s.site,
       color: q.color,
       total: stats.total,
       plotted: 0,
+      unmeasured: stats.total,
       median: null,
-      difficulty: [],
+      difficulty: difficultyEdges,
       volume: [],
       cells: [],
+      pending: [],
       quadrants: empty,
     }
-  // Same edges as computed in the statement.
-  const from = Math.max(0, Math.floor(stats.dmin / 5) * 5)
-  const to = Math.min(100, Math.max(from + 5, Math.ceil((stats.dmax + 1) / 5) * 5))
-  const step = Math.max(1, Math.ceil((to - from) / scatterColumns))
-  const columns = Math.ceil((to - from) / step)
-  const low = Math.max(1, stats.vmin)
-  const high = Math.max(low * 10, stats.vmax + 1)
+  const low = 10 ** Math.floor(Math.log10(Math.max(1, stats.vmin)))
+  const high = Math.max(low * 10, 10 ** Math.ceil(Math.log10(Math.max(1, stats.vmax) + 1)))
   const span = Math.log(high) - Math.log(low)
-  const mv = stats.mv ?? 0
-  const md = stats.md ?? 0
+  const phrases = z.array(z.string())
   return {
     workspaceId: s.site,
     color: q.color,
     total: stats.total,
     plotted: stats.plotted,
-    median: { volume: mv, difficulty: md },
-    difficulty: Array.from({ length: columns + 1 }, (_, i) => Math.min(100, from + i * step)),
+    unmeasured: stats.total - stats.plotted - stats.pending,
+    median:
+      stats.plotted && stats.mv !== null && stats.md !== null
+        ? { volume: stats.mv, difficulty: stats.md }
+        : null,
+    difficulty: difficultyEdges,
     volume: Array.from({ length: scatterRows + 1 }, (_, i) =>
       Math.round(Math.exp(Math.log(low) + (span * i) / scatterRows)),
     ),
@@ -1336,10 +1346,13 @@ export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
           y: z.int(),
           count: z.int(),
           lead: z.string(),
-          samples: z.array(z.string()),
+          samples: phrases,
         }),
       )
       .parse(result.cells),
+    pending: z
+      .array(z.strictObject({ y: z.int(), count: z.int(), samples: phrases }))
+      .parse(result.pending),
     quadrants: z
       .strictObject({ quick: z.int(), big: z.int(), niche: z.int(), hold: z.int() })
       .parse(result.quadrants),
@@ -1397,4 +1410,68 @@ export async function serpMoves(tx: Tx, s: Scope, id: KeywordId) {
       )
       .parse(hosts.rows),
   }
+}
+
+// Board columns of a website. Without stored rows the five standard columns apply.
+const defaultLook = {
+  backlog: 'slate',
+  researched: 'blue',
+  in_progress: 'amber',
+  published: 'teal',
+  archived: 'red',
+} as const satisfies Record<DefaultStage, LookColor>
+const stageRow = z.strictObject({ key: KeywordStatus, name: StageName.nullable(), color: LookColor })
+export async function stages(tx: Tx, s: Scope) {
+  const res = await tx.execute(
+    sql`SELECT key,name,color FROM data.keyword_stage WHERE workspace_id=${s.site} ORDER BY position,key LIMIT ${stageLimit}`,
+  )
+  const rows = res.rows.map((row) => stageRow.parse(row))
+  return rows.length ? rows : defaultStages.map((key) => ({ key, name: null, color: defaultLook[key] }))
+}
+export async function stageCounts(tx: Tx, s: Scope) {
+  const res = await tx.execute(
+    sql`SELECT status,count(*)::int AS n FROM data.keyword WHERE workspace_id=${s.site} GROUP BY status`,
+  )
+  return new Map(res.rows.map((row) => [String(row.status), Number(row.n)]))
+}
+async function stageLock(tx: Tx, s: Scope) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-stage:' + s.site}, 0))`)
+}
+// Saves the whole column list: new columns get a fresh key, removed columns hand
+// their keywords to the chosen target. Keywords never keep a missing column.
+export async function saveStages(
+  tx: Tx,
+  s: Scope,
+  input: z.output<typeof SaveStagesInput>,
+  now: number,
+) {
+  await stageLock(tx, s)
+  const before = await stages(tx, s)
+  const known = new Set(before.map((stage) => stage.key))
+  if (input.stages.some((stage) => stage.key && !known.has(stage.key)))
+    return { status: 'not_found' as const }
+  const next = input.stages.map((stage) => ({
+    ...stage,
+    key: stage.key ?? 's' + randomUUID().replaceAll('-', '').slice(0, 10),
+  }))
+  const kept = new Set(next.map((stage) => stage.key))
+  const moves = new Map(input.moves.map((move) => [move.from, move.to]))
+  for (const [from, to] of moves)
+    if (kept.has(from) || !kept.has(to)) return { status: 'invalid' as const }
+  for (const stage of before)
+    if (!kept.has(stage.key))
+      await tx.execute(sql`UPDATE data.keyword SET status=${moves.get(stage.key) ?? 'backlog'},
+        updated_at=greatest(updated_at,${now}),version=version+1
+        WHERE workspace_id=${s.site} AND status=${stage.key}`)
+  // Keywords of a column that no longer exists anywhere join the backlog.
+  await tx.execute(sql`UPDATE data.keyword SET status='backlog',updated_at=greatest(updated_at,${now}),version=version+1
+    WHERE workspace_id=${s.site} AND NOT (status=ANY(${sql.param([...kept])}::text[]))`)
+  await tx.execute(sql`DELETE FROM data.keyword_stage WHERE workspace_id=${s.site}`)
+  for (const [position, stage] of next.entries())
+    await tx.execute(sql`INSERT INTO data.keyword_stage(workspace_id,key,name,color,position,created_at,updated_at)
+      VALUES(${s.site},${stage.key},${stage.name},${stage.color},${position},${now},${now})`)
+  return { status: 'ok' as const }
+}
+export async function stageExists(tx: Tx, s: Scope, key: string) {
+  return (await stages(tx, s)).some((stage) => stage.key === key)
 }

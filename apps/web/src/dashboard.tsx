@@ -1,4 +1,5 @@
-import { PeriodHeader } from './period-header.tsx'
+import { SpanPicker } from './period-header.tsx'
+import { periodStep } from './period.ts'
 import { useOrders, OrderRows, OrderFilters } from './order-list.tsx'
 import { JobNavigation } from './job-list.tsx'
 import { NewSite } from './new-site.tsx'
@@ -50,7 +51,7 @@ import {
   type Service,
 } from './dashboard-examples.ts'
 import { stateLabel, states, StatusFilters, Summaries } from './dashboard-metrics.tsx'
-import { periodOptions, periodName, useDashboardPeriods } from './dashboard-periods.tsx'
+import { useDashboardPeriods } from './dashboard-periods.tsx'
 import { WebsiteGrid } from './dashboard-registry.tsx'
 import { SampleJobs } from './dashboard-jobs.tsx'
 
@@ -185,7 +186,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
     (!example && all.some((s) => s.indicators?.search) && !all.some((s) => s.indicators?.traffic)
       ? 'g'
       : 'b')
-  const period = search.zeit ?? '30'
+  const period = periodStep('months', search.zeit) ?? '30'
   const history = useDashboardPeriods(page, websites && !examples && source !== 'a' ? all : [], period)
   const visits =
     !examples &&
@@ -344,13 +345,26 @@ export function DashboardPage({ organization = false }: { organization?: boolean
     source !== 'a' &&
     (example || (!preview && all.some((s) => s.indicators?.traffic || s.indicators?.search)))
   const badge = example || preview ? <span className="db-example">{t('dbExamples')}</span> : null
+  // In the head the note shrinks to its symbol as soon as the row gets tight.
+  const headBadge = example && (
+    <span className="db-example db-example-head" title={t('dbExamples')}>
+      <span className="head-long">{t('dbExamples')}</span>
+      <span className="head-short" aria-hidden="true">
+        <Icon name="eye" />
+      </span>
+    </span>
+  )
   const switchExamples = !organization && (
     <Button
       variant="link"
       className="db-example-button"
+      title={t(example ? 'dbReturn' : 'dbShow')}
       onClick={() => (example ? setSample(undefined) : showExamples())}
     >
-      {example ? t('dbReturn') : t('dbShow')}
+      <span className="head-long">{t(example ? 'dbReturn' : 'dbShow')}</span>
+      <span className="head-short" aria-hidden="true">
+        {t(example ? 'back' : 'dbShow')}
+      </span>
       <Icon name={example ? 'left' : 'next'} />
     </Button>
   )
@@ -443,6 +457,22 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             ) : (
               !jobs && control
             )}
+            {showPeriod &&
+              (sample ? (
+                <SpanPicker
+                  t={t}
+                  kind="months"
+                  value={String(samplePeriod)}
+                  change={(value) =>
+                    setSample({
+                      ...sample,
+                      period: samplePeriods.find((n) => String(n) === value) ?? 30,
+                    })
+                  }
+                />
+              ) : (
+                <SpanPicker t={t} kind="months" value={period} change={(zeit) => change({ zeit })} />
+              ))}
           </>
         }
         actions={
@@ -452,7 +482,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             !preview &&
             !organization && (
               <>
-                {badge}
+                {headBadge}
                 {switchExamples}
               </>
             )
@@ -463,33 +493,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
         <AutomationPlannedView organization={organization} organizationId={site.organizationId} />
       ) : (
         <>
-          {showPeriod && (
-            <PeriodHeader>
-              {sample ? (
-                <Select
-                  label={t('dbRange')}
-                  value={String(samplePeriod)}
-                  options={samplePeriods.map((n) => ({
-                    value: String(n),
-                    label: periodName(t, n),
-                  }))}
-                  change={(value) =>
-                    setSample({
-                      ...sample,
-                      period: samplePeriods.find((n) => String(n) === value) ?? 30,
-                    })
-                  }
-                />
-              ) : (
-                <Select
-                  label={t('dbRange')}
-                  value={period}
-                  options={periodOptions(t)}
-                  change={(zeit) => change({ zeit })}
-                />
-              )}
-            </PeriodHeader>
-          )}
           {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
           {preview ? (
             <section className="db-preview" aria-label={t('dbExamples')}>

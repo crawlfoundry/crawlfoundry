@@ -102,3 +102,95 @@ dialog:has(.ko-sheet, .ko-history) {
     flex-direction: column;
   }
 }
+
+/* Request history: one compact table, the chosen request's amounts below. */
+dialog:has(.ko-log) {
+  width: min(860px, calc(100vw - 28px));
+}
+dialog:has(.ko-log) .dialog-heading {
+  gap: 6px;
+}
+dialog:has(.ko-log) .dialog-heading h2 {
+  margin-right: auto;
+}
+.ko-log {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: normal;
+}
+.ko-log table {
+  width: 100%;
+}
+.ko-log :is(th, td) {
+  padding: 10px 12px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ko-log .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ko-log tbody tr.on :is(th, td) {
+  background: var(--teal-bg);
+}
+.ko-log .btn.ghost.ko-row {
+  min-height: 0;
+  padding: 0;
+  gap: 8px;
+  font-size: inherit;
+  font-weight: 500;
+  color: var(--fg);
+}
+.ko-log .btn.ghost.ko-row svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.ko-facts dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 10px);
+  background: var(--inset);
+}
+.ko-facts dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  font-size: 0.88rem;
+}
+.ko-facts dt {
+  color: var(--sub);
+}
+.ko-facts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ko-facts .ko-id {
+  grid-column: 1 / -1;
+  align-items: center;
+}
+.ko-facts .ko-id dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ko-facts .ko-id code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.82rem;
+}
+@media (max-width: 620px) {
+  .ko-log {
+    overflow-x: auto;
+  }
+  .ko-facts dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -22,7 +22,8 @@ await test('keyword database: status, tags, filters, pages, matrix, views and bu
   )
   assert.equal(Filter.safeParse({ page: 1, order: 'volume', desc: true, size: 101 }).success, false)
   assert.equal(KeywordChange.safeParse({ type: 'tag', tag: '' }).success, false)
-  assert.equal(KeywordChange.safeParse({ type: 'status', status: 'done' }).success, false)
+  // Status keys are slugs. Whether the column exists on the website the server checks.
+  assert.equal(KeywordChange.safeParse({ type: 'status', status: 'Done!' }).success, false)
   assert.equal(
     ImportKeywords.safeParse({
       ...market,
@@ -213,9 +214,10 @@ await test('keyword database: status, tags, filters, pages, matrix, views and bu
   assert.deepEqual(foreign.tags, [])
   await assert.rejects(library(t.app, other, a, { ...base, tag: 'saison' }), /not_found/)
 
-  // The database rejects unknown stages and malformed tags even for the owner role.
+  // The database rejects malformed stage keys and tags even for the owner role.
+  // Whether a key is a column of the website the server checks.
   await assert.rejects(
-    t.admin.query(`UPDATE data.keyword SET status='done' WHERE workspace_id=$1`, [a]),
+    t.admin.query(`UPDATE data.keyword SET status='Done!' WHERE workspace_id=$1`, [a]),
     {
       code: '23514',
     },

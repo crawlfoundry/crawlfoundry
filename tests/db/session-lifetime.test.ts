@@ -105,6 +105,28 @@ await test('a session slides with use, ends after seven idle days and never outl
     }
     assert.deepEqual(await expiry(ended.sessionId), stopped)
 
+    // SQL refuses to move the end of an ended session forward, whoever writes.
+    await assert.rejects(
+      t.admin.query(`UPDATE auth.session SET "expiresAt"=now()+interval '7 days' WHERE id=$1`, [
+        ended.sessionId,
+      ]),
+      { code: '23514' },
+    )
+    await assert.rejects(
+      t.admin.query(
+        `UPDATE auth.session SET "expiresAt"="expiresAt"+interval '1 millisecond',"updatedAt"=now() WHERE id=$1`,
+        [ended.sessionId],
+      ),
+      { code: '23514' },
+    )
+    assert.deepEqual(await expiry(ended.sessionId), stopped)
+    // Other columns and an earlier end stay writable.
+    await t.admin.query(
+      `UPDATE auth.session SET "expiresAt"="expiresAt"-interval '1 minute' WHERE id=$1`,
+      [ended.sessionId],
+    )
+    await assert.rejects(auth.actor(behind()), unauthorized)
+
     // A session used every day still ends 30 days after sign-in.
     const second = await auth.login({ email, password }, new Headers({ origin }))
     const later = () => new Headers({ origin, cookie: cookieOf(second) })

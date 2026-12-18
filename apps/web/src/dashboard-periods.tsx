@@ -1,10 +1,5 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import {
-  calendarMonths,
-  reportSpans,
-  dashboardStart,
-  type DashboardSpan,
-} from '@crawlfoundry/contracts/monitoring'
+import { reportSpans, dashboardStart } from '@crawlfoundry/contracts/monitoring'
 import type { PeriodRequest, PeriodResult } from '@crawlfoundry/contracts/sources'
 import { Button } from '@crawlfoundry/ui'
 import { useQueries } from '@tanstack/react-query'
@@ -12,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { workspaceApi, errorLabel, RequestError } from './api.ts'
 import type { Page } from './context.ts'
 import { type Period, type Source, type SavedReadings } from './dashboard-data.ts'
-import type { Label, Translate } from './messages.ts'
+import type { Label } from './messages.ts'
 import { sourceIssue } from './source-info.tsx'
 
 type Board = Pick<Page, 't' | 'generation' | 'data' | 'feed'>
@@ -23,16 +18,6 @@ type Target = {
   request: Omit<PeriodRequest, 'refresh'>
   at: number | undefined
   canRefresh: boolean
-}
-
-export function periodName(t: Translate, n: DashboardSpan) {
-  const months = calendarMonths(n)
-  if (months === 1) return t('dbMonth')
-  return months ? t('dbMonths', { n: months }) : t('dbDays', { n })
-}
-
-export function periodOptions(t: Translate) {
-  return reportSpans.map((n) => ({ value: `${n}` as const, label: periodName(t, n) }))
 }
 
 const reportFor = (site: WorkspaceOverview, key: Metric) =>

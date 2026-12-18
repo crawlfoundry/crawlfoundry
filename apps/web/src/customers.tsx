@@ -1,4 +1,5 @@
-import { PeriodHeader } from './period-header.tsx'
+import { SpanPicker } from './period-header.tsx'
+import { periodStep } from './period.ts'
 import { OrganizationAudits } from './organization-audits.tsx'
 import { useState } from 'react'
 import { Button, Field, PageHeader, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
@@ -8,7 +9,7 @@ import type { Search } from './context.ts'
 import { useEditor } from './customers-dialog.tsx'
 import { customerLabels, groups, indicator, matches, siteRows, websites } from './customers-data.ts'
 import { Example } from './customers-example.tsx'
-import { periodOptions, useDashboardPeriods } from './dashboard-periods.tsx'
+import { useDashboardPeriods } from './dashboard-periods.tsx'
 import { openJobs, SiteButton, SiteOverview, Views } from './customers-sites.tsx'
 
 function useSelection(page: OrganizationPage) {
@@ -190,7 +191,7 @@ export function OrganizationSites(page: OrganizationPage) {
               ? 'g'
               : 'a'
   const jobs = source === 'a'
-  const period = search.zeit ?? '30'
+  const period = periodStep('months', search.zeit) ?? '30'
   const rows = selected.filter(({ site, customer }) =>
     matches(query, site.domain, site.displayName, customer?.name),
   )
@@ -207,6 +208,17 @@ export function OrganizationSites(page: OrganizationPage) {
     <div className="stack cu-root">
       <PageHeader
         title={organization.name}
+        context={
+          all.length > 0 && (
+            <SpanPicker
+              t={t}
+              kind="months"
+              label={jobs ? 'cuPeriod' : 'prLabel'}
+              value={period}
+              change={(zeit) => change({ zeit })}
+            />
+          )
+        }
         actions={
           <>
             {showExample && (
@@ -228,15 +240,6 @@ export function OrganizationSites(page: OrganizationPage) {
       />
       {all.length > 0 && (
         <div className="cu-toolbar">
-          <PeriodHeader>
-            {' '}
-            <Select
-              label={t(jobs ? 'cuPeriod' : 'dbRange')}
-              value={period}
-              options={periodOptions(t)}
-              change={(zeit) => change({ zeit })}
-            />
-          </PeriodHeader>{' '}
           <Segments
             label={t('status')}
             value={review ? 'attention' : 'all'}

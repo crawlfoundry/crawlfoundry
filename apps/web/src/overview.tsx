@@ -1,14 +1,6 @@
 import { previousAccount } from './source-measurement.ts'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
-import {
-  Badge,
-  Button,
-  Loading,
-  Notice,
-  PageHeader,
-  PeriodPicker,
-  type HeaderTabs,
-} from '@crawlfoundry/ui'
+import { Badge, Button, Loading, Notice, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
 import { reportSpans } from '@crawlfoundry/contracts/monitoring'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
@@ -33,18 +25,8 @@ import {
 } from './source-install.tsx'
 import { GoogleIndex } from './google-index.tsx'
 import { BehaviorPanel } from './behavior.tsx'
-import { periodName } from './dashboard-periods.tsx'
+import { SpanPicker } from './period-header.tsx'
 import { selectedSpan, showsOverviewPeriod } from './period.ts'
-
-const shortSpans = {
-  7: 'ovSpan7',
-  30: 'ovSpan30',
-  60: 'ovSpan60',
-  90: 'ovSpan90',
-  180: 'ovSpan180',
-  365: 'ovSpan365',
-  480: 'ovSpan480',
-} as const
 
 // The period of all three tabs. A longer one shows what is stored and loads the rest.
 function OverviewPeriod() {
@@ -52,15 +34,11 @@ function OverviewPeriod() {
   if (!showsOverviewPeriod({ search, site })) return null
   const span = selectedSpan(search.zeit)
   return (
-    <PeriodPicker
-      label={t(search.tab ? 'gpWindow' : 'dbRange')}
-      value={String(reportSpans.find((n) => n === span) ?? 30) as `${(typeof reportSpans)[number]}`}
-      shortFold
-      options={reportSpans.map((n) => ({
-        value: `${n}` as const,
-        label: t(shortSpans[n]),
-        title: periodName(t, n),
-      }))}
+    <SpanPicker
+      t={t}
+      kind="months"
+      label={search.tab ? 'gpWindow' : 'prLabel'}
+      value={String(reportSpans.find((n) => n === span) ?? 30)}
       // Paging belongs to one period.
       change={(zeit) => go(path, { ...search, zeit, page: undefined })}
     />

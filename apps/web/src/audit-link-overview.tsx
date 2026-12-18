@@ -1,4 +1,4 @@
-import { useSince } from './audit-period.tsx'
+import { PeriodPicker, useSince } from './audit-period.tsx'
 import { Badge, Button, Panel, Trend, type Tone } from '@crawlfoundry/ui'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -448,15 +448,15 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
   // A reduced run keeps the stored link figures, but no single links.
   const reduced = selected.data?.run.retention === 'reduced'
   const since = useSince()
-  const measured = measuredRuns(
-    (series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt && r.checkedAt >= since),
-  )
+  const measured = measuredRuns((series.data?.runs ?? []).filter((r) => r.checkedAt <= run.checkedAt))
+  // A trend exists with two runs at any time. The period only cuts what is drawn,
+  // so the card and its period choice stay when a short period holds one run.
   const seriesCharts = seriesMeasures.flatMap((measure) => {
-    const points = measured.flatMap((r) => {
+    const all = measured.flatMap((r) => {
       const value = measure.value(r.stats)
       return value === null ? [] : [{ time: r.checkedAt, value }]
     })
-    return points.length > 1 ? [{ measure, points }] : []
+    return all.length > 1 ? [{ measure, points: all.filter((point) => point.time >= since) }] : []
   })
   const mostLinked = (
     <PageList
@@ -508,20 +508,24 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
       {/* The figures above carry their own sparklines, so only run trends follow here,
           in rows without leftover places. */}
       {seriesCharts.length > 0 && (
-        <Panel className="ax-trends" title={t('axTrend')}>
+        <Panel className="ax-trends" title={t('axTrend')} tools={<PeriodPicker />}>
           <div className="ax-chart-grid" data-columns={seriesCharts.length % 3 === 0 ? 3 : 2}>
             {seriesCharts.map(({ measure, points }) => (
               <figure key={measure.key} className="ax-series">
                 <figcaption>
                   <span>{t(measure.key)}</span>
-                  <strong>{points.at(-1)!.value.toLocaleString(locale)}</strong>
+                  <strong>{points.at(-1)?.value.toLocaleString(locale) ?? '–'}</strong>
                 </figcaption>
-                <RunChart
-                  points={points}
-                  tone={measure.tone}
-                  name={t(measure.key)}
-                  label={t('asTrendLabel', { metric: t(measure.key) })}
-                />
+                {points.length < 2 ? (
+                  <p className="as-empty sub">{t('asOneRun')}</p>
+                ) : (
+                  <RunChart
+                    points={points}
+                    tone={measure.tone}
+                    name={t(measure.key)}
+                    label={t('asTrendLabel', { metric: t(measure.key) })}
+                  />
+                )}
               </figure>
             ))}
           </div>

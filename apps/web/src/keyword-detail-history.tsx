@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Dialog, Pager, Segments, Table, UrlLink } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Icon, Pager, Segments, Table } from '@crawlfoundry/ui'
 import type { Detail, KeywordRow, Position } from '@crawlfoundry/contracts/keywords'
 import { displayDate, usePage } from './context.ts'
 import { currency, readingLabel } from './keyword-library-data.ts'
@@ -10,6 +10,28 @@ import { ObservedResults } from './ranking-evidence.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 
 type MetricReading = Detail['metricsHistory'][number]
+const sourceIcons = { manual: 'edit', file: 'document', provider: 'download' } as const
+// The source as a small symbol; its name stays in the tooltip and for screen readers.
+function Source({ source }: { source: Position['source'] }) {
+  const { t } = usePage()
+  const name = t(readingLabel(source))
+  return (
+    <span className="kp-source" title={name}>
+      <Icon name={sourceIcons[source]} />
+      <span className="sr">{name}</span>
+    </span>
+  )
+}
+// The target page as a path, shortened, with the full address in the tooltip.
+function PagePath({ url }: { url: string | null }) {
+  if (!url) return <span className="kt-nil">–</span>
+  const path = decodeURIComponent(new URL(url).pathname)
+  return (
+    <a className="kp-path" href={url} target="_blank" rel="noopener noreferrer" title={url}>
+      {path}
+    </a>
+  )
+}
 const key = ({ source, observedAt }: Pick<Position, 'source' | 'observedAt'>) =>
   source + '-' + observedAt
 
@@ -28,36 +50,37 @@ export function HistoryCard({ data }: { data: Detail }) {
   const from = (page - 1) * paging.size
   const date = (at: number) => displayDate(at, locale)
   return (
-    <section className="panel kd-history" aria-label={t('kdHistory')}>
-      <header className="kd-chart-head">
-        <h2>{t('kdHistory')}</h2>
-        <span className="kd-chart-end">
+    <section className="panel kp-history" aria-label={t('kpHistory')}>
+      <header className="kp-chart-head">
+        <h2>{t('kpHistory')}</h2>
+        <span className="kp-chart-end">
           <Segments
-            label={t('kdHistory')}
+            label={t('kpHistory')}
             value={part}
             change={(next) => {
               setPart(next)
               setPaging({ page: 1, size: paging.size })
             }}
             options={[
-              { value: 'positions', label: t('kdPositions') },
+              { value: 'positions', label: t('kpPositions') },
               { value: 'metrics', label: t('kwMetrics') },
             ]}
           />
         </span>
       </header>
       {rows.length === 0 ? (
-        <p className="kd-none">–</p>
+        <p className="kp-none">–</p>
       ) : part === 'positions' ? (
-        <div className="kd-table">
+        <div className="kp-table">
           <Table caption={t('kwRankHistory')}>
             <thead>
               <tr>
                 <th>{t('checkedAt')}</th>
                 <th className="num">{t('kwOrganic')}</th>
-                <th className="num">{t('kwDepth')}</th>
                 <th>{t('kwUrl')}</th>
-                <th>{t('source')}</th>
+                <th className="kp-source-col">
+                  <span className="sr">{t('source')}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -72,17 +95,22 @@ export function HistoryCard({ data }: { data: Detail }) {
                       </ObservedResults>
                     )}
                   </td>
-                  <td className="num">{positionText(p, t)}</td>
-                  <td className="num">{p.depth}</td>
-                  <td>{p.url ? <UrlLink url={p.url} /> : <span className="kt-nil">–</span>}</td>
-                  <td className="sub">{t(readingLabel(p.source))}</td>
+                  <td className="num" title={t('kwDepth') + ' ' + p.depth}>
+                    {positionText(p, t)}
+                  </td>
+                  <td className="kp-path-cell">
+                    <PagePath url={p.url} />
+                  </td>
+                  <td className="kp-source-col">
+                    <Source source={p.source} />
+                  </td>
                 </tr>
               ))}
             </tbody>
           </Table>
         </div>
       ) : (
-        <div className="kd-table">
+        <div className="kp-table">
           <Table caption={t('kwHistorical')}>
             <thead>
               <tr>
@@ -90,7 +118,9 @@ export function HistoryCard({ data }: { data: Detail }) {
                 <th className="num">{t('kwVolume')}</th>
                 <th>{t('kwDifficulty')}</th>
                 <th className="num">{t('klCost')}</th>
-                <th>{t('source')}</th>
+                <th className="kp-source-col">
+                  <span className="sr">{t('source')}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -100,7 +130,7 @@ export function HistoryCard({ data }: { data: Detail }) {
                     <Button
                       variant="link"
                       aria-haspopup="dialog"
-                      aria-label={t('kdMetricOpen', { date: date(r.observedAt) })}
+                      aria-label={t('kpMetricOpen', { date: date(r.observedAt) })}
                       onClick={() => open(r)}
                     >
                       {date(r.observedAt)}
@@ -111,7 +141,9 @@ export function HistoryCard({ data }: { data: Detail }) {
                     <DifficultyBar value={r.value.difficulty} />
                   </td>
                   <td className="num">{currency(r.value.cpc, locale)}</td>
-                  <td className="sub">{t(readingLabel(r.source))}</td>
+                  <td className="kp-source-col">
+                    <Source source={r.source} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -119,7 +151,7 @@ export function HistoryCard({ data }: { data: Detail }) {
         </div>
       )}
       {rows.length > 10 && (
-        <div className="kd-pager">
+        <div className="kp-pager">
           <Pager
             page={page}
             pageSize={paging.size}
@@ -147,13 +179,13 @@ function Measurement({ reading, close }: { reading: MetricReading; close: () => 
   ]
   return (
     <Dialog
-      title={t('kdMeasurement', { date: displayDate(reading.observedAt, locale) })}
+      title={t('kpMeasurement', { date: displayDate(reading.observedAt, locale) })}
       closeLabel={t('close')}
       close={close}
     >
-      <div className="kd-measure">
+      <div className="kp-measure">
         <Badge>{t(readingLabel(reading.source))}</Badge>
-        <dl className="kd-facts">
+        <dl className="kp-facts">
           {facts.map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>
@@ -162,7 +194,7 @@ function Measurement({ reading, close }: { reading: MetricReading; close: () => 
           ))}
         </dl>
         {v.trend.length > 0 && (
-          <div className="kd-table">
+          <div className="kp-table">
             <Table caption={t('klMonthDisplay')}>
               <thead>
                 <tr>
@@ -205,18 +237,18 @@ export function RelatedCard({ row }: { row: KeywordRow }) {
   )
   const items = (query.data?.items ?? []).filter((item) => item.id !== row.id).slice(0, 8)
   return (
-    <section className="panel kd-related" aria-label={t('kdRelated')}>
-      <header className="kd-chart-head">
-        <h2>{t('kdRelated')}</h2>
+    <section className="panel kp-related" aria-label={t('kpRelated')}>
+      <header className="kp-chart-head">
+        <h2>{t('kpRelated')}</h2>
         {query.data && (
-          <span className="sub">{t('kdRelatedBy', { term: row.topic ?? word ?? '' })}</span>
+          <span className="sub">{t('kpRelatedBy', { term: row.topic ?? word ?? '' })}</span>
         )}
       </header>
       {items.length === 0 ? (
-        <p className="kd-none">–</p>
+        <p className="kp-none">–</p>
       ) : (
-        <div className="kd-table">
-          <Table caption={t('kdRelated')}>
+        <div className="kp-table">
+          <Table caption={t('kpRelated')}>
             <thead>
               <tr>
                 <th>{t('keyword')}</th>

@@ -27,7 +27,8 @@ await test('competitors stay separate from the example and compare actual readin
   await visible(sample)
   assert.equal(
     ComparisonQuery.parse((await initial).postDataJSON()).since,
-    dashboardStart(Date.now(), 30),
+    // Four weeks are 28 days.
+    dashboardStart(Date.now(), 28),
   )
   await screens('domains-start')
   await page.getByRole('button', { name: /radhaus-lindner.de Händler/ }).click()
@@ -118,7 +119,12 @@ await test('competitors stay separate from the example and compare actual readin
     'ratgeber.example',
     ...Array.from({ length: 8 }, (_, i) => 'anbieter' + i + '.example'),
   ])
-  const localComparison = comparison()
+  // The open page may still refresh its own comparison, so wait for the one of this market.
+  const localComparison = page.waitForRequest(
+    (request) =>
+      request.url().endsWith('/keywords/compare') &&
+      ComparisonQuery.parse(request.postDataJSON()).location === 'Wien',
+  )
   await page.goto(
     start + '&term=SHOP.EXAMPLE&kwMarket=AT&kwLanguage=en&kwDevice=mobile&kwLocation=Wien&zeit=7',
   )
@@ -136,20 +142,20 @@ await test('competitors stay separate from the example and compare actual readin
   const main = page.getByRole('main')
   await main.getByRole('button', { name: 'Domain-Übersicht', exact: true }).click()
   await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
-  const context = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  const context = () => new URL(page.url()).searchParams
   for (const [key, value] of Object.entries({
     kwMarket: 'AT',
     kwLanguage: 'en',
     kwDevice: 'mobile',
     kwLocation: 'Wien',
-    zeit: '7',
+    period: '7',
     term: 'shop.example',
   }))
     assert.equal(context().get(key), value)
   await main.getByRole('button', { name: 'Wettbewerbsanalyse', exact: true }).click()
   await visible('garten.example im Vergleich mit shop.example')
   assert.equal(context().get('kwLocation'), 'Wien')
-  assert.equal(context().get('zeit'), '7')
+  assert.equal(context().get('period'), '7')
   await page.goto(start + '&term=shop.example&zeit=7')
   await click('Entwicklung')
   await visible('Noch keine vergleichbaren Messungen')
@@ -163,7 +169,7 @@ await test('competitors stay separate from the example and compare actual readin
   await rows.getByText('Nur Wettbewerber').waitFor()
   await rows.getByText('Wettbewerber vorn').waitFor()
   assert.equal(await page.title(), 'Wettbewerbsanalyse · Crawl Foundry')
-  assert.match(page.url(), /#\/domains\?/)
+  assert.match(new URL(page.url()).pathname, /\/competitors$/)
   const table = page.getByRole('table', { name: 'Domains im Direktvergleich' })
   const shop = table.getByRole('row', { name: /shop\.example/ })
   await shop.getByText(/66,7\s*%/).waitFor()
@@ -284,7 +290,8 @@ await test('competitors stay separate from the example and compare actual readin
     await click('Domain hinzufügen')
     await table.getByText(name, { exact: true }).waitFor()
   }
-  assert.equal(await extra.count(), 0)
+  // Up to 20 competitors fit, so the field stays.
+  assert.equal(await extra.count(), 1)
   assert.equal(await table.getByRole('row').count(), 7)
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'five competitors including a long domain')
@@ -304,10 +311,11 @@ await test('competitors stay separate from the example and compare actual readin
   await dialog.getByLabel('Notizen').fill('Gartencenter Nord')
   await accept('Speichern')
   await dialog.waitFor({ state: 'hidden' })
-  await page.waitForURL(/[#/]domains\?[^#]*entry=/)
+  // The readable address names the saved competitor by its number.
+  await page.waitForURL((url) => /\/competitors\/\d+$/.test(url.pathname))
   await visible('Gartencenter Nord')
   const saved = page.url()
-  assert.ok(saved.includes('entry=') && !saved.includes('shop.example'))
+  assert.ok(!saved.includes('shop.example'))
   await click('Bearbeiten')
   await dialog.getByLabel('Notizen').fill('Gartencenter Süd')
   await accept('Speichern')

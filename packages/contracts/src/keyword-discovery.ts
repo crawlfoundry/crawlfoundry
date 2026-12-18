@@ -197,7 +197,9 @@ export const CandidateSort = z.enum([
   'position',
   'created',
 ])
-export const CandidateTab = z.enum(['all', 'questions', 'fanout', 'new'])
+// Quick filters of the one table. fanout: searches an AI model ran or named.
+// easy: difficulty below 30. volume: at least 100 searches a month.
+export const CandidateTab = z.enum(['all', 'questions', 'fanout', 'new', 'easy', 'volume'])
 const range = (max: number) =>
   z
     .strictObject({
@@ -230,6 +232,15 @@ export const CandidateQuery = z.strictObject({
     .string()
     .regex(/^[0-9a-f]{16}$/)
     .optional(),
+  // Several topics. A row matches one of them.
+  topics: z
+    .array(z.string().regex(/^[0-9a-f]{16}$/))
+    .min(1)
+    .max(20)
+    .optional(),
+  // The phrase begins with this text, or is exactly this text.
+  starts: text(180).optional(),
+  exact: text(180).optional(),
 })
 export type CandidateQuery = z.input<typeof CandidateQuery>
 
@@ -276,6 +287,7 @@ export const CandidatePage = z.strictObject({
   counts: z.strictObject({
     tabs: z.record(CandidateTab, count),
     sources: z.record(DiscoverySource, count),
+    intents: z.record(Intent, count),
     // Candidates per purchase that delivered them, newest purchase first.
     orders: z
       .array(

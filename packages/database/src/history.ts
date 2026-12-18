@@ -277,6 +277,9 @@ export const files = [
   'rankings_shift.sql',
   'keyword_catalog.sql',
   'keyword_metrics_split.sql',
+  'session_ended.sql',
+  'competitor_pool.sql',
+  'keyword_stages.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

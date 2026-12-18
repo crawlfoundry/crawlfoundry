@@ -1,15 +1,18 @@
-import { useState, type DragEvent } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { useState, type DragEvent, type ReactNode } from 'react'
+import { Button, Dialog, Field, Select } from '@crawlfoundry/ui'
 import {
-  KeywordStatus,
+  stageLimit,
   type Filter,
   type KeywordRow,
+  type KeywordStatus,
   type KeywordTag,
+  type LookColor,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
+import { useCommand } from './feature-state.tsx'
 import { useLibrary } from './keyword-library-query.ts'
-import { stageTone } from './keyword-library-rail.tsx'
-import { stageLabel } from './keyword-lists-rules.tsx'
+import { useKeywordStages, useStages, type StageLook, type Stages } from './keyword-library-stages.ts'
+import { Swatches } from './keyword-library-tags.tsx'
 
 // Cards per page of a column. Every column pages on its own.
 const cardLimit = 8
@@ -22,22 +25,224 @@ type Props = {
   open: (row: KeywordRow) => void
   move: (row: KeywordRow, status: KeywordStatus) => void
 }
-// The board groups keywords by status. Cards move by drag and drop or with the
-// two move buttons; agents set the same status through the API.
+// The board groups keywords by the website's own columns. Cards move by drag
+// and drop or with the move buttons; columns are added at the end, edited in
+// their head and reordered by dragging the head. Agents set the same status.
 export function KeywordBoard(props: Props) {
-  const { t } = usePage()
+  const { t, client } = usePage()
+  const stages = useStages()
+  const stored = useKeywordStages()
+  const command = useCommand('kw-stages')
   const [target, setTarget] = useState<KeywordStatus>()
+  const [dragged, drag] = useState<string>()
+  const [editing, edit] = useState<StageLook | 'new'>()
+  // Saves the whole list. moves hands keywords of removed columns to another.
+  function save(
+    next: { key?: string; name: string | null; color: LookColor }[],
+    moves = [] as { from: string; to: string }[],
+    after?: () => void,
+  ) {
+    command.run(
+      () => client.saveKeywordStages({ stages: next, moves }),
+      () => after?.(),
+    )
+  }
+  const current = () =>
+    (stored.data?.stages ?? []).map((s) => ({ key: s.key, name: s.name, color: s.color }))
+  function reorder(from: string, to: string) {
+    const list = current()
+    const moved = list.find((s) => s.key === from)
+    if (!moved || from === to) return
+    const rest = list.filter((s) => s.key !== from)
+    rest.splice(
+      rest.findIndex((s) => s.key === to),
+      0,
+      moved,
+    )
+    save(rest)
+  }
+  const canEdit = props.editable && !!stored.data
   return (
-    <div className="kb-board" role="list" aria-label={t('klBoard')}>
-      {KeywordStatus.options.map((status) => (
-        <Stage key={status} status={status} {...props} target={target} setTarget={setTarget} />
-      ))}
-    </div>
+    <>
+      {command.problem}
+      <div className="kb-board" role="list" aria-label={t('klBoard')}>
+        {stages.list.map((stage, index) => (
+          <Stage
+            key={stage.key}
+            stage={stage}
+            stages={stages}
+            index={index}
+            {...props}
+            target={target}
+            setTarget={setTarget}
+            head={
+              canEdit
+                ? {
+                    edit: () => edit(stage),
+                    start: () => drag(stage.key),
+                    end: () => drag(undefined),
+                    drop: () => dragged && reorder(dragged, stage.key),
+                    dragging: !!dragged,
+                  }
+                : undefined
+            }
+          />
+        ))}
+        {canEdit && stages.list.length < stageLimit && (
+          <div role="listitem" className="kb-add-slot">
+            <Button
+              variant="ghost"
+              icon="plus"
+              className="icon-only kb-add"
+              aria-label={t('klStageAdd')}
+              title={t('klStageAdd')}
+              disabled={command.pending}
+              onClick={() => edit('new')}
+            />
+          </div>
+        )}
+      </div>
+      {editing && (
+        <StageDialog
+          stage={editing === 'new' ? undefined : editing}
+          stages={stages}
+          busy={command.pending}
+          problem={command.problem}
+          close={() => edit(undefined)}
+          save={(name, color, moveTo) => {
+            const list = current()
+            if (editing === 'new') save([...list, { name, color }], [], () => edit(undefined))
+            else if (moveTo)
+              save(
+                list.filter((s) => s.key !== editing.key),
+                [{ from: editing.key, to: moveTo }],
+                () => edit(undefined),
+              )
+            else
+              save(
+                list.map((s) => (s.key === editing.key ? { ...s, name, color } : s)),
+                [],
+                () => edit(undefined),
+              )
+          }}
+          shift={(step) => {
+            if (editing === 'new') return
+            const list = current()
+            const at = list.findIndex((s) => s.key === editing.key)
+            const other = list[at + step]
+            if (other) reorder(editing.key, other.key)
+          }}
+        />
+      )}
+    </>
   )
 }
 
+// Name, color, place and removal of one column, or a new column.
+function StageDialog({
+  stage,
+  stages,
+  busy,
+  problem,
+  close,
+  save,
+  shift,
+}: {
+  stage: StageLook | undefined
+  stages: Stages
+  busy: boolean
+  problem: ReactNode
+  close: () => void
+  save: (name: string | null, color: LookColor, moveTo?: string) => void
+  shift: (step: -1 | 1) => void
+}) {
+  const { t } = usePage()
+  const [name, setName] = useState(stage?.label ?? '')
+  const [color, setColor] = useState<LookColor>(stage?.tone ?? 'blue')
+  const [removing, remove] = useState(false)
+  const others = stages.list.filter((s) => s.key !== stage?.key)
+  const [moveTo, setMoveTo] = useState(others[0]?.key ?? 'backlog')
+  const index = stage ? stages.list.findIndex((s) => s.key === stage.key) : -1
+  // An unchanged standard name stays localized.
+  const value = stage && stage.name === null && name.trim() === stage.label ? null : name.trim()
+  return (
+    <Dialog
+      title={stage ? t('klStageEdit', { name: stage.label }) : t('klStageAdd')}
+      closeLabel={t('close')}
+      close={close}
+    >
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (removing && stage) save(null, color, moveTo)
+          else if (name.trim()) save(value, color)
+        }}
+      >
+        {problem}
+        {removing && stage ? (
+          <>
+            <p>{t('klStageRemoveText', { name: stage.label, count: stage.count })}</p>
+            <Select
+              label={t('klStageMoveTo')}
+              value={moveTo}
+              options={others.map((s) => ({ value: s.key, label: s.label }))}
+              change={setMoveTo}
+            />
+          </>
+        ) : (
+          <>
+            <Field type="text" label={t('klStageName')} value={name} change={setName} maxLength={40} />
+            <Swatches value={color} change={setColor} label={t('klColor')} />
+            {stage && (
+              <div className="actions">
+                <Button icon="left" disabled={busy || index <= 0} onClick={() => shift(-1)}>
+                  {t('klStageLeft')}
+                </Button>
+                <Button
+                  icon="right"
+                  disabled={busy || index >= stages.list.length - 1}
+                  onClick={() => shift(1)}
+                >
+                  {t('klStageRight')}
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+        <div className="actions end">
+          {stage && !removing && stage.key !== 'backlog' && (
+            <Button variant="ghost" icon="trash" className="kb-remove" onClick={() => remove(true)}>
+              {t('klStageRemove')}
+            </Button>
+          )}
+          <Button onClick={removing ? () => remove(false) : close}>{t('cancel')}</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            icon={removing ? 'trash' : 'done'}
+            disabled={busy || (!removing && !name.trim())}
+          >
+            {t(removing ? 'klStageRemoveConfirm' : stage ? 'klStageSave' : 'klStageAdd')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+type Head = {
+  edit: () => void
+  start: () => void
+  end: () => void
+  drop: () => void
+  dragging: boolean
+}
 function Stage({
-  status,
+  stage,
+  stages,
+  index,
+  head,
   filter,
   tags,
   editable,
@@ -47,22 +252,29 @@ function Stage({
   target,
   setTarget,
 }: Props & {
-  status: KeywordStatus
+  stage: StageLook
+  stages: Stages
+  index: number
+  head: Head | undefined
   target: KeywordStatus | undefined
   setTarget: (status: KeywordStatus | undefined) => void
 }) {
   const { t, locale } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
+  const status = stage.key
   const [page, setPage] = useState(1)
   const query = useLibrary({ ...filter, status, page, size: cardLimit })
   const rows = query.data?.items ?? []
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / cardLimit))
-  const index = KeywordStatus.options.indexOf(status)
   const color = new Map(tags.map((g) => [g.name, g.color]))
   function drop(event: DragEvent) {
     event.preventDefault()
     setTarget(undefined)
+    if (head?.dragging) {
+      head.drop()
+      return
+    }
     const id = event.dataTransfer.getData('text/plain')
     const row = id ? cards.get(id) : undefined
     if (row && (row.status ?? 'backlog') !== status) move(row, status)
@@ -71,7 +283,7 @@ function Stage({
     <section
       role="listitem"
       className={'kb-column' + (target === status ? ' over' : '')}
-      aria-label={t(stageLabel[status])}
+      aria-label={stage.label}
       onDragOver={
         editable
           ? (event) => {
@@ -83,10 +295,34 @@ function Stage({
       onDragLeave={() => setTarget(undefined)}
       onDrop={editable ? drop : undefined}
     >
-      <header className="kb-column-head">
-        <i className={'kr-dot look-' + stageTone[status]} aria-hidden="true" />
-        <h3>{t(stageLabel[status])}</h3>
+      <header
+        className={'kb-column-head' + (head ? ' movable' : '')}
+        draggable={!!head}
+        onDragStart={
+          head
+            ? (event) => {
+                event.dataTransfer.setData('text/plain', 'stage:' + status)
+                event.dataTransfer.effectAllowed = 'move'
+                head.start()
+              }
+            : undefined
+        }
+        onDragEnd={head?.end}
+        title={head ? t('klStageDrag') : undefined}
+      >
+        <i className={'kr-dot look-' + stage.tone} aria-hidden="true" />
+        <h3>{stage.label}</h3>
         <span className="kr-count">{n(total)}</span>
+        {head && (
+          <Button
+            variant="ghost"
+            icon="edit"
+            className="icon-only kb-edit"
+            aria-label={t('klStageEdit', { name: stage.label })}
+            title={t('klStageEdit', { name: stage.label })}
+            onClick={head.edit}
+          />
+        )}
       </header>
       {query.isError ? (
         <p className="sub">{t('klBoardError')}</p>
@@ -130,19 +366,19 @@ function Stage({
                     disabled={busy || index === 0}
                     aria-label={t('klMoveBack', { phrase: row.phrase })}
                     onClick={() => {
-                      const previous = KeywordStatus.options[index - 1]
-                      if (previous) move(row, previous)
+                      const previous = stages.list[index - 1]
+                      if (previous) move(row, previous.key)
                     }}
                   />
                   <Button
                     variant="ghost"
                     icon="right"
                     className="icon-only"
-                    disabled={busy || index === KeywordStatus.options.length - 1}
+                    disabled={busy || index === stages.list.length - 1}
                     aria-label={t('klMoveOn', { phrase: row.phrase })}
                     onClick={() => {
-                      const next = KeywordStatus.options[index + 1]
-                      if (next) move(row, next)
+                      const next = stages.list[index + 1]
+                      if (next) move(row, next.key)
                     }}
                   />
                 </span>
@@ -152,7 +388,7 @@ function Stage({
         </ul>
       )}
       {pages > 1 && (
-        <nav className="kb-pages" aria-label={t('klColumnPages', { column: t(stageLabel[status]) })}>
+        <nav className="kb-pages" aria-label={t('klColumnPages', { column: stage.label })}>
           <Button
             variant="ghost"
             icon="left"

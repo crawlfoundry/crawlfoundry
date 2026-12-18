@@ -7,6 +7,7 @@ import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('organization websites, customer grouping and membership changes stay within the authorized view', async () => {
   await using p = await product()
@@ -63,20 +64,17 @@ await test('organization websites, customer grouping and membership changes stay
   await action('Meine')
   assert.equal(await root.getByText('sommer-ebikes.de').count(), 0)
   await root.getByRole('button', { name: /Search Console/ }).press('Enter')
-  await page.locator('#period-header').getByRole('combobox', { name: 'Zeitraum' }).selectOption('7')
+  await periodPicker(page).choose(7)
   await action('Karten')
   await root.locator('.cu-card').first().waitFor()
   await action('Zurück zu meinen Websites')
   await root.getByText('garten.example', { exact: true }).waitFor()
   assert.equal(await root.getByText('alpenrad.de', { exact: true }).count(), 0)
-  await page
-    .locator('#period-header')
-    .getByRole('combobox', { name: 'Zeitraum für Aufträge' })
-    .selectOption('7')
+  await periodPicker(page).choose(7)
   await action('Karten')
   await root.locator('.cu-card').first().waitFor()
-  assert.match(page.url(), /zeit=7/)
-  assert.match(page.url(), /ansicht=karten/)
+  assert.match(page.url(), /(?:zeit|period)=7/)
+  assert.match(page.url(), /(?:ansicht|view)=karten/)
   await screens('customers-websites')
   await action('Website hinzufügen')
   const domain = dialog.getByRole('textbox', { name: 'Domain' })
@@ -152,8 +150,12 @@ await test('organization websites, customer grouping and membership changes stay
   await page.reload()
   await assigned('Werkstatt')
   await item.getByRole('button', { name: 'Aufträge' }).click()
-  await page.waitForURL((u) => u.hash.startsWith('#/dashboard') && u.hash.includes('filter=' + value))
-  assert.ok(page.url().includes('org=' + site.fixture.org))
+  // The job list opens for this website. The address names it by its readable path.
+  await page.waitForURL((u) => u.pathname === '/jobs' && u.searchParams.has('ws'))
+  const jobs = new URL(page.url()).searchParams
+  assert.match(jobs.get('ws') ?? '', /^studio-nord\/[a-z0-9-]+$/)
+  assert.equal(jobs.get('org'), 'studio-nord')
+  assert.equal(await page.getByRole('combobox', { name: 'Website filtern' }).inputValue(), value)
   await page.goto(customers)
   await item.getByRole('button', { name: 'Zuordnung ändern' }).click()
   await destination.selectOption({ label: 'Ohne Kundenzuordnung' })
@@ -210,7 +212,7 @@ await test('organization metrics compare saved windows without fetching individu
   const root = page.locator('.cu-root')
   const tabs = root.locator('.cu-tabs')
   const metrics = () => tabs.locator('.cu-values strong').allTextContents()
-  const period = page.locator('#period-header').getByRole('combobox', { name: 'Zeitraum' })
+  const period = periodPicker(page)
   await page.goto(site.origin + '/#/org?org=' + site.fixture.org)
   await page.reload()
   await root.locator('.cu-table').getByText('1:15').waitFor()
@@ -218,10 +220,10 @@ await test('organization metrics compare saved windows without fetching individu
   assert.doesNotMatch(await root.innerText(), /Beispiele|alpenrad|atelier.example/)
   await tabs.getByRole('button', { name: /Search Console/ }).press('Enter')
   await root.locator('.cu-table').getByText('4,7').waitFor()
-  await period.selectOption('7')
-  await page.waitForURL(/zeit=(?:%22)?7(?:%22)?(?:&|$)/)
+  await period.choose(7)
+  await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
   assert.deepEqual((await metrics()).slice(2, 4), ['–', '–'])
-  await period.selectOption('30')
+  await period.choose(30)
   await root.locator('.cu-table').getByText('4,7').waitFor()
   await root.getByRole('button', { name: 'Filter', exact: true }).press('Space')
   const search = root.getByRole('searchbox')

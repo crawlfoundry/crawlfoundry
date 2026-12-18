@@ -1,26 +1,19 @@
 import type { ReactNode } from 'react'
 import { Button, Icon, ToneStack, type SymbolName } from '@crawlfoundry/ui'
 import {
-  KeywordStatus,
+  type KeywordStatus,
   type KeywordList,
   type KeywordTag,
   type Library,
   type ListRules,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
-import { stageLabel } from './keyword-lists-rules.tsx'
+import { useStages } from './keyword-library-stages.ts'
 import type { Translate } from './messages.ts'
 
 // The work area of the keyword database: all keywords, lists, smart lists,
 // tags and status with their counts, and the figures of the selection. The rail
 // is never empty: status and suggestions for smart lists are always there.
-export const stageTone = {
-  backlog: 'slate',
-  researched: 'blue',
-  in_progress: 'amber',
-  published: 'teal',
-  archived: 'red',
-} as const satisfies Record<KeywordStatus, string>
 
 type Suggestion = {
   name: Parameters<Translate>[0]
@@ -84,6 +77,7 @@ export function ListRail({
   create,
   suggest,
   editTags,
+  editStages,
   editList,
 }: {
   total: number
@@ -99,9 +93,11 @@ export function ListRail({
   create: (mode: 'manual' | 'smart') => void
   suggest: (suggestion: Suggestion) => void
   editTags: () => void
+  editStages?: (() => void) | undefined
   editList: (list: KeywordList) => void
 }) {
   const { t, locale } = usePage()
+  const columns = useStages()
   const n = (v: number) => v.toLocaleString(locale)
   const manual = lists.filter((l) => l.mode === 'manual')
   const smart = lists.filter((l) => l.mode === 'smart')
@@ -117,7 +113,7 @@ export function ListRail({
     edit?: () => void,
   ) => (
     <li key={key} className={'kr-item' + (active ? ' active' : '')}>
-      <Button variant="ghost" aria-pressed={active} onClick={pick}>
+      <Button variant="ghost" aria-pressed={active} onClick={pick} title={label}>
         {lead}
         <span className="kr-name">{label}</span>
         {count !== undefined && <span className="kr-count">{n(count)}</span>}
@@ -237,16 +233,19 @@ export function ListRail({
             )}
             {tags.length === 0 && <li className="kr-none sub">{t('klNoTags')}</li>}
           </ul>
-          {head(t('klStage'))}
+          {head(
+            t('klStage'),
+            editStages ? { label: t('klStagesManage'), icon: 'edit', run: editStages } : undefined,
+          )}
           <ul>
-            {KeywordStatus.options.map((s) =>
+            {columns.list.map((s) =>
               item(
-                'st' + s,
-                stage === s,
-                () => choose({ stage: s }),
-                <i className={'kr-dot look-' + stageTone[s]} />,
-                t(stageLabel[s]),
-                stages?.[s] ?? 0,
+                'st' + s.key,
+                stage === s.key,
+                () => choose({ stage: s.key }),
+                <i className={'kr-dot look-' + s.tone} />,
+                s.label,
+                stages?.[s.key] ?? 0,
               ),
             )}
           </ul>
@@ -289,18 +288,19 @@ export function compact(value: number, locale: string) {
 
 // Share of each status in the selection, with its count on hover.
 export function StageBar({ stages, label }: { stages: Library['stages']; label: string }) {
-  const { t, locale } = usePage()
-  const all = KeywordStatus.options.reduce((sum, s) => sum + (stages?.[s] ?? 0), 0)
+  const { locale } = usePage()
+  const columns = useStages()
+  const all = columns.list.reduce((sum, s) => sum + (stages?.[s.key] ?? 0), 0)
   if (!stages || !all) return null
   return (
     <ToneStack
       className="kr-stages"
       label={label}
-      parts={KeywordStatus.options.map((s) => ({
-        key: s,
-        tone: 'look-' + stageTone[s],
-        value: stages[s],
-        title: t(stageLabel[s]) + ': ' + stages[s].toLocaleString(locale),
+      parts={columns.list.map((s) => ({
+        key: s.key,
+        tone: 'look-' + s.tone,
+        value: stages[s.key] ?? 0,
+        title: s.label + ': ' + (stages[s.key] ?? 0).toLocaleString(locale),
       }))}
     />
   )

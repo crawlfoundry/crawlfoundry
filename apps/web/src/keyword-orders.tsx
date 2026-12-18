@@ -91,7 +91,7 @@ export function KeywordOrderHistory({ status }: { status: OrderAccess }) {
   )
 }
 
-type Trigger = { rows: KeywordRow[]; tracking: boolean; disabled: boolean }
+type Trigger = { rows: KeywordRow[]; tracking: boolean; disabled: boolean; label?: string | undefined }
 export function KeywordOrderButton({ status, ...props }: Trigger & { status: OrderAccess }) {
   const { data, check } = status
   const { site, generation } = usePage()
@@ -138,7 +138,7 @@ function Trigger(props: OrderProps) {
           props.check()
         }}
       >
-        {t('koRequest')}
+        {props.label ?? t('koRequest')}
       </Button>
       {open && <OrderDialog {...props} close={() => show(false)} />}
     </>

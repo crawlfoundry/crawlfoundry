@@ -31,9 +31,9 @@ import { RankingSerp } from './rankings-serp.tsx'
 import { AddDialog } from './rankings-add.tsx'
 import { priceText, useMeasure, useMeasurePrice, type Measure } from './rankings-measure.tsx'
 import { RankingRivals } from './rankings-rivals.tsx'
-import { RankingRuns } from './rankings-runs.tsx'
+import { RunsButton, RunsDialog } from './rankings-runs.tsx'
 
-type Tab = 'overview' | 'keywords' | 'pages' | 'rivals' | 'serp' | 'runs'
+type Tab = 'overview' | 'keywords' | 'pages' | 'rivals' | 'serp'
 // Tab and its address value (ansicht).
 const tabViews = {
   overview: undefined,
@@ -41,15 +41,15 @@ const tabViews = {
   pages: 'seiten',
   rivals: 'wettbewerber',
   serp: 'suchergebnisse',
-  runs: 'messungen',
 } as const
 const tabOf = (view: string | undefined): Tab =>
   (Object.entries(tabViews).find(([, v]) => v === view)?.[0] as Tab | undefined) ?? 'overview'
 
 // Rankings: one head with device, period and comparison for the whole page, three
 // cards (state, movers, competitors), the paged keyword table and the detail.
-// Competitors and measurements have their own tabs. Target pages follow once
-// the server lists ranking pages.
+// Keywords, pages, competitors and search results have their own tabs. The
+// clock of the head opens the schedule, the history button beside it the
+// measurements, whose jobs live under "All jobs".
 export function Rankings() {
   const { t, search, go, path, site, locale } = usePage()
   const r = useRankings()
@@ -64,6 +64,14 @@ export function Rankings() {
   const filtered = narrowed(search)
   const matches = filtered ? table.data?.total : total
   const [adding, setAdding] = useState(false)
+  const [runs, setRuns] = useState(false)
+  // The address of the former measurements tab opens the overview with the
+  // dialog.
+  useEffect(() => {
+    if (search.ansicht !== 'messungen') return
+    setRuns(true)
+    go(path, { ...search, ansicht: undefined, page: undefined, rkSize: undefined }, true)
+  }, [search.ansicht])
   const set = (patch: Partial<typeof search>) => go(path, { ...search, ...patch, page: undefined })
   const ready = !!summary.data
   const empty = ready && total === 0
@@ -148,7 +156,6 @@ export function Rankings() {
                   { id: 'pages', label: t('rkTabPages') },
                   { id: 'rivals', label: t('rkCompetitors') },
                   { id: 'serp', label: t('rkTabSerp') },
-                  { id: 'runs', label: t('rkTabRuns') },
                 ],
                 change: (id) =>
                   go(path, {
@@ -180,6 +187,7 @@ export function Rankings() {
                 }}
               />
               <AutomationHeadControl tool="tracking" compactOnly />
+              <RunsButton measure={measure} show={() => setRuns(true)} />
               {measureButton}
             </>
           )
@@ -258,17 +266,16 @@ export function Rankings() {
           ) : tab === 'pages' ? (
             <RankingPages r={r} fit={fit} />
           ) : tab === 'serp' ? (
-            <RankingSerp r={r} fit={fit} />
+            <RankingSerp r={r} measure={measure} fit={fit} />
           ) : tab === 'rivals' ? (
             <RankingRivals r={r} fit={fit} />
-          ) : tab === 'runs' ? (
-            <RankingRuns r={r} measure={measure} fit={fit} />
           ) : (
             <OverviewTab r={r} summary={summary.data} measure={measure} table={table} />
           )}
         </>
       )}
       {adding && <AddDialog r={r} measure={measure} close={() => setAdding(false)} />}
+      {runs && <RunsDialog r={r} measure={measure} close={() => setRuns(false)} />}
       {measure.elements}
     </div>
   )
@@ -319,7 +326,10 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
       setDetail(undefined)
       await queries.invalidateQueries({ queryKey: r.scope })
       setToast({
-        text: t(change.type === 'tag' ? 'rkTagged' : 'rkUntracked', { count: result.changed }),
+        text:
+          change.type === 'tag'
+            ? t('rkListSaved', { count: ids.length, list: change.list })
+            : t('rkUntracked', { count: result.changed }),
       })
     } catch (error) {
       setProblem(error)
@@ -359,6 +369,7 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
   }
   const tableProps = {
     lists: lists.data?.lists.map((l) => l.name) ?? [],
+    manualLists: lists.data?.lists.filter((l) => l.mode === 'manual').map((l) => l.name) ?? [],
     selection,
     select,
     measureSelection: measure.allowed ? () => measure.start.ids([...selection], versions) : undefined,
@@ -472,7 +483,13 @@ function OverviewTab({
   return (
     <>
       {work.notice}
-      <Overview r={r} summary={summary} open={work.open} openKeyword={work.openKeyword} />
+      <Overview
+        r={r}
+        summary={summary}
+        depth={measure.orders.find((o) => o.depth !== null)?.depth ?? 100}
+        open={work.open}
+        openKeyword={work.openKeyword}
+      />
       {work.elements}
     </>
   )

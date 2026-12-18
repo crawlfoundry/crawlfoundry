@@ -99,6 +99,7 @@ Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlF
 - [Arbeitspläne prüfen](agent-plans.md) und [laufende Prüfungen abbrechen](pruefung-abbrechen.md).
 - [Positionsänderungen und Suchnachfrage](rank-trends.md) sowie [Merkmale der Suchergebnisse](rank-features.md) auswerten.
 - [So berechnet der Server Ranking-Übersichten, Tabellen und Wettbewerber](rankings-lesemodell.md).
+- [Ein Wettbewerber-Pool je Website für Rankings, Wettbewerbsanalyse und Keyword-Recherche](wettbewerber-pool.md).
 - [Testguthaben aufladen](aufladung.md) und eine Erstattung in der lokalen Demo prüfen.
 - [Ranking-Zeitpläne](ranking-zeitplaene.md) erklärt Einzelprüfungen, automatische Termine, Enddaten und Obergrenzen.
 - [Gebietsmessung](gebietsmessung.md) vergleicht die Abdeckung nach Messpunkt und Gerät.

@@ -31,7 +31,7 @@ import {
   type SourceProgress,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
-import { ImportKeywords, Phrase, importLimit } from '@crawlfoundry/contracts/keywords'
+import { ImportKeywords, Intent, Phrase, importLimit } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
   keywordDiscovery as store,
@@ -451,7 +451,15 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         page: query.page,
         pageSize: query.pageSize,
         rows: page.rows.map(toCandidate),
-        counts: { tabs: page.tabs, sources, orders },
+        counts: {
+          tabs: page.tabs,
+          sources,
+          intents: Object.fromEntries(Intent.options.map((k) => [k, page.intents[k] ?? 0])) as Record<
+            Intent,
+            number
+          >,
+          orders,
+        },
         terms: page.terms,
         questions: page.questions,
       }

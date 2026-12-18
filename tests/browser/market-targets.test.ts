@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('keep link evidence independent of the domain date and scope comparison purchases to the chosen domain and market', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
@@ -52,7 +53,13 @@ await test('keep link evidence independent of the domain date and scope comparis
     if (/\/documents\/(?:buy-market|quote-market|take-market|fetch-market|save)$/.test(req.url()))
       writes.push(req.url())
   })
-  const query = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  // Readable addresses name a document by its number in the workspace, in saving order.
+  const numbers = new Map([
+    [first, '1'],
+    [link, '2'],
+    [second, '3'],
+  ])
+  const query = () => new URL(page.url()).searchParams
   await page.goto(
     site.origin +
       '/#/domain?site=' +
@@ -62,11 +69,11 @@ await test('keep link evidence independent of the domain date and scope comparis
       '&linkDoc=' +
       link,
   )
-  const range = page.getByRole('combobox', { name: 'Zeitraum', exact: true })
+  const range = periodPicker(page)
   const tabs = page.getByRole('navigation', { name: 'Domain-Übersicht' })
   await visible('Backlinks öffnen')
-  await range.selectOption('7')
-  await page.waitForURL(/zeit=7/)
+  await range.choose(7)
+  await page.waitForURL(/(?:zeit|period)=7/)
   await visible('Backlinks öffnen')
   assert.equal(await page.getByRole('combobox', { name: 'Link-Messstand' }).inputValue(), link)
   await tabs.getByRole('button', { name: 'Überblick' }).click()
@@ -76,11 +83,11 @@ await test('keep link evidence independent of the domain date and scope comparis
     .waitFor()
   await tabs.getByRole('button', { name: 'Backlinks' }).click()
   await visible('Backlinks öffnen')
-  await range.selectOption('60')
+  await range.choose(90)
   const main = page.getByRole('main')
   await main.getByRole('button', { name: 'Wettbewerbsanalyse', exact: true }).click()
   await visible('Marktdaten für shop.example')
-  assert.equal(query().get('linkDoc'), link)
+  assert.equal(query().get('linkDoc'), numbers.get(link))
   await main.getByRole('searchbox', { name: 'Weitere Domain vergleichen' }).fill('markt.example')
   await click('Domain hinzufügen')
   const source = main.getByRole('combobox', { name: 'Domain für Messstand und Abruf' })
@@ -99,11 +106,11 @@ await test('keep link evidence independent of the domain date and scope comparis
   await page.setViewportSize({ width: 1440, height: 940 })
   await source.selectOption('shop.example')
   await visible('Marktdaten für shop.example')
-  assert.equal(query().get('marketDoc'), first)
-  assert.equal(query().get('linkDoc'), link)
+  assert.equal(query().get('marketDoc'), numbers.get(first))
+  assert.equal(query().get('linkDoc'), numbers.get(link))
   await source.selectOption('markt.example')
   await visible('Marktdaten für markt.example')
-  assert.equal(query().get('marketDoc'), second)
+  assert.equal(query().get('marketDoc'), numbers.get(second))
   assert.equal(query().get('linkDoc'), null)
   await source.selectOption('shop.example')
   await visible('Marktdaten für shop.example')

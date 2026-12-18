@@ -6,6 +6,8 @@ import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
+import { savedId } from './saved.ts'
 import { accessibility } from './checks.ts'
 
 await test('website reports freeze selected measurements, language and source dates, with scoped access and print output', async () => {
@@ -77,19 +79,18 @@ await test('website reports freeze selected measurements, language and source da
   assert.ok(schedules > 0)
   await accessibility(page)
   await screens('reports-readiness')
-  const preset = page.locator('#period-header select')
+  const preset = periodPicker(page)
   assert.equal(await main.getByRole('combobox', { name: 'Zeitraum', exact: true }).count(), 0)
-  assert.equal(await preset.inputValue(), '30')
-  assert.deepEqual(await preset.locator('option').allTextContents(), [
+  assert.equal(await preset.selected(), 30)
+  assert.deepEqual(await preset.options(), [
     '7 Tage',
     '1 Monat',
-    '2 Monate',
     '3 Monate',
     '6 Monate',
     '12 Monate',
     '16 Monate',
   ])
-  for (const span of ['7', '60', '90', '180', '365', '480']) {
+  for (const span of [7, 90, 180, 365, 480] as const) {
     const stored = page.waitForResponse(
       (response) =>
         response.url().endsWith('/sources/period') &&
@@ -98,19 +99,19 @@ await test('website reports freeze selected measurements, language and source da
           .postData()
           ?.includes('"span":' + span) === true,
     )
-    await preset.selectOption(span)
+    await preset.choose(span)
     assert.match((await stored).request().postData() ?? '', /"refresh":false/)
     await action('Verlauf abrufen').waitFor()
-    await visible((span === '7' ? '1' : '0') + ' von 2 Quellen mit Messwerten für die Auswahl')
-    assert.equal(await action('Bericht für Auswahl erstellen').isDisabled(), span !== '7')
+    await visible((span === 7 ? '1' : '0') + ' von 2 Quellen mit Messwerten für die Auswahl')
+    assert.equal(await action('Bericht für Auswahl erstellen').isDisabled(), span !== 7)
     assert.equal(calls.length, callCount)
   }
-  await preset.selectOption('30')
+  await preset.choose(30)
   await visible('1 von 2 Quellen mit Messwerten für die Auswahl')
   assert.ok(source.snapshot)
   await click('Bericht für Auswahl erstellen')
   await main.getByLabel('Titel des Berichts').waitFor()
-  assert.equal(await preset.inputValue(), '30')
+  assert.equal(await preset.selected(), 30)
   assert.equal(await main.locator('input[type=date]').count(), 0)
   assert.equal(calls.length, callCount)
   const visitors = main.getByRole('checkbox', { name: 'Besucher' })
@@ -134,11 +135,9 @@ await test('website reports freeze selected measurements, language and source da
   assert.match(await report.innerText(), /Page views\s+6/)
   assert.equal(await report.locator('script').count(), 0)
   await screens('reports-preview')
-  await click('Bericht speichern')
+  const id = await savedId(page, () => click('Bericht speichern'))
   await report.getByRole('heading', { name: title, level: 1 }).waitFor()
   const detail = page.url()
-  const id = new URLSearchParams(detail.split('?').at(-1)).get('entry')
-  assert.ok(id)
   const record = Stored.parse(await ok(await owner.call('documents/report/' + id)))
   assert.equal(record.body.kind, 'report')
   assert.equal(record.body.language, 'en')

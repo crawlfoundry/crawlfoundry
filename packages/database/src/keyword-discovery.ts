@@ -201,7 +201,7 @@ const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.prove
 
 type Range = { min?: number | undefined; max?: number | undefined } | undefined
 export type CandidateFilter = {
-  tab: 'all' | 'questions' | 'fanout' | 'new'
+  tab: 'all' | 'questions' | 'fanout' | 'new' | 'easy' | 'volume'
   sort: 'volume' | 'difficulty' | 'cpc' | 'phrase' | 'words' | 'opportunity' | 'position' | 'created'
   desc: boolean
   volume?: Range
@@ -220,6 +220,10 @@ export type CandidateFilter = {
   // Question words such as "wie". A row matches one of them.
   questions?: string[] | undefined
   topic?: string | undefined
+  topics?: string[] | undefined
+  // Folded text the key begins with, or equals.
+  starts?: string | undefined
+  exact?: string | undefined
 }
 function within(column: SQL, range: Range) {
   if (!range) return sql`true`
@@ -243,13 +247,18 @@ function filters(q: CandidateFilter) {
   if (q.onlyQuestions) parts.push(sql`c.question IS NOT NULL`)
   if (q.questions?.length) parts.push(sql`c.question=ANY(${sql.param(q.questions)}::text[])`)
   if (q.topic) parts.push(sql`c.topic=${q.topic}`)
+  if (q.topics?.length) parts.push(sql`c.topic=ANY(${sql.param(q.topics)}::text[])`)
+  if (q.starts) parts.push(sql`starts_with(c.key,${q.starts})`)
+  if (q.exact) parts.push(sql`c.key=${q.exact}`)
   return sql.join(parts, sql` AND `)
 }
 const tabs = {
   all: sql`true`,
   questions: sql`f.question IS NOT NULL`,
-  fanout: sql`'fanout'=ANY(f.sources)`,
+  fanout: sql`f.sources&&ARRAY['fanout','fanout_stated']`,
   new: sql`NOT f.saved`,
+  easy: sql`(f.difficulty IS NOT NULL AND f.difficulty<30)`,
+  volume: sql`(f.volume IS NOT NULL AND f.volume>=100)`,
 }
 const sorts = {
   volume: sql`f.volume`,
@@ -279,13 +288,16 @@ const Facets = z.object({
     questions: z.coerce.number().int(),
     fanout: z.coerce.number().int(),
     new: z.coerce.number().int(),
+    easy: z.coerce.number().int(),
+    volume: z.coerce.number().int(),
   }),
   sources: z.record(z.string(), z.coerce.number().int()),
+  intents: z.record(z.string(), z.coerce.number().int()),
   orders: z.array(z.object({ id: z.string(), count: z.coerce.number().int() })),
   terms: z.array(z.object({ term: z.string(), count: z.coerce.number().int() })),
   questions: z.array(z.object({ word: z.string(), count: z.coerce.number().int() })),
 })
-// One page of a run with its tab, source, term and question counts. Filters,
+// One page of a run with its tab, source, intent, term and question counts. Filters,
 // sorting and paging run in SQL over at most 5,000 rows of the run.
 export async function candidatePage(
   tx: Tx,
@@ -297,7 +309,7 @@ export async function candidatePage(
   // f holds only the narrow columns that filters, sorts and facets need. The
   // full rows are read for the keys of the page alone.
   const result = await tx.execute(sql`WITH f AS MATERIALIZED (SELECT c.key,c.phrase,c.words,c.question,
-      c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,
+      c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,m.intent,
       ${opportunitySql} AS opportunity,
       ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders
       FROM data.discovery_candidate c ${metricJoin(run)}
@@ -309,9 +321,12 @@ export async function candidatePage(
         (SELECT ${candidateColumns},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_candidate c
           WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run)}) r) AS rows,
       (SELECT jsonb_build_object('all',count(*),'questions',count(*) FILTER (WHERE ${tabs.questions}),
-        'fanout',count(*) FILTER (WHERE ${tabs.fanout}),'new',count(*) FILTER (WHERE ${tabs.new})) FROM f) AS tabs,
+        'fanout',count(*) FILTER (WHERE ${tabs.fanout}),'new',count(*) FILTER (WHERE ${tabs.new}),
+        'easy',count(*) FILTER (WHERE ${tabs.easy}),'volume',count(*) FILTER (WHERE ${tabs.volume})) FROM f) AS tabs,
       (SELECT coalesce(jsonb_object_agg(x.source,x.n),'{}'::jsonb) FROM
         (SELECT s AS source,count(*) AS n FROM f,unnest(f.sources) s GROUP BY s) x) AS sources,
+      (SELECT coalesce(jsonb_object_agg(x.intent,x.n),'{}'::jsonb) FROM
+        (SELECT f.intent,count(*) AS n FROM f WHERE f.intent IS NOT NULL GROUP BY f.intent) x) AS intents,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'count',x.n)),'[]'::jsonb) FROM
         (SELECT o AS id,count(*) AS n FROM f,unnest(f.orders) o GROUP BY o LIMIT 100) x) AS orders,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('term',x.term,'count',x.n) ORDER BY x.n DESC,x.term COLLATE "C"),'[]'::jsonb)
@@ -944,7 +959,7 @@ export async function competitorSuggestions(
     named AS (
       SELECT regexp_replace(lower(body->>'domain'),'^www\.','') AS host,'brain' AS origin,NULL::text AS label,NULL::text AS day
       FROM data.document WHERE workspace_id=${site} AND kind='competitor' AND body->>'domain' IS NOT NULL
-      UNION ALL SELECT host,'ranking',label,NULL FROM data.rank_competitor WHERE workspace_id=${site}
+      UNION ALL SELECT host,'ranking',label,NULL FROM data.competitor WHERE workspace_id=${site} AND state='confirmed'
       UNION ALL SELECT host,'results',NULL,NULL FROM results
       UNION ALL SELECT regexp_replace(lower(body->>'domain'),'^www\.',''),'analysis',NULL,max(body->>'date')
       FROM data.document WHERE workspace_id=${site} AND kind='domainSnapshot' AND body->>'domain' IS NOT NULL

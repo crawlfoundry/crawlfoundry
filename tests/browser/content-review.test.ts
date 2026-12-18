@@ -17,6 +17,7 @@ import { featureClient, ok } from '../features.ts'
 import { googleFixture } from '../google.ts'
 import { accessibility } from './checks.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 const domain = 'rosarium.example'
 const origin = 'https://' + domain
@@ -357,7 +358,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.ok(history?.canRefresh)
   const periods = [
     [7, 7],
-    [60, 12],
     [90, 13],
     [365, 15],
     [480, 16],
@@ -393,8 +393,8 @@ await test('content links observed HTML, query and page evidence and saved ranki
   const table = page.locator('.ct-inventory tbody')
   await table.getByRole('button', { name: '/kontakt/' }).waitFor()
   assert.equal(await table.getByRole('row').count(), 20)
-  const period = page.locator('#period-header select')
-  await period.selectOption('180')
+  const period = periodPicker(page)
+  await period.choose(180)
   await click('Google-Zielseiten')
   const landingPages = page.locator('.ct-landings')
   await landingPages.getByText('Rosen im Winter', { exact: true }).waitFor()
@@ -407,7 +407,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await click('Zum Content-Inventar')
   await landingPages.getByText('Rosen im Winter', { exact: true }).waitFor()
   await click('Geprüfte Seiten')
-  assert.equal(await period.inputValue(), '180')
+  assert.equal(await period.selected(), 180)
   await click('Weiter')
   const openPerformance = table.getByRole('button', {
     name: 'Suchleistung · /rosen/ · Klicks 14',
@@ -420,9 +420,9 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.locator('.ct-queries').getByText('rosen 180', { exact: true }).waitFor()
   await click('Zum Content-Inventar')
   await openPerformance.waitFor()
-  assert.equal(await period.inputValue(), '180')
+  assert.equal(await period.selected(), 180)
   await page.setViewportSize({ width: 1440, height: 940 })
-  await period.selectOption('30')
+  await period.choose(30)
   await click('Zurück')
   await table.getByRole('button', { name: '/kontakt/' }).waitFor()
   await click('Text prüfen')
@@ -523,11 +523,11 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await screens('content-query')
   await page.keyboard.press('Escape')
   const performance = page.url()
-  assert.equal(await period.inputValue(), '30')
-  assert.equal(await page.getByRole('combobox', { name: /Zeitraum/ }).count(), 1)
+  assert.equal(await period.selected(), 30)
+  assert.equal(await page.getByRole('group', { name: /^Zeitraum/ }).count(), 1)
   const clicks = page.locator('.ct-path .ct-stats > div').last().locator('strong')
   for (const [span, count] of periods) {
-    await period.selectOption(String(span))
+    await period.choose(span)
     await queries.getByText('rosen ' + span, { exact: true }).waitFor()
     assert.equal(await clicks.innerText(), String(count))
     assert.equal(await queries.getByText('rosen pflegen', { exact: true }).count(), 0)
@@ -553,14 +553,14 @@ await test('content links observed HTML, query and page evidence and saved ranki
     },
     { times: 1 },
   )
-  await period.selectOption('7')
+  await period.choose(7)
   await page.getByText(/Die gespeicherten Suchdaten sind nicht aktuell/).waitFor()
   assert.equal(await clicks.innerText(), '7')
   assert.equal(await queries.getByText('Vorzeitraum · 38', { exact: true }).count(), 0)
   assert.equal(await page.getByText('Zusammenlegung prüfen').count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
   await page.route(endpoint, (route) => route.abort(), { times: 1 })
-  await period.selectOption('180')
+  await period.choose(180)
   const retry = page.locator('.ct-sources').getByRole('button', { name: 'Erneut versuchen' })
   await retry.waitFor()
   assert.equal(await queries.count(), 0)
@@ -584,9 +584,9 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.locator('.tabs').getByRole('button', { name: 'Übersicht', exact: true }).click()
   // The page figures show the clicks of the chosen period.
   await page.getByRole('button', { name: '14 Klicks', exact: true }).waitFor()
-  assert.equal(await period.inputValue(), '180')
+  assert.equal(await period.selected(), 180)
   const audit = new URLSearchParams(page.url().split('?')[1])
-  await period.selectOption('7')
+  await period.choose(7)
   await page.getByRole('button', { name: '7 Klicks', exact: true }).waitFor()
   const current = new URLSearchParams(page.url().split('?')[1])
   assert.equal(current.get('report'), audit.get('report'))

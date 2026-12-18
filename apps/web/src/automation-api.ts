@@ -25,7 +25,7 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import type { AutomationApi } from '@crawlfoundry/server/automation'
 import { read } from './api.ts'
-import { usePage } from './context.ts'
+import { usePage, useSessionPage } from './context.ts'
 
 const client = hc<AutomationApi>('/').api.v1
 
@@ -343,14 +343,16 @@ export function useWorkspaceNotifications(workspaceId: WorkspaceId, enabled = tr
   })
 }
 
-export function useOrganizationNotifications(organizationId?: OrganizationId, enabled = true) {
-  const { data, generation } = usePage()
+// The bell of the top bar reads every organization the member belongs to.
+export function useOrganizationNotifications(organizationId?: OrganizationId) {
+  const { data, generation } = useSessionPage()
   return useQuery({
     queryKey: ['automation-org-notifications', organizationId ?? 'all', generation],
-    enabled: enabled && !!data.identity.session,
+    enabled: !!data.identity.session,
     queryFn: ({ signal }) =>
       automationApi.notificationsOrg(data.identity.session, organizationId, true, signal),
     staleTime: 10_000,
+    refetchInterval: 60_000,
   })
 }
 

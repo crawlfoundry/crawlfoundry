@@ -258,6 +258,109 @@
   justify-content: flex-start;
 }
 
+/* Opt-in parts of the filter row and its dialog: tags inside the one tool row,
+   a two-column dialog, a unit behind range inputs and choices as chips. */
+.table-tags.inline {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 4px;
+  padding: 0;
+}
+.table-tags.inline .table-tag {
+  min-width: 6rem;
+  max-width: 17rem;
+  white-space: nowrap;
+}
+.table-tags.inline .table-tag bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table-tags.inline .btn.table-tag-more {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+dialog:has(.table-filter-form.wide) {
+  width: min(720px, calc(100vw - 28px));
+}
+.table-filter-form.wide {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: start;
+}
+.table-filter-form.wide > :is(.table-filter-field.text, .table-filter-field.choice, .actions) {
+  grid-column: 1 / -1;
+}
+.table-filter-field.range .table-filter-inline {
+  flex-wrap: nowrap;
+}
+.table-filter-field.range .table-filter-inline > .field {
+  flex: 1 1 0;
+}
+.table-filter-field.range .field input {
+  width: 100%;
+  min-width: 0;
+}
+.table-filter-field .field.unit {
+  position: relative;
+}
+.table-filter-field .field.unit input {
+  padding-inline-end: 1.9rem;
+}
+.table-filter-unit {
+  position: absolute;
+  inset-inline-end: 10px;
+  bottom: 0;
+  height: var(--field-height, 38px);
+  display: grid;
+  place-items: center;
+  color: var(--sub);
+  pointer-events: none;
+}
+.table-filter-choices.chips {
+  gap: 6px;
+  max-height: 9.5rem;
+}
+.table-choice-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+}
+.table-choice-chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.table-choice-chip:hover {
+  border-color: var(--strong);
+}
+.table-choice-chip:has(input:checked) {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+}
+.table-choice-chip:has(input:checked) .table-choice-count {
+  color: inherit;
+}
+.table-choice-chip:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .table-filter-form.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Stacked columns: shares over time. Tones run from best to worst. */
 .stack-chart {
   position: relative;

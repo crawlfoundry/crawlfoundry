@@ -9,7 +9,6 @@ import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { Start, type useStartState } from './start.tsx'
 import { AuditExport } from './audit-export.tsx'
-import { PeriodPicker } from './audit-period.tsx'
 import { RunCounter, runEnd } from './audit-crawl.tsx'
 import { grade, gradeTone, useAuditStats } from './audit-statistics-data.tsx'
 import { runHealth } from '@crawlfoundry/contracts/audit-stats'
@@ -28,17 +27,10 @@ type State = ReturnType<typeof useStartState>
 
 // Header actions of the Site Audit: export, displayed run, then the new crawl or its progress.
 export function AuditActions({ state, result }: { state: State; result: AuditSummary | null }) {
-  const { site, search } = usePage()
+  const { site } = usePage()
   const running = site.operations.find((job) => underway(job.status))
-  // Only views with charts over time offer the period.
-  const trends =
-    !search.ansicht ||
-    search.ansicht === 'statistik' ||
-    search.ansicht === 'history' ||
-    (search.ansicht === 'links' && !search.auditMap && !search.auditSide && !search.url)
   return (
     <>
-      {result && trends && <PeriodPicker />}
       <RunPicker shown={result?.auditId} />
       {result && <AuditExport key={result.auditId} result={result} />}
       {running ? (

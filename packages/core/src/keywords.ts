@@ -256,6 +256,8 @@ export function importKeywords(
     const now = Date.now()
     if (request.tags && (await keywords.ensureTags(tx, s, request.tags, now)) === 'limit_reached')
       throw new Fault('limit_reached')
+    if (request.status && !(await keywords.stageExists(tx, s, request.status)))
+      throw new Fault('invalid_request')
     if (request.list) {
       const ensured = await keywords.ensureManualList(tx, s, request.list, now)
       if (ensured === 'smart_conflict') throw new Fault('conflict')
@@ -310,6 +312,9 @@ export type KeywordAction =
   | { kind: 'deleteView'; id: SavedViewId }
 
 async function ensureManualForChange(tx: Tx, s: Scope, change: ModifyKeywords['change'], now: number) {
+  // A keyword only moves into a board column of its own website.
+  if (change.type === 'status' && !(await keywords.stageExists(tx, s, change.status)))
+    throw new Fault('invalid_request')
   if (change.type === 'tag' && (await keywords.ensureTags(tx, s, [change.tag], now)) === 'limit_reached')
     throw new Fault('limit_reached')
   if (change.type !== 'add') return

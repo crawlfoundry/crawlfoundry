@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Button, Check, Icon, Meter, Select, Table, ToneStack } from '@crawlfoundry/ui'
 import {
   Intent as IntentSchema,
-  KeywordStatus,
+  type KeywordStatus,
   type Filter,
   type KeywordRow,
   type KeywordTag,
@@ -17,8 +17,8 @@ import {
   rankChange,
   originLabel,
 } from './keyword-library-data.ts'
-import { stageLabel } from './keyword-lists-rules.tsx'
-import { StageBar, stageTone } from './keyword-library-rail.tsx'
+import { StageBar } from './keyword-library-rail.tsx'
+import { useStages } from './keyword-library-stages.ts'
 import type { Translate } from './messages.ts'
 
 // The keyword table of the database: dense rows with demand, trend, difficulty
@@ -111,7 +111,16 @@ export function DifficultyBar({ value }: { value: number | null | undefined }) {
   )
 }
 // Twelve months of demand as a line with area, colored by its direction.
-export function Spark({ values, label }: { values: number[]; label: string }) {
+// A small course. With names per point every point shows its value on hover.
+export function Spark({
+  values,
+  label,
+  names,
+}: {
+  values: number[]
+  label: string
+  names?: string[] | undefined
+}) {
   if (values.length < 2) return dash
   const min = Math.min(...values)
   const max = Math.max(...values)
@@ -128,6 +137,14 @@ export function Spark({ values, label }: { values: number[]; label: string }) {
       <title>{label}</title>
       <polygon points={'0,17 ' + line + ' 56,17'} />
       <polyline points={line} />
+      {names &&
+        pts.map(([x, y], i) => (
+          <g key={i} className="kt-spark-point">
+            <rect x={x - 28 / values.length} y={-1} width={56 / values.length} height={19} />
+            <circle cx={x} cy={y} r={2.2} />
+            <title>{names[i]}</title>
+          </g>
+        ))}
     </svg>
   )
 }
@@ -139,8 +156,11 @@ export function KeywordTable({
   tags,
   order,
   desc,
-  selected,
-  select,
+  checked,
+  tick,
+  lit,
+  everything,
+  chooseEverything,
   sort,
   open,
   setStage,
@@ -154,8 +174,12 @@ export function KeywordTable({
   tags: KeywordTag[]
   order: Filter['order']
   desc: boolean
-  selected: KeywordRow[]
-  select: (rows: KeywordRow[]) => void
+  checked: (row: KeywordRow) => boolean
+  tick: (rows: KeywordRow[], on: boolean) => void
+  // Rows behind the hovered point of the matrix.
+  lit?: ((row: KeywordRow) => boolean) | undefined | false
+  everything: boolean
+  chooseEverything: (on: boolean) => void
   sort: (order: Filter['order'], desc: boolean) => void
   open: (row: KeywordRow) => void
   setStage: (row: KeywordRow, status: KeywordStatus) => void
@@ -166,8 +190,8 @@ export function KeywordTable({
   const { t, locale } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   const color = new Map(tags.map((g) => [g.name, g.color]))
-  const chosen = new Set(selected.map((r) => r.id))
-  const all = rows.length > 0 && rows.every((r) => chosen.has(r.id))
+  const stages = useStages()
+  const all = rows.length > 0 && rows.every(checked)
   const month = (iso: string) =>
     new Date(iso).toLocaleDateString(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
   const date = (ms: number) => new Date(ms).toLocaleDateString(locale, { timeZone: 'UTC' })
@@ -191,15 +215,19 @@ export function KeywordTable({
         const points = (m?.trend ?? []).slice(-12)
         const first = points[0]
         const last = points.at(-1)
+        const volumes = points.map((p) => p.volume)
         return (
           <Spark
-            values={points.map((p) => p.volume)}
+            values={volumes}
+            names={points.map((p) => month(p.month) + ' · ' + n(p.volume))}
             label={
               first && last
                 ? t('klTrendLabel', {
                     from: month(first.month),
                     to: month(last.month),
                     volume: n(last.volume),
+                    min: n(Math.min(...volumes)),
+                    max: n(Math.max(...volumes)),
                   })
                 : ''
             }
@@ -251,20 +279,20 @@ export function KeywordTable({
       case 'status': {
         const stage = row.status ?? 'backlog'
         return editable ? (
-          <span className={'kt-stage look-' + stageTone[stage]}>
+          <span className={'kt-stage look-' + stages.tone(stage)}>
             <i />
             <Select
               label={t('klStageOf', { phrase: row.phrase })}
               value={stage}
               disabled={busy}
-              options={KeywordStatus.options.map((s) => ({ value: s, label: t(stageLabel[s]) }))}
+              options={stages.options}
               change={(next) => setStage(row, next)}
             />
           </span>
         ) : (
-          <span className={'kt-stage look-' + stageTone[stage]}>
+          <span className={'kt-stage look-' + stages.tone(stage)}>
             <i />
-            {t(stageLabel[stage])}
+            {stages.label(stage)}
           </span>
         )
       }
@@ -385,7 +413,13 @@ export function KeywordTable({
       }
       case 'trend': {
         const d = lib.demand ?? []
-        return <Spark values={d.map((p) => p.volume)} label={t('klDemand')} />
+        return (
+          <Spark
+            values={d.map((p) => p.volume)}
+            names={d.map((p) => month(p.month) + ' · ' + n(p.volume))}
+            label={t('klDemand')}
+          />
+        )
       }
       case 'difficulty':
         return s?.difficulty == null ? dash : '⌀ ' + n(Math.round(s.difficulty))
@@ -448,13 +482,7 @@ export function KeywordTable({
                   hiddenLabel
                   label={t('klSelectPage')}
                   checked={all}
-                  change={() =>
-                    select(
-                      all
-                        ? selected.filter((r) => !rows.some((x) => x.id === r.id))
-                        : [...selected, ...rows.filter((r) => !chosen.has(r.id))],
-                    )
-                  }
+                  change={() => tick(rows, !all)}
                 />
               )}
             </th>
@@ -480,7 +508,16 @@ export function KeywordTable({
           </tr>
           {library && rows.length > 0 && (
             <tr className="kt-sum">
-              <th />
+              <th className="kt-check">
+                {editable && library.total > rows.length && (
+                  <Check
+                    hiddenLabel
+                    label={t('klSelectEverything', { count: n(library.total) })}
+                    checked={everything}
+                    change={() => chooseEverything(!everything)}
+                  />
+                )}
+              </th>
               <th className="kt-phrase" scope="row">
                 {t('klAllCount', { count: n(library.total) })}
               </th>
@@ -494,7 +531,13 @@ export function KeywordTable({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.id} className={chosen.has(row.id) ? 'chosen' : undefined}>
+            <tr
+              key={row.id}
+              className={
+                [checked(row) && 'chosen', lit && lit(row) && 'lit'].filter(Boolean).join(' ') ||
+                undefined
+              }
+            >
               <td className="kt-check">
                 {editable && (
                   <Check
@@ -504,14 +547,8 @@ export function KeywordTable({
                       market: row.market,
                       device: row.device,
                     })}
-                    checked={chosen.has(row.id)}
-                    change={() =>
-                      select(
-                        chosen.has(row.id)
-                          ? selected.filter((r) => r.id !== row.id)
-                          : [...selected, row],
-                      )
-                    }
+                    checked={checked(row)}
+                    change={() => tick([row], !checked(row))}
                   />
                 )}
               </td>

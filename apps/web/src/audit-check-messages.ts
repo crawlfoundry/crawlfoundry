@@ -117,12 +117,6 @@ export const auditCheckMessages = {
   ],
   auTarget_self: ['Verweist auf diese Seite', 'Points to this page'],
   auSpan: ['Zeitraum der Verläufe', 'Period of the trends'],
-  auSpan_7d: ['7 Tage', '7 days'],
-  auSpan_30d: ['30 Tage', '30 days'],
-  auSpan_90d: ['3 Monate', '3 months'],
-  auSpan_6m: ['6 Monate', '6 months'],
-  auSpan_12m: ['12 Monate', '12 months'],
-  auSpan_16m: ['16 Monate', '16 months'],
   // Rule set 11. Raw HTML against the rendered DOM and the rendering of a run.
   rdTitle: ['Roh gegen gerendert', 'Raw versus rendered'],
   rdWhy: ['Gerendert als', 'Rendered as'],

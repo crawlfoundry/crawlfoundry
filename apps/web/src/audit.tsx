@@ -350,6 +350,7 @@ export function AuditPage() {
               { id: 'history', label: t('auCrawls') },
             ],
             change,
+            more: t('more'),
           }}
           actions={
             <>

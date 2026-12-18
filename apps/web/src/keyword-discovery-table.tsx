@@ -26,16 +26,19 @@ import { Intent } from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import { Meter } from './audit-statistics-charts.tsx'
 import {
+  aiModels,
   difficultyBand,
   filtered,
   listOf,
   pageSizes,
+  quickOf,
   rangeAddress,
   readRange,
   sourceIcon,
+  topicsOf,
   trendChange,
+  type AiModel,
   type Row,
-  type View,
 } from './keyword-discovery-view.ts'
 import type { Label, Locale } from './messages.ts'
 
@@ -68,9 +71,21 @@ export const intentLabels: Record<Intent, Label> = {
 const bandTone = { easy: 'teal', medium: 'amber', hard: 'red' } as const
 export const bandLabels = { easy: 'kdBandEasy', medium: 'kdBandMedium', hard: 'kdBandHard' } as const
 
-export function SourceMarks({ sources }: { sources: DiscoverySource[] }) {
+// Origins of a row as icons. AI searches name the models that ran or named them.
+export function SourceMarks({
+  sources,
+  models = [],
+}: {
+  sources: DiscoverySource[]
+  models?: AiModel[]
+}) {
   const { t } = usePage()
-  const names = sources.map((s) => t(sourceLabels[s])).join(', ')
+  const names = [
+    sources.map((s) => t(sourceLabels[s])).join(', '),
+    ...models.map(
+      (m) => m.model + ' · ' + t(m.origin === 'observed' ? 'kdMarkObserved' : 'kdMarkStated'),
+    ),
+  ].join('\n')
   return (
     <span className="kd-sources" title={names}>
       <span className="sr">{names}</span>
@@ -82,6 +97,11 @@ export function SourceMarks({ sources }: { sources: DiscoverySource[] }) {
             <Icon name={sourceIcon[s]} />
           </span>
         ))}
+      {models.length > 0 && (
+        <small className="kd-source-models" aria-hidden="true">
+          {models.length}
+        </small>
+      )}
     </span>
   )
 }
@@ -121,12 +141,15 @@ export function cpcText(cpc: { minor: number; currency: string } | null, locale:
 // The candidate table: selection, sorting in the head, one click opens the detail.
 export function CandidateTable({
   page,
+  topics,
   selection,
   select,
   open,
   save,
 }: {
   page: CandidatePage
+  // Topic names of the run by id.
+  topics: Map<string, string>
   selection: Selection
   select: (next: Selection) => void
   open: (index: number) => void
@@ -211,7 +234,26 @@ export function CandidateTable({
     {
       id: 'sources',
       title: t('kdSource'),
-      display: (row) => <SourceMarks sources={row.sources} />,
+      display: (row) => <SourceMarks sources={row.sources} models={aiModels(row.provenance)} />,
+    },
+    {
+      id: 'topic',
+      title: t('kdTopic'),
+      display: (row) => {
+        const name = row.topic ? topics.get(row.topic) : undefined
+        return row.topic && name ? (
+          <Button
+            variant="link"
+            className="kd-topic"
+            title={t('kdTopicOnly', { topic: name })}
+            onClick={() => go(path, { ...search, kwTopic: row.topic ?? undefined, page: undefined })}
+          >
+            <bdi>{name}</bdi>
+          </Button>
+        ) : (
+          <span className="sub">–</span>
+        )
+      },
     },
     {
       id: 'volume',
@@ -368,6 +410,9 @@ export function filterText(
     matches: (count) => t('kdMatches', { count }),
     contains: t('kdContains'),
     excludes: t('kdExcludes'),
+    starts: t('kdStartsWith'),
+    exact: t('kdExact'),
+    more: (count) => t('kdMoreFilters', { count }),
     from: t('kdRangeFrom'),
     to: t('kdRangeTo'),
     views: t('kdSavedViews'),
@@ -390,25 +435,37 @@ const rangeOf = (value: FilterValue | undefined) =>
 const choiceOf = (value: FilterValue | undefined) =>
   value?.kind === 'choice' && value.values.length ? value.values.join(',') : undefined
 
-// The standing filter bar: a text search, quick filters, one condition per column
-// in a dialog and the active conditions as removable tags with the match count.
-// Every filter sits in the address and starts on page one.
+// CPC lives in the address in cents and reads in euros in the filter.
+const euros = (value: FilterValue | undefined): FilterValue | undefined =>
+  value?.kind === 'range'
+    ? {
+        kind: 'range',
+        from: value.from === null ? null : value.from / 100,
+        to: value.to === null ? null : value.to / 100,
+      }
+    : undefined
+const cents = (value: FilterValue | undefined) =>
+  value?.kind === 'range'
+    ? rangeAddress(
+        value.from === null ? null : value.from * 100,
+        value.to === null ? null : value.to * 100,
+      )
+    : undefined
+
+// The one tool row of the table: keyword search, quick filters with counts, the
+// active conditions as tags, the filter dialog and the export. Every filter sits
+// in the address, runs on the server and starts on page one.
 export function FilterBar({
-  view,
   total,
-  questions,
   counts,
-  orders,
+  topics,
   exportCsv,
   exporting,
 }: {
-  view: View
   total: number | undefined
-  questions: number | undefined
-  // Rows per origin, for the counts in the source filter.
-  counts: Partial<Record<DiscoverySource, number>> | undefined
-  // Rows per purchase that delivered them, newest first.
-  orders: CandidatePage['counts']['orders'] | undefined
+  // Rows per quick filter, origin, intent and purchase under the other filters.
+  counts: CandidatePage['counts'] | undefined
+  topics: { id: string; name: string; count: number }[]
   exportCsv: () => void
   exporting: boolean
 }) {
@@ -426,58 +483,81 @@ export function FilterBar({
     if (text === typed.current) return
     const timer = setTimeout(() => {
       typed.current = text
-      go(path, { ...search, kwText: text.trim() || undefined, page: undefined }, true)
+      go(
+        path,
+        { ...search, kwText: text.trim() || undefined, kwMatch: undefined, page: undefined },
+        true,
+      )
     }, 350)
     return () => clearTimeout(timer)
   }, [text])
   // Discrete filter choices add a history entry, so Back undoes them one by one.
-  const set = (patch: Partial<Search>) => go(path, { ...search, ...patch, page: undefined })
+  const set = (patch: Partial<Search>) =>
+    go(path, { ...search, kwList: undefined, ...patch, page: undefined })
+  const tabs = counts?.tabs
   const quick: QuickFilter[] = [
-    {
-      id: 'all',
-      label: t('kdQuickAll'),
-      count: total !== undefined && !filtered(search) ? total : undefined,
-    },
-    { id: 'new', label: t('kdOnlyNew') },
-    ...(view === 'all'
-      ? [{ id: 'questions', label: t('kdOnlyQuestions'), count: questions, tone: 'purple' as const }]
-      : []),
-    { id: 'easy', label: t('kdQuickEasy'), tone: 'teal' },
-    { id: 'volume', label: t('kdQuickVolume') },
+    { id: 'all', label: t('kdQuickAll'), count: tabs?.all },
+    { id: 'new', label: t('kdOnlyNew'), count: tabs?.new },
+    { id: 'questions', label: t('kdTabQuestions'), count: tabs?.questions },
+    { id: 'ai', label: t('kdAiShort'), count: tabs?.fanout },
+    { id: 'easy', label: t('kdQuickEasy'), count: tabs?.easy },
+    { id: 'volume', label: t('kdQuickVolume'), count: tabs?.volume },
   ]
+  const chosenSources = listOf(search.kwFrom, DiscoverySource.options)
+  const chosenTopics = topicsOf(search)
+  const orders = counts?.orders ?? []
   const fields: FilterField[] = [
-    { id: 'phrase', label: t('kdKeyword'), kind: 'text' },
+    {
+      id: 'phrase',
+      label: t('kdKeyword'),
+      kind: 'text',
+      ops: ['contains', 'excludes', 'starts', 'exact'],
+    },
     { id: 'volume', label: t('kdVolume'), kind: 'range', min: 0 },
     { id: 'difficulty', label: t('kdDifficulty'), kind: 'range', min: 0, max: 100 },
-    { id: 'cpc', label: t('kdCpcCents'), kind: 'range', min: 0 },
+    { id: 'cpc', label: t('kdCpc'), kind: 'range', min: 0, step: 0.01, unit: '€' },
     { id: 'words', label: t('kdWords'), kind: 'range', min: 1, max: 40 },
     {
       id: 'intent',
       label: t('kdIntent'),
       kind: 'choice',
-      options: Intent.options.map((v) => ({ value: v, label: t(intentLabels[v]) })),
+      chips: true,
+      options: Intent.options.map((v) => {
+        const count = counts?.intents[v]
+        return { value: v, label: t(intentLabels[v]), ...(count !== undefined ? { count } : {}) }
+      }),
     },
     {
       id: 'source',
       label: t('kdSource'),
       kind: 'choice',
-      // Origins with rows first, each with its count. Empty ones stay choosable.
+      chips: true,
+      // Only origins this run has rows from, most first, and the chosen ones.
       options: DiscoverySource.options
-        .filter((v) => v !== 'serp_related')
-        .map((v) => {
-          const count = counts?.[v]
-          return { value: v, label: t(sourceLabels[v]), ...(count !== undefined ? { count } : {}) }
-        })
-        .sort((a, b) => (b.count ?? 0) - (a.count ?? 0)),
+        .map((v) => ({ value: v, label: t(sourceLabels[v]), count: counts?.sources[v] ?? 0 }))
+        .filter((o) => o.count > 0 || chosenSources.includes(o.value))
+        .sort((a, b) => b.count - a.count),
     },
-    ...(orders?.length || search.kwOrder
+    ...(topics.length
+      ? [
+          {
+            id: 'topic',
+            label: t('kdTopic'),
+            kind: 'choice' as const,
+            chips: true,
+            options: topics.map((topic) => ({ value: topic.id, label: topic.name, count: topic.count })),
+          },
+        ]
+      : []),
+    ...(orders.length || search.kwOrder
       ? [
           {
             id: 'order',
             label: t('kdPurchase'),
             kind: 'choice' as const,
+            chips: true,
             multiple: false,
-            options: (orders ?? []).map((o, i, all) => ({
+            options: orders.map((o, i, all) => ({
               value: o.id,
               label: t(orderKindLabels[o.kind]) + ' · ' + t('kdPurchaseNumber', { n: all.length - i }),
               count: o.count,
@@ -488,52 +568,75 @@ export function FilterBar({
   ]
   const values: FilterValues = {}
   if (search.kwOrder) values.order = { kind: 'choice', values: [search.kwOrder] }
-  if (search.kwOut) values.phrase = { kind: 'text', op: 'excludes', text: search.kwOut }
+  if (search.kwMatch && search.kwText)
+    values.phrase = { kind: 'text', op: search.kwMatch, text: search.kwText }
+  else if (search.kwOut) values.phrase = { kind: 'text', op: 'excludes', text: search.kwOut }
   const ranges = {
-    volume: search.kwVolume,
-    difficulty: search.kwDifficulty,
-    cpc: search.kwCpc,
-    words: search.kwWords,
+    volume: rangeValue(search.kwVolume),
+    difficulty: rangeValue(search.kwDifficulty),
+    cpc: euros(rangeValue(search.kwCpc)),
+    words: rangeValue(search.kwWords),
   }
-  for (const [id, value] of Object.entries(ranges)) {
-    const range = rangeValue(value)
-    if (range) values[id] = range
-  }
+  for (const [id, range] of Object.entries(ranges)) if (range) values[id] = range
   const intents = listOf(search.kwIntent, Intent.options)
   if (intents.length) values.intent = { kind: 'choice', values: intents }
-  const sources = listOf(search.kwFrom, DiscoverySource.options)
-  if (sources.length) values.source = { kind: 'choice', values: sources }
+  if (chosenSources.length) values.source = { kind: 'choice', values: chosenSources }
+  if (chosenTopics.length) values.topic = { kind: 'choice', values: chosenTopics }
   return (
     <TableFilters
+      compact
+      inlineTags={1}
+      wide
       lead={
-        <Field label={t('kdContains')} placeholder={t('kdContainsHint')} value={text} change={setText} />
+        <Field
+          label={t('kdFindKeyword')}
+          placeholder={t('kdFindKeyword')}
+          value={text}
+          change={setText}
+        />
       }
       end={
-        <Button icon={exporting ? 'loading' : 'download'} disabled={exporting} onClick={exportCsv}>
-          {t('kdCsv')}
-        </Button>
+        <Button
+          icon={exporting ? 'loading' : 'download'}
+          className="icon-only"
+          aria-label={t('kdCsv')}
+          title={t('kdCsv')}
+          disabled={exporting}
+          onClick={exportCsv}
+        />
       }
       quick={quick}
-      quickValue={search.kwShow ?? 'all'}
+      quickValue={quickOf(search)}
       quickChange={(id) =>
         set({
           kwShow:
-            id === 'new' || id === 'questions' || id === 'easy' || id === 'volume' ? id : undefined,
+            id === 'new' || id === 'questions' || id === 'ai' || id === 'easy' || id === 'volume'
+              ? id
+              : undefined,
         })
       }
       fields={fields}
       values={values}
       change={(next) => {
         const phrase = next.phrase?.kind === 'text' ? next.phrase : undefined
+        const term = phrase?.text.trim() || undefined
+        // "Contains" is the search field. The other comparisons own their text.
+        const compared =
+          phrase && phrase.op !== 'excludes'
+            ? { kwText: term, kwMatch: phrase.op === 'contains' ? undefined : phrase.op }
+            : search.kwMatch
+              ? { kwText: undefined, kwMatch: undefined }
+              : {}
         set({
-          kwOut: phrase?.op === 'excludes' ? phrase.text.trim() || undefined : undefined,
-          ...(phrase?.op === 'contains' ? { kwText: phrase.text.trim() || undefined } : {}),
+          kwOut: phrase?.op === 'excludes' ? term : undefined,
+          ...compared,
           kwVolume: rangeOf(next.volume),
           kwDifficulty: rangeOf(next.difficulty),
-          kwCpc: rangeOf(next.cpc),
+          kwCpc: cents(next.cpc),
           kwWords: rangeOf(next.words),
           kwIntent: choiceOf(next.intent),
           kwFrom: choiceOf(next.source),
+          kwTopic: choiceOf(next.topic),
           kwOrder: next.order?.kind === 'choice' ? next.order.values[0] : undefined,
         })
       }}

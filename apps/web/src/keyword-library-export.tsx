@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Dialog } from '@crawlfoundry/ui'
 import { pageSize, type Filter, type Library } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
@@ -39,8 +39,10 @@ type Props = {
   tracking: boolean
   selection?: boolean
   scope?: { data: Library; filter: Filter } | undefined
+  // From the selection bar: starts at once, all matches minus the unticked ones.
+  auto?: { except: ReadonlySet<string>; close: () => void } | undefined
 }
-export function ExportKeywords({ rows, tracking, selection = false, scope }: Props) {
+export function ExportKeywords({ rows, tracking, selection = false, scope, auto }: Props) {
   const { client, feed, generation, site, t, locale } = usePage()
   const [dialog, open] = useState(false)
   const [progress, setProgress] = useState<number>()
@@ -84,6 +86,7 @@ export function ExportKeywords({ rows, tracking, selection = false, scope }: Pro
     setProgress(undefined)
     setFailure(undefined)
     open(false)
+    auto?.close()
   }
   function downloadPage() {
     if (
@@ -127,7 +130,7 @@ export function ExportKeywords({ rows, tracking, selection = false, scope }: Pro
       for (const row of result.items) {
         if (ids.has(row.id)) throw new RequestError('conflict')
         ids.add(row.id)
-        csv.push(cells(toEntry(row)))
+        if (!auto?.except.has(row.id)) csv.push(cells(toEntry(row)))
       }
       setProgress(ids.size)
     }
@@ -135,16 +138,27 @@ export function ExportKeywords({ rows, tracking, selection = false, scope }: Pro
     exportRows(name, csv)
     close()
   }
+  const started = useRef(false)
+  useEffect(() => {
+    if (!auto || started.current) return
+    started.current = true
+    if (scope) {
+      open(true)
+      downloadAll()
+    } else downloadPage()
+  })
   return (
     <>
-      <Button icon="download" onClick={() => (scope ? open(true) : downloadPage())}>
-        {t(selection ? 'klExportSelected' : 'klExport')}
-      </Button>
+      {!auto && (
+        <Button icon="download" onClick={() => (scope ? open(true) : downloadPage())}>
+          {t(selection ? 'klExportSelected' : 'klExport')}
+        </Button>
+      )}
       {dialog && scope && (
         <Dialog title={t('klExport')} closeLabel={t('close')} close={close}>
           <div className="stack">
-            <p>{t('klExportHint')}</p>
-            <div className="actions">
+            {!auto && <p>{t('klExportHint')}</p>}
+            <div className="actions" hidden={!!auto}>
               <Button icon="download" disabled={progress !== undefined} onClick={downloadPage}>
                 {t('klExportPage', { count: rows.length })}
               </Button>

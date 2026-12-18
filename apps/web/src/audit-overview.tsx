@@ -1,4 +1,4 @@
-import { useSince } from './audit-period.tsx'
+import { PeriodPicker, useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
 import { Badge, Button, Panel } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -678,7 +678,7 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
   const errors = run.findingCount - run.warningCount
   const warnings = run.warningCount - levelCounts(run.stats.rules).notice
   return (
-    <Panel className="as-card as-runs" title={t('asErrorsWarnings')}>
+    <Panel className="as-card as-runs" title={t('asErrorsWarnings')} tools={<PeriodPicker />}>
       <div className="as-legend">
         <span>
           <span className="as-dot red" aria-hidden="true" />

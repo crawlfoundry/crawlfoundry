@@ -2,7 +2,17 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { orgApi } from './organization-api.ts'
-import { Badge, Brand, Button, Dialog, Field, Icon, SiteMark, Select } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Brand,
+  Button,
+  Dialog,
+  Field,
+  Icon,
+  PagePeriod,
+  SiteMark,
+  Select,
+} from '@crawlfoundry/ui'
 import type { SymbolName } from '@crawlfoundry/ui'
 import {
   groups,
@@ -17,7 +27,8 @@ import {
 } from './context.ts'
 import { Appearance } from './login.tsx'
 import { api } from './api.ts'
-import { SitePeriod } from './period-header.tsx'
+import { useSitePeriod } from './period-header.tsx'
+import { NotificationBell } from './notifications.tsx'
 import { Guide, Report } from './help.tsx'
 
 type Overlay = 'report' | 'guide' | 'switcher' | 'account' | 'menu'
@@ -489,7 +500,6 @@ export function AccountLayout({ children }: { children: ReactNode }) {
       <div className="body">
         <header className="top">
           <Brand home={() => go('/dashboard')} href={href('/dashboard')} />
-          <div id="period-header" />
           <div className="utilities">
             {groups.length > 1 ? (
               <Select
@@ -549,6 +559,7 @@ export function AccountLayout({ children }: { children: ReactNode }) {
                 {t('operator')}
               </Button>
             )}
+            <NotificationBell />
             <Button
               variant="ghost"
               icon="user"
@@ -582,6 +593,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const orgHref = href(data.directory ? '/org' : '/organisation', { org: site.organizationId })
   const [overlay, setOverlay] = useState<Overlay>()
   const [collapsed, setCollapsed] = useState(false)
+  const period = useSitePeriod()
   const close = () => setOverlay(undefined)
   const dash = path === '/dashboard'
   const current = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
@@ -667,9 +679,6 @@ export function Layout({ children }: { children: ReactNode }) {
             icon="switch"
             onClick={() => setOverlay('switcher')}
           />
-          <div id="period-header">
-            <SitePeriod />
-          </div>
           <div className="utilities">
             <div className="desktop">
               {sample && (
@@ -681,6 +690,7 @@ export function Layout({ children }: { children: ReactNode }) {
             {current?.billing && current.level !== 'customer' && (
               <HeaderBalance org={current} showName={dash || path === '/tools'} />
             )}
+            <NotificationBell />
             <Button
               variant="ghost"
               icon="help"
@@ -718,7 +728,7 @@ export function Layout({ children }: { children: ReactNode }) {
               </Badge>
             </div>
           )}
-          {children}
+          <PagePeriod period={period}>{children}</PagePeriod>
         </main>
       </div>
       <nav className="mobile bottom" aria-label={t('menu')}>

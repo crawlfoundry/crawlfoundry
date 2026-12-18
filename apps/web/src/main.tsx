@@ -46,6 +46,7 @@ import { Login } from './login.tsx'
 import { Layout, AccountLayout } from './navigation.tsx'
 import { translator, type Locale } from './messages.ts'
 import { currentAddress, fromPath, pendingView, readLegacyHash, toPath } from './paths.ts'
+import { pageSearch } from './period.ts'
 import { addressBook, addressStore, load } from './address-book.ts'
 
 function MissingModule({ t }: Pick<Shell, 't'>) {
@@ -228,17 +229,21 @@ function Personal({
         ? '/org/guthaben'
         : '/org'
     : initial
-  const search = reading.state?.search ?? {}
+  const address = reading.state?.search
+  // Every page reads the period in its own steps. The address keeps what was chosen.
+  const search = useMemo(() => pageSearch(path, address ?? {}), [path, address])
   const capabilities = useQuery({
     queryKey: ['capabilities'],
     queryFn: api.capabilities,
     staleTime: Infinity,
   })
   const go: Go = (target, options = {}, replace = false) => {
+    // A page hands its search on with the period it reads. Its own default is no choice
+    // and stays out of the address.
+    const implied = !address?.zeit && options.zeit === search.zeit
+    const zeit = 'zeit' in options && !implied ? options.zeit : address?.zeit
     const next = Object.fromEntries(
-      Object.entries(searchSchema.parse({ zeit: search.zeit, ...options })).filter(
-        ([, v]) => v !== undefined,
-      ),
+      Object.entries(searchSchema.parse({ ...options, zeit })).filter(([, v]) => v !== undefined),
     )
     visit(target, next, replace)
   }

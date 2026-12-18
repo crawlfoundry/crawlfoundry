@@ -47,11 +47,14 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
         page.on('pageerror', (error) => issues.push(error.message))
         const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
         const click = (name: string) => button(name).click()
+        // The sidebar on wide windows, the bottom bar on narrow ones.
+        const nav = (name: string | RegExp) =>
+          page.getByRole('link', { name, exact: true }).locator('visible=true').first().click()
         const openRun = async () => {
           const receipt = page.getByRole('dialog')
           await receipt.getByText(orderId, { exact: true }).waitFor()
           await receipt.getByRole('button', { name: 'Lauf öffnen', exact: true }).click()
-          await page.waitForURL(/#\/lauf\?/)
+          await page.waitForURL((url) => /\/jobs\/\d+$/.test(url.pathname))
         }
         await page.goto(demo.origin)
         await click('Demo öffnen')
@@ -62,19 +65,23 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           await verifyLayout(page, 'Dashboard ' + width)
           if (engine === chromium)
             await page.screenshot({ path: '.agent-work/staging/browser/size-' + width + '.png' })
-          await click('Aufträge')
+          await nav(/^(Alle )?Aufträge$/)
           await page.getByRole('combobox', { name: 'Status' }).selectOption('blocked')
           await page.getByRole('searchbox').fill('garten')
-          const link = page.getByRole('button', { name: /Site Audit.*garten/ }).first()
+          const link = page
+            .getByRole('row', { name: /Site Audit.*garten/ })
+            .getByRole('button', { name: /^Site Audit/ })
+            .first()
           await link.click()
           await openRun()
           assert.ok(!page.url().includes('garten'))
-          await page.getByText(orderId).waitFor()
+          await page.getByRole('heading', { name: /^Prüflauf · / }).waitFor()
+          await page.getByText('Die Berechtigung oder Zuordnung hat sich geändert.').waitFor()
           await verifyLayout(page, 'Run ' + width)
           await click('Zurück zu den Aufträgen')
           assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'blocked')
           assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
-          await click('Dashboard')
+          await nav('Dashboard')
           await page.getByRole('combobox', { name: 'Website filtern' }).selectOption(demo.fixture.b)
           if (width >= 900)
             assert.equal(await page.locator('aside .active-site strong').innerText(), 'garten.example')
@@ -84,11 +91,17 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           await verifyLayout(page, 'Overview ' + width)
           await click('Organisation und Website wechseln')
           await page.getByRole('dialog').getByRole('searchbox').fill('garten')
-          await page.getByRole('dialog').getByRole('button', { name: 'garten.example' }).click()
           await page
-            .getByText('Die Berechtigung oder Zuordnung hat sich geändert.', { exact: false })
-            .waitFor()
-          await click('Dashboard')
+            .getByRole('dialog')
+            .locator('a, button')
+            .filter({ hasText: 'garten.example' })
+            .first()
+            .click()
+          // The reworked overview shows sources, not single runs. The blocked run stays
+          // in the job list above.
+          await page.waitForURL((url) => url.pathname.endsWith('/w/garten-example'))
+          await page.getByRole('heading', { name: 'Übersicht' }).waitFor()
+          await nav('Dashboard')
           await heading.waitFor()
         }
         await button('Hilfe').focus()
@@ -100,9 +113,8 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
         await page.getByRole('dialog').waitFor({ state: 'detached' })
         assert.ok(await button('Hilfe').evaluate((e) => e === document.activeElement))
         if (engine === chromium) {
-          await page.goto(
-            demo.origin + '/#/organisation?org=' + demo.fixture.org + '&ansicht=jobs&status=blocked',
-          )
+          // The job list of the organization moved into "Alle Aufträge".
+          await page.goto(demo.origin + '/jobs?org=' + demo.fixture.org + '&status=blocked')
           await page.getByRole('searchbox').fill('garten')
           await page.route(
             '**/operations/*',
@@ -110,18 +122,20 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
             { times: 1 },
           )
           await page
-            .getByRole('button', { name: /Site Audit.*garten/ })
+            .getByRole('row', { name: /Site Audit.*garten/ })
+            .getByRole('button', { name: /^Site Audit/ })
             .first()
             .click()
           await openRun()
           await click('Erneut versuchen')
-          await page.getByText(orderId).waitFor()
+          await page.getByRole('heading', { name: /^Prüflauf · / }).waitFor()
+          await page.getByText('Die Berechtigung oder Zuordnung hat sich geändert.').waitFor()
           await click('Zurück zu den Aufträgen')
-          await page.getByRole('heading', { name: 'Studio Nord', exact: true }).waitFor()
+          await page.getByRole('heading', { name: 'Alle Aufträge', exact: true }).waitFor()
           assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'blocked')
           assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
           assert.ok(!page.url().includes('garten'))
-          await click('Dashboard')
+          await nav('Dashboard')
         }
         await click('Problem melden')
         const text = await page.getByRole('dialog').locator('pre').innerText()

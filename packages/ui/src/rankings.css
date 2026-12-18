@@ -1040,12 +1040,6 @@ th.rk-vs-pos.own {
 .rk-key.url-2 {
   background: var(--blue);
 }
-dialog:has(.rk-order-list) {
-  width: min(640px, calc(100vw - 28px));
-}
-.rk-order-list {
-  max-height: 60vh;
-}
 .rk-matrix-head {
   gap: 12px;
 }
@@ -1856,5 +1850,262 @@ svg .heat-none {
   }
   .rk-history header > b {
     font-size: 1.1rem;
+  }
+}
+
+/* A column without a value on this page keeps a short head. */
+.rk-col-empty {
+  display: inline-block;
+  max-width: 3.2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  font-weight: 400;
+}
+
+/* Pages: every row one line high, average and distribution in one cell. */
+.rk-spread {
+  align-items: center;
+  gap: 8px;
+}
+.rk-spread > b {
+  flex: none;
+  min-width: 3.4ch;
+  text-align: end;
+}
+.rk-group-table td {
+  height: 46px;
+}
+.rk-group-table .rk-chips {
+  flex-wrap: nowrap;
+}
+.rk-group-table .rk-spread {
+  width: 10.5rem;
+}
+
+/* Search results before element types were stored: one calm state. */
+.rk-serp-later.panel {
+  padding: 0;
+}
+.rk-serp-later .state {
+  min-height: 0;
+  padding-block: 28px;
+}
+.rk-serp-later .state-action .btn b {
+  font-weight: 560;
+  opacity: 0.85;
+}
+.rk-serp-table.bare :is(th, td):first-child {
+  width: 100%;
+}
+
+/* Add keywords: even choices, the keywords of a saved list in a fixed box. */
+.rk-even .segment,
+.rk-depth.segment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.rk-even .segment .btn {
+  justify-content: center;
+}
+.rk-depth.segment .btn.ghost {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  height: auto;
+  padding-block: 5px;
+  line-height: 1.25;
+}
+.rk-depth small {
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--sub);
+}
+.rk-add-list {
+  display: flex;
+  flex-direction: column;
+  height: 15.5rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rk-add-list.empty {
+  align-items: center;
+  justify-content: center;
+  padding: var(--pad);
+  background: var(--inset);
+  text-align: center;
+}
+.rk-add-list ul {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.rk-add-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 4.5rem;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+.rk-add-list li + li {
+  border-top: 1px solid var(--line);
+}
+.rk-add-list li > .rk-num {
+  grid-column: 3;
+  text-align: end;
+}
+.rk-add-list li.tracked .check-control {
+  color: var(--sub);
+}
+.rk-add-mark {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.rk-add-pages {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--line);
+}
+.rk-add-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+}
+.rk-add-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(34px, 1fr);
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.rk-add-facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+}
+.rk-add-facts > div + div {
+  border-top: 1px solid var(--line);
+}
+.rk-add-facts dt {
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.rk-add-facts dd {
+  margin: 0;
+  font-weight: 560;
+}
+.rk-list-save .segment {
+  align-self: start;
+}
+
+/* Measurements: the history button of the head with its dot, runs and their keywords. */
+.btn.rk-runs-button {
+  position: relative;
+}
+.rk-runs-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.rk-runs-dot.amber {
+  --tone: var(--amber);
+}
+.rk-runs-dot.red {
+  --tone: var(--red);
+}
+dialog:has(.rk-runs) {
+  width: min(1000px, calc(100vw - 28px));
+}
+.rk-runs-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  height: min(24rem, 56dvh);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rk-runs-list {
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--line);
+}
+.rk-runs .rk-table :is(th, td):nth-child(2) {
+  width: 1%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rk-runs .rk-table :is(th, td):first-child {
+  padding-inline: 12px 8px;
+}
+.rk-runs .rk-table tr.row-marked > td {
+  background: var(--inset);
+}
+.rk-run-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rk-run-keywords {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.rk-run-keywords > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rk-run-keywords > header > strong {
+  min-width: 0;
+  font-weight: 560;
+}
+.rk-run-keywords > header > .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.rk-run-keywords .rk-order-list {
+  overflow-y: auto;
+}
+.rk-run-keywords .rk-order-list :is(th, td):first-child {
+  width: 100%;
+  white-space: normal;
+}
+.rk-runs-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .rk-runs-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    height: 70dvh;
+  }
+  .rk-runs-list {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
   }
 }

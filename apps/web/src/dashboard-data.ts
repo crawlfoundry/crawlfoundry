@@ -10,7 +10,6 @@ import {
   shiftDay as shift,
   windowDays,
   dailyReadings as sequence,
-  knownTotal as total,
   trafficTotals,
   type DashboardSpan,
   type AnalyticsDay,
@@ -213,19 +212,42 @@ export function searchReading(report: Indicators['search'], period: Period): Rea
   return reading({ kind: 'search', current, previous }, period, report)
 }
 
+const sum = (values: Value[]) => {
+  const known = values.filter((value) => value !== null)
+  return known.length ? known.reduce((total, value) => total + value, 0) : null
+}
+
+// A website counts once it has a figure for the period. Websites report on their
+// own days, so the totals add every website's period and the lines meet by day.
 export function aggregate(rows: Website[], key: 'b' | 'g') {
-  const sources = rows.flatMap((row) => row[key] ?? [])
+  const sources = rows.flatMap((row) => {
+    const value = row[key]
+    return value && (value.values[0] !== null || value.values[1] !== null) ? [value] : []
+  })
   const first = sources[0]
-  const mixed = sources.some((value) => value.from !== first?.from || value.to !== first.to)
+  const from = sources.map((value) => value.from).sort()[0] ?? ''
+  const to =
+    sources
+      .map((value) => value.to)
+      .sort()
+      .at(-1) ?? ''
+  const aligned = sources.every((value) => value.from === from && value.to === to)
+  const size = aligned ? (first?.lines[0].length ?? 0) : windowDays({ from, to })
+  const start = (value: Reading) => (aligned ? 0 : windowDays({ from, to: value.from }) - 1)
   const series = ([0, 1] as const).map((index) => ({
-    value: mixed ? null : total(sources.map((value) => value.values[index])),
-    line: mixed
-      ? []
-      : (first?.lines[index].map((_, i) =>
-          total(sources.map((value) => value.lines[index][i] ?? null)),
-        ) ?? []),
+    value: sum(sources.map((value) => value.values[index])),
+    line: Array.from({ length: size }, (_, i) =>
+      sum(sources.map((value) => value.lines[index][i - start(value)] ?? null)),
+    ),
   }))
-  return { count: sources.length, series, mixed, first, stale: sources.some((value) => value.stale) }
+  const fetched = new Set(sources.map((value) => value.fetchedAt))
+  const period = first && {
+    from,
+    to,
+    fetchedAt: fetched.size === 1 ? first.fetchedAt : null,
+    ...(sources.some((value) => value.limited) ? { limited: true } : {}),
+  }
+  return { count: sources.length, series, period, stale: sources.some((value) => value.stale) }
 }
 
 export function liveWebsite(

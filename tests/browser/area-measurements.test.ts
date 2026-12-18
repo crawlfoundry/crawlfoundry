@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Stored } from '@crawlfoundry/contracts/documents'
 import { areaFixture } from '../area-fixture.ts'
 import { featureClient, ok } from '../features.ts'
+import { daySteps, periodPicker } from './period.ts'
 import { product } from './product.ts'
 
 await test('local tracking imports evidence, shows every point and compares only matching dated locations', async () => {
@@ -80,7 +81,8 @@ await test('local tracking imports evidence, shows every point and compares only
   await page.evaluate(() => window.scrollTo(0, 0))
   await screens('area-measurements')
   const control = (name: string) => page.getByRole('combobox', { name, exact: true })
-  assert.equal(await control('Zeitraum').locator('option').count(), 7)
+  // The period sits in the page head with the six steps of every page.
+  assert.deepEqual(await periodPicker(page).options(), daySteps)
   await control('Entfernung vom Mittelpunkt').selectOption('inner')
   assert.deepEqual(await values(), ['5/5', '3/5', '5/5'])
   assert.equal(await markers.count(), 5)
@@ -101,7 +103,7 @@ await test('local tracking imports evidence, shows every point and compares only
   assert.equal(await markers.count(), 1)
   await control('Keyword').selectOption('Gärtnerei')
   await visible('8/10')
-  await control('Zeitraum').selectOption('7')
+  await periodPicker(page).choose(7)
   await visible('Für einen Vergleich fehlt eine zweite passende Messung.')
   assert.equal(await page.locator('.ar-history tbody tr').count(), 1)
   await page.reload()

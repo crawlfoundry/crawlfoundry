@@ -10,12 +10,7 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import { Badge, Button, Check, Field, Icon, Notice, Segments, Select, Table } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
-import {
-  automationApi,
-  siteAccess,
-  useAutomationCalendar,
-  useOrganizationNotifications,
-} from './automation-api.ts'
+import { automationApi, siteAccess, useAutomationCalendar } from './automation-api.ts'
 import {
   AutoMeter,
   PauseGlyph,
@@ -463,12 +458,10 @@ export function AutomationPlannedView({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [editing, setEditing] = useState<AutomationSchedule | null>(null)
-  const [showNotifs, setShowNotifs] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   // The outcome of a row or bulk action stays at its rows and the action bar.
   const [rowNotes, setRowNotes] = useState<Record<string, { failed: boolean; text: string }>>({})
   const [bulkNote, setBulkNote] = useState<{ failed: boolean; text: string } | null>(null)
-  const [notifError, setNotifError] = useState<string | null>(null)
   const today = localIso(new Date())
 
   const calQuery = useAutomationCalendar({
@@ -478,10 +471,6 @@ export function AutomationPlannedView({
     ...(toolFilter ? { tool: toolFilter } : {}),
     startDate,
   })
-  const notifQuery = useOrganizationNotifications(
-    organization && organizationId ? organizationId : undefined,
-    true,
-  )
 
   const cal = calQuery.data
   const allSchedules = useMemo(() => cal?.schedules ?? [], [cal])
@@ -541,9 +530,6 @@ export function AutomationPlannedView({
   const selectedCents = tableSchedules
     .filter((s) => selectedIds.has(s.id))
     .reduce((sum, s) => sum + (plannedCost.get(s.id)?.cents ?? 0), 0)
-
-  const notifications = notifQuery.data?.items ?? []
-  const unreadCount = notifQuery.data?.unreadCount ?? 0
 
   async function refreshAll() {
     await qc.invalidateQueries({ queryKey: ['automation-calendar'] })
@@ -609,25 +595,6 @@ export function AutomationPlannedView({
         )
     } catch (err) {
       setBulkNote({ failed: true, text: failureText(err) })
-    }
-  }
-
-  async function markAllNotifsRead() {
-    const byWs = new Map<WorkspaceId, string[]>()
-    for (const n of notifications) {
-      if (n.readAt !== null) continue
-      const arr = byWs.get(n.workspaceId) ?? []
-      arr.push(n.id)
-      byWs.set(n.workspaceId, arr)
-    }
-    setNotifError(null)
-    try {
-      for (const [ws, ids] of byWs) {
-        await automationApi.markRead(data.identity.session, siteAccess(data.sites, ws), ws, ids)
-      }
-      await refreshAll()
-    } catch (err) {
-      setNotifError(failureText(err))
     }
   }
 
@@ -953,16 +920,6 @@ export function AutomationPlannedView({
             ]}
             change={setStateFilter}
           />
-          <Button
-            variant="ghost"
-            icon="mail"
-            aria-expanded={showNotifs}
-            onClick={() => setShowNotifs((v) => !v)}
-          >
-            {unreadCount > 0
-              ? t('autoNotificationsUnread', { count: unreadCount })
-              : t('autoNotificationsBell')}
-          </Button>
           <span className="db-total sub">
             {selectedDay
               ? t('autoDayTotal', {
@@ -975,38 +932,6 @@ export function AutomationPlannedView({
                 })}
           </span>
         </div>
-
-        {showNotifs && (
-          <div className="auto-notifs">
-            {notifications.length === 0 ? (
-              <p className="sub">{t('autoNoNotifications')}</p>
-            ) : (
-              <>
-                {notifications.slice(0, 10).map((n) => (
-                  <div key={n.id} className="auto-notif">
-                    {n.readAt === null && <span className="auto-ctl-dot" />}
-                    <b>{n.title}</b>
-                    <span className="sub">{n.message}</span>
-                    <small className="sub">
-                      {n.domain ?? ''} · {displayDate(n.createdAt, locale)}
-                    </small>
-                  </div>
-                ))}
-                <RowNote note={notifError ? { failed: true, text: notifError } : null} />
-                {unreadCount > 0 && (
-                  <Button
-                    variant="link"
-                    onClick={() => {
-                      markAllNotifsRead().catch(() => undefined)
-                    }}
-                  >
-                    {t('autoMarkAllRead')}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-        )}
 
         {tableSchedules.length === 0 ? (
           <div className="auto-empty">

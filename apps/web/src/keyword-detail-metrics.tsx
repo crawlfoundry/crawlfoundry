@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { Bars, Meter, UrlLink } from '@crawlfoundry/ui'
-import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import { Bars, Meter, TimeChart, UrlLink, type SeriesPoint } from '@crawlfoundry/ui'
+import type { Detail, KeywordRow } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import {
   clickRates,
@@ -10,7 +10,7 @@ import {
   rankChange,
   recentDemand,
 } from './keyword-library-data.ts'
-import { Delta, intentKey, Spark } from './keyword-library-table.tsx'
+import { Delta, intentKey } from './keyword-library-table.tsx'
 
 // One figure card: label, the value with its context, one line below. Missing
 // figures show a dash and, in the first card, the purchase.
@@ -19,30 +19,105 @@ function Card({
   value,
   side,
   foot,
+  chart,
 }: {
   label: string
   value: ReactNode
   side?: ReactNode
   foot?: ReactNode
+  chart?: ReactNode
 }) {
   return (
-    <section className="panel kd-card" aria-label={label}>
-      <span className="kd-label">{label}</span>
-      <div className="kd-value">
+    <section className={'panel kp-card' + (chart ? ' charted' : '')} aria-label={label}>
+      <span className="kp-label">{label}</span>
+      <div className="kp-value">
         <strong>{value}</strong>
         {side}
       </div>
-      <div className="kd-foot">{foot}</div>
+      <div className="kp-foot">{foot}</div>
+      {chart && <div className="kp-card-chart">{chart}</div>}
     </section>
   )
+}
+
+// The course of one figure inside its card, with the value of the hovered or
+// focused point. Only drawn from two readings on.
+function CardChart({
+  title,
+  points,
+  display,
+  month = false,
+  reverse = false,
+}: {
+  title: string
+  points: SeriesPoint[]
+  display: (value: number) => string
+  month?: boolean
+  reverse?: boolean
+}) {
+  const { locale } = usePage()
+  if (points.filter((p) => p.value !== null).length < 2) return null
+  const format = (long: boolean) => (date: string) =>
+    new Intl.DateTimeFormat(locale, {
+      ...(month
+        ? { month: long ? 'long' : 'short', ...(long ? { year: 'numeric' } : {}) }
+        : { day: 'numeric', month: 'short', ...(long ? { year: 'numeric' } : {}) }),
+      timeZone: 'UTC',
+    }).format(new Date(date))
+  return (
+    <TimeChart
+      title={title}
+      series={{ label: title, points }}
+      display={display}
+      tick={format(false)}
+      date={format(true)}
+      reverse={reverse}
+      floor={reverse ? 1 : 0}
+      fractional={!reverse}
+      area={!reverse}
+      height={72}
+      legend={false}
+    />
+  )
+}
+const day = (at: number) => new Date(at).toISOString().slice(0, 10)
+// Readings of a figure over time, oldest first, one per day.
+function course<T>(items: T[], at: (item: T) => number, value: (item: T) => number | null) {
+  const byDay = new Map<string, number | null>()
+  for (const item of [...items].sort((a, b) => at(a) - at(b))) byDay.set(day(at(item)), value(item))
+  return [...byDay].map(([date, v]) => ({ date, value: v }))
 }
 
 export function difficultyTone(value: number) {
   return value >= 50 ? 'hard' : value >= 25 ? 'mid' : 'easy'
 }
 
-export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNode }) {
+export function MetricCards({
+  row,
+  data,
+  enrich,
+}: {
+  row: KeywordRow
+  data?: Detail | undefined
+  enrich?: ReactNode
+}) {
   const { t, locale } = usePage()
+  const readings = data?.metricsHistory ?? []
+  const positions = course(
+    data?.history ?? [],
+    (p) => p.observedAt,
+    (p) => p.organic,
+  )
+  const difficulties = course(
+    readings,
+    (r) => r.observedAt,
+    (r) => r.value.difficulty ?? null,
+  )
+  const prices = course(
+    readings,
+    (r) => r.observedAt,
+    (r) => (r.value.cpc ? r.value.cpc.minor / 100 : null),
+  )
   const n = (v: number) => v.toLocaleString(locale)
   const value = row.metrics?.value
   const volume = value?.volume ?? null
@@ -52,16 +127,20 @@ export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNo
   const organic = row.position?.organic ?? null
   const move = rankChange(row)
   const intent = value?.intent ?? null
+  const cpc = value?.cpc
   const tone = difficulty === null ? null : difficultyTone(difficulty)
   return (
-    <div className="kd-cards">
+    <div className="kp-cards">
       <Card
-        label={t('kdMonthlyVolume')}
+        label={t('kpMonthlyVolume')}
         value={volume === null ? '–' : n(volume)}
-        side={
-          trend.length > 1 ? (
-            <Spark values={trend.slice(-12).map((p) => p.volume)} label={t('klDemand')} />
-          ) : null
+        chart={
+          <CardChart
+            title={t('klDemand')}
+            points={recentDemand(trend)}
+            display={(v) => t('kpSearches', { count: Math.round(v).toLocaleString(locale) })}
+            month
+          />
         }
         foot={
           volume === null && enrich ? (
@@ -86,12 +165,19 @@ export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNo
             </>
           )
         }
-        side={tone && <span className={'kd-chip ' + tone}>{t(levelNames[tone])}</span>}
+        side={tone && <span className={'kp-chip ' + tone}>{t(levelNames[tone])}</span>}
+        chart={
+          <CardChart
+            title={t('kwDifficulty')}
+            points={difficulties}
+            display={(v) => Math.round(v) + ' / 100'}
+          />
+        }
         foot={
           tone &&
           difficulty !== null && (
             <>
-              <Meter value={difficulty} className={'kd-meter ' + tone} />
+              <Meter value={difficulty} className={'kp-meter ' + tone} />
               <span className="sub">{t(levelNext[tone])}</span>
             </>
           )
@@ -100,6 +186,14 @@ export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNo
       <Card
         label={t('kwPosition')}
         value={organic ?? '–'}
+        chart={
+          <CardChart
+            title={t('kwPosition')}
+            points={positions}
+            display={(v) => t('kpPositionAt', { rank: Math.round(v) })}
+            reverse
+          />
+        }
         side={
           typeof move === 'number' && move !== 0 ? (
             <span className={'kt-move ' + (move > 0 ? 'up' : 'down')}>
@@ -121,6 +215,15 @@ export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNo
       <Card
         label={t('klCost')}
         value={currency(value?.cpc, locale)}
+        chart={
+          cpc && (
+            <CardChart
+              title={t('klCost')}
+              points={prices}
+              display={(v) => currency({ ...cpc, minor: Math.round(v * 100) }, locale)}
+            />
+          )
+        }
         side={
           intent && (
             <span className={'kt-intent look-' + intentTone[intent]}>{t(intentKey[intent])}</span>
@@ -129,7 +232,7 @@ export function MetricCards({ row, enrich }: { row: KeywordRow; enrich?: ReactNo
         foot={
           value?.competition != null && (
             <>
-              <Meter value={value.competition} className="kd-meter" />
+              <Meter value={value.competition} className="kp-meter" />
               <span className="sub" title={t('kwCompetition') + ' ' + value.competition + ' / 100'}>
                 {t('kwCompetition')}
               </span>
@@ -146,8 +249,8 @@ const intentTone = {
   commercial: 'purple',
   transactional: 'teal',
 } as const
-const levelNames = { easy: 'kdEasy', mid: 'kdMid', hard: 'kdHard' } as const
-const levelNext = { easy: 'kdEasyNext', mid: 'kdMidNext', hard: 'kdHardNext' } as const
+const levelNames = { easy: 'kpEasy', mid: 'kpMid', hard: 'kpHard' } as const
+const levelNext = { easy: 'kpEasyNext', mid: 'kpMidNext', hard: 'kpHardNext' } as const
 
 // Twelve months of demand as bars, the peak month marked.
 export function DemandCard({ row }: { row: KeywordRow }) {
@@ -166,13 +269,13 @@ export function DemandCard({ row }: { row: KeywordRow }) {
     }).format(new Date(date))
   const change = monthChange(row.metrics?.value.trend ?? [])
   return (
-    <section className="panel kd-chart" aria-label={t('klDemand')}>
-      <header className="kd-chart-head">
+    <section className="panel kp-chart" aria-label={t('klDemand')}>
+      <header className="kp-chart-head">
         <h2>{t('klDemand')}</h2>
         {peak && (
-          <span className="kd-chart-end">
+          <span className="kp-chart-end">
             {change !== null && <Delta value={change} />}
-            <span className="sub">{t('kdPeak', { month: month(peak.date) })}</span>
+            <span className="sub">{t('kpPeak', { month: month(peak.date) })}</span>
           </span>
         )}
       </header>
@@ -186,13 +289,13 @@ export function DemandCard({ row }: { row: KeywordRow }) {
             shown: compactNumber(p.value ?? 0, locale),
             title:
               month(p.date, true) +
-              ': ' +
-              (p.value === null ? '–' : t('kdSearches', { count: p.value.toLocaleString(locale) })),
+              ' · ' +
+              (p.value === null ? '–' : t('kpSearches', { count: p.value.toLocaleString(locale) })),
             tone: p === peak ? 'on' : undefined,
           }))}
         />
       ) : (
-        <p className="kd-none">–</p>
+        <p className="kp-none">–</p>
       )}
     </section>
   )
@@ -207,13 +310,13 @@ export function ClickCard({ row }: { row: KeywordRow }) {
   const goal = organic !== null && organic <= 3 ? 1 : 3
   const estimate = estimateClicks(volume, goal)
   return (
-    <section className="panel kd-chart" aria-label={t('klSimulation')}>
-      <header className="kd-chart-head">
+    <section className="panel kp-chart" aria-label={t('klSimulation')}>
+      <header className="kp-chart-head">
         <h2>{t('klSimulation')}</h2>
         {estimate !== null && (
-          <span className="kd-chart-end">
-            <span className="sub">{t('kdGoal', { rank: goal })}</span>
-            <strong>{t('kdAboutClicks', { count: estimate.toLocaleString(locale) })}</strong>
+          <span className="kp-chart-end">
+            <span className="sub">{t('kpGoal', { rank: goal })}</span>
+            <strong>{t('kpAboutClicks', { count: estimate.toLocaleString(locale) })}</strong>
           </span>
         )}
       </header>
@@ -229,17 +332,17 @@ export function ClickCard({ row }: { row: KeywordRow }) {
               value: clicks,
               shown: compactNumber(clicks, locale),
               title:
-                t('kdClicksTitle', {
+                t('kpClicksTitle', {
                   rank,
                   count: clicks.toLocaleString(locale),
                   rate: rate.toLocaleString(locale),
-                }) + (rank === organic ? ' · ' + t('kdCurrent') : ''),
+                }) + (rank === organic ? ' · ' + t('kpCurrent') : ''),
               tone: rank === goal ? 'on' : rank === organic ? 'own' : undefined,
             }
           })}
         />
       ) : (
-        <p className="kd-none">–</p>
+        <p className="kp-none">–</p>
       )}
     </section>
   )

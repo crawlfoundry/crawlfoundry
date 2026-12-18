@@ -85,14 +85,6 @@ export function useTopics({ api, scope }: Discovery, run: RunSummary | undefined
     placeholderData: keepPreviousData,
   })
 }
-export function useFanout({ api, scope }: Discovery, run: RunSummary | undefined, enabled: boolean) {
-  return useQuery({
-    queryKey: [...scope, 'fanout', run?.number, run?.candidates],
-    queryFn: ({ signal }) => api.fanout(run?.number ?? 0, signal),
-    enabled: !!run && enabled,
-    retry: false,
-  })
-}
 export function useModels({ api, scope }: Discovery, enabled: boolean) {
   return useQuery({
     queryKey: [...scope, 'models'],

@@ -147,10 +147,12 @@ export const automationMessages = {
     'Scheduled runs keep checks and rankings current without manual triggers.',
   ],
   autoNoRuns: ['Noch keine geplanten Läufe ausgeführt.', 'No scheduled runs have executed yet.'],
-  autoNoNotifications: [
-    'Noch keine Benachrichtigungen protokolliert.',
-    'No notifications recorded yet.',
+  ntEmpty: ['Keine Meldungen', 'No notifications'],
+  ntUnread: [
+    '{count, plural, one {# ungelesene Meldung} other {# ungelesene Meldungen}}',
+    '{count, plural, one {# unread notification} other {# unread notifications}}',
   ],
+  ntNew: ['Ungelesen:', 'Unread:'],
   autoMarkAllRead: ['Alle als gelesen markieren', 'Mark all read'],
   autoUnreadCount: ['{count} ungelesen', '{count} unread'],
   autoTermCounter: ['Termin {current} von {total}', 'Run {current} of {total}'],
@@ -191,7 +193,6 @@ export const automationMessages = {
   autoMonthly: ['je Monat', 'per month'],
   autoSearchSchedules: ['Zeitplan oder Website', 'Schedule or website'],
   autoAllStates: ['Alle Zustände', 'All states'],
-  autoNotificationsUnread: ['Meldungen ({count})', 'Notifications ({count})'],
   autoListTotal: ['{count} Zeitpläne · {amount} in 4 Wochen', '{count} schedules · {amount} in 4 weeks'],
   autoDayTotal: ['{count} Läufe · {amount} an diesem Tag', '{count} runs · {amount} on this day'],
   autoSelectedTotal: [

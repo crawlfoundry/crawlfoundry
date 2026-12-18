@@ -174,7 +174,10 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   // When the window holds fewer than 12 rows, the bar offers all matches.
   const every = bar.getByRole('button', { name: 'Alle 12 Treffer wählen' })
   if (await every.count()) await every.click()
-  await bar.getByText('12 ausgewählt', { exact: true }).first().waitFor()
+  await bar
+    .getByText(/^(Alle )?12 ausgewählt$/)
+    .first()
+    .waitFor()
   await bar.getByRole('button', { name: 'Status', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Status' }).selectOption({ label: 'In Arbeit' })
   await dialog.getByRole('button', { name: 'Übernehmen', exact: true }).click()
@@ -242,12 +245,27 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await main.getByText('▲1', { exact: true }).first().waitFor()
   assert.equal(await page.getByRole('combobox', { name: 'Zeitraum' }).count(), 0)
   await shoot(page, '09-detail', [1480, 1100, 375])
+  // Every chart tells its value on hover: bars of the year and the card courses.
+  const month = main.getByRole('listitem', { name: /^\S+ 20\d\d · [\d.]+ Suchen$/ }).nth(2)
+  await month.hover()
+  await month.locator('.tone-bar-tip').waitFor()
+  await main.locator('.kp-card-chart').first().waitFor()
+  const course = main.locator('.kp-card-chart input[type=range]').first()
+  const box = await course.boundingBox()
+  assert.ok(box)
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2)
+  await main.locator('.kp-card-chart .monitor-tooltip').first().waitFor()
+  await page.screenshot({
+    path: shots + '09-detail-hover.png',
+    clip: { x: 260, y: 140, width: 1200, height: 440 },
+  })
+  await page.mouse.move(0, 0)
   await page
     .getByRole('radio', { name: 'Google-Ansicht' })
     .or(page.getByRole('button', { name: 'Google-Ansicht', exact: true }))
     .first()
     .click()
-  await main.locator('.kd-google').getByText('▲1', { exact: true }).first().waitFor()
+  await main.locator('.kp-google').getByText('▲1', { exact: true }).first().waitFor()
   await shoot(page, '10-google', [1480, 375])
   await page.setViewportSize({ width: 1568, height: 562 })
   await page.screenshot({ path: shots + '10-google-light-1568x562.png' })
@@ -292,6 +310,26 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
     .click()
   await main.locator('.kb-card').first().waitFor()
   await shoot(page, '07-board')
+  // Own columns: add one at the end, rename a standard one, delete with a target.
+  await main.getByRole('button', { name: 'Spalte hinzufügen' }).click()
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Briefing')
+  await dialog.getByRole('button', { name: 'Farbe Violett' }).click()
+  await dialog.getByRole('button', { name: 'Spalte hinzufügen', exact: true }).click()
+  await main.getByRole('listitem', { name: 'Briefing' }).waitFor()
+  await rail.getByRole('button', { name: /^Briefing\s*0/ }).waitFor()
+  await main.getByRole('button', { name: 'Spalte „In Arbeit“ bearbeiten' }).click()
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Schreiben')
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click()
+  await main.getByRole('listitem', { name: 'Schreiben' }).waitFor()
+  await shoot(page, '07-board-edited', [1480])
+  await main.getByRole('button', { name: 'Spalte „Schreiben“ bearbeiten' }).click()
+  await dialog.getByRole('button', { name: 'Spalte löschen' }).click()
+  await dialog
+    .getByRole('combobox', { name: 'Keywords verschieben nach' })
+    .selectOption({ label: 'Briefing' })
+  await dialog.getByRole('button', { name: 'Löschen und verschieben' }).click()
+  await rail.getByRole('button', { name: /^Briefing\s*12/ }).waitFor()
+  assert.equal(await main.getByRole('listitem', { name: 'Schreiben' }).count(), 0)
   await page
     .getByRole('tab', { name: 'Tabelle' })
     .or(page.getByRole('button', { name: 'Tabelle', exact: true }))
@@ -329,13 +367,51 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   const tall = await fitsWindow(page, 1480, 1300)
   assert.ok(tall > low, 'a taller window shows more rows ' + low + ' / ' + tall)
   await fitsWindow(page, 1480, 900)
+  // Board and matrix with many keywords in a low and a normal window.
+  for (const view of ['Matrix', 'Board'] as const) {
+    await page
+      .getByRole('tab', { name: view })
+      .or(page.getByRole('button', { name: view, exact: true }))
+      .first()
+      .click()
+    await main
+      .locator(view === 'Matrix' ? '.km-plot svg' : '.kb-card')
+      .first()
+      .waitFor()
+    // Every board column has loaded, the backlog with its 1,228 keywords too.
+    if (view === 'Board') await main.locator('.kb-column').first().locator('.kb-card').first().waitFor()
+    for (const [width, height] of [
+      [1568, 562],
+      [1480, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await page.waitForLoadState('networkidle')
+      await verifyLayout(page, view + ' many ' + width)
+      await page.screenshot({
+        path: shots + '11-' + view.toLowerCase() + '-many-' + width + 'x' + height + '.png',
+      })
+    }
+  }
+  await page
+    .getByRole('tab', { name: 'Tabelle' })
+    .or(page.getByRole('button', { name: 'Tabelle', exact: true }))
+    .first()
+    .click()
+  await rows.first().waitFor()
   await main.getByRole('checkbox', { name: 'Seite auswählen' }).check()
   await page.getByRole('button', { name: /Alle 1\.240 Treffer wählen/ }).click()
-  await page
-    .getByRole('region', { name: 'Auswahl' })
-    .getByText('1.240 ausgewählt', { exact: true })
-    .first()
-    .waitFor()
+  const selection = page.getByRole('region', { name: 'Auswahl' })
+  await selection.getByText('Alle 1.240 ausgewählt', { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: 'Auswahl aufheben' }).click()
+  // The check box of the sum row chooses every match across pages, unticking a
+  // row keeps it out as an exception.
+  const everything = main.getByRole('checkbox', { name: 'Alle 1.240 Treffer auswählen' })
+  await everything.check()
+  await selection.getByText('Alle 1.240 ausgewählt', { exact: true }).first().waitFor()
+  await rows.first().getByRole('checkbox').uncheck()
+  await selection.getByText('1.239 von 1.240 ausgewählt', { exact: true }).first().waitFor()
+  assert.equal(await everything.isChecked(), false)
+  await shoot(page, '13-select-all', [1480])
   await page.getByRole('button', { name: 'Auswahl aufheben' }).click()
 
   // Language switch keeps the state and translates the frame.

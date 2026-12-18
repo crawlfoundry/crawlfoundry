@@ -58,11 +58,21 @@ export function SplitBar({
   ] as const
   const content: TipContent = {
     title: names.title,
-    rows: parts.map(([, value, name, tone]) => ({ label: name, value: value.toLocaleString(locale), tone })),
+    rows: parts.map(([, value, name, tone]) => ({
+      label: name,
+      value: value.toLocaleString(locale),
+      tone,
+    })),
   }
   return (
     <span ref={tip.host} className="as-tip-host pf-split-host">
-      <span className="ap-split pf-split" role="img" aria-label={label} tabIndex={0} {...tip.target(content)}>
+      <span
+        className="ap-split pf-split"
+        role="img"
+        aria-label={label}
+        tabIndex={0}
+        {...tip.target(content)}
+      >
         {parts.map(([key, value]) =>
           value ? <span key={key} className={key} style={{ flexGrow: value }} /> : null,
         )}
@@ -106,8 +116,14 @@ export function Scatter({
 }) {
   const [w, h, left, bottom, top, right] = [320, 160, 30, 16, 6, 10]
   const low = (pick: (d: Dot) => number) => (dots.length ? Math.min(...dots.map(pick)) : 0)
-  const xs = niceTicks(Math.max(0, ...dots.map((d) => d.x)), low((d) => d.x))
-  const ys = niceTicks(Math.max(0, ...dots.map((d) => d.y)), low((d) => d.y))
+  const xs = niceTicks(
+    Math.max(0, ...dots.map((d) => d.x)),
+    low((d) => d.x),
+  )
+  const ys = niceTicks(
+    Math.max(0, ...dots.map((d) => d.y)),
+    low((d) => d.y),
+  )
   const [xMin, xMax] = [xs[0]!, xs.at(-1)! > xs[0]! ? xs.at(-1)! : xs[0]! + 1]
   const [yMin, yMax] = [ys[0]!, ys.at(-1)! > ys[0]! ? ys.at(-1)! : ys[0]! + 1]
   const px = (v: number) => left + ((w - left - right) * (v - xMin)) / (xMax - xMin)
@@ -115,54 +131,54 @@ export function Scatter({
   const tip = useTip()
   return (
     <div ref={tip.host} className="as-tip-host pf-scatter-host">
-    <svg className="pf-scatter" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label}>
-      {ys.map((v) => (
-        <g key={'y' + v} className="as-gridline">
-          <line x1={left} x2={w - right} y1={py(v)} y2={py(v)} />
-          <text x={left - 5} y={py(v) + 3} textAnchor="end">
-            {y.format(v)}
+      <svg className="pf-scatter" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label}>
+        {ys.map((v) => (
+          <g key={'y' + v} className="as-gridline">
+            <line x1={left} x2={w - right} y1={py(v)} y2={py(v)} />
+            <text x={left - 5} y={py(v) + 3} textAnchor="end">
+              {y.format(v)}
+            </text>
+          </g>
+        ))}
+        {xs.map((v, i) => (
+          <text
+            key={'x' + v}
+            className="as-axis"
+            x={px(v)}
+            y={h - bottom + 12}
+            textAnchor={i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle'}
+          >
+            {x.format(v)}
           </text>
-        </g>
-      ))}
-      {xs.map((v, i) => (
-        <text
-          key={'x' + v}
-          className="as-axis"
-          x={px(v)}
-          y={h - bottom + 12}
-          textAnchor={i === 0 ? 'start' : i === xs.length - 1 ? 'end' : 'middle'}
-        >
-          {x.format(v)}
-        </text>
-      ))}
-      {dots.map((dot) => {
-        const open = dot.open
-        return (
-          <circle
-            key={dot.key}
-            className={'pf-dot ' + dot.tone + (open ? ' open' : '')}
-            cx={px(dot.x)}
-            cy={py(dot.y)}
-            r="4"
-            tabIndex={0}
-            {...tip.target(dot.tip)}
-            {...(open
-              ? {
-                  role: 'button',
-                  'aria-label': dot.tip.title,
-                  onClick: open,
-                  onKeyDown: (event: KeyboardEvent) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    open()
-                  },
-                }
-              : { 'aria-label': dot.tip.title })}
-          />
-        )
-      })}
-    </svg>
-    <ChartTip tip={tip} />
+        ))}
+        {dots.map((dot) => {
+          const open = dot.open
+          return (
+            <circle
+              key={dot.key}
+              className={'pf-dot ' + dot.tone + (open ? ' open' : '')}
+              cx={px(dot.x)}
+              cy={py(dot.y)}
+              r="4"
+              tabIndex={0}
+              {...tip.target(dot.tip)}
+              {...(open
+                ? {
+                    role: 'button',
+                    'aria-label': dot.tip.title,
+                    onClick: open,
+                    onKeyDown: (event: KeyboardEvent) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      open()
+                    },
+                  }
+                : { 'aria-label': dot.tip.title })}
+            />
+          )
+        })}
+      </svg>
+      <ChartTip tip={tip} />
     </div>
   )
 }
@@ -176,40 +192,50 @@ export function Timeline({ phases, label }: { phases: Phase[]; label: string }) 
   let start = 0
   return (
     <div ref={tip.host} className="as-tip-host">
-    <ul className="pf-timeline" aria-label={label}>
-      {phases.map((phase) => {
-        const left = (100 * start) / total
-        const width = Math.max(phase.value ? 0.8 : 0, (100 * phase.value) / total)
-        start += phase.value
-        return (
-          <li key={phase.key}>
-            <span className="as-label" title={phase.label}>
-              {phase.label}
-            </span>
-            <svg
-              viewBox="0 0 100 8"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-              {...tip.target({
-                title: label,
-                rows: [
-                  {
-                    label: phase.label,
-                    value: duration(phase.value, locale) + ' · ' + Math.round((100 * phase.value) / total) + ' %',
-                    tone: phase.tone,
-                  },
-                ],
-              })}
-            >
-              <rect className="track" width="100" height="8" rx="2" />
-              <rect className={'as-stacked-part ' + phase.tone} x={left} width={width} height="8" rx="2" />
-            </svg>
-            <span className="as-count">{duration(phase.value, locale)}</span>
-          </li>
-        )
-      })}
-    </ul>
-    <ChartTip tip={tip} />
+      <ul className="pf-timeline" aria-label={label}>
+        {phases.map((phase) => {
+          const left = (100 * start) / total
+          const width = Math.max(phase.value ? 0.8 : 0, (100 * phase.value) / total)
+          start += phase.value
+          return (
+            <li key={phase.key}>
+              <span className="as-label" title={phase.label}>
+                {phase.label}
+              </span>
+              <svg
+                viewBox="0 0 100 8"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                {...tip.target({
+                  title: label,
+                  rows: [
+                    {
+                      label: phase.label,
+                      value:
+                        duration(phase.value, locale) +
+                        ' · ' +
+                        Math.round((100 * phase.value) / total) +
+                        ' %',
+                      tone: phase.tone,
+                    },
+                  ],
+                })}
+              >
+                <rect className="track" width="100" height="8" rx="2" />
+                <rect
+                  className={'as-stacked-part ' + phase.tone}
+                  x={left}
+                  width={width}
+                  height="8"
+                  rx="2"
+                />
+              </svg>
+              <span className="as-count">{duration(phase.value, locale)}</span>
+            </li>
+          )
+        })}
+      </ul>
+      <ChartTip tip={tip} />
     </div>
   )
 }

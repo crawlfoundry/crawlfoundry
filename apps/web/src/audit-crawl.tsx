@@ -1,4 +1,4 @@
-import { useSince } from './audit-period.tsx'
+import { PeriodPicker, useSince } from './audit-period.tsx'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AuditId, OperationId } from '@crawlfoundry/contracts/access'
@@ -199,7 +199,7 @@ export function CrawlTrends() {
   ]
   return (
     <div className="as-grid two as-root cr-trends">
-      {cards.map((card) => {
+      {cards.map((card, index) => {
         const level = card.level
         const current = level ? own[level] : card.value(latest)
         const change = level
@@ -218,7 +218,13 @@ export function CrawlTrends() {
         })
         const figure = current === null ? '–' : current.toLocaleString(locale)
         return (
-          <Panel key={card.key} className="as-trend" title={card.label}>
+          <Panel
+            key={card.key}
+            className="as-trend"
+            title={card.label}
+            // The first card carries the period of all four.
+            tools={index === 0 && <PeriodPicker />}
+          >
             <div className="as-trend-figure">
               {card.open && current ? (
                 <Button variant="link" className="as-figure-link" onClick={card.open}>

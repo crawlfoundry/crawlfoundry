@@ -2,29 +2,38 @@ import { useState } from 'react'
 import { Button, Dialog, Field, Select, SelectionBar, type SelectionAction } from '@crawlfoundry/ui'
 import {
   Description,
-  KeywordStatus,
   ListName,
   TagName,
   bulkLimit,
   type BulkFilter,
+  type Filter,
+  type KeywordId,
   type KeywordRow,
+  type Library,
   type ModifyKeywords,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { KeywordOrderButton, type OrderAccess } from './keyword-orders.tsx'
-import { stageLabel } from './keyword-lists-rules.tsx'
+import type { OrderAccess } from './keyword-orders.tsx'
+import { PricedOrder } from './keyword-library-price.tsx'
+import { useStages } from './keyword-library-stages.ts'
+import { ExportKeywords } from './keyword-library-export.tsx'
+import { toEntry } from './keyword-library-data.ts'
+import { useLibrary } from './keyword-library-query.ts'
 
 type Change = ModifyKeywords['change']
 type Form = 'status' | 'tag' | 'list' | 'topic' | 'delete'
 
 // The selection bar of the keyword database: one row at the bottom with the
-// count, "all matches", data purchase with its price dialog and the changes.
+// count, "all matches", data purchase with its price and the changes. With
+// "all" every change goes to the server as the filter minus unticked keywords.
 export function SelectionActions({
   rows,
   all,
+  except,
   total,
+  exportScope,
   filter,
   list,
   manualLists,
@@ -37,7 +46,9 @@ export function SelectionActions({
 }: {
   rows: KeywordRow[]
   all: boolean
+  except: KeywordId[]
   total: number
+  exportScope: { data: Library; filter: Filter } | undefined
   filter: BulkFilter
   list: string | undefined
   manualLists: string[]
@@ -53,19 +64,34 @@ export function SelectionActions({
   const canManage = !!prefs.data?.canManage
   const command = useCommand('kw-selection')
   const [form, open] = useState<Form>()
-  const [stage, setStage] = useState<KeywordStatus>('researched')
+  const stages = useStages()
+  const [picked, setStage] = useState<string>()
+  const stage = picked ?? stages.list[1]?.key ?? 'backlog'
   const [tagAction, setTagAction] = useState<'tag' | 'untag'>('tag')
   const [tag, setTag] = useState('')
   const [target, setTarget] = useState('')
   const [topic, setTopic] = useState('')
   const n = (v: number) => v.toLocaleString(locale)
-  const count = all ? total : rows.length
+  const count = all ? Math.max(0, total - except.length) : rows.length
+  const [exporting, setExporting] = useState(false)
+  // All matches: the keywords without figures, at most one order of 100.
+  const missing = useLibrary(
+    { ...filter, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
+    all && site.canStart && orders.allowed,
+  )
+  const unticked = new Set(except)
+  const toEnrich = all
+    ? (missing.data?.items ?? []).filter((row) => !unticked.has(row.id))
+    : rows.filter((row) => !row.metrics)
+  const enrichable = all ? (missing.data?.total ?? 0) - except.length <= 100 : true
   const listed = list && manualLists.includes(list) ? list : undefined
   function apply(change: Change) {
     command.run(
       () =>
         client.bulkKeywords({
-          selection: all ? { kind: 'filter', filter } : { kind: 'ids', ids: rows.map((r) => r.id) },
+          selection: all
+            ? { kind: 'filter', filter, ...(except.length ? { except } : {}) }
+            : { kind: 'ids', ids: rows.map((r) => r.id) },
           change,
         }),
       (res) => {
@@ -112,6 +138,22 @@ export function SelectionActions({
         ]
       : []),
     {
+      id: 'track',
+      label: t('klBulkTrack'),
+      short: t('kpTrack'),
+      icon: 'target',
+      priority: 3,
+      run: () => apply({ type: 'track', enabled: true }),
+    },
+    {
+      id: 'export',
+      label: t('klExportSelected'),
+      short: t('klExport'),
+      icon: 'download',
+      priority: 4,
+      run: () => setExporting(true),
+    },
+    {
       id: 'topic',
       label: t('klBulkTopic'),
       short: t('klTopic'),
@@ -137,7 +179,13 @@ export function SelectionActions({
     <>
       <SelectionBar
         label={t('klSelection')}
-        count={t('klSelectedCount', { count: n(count) })}
+        count={
+          all
+            ? except.length
+              ? t('klAllSelectedExcept', { count: n(count), total: n(total) })
+              : t('klAllSelected', { count: n(total) })
+            : t('klSelectedCount', { count: n(count) })
+        }
         extra={
           <>
             {!all && total > rows.length && total <= bulkLimit && (
@@ -145,13 +193,8 @@ export function SelectionActions({
                 {t('klSelectAll', { count: n(total) })}
               </Button>
             )}
-            {!all && site.canStart && (
-              <KeywordOrderButton
-                status={orders}
-                rows={rows}
-                tracking={false}
-                disabled={command.pending}
-              />
+            {site.canStart && enrichable && toEnrich.length > 0 && (
+              <PricedOrder status={orders} rows={toEnrich} disabled={command.pending} />
             )}
           </>
         }
@@ -160,7 +203,12 @@ export function SelectionActions({
             {!all && total > rows.length && total <= bulkLimit && (
               <Button variant="link">{t('klSelectAll', { count: n(total) })}</Button>
             )}
-            {!all && site.canStart && <Button icon="refresh">{t('koRequest')}</Button>}
+            {site.canStart && (
+              <span className="kl-priced">
+                <Button icon="refresh">{t('koRequest')}</Button>
+                <span className="kl-price">{t('klPriceAbout', { price: '0,00 €' })}</span>
+              </span>
+            )}
           </>
         }
         actions={actions}
@@ -168,6 +216,15 @@ export function SelectionActions({
         closeLabel={t('klSelectionClear')}
         moreLabel={t('klMore')}
       />
+      {exporting && (
+        <ExportKeywords
+          rows={all ? [] : rows.map(toEntry)}
+          tracking={false}
+          selection
+          scope={all ? exportScope : undefined}
+          auto={{ except: unticked, close: () => setExporting(false) }}
+        />
+      )}
       {form && (
         <Dialog
           title={actions.find((a) => a.id === form)?.label ?? ''}
@@ -198,12 +255,7 @@ export function SelectionActions({
           >
             <p className="sub">{t('klAppliesTo', { count: n(count) })}</p>
             {form === 'status' && (
-              <Select
-                label={t('klStage')}
-                value={stage}
-                options={KeywordStatus.options.map((s) => ({ value: s, label: t(stageLabel[s]) }))}
-                change={setStage}
-              />
+              <Select label={t('klStage')} value={stage} options={stages.options} change={setStage} />
             )}
             {form === 'tag' && (
               <>

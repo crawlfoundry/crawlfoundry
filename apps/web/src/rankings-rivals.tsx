@@ -1,18 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Icon, Loading, Notice, Table, TableFilters, type FilterValues } from '@crawlfoundry/ui'
 import {
-  Button,
-  Dialog,
-  Field,
-  Icon,
-  Loading,
-  Notice,
-  Table,
-  TableFilters,
-  type FilterValues,
-} from '@crawlfoundry/ui'
-import {
-  competitorHost,
   type CompetitorHeatmap,
   type CompetitorOverlap,
   type Relation,
@@ -22,6 +11,7 @@ import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { CompetitorCard } from './rankings-cards.tsx'
+import { CompetitorPool, usePoolSuggestions } from './competitor-pool.tsx'
 import {
   listPageSize,
   manyAddress,
@@ -41,10 +31,11 @@ type Overlap = CompetitorOverlap['items'][number]
 type Matrix = CompetitorHeatmap['rows'][number]
 
 // Competitors (W1): every competitor over time, how often each is ahead of or
-// behind the own site, domains found in the result lists to follow, and the
-// matrix keyword x domain of the fixed competitors.
+// behind the own site, the competitor pool shared with the competitor analysis
+// (confirmed hosts are the fixed competitors), and the matrix keyword x domain
+// of the fixed competitors.
 export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
-  const { t } = usePage()
+  const { t, site } = usePage()
   const queries = useQueryClient()
   const timeline = useCompetitorTimeline(r, 5)
   const overlap = useOverlap(r)
@@ -54,8 +45,8 @@ export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
     queryFn: ({ signal }) => r.api.fixedCompetitors(signal),
     retry: false,
   })
+  const suggested = usePoolSuggestions()
   const [busy, setBusy] = useState(false)
-  const [adding, setAdding] = useState(false)
   const [problem, setProblem] = useState<unknown>()
   const canManage = fixed.data?.canManage === true
   const fixedHosts = new Set(fixed.data?.items.map((i) => i.host) ?? [])
@@ -66,6 +57,7 @@ export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
     try {
       queries.setQueryData(key, await work())
       await queries.invalidateQueries({ queryKey: r.scope })
+      await queries.invalidateQueries({ queryKey: ['competitor-pool', site.workspaceId] })
       return true
     } catch (error) {
       setProblem(error)
@@ -79,32 +71,29 @@ export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
   }
   const items = overlap.data?.items ?? []
   const ahead = items.filter((i) => fixedHosts.has(i.host))
-  const found = items.filter((i) => !fixedHosts.has(i.host)).slice(0, 6)
+  const found = items.filter((i) => !fixedHosts.has(i.host) && suggested.has(i.host)).slice(0, 6)
   return (
     <>
-      <div className="rk-cards">
+      <div className="rk-cards cp-two">
         <CompetitorCard r={r} metric="visibility" data={timeline.data} />
         <AheadCard
           items={ahead}
           suggestions={canManage && room ? found.slice(0, Math.max(0, 5 - ahead.length)) : []}
           loading={!overlap.data && !overlap.isError}
           canManage={canManage}
-          room={room}
           busy={busy}
-          add={() => setAdding(true)}
           follow={follow}
           remove={(host) => {
             change(() => r.api.removeCompetitor({ domain: host })).catch(() => undefined)
           }}
         />
-        <FoundCard
-          items={found}
-          loading={!overlap.data && !overlap.isError}
-          canFollow={canManage && room}
-          busy={busy}
-          follow={follow}
-        />
       </div>
+      <CompetitorPool
+        source="tracking"
+        changed={() => {
+          queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
+        }}
+      />
       {problem !== undefined && (
         <Notice
           alert
@@ -120,17 +109,6 @@ export function RankingRivals({ r, fit }: { r: Rankings; fit: Fit }) {
         busy={busy}
         follow={follow}
       />
-      {adding && (
-        <AddRival
-          busy={busy}
-          close={() => setAdding(false)}
-          add={(host, label) => {
-            change(() => r.api.addCompetitor({ domain: host, label }))
-              .then((done) => done && setAdding(false))
-              .catch(() => undefined)
-          }}
-        />
-      )}
     </>
   )
 }
@@ -143,9 +121,7 @@ function AheadCard({
   suggestions,
   loading,
   canManage,
-  room,
   busy,
-  add,
   follow,
   remove,
 }: {
@@ -153,9 +129,7 @@ function AheadCard({
   suggestions: Overlap[]
   loading: boolean
   canManage: boolean
-  room: boolean
   busy: boolean
-  add: () => void
   follow: (host: string) => void
   remove: (host: string) => void
 }) {
@@ -183,16 +157,6 @@ function AheadCard({
           {t('rkAheadThem')}
           <i className="rk-key behind" aria-hidden="true" />
           {t('rkAheadUs')}
-          {canManage && room && (
-            <Button
-              variant="ghost"
-              icon="plus"
-              className="icon-only"
-              aria-label={t('rkFixedAdd')}
-              title={t('rkFixedAdd')}
-              onClick={add}
-            />
-          )}
         </span>
       </header>
       {loading ? (
@@ -240,83 +204,6 @@ function AheadCard({
         </ul>
       ) : (
         <p className="sub rk-empty-list">{t('rkFixedNone')}</p>
-      )}
-    </section>
-  )
-}
-
-// Other domains in the result lists of the same keywords, to follow with one click.
-function FoundCard({
-  items,
-  loading,
-  canFollow,
-  busy,
-  follow,
-}: {
-  items: Overlap[]
-  loading: boolean
-  canFollow: boolean
-  busy: boolean
-  follow: (host: string) => void
-}) {
-  const { t, locale } = usePage()
-  const n = (v: number) => v.toLocaleString(locale)
-  const most = Math.max(1, ...items.map((i) => i.shared))
-  return (
-    <section className="panel rk-card rk-found">
-      <header className="panel-title">
-        <h2>{t('rkFoundTitle')}</h2>
-        <span className="sub">{t('rkFoundSub')}</span>
-      </header>
-      {loading ? (
-        <Loading label={t('loading')} />
-      ) : items.length ? (
-        <div className="rk-found-table">
-          <Table caption={t('rkFoundTitle')}>
-            <thead>
-              <tr>
-                <th scope="col">{t('rkHost')}</th>
-                <th scope="col">{t('rkShared')}</th>
-                <th scope="col" className="number">
-                  {t('rkTop10')}
-                </th>
-                <th scope="col">
-                  <span className="sr">{t('rkFollow')}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.host}>
-                  <th scope="row">
-                    <bdi className="rk-truncate">{item.host}</bdi>
-                  </th>
-                  <td>
-                    <span className="rk-found-bar">
-                      <Bar parts={[{ value: (100 * item.shared) / most, className: 'shared' }]} />
-                      <b className="rk-num">{n(item.shared)}</b>
-                    </span>
-                  </td>
-                  <td className="number">{n(item.top10)}</td>
-                  <td className="number">
-                    {canFollow && (
-                      <Button
-                        icon="plus"
-                        className="icon-only"
-                        disabled={busy}
-                        aria-label={t('rkFollowHost', { host: item.host })}
-                        title={t('rkFollowHost', { host: item.host })}
-                        onClick={() => follow(item.host)}
-                      />
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-      ) : (
-        <p className="sub rk-empty-list">{t('rkFoundNone')}</p>
       )}
     </section>
   )
@@ -604,54 +491,5 @@ function RivalMatrix({
         </div>
       )}
     </section>
-  )
-}
-
-function AddRival({
-  busy,
-  close,
-  add,
-}: {
-  busy: boolean
-  close: () => void
-  add: (host: string, label: string | null) => void
-}) {
-  const { t } = usePage()
-  const [domain, setDomain] = useState('')
-  const [label, setLabel] = useState('')
-  return (
-    <Dialog title={t('rkFixedTitle')} close={close} closeLabel={t('close')}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const host = competitorHost(domain.trim())
-          if (host) add(host, label.trim() || null)
-        }}
-      >
-        <Field
-          type="text"
-          label={t('rkFixedDomain')}
-          placeholder="beispiel.de"
-          value={domain}
-          change={setDomain}
-          maxLength={253}
-        />
-        <Field
-          type="text"
-          label={t('rkFixedLabel')}
-          optional
-          value={label}
-          change={setLabel}
-          maxLength={80}
-        />
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" icon="plus" disabled={busy || !domain.trim()}>
-            {t('rkFixedAdd')}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   )
 }

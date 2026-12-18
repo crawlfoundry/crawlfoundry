@@ -1,9 +1,20 @@
 import { useState, type ReactNode } from 'react'
 import { Button, Dialog, Icon, type Tone } from './index.tsx'
 
+export type TextOp = 'contains' | 'excludes' | 'starts' | 'exact'
 export type FilterField =
-  | { id: string; label: string; kind: 'text'; negate?: boolean }
-  | { id: string; label: string; kind: 'range'; min?: number; max?: number }
+  // ops: the offered comparisons in their order, "contains" and "excludes" by default.
+  | { id: string; label: string; kind: 'text'; negate?: boolean; ops?: TextOp[] }
+  // unit: shown behind both inputs and in the tag ("€"). step: input step.
+  | {
+      id: string
+      label: string
+      kind: 'range'
+      min?: number
+      max?: number
+      unit?: string
+      step?: number
+    }
   | {
       id: string
       label: string
@@ -11,9 +22,11 @@ export type FilterField =
       // count: matches of the value under the other filters (facets), when known.
       options: { value: string; label: string; count?: number }[]
       multiple?: boolean
+      // Toggle chips with their counts instead of a list of checkboxes.
+      chips?: boolean
     }
 export type FilterValue =
-  | { kind: 'text'; op: 'contains' | 'excludes'; text: string }
+  | { kind: 'text'; op: TextOp; text: string }
   | { kind: 'range'; from: number | null; to: number | null }
   | { kind: 'choice'; values: string[] }
 export type FilterValues = Record<string, FilterValue>
@@ -30,6 +43,10 @@ export type TableFilterText = {
   matches: (n: number) => string
   contains: string
   excludes: string
+  starts?: string
+  exact?: string
+  // Label of the button that stands for the tags that do not fit ("+2").
+  more?: (n: number) => string
   from: string
   to: string
   views: string
@@ -50,9 +67,16 @@ const active = (value: FilterValue | undefined) =>
       ? value.from !== null || value.to !== null
       : value.values.length > 0)
 
+const opText = (op: TextOp, text: TableFilterText) =>
+  op === 'excludes'
+    ? text.excludes
+    : op === 'starts'
+      ? (text.starts ?? text.contains)
+      : op === 'exact'
+        ? (text.exact ?? text.contains)
+        : text.contains
 function tagText(field: FilterField, value: FilterValue, text: TableFilterText) {
-  if (value.kind === 'text')
-    return `${field.label} ${value.op === 'excludes' ? text.excludes : text.contains} „${value.text}“`
+  if (value.kind === 'text') return `${field.label} ${opText(value.op, text)} „${value.text}“`
   if (value.kind === 'range') {
     const { from, to } = value
     const range =
@@ -61,7 +85,8 @@ function tagText(field: FilterField, value: FilterValue, text: TableFilterText) 
         : from !== null
           ? `≥ ${text.format(from)}`
           : `≤ ${text.format(to ?? 0)}`
-    return `${field.label} ${range}`
+    const unit = field.kind === 'range' && field.unit ? ' ' + field.unit : ''
+    return `${field.label} ${range}${unit}`
   }
   const labels =
     field.kind === 'choice'
@@ -87,6 +112,8 @@ export function TableFilters({
   views,
   text,
   compact = false,
+  inlineTags = 0,
+  wide = false,
 }: {
   lead?: ReactNode
   end?: ReactNode
@@ -106,6 +133,11 @@ export function TableFilters({
   text: TableFilterText
   // One tight row: saved views as an icon, labels fold away when space runs out.
   compact?: boolean
+  // This many active conditions stand as removable tags inside the one tool
+  // row, the rest behind a "+n" button that opens the dialog. No second row.
+  inlineTags?: number
+  // The dialog lays its conditions out in two columns.
+  wide?: boolean
 }) {
   const [open, setOpen] = useState<'filter' | 'views'>()
   const shown = fields.filter((f) => active(values[f.id]))
@@ -130,6 +162,37 @@ export function TableFilters({
             </Button>
           ))}
         </span>
+        {inlineTags > 0 && shown.length > 0 && (
+          <span className="table-tags inline" role="group" aria-label={text.filter}>
+            {shown.slice(0, inlineTags).map((field) => {
+              const label = tagText(field, values[field.id]!, text)
+              return (
+                <span className="table-tag" key={field.id} title={label}>
+                  <bdi>{label}</bdi>
+                  <Button
+                    variant="ghost"
+                    icon="close"
+                    aria-label={text.remove(label)}
+                    title={text.remove(label)}
+                    onClick={() => change(without(field.id))}
+                  />
+                </span>
+              )
+            })}
+            {shown.length > inlineTags && (
+              <Button
+                variant="ghost"
+                className="table-tag-more"
+                aria-haspopup="dialog"
+                aria-label={text.more?.(shown.length - inlineTags)}
+                title={text.more?.(shown.length - inlineTags)}
+                onClick={() => setOpen('filter')}
+              >
+                +{shown.length - inlineTags}
+              </Button>
+            )}
+          </span>
+        )}
         <span className="table-filter-end">
           <Button
             icon="filter"
@@ -155,7 +218,7 @@ export function TableFilters({
           {end}
         </span>
       </div>
-      {shown.length > 0 && (
+      {inlineTags === 0 && shown.length > 0 && (
         <div className="table-tags" role="group" aria-label={text.filter}>
           {shown.map((field) => {
             const label = tagText(field, values[field.id]!, text)
@@ -183,6 +246,7 @@ export function TableFilters({
           fields={fields}
           values={values}
           text={text}
+          wide={wide}
           close={() => setOpen(undefined)}
           apply={(next) => {
             setOpen(undefined)
@@ -201,12 +265,14 @@ function FilterDialog({
   fields,
   values,
   text,
+  wide,
   close,
   apply,
 }: {
   fields: FilterField[]
   values: FilterValues
   text: TableFilterText
+  wide: boolean
   close: () => void
   apply: (values: FilterValues) => void
 }) {
@@ -219,7 +285,7 @@ function FilterDialog({
   return (
     <Dialog title={text.filter} close={close} closeLabel={text.close} dismissible>
       <form
-        className="table-filter-form"
+        className={'table-filter-form' + (wide ? ' wide' : '')}
         onSubmit={(e) => {
           e.preventDefault()
           apply(Object.fromEntries(Object.entries(draft).filter(([, v]) => active(v))))
@@ -233,7 +299,7 @@ function FilterDialog({
                 ? value
                 : { kind: 'text' as const, op: 'contains' as const, text: '' }
             return (
-              <fieldset key={field.id} className="table-filter-field">
+              <fieldset key={field.id} className="table-filter-field text">
                 <legend>{field.label}</legend>
                 <span className="table-filter-inline">
                   {field.negate !== false ? (
@@ -241,15 +307,16 @@ function FilterDialog({
                       <span className="sr">{field.label}</span>
                       <select
                         value={current.op}
-                        onChange={(e) =>
-                          set(field.id, {
-                            ...current,
-                            op: e.currentTarget.value === 'excludes' ? 'excludes' : 'contains',
-                          })
-                        }
+                        onChange={(e) => {
+                          const op = textOps.find((o) => o === e.currentTarget.value)
+                          set(field.id, { ...current, op: op ?? 'contains' })
+                        }}
                       >
-                        <option value="contains">{text.contains}</option>
-                        <option value="excludes">{text.excludes}</option>
+                        {(field.ops ?? defaultOps).map((op) => (
+                          <option key={op} value={op}>
+                            {opText(op, text)}
+                          </option>
+                        ))}
                       </select>
                       <Icon name="expand" />
                     </label>
@@ -273,22 +340,28 @@ function FilterDialog({
             const current =
               value?.kind === 'range' ? value : { kind: 'range' as const, from: null, to: null }
             return (
-              <fieldset key={field.id} className="table-filter-field">
+              <fieldset key={field.id} className="table-filter-field range">
                 <legend>{field.label}</legend>
                 <span className="table-filter-inline">
                   {(['from', 'to'] as const).map((end) => (
-                    <label key={end} className="field text">
+                    <label key={end} className={'field text' + (field.unit ? ' unit' : '')}>
                       <span className="sub">{text[end]}</span>
                       <input
                         type="number"
                         inputMode="decimal"
                         min={field.min}
                         max={field.max}
+                        step={field.step}
                         value={current[end] ?? ''}
                         onChange={(e) =>
                           set(field.id, { ...current, [end]: number(e.currentTarget.value) })
                         }
                       />
+                      {field.unit && (
+                        <span className="table-filter-unit" aria-hidden="true">
+                          {field.unit}
+                        </span>
+                      )}
                     </label>
                   ))}
                 </span>
@@ -297,11 +370,14 @@ function FilterDialog({
           }
           const chosen = value?.kind === 'choice' ? value.values : []
           return (
-            <fieldset key={field.id} className="table-filter-field">
+            <fieldset key={field.id} className="table-filter-field choice">
               <legend>{field.label}</legend>
-              <span className="table-filter-choices">
+              <span className={'table-filter-choices' + (field.chips ? ' chips' : '')}>
                 {field.options.map((option) => (
-                  <label key={option.value} className="check-control table-choice">
+                  <label
+                    key={option.value}
+                    className={field.chips ? 'table-choice-chip' : 'check-control table-choice'}
+                  >
                     <input
                       type="checkbox"
                       checked={chosen.includes(option.value)}
@@ -337,6 +413,9 @@ function FilterDialog({
     </Dialog>
   )
 }
+
+const textOps: readonly TextOp[] = ['contains', 'excludes', 'starts', 'exact']
+const defaultOps: readonly TextOp[] = ['contains', 'excludes']
 
 function ViewsDialog({
   views,

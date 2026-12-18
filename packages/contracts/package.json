@@ -38,6 +38,7 @@
     "./keyword-discovery": "./src/keyword-discovery.ts",
     "./keywords": "./src/keywords.ts",
     "./rankings": "./src/rankings.ts",
+    "./competitors": "./src/competitors.ts",
     "./reader": "./src/reader.ts",
     "./network": "./src/network.ts",
     "./lab": "./src/lab.ts",

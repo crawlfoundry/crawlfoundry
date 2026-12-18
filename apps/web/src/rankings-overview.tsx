@@ -30,11 +30,14 @@ type Point = RankingTimeline['points'][number]
 export function Overview({
   r,
   summary,
+  depth,
   open,
   openKeyword,
 }: {
   r: Rankings
   summary: RankingSummary
+  // The depth of the newest measurement, for what "not ranking" means.
+  depth: number
   open: (rows: RankingRow[], index: number) => void
   openKeyword: (keyword: { id: string; phrase: string }) => void
 }) {
@@ -55,7 +58,7 @@ export function Overview({
     })
   return (
     <>
-      <Histories r={r} summary={summary} points={points} loading={!timeline.data} />
+      <Histories r={r} summary={summary} depth={depth} points={points} loading={!timeline.data} />
       <div className="rk-cards rk-ov-row">
         <Distribution r={r} points={points} loading={!timeline.data} pick={keywordsTab} />
         <Demand summary={summary} />
@@ -111,17 +114,21 @@ type History = {
   reverse?: boolean
   floor?: number
   sub?: string
+  // What the figure counts, as the title of its name.
+  hint?: string
 }
 
 // Six small histories on one grid, one hovered day for all of them.
 function Histories({
   r,
   summary,
+  depth,
   points,
   loading,
 }: {
   r: Rankings
   summary: RankingSummary
+  depth: number
   points: Point[]
   loading: boolean
 }) {
@@ -194,6 +201,7 @@ function Histories({
       better: -1,
       digits: 0,
       sub: t('rkOfMeasured', { count: now.measured }),
+      hint: t('rkNotFoundHint', { depth }),
     },
   ]
   const tick = dayLabel(locale, r.range === '12m' || r.range === '16m')
@@ -211,7 +219,7 @@ function Histories({
         return (
           <div key={item.id} className="rk-history">
             <header>
-              <span className="rk-history-name">
+              <span className="rk-history-name" title={item.hint}>
                 <span>{t(item.label)}</span>
                 <span className="sub">{day ? tick(day.day) : item.sub}</span>
               </span>

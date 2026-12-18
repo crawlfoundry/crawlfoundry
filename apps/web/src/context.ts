@@ -64,9 +64,11 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   linkSample: z.literal('alpenrad').optional().catch(undefined),
+  // Each page maps the value to its own steps (period.ts): 28 and 84 days, or the
+  // calendar months of the stored reports.
   zeit: z.preprocess(
-    (v) => (v === 'all' || v === '28' || v === 28 ? '30' : typeof v === 'number' ? String(v) : v),
-    z.enum(['7', '28', '30', '60', '90', '180', '365', '480', 'all']).optional().catch(undefined),
+    (v) => (v === 'all' ? '30' : typeof v === 'number' ? String(v) : v),
+    z.enum(['7', '28', '30', '60', '84', '90', '180', '365', '480', 'all']).optional().catch(undefined),
   ),
   auditLens: z
     .enum(['index', 'content', 'links', 'structure', 'issues', 'technical', 'directory'])
@@ -209,13 +211,16 @@ export const searchSchema = z.object({
     .regex(/^[a-z_,]{1,200}$/)
     .optional()
     .catch(undefined),
+  // One or several topics of the run, comma separated.
   kwTopic: z
     .string()
-    .regex(/^[0-9a-f]{16}$/)
+    .regex(/^[0-9a-f]{16}(,[0-9a-f]{16}){0,19}$/)
     .optional()
     .catch(undefined),
   kwWord: z.string().max(20).optional().catch(undefined),
-  kwShow: z.enum(['new', 'questions', 'easy', 'volume']).optional().catch(undefined),
+  kwShow: z.enum(['new', 'questions', 'ai', 'easy', 'volume']).optional().catch(undefined),
+  // How kwText compares: the phrase begins with it or equals it. Else it contains it.
+  kwMatch: z.enum(['starts', 'exact']).optional().catch(undefined),
   // Only the rows one purchase delivered.
   kwOrder: z.uuid().toLowerCase().optional().catch(undefined),
   // AI searches: chosen model and prompt columns by their position.

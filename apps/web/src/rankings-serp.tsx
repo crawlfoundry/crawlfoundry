@@ -1,12 +1,20 @@
 import { Fragment, type ReactNode } from 'react'
-import { Button, DataTable, Icon, Loading, type Column } from '@crawlfoundry/ui'
+import { Button, DataTable, Icon, Loading, State, type Column } from '@crawlfoundry/ui'
 import type { SerpKeywords, SerpOverview, SerpType } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { listPageSize, sizeAddress, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
+import {
+  exportQuery,
+  listPageSize,
+  sizeAddress,
+  tableQuery,
+  type Fit,
+  type Rankings,
+} from './rankings-data.ts'
 import { useSerp, useSerpKeywords } from './rankings-depth.ts'
 import { Bar } from './rankings-heatmap.tsx'
 import { serpIcon, serpLabel, serpShort } from './rankings-serp-types.ts'
+import { priceText, useMeasurePrice, type Measure } from './rankings-measure.tsx'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
 import type { Label } from './messages.ts'
 
@@ -21,10 +29,13 @@ const owned: [Item['owners'][number]['feature'], SerpType, Label][] = [
 
 // Search results (F1, kept lean): which features the result pages show and
 // how often the own site is in them, who appears, what changed, and the
-// keywords with the feature columns only.
-export function RankingSerp({ r, fit }: { r: Rankings; fit: Fit }) {
+// keywords with the feature columns only. Measurements from before element
+// types were stored show one calm state with the next measurement instead.
+export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure; fit: Fit }) {
   const { t, locale, search, go, path } = usePage()
   const query = { ...tableQuery(r, search), pageSize: search.rkSize ?? fit.rows ?? listPageSize }
+  // Every keyword of the head's selection, as the head measures it.
+  const everything = exportQuery(tableQuery(r, {}))
   const overview = useSerp(r, query)
   const changes = useSerpKeywords(r, { ...query, page: 1 }, { changed: true, pageSize: 25 })
   const list = useSerpKeywords(r, query, {
@@ -42,6 +53,13 @@ export function RankingSerp({ r, fit }: { r: Rankings; fit: Fit }) {
   const data = overview.data
   const features = data?.features.toSorted((a, b) => b.share - a.share).slice(0, 13) ?? []
   const byType = new Map(data?.features.map((f) => [f.type, f]) ?? [])
+  // No measurement of the selection carries element types yet.
+  const bare = !!data && data.analyzed === 0
+  const price = useMeasurePrice(
+    r,
+    bare ? { selection: { query: everything } } : undefined,
+    measure.allowed,
+  )
   return (
     <>
       {overview.isError ? (
@@ -51,6 +69,26 @@ export function RankingSerp({ r, fit }: { r: Rankings; fit: Fit }) {
             overview.refetch().catch(() => undefined)
           }}
         />
+      ) : bare ? (
+        <section className="panel rk-serp-later">
+          <State
+            icon="layers"
+            title={t('rkSerpLater')}
+            description={t('rkSerpLaterText')}
+            action={
+              measure.allowed && (
+                <Button
+                  icon={measure.busy || measure.progress ? 'loading' : 'refresh'}
+                  disabled={measure.busy || !!measure.progress}
+                  onClick={() => measure.start.query(everything)}
+                >
+                  {t('rkSerpMeasure')}
+                  {price !== undefined && <b className="rk-num">{priceText(price, locale, t)}</b>}
+                </Button>
+              )
+            }
+          />
+        </section>
       ) : (
         <div className="rk-cards">
           <section className="panel rk-card rk-landscape">
@@ -142,7 +180,7 @@ export function RankingSerp({ r, fit }: { r: Rankings; fit: Fit }) {
             </span>
           </div>
         </div>
-        <SerpTable data={list.data} error={list.error} retry={() => list.refetch()} />
+        <SerpTable data={list.data} bare={bare} error={list.error} retry={() => list.refetch()} />
       </section>
     </>
   )
@@ -348,10 +386,13 @@ const posClass = (p: number) =>
 
 function SerpTable({
   data,
+  bare,
   error,
   retry,
 }: {
   data: SerpKeywords | undefined
+  // Nothing stored yet: the feature columns would be empty in every row.
+  bare: boolean
   error: unknown
   retry: () => unknown
 }) {
@@ -364,7 +405,9 @@ function SerpTable({
     const hosts = item.owners.find((o) => o.feature === kind)?.hosts ?? []
     return hosts.length ? serpLabel(type, t) + ' · ' + hosts.join(' · ') : undefined
   }
-  const columns: Column<Item>[] = [
+  const appears = (data?.items ?? []).some((item) => ownTypes(item).length > 0)
+  const hidden = bare ? ['types', 'net', ...(appears ? [] : ['own'])] : []
+  const all: Column<Item>[] = [
     {
       id: 'phrase',
       title: t('rkKeyword'),
@@ -408,8 +451,8 @@ function SerpTable({
       display: (item) => {
         if (item.types === null)
           return (
-            <span className="sub" title={t('rkSerpUnknownRow')}>
-              {t('rkSerpNotStored')}
+            <span className="rk-nil" title={t('rkSerpUnknownRow')}>
+              –<span className="sr">{t('rkSerpUnknownRow')}</span>
             </span>
           )
         const mine = new Set(ownTypes(item).map(([, type]) => type))
@@ -452,6 +495,7 @@ function SerpTable({
       display: (item) => <span className="sub rk-num">{shortDay(item.measuredAt, locale)}</span>,
     },
   ]
+  const columns = all.filter((column) => !hidden.includes(column.id))
   if (error)
     return (
       <LoadProblem
@@ -464,7 +508,7 @@ function SerpTable({
   if (!data) return <Loading label={t('loading')} />
   return (
     <>
-      <div className="rk-serp-table">
+      <div className={'rk-serp-table' + (bare ? ' bare' : '')}>
         <DataTable
           caption={t('rkSerpCaption')}
           rows={data.items}

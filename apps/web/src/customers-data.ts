@@ -175,12 +175,12 @@ export function measurement(rows: SiteRow[], source: MetricSource) {
   const included = rows.filter(
     (row) => row[source] && !row[source].stale && row[source].values.some((v) => v !== null),
   )
-  const { first, mixed, count, series } = aggregate(included, source)
+  const { period, count, series } = aggregate(included, source)
   const readings = included.flatMap((row) => row[source] ?? [])
   const values: Reading['values'] = [null, null, null, null]
   const changes: Reading['values'] = [null, null, null, null]
   const partial = source === 'g' && included.some((row) => row.partial)
-  if (first && !mixed) {
+  if (period) {
     values[0] = series[0]?.value ?? null
     values[1] = series[1]?.value ?? null
     const prior = readings.map((row) => row.previous ?? ([null, null, null, null] as Reading['values']))
@@ -199,7 +199,7 @@ export function measurement(rows: SiteRow[], source: MetricSource) {
       changes[3] = position !== null && values[3] !== null ? position - values[3] : null
     }
   }
-  return { count, first, mixed, partial, values, changes }
+  return { count, period, partial, values, changes }
 }
 
 export const jobFields = ['active', 'attention', 'done'] as const

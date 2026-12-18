@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Badge, Button, Icon, Panel } from '@crawlfoundry/ui'
 import type { Comparison } from '@crawlfoundry/contracts/keywords'
 import { overlaps } from './domains-data.ts'
+import { usePoolHidden } from './competitor-pool.tsx'
+import { poolHost } from '@crawlfoundry/contracts/competitors'
 import { displayDate, usePage } from './context.ts'
 
 export function Suggestions({
@@ -60,8 +62,10 @@ export function Discover({
   add: (domain: string) => void
 }) {
   const { t, site, locale, openSite } = usePage()
+  // Hosts hidden in the competitor pool stay out of every suggestion.
+  const hidden = usePoolHidden()
   const suggestions = data.suggestions
-    .filter((v) => !overlaps(v.domain, targets))
+    .filter((v) => !overlaps(v.domain, targets) && !hidden.has(poolHost(v.domain)))
     .map((item) => ({
       ...item,
       ...(item.shared !== undefined &&

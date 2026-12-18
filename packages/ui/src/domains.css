@@ -62,6 +62,11 @@
 .dm-detail p {
   white-space: pre-wrap;
 }
+/* A long domain in the trend legend breaks instead of widening the page. */
+.dm-legend strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .dm-detail,
 .dm-heading,
 .dm-direct,
@@ -483,5 +488,86 @@
   }
   .dm-band meter {
     display: none;
+  }
+}
+
+/* Competitor pool, the same panel in rankings and the competitor analysis. */
+.cp-pool.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+}
+.cp-pool .panel-title {
+  padding: var(--pad) var(--pad) 0;
+}
+.cp-tabs {
+  padding: 8px var(--pad) 4px;
+}
+.cp-tabs .segment {
+  flex-wrap: wrap;
+}
+.cp-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.cp-table th,
+.cp-table td {
+  padding: 5px 8px;
+  white-space: nowrap;
+  text-align: start;
+}
+.cp-table thead th {
+  font-size: 0.75rem;
+  font-weight: 560;
+  color: var(--sub);
+}
+.cp-table th:first-child,
+.cp-table td:first-child {
+  max-width: 14rem;
+  padding-inline-start: var(--pad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-table tbody tr {
+  border-top: 1px solid var(--line);
+}
+.cp-table tbody th {
+  font-weight: 560;
+}
+.cp-table .number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.cp-table td:last-child {
+  padding-inline-end: var(--pad);
+}
+.cp-actions {
+  display: inline-flex;
+  gap: 4px;
+  justify-content: flex-end;
+  align-items: center;
+}
+.cp-empty {
+  padding: 8px var(--pad) var(--pad);
+  margin: 0;
+}
+.cp-foot {
+  margin-top: auto;
+  padding: 4px var(--pad) 8px;
+}
+/* Rankings competitors: two cards above the full-width pool. */
+.rk-cards.cp-two {
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+}
+@media (max-width: 1180px) {
+  .rk-cards.cp-two > :first-child {
+    grid-column: auto;
+  }
+}
+@media (max-width: 720px) {
+  .rk-cards.cp-two {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

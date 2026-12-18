@@ -5,6 +5,7 @@ import { Browse, DomainSnapshot, Index } from '@crawlfoundry/contracts/documents
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 const day = 86400000
 const date = (days: number) => new Date(Date.now() - days * day).toISOString().slice(0, 10)
@@ -159,7 +160,7 @@ await test('domain history crosses catalog pages, isolates each series and opens
   await shifts.getByRole('button', { name: 'Verloren · 1', pressed: true }).waitFor()
   await shifts.getByText(url + 'wiese', { exact: true }).waitFor()
   await tab('Verlauf')
-  await page.getByRole('combobox', { name: 'Zeitraum', exact: true }).selectOption('7')
+  await periodPicker(page).choose(7)
   await visible('2 von 2 Messständen der Reihe')
   await matrix.locator('summary').click()
   assert.equal(await page.locator('.do-changes').count(), 0)

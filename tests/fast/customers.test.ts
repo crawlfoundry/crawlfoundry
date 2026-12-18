@@ -150,7 +150,7 @@ await test('job windows use UTC days, flag partial histories and use full server
   assert.equal(activity({ ...busy, operations: [failed, queued, earlier] }, '7', now).limited, false)
 })
 
-await test('only authorized current indicators from matching periods contribute to totals', () => {
+await test('only authorized current indicators contribute to totals, each with its own period', () => {
   const period = { from: '2026-11-01', to: '2026-11-02' }
   const values = { clicks: 20, impressions: 100, position: 10 }
   const search = {
@@ -187,7 +187,9 @@ await test('only authorized current indicators from matching periods contribute 
       search: { ...search, current: { ...search.current, period: { ...period, to: '2026-11-03' } } },
     },
   })
-  assert.equal(measurement([...rows, ...different], 'g').mixed, true)
+  const both = measurement([...rows, ...different], 'g')
+  assert.equal(both.values[0], 40)
+  assert.deepEqual(both.period, { from: period.from, to: '2026-11-03', fetchedAt: null })
 })
 
 await test('native ranges preserve unique visitors while a shorter window uses complete daily visits', () => {

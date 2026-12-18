@@ -177,6 +177,8 @@ import {
   KeywordScatter,
   type KeywordScatterQuery,
   KeywordTags,
+  KeywordStages,
+  type SaveStagesInput,
   ListPreview,
   type ListPreviewQuery,
   SerpMoves,
@@ -676,6 +678,13 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       ),
     deleteKeywordView: (viewId: SavedViewId) =>
       read(terms.views[':viewId'].$delete({ param: { workspaceId, viewId } }), DeleteSavedViewResult),
+    keywordStages: (signal: AbortSignal) =>
+      read(terms.stages.$get({ param }, { init: { signal } }), KeywordStages),
+    saveKeywordStages: (json: SaveStagesInput) =>
+      read(
+        terms.stages.$put({ param, json: { stages: json.stages, moves: json.moves ?? [] } }),
+        KeywordStages,
+      ),
     keywordTags: (signal: AbortSignal) =>
       read(terms.tags.$get({ param }, { init: { signal } }), KeywordTags),
     createKeywordTag: (json: CreateTagInput) =>

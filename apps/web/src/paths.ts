@@ -209,6 +209,7 @@ const queryNames = words({
   kwTopic: 'topic',
   kwWord: 'word',
   kwShow: 'quick',
+  kwMatch: 'match',
   kwModel: 'model',
   kwOrder: 'purchase',
   kwPrompt: 'prompt',
@@ -693,6 +694,11 @@ function workspaceRoute(
     case 'audit': {
       let rest = [a, b, c, d, e].filter((x): x is string => x !== undefined)
       if (rest[0] === 'compare') {
+        // The tab without a chosen pair: the page offers the runs to compare.
+        if (rest.length === 1) {
+          search.ansicht = 'vergleich'
+          return '/audit'
+        }
         const [before, after] = (rest[1] ?? '').split('...')
         if (!before || !after || rest.length > 2) return undefined
         if (!object('entry', 'run', before) || !object('report', 'run', after)) return undefined

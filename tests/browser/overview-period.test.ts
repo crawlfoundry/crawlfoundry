@@ -47,7 +47,7 @@ await test('a longer period shows stored data at once and loads its missing days
 
   // Two months: the stored month is there, the rest arrives without a click.
   const before = google.calls.length
-  await page.goto(address('tab=google&', 60))
+  await page.goto(address('tab=google&', 90))
   await page.reload()
   await visible('rosen pflegen')
   await none()
@@ -56,7 +56,7 @@ await test('a longer period shows stored data at once and loads its missing days
     .waitForResponse((response) => response.url() === endpoint && response.ok())
     .catch(() => null)
   await page.waitForTimeout(1500)
-  assert.deepEqual(fetches, [{ span: 60, refresh: true }])
+  assert.deepEqual(fetches, [{ span: 90, refresh: true }])
   const loaded = google.calls.length
   assert.ok(loaded > before, 'the missing days are requested from Google')
   await visible('rosen pflegen')
@@ -79,7 +79,7 @@ await test('a longer period shows stored data at once and loads its missing days
   }
 
   // The overview tab draws the days as a chart on the page.
-  await page.goto(address('', 60))
+  await page.goto(address('', 90))
   await page.getByRole('heading', { name: 'Google-Suche je Tag' }).waitFor()
   await none()
   // A window opened for the first time on this tab fills itself as well: the loaded

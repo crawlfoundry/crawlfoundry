@@ -7,6 +7,8 @@ import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
+import { savedId } from './saved.ts'
 
 await test('drafts stay private, retain frozen metrics during editing and only become eligible when finished', async () => {
   const { providers, calls } = analyticsFixture()
@@ -26,7 +28,8 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   const action = (name: string) => main.getByRole('button', { name, exact: true })
   const combo = (name: string) => main.getByRole('combobox', { name, exact: true })
   const article = main.getByRole('article')
-  const key = () => new URLSearchParams(page.url().split('?').at(-1)).get('entry')
+  // The readable address names a report by its number.
+  const key = () => new URL(page.url()).pathname.split('/').at(-1)
   const record = async (id: string) => Stored.parse(await ok(await owner.call('documents/report/' + id)))
   await page.goto(root)
   await visible('Noch keine Berichte')
@@ -36,10 +39,10 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   assert.equal(await article.count(), 0)
   await click('Alle Berichte')
   await click('Bericht erstellen')
-  const range = page.locator('#period-header select')
+  const range = periodPicker(page)
   await article.getByRole('heading', { name: 'Core Web Vitals' }).waitFor()
   await main.getByLabel('Titel des Berichts').fill('Dezember')
-  await range.selectOption('480')
+  await range.choose(480)
   await action('Verlauf abrufen').waitFor()
   assert.equal(await page.getByRole('dialog').count(), 0)
   assert.equal(await article.count(), 0)
@@ -47,7 +50,7 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   assert.ok(await action('Entwurf speichern').isDisabled())
   await page.goBack()
   await article.getByRole('heading', { name: 'Core Web Vitals' }).waitFor()
-  assert.equal(await range.inputValue(), '30')
+  assert.equal(await range.selected(), 30)
   // A late response for a different selection must never replace a complete report.
   const release = Promise.withResolvers<void>()
   const delivered = Promise.withResolvers<void>()
@@ -63,16 +66,16 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   )
   const pending = page.waitForRequest('**/sources/period')
   try {
-    await range.selectOption('365')
+    await range.choose(365)
     assert.match((await pending).postData() ?? '', /"span":365/)
     assert.ok(await action('Bericht speichern').isDisabled())
-    await range.selectOption('30')
+    await range.choose(30)
     await article.getByRole('heading', { name: 'Core Web Vitals' }).waitFor()
   } finally {
     release.resolve()
   }
   await delivered.promise
-  assert.equal(await range.inputValue(), '30')
+  assert.equal(await range.selected(), 30)
   assert.equal(await action('Verlauf abrufen').count(), 0)
   assert.equal(await main.getByLabel('Titel des Berichts').inputValue(), 'Dezember')
   await combo('Umfang').selectOption('changes')
@@ -82,10 +85,10 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   await combo('Design').selectOption('cards')
   await article.getByRole('heading', { name: 'Core Web Vitals' }).waitFor()
   await screens('reports-cards')
-  await click('Entwurf speichern')
+  const id = await savedId(page, () => click('Entwurf speichern'))
   await action('Entwurf bearbeiten').waitFor()
-  const id = key()
-  assert.ok(id)
+  const address = key()
+  assert.match(address ?? '', /^\d+$/)
   const draft = await record(id)
   assert.equal(draft.body.kind, 'report')
   assert.equal(draft.body.draft, true)
@@ -112,7 +115,7 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   await ok(await owner.call('sources/disconnect', { id: source.id, feature: 'monitoring' }))
   await page.reload()
   await click('Entwurf bearbeiten')
-  assert.equal(await range.count(), 0)
+  assert.equal(await range.group.count(), 0)
   await combo('Design').selectOption('ledger')
   await click('Abschnitt nach unten')
   await main.getByLabel('Überschrift', { exact: true }).fill('Besucher im Dezember')
@@ -124,7 +127,7 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   await screens('reports-ledger')
   await click('Bericht fertigstellen')
   await action('Für Kunden freigeben').waitFor()
-  assert.equal(key(), id)
+  assert.equal(key(), address)
   const final = await record(id)
   assert.equal(final.body.kind, 'report')
   assert.equal(final.version, draft.version + 1)
@@ -135,10 +138,9 @@ await test('drafts stay private, retain frozen metrics during editing and only b
   assert.equal(final.body.sections[1]?.heading, 'Besucher im Dezember')
   await click('Als Entwurf kopieren')
   await main.getByLabel('Titel des Berichts').fill('Zweite Fassung')
-  await click('Entwurf speichern')
+  const copy = await savedId(page, () => click('Entwurf speichern'))
   await action('Entwurf bearbeiten').waitFor()
-  const copy = key()
-  assert.ok(copy && copy !== id)
+  assert.ok(copy !== id && key() !== address)
   const duplicate = await record(copy)
   assert.equal(duplicate.body.kind, 'report')
   assert.equal(duplicate.body.draft, true)

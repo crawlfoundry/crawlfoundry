@@ -110,6 +110,8 @@ export function candidateFilter(raw: unknown) {
     ...q,
     include: q.include?.map(fold).filter(Boolean),
     exclude: q.exclude?.map(fold).filter(Boolean),
+    starts: q.starts ? fold(q.starts) || undefined : undefined,
+    exact: q.exact ? fold(q.exact) || undefined : undefined,
   }
 }
 

@@ -12,6 +12,7 @@ import type {
 } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
+import * as pool from './competitors.ts'
 
 // Queries of the rankings read model (rankings_read.sql, rankings_model.sql).
 // Row security limits every table to the website of the request and its
@@ -802,7 +803,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
     .parse(
       (
         await tx.execute(
-          sql`SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site} ORDER BY host`,
+          sql`SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed' ORDER BY host`,
         )
       ).rows,
     )
@@ -881,7 +882,7 @@ export async function competitors(
       WHERE NOT ${ownSql(s, sql`host`)}
       GROUP BY host,keyword_id
     ), fixed AS (
-      SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site}
+      SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed'
     ), stats AS (
       SELECT host,count(*) AS keywords,count(*) FILTER (WHERE own_ranked) AS shared,
         count(*) FILTER (WHERE pos<=3) AS top3,count(*) FILTER (WHERE pos<=10) AS top10,
@@ -948,7 +949,7 @@ export async function competitorSums(
       SELECT coalesce(sum(d.measured),0) AS keywords,coalesce(sum(d.listed),0) AS listed,
         coalesce(sum(d.volume_known),0) AS known,coalesce(sum(d.volume_sum),0) AS vsum FROM data.rank_step d
       WHERE ${segmentWhere(s, filter, 'd', false)} AND d.day<=${w.to}
-    ), fixed AS (SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site})
+    ), fixed AS (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed')
     SELECT (SELECT listed FROM st) AS listed,(SELECT keywords FROM st) AS keywords,
       (SELECT keywords FROM st) AS measured,(SELECT known FROM st) AS known,(SELECT vsum FROM st) AS vsum,
       (SELECT to_jsonb(t) FROM (SELECT ${own}::text AS host,coalesce(keywords,0) AS keywords,0 AS shared,
@@ -1088,42 +1089,23 @@ export async function pendingDays(tx: Tx, s: Scope, period: Period) {
   return n.parse(result.rows[0]?.n)
 }
 
-const Fixed = z.object({
-  host: z.string(),
-  label: z.string().nullable(),
-  created_at: z.coerce.number().int(),
-})
+// Fixed competitors are the confirmed hosts of the competitor pool (competitors.ts).
 export async function fixedCompetitors(tx: Tx, s: Scope) {
-  const result = await tx.execute(sql`SELECT host,label,created_at FROM data.rank_competitor
-    WHERE workspace_id=${s.site} ORDER BY host`)
-  return z.array(Fixed).parse(result.rows)
+  return (await pool.confirmed(tx, s)).map((row) => ({
+    host: row.host,
+    label: row.label,
+    created_at: row.confirmed_at ?? row.created_at,
+  }))
 }
 
-// Inserts or relabels. Returns 'limit' at the competitor limit for a new host.
-export async function addCompetitor(
-  tx: Tx,
-  s: Scope,
-  host: string,
-  label: string | null,
-  limit: number,
-): Promise<'ok' | 'limit'> {
-  const updated = await tx.execute(sql`UPDATE data.rank_competitor SET label=${label}
-    WHERE workspace_id=${s.site} AND host=${host} RETURNING host`)
-  if (updated.rows.length) return 'ok'
-  const count = n.parse(
-    (await tx.execute(sql`SELECT count(*) AS n FROM data.rank_competitor WHERE workspace_id=${s.site}`))
-      .rows[0]?.n,
-  )
-  if (count >= limit) return 'limit'
-  await tx.execute(sql`INSERT INTO data.rank_competitor(workspace_id,host,label,created_at,created_by)
-    VALUES (${s.site},${host},${label},${Date.now()},${s.actor})`)
-  return 'ok'
+// Confirms or relabels. Returns 'limit' at the competitor limit for a new host.
+export function addCompetitor(tx: Tx, s: Scope, host: string, label: string | null, limit: number) {
+  return pool.change(tx, s, host, 'confirmed', 'tracking', label, limit)
 }
 
 export async function removeCompetitor(tx: Tx, s: Scope, host: string) {
-  const result = await tx.execute(sql`DELETE FROM data.rank_competitor
-    WHERE workspace_id=${s.site} AND host=${host} RETURNING host`)
-  return result.rows.length > 0
+  if ((await pool.entry(tx, s, host))?.state !== 'confirmed') return false
+  return pool.remove(tx, s, host)
 }
 
 // Keywords of a finished ranking order whose result did not arrive, with the

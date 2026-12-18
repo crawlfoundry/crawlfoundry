@@ -1,7 +1,6 @@
-import { PeriodHeader } from './period-header.tsx'
-import { periodName } from './dashboard-periods.tsx'
+import { SpanPicker } from './period-header.tsx'
 import { useState } from 'react'
-import { Button, PageHeader, Segments, Select } from '@crawlfoundry/ui'
+import { Button, PageHeader, Segments } from '@crawlfoundry/ui'
 import {
   sampleBoard,
   sampleLine,
@@ -108,6 +107,14 @@ export function Example({ page, leave }: { page: OrganizationPage; leave: () => 
     <section className="stack cu-root" aria-label={t('dbExamples')}>
       <PageHeader
         title={rows[0]?.organization ?? ''}
+        context={
+          <SpanPicker
+            t={t}
+            kind="months"
+            value={String(period)}
+            change={(value) => setPeriod(samplePeriods.find((n) => String(n) === value) ?? 30)}
+          />
+        }
         actions={
           <>
             <span className="db-example">{t('dbExamples')}</span>
@@ -116,18 +123,6 @@ export function Example({ page, leave }: { page: OrganizationPage; leave: () => 
         }
       />
       <div className="cu-toolbar">
-        <PeriodHeader>
-          {' '}
-          <Select
-            label={t('dbRange')}
-            value={String(period)}
-            options={samplePeriods.map((n) => ({
-              value: String(n),
-              label: periodName(t, n),
-            }))}
-            change={(value) => setPeriod(samplePeriods.find((n) => String(n) === value) ?? 30)}
-          />
-        </PeriodHeader>
         <Segments
           label={t('dbOwner')}
           value={own ? 'mine' : 'all'}

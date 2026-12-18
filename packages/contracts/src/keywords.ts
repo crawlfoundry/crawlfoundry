@@ -43,9 +43,13 @@ export const SavedViewName = label(60)
 export type SavedViewName = z.infer<typeof SavedViewName>
 export const Priority = z.enum(['high', 'medium', 'low'])
 export type Priority = z.infer<typeof Priority>
-// Workflow stage of a keyword, the columns of the board. New keywords start in the backlog.
-export const KeywordStatus = z.enum(['backlog', 'researched', 'in_progress', 'published', 'archived'])
+// Workflow stage of a keyword: the key of a board column. Each website edits
+// its own columns. New keywords start in the backlog, which cannot be deleted.
+export const KeywordStatus = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
 export type KeywordStatus = z.infer<typeof KeywordStatus>
+export const defaultStages = ['backlog', 'researched', 'in_progress', 'published', 'archived'] as const
+export type DefaultStage = (typeof defaultStages)[number]
+export const stageLimit = 10
 // Free labels beside lists: a keyword carries at most tagLimit of them.
 export const TagName = label(40)
 export type TagName = z.infer<typeof TagName>
@@ -222,7 +226,7 @@ export const ListCondition = z.union([
     values: z
       .array(KeywordStatus)
       .min(1)
-      .max(5)
+      .max(stageLimit)
       .refine((v) => new Set(v).size === v.length),
   }),
   z.strictObject({
@@ -507,9 +511,16 @@ export const BulkKeywords = z.strictObject({
         .max(bulkLimit)
         .refine((ids) => new Set(ids).size === ids.length),
     }),
+    // Every match of the filter across all pages, minus the keywords a person
+    // unticked afterwards.
     z.strictObject({
       kind: z.literal('filter'),
       filter: BulkFilter,
+      except: z
+        .array(KeywordId)
+        .max(bulkLimit)
+        .refine((ids) => new Set(ids).size === ids.length)
+        .optional(),
     }),
   ]),
   change: KeywordChange,
@@ -613,6 +624,47 @@ export const UpdateTagInput = z
   .refine((v) => v.name !== undefined || v.color !== undefined)
 export type UpdateTagInput = z.infer<typeof UpdateTagInput>
 export const TagMutationResult = z.strictObject({ workspaceId: WorkspaceId, tag: KeywordTag })
+
+// Board columns of a website in their order. name null: a standard column with
+// its localized name.
+export const StageName = label(40)
+export const KeywordStage = z.strictObject({
+  key: KeywordStatus,
+  name: StageName.nullable(),
+  color: LookColor,
+  count: z.int().nonnegative(),
+})
+export type KeywordStage = z.infer<typeof KeywordStage>
+export const KeywordStages = z.strictObject({
+  workspaceId: WorkspaceId,
+  stages: z.array(KeywordStage).min(1).max(stageLimit),
+})
+export type KeywordStages = z.infer<typeof KeywordStages>
+// The whole column list at once: keep a key to keep a column, omit it for a new
+// one. Keywords of a removed column move to its target (default backlog).
+export const SaveStagesInput = z
+  .strictObject({
+    stages: z
+      .array(
+        z.strictObject({
+          key: KeywordStatus.optional(),
+          name: StageName.nullable(),
+          color: LookColor,
+        }),
+      )
+      .min(1)
+      .max(stageLimit),
+    moves: z
+      .array(z.strictObject({ from: KeywordStatus, to: KeywordStatus }))
+      .max(stageLimit)
+      .default([]),
+  })
+  .refine((v) => v.stages.some((stage) => stage.key === 'backlog'), { path: ['stages'] })
+  .refine((v) => {
+    const keys = v.stages.flatMap((stage) => (stage.key ? [stage.key] : []))
+    return new Set(keys).size === keys.length
+  })
+export type SaveStagesInput = z.input<typeof SaveStagesInput>
 export type TagMutationResult = z.infer<typeof TagMutationResult>
 export const DeleteTagResult = z.strictObject({
   workspaceId: WorkspaceId,
@@ -620,19 +672,22 @@ export const DeleteTagResult = z.strictObject({
   deleted: z.boolean(),
 })
 export type DeleteTagResult = z.infer<typeof DeleteTagResult>
-// Opportunity matrix: every keyword with volume and difficulty, folded into
-// cells of a difficulty × log(volume) grid. Medians split the four quadrants.
+// Opportunity matrix: every keyword with volume, folded into cells of a
+// difficulty (0 to 100) × log(volume) grid. Keywords without difficulty sit in
+// their own lane (pending). Medians split the four quadrants.
 export const ScatterColor = z.enum(['intent', 'status'])
 export type ScatterColor = z.infer<typeof ScatterColor>
 export const KeywordScatterQuery = z.strictObject({ filter: BulkFilter, color: ScatterColor })
 export type KeywordScatterQuery = z.infer<typeof KeywordScatterQuery>
-export const scatterColumns = 40
+export const scatterColumns = 20
 export const scatterRows = 24
 export const KeywordScatter = z.strictObject({
   workspaceId: WorkspaceId,
   color: ScatterColor,
   total: count,
   plotted: count,
+  // Keywords without search volume: neither in the grid nor in the lane.
+  unmeasured: count,
   median: z.strictObject({ volume: count, difficulty: percent }).nullable(),
   // Cell edges: difficulty from and to per column, volume per row (log scale).
   difficulty: z.array(percent).max(scatterColumns + 1),
@@ -655,6 +710,18 @@ export const KeywordScatter = z.strictObject({
       }),
     )
     .max(scatterColumns * scatterRows),
+  pending: z
+    .array(
+      z.strictObject({
+        y: z
+          .int()
+          .min(0)
+          .max(scatterRows - 1),
+        count: z.int().min(1),
+        samples: z.array(Phrase).max(3),
+      }),
+    )
+    .max(scatterRows),
   quadrants: z.strictObject({
     quick: count,
     big: count,

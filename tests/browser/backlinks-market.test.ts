@@ -6,6 +6,7 @@ import type { MarketLink, MarketLinks } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('domain link imports stay separate, preserve provenance and return to the same market', async () => {
   await using p = await product()
@@ -105,7 +106,9 @@ await test('domain link imports stay separate, preserve provenance and return to
   const id = await picker.inputValue()
   assert.ok(id)
   const opened = page.url()
-  assert.ok(opened.includes('linkDoc=' + id) && opened.includes('kwLocation=Berlin'))
+  // The readable address names the import by its number.
+  assert.match(new URL(opened).pathname, /\/backlinks\/analyses\/\d+$/)
+  assert.ok(opened.includes('kwLocation=Berlin'))
   await visible('2 von 3 aktiven Links mit Autoritätswert')
   await visible('2 von 3 aktiven Links mit HTTP-Ergebnis')
   await visible('Linkarchiv · v2 · Einzelmessung')
@@ -117,13 +120,13 @@ await test('domain link imports stay separate, preserve provenance and return to
   await click('Nur im neueren Stand · 2')
   await page.keyboard.press('Control+Home')
   await screens('backlinks-market')
-  const period = page.getByRole('combobox', { name: 'Zeitraum', exact: true })
-  await period.selectOption('7')
+  const period = periodPicker(page)
+  await period.choose(7)
   await page.getByText(/Für einen Vergleich fehlt/).waitFor()
   await visible('3 von 3 Links')
   assert.equal(await page.locator('.bl-changes').count(), 0)
   assert.equal(await page.locator('.bl-table').getByText('Neu', { exact: true }).count(), 0)
-  await period.selectOption('30')
+  await period.choose(28)
   await page.locator('.bl-table').getByText('Neu', { exact: true }).waitFor()
   await visible('Nur im früheren Stand · 1')
   await page.getByRole('button', { name: /Resonanz.*0–80/ }).click()
@@ -188,7 +191,7 @@ await test('domain link imports stay separate, preserve provenance and return to
   await screens('backlinks-market-en')
   await click('Website links')
   await visible('Eigener Bestand')
-  assert.ok(!page.url().includes('linkDoc'))
+  assert.doesNotMatch(page.url(), /linkDoc|\/analyses\//)
   await click('Domain imports')
   await visible('Choose a link inventory for garten.example')
   const longDomain = 'abcdefgh'.repeat(7) + '.example'

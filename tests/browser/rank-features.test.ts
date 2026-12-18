@@ -53,8 +53,8 @@ await test('manual features and exact historical evidence retain their sources a
   assert.ok(id)
   const paid: string[] = []
   page.on('request', (request) => {
-    if (request.method() === 'POST' && /\/keywords\/(quotes|orders)/.test(request.url()))
-      paid.push(request.url())
+    // A price shown before the click asks for a quote, never for an order.
+    if (request.method() === 'POST' && /\/keywords\/orders/.test(request.url())) paid.push(request.url())
   })
   const base = '?site=' + site.fixture.a
   await page.goto(site.origin + '/#/keyword' + base + '&term=' + id)
@@ -77,7 +77,7 @@ await test('manual features and exact historical evidence retain their sources a
   await page
     .locator('.kl-results')
     .getByRole('group', labels)
-    .getByText('Vorhanden, Zuordnung offen')
+    .getByTitle('Hervorgehobenes Snippet: Vorhanden, Zuordnung offen')
     .waitFor()
   // Wait for the new result, then check the receipt survived the revision refresh.
   const receipt = page.getByText('Messung gespeichert', { exact: true })

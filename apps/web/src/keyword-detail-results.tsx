@@ -1,11 +1,19 @@
 import { useState, type ReactNode } from 'react'
 import { Badge, Icon, Pager, Segments, Table, UrlLink } from '@crawlfoundry/ui'
-import type { Detail, KeywordId, Result, SerpMoves } from '@crawlfoundry/contracts/keywords'
+import {
+  featureKeys,
+  type Detail,
+  type KeywordId,
+  type PageElement,
+  type Result,
+  type SerpFeatures,
+  type SerpMoves,
+} from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
-import { displayDate, usePage } from './context.ts'
+import { usePage } from './context.ts'
 import { readingLabel } from './keyword-library-data.ts'
-import { FeatureValues } from './rank-features-fields.tsx'
+import { featureNames, stateNames } from './rank-features-fields.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 
 // Movement of each hit since the measurement before and, per domain, how many
@@ -25,7 +33,16 @@ function useSerpMoves(id: KeywordId | undefined) {
   )
 }
 
-type Hit = Result & { host: string; own: boolean }
+type Hit = Result & { host: string; own: boolean; text: string | null }
+
+// A readable stand-in for a missing page title: domain and path words.
+function readable(url: string, host: string) {
+  const words = decodeURIComponent(new URL(url).pathname)
+    .split('/')
+    .filter(Boolean)
+    .map((part) => part.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[-_+]+/g, ' '))
+  return [host, ...words].join(' › ')
+}
 type View = 'list' | 'google'
 
 // The stored search results: a table or the page as Google shows it, both with
@@ -47,9 +64,19 @@ export function SearchResults({
   const [view, setView] = useState<View>('list')
   const [paging, setPaging] = useState({ page: 1, size: 10 })
   const result = data.results
+  // Newer measurements keep title and description of page 1 as page elements.
+  const elements = new Map<string, PageElement>()
+  for (const e of result?.value.page ?? []) if (e.url && !elements.has(e.url)) elements.set(e.url, e)
   const hits: Hit[] = (result?.value.results ?? []).map((r) => {
     const host = new URL(r.url).hostname.replace(/^www\./, '')
-    return { ...r, host, own: host === site.domain || host.endsWith('.' + site.domain) }
+    const element = elements.get(r.url)
+    return {
+      ...r,
+      title: r.title ?? element?.title ?? null,
+      text: element?.text ?? null,
+      host,
+      own: host === site.domain || host.endsWith('.' + site.domain),
+    }
   })
   const size = id ? paging.size : Math.max(1, hits.length)
   const pages = Math.max(1, Math.ceil(hits.length / size))
@@ -60,43 +87,49 @@ export function SearchResults({
   const compared = !!moves.data?.previousAt
   const figures = { before, hosts, compared }
   return (
-    <section className="panel kd-results kl-results" aria-label={t('kwSerp')}>
-      <header className="kd-chart-head">
+    <section className="panel kp-results kl-results" aria-label={t('kwSerp')}>
+      <header className="kp-chart-head">
         <h2>{t('kwSerp')}</h2>
         {result && (
-          <span className="sub">
-            {t('kdTop', {
+          <span className="sub kp-measured" title={t(readingLabel(result.source))}>
+            {t('kpMeasuredShort', {
               depth: result.value.depth,
-              date: displayDate(result.observedAt, locale),
-            })}{' '}
-            · {t(readingLabel(result.source))}
+              date: new Date(result.observedAt).toLocaleDateString(locale),
+            })}
           </span>
         )}
-        <span className="kd-chart-end">
+        {result && <FeatureChips features={result.value.features} />}
+        <span className="kp-chart-end">
           {action}
           {result && phrase && (
             <Segments
-              label={t('kdView')}
+              label={t('kpView')}
               value={view}
               change={setView}
               options={[
-                { value: 'list', label: t('kdList') },
-                { value: 'google', label: t('kdGoogle') },
+                { value: 'list', label: t('kpList') },
+                { value: 'google', label: t('kpGoogle') },
               ]}
             />
           )}
         </span>
       </header>
-      {result && <FeatureValues features={result.value.features} />}
       {!result ? (
-        <p className="kd-none">–</p>
+        <p className="kp-none">–</p>
       ) : view === 'list' || !phrase ? (
         <HitTable hits={shown} figures={figures} />
       ) : (
-        <GooglePage phrase={phrase} hits={shown} figures={figures} />
+        <GooglePage
+          phrase={phrase}
+          hits={shown}
+          all={hits}
+          depth={result.value.depth}
+          features={result.value.features}
+          figures={figures}
+        />
       )}
       {id && hits.length > 10 && (
-        <div className="kd-pager">
+        <div className="kp-pager">
           <Pager
             page={page}
             pageSize={paging.size}
@@ -126,7 +159,7 @@ function Move({ hit, figures }: { hit: Hit; figures: Figures }) {
   return (
     <span
       className={'kt-move ' + (change > 0 ? 'up' : 'down')}
-      title={t('kdMovedFrom', { rank: prior })}
+      title={t('kpMovedFrom', { rank: prior })}
     >
       {change > 0 ? '▲' : '▼'}
       {Math.abs(change)}
@@ -138,9 +171,9 @@ function HostFigures({ hit, figures }: { hit: Hit; figures: Figures }) {
   const host = figures.hosts.get(hit.host) ?? figures.hosts.get('www.' + hit.host)
   if (!host) return <span className="kt-nil">–</span>
   return (
-    <span className="kd-host" title={t('klHostHint', { keywords: host.keywords, top: host.topTen })}>
+    <span className="kp-host" title={t('klHostHint', { keywords: host.keywords, top: host.topTen })}>
       <b>{host.keywords.toLocaleString(locale)}</b>
-      <span className="sub"> · {t('kdTopTen', { count: host.topTen.toLocaleString(locale) })}</span>
+      <span className="sub"> · {t('kpTopTen', { count: host.topTen.toLocaleString(locale) })}</span>
     </span>
   )
 }
@@ -148,12 +181,12 @@ function HostFigures({ hit, figures }: { hit: Hit; figures: Figures }) {
 function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
   const { t, site } = usePage()
   return (
-    <div className="kd-table">
+    <div className="kp-table">
       <Table caption={t('kwSerp')}>
         <thead>
           <tr>
             <th className="num">#</th>
-            <th>{t('kdResult')}</th>
+            <th>{t('kpResult')}</th>
             <th className="num">{t('klMovement')}</th>
             <th className="num">{t('klHostFigures')}</th>
           </tr>
@@ -165,9 +198,9 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
                 <b>{hit.organic ?? '·'}</b>
               </td>
               <td>
-                <span className="kd-hit">
-                  {hit.title && <b>{hit.title}</b>}
-                  <span className="kd-hit-url">
+                <span className="kp-hit">
+                  <b>{hit.title ?? readable(hit.url, hit.host)}</b>
+                  <span className="kp-hit-url">
                     <UrlLink url={hit.url} host />
                     {hit.own && <Badge tone="teal">{site.domain}</Badge>}
                   </span>
@@ -187,27 +220,97 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
   )
 }
 
-// The results as a search page in a browser frame. Titles, addresses and
-// ranks come from the stored measurement; nothing is invented.
-function GooglePage({ phrase, hits, figures }: { phrase: string; hits: Hit[]; figures: Figures }) {
+// Present SERP features as named chips in the card head. Unknown and absent
+// features are left out.
+function FeatureChips({ features }: { features: SerpFeatures | undefined }) {
   const { t } = usePage()
-  const query = 'google.com/search?q=' + encodeURIComponent(phrase).replace(/%20/g, '+')
+  const shown = featureKeys.filter((key) => {
+    const state = features?.[key]
+    return state === 'own' || state === 'other' || state === 'present'
+  })
+  if (!shown.length) return null
   return (
-    <div className="kd-google">
-      <div className="kd-google-bar">
-        <span className="kd-google-dots" aria-hidden="true">
+    <span className="kp-features" role="group" aria-label={t('rfTitle')}>
+      {shown.map((key) => {
+        const state = features?.[key] ?? 'unknown'
+        const label = t('kpFeatureState', { name: t(featureNames[key]), state: t(stateNames[state]) })
+        return (
+          <span key={key} className={'kp-feature ' + state} title={label}>
+            <i />
+            {t(featureNames[key])}
+            <span className="sr"> · {t(stateNames[state])}</span>
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+// The results as a search page in a browser frame, over the full card width:
+// the Google column on the left and each hit's competitor figures beside it.
+// Titles, addresses and ranks come from the stored measurement only.
+function GooglePage({
+  phrase,
+  hits,
+  all,
+  depth,
+  features,
+  figures,
+}: {
+  phrase: string
+  hits: Hit[]
+  all: Hit[]
+  depth: number
+  features: SerpFeatures | undefined
+  figures: Figures
+}) {
+  const { t, locale } = usePage()
+  const query = 'google.com/search?q=' + encodeURIComponent(phrase).replace(/%20/g, '+')
+  const own = all.find((hit) => hit.own && hit.organic !== null)
+  const counts = new Map<string, number>()
+  for (const hit of all) counts.set(hit.host, (counts.get(hit.host) ?? 0) + 1)
+  const several = [...counts].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1])
+  return (
+    <div className="kp-google">
+      <div className="kp-google-bar">
+        <span className="kp-google-dots" aria-hidden="true">
           <i />
           <i />
           <i />
         </span>
-        <span className="kd-google-url">
+        <span className="kp-google-url">
           <Icon name="globe" />
           <bdi>{query}</bdi>
         </span>
       </div>
-      <div className="kd-google-page">
-        <div className="kd-google-head">
-          <span className="kd-google-logo" aria-hidden="true">
+      <dl className="kp-google-sum">
+        <div>
+          <dt>{t('kpOwnRank')}</dt>
+          <dd>{own ? <b>#{own.organic}</b> : t('kpOwnNone', { depth })}</dd>
+        </div>
+        <div>
+          <dt>{t('kpMultiHosts')}</dt>
+          <dd>
+            {several.length
+              ? several
+                  .slice(0, 3)
+                  .map(([host, n]) => host + ' ×' + n)
+                  .join(' · ')
+              : t('kpNone')}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('rfTitle')}</dt>
+          <dd>
+            <FeatureChips features={features} />
+            {!featureKeys.some((key) => ['own', 'other', 'present'].includes(features?.[key] ?? '')) &&
+              t('kpNone')}
+          </dd>
+        </div>
+      </dl>
+      <div className="kp-google-page">
+        <div className="kp-google-head">
+          <span className="kp-google-logo" aria-hidden="true">
             <i>G</i>
             <i>o</i>
             <i>o</i>
@@ -215,37 +318,63 @@ function GooglePage({ phrase, hits, figures }: { phrase: string; hits: Hit[]; fi
             <i>l</i>
             <i>e</i>
           </span>
-          <span className="kd-google-query">
+          <span className="kp-google-query">
             <bdi>{phrase}</bdi>
             <Icon name="search" />
           </span>
         </div>
-        <ol className="kd-google-results" aria-label={t('kwSerp')}>
-          {hits.map((hit) => (
-            <li key={hit.absolute} className={hit.own ? 'own' : undefined}>
-              <span className="kd-google-site">
-                <span className="kd-google-icon" aria-hidden="true">
-                  {hit.host.slice(0, 1).toUpperCase()}
-                </span>
-                <span className="kd-google-host">
-                  <b>{hit.host}</b>
-                  <span className="sub">
-                    <bdi>{new URL(hit.url).pathname}</bdi>
+        <ol className="kp-google-results" aria-label={t('kwSerp')}>
+          {hits.map((hit) => {
+            const host = figures.hosts.get(hit.host) ?? figures.hosts.get('www.' + hit.host)
+            return (
+              <li key={hit.absolute} className={hit.own ? 'own' : undefined}>
+                <div className="kp-google-hit">
+                  <span className="kp-google-site">
+                    <span className="kp-google-icon" aria-hidden="true">
+                      {hit.host.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="kp-google-host">
+                      <b>{hit.host}</b>
+                      <span className="sub">
+                        <bdi>{decodeURIComponent(new URL(hit.url).pathname)}</bdi>
+                      </span>
+                    </span>
                   </span>
-                </span>
-                <span className="kd-google-rank">
-                  <Move hit={hit} figures={figures} />
-                  <b>{hit.organic === null ? '·' : '#' + hit.organic}</b>
-                </span>
-              </span>
-              <a href={hit.url} target="_blank" rel="noopener noreferrer" className="kd-google-title">
-                {hit.title ?? hit.url}
-              </a>
-              <span className="kd-google-figures">
-                <HostFigures hit={hit} figures={figures} />
-              </span>
-            </li>
-          ))}
+                  <a
+                    href={hit.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="kp-google-title"
+                  >
+                    {hit.title ?? readable(hit.url, hit.host)}
+                  </a>
+                  {hit.text && <p className="kp-google-text">{hit.text}</p>}
+                </div>
+                <dl className="kp-google-side">
+                  <div>
+                    <dt>{t('kwPosition')}</dt>
+                    <dd>
+                      <b>{hit.organic === null ? '·' : '#' + hit.organic}</b>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t('kpRivalKeywords')}</dt>
+                    <dd>{host ? host.keywords.toLocaleString(locale) : '–'}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('kpRivalTop')}</dt>
+                    <dd>{host ? host.topTen.toLocaleString(locale) : '–'}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('kpRivalMove')}</dt>
+                    <dd>
+                      <Move hit={hit} figures={figures} />
+                    </dd>
+                  </div>
+                </dl>
+              </li>
+            )
+          })}
         </ol>
       </div>
     </div>

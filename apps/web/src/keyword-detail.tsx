@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Button, Dialog, Field, Notice, PageHeader, Select } from '@crawlfoundry/ui'
 import {
   KeywordId,
-  KeywordStatus,
   type Detail,
   type KeywordChange,
   type KeywordRow,
@@ -11,13 +10,13 @@ import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { Measure } from './keyword-dialogs.tsx'
-import { KeywordOrderButton, useKeywordOrders } from './keyword-orders.tsx'
+import { useKeywordOrders } from './keyword-orders.tsx'
+import { PricedOrder } from './keyword-library-price.tsx'
 import { OrderStatus } from './keyword-library-orders.tsx'
 import { ClickCard, DemandCard, MetricCards } from './keyword-detail-metrics.tsx'
 import { SearchResults } from './keyword-detail-results.tsx'
 import { HistoryCard, RelatedCard } from './keyword-detail-history.tsx'
-import { stageTone } from './keyword-library-rail.tsx'
-import { stageLabel } from './keyword-lists-rules.tsx'
+import { useStages } from './keyword-library-stages.ts'
 import { useKeywordLists } from './keyword-lists-dialogs.tsx'
 import { useKeywordTags } from './keyword-library-tags.tsx'
 
@@ -79,9 +78,10 @@ function Details({
       after?.()
     })
   const stage = entry.status ?? 'backlog'
+  const stages = useStages()
   const missing = entry.metrics?.value.volume == null
   const order = editable && (
-    <KeywordOrderButton
+    <PricedOrder
       status={orders}
       rows={[entry]}
       tracking={search.origin === 'tracking'}
@@ -89,15 +89,15 @@ function Details({
     />
   )
   return (
-    <div className="stack kl kd">
+    <div className="stack kl kp">
       <PageHeader
         lead={
           <Button
             variant="ghost"
             icon="left"
             className="icon-only"
-            aria-label={t('kdBack', { name: backTitle })}
-            title={t('kdBack', { name: backTitle })}
+            aria-label={t('kpBack', { name: backTitle })}
+            title={t('kpBack', { name: backTitle })}
             onClick={() =>
               openSite(site, back, {
                 page: search.page,
@@ -110,19 +110,19 @@ function Details({
         }
         title={<bdi>{entry.phrase}</bdi>}
         context={
-          <span className="kd-context">
-            <span className={'kt-stage look-' + stageTone[stage]}>
+          <span className="kp-context">
+            <span className={'kt-stage look-' + stages.tone(stage)}>
               <i />
               {editable ? (
                 <Select
                   label={t('klStageOf', { phrase: entry.phrase })}
                   value={stage}
                   disabled={pending}
-                  options={KeywordStatus.options.map((s) => ({ value: s, label: t(stageLabel[s]) }))}
+                  options={stages.options}
                   change={(status) => change({ type: 'status', status })}
                 />
               ) : (
-                t(stageLabel[stage])
+                stages.label(stage)
               )}
             </span>
             <Tags row={entry} />
@@ -139,10 +139,10 @@ function Details({
                   aria-pressed={entry.tracked}
                   onClick={() => change({ type: 'track', enabled: !entry.tracked })}
                 >
-                  {t(entry.tracked ? 'kdTracked' : 'kdTrack')}
+                  {t(entry.tracked ? 'kpTracked' : 'kpTrack')}
                 </Button>
                 <Button icon="list" disabled={pending} onClick={() => open('list')}>
-                  {t('kdList')}
+                  {t('kpList')}
                 </Button>
                 <Button icon="tag" disabled={pending} onClick={() => open('tags')}>
                   {t('klTags')}
@@ -161,8 +161,8 @@ function Details({
                   variant="ghost"
                   icon="trash"
                   className="icon-only"
-                  aria-label={t('kdDelete')}
-                  title={t('kdDelete')}
+                  aria-label={t('kpDelete')}
+                  title={t('kpDelete')}
                   disabled={pending}
                   onClick={() => open('delete')}
                 />
@@ -172,13 +172,13 @@ function Details({
         }
       />
       {problem}
-      <MetricCards row={entry} enrich={missing ? order : undefined} />
-      <div className="kd-two">
+      <MetricCards row={entry} data={data} enrich={missing ? order : undefined} />
+      <div className="kp-two">
         <DemandCard row={entry} />
         <ClickCard row={entry} />
       </div>
       <SearchResults data={data} id={entry.id} phrase={entry.phrase} />
-      <div className="kd-two">
+      <div className="kp-two">
         <HistoryCard data={data} />
         <RelatedCard row={entry} />
       </div>
@@ -216,7 +216,7 @@ function Details({
         <TagDialog row={entry} busy={pending} change={change} close={() => open(null)} />
       )}
       {dialog === 'delete' && (
-        <Dialog title={t('kdDelete')} closeLabel={t('close')} close={() => open(null)}>
+        <Dialog title={t('kpDelete')} closeLabel={t('close')} close={() => open(null)}>
           <form
             className="stack"
             onSubmit={(event) => {
@@ -224,7 +224,7 @@ function Details({
               change({ type: 'delete', confirmed: true }, () => openSite(site, back))
             }}
           >
-            <p>{t('kdDeleteConfirm', { phrase: entry.phrase })}</p>
+            <p>{t('kpDeleteConfirm', { phrase: entry.phrase })}</p>
             {problem}
             <div className="actions end">
               <Button onClick={() => open(null)}>{t('cancel')}</Button>
@@ -287,7 +287,7 @@ function ListDialog({
   const [name, setName] = useState('')
   const chosen = name || open[0]?.name || ''
   return (
-    <Dialog title={t('kdListTitle')} closeLabel={t('close')} close={close}>
+    <Dialog title={t('kpListTitle')} closeLabel={t('close')} close={close}>
       <form
         className="stack"
         onSubmit={(event) => {
@@ -297,7 +297,7 @@ function ListDialog({
         }}
       >
         {row.lists.length > 0 && (
-          <ul className="kd-chips" aria-label={t('kdInLists')}>
+          <ul className="kp-chips" aria-label={t('kpInLists')}>
             {row.lists.map((list) => (
               <li key={list}>
                 {list}
@@ -305,7 +305,7 @@ function ListDialog({
                   variant="ghost"
                   icon="close"
                   className="icon-only"
-                  aria-label={t('kdListRemove', { list })}
+                  aria-label={t('kpListRemove', { list })}
                   disabled={busy || !manual.some((l) => l.name === list)}
                   onClick={() => change({ type: 'remove', list })}
                 />
@@ -315,18 +315,18 @@ function ListDialog({
         )}
         {open.length > 0 ? (
           <Select
-            label={t('kdListChoose')}
+            label={t('kpListChoose')}
             value={chosen}
             options={open.map((l) => ({ value: l.name, label: l.name }))}
             change={setName}
           />
         ) : (
-          <Field label={t('kdListNew')} value={name} change={setName} maxLength={80} />
+          <Field label={t('kpListNew')} value={name} change={setName} maxLength={80} />
         )}
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>
           <Button variant="primary" type="submit" icon="plus" disabled={busy || !chosen.trim()}>
-            {t('kdListAdd')}
+            {t('kpListAdd')}
           </Button>
         </div>
       </form>
@@ -361,7 +361,7 @@ function TagDialog({
         }}
       >
         {own.length > 0 && (
-          <ul className="kd-chips" aria-label={t('klTags')}>
+          <ul className="kp-chips" aria-label={t('klTags')}>
             {own.map((tag) => (
               <li key={tag}>
                 {tag}
@@ -369,7 +369,7 @@ function TagDialog({
                   variant="ghost"
                   icon="close"
                   className="icon-only"
-                  aria-label={t('kdTagRemove', { tag })}
+                  aria-label={t('kpTagRemove', { tag })}
                   disabled={busy}
                   onClick={() => change({ type: 'untag', tag })}
                 />
@@ -377,7 +377,7 @@ function TagDialog({
             ))}
           </ul>
         )}
-        <Field label={t('kdTagNew')} value={name} change={setName} maxLength={40} />
+        <Field label={t('kpTagNew')} value={name} change={setName} maxLength={40} />
         {offered.length > 0 && (
           <div className="kl-choices">
             {offered.slice(0, 12).map((g) => (
@@ -396,7 +396,7 @@ function TagDialog({
         <div className="actions end">
           <Button onClick={close}>{t('close')}</Button>
           <Button variant="primary" type="submit" icon="plus" disabled={busy || !name.trim()}>
-            {t('kdTagAdd')}
+            {t('kpTagAdd')}
           </Button>
         </div>
       </form>

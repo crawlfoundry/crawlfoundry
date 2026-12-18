@@ -14,8 +14,7 @@ import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { cost, usd } from './order-money.tsx'
-import { listPageSize, sizeAddress, type Fit, type Rankings } from './rankings-data.ts'
-import { RankPager } from './rankings-table.tsx'
+import type { Rankings } from './rankings-data.ts'
 import { useOrderKeywords } from './rankings-depth.ts'
 import { operatorCents, type Measure } from './rankings-measure.tsx'
 import type { Label } from './messages.ts'
@@ -31,48 +30,100 @@ const states: Record<KeywordOrder['state'], readonly [Tone, Label]> = {
   failed: ['red', 'kdStateFailed'],
   unresolved: ['red', 'kdStateUnresolved'],
 }
+// Why a keyword of an order has no result. The order knows one reason for all
+// of its missing keywords.
+const reasons: Partial<Record<KeywordOrder['state'], Label>> = {
+  blocked: 'rkRunReasonBlocked',
+  failed: 'rkRunReasonFailed',
+  acceptance_unknown: 'rkRunReasonUnresolved',
+  unresolved: 'rkRunReasonUnresolved',
+}
+// A finished run may measure its missing keywords again. An unresolved one is
+// reconciled first and never bought twice.
+const retryable: KeywordOrder['state'][] = ['completed', 'partial', 'failed', 'blocked']
+const missing = (o: KeywordOrder) => Math.max(0, o.requested - o.delivered - o.cached)
+const open = (o: KeywordOrder) => ['queued', 'running', 'waiting'].includes(o.state)
+// Amber: the measurement ended with keywords missing. Red: it did not run.
+const toneOf = (o: KeywordOrder | undefined): 'amber' | 'red' | undefined =>
+  !o || open(o)
+    ? undefined
+    : o.state === 'partial' || (o.state === 'completed' && missing(o) > 0)
+      ? 'amber'
+      : o.state === 'completed'
+        ? undefined
+        : 'red'
 
-// Ranking measurements of the website: each order with its state, how many
-// keywords answered, the cost and a remeasure of the missing ones.
-export function RankingRuns({ r, measure, fit }: { r: Rankings; measure: Measure; fit: Fit }) {
-  const { t, locale, site, search, go, path } = usePage()
-  const [shown, setShown] = useState<KeywordOrder>()
+// The history button of the page head: opens the measurements. A dot tells that the
+// newest measurement ended incomplete.
+export function RunsButton({ measure, show }: { measure: Measure; show: () => void }) {
+  const { t } = usePage()
+  const tone = toneOf(measure.orders[0])
+  const label =
+    t('rkRuns') + (tone ? ' · ' + t(tone === 'red' ? 'rkRunsLastFailed' : 'rkRunsLastPartial') : '')
+  return (
+    <Button
+      variant="ghost"
+      className="icon-only rk-runs-button"
+      icon="history"
+      aria-haspopup="dialog"
+      aria-label={label}
+      title={label}
+      onClick={show}
+    >
+      {tone && <i className={'rk-runs-dot ' + tone} aria-hidden="true" />}
+    </Button>
+  )
+}
+
+// Measurements of the website in a dialog: the newest runs with scope, result
+// and cost on the left, the keywords of the chosen run on the right, the ones
+// without a result first with their reason and a remeasure.
+export function RunsDialog({ r, measure, close }: { r: Rankings; measure: Measure; close: () => void }) {
+  const { t, locale, site, go } = usePage()
+  const orders = measure.orders
+  const [picked, pick] = useState<string>()
+  // The newest incomplete run opens first, it is why the dot shows.
+  const shown =
+    orders.find((o) => o.id === picked) ?? orders.find((o) => toneOf(o) !== undefined) ?? orders[0]
   const n = (v: number) => v.toLocaleString(locale)
   const started = (o: KeywordOrder) =>
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(o.createdAt)
-  const missing = (o: KeywordOrder) => Math.max(0, o.requested - o.delivered - o.cached)
   const columns: Column<KeywordOrder>[] = [
     {
       id: 'date',
       title: t('rkRunDate'),
       mobile: true,
       display: (o) => (
-        <Button variant="link" aria-haspopup="dialog" onClick={() => setShown(o)}>
+        <Button variant="link" aria-pressed={o.id === shown?.id} onClick={() => pick(o.id)}>
           {started(o)}
         </Button>
       ),
     },
     {
-      id: 'state',
-      title: t('rkRunState'),
+      id: 'scope',
+      title: t('rkRunScope'),
+      display: (o) => (
+        <span className="rk-num">
+          {n(o.requested)}
+          {o.depth !== null && <span className="sub"> · {t('rkDepthPlain', { depth: o.depth })}</span>}
+        </span>
+      ),
+    },
+    {
+      id: 'result',
+      title: t('rkRunResult'),
       mobile: true,
       display: (o) => {
         const [tone, label] = states[o.state]
-        return <Badge tone={tone}>{t(label)}</Badge>
+        return (
+          <span className="rk-run-result">
+            <Badge tone={tone}>{t(label)}</Badge>
+            <span className="sub rk-num">
+              {n(o.delivered + o.cached)} / {n(o.requested)}
+            </span>
+          </span>
+        )
       },
-    },
-    { id: 'requested', title: t('rkKeywords'), numeric: true, display: (o) => n(o.requested) },
-    {
-      id: 'delivered',
-      title: t('rkRunDelivered'),
-      numeric: true,
-      display: (o) => n(o.delivered + o.cached),
-    },
-    {
-      id: 'missing',
-      title: t('rkRunMissing'),
-      numeric: true,
-      display: (o) => (missing(o) && o.finishedAt !== null ? n(missing(o)) : '–'),
     },
     {
       id: 'cost',
@@ -105,86 +156,79 @@ export function RankingRuns({ r, measure, fit }: { r: Rankings; measure: Measure
           : cost(o.chargedCents, locale)
       },
     },
-    {
-      id: 'action',
-      title: t('rkRunAction'),
-      display: (o) =>
-        o.state === 'partial' && missing(o) > 0 && measure.allowed ? (
-          <Button icon="refresh" disabled={measure.busy} onClick={() => measure.start.retry(o.id)}>
-            {t('rkRetry', { count: missing(o) })}
-          </Button>
-        ) : null,
-    },
   ]
-  // Orders of the newest first, ten to a page (the order list comes whole).
-  const size = search.rkSize ?? fit.rows ?? listPageSize
-  const page = Math.min(search.page ?? 1, Math.max(1, Math.ceil(measure.orders.length / size)))
-  if (!measure.orders.length)
-    return <State icon="refresh" title={t('rkRunsNone')} description={t('rkRunsNoneText')} />
   return (
-    <section className="panel rk-table-panel" ref={fit.ref}>
-      <div className="rk-table">
-        <DataTable
-          caption={t('rkRunsOf', { domain: site.domain })}
-          rows={measure.orders.slice((page - 1) * size, page * size)}
-          columns={columns}
-          identify={(o) => o.id}
-          empty={null}
-        />
-      </div>
-      {measure.orders.length > Math.min(size, listPageSize) && (
-        <div className="rk-table-foot">
-          <RankPager
-            page={page}
-            pageSize={size}
-            total={measure.orders.length}
-            change={(next) =>
-              go(
-                path,
-                {
-                  ...search,
-                  page: next.page > 1 ? next.page : undefined,
-                  rkSize: sizeAddress(next),
-                },
-                true,
-              )
+    <Dialog title={t('rkRuns')} close={close} closeLabel={t('close')} dismissible>
+      <div className="stack rk-runs">
+        {shown ? (
+          <div className="rk-runs-columns">
+            <div className="rk-table rk-runs-list">
+              <DataTable
+                caption={t('rkRunsOf', { domain: site.domain })}
+                rows={orders}
+                columns={columns}
+                identify={(o) => o.id}
+                marked={(o) => o.id === shown.id}
+                empty={null}
+              />
+            </div>
+            <RunKeywords
+              key={shown.id}
+              r={r}
+              order={shown}
+              title={t('rkRunKeywords', { date: started(shown) })}
+              heading={t('rkMeasuredOn', { date: started(shown) })}
+              measure={measure}
+            />
+          </div>
+        ) : (
+          <State icon="history" title={t('rkRunsNone')} description={t('rkRunsNoneText')} />
+        )}
+        <div className="rk-runs-foot">
+          <Button
+            variant="link"
+            icon="jobs"
+            onClick={() =>
+              go('/dashboard', {
+                ansicht: 'jobs',
+                org: site.organizationId,
+                filter: site.workspaceId,
+                dienst: 'tracking',
+              })
             }
-          />
+          >
+            {t('rkRunsAll')}
+          </Button>
         </div>
-      )}
-      {shown && (
-        <OrderDialog
-          r={r}
-          order={shown}
-          title={t('rkRunKeywords', { date: started(shown) })}
-          close={() => setShown(undefined)}
-        />
-      )}
-    </section>
+      </div>
+    </Dialog>
   )
 }
 
-const itemStates: Record<OrderKeywords['items'][number]['state'], readonly [Tone, Label]> = {
-  delivered: ['teal', 'rkRunItemDelivered'],
-  missing: ['red', 'rkRunItemMissing'],
-  pending: ['blue', 'rkRunItemPending'],
-}
+type Item = OrderKeywords['items'][number]
+const rank: Record<Item['state'], number> = { missing: 0, pending: 1, delivered: 2 }
 
-// The keywords of one order with what each delivered.
-function OrderDialog({
+// The keywords of one run. Missing ones come first with the reason, the
+// delivered ones show their position.
+function RunKeywords({
   r,
   order,
   title,
-  close,
+  heading,
+  measure,
 }: {
   r: Rankings
   order: KeywordOrder
+  // The table's caption and the short visible heading.
   title: string
-  close: () => void
+  heading: string
+  measure: Measure
 }) {
   const { t } = usePage()
   const list = useOrderKeywords(r, order.id)
-  type Item = OrderKeywords['items'][number]
+  const items = (list.data?.items ?? []).toSorted((a, b) => rank[a.state] - rank[b.state])
+  const failed = missing(order)
+  const reason = t(reasons[order.state] ?? 'rkRunReasonNoResult')
   const columns: Column<Item>[] = [
     {
       id: 'phrase',
@@ -193,30 +237,36 @@ function OrderDialog({
       display: (i) => <bdi className="rk-truncate">{i.phrase}</bdi>,
     },
     {
-      id: 'state',
-      title: t('rkRunState'),
+      id: 'result',
+      title: t('rkRunResult'),
       mobile: true,
-      display: (i) => {
-        const [tone, label] = itemStates[i.state]
-        return <Badge tone={tone}>{t(label)}</Badge>
-      },
-    },
-    {
-      id: 'position',
-      title: t('rkPositionShort'),
-      numeric: true,
       display: (i) =>
-        i.state !== 'delivered' ? (
-          <span className="rk-nil">–</span>
+        i.state === 'missing' ? (
+          <span className="rk-run-result">
+            <Badge tone="red">{t('rkRunItemMissing')}</Badge>
+            <span className="sub">{reason}</span>
+          </span>
+        ) : i.state === 'pending' ? (
+          <Badge tone="blue">{t('rkRunItemPending')}</Badge>
         ) : i.position === null ? (
-          <span className="sub">{'>' + (i.depth ?? list.data?.depth ?? 100)}</span>
+          <span className="sub" title={t('rkNotFoundShort')}>
+            {'>' + (i.depth ?? list.data?.depth ?? 100)}
+          </span>
         ) : (
           <b className="rk-num">{i.position}</b>
         ),
     },
   ]
   return (
-    <Dialog title={title} close={close} closeLabel={t('close')}>
+    <section className="rk-run-keywords" aria-label={title}>
+      <header>
+        <strong>{heading}</strong>
+        {retryable.includes(order.state) && failed > 0 && measure.allowed && (
+          <Button icon="refresh" disabled={measure.busy} onClick={() => measure.start.retry(order.id)}>
+            {t('rkRetry', { count: failed })}
+          </Button>
+        )}
+      </header>
       {list.isError ? (
         <LoadProblem
           error={list.error}
@@ -230,13 +280,13 @@ function OrderDialog({
         <div className="rk-table rk-order-list">
           <DataTable
             caption={title}
-            rows={list.data.items}
+            rows={items}
             columns={columns}
             identify={(i) => i.id}
             empty={<p className="sub rk-empty-list">{t('rkRunNoKeywords')}</p>}
           />
         </div>
       )}
-    </Dialog>
+    </section>
   )
 }

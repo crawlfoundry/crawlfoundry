@@ -187,6 +187,29 @@ await test('each path reads back to the same view', () => {
   }
 })
 
+await test('every Site Audit tab has an address that reads back, with a trend period too', () => {
+  const views = [
+    'findings',
+    'urls',
+    'statistik',
+    'leistung',
+    'daten',
+    'links',
+    'index',
+    'vergleich',
+    'history',
+  ]
+  for (const ansicht of [undefined, ...views])
+    for (const auditSpan of [undefined, '90d']) {
+      const { href } = toPath('/audit', searchSchema.parse({ site, ansicht, auditSpan }), book())
+      const url = new URL(href, 'http://app.test')
+      const back = fromPath(url.pathname, url.searchParams, book())
+      assert.equal(back.state?.route, '/audit', href)
+      assert.equal(back.state?.search.ansicht, ansicht, href)
+      assert.equal(back.state?.search.auditSpan, auditSpan, href)
+    }
+})
+
 await test('readable paths carry slugs and numbers instead of UUIDs', () => {
   for (const [route, search] of samples) {
     const { href } = toPath(route, searchSchema.parse(search), book())

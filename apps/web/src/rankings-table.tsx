@@ -10,6 +10,7 @@ import {
   TableFilters,
   SelectionBar,
   Segments,
+  Select,
   Trend,
   UrlLink,
   type Column,
@@ -51,9 +52,12 @@ const features: [keyof RankingRow['features'], SymbolName, Label][] = [
   ['snippet', 'document', 'rkFeatureSnippet'],
   ['local', 'place', 'rkFeatureLocal'],
 ]
+// The features a result page shows, whoever appears in them.
+const shownFeatures = (row: Pick<RankingRow, 'features'>) =>
+  features.filter(([key]) => ['own', 'other', 'present'].includes(row.features[key]))
 export function Features({ row }: { row: Pick<RankingRow, 'features'> }) {
   const { t } = usePage()
-  const shown = features.filter(([key]) => ['own', 'other', 'present'].includes(row.features[key]))
+  const shown = shownFeatures(row)
   if (!shown.length) return <span className="rk-nil">–</span>
   return (
     <span className="rk-features">
@@ -78,9 +82,10 @@ function SerpTypes({ row }: { row: RankingRow }) {
   const others = (row.serp ?? []).filter(
     (type) => type !== 'ai_overview' && type !== 'featured_snippet' && type !== 'local_pack',
   )
+  // The dash stands for a page without any stored element, never beside a count.
   return (
     <span className="rk-features">
-      <Features row={row} />
+      {(shownFeatures(row).length > 0 || !others.length) && <Features row={row} />}
       {others.length > 0 && (
         <span className="rk-more-types" title={others.map((type) => serpLabel(type, t)).join(' · ')}>
           +{others.length}
@@ -117,6 +122,7 @@ export function RankingsTable({
   table,
   counts,
   lists,
+  manualLists,
   selection,
   select,
   open,
@@ -135,6 +141,8 @@ export function RankingsTable({
   table: RankingTable
   counts: Partial<Record<'top10' | 'up' | 'down' | 'new' | 'lost', number>>
   lists: string[]
+  // Lists a selection can join: rule lists fill themselves.
+  manualLists: string[]
   selection: Selection
   select: (next: Selection) => void
   open: (index: number) => void
@@ -178,7 +186,33 @@ export function RankingsTable({
   const sortable = () => 0
   const measuredFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   const sortLabel = (column: string) => t('kdSortBy', { column })
-  const columns: Column<RankingRow>[] = [
+  // A history needs two measurements and at least one position: a line of
+  // misses alone says nothing.
+  const charted = (row: RankingRow) =>
+    row.sparkline.length > 1 && row.sparkline.some((p) => p.position !== null)
+  // Columns without a single value on this page keep a short head, so the
+  // keyword gets their room.
+  const filled: Record<string, (row: RankingRow) => boolean> = {
+    history: charted,
+    url: (row) => row.url !== null,
+    volume: (row) => row.volume !== null,
+    cpc: (row) => row.cpc !== null,
+    traffic: (row) => row.traffic !== null,
+    serp: (row) => shownFeatures(row).length > 0 || (full && (row.serp ?? []).length > 0),
+    tags: (row) => row.lists.length > 0 || row.topic !== null,
+  }
+  const slim = (column: Column<RankingRow>): Column<RankingRow> =>
+    !rows.length || rows.some(filled[column.id] ?? (() => true))
+      ? column
+      : {
+          ...column,
+          header: (
+            <span className="rk-col-empty" title={t('rkColumnEmpty', { column: column.title })}>
+              {column.title}
+            </span>
+          ),
+        }
+  const all: Column<RankingRow>[] = [
     {
       id: 'select',
       title: t('rkSelectPage'),
@@ -267,7 +301,7 @@ export function RankingsTable({
       id: 'history',
       title: t('rkHistory'),
       display: (row) =>
-        row.sparkline.length > 1 ? (
+        charted(row) ? (
           <span
             className={
               'rk-spark' +
@@ -365,6 +399,7 @@ export function RankingsTable({
           },
         ] satisfies Column<RankingRow>[])),
   ]
+  const columns = all.map(slim)
   const sort = search.rkSort ?? 'position'
   const quick: QuickFilter[] = [
     { id: 'all', label: t('rkAll') },
@@ -486,10 +521,10 @@ export function RankingsTable({
             ...(canEdit
               ? [
                   {
-                    id: 'tag',
-                    label: t('rkTagAction'),
-                    short: t('rkTagShort'),
-                    icon: 'tag' as const,
+                    id: 'list',
+                    label: t('rkListAction'),
+                    short: t('rkListShort'),
+                    icon: 'list' as const,
                     priority: 1,
                     run: () => setTagging(true),
                   },
@@ -522,8 +557,9 @@ export function RankingsTable({
         />
       )}
       {tagging && (
-        <TagDialog
-          lists={lists}
+        <ListDialog
+          lists={manualLists}
+          count={selected}
           close={() => setTagging(false)}
           save={(list) => {
             setTagging(false)
@@ -557,32 +593,65 @@ export function KeywordSearch() {
   return <Field label={t('rkSearch')} placeholder={t('rkSearchHint')} value={text} change={setText} />
 }
 
-function TagDialog({
+// Saves the selection as a manual list of the keyword database: a new name
+// or one of the existing manual lists. The keywords stay tracked.
+function ListDialog({
   lists,
+  count,
   close,
   save,
 }: {
   lists: string[]
+  count: number
   close: () => void
   save: (list: string) => void
 }) {
   const { t } = usePage()
-  const [name, setName] = useState(lists[0] ?? '')
+  const [target, setTarget] = useState<'new' | 'existing'>('new')
+  const [name, setName] = useState('')
+  const [known, setKnown] = useState(lists[0] ?? '')
+  const list = target === 'new' ? name.trim() : known
   return (
-    <Dialog title={t('rkTagAction')} close={close} closeLabel={t('close')} dismissible>
+    <Dialog title={t('rkListAction')} close={close} closeLabel={t('close')} dismissible>
       <form
-        className="stack"
+        className="stack rk-list-save"
         onSubmit={(e) => {
           e.preventDefault()
-          if (name.trim()) save(name.trim())
+          if (list) save(list)
         }}
       >
-        <Field type="text" label={t('rkTagName')} value={name} change={setName} maxLength={80} />
-        {lists.length > 0 && <p className="sub">{t('rkTagKnown', { lists: lists.join(', ') })}</p>}
+        {lists.length > 0 && (
+          <Segments
+            label={t('rkListTarget')}
+            value={target}
+            change={setTarget}
+            options={[
+              { value: 'new', label: t('rkListNew') },
+              { value: 'existing', label: t('rkListExisting') },
+            ]}
+          />
+        )}
+        {target === 'new' ? (
+          <Field
+            type="text"
+            label={t('rkListName')}
+            placeholder={t('rkTagHint')}
+            value={name}
+            change={setName}
+            maxLength={80}
+          />
+        ) : (
+          <Select
+            label={t('rkListExisting')}
+            value={known}
+            change={setKnown}
+            options={lists.map((value) => ({ value, label: value }))}
+          />
+        )}
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button variant="primary" type="submit" icon="tag" disabled={!name.trim()}>
-            {t('rkTagSave')}
+          <Button variant="primary" type="submit" icon="list" disabled={!list}>
+            {t('rkListSave', { count })}
           </Button>
         </div>
       </form>

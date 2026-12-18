@@ -108,7 +108,7 @@ export function MetricTabs({
           const count =
             info?.count ??
             rows.filter((row) => row.jobs.latest || jobFields.some((key) => row.jobs[key] > 0)).length
-          const title = info?.first && !info.mixed ? periodCaption(info.first, locale, t) : undefined
+          const title = info?.period ? periodCaption(info.period, locale, t) : undefined
           return (
             <Button
               key={key}
@@ -135,9 +135,7 @@ export function MetricTabs({
                   </span>
                 ))}
               </span>
-              {(info?.mixed || info?.partial) && (
-                <small className="cu-attention">{t(info.mixed ? 'dbRangeMismatch' : 'cuPartial')}</small>
-              )}
+              {info?.partial && <small className="cu-attention">{t('cuPartial')}</small>}
             </Button>
           )
         })}
@@ -146,23 +144,21 @@ export function MetricTabs({
         <div className="cu-footnote sub">
           {source === 'a'
             ? t(limited ? 'cuLimited' : 'cuDates')
-            : current?.mixed
-              ? t('cuDifferent')
-              : current?.first
-                ? [
-                    periodCaption({ ...current.first, fetchedAt: null }, locale, t),
-                    current.changes.some((v) => v !== null) ? t('dbChange') : null,
-                    source === 'b'
-                      ? visits
-                        ? t('cuVisitsHint')
-                        : current.count > 1
-                          ? t('dbVisitorNote')
-                          : null
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : t('cuNoPeriod')}
+            : current?.period
+              ? [
+                  periodCaption({ ...current.period, fetchedAt: null }, locale, t),
+                  current.changes.some((v) => v !== null) ? t('dbChange') : null,
+                  source === 'b'
+                    ? visits
+                      ? t('cuVisitsHint')
+                      : current.count > 1
+                        ? t('dbVisitorNote')
+                        : null
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : t('cuNoPeriod')}
         </div>
       )}
     </>

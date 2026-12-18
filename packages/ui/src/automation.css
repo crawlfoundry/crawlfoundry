@@ -876,20 +876,6 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 .auto-empty {
   padding: 16px;
 }
-.auto-notifs {
-  display: grid;
-  gap: 6px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--inset);
-  font-size: 12.5px;
-}
-.auto-notif {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .auto-detail {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
@@ -1061,8 +1047,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 .auto-row-note.failed {
   color: var(--red, var(--danger));
 }
-.auto-bulk-bar .auto-row-note,
-.auto-notifs .auto-row-note {
+.auto-bulk-bar .auto-row-note {
   width: auto;
   min-width: 0;
   margin: 0;

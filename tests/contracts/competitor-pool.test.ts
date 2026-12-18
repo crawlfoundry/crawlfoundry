@@ -1,0 +1,116 @@
+// The competitor pool over HTTP (docs/competitors.md): editors change it,
+// readers only read, a foreign or unknown website answers alike, and the
+// fixed competitors of rankings are the confirmed hosts of the same pool.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { CompetitorPool, PoolResult } from '@crawlfoundry/contracts/competitors'
+import { FixedCompetitors } from '@crawlfoundry/contracts/rankings'
+import { local, type Local } from '../../tools/local.ts'
+import { expectProblem, login } from '../client.ts'
+
+async function member(t: Local, profile: string) {
+  const cookie = await login(t, profile)
+  const root = t.origin + '/api/v1'
+  const data = Dashboard.parse(await (await fetch(root + '/dashboard', { headers: { cookie } })).json())
+  const stamp = (site: string) =>
+    data.sites.find((row) => row.workspaceId === site)?.accessRevision ??
+    data.sites[0]?.accessRevision ??
+    'missing'
+  return (
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    site: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) =>
+    fetch(root + '/workspaces/' + site + '/' + path, {
+      method,
+      headers: {
+        cookie,
+        origin: t.origin,
+        'content-type': 'application/json',
+        'X-Crawl-Session': data.identity.session,
+        'X-Crawl-Access': stamp(site),
+        ...headers,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+}
+
+await test('competitor pool routes enforce roles and the website', async () => {
+  await using t = await local({ worker: false })
+  const { a, b } = t.fixture
+  const owner = await member(t, 'owner')
+  const reader = await member(t, 'reader')
+  const other = await member(t, 'other')
+
+  const empty = CompetitorPool.parse(
+    await (await owner('POST', 'competitors/pool/list', a, { state: 'confirmed' })).json(),
+  )
+  assert.equal(empty.counts.confirmed, 0)
+  assert.equal(empty.canManage, true)
+
+  const taken = await owner('PUT', 'competitors/pool', a, {
+    domain: 'www.Rival.example',
+    state: 'confirmed',
+    source: 'analysis',
+  })
+  assert.equal(taken.status, 200)
+  assert.deepEqual(PoolResult.parse(await taken.json()).entry?.sources, ['analysis'])
+  // The same host is a fixed competitor of rankings.
+  const fixed = FixedCompetitors.parse(
+    await (await owner('GET', 'rankings/competitors/fixed', a)).json(),
+  )
+  assert.deepEqual(
+    fixed.items.map((x) => x.host),
+    ['rival.example'],
+  )
+
+  // The reader reads, never changes.
+  const seen = CompetitorPool.parse(await (await reader('POST', 'competitors/pool/list', a, {})).json())
+  assert.equal(seen.canManage, false)
+  assert.equal(seen.items[0]?.host, 'rival.example')
+  await expectProblem(
+    await reader('PUT', 'competitors/pool', a, { domain: 'x.example', state: 'confirmed' }),
+    403,
+  )
+  await expectProblem(await reader('DELETE', 'competitors/pool', a, { domain: 'rival.example' }), 403)
+
+  // A foreign website answers like an unknown one, for reads and writes.
+  for (const call of [
+    ['POST', 'competitors/pool/list', {}],
+    ['PUT', 'competitors/pool', { domain: 'x.example', state: 'confirmed' }],
+    ['DELETE', 'competitors/pool', { domain: 'rival.example' }],
+  ] as const) {
+    const foreign = await other(call[0], call[1], a, call[2])
+    const unknown = await other(call[0], call[1], randomUUID(), call[2])
+    assert.equal(foreign.status, unknown.status)
+    assert.ok(foreign.status === 403 || foreign.status === 404, String(foreign.status))
+    const code = async (r: Response) => ((await r.json()) as { error?: string }).error
+    assert.equal(await code(foreign), await code(unknown))
+  }
+  // The reader has no grant on website b.
+  assert.notEqual((await reader('POST', 'competitors/pool/list', b, {})).status, 200)
+
+  // Without the app headers, with a query string or with an invalid body: refused.
+  await expectProblem(
+    await owner('POST', 'competitors/pool/list', a, {}, { 'X-Crawl-Session': '' }),
+    403,
+  )
+  await expectProblem(await owner('POST', 'competitors/pool/list?state=hidden', a, {}), 400)
+  await expectProblem(
+    await owner('PUT', 'competitors/pool', a, { domain: 'x.example', state: 'kept' }),
+    400,
+  )
+  await expectProblem(
+    await owner('PUT', 'competitors/pool', a, { domain: 'garten.example', state: 'confirmed' }),
+    400,
+  )
+  // Website b keeps its own pool.
+  const poolB = CompetitorPool.parse(await (await owner('POST', 'competitors/pool/list', b, {})).json())
+  assert.equal(poolB.counts.confirmed, 0)
+  assert.equal((await owner('DELETE', 'competitors/pool', a, { domain: 'rival.example' })).status, 200)
+  await expectProblem(await owner('DELETE', 'competitors/pool', a, { domain: 'rival.example' }), 404)
+})

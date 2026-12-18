@@ -80,11 +80,15 @@ export function Bars({
           key={item.key}
           role="listitem"
           className={'tone-bar' + (item.tone ? ' ' + item.tone : '')}
-          title={item.title}
           aria-label={item.title}
           tabIndex={0}
         >
-          <span className="tone-bar-value">{item.tone ? item.shown : ''}</span>
+          <span className="tone-bar-value" aria-hidden="true">
+            {item.shown}
+          </span>
+          <span className="tone-bar-tip" aria-hidden="true">
+            {item.title}
+          </span>
           <span className="tone-bar-track">
             <i style={{ height: Math.max(2, (item.value / top) * 100) + '%' }} />
           </span>

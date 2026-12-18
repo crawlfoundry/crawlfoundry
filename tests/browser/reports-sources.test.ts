@@ -5,6 +5,8 @@ import { Stored } from '@crawlfoundry/contracts/documents'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
+import { savedId } from './saved.ts'
 
 await test('rankings, competitor and backlink sections include aggregates only and respect source dates', async () => {
   await using p = await product()
@@ -108,20 +110,18 @@ await test('rankings, competitor and backlink sections include aggregates only a
   await article.getByRole('heading', { name: 'Rankings' }).waitFor()
   assert.match(await article.innerText(), /laden\.example/)
   assert.doesNotMatch(await article.innerText(), /private|alpenrad|https?:|€/i)
-  const period = page.locator('#period-header select')
+  const period = periodPicker(page)
   const recent = article.locator('dl div').filter({ has: page.getByText('Neu', { exact: true }) })
   await recent.getByText('1', { exact: true }).waitFor()
-  await period.selectOption('7')
+  await period.choose(7)
   await recent.getByText('0', { exact: true }).waitFor()
   assert.doesNotMatch(await article.innerText(), /Rankings|laden\.example/)
   assert.match(await article.innerText(), /nur einen Teil der Backlinks/)
-  await period.selectOption('30')
+  await period.choose(30)
   await article.getByText('Gemeinsame Keywords', { exact: true }).waitFor()
   await screens('reports-sources')
-  await click('Bericht speichern')
+  const id = await savedId(page, () => click('Bericht speichern'))
   await main.getByRole('button', { name: 'Für Kunden freigeben' }).waitFor()
-  const id = new URLSearchParams(page.url().split('?').at(-1)).get('entry')
-  assert.ok(id)
   const saved = Stored.parse(await ok(await owner.call('documents/report/' + id)))
   assert.equal(saved.body.kind, 'report')
   assert.equal(saved.body.sections.length, 3)

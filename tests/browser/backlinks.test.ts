@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('backlinks keep the free example separate from website history, filters, details and exports', async () => {
   await using p = await product()
@@ -86,24 +87,24 @@ await test('backlinks keep the free example separate from website history, filte
   await visible('Zweite Auswahl')
   await visible('Teilauszug')
   await visible('3 von 3 Links')
-  const period = page.getByRole('combobox', { name: 'Zeitraum', exact: true })
-  assert.equal(await period.inputValue(), '30')
-  assert.deepEqual(await period.locator('option').allTextContents(), [
+  const period = periodPicker(page)
+  assert.equal(await period.selected(), 28)
+  assert.deepEqual(await period.options(), [
     '7 Tage',
-    '1 Monat',
-    '2 Monate',
-    '3 Monate',
+    '4 Wochen',
+    '12 Wochen',
     '6 Monate',
     '12 Monate',
     '16 Monate',
   ])
-  await visible('1. März 2025 bis 31. März 2025')
+  // Four weeks are 28 days up to and including the list date.
+  await visible('4. März 2025 bis 31. März 2025')
   assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
   await screens('backlinks-website')
-  await period.selectOption('7')
+  await period.choose(7)
   await visible('25. März 2025 bis 31. März 2025')
   await visible('2 von 2 Links')
-  await period.selectOption('30')
+  await period.choose(28)
   await click('Verloren am 21. März 2025 · 1')
   await visible('1 von 3 Links')
   await visible('https://verein.example/alt')
@@ -161,7 +162,8 @@ await test('backlinks keep the free example separate from website history, filte
   await click('Gespeicherte Stände')
   await dialog.getByRole('button', { name: 'Erste Auswahl' }).click()
   await visible('Erste Auswahl')
-  assert.match(new URL(page.url()).pathname, /\/backlinks\/analyses\/\d+$/, earlier)
+  // A saved list of the own website is an entry of the page, named by its number.
+  assert.match(new URL(page.url()).searchParams.get('entry') ?? '', /^\d+$/, earlier)
   await visible('21 von 21 Links')
   const top = page.getByRole('table').locator('tbody tr').first().getByRole('button')
   assert.equal(await top.innerText(), 'https://verein.example/artikel-21')
@@ -226,11 +228,11 @@ await test('the sample keeps evidence, URL scope and keyboard selection local ac
   await click('Zu den Beispielen')
   await click('Beispiel anzeigen')
   await visible('19 von 19 Links')
-  const period = page.getByRole('combobox', { name: 'Zeitraum', exact: true })
-  assert.equal(await period.inputValue(), '30')
-  await period.selectOption({ label: '6 Monate' })
+  const period = periodPicker(page)
+  assert.equal(await period.selected(), 28)
+  await period.choose(180)
   await visible('21 von 21 Links')
-  assert.equal(await period.inputValue(), '180')
+  assert.equal(await period.selected(), 180)
   await click('Verloren im November 2026 · 1')
   await visible('1 von 21 Links')
   await visible('https://velo-magazin.de/kaufberatung/gravel/')

@@ -30,35 +30,59 @@ export function PeriodPicker<T extends string>({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
+  // Widths of both forms: the segments as last shown, the select until measured.
   const folded = useRef(0)
+  const select = useRef(100)
   // Width of the head when the segments folded: a wider head tries them again.
   const foldedAt = useRef(Infinity)
   useLayoutEffect(() => {
     const own = ref.current
     const bar = own?.closest<HTMLElement>('.page-bar') ?? own?.parentElement
     if (!own || !bar) return
-    // The head decides: it marks itself "wrap" when its row no longer fits.
-    const over = () => bar.dataset.fit === 'wrap' || bar.scrollWidth > bar.clientWidth + 1
+    const width = (part: Element | Range) => part.getBoundingClientRect().width
+    const gap = (part: Element) => parseFloat(getComputedStyle(part).columnGap) || 0
+    const natural = (part: Element) =>
+      [...part.children].reduce((sum, child) => sum + width(child), 0) +
+      gap(part) * Math.max(0, part.children.length - 1)
+    // Tabs in their own row leave the first one to title and actions. The segments
+    // stay while that row holds them, unless the select would bring the tabs back up.
+    const wrapped = () => {
+      const actions = own.closest('.page-actions')
+      const title = bar.querySelector(':scope > h1')
+      const tabs = bar.querySelector(':scope > .tabs')
+      if (!actions || !title) return true
+      const text = document.createRange()
+      text.selectNodeContents(title)
+      const lead = bar.querySelector(':scope > .page-lead')
+      const start = lead ? width(lead) + gap(bar) : 0
+      const rest = natural(actions) - width(own) + gap(bar)
+      const one = !!tabs && start + natural(tabs) + rest + select.current <= bar.clientWidth
+      return one || start + width(text) + rest + folded.current > bar.clientWidth
+    }
+    const over = () => (bar.dataset.fit === 'wrap' ? wrapped() : bar.scrollWidth > bar.clientWidth + 1)
     // Room left in the row: unfold as soon as the segments fit again.
     const free = () =>
       bar.clientWidth -
       [...bar.children]
         .filter((part) => getComputedStyle(part).position !== 'absolute')
-        .reduce((sum, part) => sum + part.getBoundingClientRect().width + 20, 0)
+        .reduce((sum, part) => sum + width(part) + 20, 0)
     const check = () => {
       const isNarrow = own.dataset.narrow === 'true'
       if (!isNarrow) {
-        folded.current = own.getBoundingClientRect().width
+        folded.current = width(own)
         if (over()) {
           foldedAt.current = bar.clientWidth
           setNarrow(true)
         }
-      } else if (
-        bar.dataset.fit !== 'wrap' &&
-        // Stretching parts (tabs) hide free room, so growth alone also tries
-        // the segments again. They fold back at once when they still do not fit.
-        (free() > folded.current - own.getBoundingClientRect().width ||
-          bar.clientWidth > foldedAt.current + 1)
+        return
+      }
+      select.current = width(own)
+      if (
+        bar.dataset.fit === 'wrap'
+          ? !wrapped()
+          : // Stretching parts (tabs) hide free room, so growth alone also tries
+            // the segments again. They fold back at once when they still do not fit.
+            free() > folded.current - width(own) || bar.clientWidth > foldedAt.current + 1
       )
         setNarrow(false)
     }

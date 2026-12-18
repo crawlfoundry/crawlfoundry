@@ -327,6 +327,15 @@ await test('free sources collect in the worker and share the autocomplete cache'
     false,
   )
   assert.equal(page.counts.tabs.all, page.total)
+  // The phrase begins with a text or equals it. Both fold like the key.
+  const begins = await w.discovery.candidates(owner, a, 1, { starts: 'Kaffeemaschine mit' })
+  assert.ok(begins.total > 0 && begins.total < page.total)
+  assert.ok(begins.rows.every((r) => r.key.startsWith('kaffeemaschine mit')))
+  const exactly = await w.discovery.candidates(owner, a, 1, { exact: 'KAFFEEMASCHINE  Test' })
+  assert.deepEqual(
+    exactly.rows.map((r) => r.phrase),
+    ['Kaffeemaschine test'],
+  )
   // Paging in the database: two pages are the first page of double size.
   const first = await w.discovery.candidates(owner, a, 1, { sort: 'phrase', pageSize: 5 })
   const second = await w.discovery.candidates(owner, a, 1, { sort: 'phrase', pageSize: 5, page: 2 })
@@ -480,6 +489,17 @@ await test('metrics are bought once with consent and one confirmation key', asyn
   assert.ok(measured.rows[0]?.opportunity)
   // The score in SQL equals the explained score, and rows without volume come last.
   const all = await w.discovery.candidates(owner, a, 1, { sort: 'volume', desc: false, pageSize: 200 })
+  // Quick filters return exactly the rows their count announces.
+  const easy = await w.discovery.candidates(owner, a, 1, { tab: 'easy', pageSize: 200 })
+  assert.equal(easy.total, all.counts.tabs.easy)
+  assert.ok(easy.rows.every((r) => r.metrics?.difficulty != null && r.metrics.difficulty < 30))
+  const loud = await w.discovery.candidates(owner, a, 1, { tab: 'volume', pageSize: 200 })
+  assert.equal(loud.total, all.counts.tabs.volume)
+  assert.ok(loud.rows.every((r) => (r.metrics?.volume ?? 0) >= 100))
+  assert.equal(
+    Object.values(all.counts.intents).reduce((sum, n) => sum + n, 0),
+    all.rows.filter((r) => r.metrics?.intent).length,
+  )
   for (const row of all.rows)
     assert.equal(
       row.opportunity,
@@ -744,7 +764,10 @@ await test('fanout keeps observed and stated searches apart and treats answers a
   const twice = both.queries.filter((q) => q.query === 'kaffeemaschine vergleich 2026')
   assert.deepEqual(twice.map((q) => q.origin).sort(), ['observed', 'stated'])
   const fanned = await w.discovery.candidates(owner, a, 1, { tab: 'fanout' })
-  assert.ok(fanned.rows.every((r) => r.sources.includes('fanout')))
+  // The AI quick filter holds searches a model ran and searches it only named.
+  assert.ok(fanned.rows.every((r) => r.sources.some((s) => s === 'fanout' || s === 'fanout_stated')))
+  assert.ok(fanned.rows.some((r) => !r.sources.includes('fanout')))
+  assert.equal(fanned.total, fanned.counts.tabs.fanout)
   const stated = await w.discovery.candidates(owner, a, 1, { sources: ['fanout_stated'] })
   assert.deepEqual(stated.rows.find((r) => r.phrase === 'kaffeemaschine entkalken')?.sources, [
     'fanout_stated',
@@ -1016,6 +1039,15 @@ await test('a page of 5,000 candidates is filtered, sorted and paged in the data
   assert.equal(await refreshEnrichment(t.app, owner, a, run.id), false)
   const first = await w.discovery.candidates(owner, a, run.number, { sort: 'opportunity' })
   assert.equal(first.total, 5000)
+  // Several topics: a row matches one of them.
+  const named = (await w.discovery.topics(owner, a, run.number)).topics.slice(0, 2)
+  assert.equal(named.length, 2)
+  const inTopics = await w.discovery.candidates(owner, a, run.number, { topics: named.map((x) => x.id) })
+  assert.equal(
+    inTopics.total,
+    named.reduce((sum, x) => sum + x.count, 0),
+  )
+  assert.ok(inTopics.rows.every((r) => named.some((x) => x.id === r.topic)))
   // Database time of each page, measured by the server itself so that load on
   // the test machine does not count. The plan must look up metrics and rows by
   // key: a scan of all metrics per candidate takes seconds.
@@ -1278,7 +1310,8 @@ await test('free Search Console, selected expansions, purchase origin and compet
       [a, kw!.id, today - 1, organic, host, 'https://' + host + '/'],
     )
   await t.admin.query(
-    `INSERT INTO data.rank_competitor(workspace_id,host,label,created_at,created_by) VALUES($1,'fixed.example','Fixed',1,'x')`,
+    `INSERT INTO data.competitor(workspace_id,host,label,state,sources,created_at,updated_at,confirmed_at)
+     VALUES($1,'fixed.example','Fixed','confirmed','{tracking}',1,1,1)`,
     [a],
   )
   await t.admin.query(
@@ -1291,7 +1324,8 @@ await test('free Search Console, selected expansions, purchase origin and compet
   assert.deepEqual(
     rivals.competitors.map((c) => [c.domain, c.origins, c.keywords, c.shared, c.best]),
     [
-      ['rival.example', ['brain', 'results'], 1, 1, 2],
+      // A saved competitor analysis joins the shared pool and counts as fixed.
+      ['rival.example', ['brain', 'ranking', 'results'], 1, 1, 2],
       ['fixed.example', ['ranking'], 0, 0, null],
       ['shop.rival.example', ['results'], 1, 1, 9],
     ],

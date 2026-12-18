@@ -19,7 +19,7 @@ export function useKeywordTags(enabled = true) {
   )
 }
 
-function Swatches({
+export function Swatches({
   value,
   change,
   label,

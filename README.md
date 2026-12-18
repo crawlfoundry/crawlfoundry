@@ -99,6 +99,7 @@ Optional server configuration lives in the private `CrawlFoundry/developer` dire
 - [Inspect an approved action plan](docs/agent-plans.md) and [cancel a running audit](docs/cancel-audit.md).
 - [Review ranking changes and demand](docs/rank-trends.md) and [inspect search result features](docs/rank-features.md).
 - [How the server computes ranking summaries, tables and competitors](docs/rankings-read.md).
+- [One competitor pool per website for rankings, the competitor analysis and keyword research](docs/competitors.md).
 - [Try the payment simulator](docs/checkout.md) with a disposable test balance.
 - [Ranking schedules](docs/ranking-schedules.md) explains one-time checks, recurring checks, end dates and cost ceilings.
 - [Local rankings](docs/area-tracking.md) compares coverage by measurement point and device.

@@ -1,8 +1,10 @@
 import type { KeywordOrder, Measurement, OrderState } from '@crawlfoundry/contracts/keyword-orders'
-import { Badge, Button, Dialog, type Tone } from '@crawlfoundry/ui'
+import { useState, type ReactNode } from 'react'
+import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
-import { BudgetAmounts, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, decimal, euro, usd } from './order-money.tsx'
+import { detailPagerText } from './keyword-detail-pager.ts'
 
 export const kinds = { metrics: 'koMetrics', serp: 'kwSerp', tracking: 'koTracking' } as const
 export const channels = { cloud: 'koCloud', connect: 'koConnect', selfhost: 'koOwn' } as const
@@ -119,6 +121,11 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
   )
 }
 
+const kindIcons = { metrics: 'chart', serp: 'search', tracking: 'target' } as const
+const historyPage = 10
+
+// Every request of the website as one compact table, ten rows a page. The
+// chosen row shows its amounts and request ID below the table.
 export function HistoryDialog({
   orders,
   close,
@@ -130,20 +137,152 @@ export function HistoryDialog({
   check: () => void
   busy: boolean
 }) {
-  const { t, site } = usePage()
+  const { t, site, locale } = usePage()
+  const [paging, setPaging] = useState({ page: 1, size: historyPage })
+  const [chosen, choose] = useState<string | undefined>(orders[0]?.id)
+  const pages = Math.max(1, Math.ceil(orders.length / paging.size))
+  const page = Math.min(paging.page, pages)
+  const shown = orders.slice((page - 1) * paging.size, page * paging.size)
+  const order = orders.find((o) => o.id === chosen)
   return (
-    <Dialog title={t('koHistoryTitle', { domain: site.domain })} close={close} closeLabel={t('close')}>
-      <div className="ko-history">
-        <div className="feature-row split">
-          <span className="sub">{t(orders.length ? 'koHistoryHint' : 'koNoHistory')}</span>
-          <Button variant="link" icon="refresh" disabled={busy} onClick={check}>
-            {t('koCheck')}
-          </Button>
-        </div>
-        {orders.map((order) => (
-          <OrderSummary key={order.id} order={order} />
-        ))}
+    <Dialog
+      title={t('koHistoryTitle', { domain: site.domain })}
+      close={close}
+      closeLabel={t('close')}
+      actions={
+        <Button
+          variant="ghost"
+          icon="refresh"
+          className="icon-only"
+          aria-label={t('koCheck')}
+          title={t('koCheck')}
+          disabled={busy}
+          onClick={check}
+        />
+      }
+    >
+      <div className="ko-history ko-log">
+        {orders.length === 0 ? (
+          <p className="sub">{t('koNoHistory')}</p>
+        ) : (
+          <>
+            <Table caption={t('koHistory')}>
+              <thead>
+                <tr>
+                  <th>{t('koColKind')}</th>
+                  <th>{t('koColDate')}</th>
+                  <th>{t('koColScope')}</th>
+                  <th>{t('koColState')}</th>
+                  <th className="num">{t('koColCost')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((o) => (
+                  <tr key={o.id} className={o.id === chosen ? 'on' : undefined}>
+                    <th scope="row">
+                      <Button
+                        variant="ghost"
+                        className="ko-row"
+                        aria-pressed={o.id === chosen}
+                        onClick={() => choose(o.id)}
+                      >
+                        <Icon name={kindIcons[o.kind]} />
+                        <OrderLabel kind={o.kind} depth={o.depth} />
+                      </Button>
+                    </th>
+                    <td>{displayDate(o.createdAt, locale)}</td>
+                    <td>
+                      {t('koExtent', {
+                        count: o.requested,
+                        fresh: Math.max(0, o.requested - o.cached),
+                      })}
+                    </td>
+                    <td>
+                      <State order={o} />
+                    </td>
+                    <td className="num">
+                      {o.chargedCents === null ? (
+                        <span className="sub">{t('koOpen')}</span>
+                      ) : (
+                        euro(o.chargedCents, locale)
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            {orders.length > historyPage && (
+              <Pager
+                page={page}
+                pageSize={paging.size}
+                total={orders.length}
+                sizes={[historyPage]}
+                change={(next) => setPaging({ page: next.page, size: next.pageSize })}
+                text={detailPagerText(t, locale)}
+              />
+            )}
+            {order && <OrderFacts order={order} />}
+          </>
+        )}
       </div>
     </Dialog>
+  )
+}
+
+// Amounts of one request in two columns. Own provider accounts add the
+// provider price, rate and the budget held and used.
+function OrderFacts({ order }: { order: KeywordOrder }) {
+  const { t, locale } = usePage()
+  const [copied, copy] = useState(false)
+  const open = t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
+  const facts: [string, ReactNode][] = [
+    [t('koChannel'), t(channels[order.channel]) + (order.simulated ? ' · ' + t('koSimulated') : '')],
+    [t('koDeliveredShort'), t('koDelivered', { count: order.delivered })],
+    [t('koPrice'), euro(order.maximumCents, locale)],
+    [t('koBilled'), order.chargedCents === null ? open : euro(order.chargedCents, locale)],
+  ]
+  if (order.externalUsd != null) facts.push([t('odEstimate'), usd(order.externalUsd, locale)])
+  if (order.channel === 'selfhost')
+    facts.push([t('odExternal'), order.actualUsd == null ? open : usd(order.actualUsd, locale)])
+  if (order.budget) {
+    facts.push([t('mlRate'), '1 USD = ' + decimal(order.budget.eurPerUsd, locale) + ' EUR'])
+    facts.push([t('odBudgetHeld'), euro(order.budget.maximumCents, locale)])
+    facts.push([
+      t('odBudgetUsed'),
+      order.budget.usedCents === null ? open : euro(order.budget.usedCents, locale),
+    ])
+  }
+  if (order.finishedAt !== null) facts.push([t('koDone'), displayDate(order.finishedAt, locale)])
+  if (order.nextCheckAt !== null) facts.push([t('koNextShort'), displayDate(order.nextCheckAt, locale)])
+  return (
+    <section className="ko-facts" aria-label={t('koDetails')}>
+      <dl>
+        {facts.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+        <div className="ko-id">
+          <dt>{t('koOrderId')}</dt>
+          <dd>
+            <code>{order.id}</code>
+            <Button
+              variant="ghost"
+              icon={copied ? 'done' : 'copy'}
+              className="icon-only"
+              aria-label={t(copied ? 'koCopied' : 'koCopy')}
+              title={t(copied ? 'koCopied' : 'koCopy')}
+              onClick={() => {
+                navigator.clipboard?.writeText(order.id).then(
+                  () => copy(true),
+                  () => copy(false),
+                )
+              }}
+            />
+          </dd>
+        </div>
+      </dl>
+    </section>
   )
 }

@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Button,
-  Dialog,
   Icon,
   Loading,
   Notice,
   PageHeader,
-  Pager,
   Panel,
   Select,
   SelectionBar,
@@ -24,9 +22,8 @@ import {
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Preferences } from '@crawlfoundry/contracts/settings'
-import { Meter } from './audit-statistics-charts.tsx'
 import { errorLabel, RequestError } from './api.ts'
-import { usePage, type Search } from './context.ts'
+import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import {
@@ -34,13 +31,11 @@ import {
   unavailable,
   useCandidates,
   useDiscovery,
-  useFanout,
   useModels,
   usePrice,
   useCompetitorPrice,
   useRefresh,
   useRun,
-  useRunPage,
   useRuns,
   useStarts,
   useTopics,
@@ -54,27 +49,23 @@ import {
   type Purchases,
 } from './keyword-discovery-buy.tsx'
 import { KeywordDetail } from './keyword-discovery-detail.tsx'
-import { FanoutView } from './keyword-discovery-fanout.tsx'
 import { SaveDialog, type SaveRequest } from './keyword-discovery-save.tsx'
+import { DeleteRun, keptRuns, StartPage } from './keyword-discovery-start.tsx'
 import {
   CandidateTable,
   FilterBar,
   noSelection,
-  pagerText,
-  sourceLabels,
   TablePager,
   type Selection,
 } from './keyword-discovery-table.tsx'
-import { TopicMap } from './keyword-discovery-topics.tsx'
 import {
   candidateQuery,
   clearFilters,
   filtered,
+  onlyQuick,
+  quickOf,
   regionOptions,
-  sourceIcon,
-  viewOf,
   type Row,
-  type View,
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 
@@ -107,18 +98,14 @@ function Research() {
   const number = search.kwRun
   const runs = useRuns(discovery)
   const run = useRun(discovery, number)
-  const view = viewOf(search)
   const current = run.data
-  const base = candidateQuery(search, view)
-  const query: CandidateQuery = view === 'ai' ? { tab: 'fanout', pageSize: 200 } : base
-  const candidates = useCandidates(discovery, current, query)
-  // The question strip keeps its counts while one question word narrows the table.
-  const strip = useCandidates(discovery, view === 'questions' && search.kwWord ? current : undefined, {
-    ...candidateQuery({ ...search, kwWord: undefined }, view),
-    pageSize: 1,
-  })
+  const base = candidateQuery(search)
+  const candidates = useCandidates(discovery, current, base)
   const topics = useTopics(discovery, current)
-  const fanout = useFanout(discovery, current, view === 'ai')
+  const topicList = [...(topics.data?.topics ?? [])].sort((a, b) => b.count - a.count).slice(0, 60)
+  const topicNames = new Map((topics.data?.topics ?? []).map((topic) => [topic.id, topic.name]))
+  // Phrases chosen on the start page start the free research as its seeds.
+  const [basis, setBasis] = useState<string[]>()
   const purchases = usePurchases(discovery, current)
   const refresh = useRefresh(discovery)
   const [selection, select] = useState<Selection>(noSelection)
@@ -130,7 +117,7 @@ function Research() {
   const [saving, setSaving] = useState<SaveRequest>()
   const [notice, setNotice] = useState<string>()
   const [exporting, setExporting] = useState(false)
-  const scopeKey = JSON.stringify([number, view, { ...base, page: undefined }])
+  const scopeKey = JSON.stringify([number, { ...base, page: undefined }])
   useEffect(() => {
     select(noSelection)
   }, [scopeKey])
@@ -143,27 +130,8 @@ function Research() {
   // Rows seen on any page of this run, so a selection across pages can be copied.
   const known = useRef(new Map<string, Row>())
   for (const row of rows) known.current.set(row.key, row)
-  const counts = candidates.data?.counts.tabs
   const missing = run.error instanceof RequestError && run.error.code === 'not_found'
   const forbidden = runs.error instanceof RequestError && runs.error.code === 'forbidden'
-  const tabs = current
-    ? {
-        label: t('kdViews'),
-        selected: view,
-        items: [
-          { id: 'all' as const, label: t('kdTabAll'), count: counts?.all },
-          { id: 'questions' as const, label: t('kdTabQuestions'), count: counts?.questions },
-          { id: 'topics' as const, label: t('kdTabTopics'), count: topics.data?.topics.length },
-          { id: 'ai' as const, label: t('kdTabAi'), count: counts?.fanout },
-        ].map((tab) => ({
-          id: tab.id,
-          label: tab.label,
-          ...(tab.count !== undefined ? { count: tab.count.toLocaleString(page.locale) } : {}),
-        })),
-        change: (id: View) => go(path, tabSearch(search, id)),
-        href: (id: View) => href(path, tabSearch(search, id)),
-      }
-    : undefined
   const progress = collecting || purchases.running
   async function exportCsv() {
     if (!current) return
@@ -203,7 +171,6 @@ function Research() {
     <div className="stack kd-area">
       <PageHeader
         title={t('keywordResearch')}
-        tabs={tabs}
         lead={
           number !== undefined && (
             // Back to the list of earlier runs on the start page.
@@ -264,52 +231,16 @@ function Research() {
             run={current}
             purchases={purchases}
             primary={!current}
+            basis={basis}
           />
-          {!current && <EarlierRuns discovery={discovery} />}
+          {!current && <StartPage discovery={discovery} research={setBasis} />}
           {notice && <ToastLine toast={{ text: notice }} close={() => setNotice(undefined)} />}
-          {current && view === 'topics' && topics.data && topics.data.topics.length > 0 && (
-            <TopicMap
-              topics={topics.data}
-              load={<MetricsButton discovery={discovery} run={current} purchases={purchases} />}
-            />
-          )}
-          {current && view === 'ai' ? (
-            fanout.isError ? (
-              <LoadProblem
-                error={fanout.error}
-                retry={() => {
-                  fanout.refetch().catch(() => undefined)
-                }}
-              />
-            ) : !fanout.data ? (
-              <Loading label={t('loading')} />
-            ) : (
-              <FanoutView
-                matrix={fanout.data}
-                rows={new Map(rows.map((row) => [row.key, row]))}
-                ask={
-                  site.canStart && (
-                    <Button icon="bot" onClick={() => purchases.start(fanoutBase)}>
-                      {t('kdAskModels')}
-                    </Button>
-                  )
-                }
-                open={(key) => {
-                  setDetail({ key, row: rows.find((item) => item.key === key) })
-                }}
-              />
-            )
-          ) : current ? (
+          {current && (
             <Panel className="kd-results">
-              {view === 'questions' && (
-                <QuestionStrip words={(search.kwWord ? strip.data : candidates.data)?.questions ?? []} />
-              )}
               <FilterBar
-                view={view}
                 total={candidates.data?.total}
-                questions={counts?.questions}
-                counts={candidates.data?.counts.sources}
-                orders={candidates.data?.counts.orders}
+                counts={candidates.data?.counts}
+                topics={topicList}
                 exportCsv={() => {
                   exportCsv().catch(() => undefined)
                 }}
@@ -347,6 +278,19 @@ function Research() {
               ) : !rows.length ? (
                 collecting ? (
                   <Loading label={t('kdCollecting')} />
+                ) : quickOf(search) === 'ai' && onlyQuick(search) ? (
+                  <State
+                    icon="bot"
+                    title={t('kdAiEmpty')}
+                    description={t('kdAiEmptyHint')}
+                    action={
+                      site.canStart && (
+                        <Button icon="bot" onClick={() => purchases.start(fanoutBase)}>
+                          {t('kdAskModels')}
+                        </Button>
+                      )
+                    }
+                  />
                 ) : filtered(search) ? (
                   <State
                     title={t('kdNoMatches')}
@@ -372,6 +316,7 @@ function Research() {
                 <>
                   <CandidateTable
                     page={candidates.data}
+                    topics={topicNames}
                     selection={selection}
                     select={select}
                     open={open}
@@ -385,7 +330,7 @@ function Research() {
                 </>
               )}
             </Panel>
-          ) : null}
+          )}
         </>
       )}
       {purchases.elements}
@@ -444,75 +389,6 @@ function Research() {
   )
 }
 const fanoutBase = { kind: 'fanout' } as const
-
-function tabSearch(search: Search, id: View): Search {
-  return {
-    ...search,
-    kwList: id === 'all' ? undefined : id,
-    kwTopic: undefined,
-    kwWord: undefined,
-    kwShow: id === 'questions' && search.kwShow === 'questions' ? undefined : search.kwShow,
-    page: undefined,
-  }
-}
-
-// A workspace keeps the newest runs only (server rule). The next new run then
-// removes the oldest one without open purchases.
-const keptRuns = runLimits.kept
-
-// No research yet: Search Console queries as starting points, else a short hint.
-function FirstStart({ discovery }: { discovery: Discovery }) {
-  const { t, locale, go, site } = usePage()
-  const options = useSiteOptions()
-  const starts = useStarts(discovery, site.canStart)
-  const [busy, setBusy] = useState<string>()
-  const [error, setError] = useState<unknown>()
-  const queries = [...(starts.data?.top ?? []), ...(starts.data?.near ?? [])]
-    .filter((q, i, all) => all.findIndex((o) => o.phrase === q.phrase) === i)
-    .slice(0, 12)
-  async function begin(phrase: string) {
-    setBusy(phrase)
-    setError(undefined)
-    try {
-      const created = await discovery.api.create({
-        seeds: [phrase],
-        market: options.data?.market ?? 'DE',
-        language: options.data?.language ?? 'de',
-      })
-      go('/keywords', { site: site.workspaceId, kwRun: created.number })
-    } catch (failure) {
-      setError(failure)
-    } finally {
-      setBusy(undefined)
-    }
-  }
-  if (!queries.length || !site.canStart)
-    return <State icon="search" title={t('kdNoRuns')} description={t('kdNoRunsHint')} />
-  return (
-    <div className="kd-starts">
-      <p className="sub">
-        <strong>{t('kdStartsTitle')}</strong> {t('kdStartsHint')}
-      </p>
-      <div className="kd-start-list">
-        {queries.map((q) => (
-          <Button
-            key={q.phrase}
-            variant="ghost"
-            icon={busy === q.phrase ? 'loading' : 'search'}
-            disabled={busy !== undefined}
-            onClick={() => {
-              begin(q.phrase).catch(() => undefined)
-            }}
-          >
-            <span>{q.phrase}</span>
-            <b>{q.impressions.toLocaleString(locale)}</b>
-          </Button>
-        ))}
-      </div>
-      {error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />}
-    </div>
-  )
-}
 
 // The head stays short: the keyword database, the purchases with their receipts
 // and, inside a run, deleting it on the far right.
@@ -573,217 +449,19 @@ function HeadActions({
 }
 type RunEntries = NonNullable<ReturnType<typeof useRuns>['data']>['runs']
 
-// Start page: earlier runs as a list below the search, each row opens its run.
-const runsPerPage = 10
-// Purchase kinds of a run as icons.
-const purchaseIcon = {
-  metrics: 'chart',
-  related: 'link',
-  competitor: 'target',
-  fanout: 'bot',
-} as const
-const purchaseLabel = {
-  metrics: 'kdPurchaseMetrics',
-  related: 'kdSrcRelated',
-  competitor: 'kdSrcCompetitor',
-  fanout: 'kdSrcFanout',
-} as const
-function EarlierRuns({ discovery }: { discovery: Discovery }) {
-  const { t, locale, go, href, site } = usePage()
-  const [page, setPage] = useState(1)
-  const [deleting, setDeleting] = useState<number>()
-  const runs = useRunPage(discovery, page, runsPerPage)
-  const list = runs.data?.runs ?? []
-  const total = runs.data?.total ?? 0
-  const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
-  const names = new Intl.DisplayNames(locale, { type: 'region' })
-  const languages = new Intl.DisplayNames(locale, { type: 'language' })
-  const pages = Math.max(1, Math.ceil(total / runsPerPage))
-  // After deleting the last row of the last page, step back one page.
-  useEffect(() => {
-    if (runs.data && !list.length && page > 1) setPage(Math.min(page - 1, pages))
-  }, [runs.data, list.length, page, pages])
-  return (
-    <Panel title={t('kdEarlier')} className="kd-earlier">
-      {runs.isError ? (
-        <LoadProblem
-          error={runs.error}
-          retry={() => {
-            runs.refetch().catch(() => undefined)
-          }}
-        />
-      ) : !runs.data ? (
-        <Loading label={t('loading')} />
-      ) : !list.length && page === 1 ? (
-        <FirstStart discovery={discovery} />
-      ) : (
-        <>
-          <ul className="kd-run-list">
-            {list.map((run) => (
-              <li key={run.number}>
-                <Button
-                  variant="row"
-                  href={href('/keywords', { site: site.workspaceId, kwRun: run.number })}
-                  onClick={() => go('/keywords', { site: site.workspaceId, kwRun: run.number })}
-                >
-                  <span className="kd-run-main">
-                    <strong>{run.seeds.join(', ')}</strong>
-                    <span className="sub">
-                      {'#' + run.number} · {names.of(run.market) ?? run.market} ·{' '}
-                      {languages.of(run.language) ?? run.language} · {when.format(run.createdAt)}
-                      {run.state === 'collecting' && (
-                        <span className="kd-run-busy">
-                          {' '}
-                          · <Icon name="loading" />
-                          {t('kdRunCollecting')}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                  <span className="kd-run-icons">
-                    {run.sources.map((s) => (
-                      <span
-                        key={s.source}
-                        title={t(sourceLabels[s.source]) + ': ' + s.found.toLocaleString(locale)}
-                        aria-label={t(sourceLabels[s.source]) + ': ' + s.found.toLocaleString(locale)}
-                        role="img"
-                      >
-                        <Icon name={sourceIcon[s.source]} />
-                      </span>
-                    ))}
-                    {run.purchases.length > 0 && <span className="kd-run-divider" aria-hidden="true" />}
-                    {run.purchases.map((kind) => (
-                      <span
-                        key={kind}
-                        className="kd-run-bought"
-                        title={t('kdBoughtKind', { kind: t(purchaseLabel[kind]) })}
-                        aria-label={t('kdBoughtKind', { kind: t(purchaseLabel[kind]) })}
-                        role="img"
-                      >
-                        <Icon name={purchaseIcon[kind]} />
-                      </span>
-                    ))}
-                  </span>
-                  <span className="kd-run-count">
-                    <b>{run.candidates.toLocaleString(locale)}</b>
-                    <span className="sub">{t('kdRunKeywords')}</span>
-                  </span>
-                  <span className="kd-run-count">
-                    <b>{run.withVolume.toLocaleString(locale)}</b>
-                    <span className="sub">{t('kdRunMeasured')}</span>
-                  </span>
-                  <span className="kd-run-count">
-                    <b>{run.spentCents ? euro(run.spentCents, locale) : '–'}</b>
-                    <span className="sub">{t('kdRunSpent')}</span>
-                  </span>
-                </Button>
-                {site.canStart && (
-                  <Button
-                    variant="ghost"
-                    icon="trash"
-                    className="icon-only"
-                    aria-label={t('kdDeleteRun', { number: run.number })}
-                    title={t('kdDeleteRun', { number: run.number })}
-                    onClick={() => setDeleting(run.number)}
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
-          {pages > 1 && (
-            <Pager
-              page={page}
-              pageSize={runsPerPage}
-              total={total}
-              sizes={[runsPerPage]}
-              change={(next) => setPage(next.page)}
-              text={pagerText(t, locale)}
-            />
-          )}
-        </>
-      )}
-      {deleting !== undefined && (
-        <DeleteRun
-          discovery={discovery}
-          number={deleting}
-          full={total >= keptRuns}
-          close={() => setDeleting(undefined)}
-          stay
-        />
-      )}
-    </Panel>
-  )
-}
-
-function DeleteRun({
-  discovery,
-  number,
-  full,
-  close,
-  stay = false,
-}: {
-  discovery: Discovery
-  number: number
-  full: boolean
-  close: () => void
-  // Deleting from the start page list stays on it.
-  stay?: boolean
-}) {
-  const { t, go, site } = usePage()
-  const queries = useQueryClient()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>()
-  async function remove() {
-    setBusy(true)
-    setError(undefined)
-    try {
-      await discovery.api.remove(number)
-      await queries.invalidateQueries({ queryKey: discovery.scope })
-      close()
-      if (!stay) go('/keywords', { site: site.workspaceId })
-    } catch (failure) {
-      setError(failure)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const open = error instanceof RequestError && error.code === 'conflict'
-  return (
-    <Dialog title={t('kdDeleteTitle', { number })} close={close} closeLabel={t('close')}>
-      <div className="stack">
-        <p>{t('kdDeleteText')}</p>
-        {full && <p className="sub">{t('kdRunLimit', { limit: keptRuns })}</p>}
-        {error !== undefined && (
-          <Notice tone="red" alert title={t(open ? 'kdDeleteOpen' : errorLabel(error))} />
-        )}
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button
-            className="danger"
-            icon={busy ? 'loading' : 'trash'}
-            disabled={busy}
-            onClick={() => {
-              remove().catch(() => undefined)
-            }}
-          >
-            {t('kdDeleteConfirm')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
-
 function SearchPanel({
   discovery,
   run,
   purchases,
   primary,
+  basis,
 }: {
   discovery: Discovery
   run: RunSummary | undefined
   purchases: Purchases
   primary: boolean
+  // Phrases chosen elsewhere on the page: they fill the field and start the search.
+  basis: string[] | undefined
 }) {
   const { t, locale, go, site, filterText } = usePage()
   const options = useSiteOptions()
@@ -851,6 +529,13 @@ function SearchPanel({
       setBusy(false)
     }
   }
+  useEffect(() => {
+    if (!basis?.length) return
+    const next = basis.join(', ')
+    setText(next)
+    setTyped(false)
+    submit(next).catch(() => undefined)
+  }, [basis])
   const runs = useRuns(discovery)
   const full = !run && (runs.data?.runs.length ?? 0) >= keptRuns
   return (
@@ -931,32 +616,6 @@ function useBarPrices(discovery: Discovery, run: RunSummary | undefined) {
   return { metrics, related, fanout, competitor, setup, pending, models }
 }
 
-function MetricsButton({
-  discovery,
-  run,
-  purchases,
-}: {
-  discovery: Discovery
-  run: RunSummary
-  purchases: Purchases
-}) {
-  const { t, locale, site } = usePage()
-  const pending = run.candidates - run.measured
-  const price = usePrice(discovery, run, site.canStart && pending > 0 ? { kind: 'metrics' } : undefined)
-  if (!site.canStart || pending <= 0) return null
-  return (
-    <Button
-      className="kd-pay"
-      icon={purchases.busy ? 'loading' : 'chart'}
-      disabled={purchases.busy}
-      onClick={() => purchases.start({ kind: 'metrics' })}
-    >
-      {t('kdLoadCount', { count: pending })}
-      {price.data && <b>{euro(price.data.maximumCents, locale)}</b>}
-    </Button>
-  )
-}
-
 // Five equal cards: free sources and the four purchases with their price.
 function Cards({
   discovery,
@@ -1035,14 +694,14 @@ function Cards({
       {cards.map((card) => {
         const body = (
           <>
-            <span className="kd-card-head">
-              <span className={'tile ' + (card.id === 'free' ? 'teal' : 'neutral')}>
-                <Icon name={card.icon} />
-              </span>
+            <span className={'tile ' + (card.id === 'free' ? 'teal' : 'neutral')}>
+              <Icon name={card.icon} />
+            </span>
+            <span className="kd-card-title">
               <strong>{card.title}</strong>
+              <b className="kd-card-price">{card.price}</b>
             </span>
             <span className="sub">{card.text}</span>
-            <b className="kd-card-price">{card.price}</b>
           </>
         )
         return actionable && card.start ? (
@@ -1063,36 +722,6 @@ function Cards({
           action={<Button onClick={purchases.setup}>{t('kdSetupShort')}</Button>}
         />
       )}
-    </div>
-  )
-}
-
-// Question words as filters above the table.
-function QuestionStrip({ words }: { words: { word: string; count: number }[] }) {
-  const { t, locale, search, go, path } = usePage()
-  if (!words.length) return null
-  const max = Math.max(...words.map((w) => w.count))
-  return (
-    <div className="kd-words" role="group" aria-label={t('kdQuestionWord')}>
-      {words.slice(0, 10).map((item) => (
-        <Button
-          key={item.word}
-          variant="ghost"
-          aria-pressed={search.kwWord === item.word}
-          active={search.kwWord === item.word}
-          onClick={() =>
-            go(path, {
-              ...search,
-              kwWord: search.kwWord === item.word ? undefined : item.word,
-              page: undefined,
-            })
-          }
-        >
-          <span>{item.word} …</span>
-          <b>{item.count.toLocaleString(locale)}</b>
-          <Meter value={item.count} total={max} tone="purple" />
-        </Button>
-      ))}
     </div>
   )
 }

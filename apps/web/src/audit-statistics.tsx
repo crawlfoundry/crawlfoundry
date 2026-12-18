@@ -1,4 +1,4 @@
-import { useSince } from './audit-period.tsx'
+import { PeriodPicker, useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
 import { Badge, Button, Panel, State } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -102,7 +102,18 @@ const criterion = (value: AuditCriterion): Search => ({
   auditCriterion: value,
 })
 
-function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: RunDetail }) {
+function TrendCard({
+  trend,
+  runs,
+  run,
+  period,
+}: {
+  trend: Trend
+  runs: Measured[]
+  run: RunDetail
+  // The first card of the row carries the period of all of them.
+  period: boolean
+}) {
   const { t, locale } = usePage()
   const open = useOpen(run)
   const since = useSince()
@@ -122,7 +133,7 @@ function TrendCard({ trend, runs, run }: { trend: Trend; runs: Measured[]; run: 
       ? '–'
       : current.toLocaleString(locale)
   return (
-    <Panel className="as-trend" title={t(trend.key)}>
+    <Panel className="as-trend" title={t(trend.key)} tools={period && <PeriodPicker />}>
       <div className="as-trend-figure">
         {unassessable ? (
           <strong className="as-unassessable" title={t('crNotAssessableHint')}>
@@ -715,8 +726,8 @@ export function AuditStatistics({ result }: { result: AuditSummary }) {
   return (
     <div className="stack as-root">
       <div className="as-grid trio">
-        {shownTrends(run.stats).map((trend) => (
-          <TrendCard key={trend.key} trend={trend} runs={runs} run={run} />
+        {shownTrends(run.stats).map((trend, index) => (
+          <TrendCard key={trend.key} trend={trend} runs={runs} run={run} period={index === 0} />
         ))}
       </div>
       <RunDistributions run={run} />

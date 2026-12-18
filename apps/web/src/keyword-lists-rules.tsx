@@ -1,7 +1,7 @@
+import { useStages } from './keyword-library-stages.ts'
 import { Button, Check, Field, Segments, Select } from '@crawlfoundry/ui'
 import {
   Intent,
-  KeywordStatus,
   ListRules,
   Origin,
   PublicPage,
@@ -146,13 +146,6 @@ const intentLabel = {
   commercial: 'kwIntentCommercial',
   transactional: 'kwIntentTransactional',
 } as const satisfies Record<Intent, Parameters<Translate>[0]>
-export const stageLabel = {
-  backlog: 'klStageBacklog',
-  researched: 'klStageResearched',
-  in_progress: 'klStageInProgress',
-  published: 'klStagePublished',
-  archived: 'klStageArchived',
-} as const satisfies Record<KeywordStatus, Parameters<Translate>[0]>
 
 export function RuleBuilder({
   value,
@@ -166,6 +159,7 @@ export function RuleBuilder({
   disabled?: boolean
 }) {
   const { t } = usePage()
+  const stages = useStages()
   const fieldOptions: { value: RuleField; label: string }[] = [
     { value: 'phrase', label: t('keyword') },
     { value: 'volume', label: t('klVolume') },
@@ -182,8 +176,7 @@ export function RuleBuilder({
   function options(field: RuleField): { value: string; label: string }[] {
     if (field === 'intent') return Intent.options.map((v) => ({ value: v, label: t(intentLabel[v]) }))
     if (field === 'origin') return Origin.options.map((v) => ({ value: v, label: t(originLabel(v)) }))
-    if (field === 'status')
-      return KeywordStatus.options.map((v) => ({ value: v, label: t(stageLabel[v]) }))
+    if (field === 'status') return stages.options
     return tags.map((v) => ({ value: v, label: v }))
   }
   function patchRow(key: number, next: DraftCondition) {

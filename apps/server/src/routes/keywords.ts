@@ -52,6 +52,8 @@ import {
   KeywordScatter,
   KeywordScatterQuery,
   KeywordTags,
+  KeywordStages,
+  SaveStagesInput,
   ListPreview,
   ListPreviewQuery,
   SerpMoves,
@@ -78,6 +80,8 @@ import {
   addReading,
   keywordTags,
   createKeywordTag,
+  keywordStages,
+  saveKeywordStages,
   updateKeywordTag,
   deleteKeywordTag,
   previewKeywordList,
@@ -329,6 +333,30 @@ export function keywordRoutes(
               id: input(SavedViewId, c.req.param('viewId')),
               input: c.req.valid('json'),
             },
+          ),
+          200,
+        ),
+    )
+    .get('/stages', async (c) =>
+      respond(
+        c,
+        KeywordStages,
+        await keywordStages(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
+        200,
+      ),
+    )
+    .put(
+      '/stages',
+      validator('json', (raw) => input(SaveStagesInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          KeywordStages,
+          await saveKeywordStages(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
           ),
           200,
         ),

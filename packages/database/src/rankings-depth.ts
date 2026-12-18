@@ -318,7 +318,7 @@ export async function overlap(
         WHERE NOT ${ownSql(s, sql`f.host`)} GROUP BY f.host),
       known AS (SELECT EXISTS(SELECT FROM cur WHERE serp IS NOT NULL) AS stored),
       merged AS MATERIALIZED (SELECT coalesce(o.host,f.host) AS host,
-        EXISTS(SELECT FROM data.rank_competitor x WHERE x.workspace_id=${s.site}
+        EXISTS(SELECT FROM data.competitor x WHERE x.workspace_id=${s.site} AND x.state='confirmed'
           AND x.host=coalesce(o.host,f.host)) AS fixed,
         coalesce(o.shared,0) AS shared,coalesce(o.ahead,0) AS ahead,coalesce(o.behind,0) AS behind,
         coalesce(o.only,0) AS only,coalesce(o.top3,0) AS top3,coalesce(o.top10,0) AS top10,o.average_position,
@@ -346,7 +346,7 @@ export async function competitorGrid(
   // The relation compares the own position with the best fixed competitor of
   // the newest result list. Keywords without a stored list have none.
   const result = await tx.execute(sql`WITH ${selected(s, q, true)},
-      fixed AS MATERIALIZED (SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site} ORDER BY host LIMIT 10),
+      fixed AS MATERIALIZED (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed' ORDER BY host LIMIT 10),
       rel AS MATERIALIZED (SELECT r.*,coalesce(p.results,0) AS results,c.best,
         CASE WHEN r.observed_at IS NULL OR coalesce(p.results,0)=0 THEN NULL
           WHEN r.pos IS NOT NULL AND c.best IS NOT NULL THEN CASE WHEN r.pos<c.best THEN 'ahead' ELSE 'behind' END
@@ -400,7 +400,7 @@ export async function competitorGrid(
 // own, a fixed competitor, another host, or unknown (seen without a source).
 const featureOwners = (s: Scope, from = 'cur') => sql`fo AS MATERIALIZED (
     SELECT c.id,f.feature,bool_or(${ownSql(s, sql`f.host`)}) AS own,
-      bool_or(f.host IN (SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site})) AS competitor,
+      bool_or(f.host IN (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed')) AS competitor,
       (array_agg(f.host ORDER BY f.host))[1:20] AS hosts
     FROM ${sql.raw(from)} c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id
       AND f.day=c.day AND f.profile=c.profile GROUP BY c.id,f.feature)`
@@ -457,7 +457,7 @@ export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
       (SELECT to_jsonb(f) FROM flags f) AS legacy,
       (SELECT coalesce(jsonb_agg(jsonb_build_array(t.feature,t.host,t.cnt,t.owner) ORDER BY t.feature,t.rn),'[]') FROM (
         SELECT g.*,CASE WHEN ${ownSql(s, sql`g.host`)} THEN 'own'
-            WHEN g.host IN (SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site}) THEN 'competitor'
+            WHEN g.host IN (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed') THEN 'competitor'
             ELSE 'other' END AS owner,
           row_number() OVER (PARTITION BY g.feature ORDER BY g.cnt DESC,g.host) AS rn
         FROM (SELECT f.feature,f.host,count(DISTINCT c.id) AS cnt FROM cur c JOIN data.rank_feature_hit f
@@ -543,7 +543,7 @@ export async function serpKeywords(
 // Page 1 of the newest measurement of a keyword in the visible profiles.
 export async function serpPage(tx: Tx, s: Scope, id: string) {
   const result = await tx.execute(sql`SELECT x.observed_at,x.items,
-      (SELECT coalesce(jsonb_agg(host),'[]') FROM data.rank_competitor WHERE workspace_id=${s.site}) AS fixed
+      (SELECT coalesce(jsonb_agg(host),'[]') FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed') AS fixed
     FROM data.keyword k LEFT JOIN LATERAL (SELECT p.observed_at,p.items FROM data.rank_serp_page p
       WHERE p.workspace_id=${s.site} AND p.keyword_id=k.id ORDER BY p.observed_at DESC,p.profile DESC LIMIT 1) x ON true
     WHERE k.workspace_id=${s.site} AND k.id=${id}`)

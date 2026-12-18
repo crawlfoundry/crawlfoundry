@@ -189,7 +189,7 @@ export function DomainTrend({
         <ResultPanel query={query}>
           {(entries) => (
             <>
-              <ul className="stack compact" aria-label={name}>
+              <ul className="stack compact dm-legend" aria-label={name}>
                 {entries.map(({ domain, history }, index) => (
                   <li key={domain} className="feature-row">
                     <Line index={index} />

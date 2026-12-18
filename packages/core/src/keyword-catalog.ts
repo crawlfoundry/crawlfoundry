@@ -1,5 +1,7 @@
 import {
   CreateTagInput,
+  KeywordStages,
+  SaveStagesInput,
   DeleteTagResult,
   KeywordId,
   KeywordScatter,
@@ -68,6 +70,42 @@ export function deleteKeywordTag(db: Database, actor: Principal, id: WorkspaceId
     if (!deleted) throw new Fault('not_found')
     await changed(tx, s.site)
     return DeleteTagResult.parse({ workspaceId: s.site, id: tagId, deleted })
+  })
+}
+// Board columns of the website with the number of keywords in each.
+export function keywordStages(db: Database, actor: Principal, id: WorkspaceId) {
+  return moduleQuery('keywords', db, actor, id, KeywordStages, async (tx, s) => {
+    const counts = await keywords.stageCounts(tx, s)
+    return {
+      workspaceId: s.site,
+      stages: (await keywords.stages(tx, s)).map((stage) => ({
+        ...stage,
+        count: counts.get(stage.key) ?? 0,
+      })),
+    }
+  })
+}
+export function saveKeywordStages(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  input: SaveStagesInput,
+) {
+  const req = SaveStagesInput.parse(input)
+  return moduleCommand('keywords', db, actor, id, async (tx, s) => {
+    await modules.ensure(tx, s, 'keywords')
+    const saved = await keywords.saveStages(tx, s, req, Date.now())
+    if (saved.status === 'not_found') throw new Fault('not_found')
+    if (saved.status === 'invalid') throw new Fault('invalid_request')
+    await changed(tx, s.site)
+    const counts = await keywords.stageCounts(tx, s)
+    return KeywordStages.parse({
+      workspaceId: s.site,
+      stages: (await keywords.stages(tx, s)).map((stage) => ({
+        ...stage,
+        count: counts.get(stage.key) ?? 0,
+      })),
+    })
   })
 }
 export function previewKeywordList(
