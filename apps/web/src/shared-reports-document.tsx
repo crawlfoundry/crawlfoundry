@@ -1,16 +1,43 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Badge, BrandFrame, Button, DataTable, Notice, type BrandVars } from '@crawlfoundry/ui'
+import {
+  Badge,
+  BrandFrame,
+  Button,
+  DataTable,
+  Notice,
+  type BrandVars,
+  type ChartSource,
+} from '@crawlfoundry/ui'
 import {
   contrastOnWhite,
   textContrast,
   type Report,
   type ReportBrand,
+  type ReportChapter,
 } from '@crawlfoundry/contracts/documents'
 import type { ReportPreview } from '@crawlfoundry/contracts/shared-reports'
 import { translator, type Locale, type Translate } from './messages.ts'
 import { formatDay } from './analytics-labels.ts'
 import { periodLabel, type Metric } from './reports-data.ts'
 import { ReportChartView, ReportTableView } from './report-chart.tsx'
+
+// What a chapter measures. Its charts take that colour, as everywhere in the product.
+const chapterSource: Partial<Record<ReportChapter, ChartSource>> = {
+  rankShare: 'rankings',
+  movers: 'rankings',
+  newLost: 'rankings',
+  nearFirst: 'rankings',
+  cannibal: 'rankings',
+  serpFeatures: 'rankings',
+  local: 'rankings',
+  search: 'search',
+  searchPages: 'search',
+  visitors: 'visitors',
+  vitals: 'visitors',
+  health: 'audit',
+  links: 'backlinks',
+  ai: 'ai',
+}
 
 // Brand colors as custom properties. An accent too light for text only fills areas.
 export function brandStyle(brand: ReportBrand | null | undefined): BrandVars | undefined {
@@ -277,7 +304,12 @@ export function ReportPage({
               )}
               <p>{section.text}</p>
               {section.chart && layout !== 'letter' && (
-                <ReportChartView chart={section.chart} locale={language} title={section.heading} />
+                <ReportChartView
+                  chart={section.chart}
+                  locale={language}
+                  title={section.heading}
+                  source={section.chapter && chapterSource[section.chapter]}
+                />
               )}
               {section.table && <ReportTableView table={section.table} caption={section.heading} />}
               {section.next && <p className="rp-next">{section.next}</p>}

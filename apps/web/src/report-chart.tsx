@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { FillBar, StackChart, Table } from '@crawlfoundry/ui'
+import { useId, useState } from 'react'
+import { FillBar, StackChart, Table, type ChartSource } from '@crawlfoundry/ui'
 import type { ReportChart, ReportTable } from '@crawlfoundry/contracts/documents'
 import { formatDay } from './analytics-labels.ts'
 import type { Locale } from './messages.ts'
@@ -7,17 +7,21 @@ import type { Locale } from './messages.ts'
 const day = /^\d{4}-\d{2}-\d{2}$/
 const label = (text: string, locale: Locale) => (day.test(text) ? formatDay(text, locale) : text)
 
-// A frozen report chart: hover or focus shows the stored number of each point.
+// A frozen report chart: hover or focus shows the stored number of each point. The
+// source gives it the colour that figure has everywhere in the product.
 export function ReportChartView({
   chart,
   locale,
   title,
+  source,
 }: {
   chart: ReportChart
   locale: Locale
   title: string
+  source?: ChartSource | undefined
 }) {
   const [active, setActive] = useState<number>()
+  const fill = useId()
   const series = chart.series[0]
   if (!series) return null
   const values = series.values
@@ -48,7 +52,7 @@ export function ReportChartView({
     )
   if (chart.kind === 'bars') {
     return (
-      <figure className="rp-chart rp-bars" aria-label={title}>
+      <figure className="rp-chart rp-bars" aria-label={title} data-viz={source}>
         {chart.labels.map((name, i) => {
           const v = values[i] ?? null
           return (
@@ -70,7 +74,7 @@ export function ReportChartView({
   const last = values.length - 1 - [...values].reverse().findIndex((v) => v !== null)
   const area = line && `${first * step},${height} ${line} ${last * step},${height}`
   return (
-    <figure className="rp-chart" aria-label={title}>
+    <figure className="rp-chart" aria-label={title} data-viz={source}>
       <figcaption>
         <strong>{format(current)}</strong>
         <span>
@@ -82,7 +86,13 @@ export function ReportChartView({
         preserveAspectRatio="none"
         onMouseLeave={() => setActive(undefined)}
       >
-        {area && <polygon className="rp-chart-area" points={area} />}
+        <defs>
+          <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
+            <stop className="rp-chart-stop" offset="0" stopOpacity={0.42} />
+            <stop className="rp-chart-stop" offset="1" stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        {area && <polygon points={area} fill={'url(#' + fill + ')'} />}
         <polyline className="rp-chart-line" points={line} fill="none" />
         {values.map((v, i) =>
           v === null ? null : (

@@ -551,11 +551,11 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--teal);
+  background: var(--viz-good);
   flex: none;
 }
 .rs-old .rs-source-state i {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .rs-open .rs-source-state i {
   background: transparent;
@@ -587,17 +587,13 @@
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-neutral-soft);
+  color: var(--viz-neutral-text);
   flex: none;
 }
 .rs-theme svg {
   width: 13px;
   height: 13px;
-}
-.rs-theme-work {
-  background: var(--purple-bg);
-  color: var(--purple);
 }
 .rs-status {
   display: inline-flex;
@@ -617,10 +613,10 @@
   height: 14px;
 }
 .rs-sent {
-  color: var(--blue);
+  color: var(--viz-info-text);
 }
 .rs-failed {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .rs-opened {
   color: var(--sub);
@@ -637,8 +633,8 @@
   height: 22px;
   padding-inline: 4px;
   border-radius: 11px;
-  background: var(--blue-bg);
-  color: var(--blue);
+  background: var(--viz-neutral-soft);
+  color: var(--viz-neutral-text);
   font-size: 0.7rem;
   font-weight: 600;
 }
@@ -780,7 +776,7 @@ dialog:has(.rs-create) .dialog-content {
   color: var(--sub);
 }
 .rs-missing .rs-section-name small {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .rs-section-move {
   display: inline-flex;
@@ -963,7 +959,7 @@ dialog:has(.rs-brand) {
   flex-basis: 100%;
 }
 .rs-warn {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .rs-file {
   position: absolute;
@@ -1205,12 +1201,18 @@ dialog:has(.rs-brand) {
   height: 130px;
   overflow: visible;
 }
-.rp-chart-area {
-  fill: color-mix(in srgb, var(--rp-accent, var(--teal)) 16%, transparent);
+/* Charts carry the colour of what they measure, never the customer's brand colours. */
+.rp-chart:not([data-viz]) {
+  --plot-color: var(--viz-neutral);
+}
+.rp-chart-stop {
+  stop-color: var(--plot-color);
 }
 .rp-chart-line {
-  stroke: var(--rp-primary, var(--teal));
-  stroke-width: 2;
+  stroke: var(--plot-color);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 .rp-chart-hit {
@@ -1221,7 +1223,7 @@ dialog:has(.rs-brand) {
   fill: color-mix(in srgb, var(--fg) 5%, transparent);
 }
 .rp-chart-dot {
-  fill: var(--rp-primary, var(--teal));
+  fill: var(--plot-color);
   stroke: var(--surface);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
@@ -1256,7 +1258,7 @@ dialog:has(.rs-brand) {
   display: block;
   height: 100%;
   border-radius: 5px;
-  background: var(--rp-primary, var(--teal));
+  background: var(--plot-color);
 }
 .rp-table {
   margin: 14px 0 4px;

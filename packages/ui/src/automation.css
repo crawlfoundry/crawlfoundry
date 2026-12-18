@@ -1045,7 +1045,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   margin-right: 4px;
 }
 .auto-row-note.failed {
-  color: var(--red, var(--danger));
+  color: var(--viz-bad-text);
 }
 .auto-bulk-bar .auto-row-note {
   width: auto;

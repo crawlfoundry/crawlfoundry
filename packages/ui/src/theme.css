@@ -181,15 +181,6 @@
   /* Figures printed on a filled mark. */
   --viz-ink: #1d1b33;
   --viz-rank-5-ink: #fff;
-  /* Older names, kept as aliases of the rating roles. */
-  --blue: var(--viz-info-text);
-  --blue-bg: var(--viz-info-soft);
-  --purple: color-mix(in srgb, var(--viz-source-search-clicks) 76%, var(--fg));
-  --purple-bg: var(--viz-source-search-clicks-soft);
-  --red: var(--viz-bad-text);
-  --red-bg: var(--viz-bad-soft);
-  --amber: var(--viz-warn-text);
-  --amber-bg: var(--viz-warn-soft);
   --shadow: 0 1px 2px #14244106, 0 2px 6px #14244103;
   --radius: 14px;
   --control: 8px;
@@ -222,115 +213,132 @@
   --primary-text: #0f2521;
   --teal: hsl(171 78% 72%);
   --teal-bg: hsl(177 49% 18%);
-  /* Soft surfaces and steps are mixed into the product card, not into a palette of
-     their own. Soft surfaces take 18 % of the colour so their text keeps 4.5:1. */
-  --viz-good: #34d8a0;
-  --viz-good-soft: color-mix(in srgb, var(--viz-good) 18%, var(--surface));
-  --viz-good-text: #34d8a0;
-  --viz-warn: #ffbe3d;
-  --viz-warn-soft: color-mix(in srgb, var(--viz-warn) 18%, var(--surface));
-  --viz-warn-text: #ffbe3d;
-  --viz-bad: #ff5c8d;
-  --viz-bad-soft: color-mix(in srgb, var(--viz-bad) 18%, var(--surface));
-  --viz-bad-text: #fd6e95;
-  --viz-neutral: #8f8dae;
-  --viz-neutral-soft: color-mix(in srgb, var(--viz-neutral) 18%, var(--surface));
-  --viz-neutral-text: #9b99bb;
-  --viz-info: #8b97ff;
-  --viz-info-soft: color-mix(in srgb, var(--viz-info) 18%, var(--surface));
-  --viz-info-text: #8b97ff;
-  --viz-unknown: color-mix(in srgb, var(--viz-neutral) 32%, var(--surface));
-  --viz-up: #34d8a0;
-  --viz-up-soft: color-mix(in srgb, var(--viz-up) 18%, var(--surface));
-  --viz-up-text: #34d8a0;
-  --viz-down: #ff5c8d;
-  --viz-down-soft: color-mix(in srgb, var(--viz-down) 18%, var(--surface));
-  --viz-down-text: #fd6e95;
-  --viz-new: #8b97ff;
-  --viz-new-soft: color-mix(in srgb, var(--viz-new) 18%, var(--surface));
-  --viz-new-text: #8b97ff;
-  --viz-lost: #ff5c8d;
-  --viz-lost-soft: color-mix(in srgb, var(--viz-lost) 18%, var(--surface));
-  --viz-lost-text: #fd6e95;
-  --viz-flat: #8f8dae;
-  --viz-flat-soft: color-mix(in srgb, var(--viz-flat) 18%, var(--surface));
-  --viz-flat-text: #9b99bb;
-  --viz-rank-1: #34d8a0;
-  --viz-rank-2: #1fa97a;
-  --viz-rank-3: #ffbe3d;
-  --viz-rank-4: #ff8a47;
-  --viz-rank-5: #ff5c8d;
-  --viz-rank-none: var(--inset);
-  --viz-rank-none-line: #6d6b90;
-  --viz-rank-unmeasured: #66648c;
-  --viz-source-visitors: #8b97ff;
-  --viz-source-search-clicks: #d09bff;
-  --viz-source-rankings: #5cc4ff;
-  --viz-source-backlinks: #a9aed6;
-  --viz-source-audit: #7d78f0;
-  --viz-source-ai: #4fd8ea;
-  --viz-source-visitors-2: color-mix(in srgb, var(--viz-source-visitors) 66%, var(--surface));
-  --viz-source-visitors-3: color-mix(in srgb, var(--viz-source-visitors) 40%, var(--surface));
-  --viz-source-visitors-4: color-mix(in srgb, var(--viz-source-visitors) 22%, var(--surface));
-  --viz-source-search-clicks-2: color-mix(in srgb, var(--viz-source-search-clicks) 66%, var(--surface));
-  --viz-source-search-clicks-3: color-mix(in srgb, var(--viz-source-search-clicks) 40%, var(--surface));
-  --viz-source-search-clicks-4: color-mix(in srgb, var(--viz-source-search-clicks) 22%, var(--surface));
-  --viz-source-rankings-2: color-mix(in srgb, var(--viz-source-rankings) 66%, var(--surface));
-  --viz-source-rankings-3: color-mix(in srgb, var(--viz-source-rankings) 40%, var(--surface));
-  --viz-source-rankings-4: color-mix(in srgb, var(--viz-source-rankings) 22%, var(--surface));
-  --viz-source-backlinks-2: color-mix(in srgb, var(--viz-source-backlinks) 66%, var(--surface));
-  --viz-source-backlinks-3: color-mix(in srgb, var(--viz-source-backlinks) 40%, var(--surface));
-  --viz-source-backlinks-4: color-mix(in srgb, var(--viz-source-backlinks) 22%, var(--surface));
-  --viz-source-audit-2: color-mix(in srgb, var(--viz-source-audit) 66%, var(--surface));
-  --viz-source-audit-3: color-mix(in srgb, var(--viz-source-audit) 40%, var(--surface));
-  --viz-source-audit-4: color-mix(in srgb, var(--viz-source-audit) 22%, var(--surface));
-  --viz-source-ai-2: color-mix(in srgb, var(--viz-source-ai) 66%, var(--surface));
-  --viz-source-ai-3: color-mix(in srgb, var(--viz-source-ai) 40%, var(--surface));
-  --viz-source-ai-4: color-mix(in srgb, var(--viz-source-ai) 22%, var(--surface));
-  --viz-source-visitors-soft: color-mix(in srgb, var(--viz-source-visitors) 18%, var(--surface));
-  --viz-source-search-clicks-soft: color-mix(
-    in srgb,
-    var(--viz-source-search-clicks) 18%,
-    var(--surface)
-  );
-  --viz-source-rankings-soft: color-mix(in srgb, var(--viz-source-rankings) 18%, var(--surface));
-  --viz-source-backlinks-soft: color-mix(in srgb, var(--viz-source-backlinks) 18%, var(--surface));
-  --viz-source-audit-soft: color-mix(in srgb, var(--viz-source-audit) 18%, var(--surface));
-  --viz-source-ai-soft: color-mix(in srgb, var(--viz-source-ai) 18%, var(--surface));
-  --viz-self: #8b97ff;
-  --viz-rival-1: #8583a6;
-  --viz-rival-2: #8583a6;
-  --viz-rival-3: #8583a6;
-  --viz-rival-4: #8583a6;
-  --viz-rival-5: #8583a6;
-  --viz-chan-1: #8b97ff;
-  --viz-chan-2: color-mix(in srgb, var(--viz-chan-1) 83%, var(--surface));
-  --viz-chan-3: color-mix(in srgb, var(--viz-chan-1) 66%, var(--surface));
-  --viz-chan-4: color-mix(in srgb, var(--viz-chan-1) 53%, var(--surface));
-  --viz-chan-5: color-mix(in srgb, var(--viz-chan-1) 40%, var(--surface));
-  --viz-chan-6: color-mix(in srgb, var(--viz-chan-1) 31%, var(--surface));
-  --viz-chan-7: color-mix(in srgb, var(--viz-chan-1) 22%, var(--surface));
-  --viz-seq-1: color-mix(in srgb, var(--viz-seq-5) 12%, var(--surface));
-  --viz-seq-2: color-mix(in srgb, var(--viz-seq-5) 30%, var(--surface));
-  --viz-seq-3: color-mix(in srgb, var(--viz-seq-5) 53%, var(--surface));
-  --viz-seq-4: color-mix(in srgb, var(--viz-seq-5) 76%, var(--surface));
-  --viz-seq-5: #d09bff;
-  --viz-div-neg-3: #ff5c8d;
-  --viz-div-neg-2: color-mix(in srgb, var(--viz-div-neg-3) 62%, var(--surface));
-  --viz-div-neg-1: color-mix(in srgb, var(--viz-div-neg-3) 34%, var(--surface));
-  --viz-div-0: color-mix(in srgb, var(--viz-neutral) 22%, var(--surface));
-  --viz-div-pos-1: color-mix(in srgb, var(--viz-div-pos-3) 34%, var(--surface));
-  --viz-div-pos-2: color-mix(in srgb, var(--viz-div-pos-3) 62%, var(--surface));
-  --viz-div-pos-3: #34d8a0;
-  --viz-prev: #81809a;
-  --viz-partial: #81809a;
-  --viz-gap: #66648c;
-  --viz-forecast: #81809a;
-  --viz-muted: #5d5b72;
-  --viz-rank-5-ink: #1d1b33;
-  --viz-outline: #66648c;
-  --viz-select: #8b97ff;
   --shadow: 0 1px 3px #0001;
+}
+/* Chart colours for dark surfaces apply on screens only. Paper is always light. */
+@media screen {
+  :root[data-theme='dark'] {
+    /* Soft surfaces and steps are mixed into the product card, not into a palette of
+     their own. Soft surfaces take 18 % of the colour so their text keeps 4.5:1. */
+    --viz-good: #34d8a0;
+    --viz-good-soft: color-mix(in srgb, var(--viz-good) 18%, var(--surface));
+    --viz-good-text: #34d8a0;
+    --viz-warn: #ffbe3d;
+    --viz-warn-soft: color-mix(in srgb, var(--viz-warn) 18%, var(--surface));
+    --viz-warn-text: #ffbe3d;
+    --viz-bad: #ff5c8d;
+    --viz-bad-soft: color-mix(in srgb, var(--viz-bad) 18%, var(--surface));
+    --viz-bad-text: #fd6e95;
+    --viz-neutral: #8f8dae;
+    --viz-neutral-soft: color-mix(in srgb, var(--viz-neutral) 18%, var(--surface));
+    --viz-neutral-text: #9b99bb;
+    --viz-info: #8b97ff;
+    --viz-info-soft: color-mix(in srgb, var(--viz-info) 18%, var(--surface));
+    --viz-info-text: #8b97ff;
+    --viz-unknown: color-mix(in srgb, var(--viz-neutral) 32%, var(--surface));
+    --viz-up: #34d8a0;
+    --viz-up-soft: color-mix(in srgb, var(--viz-up) 18%, var(--surface));
+    --viz-up-text: #34d8a0;
+    --viz-down: #ff5c8d;
+    --viz-down-soft: color-mix(in srgb, var(--viz-down) 18%, var(--surface));
+    --viz-down-text: #fd6e95;
+    --viz-new: #8b97ff;
+    --viz-new-soft: color-mix(in srgb, var(--viz-new) 18%, var(--surface));
+    --viz-new-text: #8b97ff;
+    --viz-lost: #ff5c8d;
+    --viz-lost-soft: color-mix(in srgb, var(--viz-lost) 18%, var(--surface));
+    --viz-lost-text: #fd6e95;
+    --viz-flat: #8f8dae;
+    --viz-flat-soft: color-mix(in srgb, var(--viz-flat) 18%, var(--surface));
+    --viz-flat-text: #9b99bb;
+    --viz-rank-1: #34d8a0;
+    --viz-rank-2: #1fa97a;
+    --viz-rank-3: #ffbe3d;
+    --viz-rank-4: #ff8a47;
+    --viz-rank-5: #ff5c8d;
+    --viz-rank-none: var(--inset);
+    --viz-rank-none-line: #6d6b90;
+    --viz-rank-unmeasured: #66648c;
+    --viz-source-visitors: #8b97ff;
+    --viz-source-search-clicks: #d09bff;
+    --viz-source-rankings: #5cc4ff;
+    --viz-source-backlinks: #a9aed6;
+    --viz-source-audit: #7d78f0;
+    --viz-source-ai: #4fd8ea;
+    --viz-source-visitors-2: color-mix(in srgb, var(--viz-source-visitors) 66%, var(--surface));
+    --viz-source-visitors-3: color-mix(in srgb, var(--viz-source-visitors) 40%, var(--surface));
+    --viz-source-visitors-4: color-mix(in srgb, var(--viz-source-visitors) 22%, var(--surface));
+    --viz-source-search-clicks-2: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 66%,
+      var(--surface)
+    );
+    --viz-source-search-clicks-3: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 40%,
+      var(--surface)
+    );
+    --viz-source-search-clicks-4: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 22%,
+      var(--surface)
+    );
+    --viz-source-rankings-2: color-mix(in srgb, var(--viz-source-rankings) 66%, var(--surface));
+    --viz-source-rankings-3: color-mix(in srgb, var(--viz-source-rankings) 40%, var(--surface));
+    --viz-source-rankings-4: color-mix(in srgb, var(--viz-source-rankings) 22%, var(--surface));
+    --viz-source-backlinks-2: color-mix(in srgb, var(--viz-source-backlinks) 66%, var(--surface));
+    --viz-source-backlinks-3: color-mix(in srgb, var(--viz-source-backlinks) 40%, var(--surface));
+    --viz-source-backlinks-4: color-mix(in srgb, var(--viz-source-backlinks) 22%, var(--surface));
+    --viz-source-audit-2: color-mix(in srgb, var(--viz-source-audit) 66%, var(--surface));
+    --viz-source-audit-3: color-mix(in srgb, var(--viz-source-audit) 40%, var(--surface));
+    --viz-source-audit-4: color-mix(in srgb, var(--viz-source-audit) 22%, var(--surface));
+    --viz-source-ai-2: color-mix(in srgb, var(--viz-source-ai) 66%, var(--surface));
+    --viz-source-ai-3: color-mix(in srgb, var(--viz-source-ai) 40%, var(--surface));
+    --viz-source-ai-4: color-mix(in srgb, var(--viz-source-ai) 22%, var(--surface));
+    --viz-source-visitors-soft: color-mix(in srgb, var(--viz-source-visitors) 18%, var(--surface));
+    --viz-source-search-clicks-soft: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 18%,
+      var(--surface)
+    );
+    --viz-source-rankings-soft: color-mix(in srgb, var(--viz-source-rankings) 18%, var(--surface));
+    --viz-source-backlinks-soft: color-mix(in srgb, var(--viz-source-backlinks) 18%, var(--surface));
+    --viz-source-audit-soft: color-mix(in srgb, var(--viz-source-audit) 18%, var(--surface));
+    --viz-source-ai-soft: color-mix(in srgb, var(--viz-source-ai) 18%, var(--surface));
+    --viz-self: #8b97ff;
+    --viz-rival-1: #8583a6;
+    --viz-rival-2: #8583a6;
+    --viz-rival-3: #8583a6;
+    --viz-rival-4: #8583a6;
+    --viz-rival-5: #8583a6;
+    --viz-chan-1: #8b97ff;
+    --viz-chan-2: color-mix(in srgb, var(--viz-chan-1) 83%, var(--surface));
+    --viz-chan-3: color-mix(in srgb, var(--viz-chan-1) 66%, var(--surface));
+    --viz-chan-4: color-mix(in srgb, var(--viz-chan-1) 53%, var(--surface));
+    --viz-chan-5: color-mix(in srgb, var(--viz-chan-1) 40%, var(--surface));
+    --viz-chan-6: color-mix(in srgb, var(--viz-chan-1) 31%, var(--surface));
+    --viz-chan-7: color-mix(in srgb, var(--viz-chan-1) 22%, var(--surface));
+    --viz-seq-1: color-mix(in srgb, var(--viz-seq-5) 12%, var(--surface));
+    --viz-seq-2: color-mix(in srgb, var(--viz-seq-5) 30%, var(--surface));
+    --viz-seq-3: color-mix(in srgb, var(--viz-seq-5) 53%, var(--surface));
+    --viz-seq-4: color-mix(in srgb, var(--viz-seq-5) 76%, var(--surface));
+    --viz-seq-5: #d09bff;
+    --viz-div-neg-3: #ff5c8d;
+    --viz-div-neg-2: color-mix(in srgb, var(--viz-div-neg-3) 62%, var(--surface));
+    --viz-div-neg-1: color-mix(in srgb, var(--viz-div-neg-3) 34%, var(--surface));
+    --viz-div-0: color-mix(in srgb, var(--viz-neutral) 22%, var(--surface));
+    --viz-div-pos-1: color-mix(in srgb, var(--viz-div-pos-3) 34%, var(--surface));
+    --viz-div-pos-2: color-mix(in srgb, var(--viz-div-pos-3) 62%, var(--surface));
+    --viz-div-pos-3: #34d8a0;
+    --viz-prev: #81809a;
+    --viz-partial: #81809a;
+    --viz-gap: #66648c;
+    --viz-forecast: #81809a;
+    --viz-muted: #5d5b72;
+    --viz-rank-5-ink: #1d1b33;
+    --viz-outline: #66648c;
+    --viz-select: #8b97ff;
+  }
 }
 * {
   box-sizing: border-box;
@@ -720,8 +728,8 @@ input::placeholder {
   --mark: var(--viz-bad);
 }
 .purple {
-  --tone: var(--purple);
-  --soft: var(--purple-bg);
+  --tone: color-mix(in srgb, var(--viz-source-search-clicks) 76%, var(--fg));
+  --soft: var(--viz-source-search-clicks-soft);
   --mark: var(--viz-source-search-clicks);
 }
 /* What a figure measures, the same colour wherever it appears. */

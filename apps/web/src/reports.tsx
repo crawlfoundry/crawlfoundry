@@ -136,7 +136,7 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
             mobile: true,
             display: (r) => (
               <span className="rs-name">
-                <span className={'rs-theme rs-theme-' + r.theme} aria-hidden="true">
+                <span className="rs-theme" aria-hidden="true">
                   <Icon name={r.theme === 'work' ? 'list' : 'chart'} />
                 </span>
                 <Button
