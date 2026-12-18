@@ -40,3 +40,30 @@ export function periodPicker(page: Page) {
     },
   }
 }
+
+// Every report a page loads on its own or on request: which website, which source,
+// which step. Reads of stored reports are not listed.
+export function periodLoads(page: Page) {
+  const loads: { site: string; feature: string; span: number }[] = []
+  page.on('request', (req) => {
+    const match = /\/workspaces\/([^/]+)\/sources\/period$/.exec(req.url())
+    if (!match?.[1]) return
+    const body = JSON.parse(req.postData() ?? '{}') as {
+      feature: string
+      span: number
+      refresh?: boolean
+    }
+    if (body.refresh) loads.push({ site: match[1], feature: body.feature, span: body.span })
+  })
+  return loads
+}
+
+// Background loads of a dashboard are over: no loading mark for a moment longer
+// than the delay before a load starts.
+export async function periodsSettled(page: Page) {
+  const mark = page.locator('[data-mark="loading"]')
+  await page.waitForTimeout(700)
+  await mark.first().waitFor({ state: 'detached' })
+  await page.waitForTimeout(700)
+  await mark.first().waitFor({ state: 'detached' })
+}

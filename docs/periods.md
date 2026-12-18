@@ -30,3 +30,9 @@ The period is a segment bar in the page head, right before the actions. The Site
 ## Stored reports
 
 Reports saved before this definition covered calendar months. They stay stored. A saved report only stands for its step when it covers exactly that many days, otherwise the window is loaded again (`period_days.sql`).
+
+## Dashboard and organization page
+
+Both show the best stored coverage of the chosen window at once, per website and source: the report of the step itself, otherwise a longer stored report cut to the window (6 m from the stored 12 m), otherwise the longest shorter one as partial coverage. A report counts with its days inside the window that ends on the source's newest day, so an old report counts for less.
+
+A missing or outdated report of the chosen step loads itself in the background: only for a connected source, only where the viewer may fetch, once per stored state, two websites at a time, and again after 20 seconds while the source is busy. Nothing of this is a paid request. Marks beside the card title say what is going on (loading, data from a date, older data, sum of daily visits, a failed load). Cards, tool row and columns stay the same on every step. Unique visitors exist only for an exactly stored window. A cut adds up daily visits and marks the card instead of renaming it.

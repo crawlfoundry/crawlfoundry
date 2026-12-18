@@ -1,5 +1,13 @@
 import { Button, Icon } from '@crawlfoundry/ui'
-import { Change, columnLabels, formatValue, periodCaption, Spark } from './dashboard-metrics.tsx'
+import {
+  Change,
+  columnLabels,
+  formatValue,
+  periodCaption,
+  PeriodMarks,
+  Spark,
+} from './dashboard-metrics.tsx'
+import type { PeriodStatus } from './dashboard-periods.tsx'
 import type { Source } from './dashboard-data.ts'
 import { difference, jobFields, line, measurement, metric, type SiteRow } from './customers-data.ts'
 import type { OrganizationPage } from './organization-context.ts'
@@ -9,13 +17,16 @@ export type Board = {
   source: Source
   visits: boolean
   example: false | Record<'b' | 'g', ReturnType<typeof measurement>>
+  // Background loads of the chosen period, per source.
+  loads?: ((source: Source) => PeriodStatus) | undefined
 }
-export function fields(source: Source, visits: boolean) {
-  return source === 'a' ? [0, 1, 2] : source === 'b' && !visits ? [0, 4, 1, 2, 3] : [0, 1, 2, 3]
+// The same columns on every step: visitors, visits and the rest.
+export function fields(source: Source) {
+  return source === 'a' ? [0, 1, 2] : source === 'b' ? [0, 4, 1, 2, 3] : [0, 1, 2, 3]
 }
-export function heading(source: Source, visits: boolean, index: number) {
+export function heading(source: Source, index: number) {
   if (source === 'a') return (['cuActive', 'cuAttention', 'completed'] as const)[index] ?? 'jobs'
-  return index === 4 ? 'msVisits' : (columnLabels(source, visits)[index] ?? 'noData')
+  return index === 4 ? 'msVisits' : (columnLabels(source)[index] ?? 'noData')
 }
 function Delta({ board, index, value }: { board: Board; index: number; value: number | null }) {
   if (value === null) return null
@@ -119,12 +130,19 @@ export function MetricTabs({
             >
               <span className="cu-tab-title">
                 <strong>{t(labels[key])}</strong>
+                {info && !example && (
+                  <PeriodMarks
+                    period={info.period}
+                    visits={key === 'b' && visits && info.count > 0}
+                    status={board.loads?.(key)}
+                  />
+                )}
                 <span className="sub">{t('dbConnected', { n: count, total: rows.length })}</span>
               </span>
               <span className="cu-values">
                 {indices.map((index) => (
                   <span key={index}>
-                    <span className="sub">{t(heading(key, visits, index))}</span>
+                    <span className="sub">{t(heading(key, index))}</span>
                     <strong>{number(board, key, index, values(key)[index] ?? null, limited)}</strong>
                     <Delta board={board} index={index} value={info?.changes[index] ?? null} />
                     {key === 'a' && index === 0 && !!jobs[1] && (
@@ -148,13 +166,7 @@ export function MetricTabs({
               ? [
                   periodCaption({ ...current.period, fetchedAt: null }, locale, t),
                   current.changes.some((v) => v !== null) ? t('dbChange') : null,
-                  source === 'b'
-                    ? visits
-                      ? t('cuVisitsHint')
-                      : current.count > 1
-                        ? t('dbVisitorNote')
-                        : null
-                    : null,
+                  source === 'b' && !visits && current.count > 1 ? t('dbVisitorNote') : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')

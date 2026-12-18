@@ -29,28 +29,34 @@
 .db-board [data-db-tone='sky'] {
   --tone: var(--db-sky);
 }
-.db-summaries + .db-period {
-  margin-top: 16px;
-}
-.db-period {
-  display: flex;
+/* Marks beside a card title: loading, partial coverage, older data. No line of their own. */
+.db-marks {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
+  gap: 4px;
+  margin-left: 2px;
+  color: var(--sub);
 }
-.db-period [role='status'] {
-  flex: 1 1 270px;
-  min-width: 0;
+.db-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
 }
-.db-period .db-muted {
-  display: block;
+.db-mark svg {
+  width: 13px;
+  height: 13px;
+}
+.db-mark[data-mark='warning'] {
+  color: var(--amber);
+}
+.db-mark[data-mark='loading'] svg {
+  animation: rotate 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .db-mark[data-mark='loading'] svg {
+    animation: none;
+  }
 }
 .db-mode,
 .db-controls,
@@ -267,10 +273,6 @@
   font-size: 11.5px;
   color: var(--sub);
   margin-right: 6px;
-}
-.db-note {
-  font-size: 12px;
-  color: var(--amber);
 }
 .db-states {
   grid-template-columns: repeat(5, minmax(0, 1fr));

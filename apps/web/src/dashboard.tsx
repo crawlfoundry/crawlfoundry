@@ -373,6 +373,15 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       rows={metricRows}
       source={source}
       visits={visits}
+      loads={
+        examples
+          ? undefined
+          : (key) =>
+              history.status(
+                key,
+                metricRows.map((row) => row.id),
+              )
+      }
       exampleSeed={
         examples
           ? metricRows.length + samplePeriod + (search.org && example ? Number(search.org) : -1)
@@ -504,10 +513,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
           ) : (
             summary
           )}
-          {history.controls(
-            source,
-            visible.map((row) => row.id),
-          )}
           <section
             className="db-registry"
             aria-label={t(example ? 'dbExamples' : jobs ? 'jobs' : 'dbYours')}
@@ -552,9 +557,14 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                 ) : (
                   <OrderFilters change={change} />
                 ))}
-              {websites && !examples && source !== 'a' && period === '30' && (
+              {websites && !examples && source !== 'a' && (
                 <RefreshReports
                   page={page}
+                  title={
+                    fetchedAt === undefined
+                      ? undefined
+                      : t('dbData', { date: displayDate(fetchedAt, page.locale) })
+                  }
                   sites={visible.flatMap((row) => row.site ?? [])}
                   source={source}
                 />
@@ -564,11 +574,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                 <Button icon="refresh" variant="ghost" onClick={reset}>
                   {t('dbReset')}
                 </Button>
-              )}
-              {websites && fetchedAt !== undefined && (
-                <span className="db-muted">
-                  {t('dbData', { date: displayDate(fetchedAt, page.locale) })}
-                </span>
               )}
               <span className="db-total" aria-live="polite">
                 {total === undefined ? t('loading') : t(jobs ? 'rows' : 'siteCount', { count: total })}
@@ -603,7 +608,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                 matrix={!websites}
                 status={search.status}
                 orders={orders}
-                visits={visits}
                 jobs={openJobs}
                 searching={!!term}
               />

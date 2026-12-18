@@ -21,7 +21,11 @@ import {
 export { windowDays }
 export type Source = 'b' | 'g' | 'a'
 export type Period = `${DashboardSpan}` | 'all'
-export type SavedReadings = Partial<Record<'b' | 'g', PeriodResult>>
+// The saved report of exactly the chosen step, and under `more` other saved steps of
+// the same source: a longer one to cut the window from, a shorter one as partial cover.
+export type SavedReadings = Partial<Record<'b' | 'g', PeriodResult>> & {
+  more?: Partial<Record<'b' | 'g', PeriodResult[]>>
+}
 export type State = OrderStatus | 'review' | 'planned'
 export type Counts = Partial<Record<State, number>>
 type Value = number | null
@@ -36,6 +40,8 @@ export type Reading = {
   stale: boolean
   limited?: boolean
   fetchedAt: Value
+  // Visits of the same days, for the separate column of the organization page.
+  visits?: Value
 }
 export type Website = {
   id: string
@@ -150,8 +156,56 @@ export function needsDailyVisits(traffic: Indicators['traffic'], period: Period,
     saved?.b?.series?.kind === 'traffic'
   )
     return false
-  const { from, exact } = windowFor(traffic.current, period)
-  return !exact && from >= traffic.current.period.from
+  const { current, previous, measuredThrough } = traffic
+  const own = { series: { kind: 'traffic', current, previous, measuredThrough }, ...traffic } as const
+  return bestCover([own, ...stored(saved?.more?.b, 'traffic')], period)?.kind === 'cut'
+}
+
+type Cover = { series: PeriodSeries; stale: boolean; fetchedAt: Value }
+const stored = (list: PeriodResult[] | undefined, kind: PeriodSeries['kind']) =>
+  (list ?? []).flatMap((item): Cover[] =>
+    item.series?.kind === kind
+      ? [{ series: item.series, stale: item.stale || !!item.issue, fetchedAt: item.fetchedAt }]
+      : [],
+  )
+
+// How a stored report serves the window that ends on the source's newest day:
+// exactly, as a cut of a longer report, or as the part delivered so far. `days`
+// counts its days inside that window, so an older report counts for less.
+function cover({ series }: Cover, period: Period, through: string) {
+  const { current } = series
+  const span = selectedSpan(period)
+  const start = span ? stamp(dashboardStart(Date.parse(current.period.to), span)) : current.period.from
+  const wanted = span ? stamp(dashboardStart(Date.parse(through), span)) : start
+  const first = [start, wanted, current.period.from, current.availableFrom ?? ''].sort().at(-1) ?? start
+  const last = current.period.to < through ? current.period.to : through
+  const days = first > last ? 0 : windowDays({ from: first, to: last })
+  if (start === current.period.from) return { kind: 'exact', days } as const
+  if (start < current.period.from) return { kind: 'partial', days } as const
+  // A cut only counts where its days add up to totals. Otherwise a shorter report
+  // with real totals serves the window better.
+  const values = span ? localPeriod(series, span)?.current.values : undefined
+  const whole = values && ('views' in values ? values.visits : values.clicks) !== null
+  return whole ? ({ kind: 'cut', days } as const) : undefined
+}
+
+// Of all stored reports of one source the one with the most days inside the window.
+// With equal days the newer report wins, then an exact one over a cut. The first
+// candidate is the source's own report and sets the newest day.
+function bestCover(candidates: Cover[], period: Period) {
+  const order = { exact: 0, cut: 1, partial: 2 }
+  const through = candidates[0]?.series.current.period.to ?? ''
+  return candidates
+    .flatMap((candidate) => {
+      const found = cover(candidate, period, through)
+      return found ? [{ ...candidate, ...found }] : []
+    })
+    .sort(
+      (a, b) =>
+        b.days - a.days ||
+        b.series.current.period.to.localeCompare(a.series.current.period.to) ||
+        order[a.kind] - order[b.kind],
+    )[0]
 }
 
 function reading(
@@ -200,6 +254,9 @@ function reading(
     ],
     values,
     ...(prior ? { previous: prior } : {}),
+    ...(selected && 'views' in selected.current.values
+      ? { visits: selected.current.values.visits }
+      : {}),
   }
 }
 
@@ -207,16 +264,25 @@ export function trafficReading(
   report: Indicators['traffic'],
   period: Period,
   useVisits = false,
+  more?: PeriodResult[],
 ): Reading | null | undefined {
   if (!report?.current || report.history?.previousAccount) return report ? null : undefined
   const { current, previous, measuredThrough } = report
-  return reading({ kind: 'traffic', current, previous, measuredThrough }, period, report, useVisits)
+  const own = { series: { kind: 'traffic', current, previous, measuredThrough }, ...report } as const
+  const best = bestCover([own, ...stored(more, 'traffic')], period) ?? own
+  return reading(best.series, period, best, useVisits)
 }
 
-export function searchReading(report: Indicators['search'], period: Period): Reading | null | undefined {
+export function searchReading(
+  report: Indicators['search'],
+  period: Period,
+  more?: PeriodResult[],
+): Reading | null | undefined {
   if (!report?.current || report.history?.previousAccount) return report ? null : undefined
   const { current, previous } = report
-  return reading({ kind: 'search', current, previous }, period, report)
+  const own = { series: { kind: 'search', current, previous }, ...report } as const
+  const best = bestCover([own, ...stored(more, 'search')], period) ?? own
+  return reading(best.series, period, best)
 }
 
 const sum = (values: Value[]) => {
@@ -290,7 +356,7 @@ export function liveWebsite(
             'all',
             useVisits,
           )
-        : trafficReading(traffic, period, useVisits),
+        : trafficReading(traffic, period, useVisits, extra?.more?.b),
     g:
       search && savedSearch?.series?.kind === 'search'
         ? searchReading(
@@ -301,7 +367,7 @@ export function liveWebsite(
             },
             'all',
           )
-        : searchReading(search, period),
+        : searchReading(search, period, extra?.more?.g),
   }
 }
 

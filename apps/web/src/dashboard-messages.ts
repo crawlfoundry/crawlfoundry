@@ -1,22 +1,10 @@
 export const dashboardMessages = {
-  dbFetchPeriod: ['Zeitraum abrufen', 'Fetch period'],
-  dbFetchSites: ['Für {n} Websites abrufen', 'Fetch for {n} websites'],
-  dbPeriodMissing: [
-    'Für diesen Zeitraum fehlen Messwerte.',
-    'No measurements are saved for this period.',
+  dbMarkLoading: ['Wird geladen', 'Loading'],
+  dbMarkFrom: ['Daten ab {date}', 'Data from {date}'],
+  dbMarkVisits: [
+    'Summe der Besuche je Tag. Eindeutige Besucher gibt es nur für exakt gespeicherte Zeiträume.',
+    'Sum of daily visits. Unique visitors exist only for exactly stored periods.',
   ],
-  dbPeriodMissingReader: [
-    'Für diesen Zeitraum kann die Website-Verwaltung Messwerte abrufen.',
-    'A website manager can fetch measurements for this period.',
-  ],
-  dbPartialWindow: ['Kürzerer Messzeitraum', 'Shorter measurement period'],
-  dbPeriodUpdate: ['Die gespeicherten Werte sind älter.', 'These measurements are out of date.'],
-  dbPeriodFetching: ['Abruf für {name} …', 'Fetching for {name}…'],
-  dbPeriodLocal: [
-    'Gespeicherte Messwerte konnten nicht geladen werden.',
-    'Could not load saved measurements.',
-  ],
-  dbPeriodMore: ['{name} und {n} weitere', '{name} and {n} more'],
   dbExamples: ['Beispieldaten · Alpenrad', 'Example data · Alpenrad'],
   dbShow: ['Beispiele ansehen', 'View examples'],
   dbReturn: ['Zurück zu meinen Websites', 'Back to my websites'],

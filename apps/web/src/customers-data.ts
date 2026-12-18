@@ -133,8 +133,6 @@ export function siteRows(
     const traffic = site.modules?.includes('monitoring') ? site.indicators?.traffic : undefined
     const search = site.modules?.includes('googleSearch') ? site.indicators?.search : undefined
     const extra = stored?.get(site.workspaceId)
-    const visitorValues =
-      extra?.b?.series?.kind === 'traffic' ? extra.b.series.current.values : traffic?.current?.values
     const projected = liveWebsite(
       { ...site, indicators: { traffic, search } },
       index,
@@ -149,7 +147,7 @@ export function siteRows(
       customer,
       jobs: activity(site, period, now),
       partial: !extra?.g?.series && !!search?.partial,
-      visits: projected.b && !visits ? (visitorValues?.visits ?? null) : null,
+      visits: projected.b?.visits ?? null,
     }
   })
   return { sites, visits }

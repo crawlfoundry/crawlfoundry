@@ -1,56 +1,18 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import { reportSpans, dashboardStart } from '@crawlfoundry/contracts/monitoring'
-import type { PeriodRequest, PeriodResult } from '@crawlfoundry/contracts/sources'
-import { Button } from '@crawlfoundry/ui'
+import type { PeriodResult } from '@crawlfoundry/contracts/sources'
 import { useQueries } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { workspaceApi, errorLabel, RequestError } from './api.ts'
 import type { Page } from './context.ts'
 import { type Period, type Source, type SavedReadings } from './dashboard-data.ts'
+import { targetsFor, type Target } from './dashboard-period-data.ts'
 import type { Label } from './messages.ts'
 import { sourceIssue } from './source-info.tsx'
+import { needsFetch } from './window-report-data.ts'
 
 type Board = Pick<Page, 't' | 'generation' | 'data' | 'feed'>
-type Metric = Exclude<Source, 'a'>
-type Target = {
-  site: WorkspaceOverview
-  field: Metric
-  request: Omit<PeriodRequest, 'refresh'>
-  at: number | undefined
-  canRefresh: boolean
-}
-
-const reportFor = (site: WorkspaceOverview, key: Metric) =>
-  site.indicators?.[key === 'g' ? 'search' : 'traffic']
-
-function targetsFor(sites: WorkspaceOverview[], period: Period) {
-  const span = reportSpans.find((n) => String(n) === period)
-  if (!span) return []
-  const targets: Target[] = []
-  for (const site of sites)
-    for (const field of ['b', 'g'] as const) {
-      const report = reportFor(site, field)
-      const feature = field === 'b' ? 'monitoring' : 'googleSearch'
-      if (
-        !report?.current ||
-        !report.history ||
-        report.history.previousAccount ||
-        !site.modules?.includes(feature) ||
-        Date.parse(report.current.period.from) ===
-          dashboardStart(Date.parse(report.current.period.to), span)
-      )
-        continue
-      const { key, saved, canRefresh } = report.history
-      targets.push({
-        site,
-        field,
-        request: { feature, key, span },
-        canRefresh,
-        at: saved.find((p) => p.span === span)?.at,
-      })
-    }
-  return targets
-}
+export type PeriodProblem = { domain: string; label: Label }
+export type PeriodStatus = { loading: boolean; problems: PeriodProblem[] }
 
 async function retrieve(session: string, target: Target, refresh: boolean, signal: AbortSignal) {
   const { site, request } = target
@@ -59,7 +21,16 @@ async function retrieve(session: string, target: Target, refresh: boolean, signa
   return data
 }
 
-// Selecting a date or following a link may only read stored data.
+// One automatic load per stored state and visit. The server bounds the rest: a fresh
+// period answers from its store, a running one refuses a second lease.
+const attempted = new Set<string>()
+const parallel = 2
+const identity = (target: Target) =>
+  [target.site.workspaceId, target.field, target.request.key, target.request.span].join('/')
+
+// The stored reports of the chosen step for every website. What is stored shows at
+// once. A missing or outdated report of a connected source loads itself in the
+// background, like the period of the website overview. Nothing here costs money.
 export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], period: Period) {
   const targets = targetsFor(sites, period)
   const saved = targets.filter((t) => t.at !== undefined)
@@ -97,145 +68,119 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
     }),
   })
   const readings = new Map<string, SavedReadings>()
-  const pending = new Set<Target>(),
-    failed = new Set<Target>()
+  const reading = new Set<string>()
+  const results = new Map<Target, PeriodResult>()
   saved.forEach((target, i) => {
     const query = queries[i]
-    if (query?.isError || !query?.data) {
-      if (query?.isError) failed.add(target)
-      else pending.add(target)
+    if (!query?.data) {
+      if (!query?.isError) reading.add(identity(target))
       return
     }
+    results.set(target, query.data)
     const id = target.site.workspaceId
     const row = readings.get(id) ?? {}
-    row[target.field] = query.data
+    if (target.exact) row[target.field] = query.data
+    else {
+      row.more ??= {}
+      ;(row.more[target.field] ??= []).push(query.data)
+    }
     readings.set(id, row)
   })
-  function controls(source: Source, ids: string[]) {
-    const visible = new Set(ids)
-    const scope = targets.filter((t) => t.field === source && visible.has(t.site.workspaceId))
-    if (!scope.length) return null
-    const key = JSON.stringify([
-      page.generation,
-      source,
-      period,
-      scope.map((t) => [t.request.key, t.site.accessRevision, t.canRefresh]),
-    ])
-    return (
-      <PeriodFetch
-        key={key}
-        page={page}
-        scope={scope}
-        readings={readings}
-        loading={scope.some((t) => pending.has(t))}
-        retry={
-          scope.some((t) => failed.has(t))
-            ? () => {
-                for (const t of scope)
-                  if (failed.has(t)) queries[saved.indexOf(t)]?.refetch().catch(() => undefined)
-                page.feed.refresh()
-              }
-            : undefined
-        }
-      />
+  // Only the report of the chosen step is loaded, only where the viewer may and the
+  // stored state asks for it.
+  const due = targets.filter((target) => {
+    if (!target.exact || !target.canRefresh || reading.has(identity(target))) return false
+    const result = results.get(target)
+    return !result || needsFetch(result, target.through)
+  })
+  const mark = (target: Target) =>
+    [page.generation, identity(target), target.at, results.get(target)?.fetchedAt, target.through].join(
+      '/',
     )
-  }
-  return { readings, controls }
-}
-
-function PeriodFetch({
-  page,
-  scope,
-  readings,
-  loading,
-  retry,
-}: {
-  page: Board
-  scope: Target[]
-  readings: Map<string, SavedReadings>
-  loading: boolean
-  retry: (() => void) | undefined
-}) {
-  const { t } = page
-  const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
-  const [busy, setBusy] = useState('')
-  const [problems, setProblems] = useState<{ domain: string; label: Label }[]>([])
-  const result = (target: Target): PeriodResult | undefined =>
-    readings.get(target.site.workspaceId)?.[target.field]
-  const missing = scope.filter(
-    (t) => !t.at || result(t)?.series === null || result(t)?.stale || result(t)?.issue,
-  )
-  const allowed = missing.filter((t) => t.canRefresh)
-  async function refresh() {
-    if (controller.current || !allowed.length) return
-    const run = new AbortController()
-    controller.current = run
-    setProblems([])
-    for (const target of allowed) {
-      if (run.signal.aborted) return
-      const domain = target.site.domain
-      setBusy(domain)
-      let label: Label | undefined
-      try {
-        const data = await retrieve(page.data.identity.session, target, true, run.signal)
-        if (data.issue) label = sourceIssue[data.issue]
-      } catch (error) {
-        label = errorLabel(error)
-      }
-      if (run.signal.aborted) return
-      if (label) setProblems((list) => [...list, { domain, label }])
+  const signature = due.map(mark).join()
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
+  const [problems, setProblems] = useState<ReadonlyMap<string, PeriodProblem>>(new Map())
+  const run = useRef<AbortController | null>(null)
+  // Leaving the step or the page ends its loads. A load cut short may start again.
+  useEffect(() => {
+    const controller = new AbortController()
+    run.current = controller
+    return () => {
+      controller.abort()
+      setBusy(new Set())
+      setProblems(new Map())
     }
-    controller.current = null
-    setBusy('')
-    page.feed.refresh()
-  }
-  const first = allowed[0]
-  if (!busy && !missing.length && !retry && !loading) return null
-  const headline = retry
-    ? 'dbPeriodLocal'
-    : loading
-      ? 'loading'
-      : !first
-        ? 'dbPeriodMissingReader'
-        : missing.some((t) => !t.at)
-          ? 'dbPeriodMissing'
-          : missing.some((t) => result(t)?.issue)
-            ? 'scStale'
-            : 'dbPeriodUpdate'
-  return (
-    <div className="db-period">
-      <div role="status">
-        {busy ? t('dbPeriodFetching', { name: busy }) : t(headline)}
-        {!busy && first && (
-          <span className="db-muted" title={allowed.map((t) => t.site.domain).join(', ')}>
-            {allowed.length === 1
-              ? first.site.domain
-              : t('dbPeriodMore', { name: first.site.domain, n: allowed.length - 1 })}
-          </span>
-        )}
-        {problems.map(({ domain, label }, i) => (
-          <div key={i}>
-            {domain} · {t(label)}
-          </div>
-        ))}
-      </div>
-      {retry && <Button onClick={retry}>{t('retry')}</Button>}
-      {first && (
-        <Button
-          icon="refresh"
-          disabled={!!busy || loading}
-          onClick={() => {
-            refresh().catch((error: unknown) => {
-              controller.current = null
-              setBusy('')
-              setProblems([{ domain: first.site.domain, label: errorLabel(error) }])
-            })
-          }}
-        >
-          {allowed.length === 1 ? t('dbFetchPeriod') : t('dbFetchSites', { n: allowed.length })}
-        </Button>
-      )}
-    </div>
+  }, [period, page.generation])
+  useEffect(() => {
+    const controller = run.current
+    if (!controller || !due.some((target) => !attempted.has(mark(target)))) return
+    const session = page.data.identity.session
+    const signal = controller.signal
+    async function load(target: Target, key: string, left: number): Promise<void> {
+      const id = identity(target)
+      const domain = target.site.domain
+      let label: Label | undefined
+      let again = false
+      try {
+        const data = await retrieve(session, target, true, signal)
+        again = data.issue === 'quota' && left > 0
+        if (data.issue && !again) label = sourceIssue[data.issue]
+      } catch (error) {
+        if (!signal.aborted) label = errorLabel(error)
+      }
+      if (again && !signal.aborted) {
+        // A source refresh or another window holds the lease for a moment.
+        await new Promise((resolve) => setTimeout(resolve, 20000))
+        if (!signal.aborted) return load(target, key, left - 1)
+      }
+      if (signal.aborted) {
+        attempted.delete(key)
+        return
+      }
+      setProblems((list) => {
+        const next = new Map(list)
+        if (label) next.set(id, { domain, label })
+        else next.delete(id)
+        return next
+      })
+      setBusy((list) => new Set([...list].filter((item) => item !== id)))
+    }
+    // Changing the step quickly loads only the step that stays.
+    const timer = setTimeout(() => {
+      const queue = due.flatMap((target) => {
+        const key = mark(target)
+        if (attempted.has(key)) return []
+        attempted.add(key)
+        return [{ target, key }]
+      })
+      if (!queue.length) return
+      setBusy((list) => new Set([...list, ...queue.map(({ target }) => identity(target))]))
+      let next = 0
+      const worker = async () => {
+        for (let item = queue[next++]; item && !signal.aborted; item = queue[next++])
+          await load(item.target, item.key, 3)
+      }
+      Promise.all(Array.from({ length: parallel }, worker))
+        .catch(() => undefined)
+        .finally(() => {
+          if (!signal.aborted) page.feed.refresh()
+        })
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [signature])
+  const status = useMemo(
+    () =>
+      (source: Source, ids: string[]): PeriodStatus => {
+        const visible = new Set(ids)
+        const scope = targets
+          .filter((t) => t.exact && t.field === source && visible.has(t.site.workspaceId))
+          .map(identity)
+        return {
+          loading: scope.some((id) => busy.has(id) || reading.has(id)),
+          problems: scope.flatMap((id) => problems.get(id) ?? []),
+        }
+      },
+    [signature, busy, problems, targets.length, reading.size],
   )
+  return { readings, status }
 }

@@ -252,7 +252,8 @@ await test('native ranges preserve unique visitors while a shorter window uses c
   )
   const week = siteRows(rows, '7', 0)
   assert.equal(week.visits, true)
-  assert.equal(week.sites[0]?.visits, null)
+  // The visits column stays on every step and shows the visits of the same days.
+  assert.equal(week.sites[0]?.visits, 14)
   assert.deepEqual(measurement(week.sites, 'b').values.slice(0, 2), [14, 14])
   assert.equal(measurement(week.sites, 'b').changes[0], 100)
   // A longer window keeps what is stored as partial coverage instead of going empty.

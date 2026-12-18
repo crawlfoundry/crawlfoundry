@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import type { Label, Locale, Translate } from './messages.ts'
@@ -11,6 +11,7 @@ import {
   type Website,
 } from './dashboard-data.ts'
 import { sampleLine } from './dashboard-examples.ts'
+import type { PeriodStatus } from './dashboard-periods.tsx'
 
 export const states = [
   'blocked',
@@ -133,10 +134,50 @@ export function Spark({ values, area = false }: { values: (number | null)[]; are
   )
 }
 
-export function columnLabels(source: 'b' | 'g', visits: boolean): Label[] {
+// The same names on every step. Where a step can only add up daily visits, a mark
+// on the card says so (PeriodMarks) instead of a renamed column.
+export function columnLabels(source: 'b' | 'g'): Label[] {
   return source === 'g'
     ? ['msClicks', 'msImpressions', 'dbCTR', 'msPosition']
-    : [visits ? 'msVisits' : 'msVisitors', 'msViews', 'dbBounce', 'dbDuration']
+    : ['msVisitors', 'msViews', 'dbBounce', 'dbDuration']
+}
+
+// Small marks beside a card title: loading, partial coverage, older data, daily
+// visits and a failed load. Each explains itself in its tooltip, no line of its own.
+export function PeriodMarks({
+  period,
+  stale = false,
+  visits = false,
+  status,
+}: {
+  period?: Pick<Reading, 'from' | 'limited'> | undefined
+  stale?: boolean
+  visits?: boolean
+  status?: PeriodStatus | undefined
+}) {
+  const { locale, t } = usePage()
+  const date = (day: string) =>
+    new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(day))
+  const marks: [SymbolName, string][] = []
+  if (status?.loading) marks.push(['loading', t('dbMarkLoading')])
+  if (period?.limited && period.from)
+    marks.push([
+      'clock',
+      t('dbMarkFrom', { date: date(period.from) }) + (status?.loading ? ' · ' + t('dbMarkLoading') : ''),
+    ])
+  if (stale) marks.push(['history', t('dbOlder')])
+  if (visits) marks.push(['activity', t('dbMarkVisits')])
+  for (const { domain, label } of status?.problems ?? [])
+    marks.push(['warning', domain + ' · ' + t(label)])
+  return (
+    <span className="db-marks">
+      {marks.map(([icon, title], i) => (
+        <span key={i} className="db-mark" data-mark={icon} role="img" aria-label={title} title={title}>
+          <Icon name={icon} />
+        </span>
+      ))}
+    </span>
+  )
 }
 
 export function periodCaption(
@@ -147,7 +188,6 @@ export function periodCaption(
   if (!reading.from) return ''
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
   return (
-    (reading.limited ? t('dbPartialWindow') + ' · ' : '') +
     date.formatRange(new Date(reading.from), new Date(reading.to)) +
     (reading.fetchedAt ? ' · ' + t('dbData', { date: displayDate(reading.fetchedAt, locale) }) : '')
   )
@@ -217,6 +257,7 @@ export function Summaries({
   source,
   exampleSeed,
   visits,
+  loads,
   change,
   choose,
 }: {
@@ -224,6 +265,7 @@ export function Summaries({
   source: Source
   exampleSeed: number | undefined
   visits: boolean
+  loads?: ((source: Source) => PeriodStatus) | undefined
   change: (source: Source) => void
   choose: (state: State) => void
 }) {
@@ -231,13 +273,14 @@ export function Summaries({
   const example = exampleSeed !== undefined
   const status: State[] = ['running', example ? 'review' : 'queued', 'blocked']
   const counts = status.map((state) => countJobs(rows, state))
-  const heading = (icon: SymbolName, label: Label, n: number) => (
+  const heading = (icon: SymbolName, label: Label, n: number, marks?: ReactNode) => (
     <span className="db-metric-head">
       <span>
         <span className="db-icon">
           <Icon name={icon} />
         </span>
         {t(label)}
+        {marks}
       </span>
       <small>{t('dbConnected', { n, total: rows.length })}</small>
     </span>
@@ -246,7 +289,7 @@ export function Summaries({
     <div className="db-summaries">
       {(['b', 'g'] as const).map((key, i) => {
         const { count, period, series, stale } = aggregate(rows, key)
-        const titles = columnLabels(key, visits)
+        const titles = columnLabels(key)
         const info = period ? periodCaption(period, locale, t) : ''
         return (
           <Button
@@ -261,7 +304,19 @@ export function Summaries({
                 .join(' · ') || undefined
             }
           >
-            {heading(i ? 'search' : 'team', i ? 'dbSearch' : 'msVisitors', count)}
+            {heading(
+              i ? 'search' : 'team',
+              i ? 'dbSearch' : 'msVisitors',
+              count,
+              !example && (
+                <PeriodMarks
+                  period={period}
+                  stale={stale}
+                  visits={key === 'b' && visits && count > 0}
+                  status={loads?.(key)}
+                />
+              ),
+            )}
             <span className="db-values">
               {series.map(({ value, line }, j) => (
                 <span key={j}>
@@ -287,7 +342,6 @@ export function Summaries({
                 }).formatRange(new Date(period.from), new Date(period.to))}
               </small>
             )}
-            {stale && <small className="db-note">{t('dbOlder')}</small>}
           </Button>
         )
       })}

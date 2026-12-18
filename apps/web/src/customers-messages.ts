@@ -29,10 +29,6 @@ export const customerMessages = {
   cuDown: ['Rückgang', 'Declining'],
   cuDetail: ['Details für {domain}', 'Details for {domain}'],
   cuNoPeriod: ['Keine Messwerte für diesen Zeitraum.', 'No measurements for this period.'],
-  cuVisitsHint: [
-    'Für kürzere Zeiträume zeigen wir Besuche. Tageswerte für Besucher überschneiden sich.',
-    'Shorter periods show visits. Daily visitor counts overlap.',
-  ],
   cuTitle: ['Kunden und Websites', 'Customers and websites'],
   cuCustomers: ['Kunden', 'Customers'],
   cuUnassigned: ['Ohne Kundenzuordnung', 'Unassigned'],

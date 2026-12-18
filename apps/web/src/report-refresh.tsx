@@ -40,17 +40,20 @@ export function RefreshReports({
   page,
   sites,
   source,
+  title,
 }: {
   page: Board
   sites: WorkspaceOverview[]
   source?: 'b' | 'g'
+  // When the shown figures were retrieved. Stays in the tooltip, not beside the button.
+  title?: string | undefined
 }) {
   const [open, show] = useState(false)
   const targets = connections(sites, source)
   if (!targets.length) return null
   return (
     <>
-      <Button className="source-update-open" icon="refresh" onClick={() => show(true)}>
+      <Button className="source-update-open" icon="refresh" title={title} onClick={() => show(true)}>
         {page.t('ruOpen')}
       </Button>
       {open && (

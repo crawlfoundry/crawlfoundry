@@ -7,9 +7,13 @@ import {
   countJobs,
   groupsOf,
   liveWebsite,
+  needsDailyVisits,
   searchReading,
+  type SavedReadings,
   trafficReading,
 } from '../../apps/web/src/dashboard-data.ts'
+import { PeriodResult } from '@crawlfoundry/contracts/sources'
+import { targetsFor } from '../../apps/web/src/dashboard-period-data.ts'
 import { sampleBoard } from '../../apps/web/src/dashboard-examples.ts'
 
 const period = { from: '2026-03-01', to: '2026-03-30' }
@@ -253,4 +257,139 @@ await test('shorter coverage keeps the real window and never claims a full-perio
   assert.equal(long?.from, '2026-03-29')
   assert.equal(long?.limited, true)
   assert.equal(long?.previous, undefined)
+})
+
+// The owner's real case: reports for 7, 30, 90 and 365 days are stored, none for 180
+// or 480. Every step shows figures at once, from the stored report that covers most
+// of the window. Only the report of the chosen step itself is fetched later on.
+await test('every period step shows the best stored coverage of its window', () => {
+  const last = Date.parse('2026-12-18')
+  const key = 'b'.repeat(64)
+  const day = (offset: number) => new Date(last - offset * 86400000).toISOString().slice(0, 10)
+  const report = (span: number) => {
+    const days = Array.from({ length: span }, (_, i) => ({
+      date: day(span - 1 - i),
+      visitors: 2,
+      visits: 3,
+      views: 5,
+      bounce: 20,
+      duration: 30,
+    }))
+    return {
+      period: { from: day(span - 1), to: day(0) },
+      // Unique visitors of the whole window, fewer than the sum of the days.
+      values: { visitors: span + 1, visits: 3 * span, views: 5 * span, bounce: 20, duration: 30 },
+      days,
+    }
+  }
+  const stored = [7, 30, 90, 365] as const
+  const site = WorkspaceOverview.parse({
+    workspaceId: randomUUID(),
+    organizationId: randomUUID(),
+    organization: 'Local',
+    domain: 'one.example',
+    revision: 1,
+    accessRevision: 'a'.repeat(64),
+    canStart: true,
+    origin: null,
+    httpReady: false,
+    latest: null,
+    operations: [],
+    modules: ['monitoring'],
+    indicators: {
+      traffic: {
+        stale: false,
+        fetchedAt,
+        current: report(30),
+        previous: null,
+        history: { key, canRefresh: true, saved: stored.map((span) => ({ span, at: fetchedAt })) },
+      },
+    },
+  })
+  const steps = ['7', '30', '90', '180', '365', '480'] as const
+  const seen = steps.map((step) => {
+    const targets = targetsFor([site], step)
+    const readings: SavedReadings = {}
+    for (const target of targets) {
+      if (target.at === undefined) continue
+      const result = PeriodResult.parse({
+        workspaceId: site.workspaceId,
+        feature: 'monitoring',
+        key,
+        span: target.request.span,
+        selection: null,
+        fetchedAt,
+        stale: false,
+        issue: null,
+        series: { kind: 'traffic', current: report(target.request.span), previous: null },
+      })
+      if (target.exact) readings.b = result
+      else ((readings.more ??= {}).b ??= []).push(result)
+    }
+    const visits = needsDailyVisits(site.indicators?.traffic, step, readings)
+    const row = liveWebsite(site, 0, true, step, visits, readings)
+    // The chosen step's own report is the only one a background load may ask for.
+    const missing = targets.filter((t) => t.exact && t.at === undefined)
+    return { step, row, visits, missing: missing.length, total: aggregate([row], 'b') }
+  })
+  for (const { step, row, total } of seen) {
+    assert.equal(total.count, 1, step)
+    assert.notEqual(row.b?.values[0], null, step)
+    assert.equal(row.b?.values[1], 5 * Math.min(Number(step), 365), step)
+    assert.equal(row.b?.to, day(0), step)
+  }
+  const at = (step: string) => seen.find((item) => item.step === step)
+  // Stored steps and the source's own 30 days are exact: unique visitors, no mark.
+  for (const step of ['7', '30', '90', '365']) {
+    assert.equal(at(step)?.row.b?.values[0], Number(step) + 1, step)
+    assert.equal(at(step)?.row.b?.limited, undefined, step)
+    assert.equal(at(step)?.visits, false, step)
+    assert.equal(at(step)?.missing, 0, step)
+  }
+  // 180 days are cut from the stored year: daily visits, the whole window covered.
+  const half = at('180')
+  assert.equal(half?.row.b?.from, day(179))
+  assert.equal(half?.row.b?.lines[1].length, 180)
+  assert.equal(half?.row.b?.values[0], 3 * 180)
+  assert.equal(half?.row.b?.limited, undefined)
+  assert.equal(half?.visits, true)
+  assert.equal(half?.missing, 1)
+  // 480 days show the stored year as partial coverage until the load has ended.
+  const long = at('480')
+  assert.equal(long?.row.b?.from, day(364))
+  assert.equal(long?.row.b?.limited, true)
+  assert.equal(long?.row.b?.values[0], 366)
+  assert.equal(long?.missing, 1)
+  assert.equal(long?.total.period?.limited, true)
+  // An old stored year counts only with its days inside the wanted window: the
+  // source's own fresh month serves three months better than a cut from last autumn.
+  const old = report(365)
+  const shift = (name: string) => new Date(Date.parse(name) - 75 * 86400000).toISOString().slice(0, 10)
+  const year = PeriodResult.parse({
+    workspaceId: site.workspaceId,
+    feature: 'monitoring',
+    key,
+    span: 365,
+    selection: null,
+    fetchedAt,
+    stale: true,
+    issue: null,
+    series: {
+      kind: 'traffic',
+      current: {
+        ...old,
+        period: { from: shift(old.period.from), to: shift(old.period.to) },
+        days: old.days.map((row) => ({ ...row, date: shift(row.date) })),
+      },
+      previous: null,
+    },
+  })
+  const quarter = liveWebsite(site, 0, true, '90', false, { more: { b: [year] } })
+  assert.equal(quarter.b?.to, day(0))
+  assert.equal(quarter.b?.from, day(29))
+  assert.equal(quarter.b?.limited, true)
+  // For six months the old year still holds the most days of the window.
+  const six = liveWebsite(site, 0, true, '180', true, { more: { b: [year] } })
+  assert.equal(six.b?.to, day(75))
+  assert.equal(six.b?.stale, true)
 })

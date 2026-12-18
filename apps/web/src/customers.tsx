@@ -266,13 +266,19 @@ export function OrganizationSites(page: OrganizationPage) {
         </div>
       )}
       {filters && controls}
-      {history.controls(
-        source,
-        shown.map((row) => row.id),
-      )}
       {shown.length ? (
         <SiteOverview
-          board={{ page, source, example: false, visits }}
+          board={{
+            page,
+            source,
+            example: false,
+            visits,
+            loads: (key) =>
+              history.status(
+                key,
+                shown.map((row) => row.id),
+              ),
+          }}
           rows={shown}
           cards={cards}
           select={(value) =>

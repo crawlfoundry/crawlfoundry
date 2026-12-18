@@ -9,7 +9,7 @@ import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
-import { periodPicker } from './period.ts'
+import { periodLoads, periodPicker, periodsSettled } from './period.ts'
 import { verifyLayout } from './checks.ts'
 
 await test('personal dashboard keeps the owned registry visible and isolates example drill-downs', async () => {
@@ -122,7 +122,7 @@ await test('personal dashboard keeps the owned registry visible and isolates exa
   p.clean()
 })
 
-await test('dashboard reads authorized traffic and Search Console totals without additional provider requests', async () => {
+await test('dashboard reads stored totals without provider requests and loads a missing step once', async () => {
   const tracking = analyticsFixture()
   const google = googleFixture()
   google.state.dayPosition = 18.25
@@ -156,18 +156,37 @@ await test('dashboard reads authorized traffic and Search Console totals without
   assert.deepEqual((await figures()).slice(0, 4), ['1', '6', '19', '210'])
   assert.doesNotMatch(await main.innerText(), /Beispieldaten|291\.329|alpenrad/)
   const period = periodPicker(page)
+  const loads = periodLoads(page)
   assert.equal(await period.selected(), 30)
   await registry.getByText('1:15').waitFor()
   await metrics.getByRole('button', { name: /Search Console/ }).click()
   await registry.getByText('4,7').waitFor()
   assert.equal(await period.selected(), 30)
+  // The stored month needs no request at all.
+  assert.equal(loads.length, 0)
+  assert.deepEqual([tracking.calls.length, google.calls.length], calls)
   await period.choose(7)
   await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
   assert.equal(await period.selected(), 7)
-  assert.deepEqual((await figures()).slice(2, 4), ['–', '–'])
+  // No week is stored: the dashboard loads it itself, once per connected free source
+  // of the connected website. The website without a source is never asked.
+  await periodsSettled(page)
+  const week = { site: site.fixture.a, span: 7 }
+  assert.deepEqual(
+    loads.sort((a, b) => a.feature.localeCompare(b.feature)),
+    [
+      { ...week, feature: 'googleSearch' },
+      { ...week, feature: 'monitoring' },
+    ],
+  )
+  assert.equal(await main.locator('.db-period').count(), 0)
+  calls.splice(0, 2, tracking.calls.length, google.calls.length)
   await page.reload()
   await visible('1 von 2 Websites')
   assert.equal(await period.selected(), 7)
+  await periodsSettled(page)
+  // Once stored, the week is read and not loaded again.
+  assert.equal(loads.length, 2)
   await main.getByRole('combobox', { name: 'Website filtern' }).selectOption(site.fixture.b)
   await visible('0 von 1 Website')
   assert.deepEqual((await figures()).slice(0, 4), ['–', '–', '–', '–'])

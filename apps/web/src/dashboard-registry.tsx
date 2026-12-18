@@ -7,6 +7,7 @@ import { services, serviceLabel, type SampleJob, type Service } from './dashboar
 import {
   Change,
   JobTag,
+  PeriodMarks,
   Spark,
   columnLabels,
   formatValue,
@@ -119,7 +120,7 @@ function ReadingCell({ row, source, index }: { row: Website; source: 'b' | 'g'; 
         {formatValue(source, index, item.values[index], locale)}
       </span>
       {index === 0 && <Change value={item.change} />}
-      {index === 0 && item.stale && <span className="db-note">{t('dbOlder')}</span>}
+      {index === 0 && <PeriodMarks period={item} stale={item.stale} />}
       {index === 1 && <Spark values={item.lines[1]} />}
     </>
   )
@@ -157,7 +158,6 @@ export function WebsiteGrid({
   matrix,
   status,
   orders,
-  visits,
   jobs,
   searching,
 }: {
@@ -167,7 +167,6 @@ export function WebsiteGrid({
   matrix: boolean
   status: string | undefined
   orders: SampleJob[]
-  visits: boolean
   jobs: ShowJobs
   searching: boolean
 }) {
@@ -178,7 +177,7 @@ export function WebsiteGrid({
     ? services.map(serviceLabel)
     : source === 'a'
       ? states.map((s) => stateTitle(s, true))
-      : [...columnLabels(source, visits), 'jobs']
+      : [...columnLabels(source), 'jobs']
   const open = (row: Website) => (row.site ? openSite(row.site) : show(row))
   function compare(a: Website, b: Website) {
     if (!sort) return 0
@@ -302,7 +301,7 @@ export function WebsiteGrid({
                 <h2>{t(key === 'b' ? 'msVisitors' : 'dbSearch')}</h2>
                 {detail[key] ? (
                   <dl className="db-facts">
-                    {columnLabels(key, false).map((name, i) => (
+                    {columnLabels(key).map((name, i) => (
                       <div key={name}>
                         <dt>{t(name)}</dt>
                         <dd>{formatValue(key, i, detail[key]?.values[i], locale)}</dd>

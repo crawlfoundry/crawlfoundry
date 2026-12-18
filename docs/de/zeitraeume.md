@@ -30,3 +30,9 @@ Der Zeitraum ist eine Segment-Leiste im Seitenkopf direkt vor den Aktionen. Das 
 ## Gespeicherte Berichte
 
 Berichte aus der Zeit vor dieser Definition umfassten Kalendermonate. Sie bleiben gespeichert. Ein gespeicherter Bericht steht nur dann für seine Stufe, wenn er genau so viele Tage umfasst, sonst wird das Fenster neu geladen (`period_days.sql`).
+
+## Dashboard und Organisationsseite
+
+Beide zeigen sofort die beste gespeicherte Abdeckung des gewählten Fensters, je Website und Quelle: den Bericht der Stufe selbst, sonst einen längeren gespeicherten Bericht auf das Fenster zugeschnitten (6 M aus den gespeicherten 12 M), sonst den längsten kürzeren als Teilabdeckung. Ein Bericht zählt mit seinen Tagen in dem Fenster, das am neuesten Tag der Quelle endet. Ein alter Bericht zählt also weniger.
+
+Fehlt der Bericht der gewählten Stufe oder ist er veraltet, lädt er sich im Hintergrund selbst: nur für eine verbundene Quelle, nur wenn die Person abrufen darf, einmal je gespeichertem Stand, zwei Websites gleichzeitig und nach 20 Sekunden erneut, solange die Quelle belegt ist. Nichts davon ist ein bezahlter Abruf. Zeichen neben dem Kartentitel sagen, was gerade gilt (lädt, Daten ab einem Datum, älterer Stand, Summe der Tagesbesuche, fehlgeschlagener Abruf). Karten, Werkzeugzeile und Spalten bleiben in jeder Stufe gleich. Eindeutige Besucher gibt es nur für ein exakt gespeichertes Fenster. Ein Zuschnitt addiert die Besuche je Tag und kennzeichnet die Karte, statt sie umzubenennen.

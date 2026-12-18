@@ -7,7 +7,7 @@ import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
-import { periodPicker } from './period.ts'
+import { periodLoads, periodPicker, periodsSettled } from './period.ts'
 
 await test('organization websites, customer grouping and membership changes stay within the authorized view', async () => {
   await using p = await product()
@@ -180,7 +180,7 @@ await test('organization websites, customer grouping and membership changes stay
   p.clean()
 })
 
-await test('organization metrics compare saved windows without fetching individual websites', async () => {
+await test('organization metrics show saved windows at once and load a missing window once per connected source', async () => {
   const tracking = analyticsFixture()
   const google = googleFixture()
   await using p = await product({ ...tracking.providers, ...google.providers })
@@ -213,6 +213,7 @@ await test('organization metrics compare saved windows without fetching individu
   const tabs = root.locator('.cu-tabs')
   const metrics = () => tabs.locator('.cu-values strong').allTextContents()
   const period = periodPicker(page)
+  const loads = periodLoads(page)
   await page.goto(site.origin + '/#/org?org=' + site.fixture.org)
   await page.reload()
   await root.locator('.cu-table').getByText('1:15').waitFor()
@@ -220,18 +221,43 @@ await test('organization metrics compare saved windows without fetching individu
   assert.doesNotMatch(await root.innerText(), /Beispiele|alpenrad|atelier.example/)
   await tabs.getByRole('button', { name: /Search Console/ }).press('Enter')
   await root.locator('.cu-table').getByText('4,7').waitFor()
+  // The stored month answers at once and without a request.
+  assert.equal(requests.length, 0)
+  assert.deepEqual([tracking.calls.length, google.calls.length], calls)
   await period.choose(7)
   await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
-  assert.deepEqual((await metrics()).slice(2, 4), ['–', '–'])
+  // No week is stored: the page loads it itself, once per connected free source of
+  // the connected website and for no other website.
+  await periodsSettled(page)
+  const week = { site: site.fixture.a, span: 7 }
+  assert.deepEqual(
+    loads.sort((a, b) => a.feature.localeCompare(b.feature)),
+    [
+      { ...week, feature: 'googleSearch' },
+      { ...week, feature: 'monitoring' },
+    ],
+  )
+  assert.equal(await root.locator('.db-period').count(), 0)
   await period.choose(30)
   await root.locator('.cu-table').getByText('4,7').waitFor()
+  await period.choose(7)
+  await periodsSettled(page)
+  await period.choose(30)
+  await root.locator('.cu-table').getByText('4,7').waitFor()
+  // The stored week is not loaded a second time.
+  assert.equal(loads.length, 2)
+  const loaded = [tracking.calls.length, google.calls.length]
+  requests.length = 0
   await root.getByRole('button', { name: 'Filter', exact: true }).press('Space')
   const search = root.getByRole('searchbox')
   await search.fill('garten')
   await root.getByText('garten.example', { exact: true }).waitFor()
   await screens('customers-metrics')
-  assert.deepEqual(requests, [])
-  assert.deepEqual([tracking.calls.length, google.calls.length], calls)
+  assert.deepEqual(
+    requests.filter((route) => !route.endsWith('/sources/period')),
+    [],
+  )
+  assert.deepEqual([tracking.calls.length, google.calls.length], loaded)
   await ok(await owner.call('sources/disconnect', { id, feature: 'googleSearch' }))
   await page.reload()
   await tabs.getByText('6', { exact: true }).waitFor()

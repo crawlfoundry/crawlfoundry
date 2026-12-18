@@ -91,15 +91,15 @@ function Status({
 }
 
 function Details({ board, row }: Detail) {
-  const { source, page, visits } = board
+  const { source, page } = board
   const { site } = row
   const reading = source === 'a' ? null : row[source]
   return (
     <div className="cu-details">
       <div className="cu-values">
-        {fields(source, visits).map((index) => (
+        {fields(source).map((index) => (
           <span key={index}>
-            <span className="sub">{page.t(heading(source, visits, index))}</span>
+            <span className="sub">{page.t(heading(source, index))}</span>
             <Metric row={row} board={board} index={index} graph />
           </span>
         ))}
@@ -131,12 +131,12 @@ function Details({ board, row }: Detail) {
 
 type BoardRows = { start: number; board: Board; rows: SiteRow[]; label: (row: SiteRow) => string }
 function SiteList({ start, board, rows, label }: BoardRows) {
-  const { source, visits, page } = board
+  const { source, page } = board
   const { t } = page
   const [sort, setSort] = useState<Sort>()
   const [hidden, hide] = useState<string[]>([])
   const [expanded, expand] = useState<string>()
-  const keys = fields(source, visits)
+  const keys = fields(source)
   const groups = siteWindow(rows, source, page.locale, sort, start)
   function header(index: number, title: string) {
     const active = sort?.field === index
@@ -164,7 +164,7 @@ function SiteList({ start, board, rows, label }: BoardRows) {
           <tr>
             {header(-1, t('site'))}
             <th scope="col">{t('status')}</th>
-            {keys.map((i) => header(i, t(heading(source, visits, i))))}
+            {keys.map((i) => header(i, t(heading(source, i))))}
             <th scope="col">
               <span className="sr">{t('results')}</span>
             </th>
@@ -247,8 +247,8 @@ function SiteName({ board: { page }, row }: Detail) {
 }
 
 function SiteLine({ board, row, open, toggle }: Detail & { open: boolean; toggle: () => void }) {
-  const { source, page, visits } = board
-  const keys = fields(source, visits)
+  const { source, page } = board
+  const keys = fields(source)
   return (
     <>
       <tr>
