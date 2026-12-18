@@ -20,7 +20,7 @@ await test('a linked Umami site can predate its registration but never a reset o
   const { providers, remote } = analyticsFixture()
   const transport = providers.externalSend
   assert.ok(transport)
-  const now = Date.parse('2026-03-30T12:23:45Z')
+  const now = Date.parse('2026-03-31T12:23:45Z')
   const identity = {
     actor: 'reader',
     customer: randomUUID(),

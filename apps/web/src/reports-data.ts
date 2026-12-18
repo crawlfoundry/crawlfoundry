@@ -6,6 +6,9 @@ import type { Comparison, Library, Market } from '@crawlfoundry/contracts/keywor
 import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type { Visibility } from '@crawlfoundry/contracts/visibility'
 import type { Window } from '@crawlfoundry/contracts/analytics'
+import type { AreaInfo } from '@crawlfoundry/contracts/documents'
+import type { RankDepth } from './reports-rankings.ts'
+import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import {
   backlinksPart,
   competitionPart,
@@ -20,9 +23,9 @@ import {
 import { searchMetrics, visitorMetrics, type Measure } from './analytics-data.ts'
 import { isRate, metricValue, metrics, formatDay, range } from './analytics-labels.ts'
 import { auditSourceLabel } from './audit-source.ts'
-import { change } from './monitor-report-data.ts'
+import { change, measuredWindow } from './monitor-report-data.ts'
 import { linksFor, linkStart, linkTotals, type LinkPeriod } from './backlinks-data.ts'
-import { periodStart } from './period.ts'
+import { selectedSpan } from './period.ts'
 import { matchesComparison, score } from './domains-data.ts'
 import { summary } from './visibility-data.ts'
 import { translator, type Label, type Locale } from './messages.ts'
@@ -43,11 +46,16 @@ export type Readings = {
   monitoring?: SourceReading | undefined
   googleSearch?: SourceReading | undefined
   keywords?: Library | undefined
+  // Tracked keywords on positions 11 to 20, nearest first.
+  near?: Library | undefined
   readAt: number
   span?: LinkPeriod
   visibility?: Visibility | undefined
   links?: { workspaceId: string; body: LinkList } | undefined
   rival?: ({ domain: string; results: Comparison } & Pick<Market, 'market' | 'language'>) | undefined
+  rankDepth?: RankDepth | undefined
+  // Stored Local Tracking area measurements, newest first.
+  local?: AreaInfo[] | undefined
 }
 
 const day = (date: string) => ({ from: date, to: date })
@@ -80,7 +88,8 @@ function difference(key: Measure, value: number, before: number, locale: Locale)
   return number + (locale === 'de' ? '\u00a0%' : '%')
 }
 
-type Selection = { period?: Window | undefined; changes?: boolean }
+// period narrows every part, measure only the measured traffic and search figures.
+type Selection = { period?: Window | undefined; measure?: Window | undefined; changes?: boolean }
 
 // Only aggregate measurements enter a document. Query strings, visited paths, prompts,
 // credentials, notes and raw answers stay in their respective tools.
@@ -90,6 +99,16 @@ export function awaitingTracking(source: SourceState['source']) {
     !(source.snapshot?.kind === 'traffic' && source.snapshot.current.values.views) &&
     (!source.receivedAt || !source.fetchedAt || source.receivedAt > source.fetchedAt)
   )
+}
+
+// The part of a report period the stored days cover, when they start later or end earlier.
+function storedPart(snapshot: NonNullable<SourceState['source']>['snapshot'] & object, period: Window) {
+  const current = measuredWindow(snapshot.current)
+  const before = snapshot.previous ? measuredWindow(snapshot.previous) : current
+  const from =
+    [period.from, before.from < current.from ? before.from : current.from].sort()[1] ?? period.from
+  const to = [period.to, current.to].sort()[0] ?? period.to
+  return from <= to ? { from, to } : undefined
 }
 
 export function reportMeasurement(
@@ -111,7 +130,13 @@ export function reportMeasurement(
   )
     return []
   const t = translator(locale)
-  const data = measuredPeriod(snapshot, selection.period)
+  const requested = selection.measure ?? selection.period
+  const data =
+    measuredPeriod(snapshot, requested) ??
+    (selection.measure
+      ? measuredPeriod(snapshot, storedPart(snapshot, selection.measure))
+      : undefined) ??
+    (selection.measure ? measuredPeriod(snapshot) : undefined)
   if (!data) return []
   const { period, previous, values, before, partial } = data
   const keys = snapshot.kind === 'search' ? searchMetrics : visitorMetrics
@@ -152,7 +177,15 @@ export function reportMeasurement(
     .filter(Boolean)
     .join('\n\n')
   const result: Part[] = []
-  const source = provider + ' · ' + periodLabel(period, locale)
+  // A source that lags behind (Search Console about two days) keeps the period and names its last day.
+  const last = measuredWindow(snapshot.current).to
+  const source =
+    provider +
+    ' · ' +
+    periodLabel(period, locale) +
+    (last < (requested?.to ?? period.to)
+      ? ' · ' + t('rsDataUntil', { date: formatDay(last, locale) })
+      : '')
   const date = iso(connection.fetchedAt)
   if (rows.length)
     result.push({
@@ -198,9 +231,14 @@ export function reportSections(parts: Part[], period: Window | undefined, locale
   })
 }
 
+// The fixed period of a report: the chosen span of complete days up to yesterday (UTC).
+export function reportWindow(data: Pick<Readings, 'span' | 'readAt'>): Window | undefined {
+  const span = data.span && selectedSpan(data.span)
+  return span ? periodWindow(span, data.readAt).current : undefined
+}
+
 function activityWindow(data: Readings, period?: Window) {
-  const range =
-    period ?? (data.span && { from: iso(periodStart(data.span, data.readAt)), to: iso(data.readAt) })
+  const range = period ?? reportWindow(data)
   return (date: string) => !range || (date >= range.from && date <= range.to)
 }
 

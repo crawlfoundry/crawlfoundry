@@ -78,6 +78,7 @@ import {
   Filter,
   PenLine,
   History,
+  Info,
   FileChartColumn,
   Mail,
   Wallet,
@@ -165,6 +166,7 @@ const icons = {
   filter: Filter,
   edit: PenLine,
   history: History,
+  info: Info,
   chart: FileChartColumn,
   mail: Mail,
   wallet: Wallet,
@@ -1088,3 +1090,11 @@ export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
 export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
 export { Bars, ChartFrame, Meter, Part, Pinned, Placed, ToneStack } from './tone-parts.tsx'
+export {
+  BrandFrame,
+  ChipInput,
+  ColorField,
+  FillBar,
+  ReadonlyField,
+  type BrandVars,
+} from './report-parts.tsx'

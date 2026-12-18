@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
 export type ChartEvents = { label: string; byDay: ReadonlyMap<string, string> }
-export type SeriesPoint = { date: string; value: number | null }
+// `note` says why a day has no value, such as a day the source has not delivered yet.
+export type SeriesPoint = { date: string; value: number | null; note?: string | undefined }
 type Series = { label: string; points: SeriesPoint[] }
 
 // Use four equal intervals. With discrete counts even the smallest scale has
@@ -96,7 +97,9 @@ export function TimeChart({
   const descriptions = [...lines, ...extra].map((s) => {
     const point = s.points[index]
     return point
-      ? date(point.date) + ' · ' + (point.value === null ? unavailable : display(point.value))
+      ? date(point.date) +
+          ' · ' +
+          (point.value === null ? (point.note ?? unavailable) : display(point.value))
       : ''
   })
   const note = events?.byDay.get(series.points[index]?.date ?? '')

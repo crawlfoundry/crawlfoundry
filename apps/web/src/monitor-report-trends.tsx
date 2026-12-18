@@ -18,6 +18,7 @@ import {
   readings,
   measuredWindow,
   measurementTime,
+  undelivered,
 } from './monitor-report-data.ts'
 import { type Measure, searchMetrics } from './analytics-data.ts'
 import { exampleSpark } from './analytics-examples.ts'
@@ -106,7 +107,12 @@ export function Trends({
       : (keys.find((k) => current[k] != null) ?? (google ? 'clicks' : 'visitors'))
   const daily = days(data.current)
   const earlier = prior && days(prior)
-  const measured = daily.map(({ date, values }) => ({ date, value: values?.[selected] ?? null }))
+  const pending = t('msNotDelivered')
+  const measured = daily.map(({ date, values }) => ({
+    date,
+    value: values?.[selected] ?? null,
+    ...(undelivered(data.current, date) ? { note: pending } : {}),
+  }))
   // A window the source only covers in part keeps its full width: the open
   // days stay empty instead of shrinking the axis to the measured part.
   const open = plain ? windowDays(data.current.period) - daily.length : 0
@@ -122,7 +128,9 @@ export function Trends({
       : measured
   const compare = earlier?.map(({ date, values }) => ({ date, value: values?.[selected] ?? null }))
   const hasPrevious = compare?.some((p) => p.value !== null)
-  const missing = measured.filter((p) => p.value === null).length
+  // Days that are not delivered yet are open, not missing.
+  const delivered = measured.filter((p) => !p.note)
+  const missing = delivered.filter((p) => p.value === null).length
   const chartName = t('msTrend', { metric: t(metrics[selected]) })
   function format(metric: Measure, value: number | null | undefined) {
     if (value == null) return '–'
@@ -216,7 +224,7 @@ export function Trends({
           ) : null
         }
       >
-        {missing < measured.length && (
+        {missing < delivered.length && (
           <TimeChart
             key={selected}
             events={events}
@@ -241,7 +249,7 @@ export function Trends({
             display={(value) => format(selected, value)}
           />
         )}
-        {plain && missing === measured.length && (
+        {plain && missing === delivered.length && (
           <div className="data-summary sub">{t('msUnavailable')}</div>
         )}
         {!plain && through && <p className="data-summary sub">{t('rpThrough', { time: through })}</p>}
@@ -252,16 +260,16 @@ export function Trends({
         )}
         {!plain && missing > 0 && (
           <div className="data-summary sub">
-            {missing === measured.length ? t('msUnavailable') : t('msIncomplete', { count: missing })}
+            {missing === delivered.length ? t('msUnavailable') : t('msIncomplete', { count: missing })}
           </div>
         )}
-        {!plain && google && !sample && missing < measured.length && !hasPrevious && (
+        {!plain && google && !sample && missing < delivered.length && !hasPrevious && (
           <div className="data-summary sub">{prior ? t('msNoPriorDays') : t('msNoPrior')}</div>
         )}
         {!plain && !sample && (data.current.days.length > 0 || !!prior?.days.length) && (
           <details className="monitor-days" onToggle={(event) => expand(event.currentTarget.open)}>
             <summary>{t('msDayTable')}</summary>
-            {!google && missing < measured.length && !hasPrevious && (
+            {!google && missing < delivered.length && !hasPrevious && (
               <div className="data-summary sub">{prior ? t('msNoPriorDays') : t('msNoPrior')}</div>
             )}
             {prior && prior.days.length > 0 && (

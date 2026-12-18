@@ -1,7 +1,9 @@
 import { reportSectionMessages } from '@crawlfoundry/contracts/shared-reports'
+import { reportsStudioMessages } from './reports-studio-messages.ts'
 
 export const reportsMessages = {
   ...reportSectionMessages,
+  ...reportsStudioMessages,
   rpAwaitFresh: [
     'Der erste Seitenaufruf kam nach dem letzten Abruf. Aktualisiere die Messwerte unter Besucher.',
     'The first page view arrived after the last fetch. Refresh measurements in Visitors.',

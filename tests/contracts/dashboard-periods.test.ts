@@ -10,7 +10,7 @@ import { analyticsFixture } from '../tracking.ts'
 
 await test('saved dashboard periods stay bound to the measured website', async (suite) => {
   const { providers, state, calls } = analyticsFixture()
-  const measured = Date.parse('2026-03-31T12:00:00Z')
+  const measured = Date.parse('2026-04-01T12:00:00Z')
   providers.now = () => measured
   await using handles = new AsyncDisposableStack()
   const site = handles.use(await local({ providers, worker: false }))

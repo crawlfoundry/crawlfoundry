@@ -57,6 +57,14 @@ export const MailMessage = z.strictObject({
   subject: line(200),
   text: z.string().min(1).max(100_000),
   html: z.string().min(1).max(200_000).refine(simpleHtml).optional(),
+  // Shown as the sender's name beside the installation's address, for example an agency.
+  senderName: z
+    .string()
+    .min(1)
+    .max(120)
+    .regex(/^[^<>"\p{Cc}]+$/u)
+    .optional(),
+  replyTo: MailAddress.optional(),
 })
 export type MailMessage = z.infer<typeof MailMessage>
 

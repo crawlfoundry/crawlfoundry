@@ -1,20 +1,20 @@
 import { useState } from 'react'
 import {
-  Badge,
   Button,
   DataTable,
   Field,
+  Icon,
   PageHeader,
   Loading,
   Notice,
   Panel,
-  Select,
+  Segments,
 } from '@crawlfoundry/ui'
 import { documentPage, ReportStatus, type DocumentInfo } from '@crawlfoundry/contracts/documents'
-import type { ReleaseState } from '@crawlfoundry/contracts/shared-reports'
-import { displayDate, usePage } from './context.ts'
+import type { ReleaseState, ReportActivity } from '@crawlfoundry/contracts/shared-reports'
+import { usePage } from './context.ts'
 import { Pages, RemoveDocument, useDocument, useBrowse } from './documents.tsx'
-import { ResultPanel } from './feature-state.tsx'
+import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useOverviewData } from './overview-sources.ts'
 import { ReportPage } from './shared-reports-document.tsx'
 import {
@@ -28,130 +28,158 @@ import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
 import { periodLabel } from './reports-data.ts'
 import { examples, exampleReport, type Example } from './reports-examples.ts'
+import { deliveryApi } from './reports-api.ts'
+import { SourceBoard } from './reports-board.tsx'
+import { sourceOrder } from './reports-chapters.ts'
+import { CreateReportModal, useReportDraft, useSourceStatus } from './reports-create.tsx'
+import { BrandModal } from './reports-brand.tsx'
 import { MeasurementCoverage } from './reports-measurement.tsx'
 import { CreateReport, EditReport, ReportsBack } from './reports-editor.tsx'
 
 type Row = {
   id: string
   title: string
-  created: string
-  author?: string | undefined
+  theme: 'seo' | 'work'
   period: string
+  layout: string
   draft: boolean
-  shared?: boolean
+  released: boolean
 }
-function List({
-  rows,
-  total,
-  sample = false,
-  pending = false,
-  status = 'all',
-}: {
-  rows: Row[]
-  total: number
-  sample?: boolean
-  pending?: boolean
-  status?: ReportStatus
-}) {
-  const { t, site, openSite, search, filterText, setFilterText, go } = usePage()
-  const page = Math.min(search.page ?? 1, 5000)
-  const [more, setMore] = useState(false)
-  const visible = more ? rows : rows.slice(0, 4)
-  const filter = status === 'all' ? undefined : status
-  const byName = rows.some((row) => row.author)
-  return (
-    <Panel className="table-panel rp-list rp-index">
-      <div className="toolbar">
-        <span className="rp-count">
-          {t((filterText.trim() || filter) && !sample ? 'rpMatches' : 'rpAll', { count: total })}
+type Activity = ReportActivity['items'][number]
+
+function Status({ row, activity }: { row: Row; activity: Activity | undefined }) {
+  const { t } = usePage()
+  const opened = activity?.firstViewedAt ? (
+    <span className="rs-opened" title={t('rsOpenedHint')}>
+      <Icon name="eye" />
+      {t('rsOpened')}
+    </span>
+  ) : null
+  if (row.draft) return <span className="sub">{t('rpDraft')}</span>
+  const failed = activity?.recipients.some((r) => r.state === 'failed')
+  if (activity?.sentAt)
+    return (
+      <span className="rs-status">
+        <span className={failed ? 'rs-failed' : 'rs-sent'}>
+          <Icon name={failed ? 'warning' : 'mail'} />
+          {t(
+            failed
+              ? 'rsFailed'
+              : activity.recipients.some((r) => r.state === 'pending')
+                ? 'rsQueued'
+                : 'rsSent',
+          )}
         </span>
-        {sample ? (
-          <div className="feature-row sub">
-            <span className="rp-none-own">{t('rpNoneOwn')}</span>
-            <Badge icon="eye">{t('msExampleSite')}</Badge>
-          </div>
-        ) : (
-          <div className="feature-row rp-filters">
-            <Select<ReportStatus>
-              label={t('rpFilterStatus')}
-              value={status}
-              options={[
-                { value: 'all', label: t('rpFilterAll') },
-                { value: 'draft', label: t('rpFilterDraft') },
-                { value: 'ready', label: t('rpFilterReady') },
-              ]}
-              change={(value) => {
-                setMore(false)
-                openSite(site, '/berichte', { filter: value === 'all' ? undefined : value })
-              }}
-            />
-            <Field
-              label={t('rpSearch')}
-              value={filterText}
-              maxLength={200}
-              change={(value) => {
-                setMore(false)
-                setFilterText(value)
-                if (page !== 1) go('/berichte', { site: site.workspaceId, filter }, true)
-              }}
-            />
-          </div>
-        )}
+        {opened}
+      </span>
+    )
+  if (activity?.links)
+    return (
+      <span className="rs-status">
+        <span>
+          <Icon name="link" />
+          {t('rsLinkOnly')}
+        </span>
+        {opened}
+      </span>
+    )
+  return <span className="sub">{t(row.released ? 'rpIsShared' : 'rpReady')}</span>
+}
+
+function List({ rows, total, pending }: { rows: Row[]; total: number; pending: boolean }) {
+  const { t, site, openSite, search, filterText, setFilterText, go, data } = usePage()
+  const page = Math.min(search.page ?? 1, 5000)
+  const status = ReportStatus.safeParse(search.filter).data ?? 'all'
+  const filter = status === 'all' ? undefined : status
+  const api = deliveryApi(data.identity.session, site)
+  const ids = rows.map((r) => r.id)
+  const activity = useSiteQuery(
+    ['report-activity', ids],
+    (signal) => api.activity(ids as DocumentInfo['id'][], signal),
+    ids.length > 0 && site.canStart,
+  )
+  const find = (id: string) => activity.data?.items.find((item) => item.id === id)
+  const layoutLabel = { letter: 'rpLetter', ledger: 'rpLedger', cards: 'rpCards' } as const
+  return (
+    <Panel className="table-panel rs-list">
+      <div className="toolbar">
+        <Segments<ReportStatus>
+          label={t('rpFilterStatus')}
+          value={status}
+          options={[
+            { value: 'all', label: t('rpFilterAll') },
+            { value: 'ready', label: t('rpFilterReady') },
+            { value: 'draft', label: t('rpFilterDraft') },
+          ]}
+          change={(value) =>
+            openSite(site, '/berichte', { filter: value === 'all' ? undefined : value })
+          }
+        />
+        <Field
+          label={t('rpSearch')}
+          value={filterText}
+          maxLength={200}
+          change={(value) => {
+            setFilterText(value)
+            if (page !== 1) go('/berichte', { site: site.workspaceId, filter }, true)
+          }}
+        />
       </div>
       <DataTable
-        caption={t(sample ? 'rpExamples' : 'rpTitle')}
-        rows={visible}
+        caption={t('rpTitle')}
+        rows={rows}
         identify={(r) => r.id}
         columns={[
           {
             id: 'name',
-            title: t('rpName'),
+            title: t('rsReport'),
             mobile: true,
             display: (r) => (
-              <>
+              <span className="rs-name">
+                <span className={'rs-theme rs-theme-' + r.theme} aria-hidden="true">
+                  <Icon name={r.theme === 'work' ? 'list' : 'chart'} />
+                </span>
                 <Button
                   variant="link"
                   onClick={() => openSite(site, '/berichte', { entry: r.id, page, filter })}
                 >
                   <bdi>{r.title}</bdi>
                 </Button>
-                <span className="sub rp-mobile-meta">
-                  {r.period} ·{' '}
-                  {r.author && (
-                    <>
-                      <bdi>{r.author}</bdi> ·{' '}
-                    </>
-                  )}
-                  {r.created}
-                </span>
-              </>
+              </span>
             ),
           },
           {
-            id: 'created',
-            title: t(sample ? 'rpAuthor' : byName ? 'rpByDate' : 'rpCreatedAt'),
-            display: (r) =>
-              r.author ? (
-                <div className="rp-byline">
-                  <bdi>{r.author}</bdi>
-                  <span className="sub">{r.created}</span>
-                </div>
-              ) : (
-                r.created
-              ),
+            id: 'theme',
+            title: t('rsTheme'),
+            display: (r) => t(r.theme === 'work' ? 'rsThemeWork' : 'rsThemeSeo'),
           },
-          { id: 'period', title: t('rpPeriod'), mobile: true, display: (r) => r.period },
+          { id: 'period', title: t('rpPeriod'), display: (r) => r.period },
+          {
+            id: 'layout',
+            title: t('rpDesign'),
+            display: (r) => t(layoutLabel[r.layout as keyof typeof layoutLabel] ?? 'rpLetter'),
+          },
+          {
+            id: 'to',
+            title: t('rsRecipients'),
+            display: (r) => {
+              const list = find(r.id)?.recipients ?? []
+              return list.length ? (
+                <span className="rs-avatars" title={list.map((x) => x.address).join(', ')}>
+                  {list.slice(0, 3).map((x) => (
+                    <span key={x.address}>{x.address.slice(0, 2).toUpperCase()}</span>
+                  ))}
+                </span>
+              ) : (
+                '–'
+              )
+            },
+          },
           {
             id: 'state',
             title: t('rpStatus'),
-            numeric: true,
             mobile: true,
-            display: (r) =>
-              r.draft ? (
-                <span className="sub">{t('rpDraft')}</span>
-              ) : (
-                <Badge tone="teal">{t(r.shared ? 'rpIsShared' : 'rpReady')}</Badge>
-              ),
+            display: (r) => <Status row={r} activity={find(r.id)} />,
           },
         ]}
         empty={
@@ -162,88 +190,124 @@ function List({
           )
         }
       />
-      {(rows.length > 0 || (!sample && page > 1 && !pending)) && (
-        <div className="feature-row split rp-foot">
-          <span className="sub" aria-live="polite">
-            {t('rpShown', { shown: visible.length, count: total })}
-          </span>
-          {rows.length > 4 && (
-            <Button variant="ghost" onClick={() => setMore(!more)} aria-expanded={more}>
-              {t(more ? 'msLess' : 'rpMore')}
-            </Button>
-          )}
-          {!sample && (
-            <Pages
-              page={page}
-              total={total}
-              limit={documentPage}
-              change={(next) =>
-                openSite(site, '/berichte', {
-                  page: Math.min(next, Math.max(1, Math.ceil(total / documentPage))),
-                  filter,
-                })
-              }
-            />
-          )}
-        </div>
-      )}
+      <div className="feature-row split rp-foot">
+        <span className="sub" aria-live="polite">
+          {t('rsRange', {
+            from: total ? (page - 1) * documentPage + 1 : 0,
+            to: (page - 1) * documentPage + rows.length,
+            count: total,
+          })}
+        </span>
+        <Pages
+          page={page}
+          total={total}
+          limit={documentPage}
+          change={(next) =>
+            openSite(site, '/berichte', {
+              page: Math.min(next, Math.max(1, Math.ceil(total / documentPage))),
+              filter,
+            })
+          }
+        />
+      </div>
     </Panel>
   )
 }
 
-function EmptyReports({ example }: { example?: Example | undefined }) {
-  const { t, locale, site } = usePage()
-  const overview = useOverviewData()
-  if (overview.loading) return <Loading label={t('loading')} />
-  if (example)
+// No report yet: the first report as it would look from the stored data.
+function FirstReport({ create }: { create: () => void }) {
+  const { t, site, locale } = usePage()
+  const [depth, setDepth] = useState<'changes' | 'full'>('changes')
+  const [layout, setLayout] = useState<'letter' | 'ledger' | 'cards'>('cards')
+  const draft = useReportDraft({ theme: 'seo', depth, layout, order: sourceOrder, hidden: [] })
+  if (draft.loading) return <Loading label={t('loading')} />
+  if (!draft.body.success)
     return (
-      <div className="stack rp-reader">
-        <div className="feature-row split rp-tools">
-          <ReportsBack />
-          {overview.sample && <Button onClick={() => window.print()}>{t('rpPrint')}</Button>}
-        </div>
-        {overview.sample ? (
-          <ReportPage
-            example
-            title={t(example.title)}
-            locale={locale}
-            domain="alpenrad.de"
-            body={exampleReport(example, locale)}
-          />
-        ) : (
-          <Notice title={t('notAvailable')} />
-        )}
-      </div>
-    )
-  if (!overview.sample)
-    return (
-      <Panel className="rp-empty">
-        <h2>{t('rpNone')}</h2>
-        <p>{t(site.canStart ? 'rpEmpty' : 'readOnly')}</p>
-        {site.canStart && (
-          <div className="feature-row sub">
-            <Badge>{t('rpAuditExample')}</Badge>
-            {site.modules?.includes('monitoring') && <Badge>{t('rpTrafficExample')}</Badge>}
-            {site.modules?.includes('googleSearch') && <Badge>{t('rpSearchExample')}</Badge>}
-          </div>
-        )}
+      <Panel className="rs-first">
+        <Notice icon="chart" title={t('rsNothingMeasured')} description={t('rsNothingMeasuredHint')} />
       </Panel>
     )
-  const rows = examples.map((item) => ({
-    id: item.id,
-    title: t(item.title),
-    created: item.agent ? t('rpAgent') : 'Jana Kessler',
-    period: t(item.period),
-    draft: item.id === 'example-comparison',
-  }))
-  return <List rows={rows} total={rows.length} sample />
+  return (
+    <Panel className="rs-first">
+      <div className="rs-first-side">
+        <h2>{t('rsFirstTitle')}</h2>
+        <Segments
+          label={t('rsDepth')}
+          value={depth}
+          change={setDepth}
+          options={[
+            { value: 'changes', label: t('rsDepthChanges') },
+            { value: 'full', label: t('rsDepthFull') },
+          ]}
+        />
+        <Segments
+          label={t('rpDesign')}
+          value={layout}
+          change={setLayout}
+          options={[
+            { value: 'letter', label: t('rpLetter') },
+            { value: 'ledger', label: t('rpLedger') },
+            { value: 'cards', label: t('rpCards') },
+          ]}
+        />
+        <ol className="rs-first-chapters">
+          {draft.arranged.map((c, i) => (
+            <li key={c.chapter + i}>{c.section.heading}</li>
+          ))}
+        </ol>
+        {site.canStart && (
+          <Button variant="primary" icon="plus" onClick={create}>
+            {t('rpCreate')}
+          </Button>
+        )}
+      </div>
+      <div className="rs-first-preview">
+        <ReportPage
+          domain={site.domain}
+          locale={locale}
+          title={draft.title}
+          body={draft.body.data}
+          preview
+        />
+      </div>
+    </Panel>
+  )
+}
+
+function EmptyReports({ example }: { example: Example }) {
+  const { t, locale } = usePage()
+  const overview = useOverviewData()
+  if (overview.loading) return <Loading label={t('loading')} />
+  return (
+    <div className="stack rp-reader">
+      <div className="feature-row split rp-tools">
+        <ReportsBack />
+        {overview.sample && <Button onClick={() => window.print()}>{t('rpPrint')}</Button>}
+      </div>
+      {overview.sample ? (
+        <ReportPage
+          example
+          title={t(example.title)}
+          locale={locale}
+          domain="alpenrad.de"
+          body={exampleReport(example, locale)}
+        />
+      ) : (
+        <Notice title={t('notAvailable')} />
+      )}
+    </div>
+  )
 }
 
 function hasMeasurements(modules: readonly string[] | undefined) {
   return modules?.includes('monitoring') || modules?.includes('googleSearch')
 }
+
 function ReportsIndex({ example }: { example?: Example | undefined }) {
   const { t, site, openSite, locale, filterText, search } = usePage()
+  const [creating, setCreating] = useState(false)
+  const [branding, setBranding] = useState(false)
+  const sources = useSourceStatus()
   const page = example ? 1 : Math.min(search.page ?? 1, 5000)
   const filter = example ? '' : filterText
   const status = example ? 'all' : (ReportStatus.safeParse(search.filter).data ?? 'all')
@@ -274,13 +338,13 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
         }
       </ResultPanel>
     )
-  const rows = (valid && data ? data.items : []).map((row) => ({
+  const rows: Row[] = (valid && data ? data.items : []).map((row) => ({
     id: row.id,
     title: row.title,
-    created: displayDate(row.createdAt, locale),
-    author: row.author,
-    shared: !!row.releasedAt,
+    theme: row.theme ?? 'seo',
+    released: !!row.releasedAt,
     period: row.period ? periodLabel(row.period, locale) : '–',
+    layout: row.layout ?? 'letter',
     draft: !!row.draft,
   }))
   return (
@@ -289,25 +353,14 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
         title={t('rpTitle')}
         actions={
           <>
-            {!example && <AutomationHeadControl tool="reports" />}
-            {hasMeasurements(site.modules) && (
-              <Button
-                icon="activity"
-                onClick={() =>
-                  openSite(site, '/berichte', { entry: 'messung', page, filter: search.filter })
-                }
-              >
-                {t('rpInspectData')}
+            {site.canStart && (
+              <Button icon="sliders" onClick={() => setBranding(true)}>
+                {t('rsBranding')}
               </Button>
             )}
+            <AutomationHeadControl tool="reports" />
             {site.canStart && (
-              <Button
-                variant="primary"
-                icon="plus"
-                onClick={() =>
-                  openSite(site, '/berichte', { entry: 'new', page, filter: search.filter })
-                }
-              >
+              <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
                 {t('rpCreate')}
               </Button>
             )}
@@ -327,15 +380,22 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
           </div>
           <AutomationToolView tool="reports" />
         </>
-      ) : query.isError ? (
-        <ResultPanel query={query}>{() => null}</ResultPanel>
-      ) : !valid ? (
-        <Notice title={t('notAvailable')} />
-      ) : empty ? (
-        <EmptyReports />
       ) : (
-        <List rows={rows} status={status} total={data?.total ?? 0} pending={!data} />
+        <>
+          {sources.length > 0 && <SourceBoard states={sources} />}
+          {query.isError ? (
+            <ResultPanel query={query}>{() => null}</ResultPanel>
+          ) : !valid ? (
+            <Notice title={t('notAvailable')} />
+          ) : empty ? (
+            <FirstReport create={() => setCreating(true)} />
+          ) : (
+            <List rows={rows} total={data?.total ?? 0} pending={!data} />
+          )}
+        </>
       )}
+      {creating && <CreateReportModal close={() => setCreating(false)} />}
+      {branding && <BrandModal close={() => setBranding(false)} />}
     </div>
   )
 }

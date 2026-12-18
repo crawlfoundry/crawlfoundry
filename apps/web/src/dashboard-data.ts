@@ -1,6 +1,7 @@
 import { selectedSpan } from './period.ts'
 import { searchSummary } from './analytics-data.ts'
 import { measurementTime } from './monitor-report-data.ts'
+import { olderData } from './window-report-data.ts'
 import type { OrderStatus } from '@crawlfoundry/contracts/orders'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { PeriodResult } from '@crawlfoundry/contracts/sources'
@@ -39,6 +40,8 @@ export type Reading = {
   change: Value
   stale: boolean
   limited?: boolean
+  // The last delivered day, when the source has not delivered the end of the window yet.
+  through?: string
   fetchedAt: Value
   // Visits of the same days, for the separate column of the organization page.
   visits?: Value
@@ -87,7 +90,7 @@ function comparable(current: Analytics | Search, previous: Analytics | Search) {
   )
 }
 
-type Daily<T> = Pick<Analytics, 'period' | 'availableFrom'> & { days: T[] }
+type Daily<T> = Pick<Analytics, 'period' | 'availableFrom' | 'availableTo'> & { days: T[] }
 
 // A shorter range can reuse daily readings, never a longer range's rankings or unique visitors.
 function dailyPeriod<T extends { date: string }, V>(
@@ -97,6 +100,11 @@ function dailyPeriod<T extends { date: string }, V>(
   compare: boolean,
 ) {
   const size = windowDays(period)
+  // Days the source has not delivered yet stay open. Both windows are read over
+  // the same number of delivered days, so they remain comparable.
+  const end = current.availableTo && current.availableTo < period.to ? current.availableTo : period.to
+  if (end < period.from) return
+  const delivered = windowDays({ from: period.from, to: end })
   function read(from: string, to: string) {
     if (current.availableFrom && from < current.availableFrom) return null
     let rows = current.days
@@ -109,10 +117,12 @@ function dailyPeriod<T extends { date: string }, V>(
         return null
       rows = [...previous.days, ...rows]
     }
-    const days = sequence(rows, from, size)
+    const days = sequence(rows, from, delivered)
     if (!days.every((d) => d !== undefined)) return null
     const values = summarize(days)
-    return values === undefined ? null : { period: { from, to }, values, days }
+    if (values === undefined) return null
+    const open = delivered < size ? { availableTo: shift(from, delivered - 1) } : {}
+    return { period: { from, to }, values, days, ...open }
   }
   const selected = read(period.from, period.to)
   if (!selected) return
@@ -165,7 +175,7 @@ type Cover = { series: PeriodSeries; stale: boolean; fetchedAt: Value }
 const stored = (list: PeriodResult[] | undefined, kind: PeriodSeries['kind']) =>
   (list ?? []).flatMap((item): Cover[] =>
     item.series?.kind === kind
-      ? [{ series: item.series, stale: item.stale || !!item.issue, fetchedAt: item.fetchedAt }]
+      ? [{ series: item.series, stale: !!item.issue, fetchedAt: item.fetchedAt }]
       : [],
   )
 
@@ -225,10 +235,9 @@ function reading(
   const exact = open || window.exact
   const limited = open || window.limited
   const selected = !exact && span ? localPeriod(report, span) : report
-  const days =
-    !exact && selected
-      ? selected.current.days
-      : sequence<AnalyticsDay | Search['days'][number]>(current.days, from, size)
+  const shown = !exact && selected ? selected.current : current
+  const days = sequence<AnalyticsDay | Search['days'][number]>(shown.days, from, size)
+  const through = shown.availableTo && shown.availableTo < to ? shown.availableTo : undefined
   // Daily visitor counts overlap. For a shorter window the UI shows visits instead.
   const key = useVisits || !exact ? 'visits' : 'visitors'
   function metrics({ values }: Analytics | Search): Values {
@@ -245,6 +254,7 @@ function reading(
     from,
     to,
     ...(limited ? { limited } : {}),
+    ...(through ? { through } : {}),
     stale,
     fetchedAt,
     change: delta(values[0], prior?.[0] ?? null),
@@ -260,6 +270,13 @@ function reading(
   }
 }
 
+function older(chosen: Cover, source: { stale: boolean; current: { period: { to: string } } | null }) {
+  return olderData(
+    { failed: chosen.stale, to: chosen.series.current.period.to },
+    { stale: source.stale, to: source.current?.period.to },
+  )
+}
+
 export function trafficReading(
   report: Indicators['traffic'],
   period: Period,
@@ -270,7 +287,7 @@ export function trafficReading(
   const { current, previous, measuredThrough } = report
   const own = { series: { kind: 'traffic', current, previous, measuredThrough }, ...report } as const
   const best = bestCover([own, ...stored(more, 'traffic')], period) ?? own
-  return reading(best.series, period, best, useVisits)
+  return reading(best.series, period, { ...best, stale: older(best, report) }, useVisits)
 }
 
 export function searchReading(
@@ -282,7 +299,7 @@ export function searchReading(
   const { current, previous } = report
   const own = { series: { kind: 'search', current, previous }, ...report } as const
   const best = bestCover([own, ...stored(more, 'search')], period) ?? own
-  return reading(best.series, period, best)
+  return reading(best.series, period, { ...best, stale: older(best, report) })
 }
 
 const sum = (values: Value[]) => {
@@ -298,27 +315,39 @@ export function aggregate(rows: Website[], key: 'b' | 'g') {
     return value && (value.values[0] !== null || value.values[1] !== null) ? [value] : []
   })
   const first = sources[0]
-  const from = sources.map((value) => value.from).sort()[0] ?? ''
   const to =
     sources
       .map((value) => value.to)
       .sort()
       .at(-1) ?? ''
-  const aligned = sources.every((value) => value.from === from && value.to === to)
-  const size = aligned ? (first?.lines[0].length ?? 0) : windowDays({ from, to })
-  const start = (value: Reading) => (aligned ? 0 : windowDays({ from, to: value.from }) - 1)
+  // One window for the card: the one of the websites whose report reaches the newest
+  // day. A website whose report still ends earlier adds only its days inside that
+  // window, never its own older window on top.
+  const behind = (value: Reading) => value.to < to
+  const from = sources.flatMap((value) => (behind(value) ? [] : value.from)).sort()[0] ?? ''
+  const size = from && to ? windowDays({ from, to }) : 0
+  const start = (value: Reading) => Math.round((Date.parse(value.from) - Date.parse(from)) / 86400000)
+  const inside = (value: Reading, index: 0 | 1) =>
+    Array.from({ length: size }, (_, i) => value.lines[index][i - start(value)] ?? null)
   const series = ([0, 1] as const).map((index) => ({
-    value: sum(sources.map((value) => value.values[index])),
+    value: sum(
+      sources.map((value) => (behind(value) ? sum(inside(value, index)) : value.values[index])),
+    ),
     line: Array.from({ length: size }, (_, i) =>
       sum(sources.map((value) => value.lines[index][i - start(value)] ?? null)),
     ),
   }))
   const fetched = new Set(sources.map((value) => value.fetchedAt))
+  // The earliest last delivered day among the websites of this source.
+  const open = sources.flatMap((value) => value.through ?? (behind(value) ? value.to : [])).sort()[0]
+  const partial = sources.flatMap((value) => (value.limited ? value.from : [])).sort()[0]
   const period = first && {
     from,
     to,
     fetchedAt: fetched.size === 1 ? first.fetchedAt : null,
-    ...(sources.some((value) => value.limited) ? { limited: true } : {}),
+    // Where the partly covered websites begin, not the start of the fully covered ones.
+    ...(partial ? { limited: true, since: partial } : {}),
+    ...(open ? { through: open } : {}),
   }
   return { count: sources.length, series, period, stale: sources.some((value) => value.stale) }
 }
@@ -351,7 +380,10 @@ export function liveWebsite(
             {
               ...savedTraffic.series,
               fetchedAt: savedTraffic.fetchedAt,
-              stale: traffic.stale || savedTraffic.stale || !!savedTraffic.issue,
+              stale:
+                traffic.stale ||
+                !!savedTraffic.issue ||
+                (!!traffic.current && savedTraffic.series.current.period.to < traffic.current.period.to),
             },
             'all',
             useVisits,
@@ -363,7 +395,10 @@ export function liveWebsite(
             {
               ...savedSearch.series,
               fetchedAt: savedSearch.fetchedAt,
-              stale: search.stale || savedSearch.stale || !!savedSearch.issue,
+              stale:
+                search.stale ||
+                !!savedSearch.issue ||
+                (!!search.current && savedSearch.series.current.period.to < search.current.period.to),
             },
             'all',
           )

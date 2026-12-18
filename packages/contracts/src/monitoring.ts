@@ -31,6 +31,8 @@ export const analyticsGroups = VisitorDimension.exclude(['date'])
 const Series = z.strictObject({
   period: Window,
   availableFrom: Day.optional(),
+  // The last day the source has delivered, when the window reaches further.
+  availableTo: Day.optional(),
   values: AnalyticsValues,
   days: z.array(AnalyticsDay).max(550),
 })
@@ -133,6 +135,9 @@ export type SearchResult = z.infer<typeof SearchResult>
 const GoogleSeries = z.strictObject({
   period: Window,
   availableFrom: Day.optional(),
+  // Search Console delivers final days about three days late. Later days of the
+  // window are not delivered yet: open, never zero.
+  availableTo: Day.optional(),
   values: SearchValue,
   days: z.array(SearchValue.safeExtend({ date: Day })).max(550),
 })

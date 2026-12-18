@@ -162,7 +162,8 @@ await test('a chosen period loads its Google report once, a query trend only on 
     .split('\r\n')[1]!
     .split(',')
     .map((s) => s.slice(1, -1))
-  assert.deepEqual(record.slice(0, 5), [season, '2025-07-24', '2026-11-15', '19', '210'])
+  // The export names the window, which ends yesterday like every source report.
+  assert.deepEqual(record.slice(0, 5), [season, '2025-07-26', '2026-11-17', '19', '210'])
   assert.ok(Math.abs(Number(record[5]) - (100 * 19) / 210) < 0.001)
   assert.equal(Number(record[6]), 4.7)
   await open(season)

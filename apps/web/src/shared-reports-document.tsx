@@ -1,12 +1,48 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Badge, Button, DataTable, Notice } from '@crawlfoundry/ui'
-import type { Report } from '@crawlfoundry/contracts/documents'
+import { Badge, BrandFrame, Button, DataTable, Notice, type BrandVars } from '@crawlfoundry/ui'
+import {
+  contrastOnWhite,
+  textContrast,
+  type Report,
+  type ReportBrand,
+} from '@crawlfoundry/contracts/documents'
 import type { ReportPreview } from '@crawlfoundry/contracts/shared-reports'
 import { translator, type Locale, type Translate } from './messages.ts'
 import { formatDay } from './analytics-labels.ts'
 import { periodLabel, type Metric } from './reports-data.ts'
+import { ReportChartView, ReportTableView } from './report-chart.tsx'
 
-function Reading({ row, t }: { row: Metric; t: Translate }) {
+// Brand colors as custom properties. An accent too light for text only fills areas.
+export function brandStyle(brand: ReportBrand | null | undefined): BrandVars | undefined {
+  if (!brand) return undefined
+  return {
+    '--rp-primary': brand.primary,
+    '--rp-accent': brand.accent,
+    '--rp-accent-text': contrastOnWhite(brand.accent) >= textContrast ? brand.accent : brand.primary,
+  }
+}
+export function BrandMark({ brand, dark = false }: { brand: ReportBrand; dark?: boolean }) {
+  const logo = dark ? (brand.logoDark ?? brand.logoLight) : brand.logoLight
+  return logo ? (
+    <img className="rp-logo" src={logo} alt={brand.agency} />
+  ) : (
+    <span className="rp-initials" aria-hidden="true">
+      {brand.initials}
+    </span>
+  )
+}
+
+// Cards show the number and its change only, so tiles of one row stay equally tall.
+function Reading({ row, t, short = false }: { row: Metric; t: Translate; short?: boolean }) {
+  if (short)
+    return (
+      <>
+        <strong>{row.value}</strong>
+        <small>
+          {row.change ?? (row.previous != null ? t('msPrevious') + ' ' + row.previous : '\u00a0')}
+        </small>
+      </>
+    )
   return (
     <>
       <strong>{row.value}</strong>
@@ -23,11 +59,13 @@ function Reading({ row, t }: { row: Metric; t: Translate }) {
 function Figures({
   rows,
   ledger,
+  cards = false,
   title,
   t,
 }: {
   rows: Metric[]
   ledger: boolean
+  cards?: boolean
   title: string
   t: Translate
 }) {
@@ -81,7 +119,7 @@ function Figures({
         <div key={index}>
           <dt>{row.label}</dt>
           <dd>
-            <Reading row={row} t={t} />
+            <Reading row={row} t={t} short={cards} />
           </dd>
         </div>
       ))}
@@ -159,53 +197,105 @@ export function ReportPage({
   useEffect(() => {
     if (!preview) header.current?.focus({ preventScroll: true })
   }, [preview])
+  const brand = 'brand' in body ? body.brand : undefined
+  const layout = body.layout ?? 'letter'
   return (
-    <article
-      className={'rp-document rp-' + (body.layout ?? 'letter')}
-      aria-label={preview ? t('rpPreview') : undefined}
+    <BrandFrame
+      element="article"
+      className={'rp-document rp-' + layout + (brand ? ' rp-branded rp-font-' + brand.font : '')}
+      vars={brandStyle(brand)}
+      label={preview ? t('rpPreview') : undefined}
       lang={language}
     >
-      <header>
-        <div className="feature-row split">
-          <strong>
-            <bdi>{domain}</bdi>
-          </strong>
+      <header className="rp-cover">
+        <div className="rp-cover-top">
+          {brand ? (
+            <span className="rp-agency">
+              <BrandMark brand={brand} dark />
+              <strong>{brand.agency}</strong>
+            </span>
+          ) : (
+            <strong>
+              <bdi>{domain}</bdi>
+            </strong>
+          )}
           {example && <Badge icon="eye">{t('msSample')}</Badge>}
           {'draft' in body && body.draft && <Badge>{t('rpDraft')}</Badge>}
-          <span>{periodLabel(body.period, language)}</span>
         </div>
+        <span className="rp-kicker">
+          {t(body.theme === 'work' ? 'rsThemeWork' : 'rsThemeSeo')} ·{' '}
+          {periodLabel(body.period, language)}
+        </span>
         <Title tabIndex={-1} ref={header}>
           {title}
         </Title>
         <p>{body.intro}</p>
-      </header>
-      {body.sections.map((section, i) => (
-        <section key={i}>
-          <SectionTitle>
-            <span aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-            {section.heading}
-          </SectionTitle>
-          {section.metrics && (
-            <Figures
-              rows={section.metrics}
-              ledger={body.layout === 'ledger'}
-              title={section.heading}
-              t={t}
-            />
+        <dl className="rp-cover-facts">
+          <div>
+            <dt>{t('rsFor')}</dt>
+            <dd>
+              <bdi>{domain}</bdi>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('rsDepth')}</dt>
+            <dd>{t(body.depth === 'changes' ? 'rsDepthChanges' : 'rsDepthFull')}</dd>
+          </div>
+          {brand?.contact && (
+            <div>
+              <dt>{t('rsContact')}</dt>
+              <dd>{brand.contact}</dd>
+            </div>
           )}
-          <p>{section.text}</p>
-          <footer>
-            {'source' in section && (
-              <>
-                {t('source')} · {section.source} ·{' '}
-              </>
+        </dl>
+      </header>
+      {body.sections.map((section, i) => {
+        const figures = layout === 'letter' ? section.metrics?.slice(0, 2) : section.metrics
+        return (
+          <section
+            key={i}
+            className={'rp-chapter' + (section.chapter ? ' rp-ch-' + section.chapter : '')}
+          >
+            <SectionTitle>
+              <span aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+              {section.heading}
+            </SectionTitle>
+            {layout === 'ledger' && (
+              <time className="rp-chapter-date" dateTime={section.date}>
+                {t('rpAsOf', { date: formatDay(section.date, language) })}
+              </time>
             )}
-            <time dateTime={section.date}>
-              {t('rpAsOf', { date: formatDay(section.date, language) })}
-            </time>
-          </footer>
-        </section>
-      ))}
-    </article>
+            <div className="rp-chapter-body">
+              {figures && figures.length > 0 && (
+                <Figures
+                  rows={figures}
+                  ledger={layout === 'ledger'}
+                  cards={layout === 'cards'}
+                  title={section.heading}
+                  t={t}
+                />
+              )}
+              <p>{section.text}</p>
+              {section.chart && layout !== 'letter' && (
+                <ReportChartView chart={section.chart} locale={language} title={section.heading} />
+              )}
+              {section.table && <ReportTableView table={section.table} caption={section.heading} />}
+              {section.next && <p className="rp-next">{section.next}</p>}
+            </div>
+            <footer>
+              {'source' in section && (
+                <>
+                  {t('source')} · {section.source} ·{' '}
+                </>
+              )}
+              <time dateTime={section.date}>
+                {t('rpAsOf', { date: formatDay(section.date, language) })}
+              </time>
+            </footer>
+          </section>
+        )
+      })}
+      {brand?.footer && <footer className="rp-brand-footer">{brand.footer}</footer>}
+    </BrandFrame>
   )
 }

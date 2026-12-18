@@ -189,7 +189,13 @@ await test('only authorized current indicators contribute to totals, each with i
   })
   const both = measurement([...rows, ...different], 'g')
   assert.equal(both.values[0], 40)
-  assert.deepEqual(both.period, { from: period.from, to: '2026-11-03', fetchedAt: null })
+  // The website whose report ends a day earlier is named on the mark.
+  assert.deepEqual(both.period, {
+    from: period.from,
+    to: '2026-11-03',
+    fetchedAt: null,
+    through: period.to,
+  })
 })
 
 await test('native ranges preserve unique visitors while a shorter window uses complete daily visits', () => {

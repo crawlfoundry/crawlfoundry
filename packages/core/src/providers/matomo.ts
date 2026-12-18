@@ -10,7 +10,7 @@ import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
 import { breakdown, label, periodDays, type Breakdown } from './external-analytics.ts'
-import { dayMs, dayName, dashboardWindows, ranking, zero, type Windows } from './periods.ts'
+import { dayMs, dayName, dashboardWindows, ranking, zero, type Windows, lastDay } from './periods.ts'
 import { result, type Transport } from './provider-http.ts'
 
 const dimensions = [
@@ -253,7 +253,7 @@ export function matomo(login: Extract<Login, { provider: 'matomo' }>, send: Tran
   }
 
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
-    const periods = dashboardWindows(dayName(now), 30)
+    const periods = dashboardWindows(lastDay(now), 30)
     const { current, previous } = await history(target, domain, periods)
     const currentLists = await groups(target, domain, periods.current)
     const previousLists = previous.values.visits ? await groups(target, domain, periods.previous) : {}

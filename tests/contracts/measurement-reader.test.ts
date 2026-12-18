@@ -156,12 +156,17 @@ await test('measurement readers deliver bounded saved data to REST and both clie
       assert.equal(days.calendar, 'America/Los_Angeles')
       assert.equal(days.period.to, searchSource.snapshot?.current.period.to)
       assert.equal(days.expectedDays, 7)
-      assert.equal(days.observedDays, 7)
+      // The window ends yesterday. Search Console has not delivered its last two or
+      // three days: they are listed without values and never counted.
+      const open = days.days.filter((day) => day.values === null).length
+      assert.ok(open === 2 || open === 3, String(open))
+      assert.equal(days.observedDays, 7 - open)
+      assert.equal(days.days[0]?.values, null)
       assert.equal(days.totalsBasis, 'complete_days')
       assert.equal(days.totals?.clicks, 19)
       assert.equal(days.totals?.ctr, (100 * 19) / 210)
-      assert.equal(days.days[1]?.values?.clicks, 0)
-      assert.equal(days.days[1]?.values?.position, null)
+      assert.equal(days.days[open + 1]?.values?.clicks, 0)
+      assert.equal(days.days[open + 1]?.values?.position, null)
       assert.equal(days.nextCursor, null)
       assert.deepEqual(await ok(await get(search, narrow)), days)
       assert.deepEqual(await ok(await owner.call('measurements/search?span=7')), days)
@@ -173,7 +178,8 @@ await test('measurement readers deliver bounded saved data to REST and both clie
       assert.deepEqual(visits.period, saved.series?.current.period)
       assert.equal(visits.totalsBasis, 'report')
       assert.equal(visits.totals?.visitors, 1)
-      assert.equal(visits.partialFinalDay, true)
+      // The report ends yesterday: its last day is complete.
+      assert.equal(visits.partialFinalDay, false)
       assert.equal(visits.days.length, 31)
       assert.ok(visits.nextCursor)
       const more = VisitorDays.parse(await ok(await get(visitors + '&cursor=' + visits.nextCursor, api)))
@@ -275,15 +281,16 @@ await test('measurement readers deliver bounded saved data to REST and both clie
   await suite.test('a source or permission change cannot move a grant to another account', async () => {
     const snapshot = searchSource.snapshot
     assert.ok(snapshot?.kind === 'search' && snapshot.current.days.length)
-    const last = snapshot.current.days.at(-1)
+    // A day reported twice inside the delivered part is a gap, not a late delivery.
+    const last = snapshot.current.days.at(-3)
     assert.ok(last)
-    snapshot.current.days.push(last)
+    snapshot.current.days.splice(-2, 0, last)
     await pg.query('UPDATE data.measurement_source SET snapshot=$1 WHERE id=$2', [
       snapshot,
       searchSource.id,
     ])
     const gap = SearchDays.parse(await ok(await get(search, api)))
-    assert.equal(gap.days[0]?.values, null)
+    assert.equal(gap.days[4]?.values, null)
     assert.equal(gap.totals, null)
     assert.ok(gap.partial)
     await pg.query("UPDATE data.measurement_source SET failure='access' WHERE id=$1", [searchSource.id])

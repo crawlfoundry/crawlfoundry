@@ -566,7 +566,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                       : t('dbData', { date: displayDate(fetchedAt, page.locale) })
                   }
                   sites={visible.flatMap((row) => row.site ?? [])}
-                  source={source}
                 />
               )}
               {websites && !example && <NewSite />}

@@ -25,6 +25,7 @@ import {
   type Windows,
   ranking,
   zero,
+  lastDay,
 } from './periods.ts'
 import { umamiVitals } from './umami-vitals.ts'
 
@@ -32,7 +33,7 @@ export type ManagedUmami = { address: string; username: string; password: string
 type Account =
   | Exclude<Extract<Login, { provider: 'umami' }>['auth'], { kind: 'linked' }>
   | { kind: 'session'; address: string; token: string }
-const monthlyWindows = (now: number) => dashboardWindows(dayName(now), 30)
+const monthlyWindows = (now: number) => dashboardWindows(lastDay(now), 30)
 // Umami reads a comma as a list of paths. A path with a comma is never one exact filter.
 const MeasurementPath = PagePath.max(500).refine((path) => !/,|%2c/i.test(path))
 const count = z.int().nonnegative()
@@ -277,7 +278,8 @@ export function umami(auth: Account, send: Transport) {
             endDate: z.iso.datetime({ offset: true }),
           }),
         )
-        if (Date.parse(bounds.endDate) !== end || Date.parse(bounds.startDate) < startAt)
+        const until = Math.min(end, Date.parse(window.to) + dayMs - 1)
+        if (Date.parse(bounds.endDate) !== until || Date.parse(bounds.startDate) < startAt)
           throw new ProviderError('invalid')
         available = Math.max(available, Date.parse(bounds.startDate))
       }

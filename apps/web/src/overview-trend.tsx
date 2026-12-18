@@ -4,7 +4,7 @@ import { shiftDay, windowDays, type ReportData } from '@crawlfoundry/contracts/m
 import { usePage } from './context.ts'
 import type { Measure } from './analytics-data.ts'
 import { formatDay, isRate, metrics, metricValue, range } from './analytics-labels.ts'
-import { comparison, measuredWindow, readings } from './monitor-report-data.ts'
+import { comparison, measuredWindow, readings, undelivered } from './monitor-report-data.ts'
 import { reports, type OverviewData } from './overview-data.ts'
 
 type Hover = { index: number | undefined; change: (index: number | undefined) => void }
@@ -35,7 +35,12 @@ function TrendCard({
   const now = new Map(report.current.days.map((day) => [day.date, readings(day)[metric] ?? null]))
   const before = new Map(prior?.days.map((day) => [day.date, readings(day)[metric] ?? null]))
   const dates = Array.from({ length }, (_, i) => shiftDay(from, i))
-  const points = dates.map((date) => ({ date, value: now.get(date) ?? null }))
+  const pending = t('msNotDelivered')
+  const points = dates.map((date) => ({
+    date,
+    value: now.get(date) ?? null,
+    ...(undelivered(report.current, date) ? { note: pending } : {}),
+  }))
   const earlier = dates.map((date) => ({ date, value: before.get(shiftDay(date, -size)) ?? null }))
   return (
     <Panel

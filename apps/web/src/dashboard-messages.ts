@@ -1,6 +1,7 @@
 export const dashboardMessages = {
   dbMarkLoading: ['Wird geladen', 'Loading'],
   dbMarkFrom: ['Daten ab {date}', 'Data from {date}'],
+  dbMarkThrough: ['Daten bis {date}', 'Data up to {date}'],
   dbMarkVisits: [
     'Summe der Besuche je Tag. Eindeutige Besucher gibt es nur für exakt gespeicherte Zeiträume.',
     'Sum of daily visits. Unique visitors exist only for exactly stored periods.',

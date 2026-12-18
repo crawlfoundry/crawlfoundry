@@ -89,7 +89,15 @@ export type SmtpConfig = {
   password: string | null
   sender: string
 }
-export type SmtpMessage = { id: string; to: string; subject: string; text: string; html?: string | null }
+export type SmtpMessage = {
+  id: string
+  to: string
+  subject: string
+  text: string
+  html?: string | null
+  senderName?: string | null
+  replyTo?: string | null
+}
 export type SmtpOptions = {
   // Tests and the local development stack resolve to a loopback relay.
   resolve?: (host: string) => Promise<string>
@@ -137,8 +145,14 @@ function base64(value: string) {
 }
 export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
   const domain = header(sender).split('@').pop() ?? 'localhost'
+  const name = m.senderName?.replace(/["\\<>]/g, '').trim()
   const head = [
-    'From: <' + sender + '>',
+    'From: ' +
+      (name ? (/^[\x20-\x7e]*$/.test(name) ? '"' + name + '"' : encodeWord(name)) + ' ' : '') +
+      '<' +
+      sender +
+      '>',
+    ...(m.replyTo ? ['Reply-To: <' + header(m.replyTo) + '>'] : []),
     'To: <' + header(m.to) + '>',
     'Subject: ' + encodeWord(m.subject),
     'Date: ' + new Date(now).toUTCString(),
@@ -314,7 +328,15 @@ export async function deliverMail(
     const password = sealed === null ? null : String(openSealed(key, sealed, passwordContext))
     await send(
       { ...settings, password },
-      { id: job.id, to: job.to, subject: job.subject, text: job.text, html: job.html },
+      {
+        id: job.id,
+        to: job.to,
+        subject: job.subject,
+        text: job.text,
+        html: job.html,
+        senderName: job.senderName ?? null,
+        replyTo: job.replyTo ?? null,
+      },
       options,
     )
   } catch (error) {

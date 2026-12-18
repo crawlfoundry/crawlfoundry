@@ -145,16 +145,107 @@ export type Review = z.infer<typeof Review>
 const reportStyle = {
   draft: z.boolean().optional(),
   layout: z.enum(['letter', 'ledger', 'cards']).optional(),
+  theme: z.enum(['seo', 'work']).optional(),
 }
+// Customer report chapters (docs/reports.md). A chapter is frozen with formatted
+// cells and plain chart numbers, so a later change of a source never alters it.
+export const ReportChapter = z.enum([
+  'summary',
+  'rankShare',
+  'movers',
+  'newLost',
+  'nearFirst',
+  'cannibal',
+  'serpFeatures',
+  'search',
+  'searchPages',
+  'visitors',
+  'health',
+  'vitals',
+  'rivals',
+  'links',
+  'ai',
+  'local',
+  'work',
+])
+export type ReportChapter = z.infer<typeof ReportChapter>
+export const ReportTable = z
+  .strictObject({
+    columns: z.array(shortText(60)).min(1).max(6),
+    // Column indexes holding numbers, aligned right.
+    numeric: z.array(z.int().min(0).max(5)).max(6),
+    rows: z.array(z.array(shortText(300)).min(1).max(6)).max(25),
+  })
+  .refine((t) => t.rows.every((row) => row.length === t.columns.length))
+export type ReportTable = z.infer<typeof ReportTable>
+export const ReportChart = z
+  .strictObject({
+    kind: z.enum(['area', 'bars', 'stack', 'ring']),
+    labels: z.array(shortText(40)).min(1).max(24),
+    series: z
+      .array(
+        z.strictObject({
+          name: shortText(80),
+          values: z.array(z.number().finite().nullable()).max(24),
+        }),
+      )
+      .min(1)
+      .max(6),
+  })
+  .refine((c) => c.series.every((s) => s.values.length === c.labels.length))
+export type ReportChart = z.infer<typeof ReportChart>
+// Branding of customer reports. Colors are checked against white (WCAG 2.x). The main
+// color carries text and must reach 4.5:1. An accent below 4.5:1 only fills areas, and
+// its text falls back to the main color.
+const hex = z.string().regex(/^#[0-9a-f]{6}$/)
+export function contrastOnWhite(color: string) {
+  const channel = (i: number) => {
+    const c = parseInt(color.slice(1 + i * 2, 3 + i * 2), 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  const l = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2)
+  return 1.05 / (l + 0.05)
+}
+export const textContrast = 4.5
+// PNG, JPEG or WebP only. An SVG could carry script into the public report.
+const logo = z
+  .string()
+  .max(200_000)
+  .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/)
+export const ReportBrand = z
+  .strictObject({
+    agency: shortText(120),
+    initials: z
+      .string()
+      .trim()
+      .min(1)
+      .max(3)
+      .regex(/^[\p{L}\p{N}]+$/u),
+    contact: shortText(240).nullable(),
+    footer: shortText(240).nullable(),
+    primary: hex,
+    accent: hex,
+    font: z.enum(['modern', 'classic', 'technical']),
+    logoLight: logo.nullable(),
+    logoDark: logo.nullable(),
+  })
+  .refine((b) => contrastOnWhite(b.primary) >= textContrast, { path: ['primary'] })
+export type ReportBrand = z.infer<typeof ReportBrand>
 export const Report = z.strictObject({
   ...reportStyle,
+  brand: ReportBrand.optional(),
   language: z.enum(['de', 'en']).optional(),
   kind: z.literal('report'),
+  depth: z.enum(['changes', 'full']).optional(),
   period: Window,
   intro: plainText(2000),
   sections: z
     .array(
       z.strictObject({
+        chapter: ReportChapter.optional(),
+        table: ReportTable.optional(),
+        chart: ReportChart.optional(),
+        next: plainText(600).optional(),
         part: z
           .enum([
             'audit',
@@ -188,7 +279,7 @@ export const Report = z.strictObject({
       }),
     )
     .min(1)
-    .max(15),
+    .max(20),
 })
 export type Report = z.infer<typeof Report>
 

@@ -12,7 +12,9 @@ import {
 import { adapters, ProviderResponse, type Transport } from '@crawlfoundry/core/providers'
 import { analyticsFixture } from '../tracking.ts'
 
-const now = Date.parse('2026-03-30T12:23:45.123Z')
+// Reports end yesterday, 30 March, and cover whole UTC days.
+const now = Date.parse('2026-03-31T12:23:45.123Z')
+const dayEnd = Date.parse('2026-03-31') - 1
 const identity = {
   actor: 'reader',
   customer: randomUUID(),
@@ -51,14 +53,14 @@ function source(response?: Response) {
   return { requests, read, remote, page }
 }
 
-await test('tracking and Umami Cloud cover 30 days and compare an equal interval through the same UTC time', async () => {
+await test('tracking and Umami Cloud cover 30 whole days up to yesterday and compare the 30 days before', async () => {
   const days = 30
   for (const [to, from, previousFrom, previousTo] of [
     ['2026-02-28', '2026-01-30', '2025-12-31', '2026-01-29'],
     ['2024-02-29', '2024-01-31', '2024-01-01', '2024-01-30'],
   ] as const) {
     const { providers, remote } = analyticsFixture()
-    const at = Date.parse(to + 'T08:13:27.456Z')
+    const at = Date.parse(to + 'T08:13:27.456Z') + 86400000
     const transport = providers.trackingSend
     assert.ok(transport)
     const spans: string[][] = []
@@ -82,8 +84,8 @@ await test('tracking and Umami Cloud cover 30 days and compare an equal interval
       assert.equal(report.previous?.days.length, days)
       assert.equal(report.vitals?.details?.lcp.daily?.length, days)
       assert.deepEqual(spans.splice(0), [
-        [from + 'T00:00:00.000Z', to + 'T08:13:27.456Z'],
-        [previousFrom + 'T00:00:00.000Z', previousTo + 'T08:13:27.456Z'],
+        [from + 'T00:00:00.000Z', to + 'T23:59:59.999Z'],
+        [previousFrom + 'T00:00:00.000Z', previousTo + 'T23:59:59.999Z'],
       ])
     }
   }
@@ -98,7 +100,7 @@ await test('all five percentiles, samples and daily series share one frozen UTC 
   const paths = requests.map(({ pathname, searchParams }) => {
     assert.ok(pathname.startsWith('/api/websites/' + remote + '/performance/'))
     assert.equal(searchParams.get('startAt'), String(Date.parse('2026-03-01')))
-    assert.equal(searchParams.get('endAt'), String(now))
+    assert.equal(searchParams.get('endAt'), String(dayEnd))
     assert.equal(searchParams.get('unit'), 'day')
     assert.equal(searchParams.get('timezone'), 'UTC')
     assert.equal(searchParams.has('limit'), false)
@@ -276,7 +278,7 @@ await test('path reads scope every measurement to an exact checked path without 
   for (const url of requests) {
     assert.deepEqual(url.searchParams.getAll('path'), ['eq.' + path])
     assert.equal(url.searchParams.get('startAt'), String(Date.parse('2026-03-01')))
-    assert.equal(url.searchParams.get('endAt'), String(now))
+    assert.equal(url.searchParams.get('endAt'), String(dayEnd))
     assert.equal(url.searchParams.has('hostname'), false)
   }
   assert.doesNotMatch(JSON.stringify(result), /bl%C3%BCte/)
@@ -288,7 +290,7 @@ await test('previous snapshots remain valid without projecting new measurements'
   assert.equal(Vitals.safeParse({ ...legacy, details: {} }).success, false)
 })
 
-await test('Umami uses equal cutoffs, suppresses partially erased comparisons and respects silent cloud clipping', async () => {
+await test('Umami compares whole windows, suppresses partially erased comparisons and respects silent cloud clipping', async () => {
   const { providers, remote } = analyticsFixture()
   const transport = providers.trackingSend
   assert.ok(transport)
@@ -308,7 +310,7 @@ await test('Umami uses equal cutoffs, suppresses partially erased comparisons an
       })
     if (url.searchParams.get('type') === 'event')
       return JSON.stringify([
-        { x: 'signup', y: Number(url.searchParams.get('endAt')) === now ? 5 : 2 },
+        { x: 'signup', y: Number(url.searchParams.get('endAt')) === dayEnd ? 5 : 2 },
         { x: 'signup?token=private', y: 1 },
       ])
     if (url.searchParams.get('type') === 'country')
@@ -340,9 +342,9 @@ await test('Umami uses equal cutoffs, suppresses partially erased comparisons an
   const stats = calls.filter((url) => url.pathname.endsWith('/stats')).map((url) => url.searchParams)
   const totals = stats.filter((params) => !params.has('path'))
   assert.equal(totals.length, 2)
-  assert.equal(Number(totals[0]?.get('endAt')), now)
+  assert.equal(Number(totals[0]?.get('endAt')), dayEnd)
   assert.equal(Number(totals[0]?.get('startAt')), Date.parse('2026-01-30'))
-  assert.equal(Number(totals[1]?.get('endAt')), Date.parse('2026-01-29T12:23:45.123Z'))
+  assert.equal(Number(totals[1]?.get('endAt')), Date.parse('2026-01-30') - 1)
   assert.equal(stats.length, 3)
   const page = stats.find((params) => params.has('path'))
   assert.equal(page?.get('path'), 'eq./see')
@@ -351,7 +353,7 @@ await test('Umami uses equal cutoffs, suppresses partially erased comparisons an
   for (const { pathname, searchParams } of calls) {
     assert.doesNotMatch(pathname, /active|realtime|events|performance/)
     if (!pathname.endsWith('/metrics')) continue
-    const expected = searchParams.get('endAt') === String(now) ? totals[0] : totals[1]
+    const expected = searchParams.get('endAt') === String(dayEnd) ? totals[0] : totals[1]
     assert.equal(searchParams.get('startAt'), expected?.get('startAt'))
     assert.equal(searchParams.get('endAt'), expected?.get('endAt'))
     assert.equal(searchParams.get('limit'), '50')

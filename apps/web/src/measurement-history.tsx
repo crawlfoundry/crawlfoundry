@@ -34,6 +34,7 @@ export function MeasurementHistory({
     canRefresh && !!history?.canRefresh,
     false,
     source.snapshot?.current.period.to,
+    { stale: !!indicator?.stale, to: source.snapshot?.current.period.to },
   )
   // Nothing stored and nothing on its way: no heading over an empty space.
   if (!request || (!current?.series && !loading && !controls)) return null

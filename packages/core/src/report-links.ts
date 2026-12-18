@@ -50,6 +50,18 @@ export function listLinks(db: Database, actor: Principal, id: WorkspaceId, repor
   })
 }
 
+// A new link: readable id, secret for the fragment and its stored digest.
+export function newLink(expiry: CreatePublicLink['expiry'], now: number) {
+  const days = publicLinkDays[expiry]
+  const secret = token(32)
+  return {
+    id: token(9),
+    secret,
+    digest: digest(secret),
+    expiresAt: days === null ? null : now + days * day,
+  }
+}
+
 export async function createLink(
   db: Database,
   actor: Principal,

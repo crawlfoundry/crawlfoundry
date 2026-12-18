@@ -10,7 +10,8 @@ import {
 
 const domain = 'garden.example',
   token = 'test-credential-only',
-  now = Date.parse('2026-03-30T12:23:00Z')
+  // The report ends yesterday, 30 March. The running day is read on its own.
+  now = Date.parse('2026-03-31T12:23:00Z')
 const stream = (id: string, host = domain, property = '42') => ({
   name: 'properties/' + property + '/dataStreams/' + id,
   type: 'WEB_DATA_STREAM',
@@ -35,6 +36,7 @@ function batchRequests(input: ProviderRequest) {
 function report(input: Query) {
   const day = input.dateRanges[0]?.endDate === '2026-03-30'
   const dimension = input.dimensions?.[0]?.name
+  if (input.dateRanges[0]?.endDate === '2026-03-31') return { rows: [row([16, 17, 28, 0, 0])] }
   if (!dimension) return { rows: [row(day ? [20, 31, 53, 0.4, 47.5] : [10, 12, 22, 0.25, 4])] }
   if (dimension === 'date')
     return {
@@ -222,15 +224,16 @@ await test('GA4 reads 30 days and the 30 days before and keeps groups and daily 
   const requests = calls.filter((r) => r.url.endsWith(':batchRunReports')).map(batchRequests)
   assert.equal(requests[0]?.[1]?.limit, '30')
   assert.equal(requests[0]?.[3]?.limit, '30')
-  for (const group of requests.slice(1).flat())
+  for (const group of requests.slice(1, 3).flat())
     assert.deepEqual(group.dateRanges, [
       { name: 'current', startDate: '2026-03-01', endDate: '2026-03-30' },
       { name: 'previous', startDate: '2026-01-30', endDate: '2026-02-28' },
     ])
   assert.deepEqual(
     requests.map((batch) => batch.length),
-    [4, 5, 4],
+    [4, 5, 4, 1],
   )
+  assert.deepEqual(requests[3]?.[0]?.dateRanges, [{ startDate: '2026-03-31', endDate: '2026-03-31' }])
   const last = calls.at(-1)
   assert.equal(last?.url, 'https://analyticsdata.googleapis.com/v1beta/properties/42:runRealtimeReport')
   for (const call of calls) {
@@ -248,7 +251,8 @@ await test('GA4 separates the apex and www workspaces on the same property for e
     await ga4(token, sample(calls)).report('42', website, now)
     const streamOnly = { filter: { fieldName: 'streamId', inListFilter: { values: [id] } } }
     const reports = calls.filter((r) => r.url.endsWith(':batchRunReports')).flatMap(batchRequests)
-    assert.equal(reports.length, 13)
+    // Twelve reports for the two windows and one for the running day.
+    assert.equal(reports.length, 14)
     for (const query of reports) {
       assert.deepEqual(query.dimensionFilter, {
         andGroup: {

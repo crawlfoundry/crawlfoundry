@@ -21,7 +21,8 @@ await test('external visitor reports cover each of the 30 days and an equally lo
     ['2024-01-31', '2024-02-29', '2024-01-30', 30],
     ['2026-03-02', '2026-03-31', '2026-03-01', 30],
   ] as const) {
-    const api = adapters({ ...providers, now: () => Date.parse(to + 'T12:00:00Z') })
+    // A report ends yesterday: read at noon of the day after its last day.
+    const api = adapters({ ...providers, now: () => Date.parse(to + 'T12:00:00Z') + 86400000 })
     for (const { login, target } of configurations) {
       const { current, previous } = TrafficReport.parse(await api.read({ identity, login, target }))
       assert.deepEqual(current.period, { from, to }, login.provider)
@@ -39,7 +40,7 @@ await test('Cloudflare never substitutes a shortened window when retention exclu
   const read = (unavailableFrom: string) =>
     adapters({
       ...providers,
-      now: () => Date.parse('2026-03-31T12:00:00Z'),
+      now: () => Date.parse('2026-04-01T12:00:00Z'),
       externalSend: (request) =>
         request.body?.includes('totals:') && request.body.includes(unavailableFrom)
           ? Promise.resolve(JSON.stringify({ errors: [{ message: 'retention limit' }] }))

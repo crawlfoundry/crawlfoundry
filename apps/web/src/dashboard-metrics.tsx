@@ -150,7 +150,7 @@ export function PeriodMarks({
   visits = false,
   status,
 }: {
-  period?: Pick<Reading, 'from' | 'limited'> | undefined
+  period?: (Pick<Reading, 'from' | 'limited' | 'through'> & { since?: string }) | undefined
   stale?: boolean
   visits?: boolean
   status?: PeriodStatus | undefined
@@ -158,21 +158,24 @@ export function PeriodMarks({
   const { locale, t } = usePage()
   const date = (day: string) =>
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(day))
-  const marks: [SymbolName, string][] = []
-  if (status?.loading) marks.push(['loading', t('dbMarkLoading')])
-  if (period?.limited && period.from)
-    marks.push([
-      'clock',
-      t('dbMarkFrom', { date: date(period.from) }) + (status?.loading ? ' · ' + t('dbMarkLoading') : ''),
-    ])
-  if (stale) marks.push(['history', t('dbOlder')])
-  if (visits) marks.push(['activity', t('dbMarkVisits')])
+  const marks: [string, SymbolName, string][] = []
+  if (status?.loading) marks.push(['loading', 'loading', t('dbMarkLoading')])
+  // One mark for what the window does not hold: a later first day, days the source
+  // has not delivered yet, or both.
+  const coverage = [
+    period?.limited && period.from ? t('dbMarkFrom', { date: date(period.since ?? period.from) }) : '',
+    period?.through ? t('dbMarkThrough', { date: date(period.through) }) : '',
+    period?.limited && status?.loading ? t('dbMarkLoading') : '',
+  ].filter(Boolean)
+  if (coverage.length) marks.push(['coverage', 'info', coverage.join(' · ')])
+  if (stale) marks.push(['older', 'history', t('dbOlder')])
+  if (visits) marks.push(['visits', 'activity', t('dbMarkVisits')])
   for (const { domain, label } of status?.problems ?? [])
-    marks.push(['warning', domain + ' · ' + t(label)])
+    marks.push(['warning', 'warning', domain + ' · ' + t(label)])
   return (
     <span className="db-marks">
-      {marks.map(([icon, title], i) => (
-        <span key={i} className="db-mark" data-mark={icon} role="img" aria-label={title} title={title}>
+      {marks.map(([kind, icon, title], i) => (
+        <span key={i} className="db-mark" data-mark={kind} role="img" aria-label={title} title={title}>
           <Icon name={icon} />
         </span>
       ))}

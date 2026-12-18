@@ -26,6 +26,17 @@ export function needsFetch(
   )
 }
 
+// Older data, the one rule for the dashboard, the organization page and the website
+// overview: the source itself is behind, the last load failed, or the report ends
+// before the source's newest day. A report of the same days that was merely loaded
+// before the latest source refresh is not older.
+export function olderData(
+  report: { failed: boolean; to: string },
+  source: { stale: boolean; to: string | undefined },
+) {
+  return source.stale || report.failed || (!!source.to && report.to < source.to)
+}
+
 // The source's own report inside a longer window: the measured days stay where
 // they are, the earlier part of the window is still open.
 export function partialReport(native: ReportData, span: DashboardSpan): ReportData | undefined {

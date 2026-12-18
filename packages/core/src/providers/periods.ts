@@ -9,6 +9,9 @@ import type {
 
 export const dayMs = 86400000
 export const dayName = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+// Every source report ends yesterday, the last complete day. The running day is
+// never part of a report.
+export const lastDay = (now: number) => dayName(now - dayMs)
 export function rangeEnding(lastDay: string, days: number) {
   const last = Date.parse(lastDay)
   const period = (end: number) => ({ from: dayName(end - (days - 1) * dayMs), to: dayName(end) })

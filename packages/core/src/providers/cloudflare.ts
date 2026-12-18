@@ -12,7 +12,8 @@ import {
   missing,
   type Windows,
   windowLength,
-  comparisonCutoff,
+  lastDay,
+  dayMs,
 } from './periods.ts'
 import { asJson, result, type Transport } from './provider-http.ts'
 
@@ -120,7 +121,7 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
     return ids.map((v) => v.id)
   }
   async function hasHost(account: string, host: string, now: number) {
-    const criteria = filter(Date.parse(dashboardWindows(dayName(now), 30).current.from), now, host)
+    const criteria = filter(Date.parse(dashboardWindows(lastDay(now), 30).current.from), now, host)
     const read = await query(account, {
       hosts: '(limit:1,filter:' + criteria + '){count dimensions{value:requestHost}}',
     })
@@ -152,11 +153,9 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
       throw new ProviderError('mismatch')
     if (!(await hasHost(account, host, now))) throw new ProviderError('mismatch')
     const windowFilter = (period: Window) =>
-      filter(
-        Date.parse(period.from),
-        period.to === periods.current.to ? now : comparisonCutoff(periods.current, now),
-        host,
-      )
+      // Whole days. A report saved while the running day still counted ends at its
+      // measurement.
+      filter(Date.parse(period.from), Math.min(now, Date.parse(period.to) + dayMs), host)
     async function periodData(period: Window) {
       const criteria = windowFilter(period)
       const read = await query(account, {
@@ -218,7 +217,7 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
     return { kind: 'traffic' as const, current, previous }
   }
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
-    const periods = dashboardWindows(dayName(now), 30)
+    const periods = dashboardWindows(lastDay(now), 30)
     const { current, previous, lists, account, host } = await summaries(target, domain, now, periods)
     const currentGroups = await lists(periods.current)
     const priorGroups = previous?.values.views ? await lists(periods.previous) : {}
@@ -228,11 +227,14 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
       if (data) groups[key] = ranking(data, priorGroups[key], current.values.views)
     }
     const last = filter(now - 1800000, now, host)
+    // The running day is no part of the report. Its own tile reads it separately.
+    const running = filter(Date.parse(dayName(now)), now, host)
     const latest = await query(account, {
       recent: '(limit:1,filter:' + last + '){count}',
+      day: '(limit:1,filter:' + running + '){count sum{visits}}',
       pages: '(limit:10,filter:' + last + ',orderBy:[count_DESC]){count dimensions{value:requestPath}}',
     })
-    const today = current.days.at(-1)
+    const today = single(latest('day'))
     const pages = breakdown(
       'page',
       latest('pages').map((item) => [item.dimensions?.value, item.count]),
@@ -252,7 +254,7 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
       vitals: null,
       live: {
         active: null,
-        today: { ...missing, views: today?.views ?? null, visits: today?.visits ?? null },
+        today: { ...missing, views: today.views, visits: today.visits },
         last30: single(latest('recent')).views,
         topPage: ranking(pages)[0]?.name ?? null,
         latest: [],

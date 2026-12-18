@@ -13,6 +13,7 @@ import {
   zero,
   type Windows,
   windowLength,
+  lastDay,
 } from './periods.ts'
 import { asJson, ProviderResponse, result, type Transport } from './provider-http.ts'
 
@@ -132,7 +133,7 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
     return { kind: 'traffic' as const, current, previous }
   }
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
-    const { current, previous } = await history(target, domain, dashboardWindows(dayName(now), 30))
+    const { current, previous } = await history(target, domain, dashboardWindows(lastDay(now), 30))
     const groups: Rankings = {}
     await batch(dimensions, 3, async ([key, dimension]) => {
       const read = async (period: Window) => {
@@ -155,9 +156,10 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
       }
     })
     const active = await query(target, [timestamp(now - 300000), timestamp(now)], ['visitors'])
-    const today = current.days.at(-1)
-    if (!today) throw new ProviderError('invalid')
-    const { visitors, visits, views, bounce, duration } = today
+    // The running day is no part of the report. Its own tile reads it separately.
+    const day = dayName(now)
+    const { visitors, visits, views, bounce, duration } = (await series(target, { from: day, to: day }))
+      .values
     return {
       kind: 'traffic',
       current,

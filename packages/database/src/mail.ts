@@ -33,7 +33,11 @@ async function schedule(tx: Tx, queue: PgBoss, raw: unknown) {
 }
 export async function enqueue(tx: Tx, queue: PgBoss, m: MailMessage) {
   const r = await tx.execute(
-    sql`SELECT app.enqueue_mail(${m.key},${m.to},${m.subject},${m.text},${m.html ?? null}) AS value`,
+    m.senderName || m.replyTo
+      ? sql`SELECT app.enqueue_mail_from(${m.key},${m.to},${m.subject},${m.text},${m.html ?? null},${
+          m.senderName ?? null
+        },${m.replyTo ?? null}) AS value`
+      : sql`SELECT app.enqueue_mail(${m.key},${m.to},${m.subject},${m.text},${m.html ?? null}) AS value`,
   )
   return schedule(tx, queue, r.rows[0]?.value)
 }
@@ -89,6 +93,8 @@ export const Claim = z.strictObject({
   subject: z.string(),
   text: z.string(),
   html: z.string().nullable(),
+  senderName: z.string().nullable().optional(),
+  replyTo: z.string().nullable().optional(),
   settings: z.strictObject({
     host: z.string(),
     port: z.int(),

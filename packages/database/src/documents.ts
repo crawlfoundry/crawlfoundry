@@ -97,7 +97,8 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
       style: sql<{
         draft?: boolean
         layout?: string
-      } | null>`CASE WHEN ${d.kind}='report' THEN jsonb_strip_nulls(jsonb_build_object('draft',${d.body}->'draft','layout',${d.body}->'layout')) END`,
+        theme?: string
+      } | null>`CASE WHEN ${d.kind}='report' THEN jsonb_strip_nulls(jsonb_build_object('draft',${d.body}->'draft','layout',${d.body}->'layout','theme',${d.body}->'theme')) END`,
       metadata: area
         ? areaProjection
         : report
@@ -167,6 +168,7 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
     stored.period = stored.body.period
     if (stored.body.draft !== undefined) stored.draft = stored.body.draft
     if (stored.body.layout !== undefined) stored.layout = stored.body.layout
+    if (stored.body.theme !== undefined) stored.theme = stored.body.theme
   }
   if (stored.body.kind === 'note') {
     const { origin, reviewed, tags, category, chamber, validFrom, validUntil } = stored.body

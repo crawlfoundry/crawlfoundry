@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import { shiftDay } from '@crawlfoundry/contracts/monitoring'
+import { olderData } from '../../apps/web/src/window-report-data.ts'
+import { dueRenewals } from '../../apps/web/src/source-renewal.ts'
 import {
   aggregate,
   countJobs,
@@ -127,7 +130,7 @@ await test('dashboard weights positions by impressions and never invents search 
   assert.deepEqual(searchReading(empty, 'all')?.values, [0, 0, null, null])
 })
 
-await test('website totals keep sources, full job counts and stale state, and add websites across their date ranges', () => {
+await test('website totals keep sources, full job counts and stale state, and keep one window across websites', () => {
   const raw = WorkspaceOverview.parse({
     workspaceId: randomUUID(),
     organizationId: randomUUID(),
@@ -151,20 +154,20 @@ await test('website totals keep sources, full job counts and stale state, and ad
   assert.equal(aggregate([a, b], 'g').series[0]?.value, 31)
   assert.equal(aggregate([a], 'g').series[1]?.value, null)
   assert.ok(a.b)
-  // Websites report on their own days. The cards add them instead of refusing a total.
+  // A website whose report ends before the window of the others keeps the card on
+  // that one window. Its older days are not added on top.
   const shifted = aggregate(
     [a, { ...b, b: { ...a.b, from: previous.from, to: previous.to, stale: true } }],
     'b',
   )
   assert.ok(shifted.stale)
   assert.equal(shifted.count, 2)
-  assert.deepEqual(shifted.period, { from: previous.from, to: period.to, fetchedAt })
+  assert.deepEqual(shifted.period, { ...period, fetchedAt, through: previous.to })
   assert.deepEqual(
     shifted.series.map((part) => part.value),
-    [24, 132],
+    [12, 66],
   )
-  assert.equal(shifted.series[0]?.line.length, 60)
-  assert.deepEqual(shifted.series[1]?.line.slice(28, 32), [2, 8, 2, 2])
+  assert.equal(shifted.series[0]?.line.length, 30)
   // A connected website without any figure counts as not connected and never empties the total.
   const silent = aggregate([a, { ...b, b: { ...a.b, values: [null, null, null, null] } }], 'b')
   assert.equal(silent.count, 1)
@@ -392,4 +395,213 @@ await test('every period step shows the best stored coverage of its window', () 
   const six = liveWebsite(site, 0, true, '180', true, { more: { b: [year] } })
   assert.equal(six.b?.to, day(75))
   assert.equal(six.b?.stale, true)
+})
+
+// Search Console has not delivered the last three days of the window. The window
+// stays, those days are open: no zero, no sum, and the window before is compared
+// over the same number of delivered days.
+await test('days a source has not delivered yet stay open and the comparison stays fair', () => {
+  const delivered = search.current.days.slice(0, 27)
+  const before = dates.map((_, i) => ({
+    date: new Date(Date.parse('2026-01-30') + i * 86400000).toISOString().slice(0, 10),
+    clicks: 1,
+    impressions: 10,
+    position: 2,
+  }))
+  const open = {
+    ...search,
+    current: {
+      ...search.current,
+      availableTo: '2026-03-27',
+      values: { clicks: 27, impressions: 270, position: 2 },
+      days: delivered,
+    },
+    previous: {
+      period: previous,
+      availableTo: '2026-02-25',
+      values: { clicks: 18, impressions: 270, position: 2 },
+      days: before.slice(0, 27),
+    },
+  }
+  const month = searchReading(open, 'all')
+  assert.equal(month?.from, '2026-03-01')
+  assert.equal(month?.to, '2026-03-30')
+  assert.equal(month?.through, '2026-03-27')
+  assert.equal(month?.values[0], 27)
+  assert.equal(month?.lines[0].length, 30)
+  assert.deepEqual(month?.lines[0].slice(-4), [1, null, null, null])
+  assert.equal(month?.previous?.[0], 18)
+  assert.equal(month?.change, 50)
+  // A week cut from the month: four delivered days, compared with four days before.
+  const week = searchReading(open, '7')
+  assert.equal(week?.from, '2026-03-24')
+  assert.equal(week?.to, '2026-03-30')
+  assert.equal(week?.through, '2026-03-27')
+  assert.equal(week?.values[0], 4)
+  assert.deepEqual(week?.lines[0], [1, 1, 1, 1, null, null, null])
+  assert.equal(week?.previous?.[0], 4)
+  assert.equal(week?.change, 0)
+  // A complete report carries no such day.
+  assert.equal(searchReading(search, 'all')?.through, undefined)
+  const row = liveWebsite(
+    WorkspaceOverview.parse({
+      workspaceId: randomUUID(),
+      organizationId: randomUUID(),
+      organization: 'Local',
+      domain: 'one.example',
+      revision: 1,
+      accessRevision: 'a'.repeat(64),
+      canStart: true,
+      origin: null,
+      httpReady: false,
+      latest: null,
+      operations: [],
+      indicators: { search: open },
+    }),
+    0,
+    true,
+    '30',
+  )
+  const total = aggregate([row], 'g')
+  assert.equal(total.period?.through, '2026-03-27')
+  assert.equal(total.period?.to, '2026-03-30')
+  assert.deepEqual(total.series[0]?.line.slice(-3), [null, null, null])
+})
+
+// A stored report of the same days that was loaded before the latest source refresh
+// is not older data. One that ends before the source's newest day is.
+await test('older data is named only when the stored report really is behind', () => {
+  const site = WorkspaceOverview.parse({
+    workspaceId: randomUUID(),
+    organizationId: randomUUID(),
+    organization: 'Local',
+    domain: 'one.example',
+    revision: 1,
+    accessRevision: 'a'.repeat(64),
+    canStart: true,
+    origin: null,
+    httpReady: false,
+    latest: null,
+    operations: [],
+    indicators: { traffic },
+  })
+  const week = (to: string, stale: boolean) => {
+    const days = traffic.current.days.filter((row) => row.date > shiftDay(to, -7) && row.date <= to)
+    return PeriodResult.parse({
+      workspaceId: site.workspaceId,
+      feature: 'monitoring',
+      key: 'b'.repeat(64),
+      span: 7,
+      selection: null,
+      fetchedAt,
+      stale,
+      issue: null,
+      series: {
+        kind: 'traffic',
+        current: { period: { from: shiftDay(to, -6), to }, values: visits, days },
+        previous: null,
+      },
+    })
+  }
+  assert.equal(liveWebsite(site, 0, true, '7', false, { b: week('2026-03-30', true) }).b?.stale, false)
+  assert.equal(liveWebsite(site, 0, true, '7', false, { b: week('2026-03-29', false) }).b?.stale, true)
+})
+
+await test('one rule names older data for the dashboard and the website overview', () => {
+  const source = { stale: false, to: '2026-03-30' }
+  assert.equal(olderData({ failed: false, to: '2026-03-30' }, source), false)
+  assert.equal(olderData({ failed: false, to: '2026-03-29' }, source), true)
+  assert.equal(olderData({ failed: true, to: '2026-03-30' }, source), true)
+  assert.equal(olderData({ failed: false, to: '2026-03-30' }, { ...source, stale: true }), true)
+  assert.equal(olderData({ failed: false, to: '2026-03-29' }, { stale: false, to: undefined }), false)
+})
+
+// A source report that does not end yesterday is due, every morning anew and for
+// reports of a former end day. Only a viewer who may fetch it asks for it.
+await test('a source report of an older end day is due for its own fetch', () => {
+  const site = (permitted: boolean) =>
+    WorkspaceOverview.parse({
+      workspaceId: randomUUID(),
+      organizationId: randomUUID(),
+      organization: 'Local',
+      domain: 'one.example',
+      revision: 1,
+      accessRevision: 'a'.repeat(64),
+      canStart: true,
+      origin: null,
+      httpReady: false,
+      latest: null,
+      operations: [],
+      modules: ['monitoring', 'googleSearch'],
+      indicators: {
+        traffic: {
+          ...traffic,
+          management: {
+            provider: 'tracking',
+            permitted,
+            restored: false,
+            failure: null,
+            receivedAt: null,
+          },
+          history: { key: 'b'.repeat(64), canRefresh: permitted, saved: [] },
+        },
+      },
+    })
+  // The fixture report ends on 30 March.
+  const at = (day: string) => Date.parse(day + 'T09:00:00Z')
+  assert.equal(dueRenewals([site(true)], at('2026-03-31')).length, 0)
+  const due = dueRenewals([site(true)], at('2026-04-01'))
+  assert.deepEqual(
+    due.map((row) => [row.request.feature, row.to]),
+    [['monitoring', '2026-03-30']],
+  )
+  assert.notEqual(due[0]?.mark, dueRenewals([site(true)], at('2026-04-02'))[0]?.mark)
+  assert.equal(dueRenewals([site(false)], at('2026-04-01')).length, 0)
+})
+
+// While one website still holds a report of an older end day, the card keeps the one
+// window of the newest reports. The older report adds only its days inside it.
+await test('websites with reports of different end days share one window', () => {
+  const site = (indicators: unknown) =>
+    liveWebsite(
+      WorkspaceOverview.parse({
+        workspaceId: randomUUID(),
+        organizationId: randomUUID(),
+        organization: 'Local',
+        domain: 'one.example',
+        revision: 1,
+        accessRevision: 'a'.repeat(64),
+        canStart: true,
+        origin: null,
+        httpReady: false,
+        latest: null,
+        operations: [],
+        indicators,
+      }),
+      0,
+      true,
+      '30',
+    )
+  // The same thirty daily readings, reported for a window that ends two days earlier.
+  const earlier = {
+    ...search,
+    current: {
+      ...search.current,
+      period: {
+        from: shiftDay(search.current.period.from, -2),
+        to: shiftDay(search.current.period.to, -2),
+      },
+      days: search.current.days.map((day) => ({ ...day, date: shiftDay(day.date, -2) })),
+    },
+    previous: null,
+  }
+  const total = aggregate([site({ search }), site({ search: earlier })], 'g')
+  assert.equal(total.period?.from, search.current.period.from)
+  assert.equal(total.period?.to, search.current.period.to)
+  assert.equal(total.period?.through, shiftDay(search.current.period.to, -2))
+  assert.equal(total.series[0]?.line.length, 30)
+  const own = search.current.values.clicks
+  const shared = earlier.current.days.slice(2).reduce((n, day) => n + day.clicks, 0)
+  assert.equal(total.series[0]?.value, own + shared)
+  assert.equal(total.series[0]?.line.at(-1), search.current.days.at(-1)?.clicks)
 })

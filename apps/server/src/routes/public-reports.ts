@@ -11,8 +11,17 @@ import {
   PublicLinkInfo,
   PublicLinks,
   PublicReportResult,
+  BrandState,
+  SaveBrand,
+  SendReport,
+  SentReport,
+  ReportActivity,
+  ReportActivityQuery,
+  RecipientSuggestions,
+  ReportPlan,
+  SaveReportPlan,
 } from '@crawlfoundry/contracts/shared-reports'
-import { reportLinks } from '@crawlfoundry/core'
+import { reportDelivery, reportLinks } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
@@ -28,7 +37,7 @@ export function publicHeaders(c: Context) {
   c.header('Referrer-Policy', 'no-referrer')
 }
 
-export function publicReportRoutes({ db, actor }: Services) {
+export function publicReportRoutes({ db, actor }: Services, origin: string) {
   const manage = new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/report-links')
     .get('/:id', async (c) =>
@@ -74,6 +83,113 @@ export function publicReportRoutes({ db, actor }: Services) {
         200,
       ),
     )
+  const deliver = new Hono()
+    .basePath('/api/v1/workspaces/:workspaceId/report-delivery')
+    .get('/brand', async (c) =>
+      respond(
+        c,
+        BrandState,
+        await reportDelivery.brand(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/brand',
+      validator('json', (raw) => input(SaveBrand, raw)),
+      async (c) =>
+        respond(
+          c,
+          BrandState,
+          await reportDelivery.saveBrand(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/recipients', async (c) =>
+      respond(
+        c,
+        RecipientSuggestions,
+        await reportDelivery.suggestions(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/activity',
+      validator('json', (raw) => input(ReportActivityQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          ReportActivity,
+          await reportDelivery.activity(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/send/:id',
+      validator('json', (raw) => input(SendReport, raw)),
+      async (c) =>
+        respond(
+          c,
+          SentReport,
+          await reportDelivery.send(
+            db,
+            await actor(c.req.raw),
+            origin,
+            input(WorkspaceId, c.req.param('workspaceId')),
+            input(DocumentId, c.req.param('id')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .get('/plan/:id', async (c) =>
+      respond(
+        c,
+        ReportPlan,
+        await reportDelivery.plan(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          input(DocumentId, c.req.param('id')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/plan/:id',
+      validator('json', (raw) => input(SaveReportPlan, raw)),
+      async (c) =>
+        respond(
+          c,
+          ReportPlan,
+          await reportDelivery.savePlan(
+            db,
+            await actor(c.req.raw),
+            origin,
+            input(WorkspaceId, c.req.param('workspaceId')),
+            input(DocumentId, c.req.param('id')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
   const open = new Hono().post(
     '/api/v1/public/reports',
     async (c, next) => {
@@ -89,7 +205,7 @@ export function publicReportRoutes({ db, actor }: Services) {
         200,
       ),
   )
-  return new Hono().route('/', manage).route('/', open)
+  return new Hono().route('/', manage).route('/', deliver).route('/', open)
 }
 export type PublicReportApi = ApplyGlobalResponse<
   ReturnType<typeof publicReportRoutes>,

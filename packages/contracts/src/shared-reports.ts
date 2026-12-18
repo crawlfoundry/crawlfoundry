@@ -1,8 +1,9 @@
 import { z } from 'zod'
-import { Revision, Site } from './access.ts'
+import { Revision, Site, WorkspaceId } from './access.ts'
+import { MailAddress } from './mail.ts'
 import type { Window } from './analytics.ts'
 import type { AuditSummary } from './audit.ts'
-import { DocumentId, DocumentTitle, Report } from './documents.ts'
+import { DocumentId, DocumentTitle, Report, ReportBrand } from './documents.ts'
 import { belongsTo } from './market-snapshots.ts'
 import { VitalMetric, type Vitals } from './monitoring.ts'
 
@@ -33,10 +34,24 @@ export const SharedReport = SharedReportSummary.extend({
   language: Report.shape.language.unwrap(),
   layout: Report.shape.layout,
   intro: Report.shape.intro,
+  theme: Report.shape.theme,
+  depth: Report.shape.depth,
+  brand: Report.shape.brand,
   sections: z
-    .array(Report.shape.sections.element.pick({ heading: true, text: true, date: true, metrics: true }))
+    .array(
+      Report.shape.sections.element.pick({
+        heading: true,
+        text: true,
+        date: true,
+        metrics: true,
+        chapter: true,
+        table: true,
+        chart: true,
+        next: true,
+      }),
+    )
     .min(1)
-    .max(15),
+    .max(20),
 })
 export type SharedReport = z.infer<typeof SharedReport>
 export const ReportPreview = SharedReport.omit({ key: true })
@@ -154,6 +169,7 @@ export const reportSectionMessages = {
     'Für diesen Zeitraum liegen keine gespeicherten Daten vor.',
     'No stored data is available for this period.',
   ],
+  rpMissingOnDate: ['Messung fehlt zum Termin', 'Measurement missing on the date'],
   rpSourceKeywords: ['Keyword-Datenbank', 'Keyword database'],
   rpSourceWork: ['Action Center', 'Action Center'],
   rpSourceAnswers: ['KI-Check', 'AI check'],
@@ -383,7 +399,7 @@ export function missingPart(key: ReportPartKey, period: Window, language: Report
     section: {
       part: reportPartTypes[key],
       heading,
-      source: heading,
+      source: heading + ' · ' + t('rpMissingOnDate'),
       date: period.to,
       text: t('rpNoData'),
     },
@@ -803,6 +819,7 @@ export const PublicLinkInfo = z.strictObject({
   revokedAt: z.int().positive().nullable(),
   views: z.int().nonnegative(),
   lastViewedAt: z.int().positive().nullable(),
+  firstViewedAt: z.int().positive().nullable(),
   password: z.boolean(),
 })
 export type PublicLinkInfo = z.infer<typeof PublicLinkInfo>
@@ -827,3 +844,95 @@ export const PublicReportResult = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('ready'), report: ReportPreview }),
 ])
 export type PublicReportResult = z.infer<typeof PublicReportResult>
+
+// Branding (report_delivery.sql). The organization default and an optional complete
+// override per website. Sender name and reply address shape the delivery e-mail.
+export { ReportBrand } from './documents.ts'
+const BrandRecord = z.strictObject({
+  version: z.int().positive(),
+  brand: ReportBrand,
+  senderName: z.string().trim().min(1).max(120).nullable(),
+  replyTo: MailAddress.nullable(),
+  updatedAt: z.int().positive(),
+})
+export const BrandState = z.strictObject({
+  workspaceId: WorkspaceId,
+  canManageSite: z.boolean(),
+  canManageOrg: z.boolean(),
+  organization: BrandRecord.nullable(),
+  site: BrandRecord.nullable(),
+})
+export type BrandState = z.infer<typeof BrandState>
+export const SaveBrand = z.strictObject({
+  scope: z.enum(['org', 'site']),
+  version: z.int().min(0),
+  // Null removes the website override, so the organization default applies again.
+  brand: ReportBrand.nullable(),
+  senderName: z.string().trim().min(1).max(120).nullable(),
+  replyTo: MailAddress.nullable(),
+})
+export type SaveBrand = z.infer<typeof SaveBrand>
+// The brand in force for one website: its override, else the organization default.
+export function effectiveBrand(state: BrandState | undefined) {
+  return state?.site ?? state?.organization ?? null
+}
+
+// Delivery: one public link e-mailed to up to five external addresses.
+export const recipientLimit = 5
+export const SendReport = z.strictObject({
+  recipients: z
+    .array(MailAddress)
+    .min(1)
+    .max(recipientLimit)
+    .refine((list) => new Set(list.map((a) => a.toLowerCase())).size === list.length),
+  note: z.string().trim().min(1).max(2000).optional(),
+  expiry: PublicLinkExpiry,
+  confirmed: z.literal(true),
+})
+export type SendReport = z.infer<typeof SendReport>
+export const SentReport = z.strictObject({
+  link: CreatedPublicLink,
+  // Without a configured mail server the request fails as unavailable and stores nothing.
+  queued: z.int().nonnegative(),
+})
+export type SentReport = z.infer<typeof SentReport>
+export const ReportActivityQuery = z.strictObject({ ids: z.array(DocumentId).min(1).max(25) })
+export const ReportActivity = z.strictObject({
+  workspaceId: WorkspaceId,
+  items: z
+    .array(
+      z.strictObject({
+        id: DocumentId,
+        links: z.int().nonnegative(),
+        firstViewedAt: z.int().positive().nullable(),
+        sentAt: z.int().positive().nullable(),
+        recipients: z
+          .array(z.strictObject({ address: MailAddress, state: z.enum(['pending', 'sent', 'failed']) }))
+          .max(recipientLimit),
+      }),
+    )
+    .max(25),
+})
+export type ReportActivity = z.infer<typeof ReportActivity>
+export const RecipientSuggestions = z.array(MailAddress).max(20)
+
+// Recipients of the editions of a scheduled report (docs/reports.md). Readers get an
+// empty plan with canManage false.
+export const ReportPlan = z.strictObject({
+  workspaceId: WorkspaceId,
+  documentId: DocumentId,
+  canManage: z.boolean(),
+  recipients: z.array(MailAddress).max(recipientLimit),
+  note: z.string().min(1).max(2000).nullable(),
+  version: z.int().min(0),
+})
+export type ReportPlan = z.infer<typeof ReportPlan>
+export const SaveReportPlan = z.strictObject({
+  version: z.int().min(0),
+  recipients: z
+    .array(MailAddress)
+    .max(recipientLimit)
+    .refine((list) => new Set(list.map((a) => a.toLowerCase())).size === list.length),
+  note: z.string().trim().min(1).max(2000).nullable(),
+})
+export type SaveReportPlan = z.infer<typeof SaveReportPlan>

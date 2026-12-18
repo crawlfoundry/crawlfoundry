@@ -19,9 +19,10 @@ A step always counts fixed days back. There are no calendar months: one month is
 
 - `periodWindow(step, now)` ends **yesterday**, the last complete day, and starts `step` days earlier.
 - The comparison is the equally long window right before it.
-- A source report ends on the last day the source has reported (`windowEnding(lastDay, step)`). Search Console delivers final days about three days late, visitor sources report the running day.
-- Measurements a website takes itself, such as ranking checks, imports and local scans, also show the running day so a fresh result is visible at once. The start of their window is the same.
-- A day a source has not delivered is open, never zero. A longer step than the stored report shows the stored days as partial coverage and loads the rest.
+- Every source report uses exactly this window: Search Console, Umami and the built-in tracking, GA4, Matomo, Plausible and Cloudflare. Visitors and Search Console therefore show the same dates. The running day is never part of a source report. Its figures appear only in the live tile of the visitor overview.
+- Search Console delivers final days about three days late. The window stays the same. Those days are open (`availableTo` names the last delivered day): a chart ends its line there and names the days "Not delivered yet", a mark beside the card title says "Data up to" that day, and nothing is drawn or added as zero. The window before is read over the same number of delivered days, so the change stays fair.
+- The one exception: measurements a website takes itself, such as ranking checks, local scans, content and competitor checks and imports, also show the running day. A measurement is a point in time, and a fresh result has to be visible at once. The start of their window is the same.
+- A longer step than the stored report shows the stored days as partial coverage and loads the rest.
 
 ## Where the choice sits
 
@@ -30,6 +31,10 @@ The period is a segment bar in the page head, right before the actions. The Site
 ## Stored reports
 
 Reports saved before this definition covered calendar months. They stay stored. A saved report only stands for its step when it covers exactly that many days, otherwise the window is loaded again (`period_days.sql`).
+
+Reports saved while a source report still ended on the running day, or three days back for Search Console, also stay stored. They belong to the former end day and are loaded again on their own once the source has reported for the new window. Until then the page shows what is stored as partial coverage, never an empty card (`source_window_end.sql`).
+
+GA4 counts days in the time zone of the property. For a property west of UTC, yesterday can still be running during the first hours of the UTC day.
 
 ## Dashboard and organization page
 

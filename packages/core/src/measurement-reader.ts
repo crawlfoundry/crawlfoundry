@@ -33,6 +33,8 @@ function dailyPage<T extends { date: string }, V>(
   direct: V,
   oneDay: (day: T) => V | null,
   summarize: (days: T[]) => V | undefined,
+  // How many of the newest days the source may not have delivered yet.
+  lag = 0,
 ) {
   const { to } = current.period
   const period = { from: calendarDay(dashboardStart(Date.parse(to), span)), to }
@@ -49,10 +51,15 @@ function dailyPage<T extends { date: string }, V>(
   }))
   const observedDays = rows.filter((row) => row.values !== null).length
   const exact = period.from === current.period.from && availableFrom === period.from
+  // The newest days a source has not delivered yet are listed without values. Totals
+  // cover the delivered days when none of those is missing.
+  const tail = sequence.length - 1 - sequence.findLastIndex((d) => d !== undefined)
+  const delivered = sequence.slice(0, sequence.length - Math.min(tail, lag))
+  const known = delivered.flatMap((d) => d ?? [])
   const totals = exact
     ? direct
-    : observedDays === expectedDays && sequence.every((d) => d !== undefined)
-      ? (summarize(sequence) ?? null)
+    : known.length > 0 && known.length === delivered.length && observedDays === known.length
+      ? (summarize(known) ?? null)
       : null
   const partial = record.partial || observedDays < expectedDays || !!measurementTime(record.series)
   // Pin continuations to this client, website, calendar range and saved values.
@@ -106,6 +113,9 @@ export function searchDays(db: Database, actor: Principal, raw: DailyInput) {
         searchSummary([current.values]),
         (day) => searchSummary([day]),
         searchSummary,
+        // Search Console delivers final days two or three days after yesterday. The
+        // stored reader series does not carry the delivered end itself.
+        3,
       ),
     }
   })

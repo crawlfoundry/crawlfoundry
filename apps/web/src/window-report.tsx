@@ -19,7 +19,8 @@ import { LoadProblem } from './evidence.tsx'
 import { SourceError } from './source-info.tsx'
 import { localPeriod } from './dashboard-data.ts'
 import { previousAccount } from './source-measurement.ts'
-import { needsFetch, partialReport } from './window-report-data.ts'
+import { useSourceRenewal } from './source-renewal.ts'
+import { needsFetch, olderData, partialReport } from './window-report-data.ts'
 
 // One automatic fetch per stored state and session. The server bounds the rest:
 // a fresh period answers from its store, a running one refuses a second lease.
@@ -31,6 +32,8 @@ export function useStoredPeriod(
   local = false,
   // The newest day of the source's own report. Set, the period loads itself.
   auto?: string,
+  // The source behind the period, for the shared older-data rule.
+  source: { stale: boolean; to: string | undefined } = { stale: false, to: auto },
 ) {
   const { t, locale, feed, client, generation } = usePage()
   const controller = useRef<AbortController | null>(null)
@@ -122,8 +125,10 @@ export function useStoredPeriod(
         }
       })
   }
-  if (!request) return { current: undefined, controls: null, loading: false }
+  if (!request) return { current: undefined, controls: null, loading: false, old: false }
   const failure = issue ?? current?.issue
+  const old =
+    !!current?.series && olderData({ failed: !!failure, to: current.series.current.period.to }, source)
   // A page that loads its periods itself only speaks up when something failed.
   const quiet = !!auto
   const controls = saved.isError ? (
@@ -165,12 +170,12 @@ export function useStoredPeriod(
       {!!error && <LoadProblem error={error} />}
       {failure ? (
         <SourceError issue={failure} stale={!!current?.series} />
-      ) : current?.stale ? (
+      ) : old ? (
         <span className="sub">{t('dbOlder')}</span>
       ) : null}
     </>
   )
-  return { current, controls, loading: saved.isLoading || busy }
+  return { current, controls, loading: saved.isLoading || busy, old }
 }
 
 export function asReport(series: PeriodSeries): ReportData {
@@ -198,6 +203,7 @@ export function useWindowReport(
   periods: SavedPeriods | undefined,
   // Load a missing or outdated period without asking and show what is there meanwhile.
   auto = false,
+  sourceStale = false,
 ) {
   const { search, t, path, site } = usePage()
   const span = selectedSpan(search.zeit) ?? 30
@@ -213,11 +219,12 @@ export function useWindowReport(
       : undefined
   const local = request ? localPeriod(native, span) : undefined
   const partial = auto && alternate && native ? partialReport(native, span) : undefined
-  const { current, controls, loading } = useStoredPeriod(
+  const { current, controls, loading, old } = useStoredPeriod(
     request,
     !!periods?.canRefresh,
     !!local,
     auto ? period?.to : undefined,
+    { stale: sourceStale, to: period?.to },
   )
   const series = current?.series ?? (current || auto ? local : undefined)
   const report = !alternate ? native : series ? asReport(series) : partial
@@ -229,7 +236,7 @@ export function useWindowReport(
     partial: alternate && !series && !!partial,
     span,
     alternate,
-    stale: !!(current?.issue || current?.stale),
+    stale: !!current?.issue || old,
     fetchedAt: current?.fetchedAt ?? undefined,
     saved: current?.series && current.fetchedAt ? { span, at: current.fetchedAt } : undefined,
     controls: alternate && !periods ? auto ? null : <Notice title={t('gpUnsupported')} /> : controls,
@@ -242,7 +249,10 @@ export function useSourceWindow(
   canRefresh: boolean,
   auto = false,
 ) {
-  const { site } = usePage()
+  const page = usePage()
+  const { site } = page
+  // A page that loads its periods itself also replaces a source report of an older day.
+  useSourceRenewal(page, auto ? [site] : [])
   const indicator = feature === 'googleSearch' ? site.indicators?.search : site.indicators?.traffic
   const history = indicator?.history
   const periods =
@@ -254,7 +264,13 @@ export function useSourceWindow(
     source.fetchedAt === indicator.fetchedAt
       ? { ...history, canRefresh: canRefresh && history.canRefresh }
       : undefined
-  const window = useWindowReport(feature, source?.snapshot ?? undefined, periods, auto)
+  const window = useWindowReport(
+    feature,
+    source?.snapshot ?? undefined,
+    periods,
+    auto,
+    !!indicator?.stale,
+  )
   return {
     ...window,
     source: source && window.alternate ? { ...source, snapshot: window.report ?? null } : source,

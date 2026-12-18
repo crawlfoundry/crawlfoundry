@@ -66,7 +66,11 @@ await test('page measurements cannot change their site, snapshot, time range or 
   assert.equal(queries.length, 11)
   for (const u of queries) {
     assert.equal(u.searchParams.get('path'), 'eq./see')
-    assert.equal(u.searchParams.get('endAt'), String(snapshot.measuredThrough))
+    // Whole days: the read ends with the last day of the report, yesterday.
+    assert.equal(
+      u.searchParams.get('endAt'),
+      String(Date.parse(snapshot.current.period.to) + 86400000 - 1),
+    )
   }
   assert.deepEqual(await ok(await owner.call(route, query)), data)
   assert.equal(queries.length, 11)

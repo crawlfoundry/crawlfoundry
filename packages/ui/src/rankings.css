@@ -31,10 +31,10 @@
   font-size: 0.62rem;
 }
 .rk-delta.up {
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .rk-delta.down {
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .rk-delta.neutral {
   color: var(--sub);
@@ -196,7 +196,7 @@
   background: currentColor;
 }
 .rk-dot.own {
-  color: var(--plot-color, var(--primary));
+  color: var(--viz-self);
 }
 .rk-rival-chart {
   padding: 8px var(--pad) 4px;
@@ -270,10 +270,10 @@
   color: var(--sub);
 }
 .rk-spark.up {
-  color: var(--teal);
+  color: var(--viz-up);
 }
 .rk-spark.down {
-  color: var(--red);
+  color: var(--viz-down);
 }
 .rk-url {
   display: inline-flex;
@@ -284,7 +284,7 @@
 }
 .rk-switch {
   display: inline-flex;
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .rk-switch svg {
   width: 13px;
@@ -308,8 +308,8 @@
   color: var(--sub);
 }
 .rk-feature.own {
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
 }
 .rk-feature svg,
 .rk-place svg {
@@ -423,20 +423,20 @@ dialog:has(.rk-detail) {
   border-radius: 3px;
 }
 .rk-band .url-1 {
-  fill: var(--teal);
-  color: var(--teal);
+  fill: var(--viz-source-rankings);
+  color: var(--viz-source-rankings);
 }
 .rk-band .url-2 {
-  fill: var(--blue);
-  color: var(--blue);
+  fill: var(--viz-source-rankings-2);
+  color: var(--viz-source-rankings-2);
 }
 .rk-band .url-3 {
-  fill: var(--purple);
-  color: var(--purple);
+  fill: var(--viz-source-rankings-3);
+  color: var(--viz-source-rankings-3);
 }
 .rk-band .url-4 {
-  fill: var(--amber);
-  color: var(--amber);
+  fill: var(--viz-source-rankings-4);
+  color: var(--viz-source-rankings-4);
 }
 .rk-band .url-none {
   fill: var(--line);
@@ -503,10 +503,10 @@ dialog:has(.rk-detail) {
   justify-self: end;
 }
 .rk-top li.own {
-  background: var(--teal-bg);
+  background: var(--viz-info-soft);
 }
 .rk-top li.own > b {
-  color: var(--teal);
+  color: var(--viz-info-text);
 }
 .rk-facts {
   display: flex;
@@ -549,48 +549,37 @@ dialog:has(.rk-add) {
   gap: 2px;
 }
 
-/* Data depth: heat colours, a finer step of the distribution colours.
-   No measurement is hatched and never a zero. */
-.rk {
-  --heat-top3: color-mix(in srgb, var(--teal) 92%, black);
-  --heat-top10: color-mix(in srgb, var(--teal) 45%, var(--surface));
-  --heat-top20: color-mix(in srgb, var(--amber) 42%, var(--surface));
-  --heat-top50: color-mix(in srgb, var(--sub) 18%, var(--surface));
-  --heat-top100: color-mix(in srgb, var(--sub) 34%, var(--surface));
-  --heat-notFound: color-mix(in srgb, var(--red) 36%, var(--surface));
-}
+/* Data depth: the position ladder shared by every chart. Not ranking is hollow,
+   no measurement is hatched and never a zero. */
 .heat-top3 {
-  background: var(--heat-top3);
-  color: white;
-}
-/* Dark: the strongest class stays the brightest, with dark figures. */
-:root[data-theme='dark'] .rk {
-  --heat-top3: var(--teal);
-  --heat-top10: color-mix(in srgb, var(--teal) 38%, var(--surface));
-}
-:root[data-theme='dark'] .heat-top3 {
-  color: var(--bg);
+  background: var(--viz-rank-1);
+  color: var(--viz-ink);
 }
 .heat-top10 {
-  background: var(--heat-top10);
+  background: var(--viz-rank-2);
+  color: var(--viz-ink);
 }
 .heat-top20 {
-  background: var(--heat-top20);
+  background: var(--viz-rank-3);
+  color: var(--viz-ink);
 }
 .heat-top50 {
-  background: var(--heat-top50);
+  background: var(--viz-rank-4);
+  color: var(--viz-ink);
 }
 .heat-top100 {
-  background: var(--heat-top100);
+  background: var(--viz-rank-5);
+  color: var(--viz-rank-5-ink);
 }
 .heat-notFound {
-  background: var(--heat-notFound);
+  background: var(--viz-rank-none);
+  box-shadow: inset 0 0 0 1px var(--viz-rank-none-line);
 }
 .heat-none {
   background: repeating-linear-gradient(
     135deg,
-    transparent 0 4px,
-    color-mix(in srgb, var(--line) 80%, transparent) 4px 5px
+    transparent 0 3px,
+    var(--viz-rank-unmeasured) 3px 4px
   );
 }
 .rk-heat-scroll {
@@ -685,7 +674,7 @@ dialog:has(.rk-add) {
   text-align: center;
 }
 th.rk-vs-pos.own {
-  color: var(--primary);
+  color: var(--viz-info-text);
 }
 .rk-pos {
   display: inline-grid;
@@ -724,12 +713,12 @@ th.rk-vs-pos.own {
   font-size: 0.6rem;
 }
 .rk-gap-chip.up {
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-up-soft);
+  color: var(--viz-up-text);
 }
 .rk-gap-chip.down {
-  background: var(--red-bg);
-  color: var(--red);
+  background: var(--viz-down-soft);
+  color: var(--viz-down-text);
 }
 .rk-dumbbell {
   width: 96px;
@@ -746,17 +735,17 @@ th.rk-vs-pos.own {
   stroke-width: 2;
 }
 .rk-dumbbell.up .span {
-  stroke: var(--teal);
+  stroke: var(--viz-up);
 }
 .rk-dumbbell.down .span {
-  stroke: var(--red);
+  stroke: var(--viz-down);
 }
 .rk-dumbbell circle {
   stroke-width: 1.5;
 }
 .rk-dumbbell .own {
-  fill: var(--teal);
-  stroke: var(--teal);
+  fill: var(--viz-self);
+  stroke: var(--viz-self);
 }
 .rk-dumbbell .rival {
   fill: var(--sub);
@@ -786,7 +775,7 @@ th.rk-vs-pos.own {
   border-radius: 2px;
 }
 .rk-heat-legend i.heat-none {
-  outline: 1px solid var(--line);
+  outline: 1px solid var(--viz-rank-unmeasured);
 }
 
 /* Scatter: position x search volume. */
@@ -810,20 +799,23 @@ th.rk-vs-pos.own {
   fill-opacity: 0.85;
 }
 .rk-dot-top3 {
-  fill: var(--heat-top3);
+  fill: var(--viz-rank-1);
 }
 .rk-dot-top10 {
-  fill: color-mix(in srgb, var(--teal) 65%, var(--surface));
+  fill: var(--viz-rank-2);
 }
 .rk-dot-top20 {
-  fill: color-mix(in srgb, var(--amber) 75%, var(--surface));
+  fill: var(--viz-rank-3);
 }
-.rk-dot-top50,
+.rk-dot-top50 {
+  fill: var(--viz-rank-4);
+}
 .rk-dot-top100 {
-  fill: color-mix(in srgb, var(--sub) 55%, var(--surface));
+  fill: var(--viz-rank-5);
 }
-.rk-dot-notFound {
-  fill: color-mix(in srgb, var(--red) 70%, var(--surface));
+.rk-scatter circle.rk-dot-notFound {
+  fill: var(--viz-rank-none);
+  stroke: var(--viz-rank-none-line);
 }
 .rk-scatter-foot {
   display: flex;
@@ -847,44 +839,45 @@ th.rk-vs-pos.own {
   background: color-mix(in srgb, var(--line) 70%, transparent);
 }
 .rk-bar .ahead {
-  fill: color-mix(in srgb, var(--red) 55%, var(--surface));
+  fill: var(--viz-bad);
 }
 .rk-bar .behind,
 .rk-bar .shared {
-  fill: var(--teal);
+  fill: var(--viz-good);
 }
 .rk-bar .heat-top3 {
-  fill: var(--heat-top3);
+  fill: var(--viz-rank-1);
 }
 .rk-bar .heat-top10 {
-  fill: var(--heat-top10);
+  fill: var(--viz-rank-2);
 }
 .rk-bar .heat-top20 {
-  fill: var(--heat-top20);
+  fill: var(--viz-rank-3);
 }
 .rk-bar .heat-top50 {
-  fill: var(--heat-top100);
+  fill: var(--viz-rank-4);
 }
 .rk-bar .heat-notFound {
-  fill: var(--heat-notFound);
+  fill: var(--viz-rank-none);
+  stroke: var(--viz-rank-none-line);
 }
 .rk-bar .owner-own {
-  fill: var(--teal);
+  fill: var(--viz-self);
 }
 .rk-bar .owner-competitor {
-  fill: color-mix(in srgb, var(--red) 55%, var(--surface));
+  fill: var(--viz-rival-1);
 }
 .rk-bar .owner-other {
-  fill: color-mix(in srgb, var(--purple) 45%, var(--surface));
+  fill: var(--viz-muted);
 }
 .rk-bar .owner-unknown {
-  fill: var(--heat-top50);
+  fill: var(--viz-unknown);
 }
 .rk-key.ahead {
-  background: color-mix(in srgb, var(--red) 55%, var(--surface));
+  background: var(--viz-bad);
 }
 .rk-key.behind {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .rk-key {
   display: inline-block;
@@ -936,10 +929,10 @@ th.rk-vs-pos.own {
   font-size: 0.85rem;
 }
 .rk-ahead-bar b.ahead {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .rk-ahead-bar b.behind {
-  color: var(--teal);
+  color: var(--viz-good-text);
   text-align: end;
 }
 .rk-found-table table {
@@ -1016,10 +1009,10 @@ th.rk-vs-pos.own {
 }
 /* The ranking page changed against the measurement before. */
 .rk-heat-cell.switched {
-  background-image: linear-gradient(225deg, var(--amber) 0 6px, transparent 6px);
+  background-image: linear-gradient(225deg, var(--viz-warn) 0 6px, transparent 6px);
 }
 .rk-heat-legend i.heat-switched {
-  background: linear-gradient(225deg, var(--amber) 0 5px, var(--heat-top50) 5px);
+  background: linear-gradient(225deg, var(--viz-warn) 0 5px, var(--viz-rank-4) 5px);
 }
 .rk-best {
   display: inline-flex;
@@ -1035,10 +1028,10 @@ th.rk-vs-pos.own {
   border-radius: 3px;
 }
 .rk-key.url-1 {
-  background: var(--teal);
+  background: var(--viz-source-rankings);
 }
 .rk-key.url-2 {
-  background: var(--blue);
+  background: var(--viz-source-rankings-2);
 }
 .rk-matrix-head {
   gap: 12px;
@@ -1144,16 +1137,16 @@ th.rk-vs-pos.own {
   display: flex;
 }
 .owner-own {
-  background: var(--teal);
+  background: var(--viz-self);
 }
 .owner-competitor {
-  background: color-mix(in srgb, var(--red) 55%, var(--surface));
+  background: var(--viz-rival-1);
 }
 .owner-other {
-  background: color-mix(in srgb, var(--purple) 45%, var(--surface));
+  background: var(--viz-muted);
 }
 .owner-unknown {
-  background: var(--heat-top50);
+  background: var(--viz-unknown);
 }
 .rk-owner-keys {
   display: flex;
@@ -1212,8 +1205,8 @@ th.rk-vs-pos.own {
 }
 .rk-feature-chip.own {
   border-color: transparent;
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
   font-weight: 600;
 }
 .rk-feature-chip.own svg {
@@ -1221,13 +1214,13 @@ th.rk-vs-pos.own {
 }
 .rk-feature-chip.added {
   border-color: transparent;
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-up-soft);
+  color: var(--viz-up-text);
 }
 .rk-feature-chip.removed {
   border-color: transparent;
-  background: var(--red-bg);
-  color: var(--red);
+  background: var(--viz-down-soft);
+  color: var(--viz-down-text);
 }
 /* Search results table: the keyword and the features share the width. */
 .rk-serp-table {
@@ -1366,9 +1359,9 @@ th.rk-vs-pos.own {
   max-width: 11rem;
   padding: 2px 8px;
   gap: 6px;
-  border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--viz-warn) 45%, var(--line));
   border-radius: 999px;
-  background: color-mix(in srgb, var(--amber) 10%, var(--surface));
+  background: color-mix(in srgb, var(--viz-warn) 10%, var(--surface));
   font-size: 0.8rem;
 }
 .rk .btn.rk-chip bdi {
@@ -1492,43 +1485,43 @@ dialog:has(.rk-conflict-list) {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.rk-dist-count.heat-top3 {
-  fill: white;
-}
-:root[data-theme='dark'] .rk-dist-count.heat-top3 {
-  fill: var(--bg);
+.rk-dist-count:is(.heat-top3, .heat-top10, .heat-top20, .heat-top50) {
+  fill: var(--viz-ink);
 }
 .rk-dist-bar.heat-top3,
 .rk-flow.heat-top3 {
-  fill: var(--heat-top3);
+  fill: var(--viz-rank-1);
 }
 .rk-dist-bar.heat-top10,
 .rk-flow.heat-top10 {
-  fill: var(--heat-top10);
+  fill: var(--viz-rank-2);
 }
 .rk-dist-bar.heat-top20,
 .rk-flow.heat-top20 {
-  fill: var(--heat-top20);
+  fill: var(--viz-rank-3);
 }
 .rk-dist-bar.heat-top50,
 .rk-flow.heat-top50 {
-  fill: var(--heat-top100);
+  fill: var(--viz-rank-4);
 }
 .rk-dist-bar.heat-notFound,
 .rk-flow.heat-notFound {
-  fill: var(--heat-notFound);
+  fill: var(--viz-rank-none);
+  stroke: var(--viz-rank-none-line);
 }
 .rk-dist-bar.heat-none,
 .rk-flow.heat-none {
-  fill: color-mix(in srgb, var(--line) 70%, var(--surface));
+  fill: color-mix(in srgb, var(--viz-rank-unmeasured) 28%, var(--surface));
 }
 svg .heat-top3,
 svg .heat-top10,
 svg .heat-top20,
 svg .heat-top50,
+svg .heat-top100,
 svg .heat-notFound,
 svg .heat-none {
   background: none;
+  box-shadow: none;
 }
 .rk-dist-tip,
 .rk-scatter-tip {
@@ -1633,19 +1626,19 @@ svg .heat-none {
   stroke-width: 6;
 }
 .rk-ring-part.heat-top3 {
-  stroke: var(--heat-top3);
+  stroke: var(--viz-rank-1);
 }
 .rk-ring-part.heat-top10 {
-  stroke: var(--heat-top10);
+  stroke: var(--viz-rank-2);
 }
 .rk-ring-part.heat-top20 {
-  stroke: var(--heat-top20);
+  stroke: var(--viz-rank-3);
 }
 .rk-ring-part.heat-top50 {
-  stroke: var(--heat-top100);
+  stroke: var(--viz-rank-4);
 }
 .rk-ring-part.heat-notFound {
-  stroke: var(--heat-notFound);
+  stroke: var(--viz-rank-none-line);
 }
 .rk-ring-total {
   position: absolute;
@@ -2026,10 +2019,10 @@ svg .heat-none {
   box-shadow: 0 0 0 2px var(--surface);
 }
 .rk-runs-dot.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .rk-runs-dot.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 dialog:has(.rk-runs) {
   width: min(1000px, calc(100vw - 28px));

@@ -110,6 +110,7 @@ export const analyticsMessages = {
   msLiveWindow: ['Aufrufe in den letzten 30 Minuten', 'Views in the last 30 minutes'],
   msLatestViews: ['Letzte Besuche', 'Recent visits'],
   msUnavailable: ['Nicht messbar', 'Not measurable'],
+  msNotDelivered: ['Noch nicht geliefert', 'Not delivered yet'],
   msSpeed: ['Ladezeit bei echten Besuchern', 'Loading time for real visitors'],
   msSpeedLCP: ['Laden', 'Loading'],
   msSpeedINP: ['Reaktion', 'Responsiveness'],

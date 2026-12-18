@@ -24,7 +24,7 @@ import type {
 import type { Destination } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
 import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
-import { batch, dayName, dayMs, dashboardWindows } from './periods.ts'
+import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
 
 export const SEARCH_ROW_PAGE_LIMIT = 25_000
 export const SEARCH_ROW_MAX_ROWS = 50_000
@@ -190,10 +190,18 @@ function safeText(value: string | undefined, secret: string, length: number) {
     return null
   return text
 }
-function period(now: number) {
-  const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
-  return dashboardWindows(last, 30)
+// Search Console delivers final days about three days late, in Pacific days.
+const finalDay = (now: number) => dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
+// A report ends yesterday like every other source. Days after the final day are
+// not delivered yet: the requests end there and the previous window is read over
+// the same number of days, so both stay comparable.
+function deliveredPart(window: Window, current: Window, through: string): Window {
+  if (through >= current.to) return window
+  const days = (Date.parse(through) - Date.parse(current.from)) / dayMs
+  return { from: window.from, to: dayName(Date.parse(window.from) + days * dayMs) }
 }
+const measured = ({ period, availableTo }: { period: Window; availableTo?: string | undefined }) =>
+  availableTo ? { from: period.from, to: availableTo } : period
 // Google keeps 16 calendar months. That is its own limit, not a period of ours.
 function historyStart(now: number) {
   const end = new Date(Date.parse(pacificDay(now)) + dayMs)
@@ -202,7 +210,8 @@ function historyStart(now: number) {
   return dayName(Date.UTC(end.getUTCFullYear(), month, Math.min(last, end.getUTCDate())))
 }
 export function searchRowWindows(span: SearchRowSpan, now: number) {
-  const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
+  // The row import stores exactly the days it read: it ends on the final day.
+  const last = finalDay(now)
   const windows = dashboardWindows(last, span)
   const earliest = historyStart(now)
   const clipped = windows.current.from < earliest
@@ -498,14 +507,20 @@ export function searchConsole(accessToken: string, send: Transport) {
         .sort((a, b) => a.date.localeCompare(b.date))
       return { period: range, values: metrics(total), days }
     }
-    async function periods(current: Window, previous: Window | null) {
-      const a = await series(current)
+    async function periods(current: Window, previous: Window | null, through: string) {
+      if (through < current.from) throw new ProviderError('empty')
+      const read = async (window: Window) => {
+        const part = deliveredPart(window, current, through)
+        const data = await series(part)
+        return data && part.to < window.to ? { ...data, period: window, availableTo: part.to } : data
+      }
+      const a = await read(current)
       if (!a) throw new ProviderError('empty')
       const b = !previous
         ? null
         : detail
-          ? await series(previous)
-          : await optional('previous', () => series(previous))
+          ? await read(previous)
+          : await optional('previous', () => read(previous))
       return { current: a, previous: b }
     }
     return { query, byDay, periods, detail, domain, optional, limited, unavailable }
@@ -529,6 +544,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     const data = await source.periods(
       clipped ? { from: earliest, to: through } : windows.current,
       span >= 365 || windows.previous.from < earliest ? null : windows.previous,
+      through < finalDay(now) ? through : finalDay(now),
     )
     const current = clipped
       ? { ...data.current, period: windows.current, availableFrom: earliest }
@@ -543,9 +559,14 @@ export function searchConsole(accessToken: string, send: Transport) {
 
   async function report(target: string, website: string, now: number): Promise<GoogleReport> {
     const source = await measurements(target, website, 'report')
-    const { current, previous } = period(now)
-    const data = await source.periods(current, previous)
-    const breakdown = await sections(target, source, data, previous)
+    const { current, previous } = dashboardWindows(lastDay(now), 30)
+    const data = await source.periods(current, previous, finalDay(now))
+    const breakdown = await sections(
+      target,
+      source,
+      data,
+      deliveredPart(previous, current, finalDay(now)),
+    )
     const sitemaps = await readSitemaps(target, source.domain).catch(() => null)
     return { kind: 'search', ...data, ...breakdown, sitemaps }
   }
@@ -554,9 +575,9 @@ export function searchConsole(accessToken: string, send: Transport) {
     target: string,
     { query, byDay, domain, optional, limited, unavailable }: Awaited<ReturnType<typeof measurements>>,
     { current: a, previous: b }: Pick<GoogleReport, 'current' | 'previous'>,
-    previousTypeWindow = b?.period,
+    previousTypeWindow = b ? measured(b) : undefined,
   ): Promise<Omit<GoogleReport, 'kind' | 'current' | 'previous' | 'sitemaps'>> {
-    const current = a.period
+    const current = measured(a)
     const groups: GoogleReport['groups'] = {}
     const breakdown = async (range: Window, group: Exclude<SearchGroup, 'type'>) => {
       const rows = await query(range, group === 'appearance' ? 'searchAppearance' : group)
@@ -580,7 +601,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     await batch(['query', 'page', 'country', 'device', 'appearance'] as const, 2, async (group) => {
       const rows = await optional(group, () => breakdown(current, group))
       if (!rows) return
-      const prior = b && rows.size ? await optional(group, () => breakdown(b.period, group)) : null
+      const prior = b && rows.size ? await optional(group, () => breakdown(measured(b), group)) : null
       groups[group] = [...rows].map(([name, value]) => ({
         name,
         ...value,
@@ -605,7 +626,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     const queryPages: GoogleReport['queryPages'] = []
     const latest = await optional('queryPage', () => pairs(current))
     if (latest) {
-      const prior = b && latest.size ? await optional('queryPage', () => pairs(b.period)) : null
+      const prior = b && latest.size ? await optional('queryPage', () => pairs(measured(b))) : null
       let budget = 1024 * 1024
       for (const [key, value] of latest) {
         const reference = prior?.get(key)

@@ -256,7 +256,7 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   app.route('/', sharedReportRoutes(services))
-  app.route('/', publicReportRoutes(services))
+  app.route('/', publicReportRoutes(services, origin))
   app.route('/', addressRoutes(services))
   app.route('/', accountRoutes(services, Boolean(demo)))
   app.route('/', auditRoutes(services))

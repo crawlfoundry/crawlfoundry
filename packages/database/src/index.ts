@@ -46,6 +46,7 @@ export * as measurementReader from './measurement-reader.ts'
 export * as installation from './installation.ts'
 export * as addresses from './addresses.ts'
 export * as reportLinks from './report-links.ts'
+export * as reportDelivery from './report-delivery.ts'
 
 export { readBalance, readFunds } from './funds.ts'
 export { monthlyUsage } from './billing-report.ts'

@@ -214,6 +214,9 @@ await test('organization metrics show saved windows at once and load a missing w
   const metrics = () => tabs.locator('.cu-values strong').allTextContents()
   const period = periodPicker(page)
   const loads = periodLoads(page)
+  // The browser shares the day of the fixture's providers. On a later day the source
+  // reports would be due for their own fetch.
+  await page.clock.install({ time: google.providers.now?.() ?? Date.now() })
   await page.goto(site.origin + '/#/org?org=' + site.fixture.org)
   await page.reload()
   await root.locator('.cu-table').getByText('1:15').waitFor()
@@ -263,5 +266,16 @@ await test('organization metrics show saved windows at once and load a missing w
   await tabs.getByText('6', { exact: true }).waitFor()
   assert.deepEqual((await metrics()).slice(0, 4), ['1', '6', '–', '–'])
   assert.doesNotMatch(await root.innerText(), /Beispiele|alpenrad|4,7/)
+  // Two days later the remaining source report ends before yesterday: it is fetched
+  // once on its own. A fetch that brings no newer day is not asked for again.
+  requests.length = 0
+  await page.clock.setSystemTime((google.providers.now?.() ?? Date.now()) + 2 * 86400000)
+  await page.reload()
+  await root.locator('.cu-table').waitFor()
+  const updates = () => requests.filter((route) => route.endsWith('/sources/update')).length
+  for (let i = 0; i < 100 && updates() < 1; i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(updates(), 1)
+  await new Promise((r) => setTimeout(r, 5000))
+  assert.equal(updates(), 1)
   p.clean()
 })

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Notice } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { useDocuments } from './documents.tsx'
+import { useBrowse, useDocuments } from './documents.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import { periodStart } from './period.ts'
@@ -11,7 +11,8 @@ import { matchesComparison, overlaps } from './domains-data.ts'
 import { deadline, visibleWork } from './action-data.ts'
 import { useDeadlines } from './evidence.tsx'
 import { usePackages } from './use-packages.ts'
-import type { Readings } from './reports-data.ts'
+import { reportWindow, type Readings } from './reports-data.ts'
+import { useRankDepth } from './reports-rankings.ts'
 
 export function useReportReadings() {
   const { t, site, client, search } = usePage()
@@ -26,6 +27,18 @@ export function useReportReadings() {
   const keywords = useSiteQuery(
     ['library', tracked],
     (signal) => client.library(tracked, signal),
+    site.modules?.includes('keywords') ?? false,
+  )
+  const band = {
+    tracked: true,
+    positionBand: 'pos11_20',
+    order: 'position',
+    desc: false,
+    page: 1,
+  } as const
+  const near = useSiteQuery(
+    ['library', band],
+    (signal) => client.library(band, signal),
     site.modules?.includes('keywords') ?? false,
   )
   const visibility = useSiteQuery(
@@ -73,16 +86,29 @@ export function useReportReadings() {
     },
     !!rival,
   )
+  const rankDepth = useRankDepth(reportWindow({ span, readAt: now }), now)
+  const area = useBrowse(
+    { kind: 'areaMeasurement', page: 1 },
+    site.modules?.includes('keywords') ?? false,
+  )
+  const local = area.isError
+    ? undefined
+    : (area.data?.items ?? []).flatMap((item) =>
+        item.workspaceId === site.workspaceId && item.area ? [item.area] : [],
+      )
   const readings: Readings = {
     work: work.isError ? undefined : visibleWork(work.data ?? [], expiredThrough),
     monitoring: monitoring.reading,
     googleSearch: googleSearch.reading,
     keywords: keywords.isError ? undefined : keywords.data,
+    near: near.isError || near.data?.workspaceId !== site.workspaceId ? undefined : near.data,
     readAt: now,
     span,
     visibility: visibility.isError ? undefined : visibility.data,
     links: links.isSuccess ? (links.data ?? undefined) : undefined,
     rival: !comparison.isError && rival ? (comparison.data ?? undefined) : undefined,
+    rankDepth: rankDepth.value,
+    local,
   }
   const sources = [
     { query: work, label: t('rpWork') },

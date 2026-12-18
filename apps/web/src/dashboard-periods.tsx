@@ -1,13 +1,14 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { PeriodResult } from '@crawlfoundry/contracts/sources'
 import { useQueries } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { workspaceApi, errorLabel, RequestError } from './api.ts'
 import type { Page } from './context.ts'
 import { type Period, type Source, type SavedReadings } from './dashboard-data.ts'
 import { targetsFor, type Target } from './dashboard-period-data.ts'
 import type { Label } from './messages.ts'
 import { sourceIssue } from './source-info.tsx'
+import { useSourceRenewal } from './source-renewal.ts'
 import { needsFetch } from './window-report-data.ts'
 
 type Board = Pick<Page, 't' | 'generation' | 'data' | 'feed'>
@@ -33,6 +34,8 @@ const identity = (target: Target) =>
 // background, like the period of the website overview. Nothing here costs money.
 export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], period: Period) {
   const targets = targetsFor(sites, period)
+  // A source report that ends on an older day than yesterday is fetched again first.
+  const renewing = useSourceRenewal(page, sites)
   const saved = targets.filter((t) => t.at !== undefined)
   const queries = useQueries({
     queries: saved.map((target) => {
@@ -64,19 +67,31 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
         },
         retry: false,
         gcTime: 0,
+        // Any change on the website reads its stored report again. The figures of the
+        // same report stay in place meanwhile, without a blink or a loading mark.
+        placeholderData: (previous: PeriodResult | undefined) =>
+          previous?.workspaceId === site.workspaceId &&
+          previous.feature === request.feature &&
+          previous.span === request.span
+            ? previous
+            : undefined,
       }
     }),
   })
   const readings = new Map<string, SavedReadings>()
   const reading = new Set<string>()
   const results = new Map<Target, PeriodResult>()
+  const unsettled = new Set<string>()
   saved.forEach((target, i) => {
     const query = queries[i]
     if (!query?.data) {
       if (!query?.isError) reading.add(identity(target))
       return
     }
-    results.set(target, query.data)
+    // Figures of the read before stay visible, but only a finished read decides
+    // whether the report is due. Until then the target waits.
+    if (query.isPlaceholderData) unsettled.add(identity(target))
+    else results.set(target, query.data)
     const id = target.site.workspaceId
     const row = readings.get(id) ?? {}
     if (target.exact) row[target.field] = query.data
@@ -89,7 +104,8 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
   // Only the report of the chosen step is loaded, only where the viewer may and the
   // stored state asks for it.
   const due = targets.filter((target) => {
-    if (!target.exact || !target.canRefresh || reading.has(identity(target))) return false
+    const id = identity(target)
+    if (!target.exact || !target.canRefresh || reading.has(id) || unsettled.has(id)) return false
     const result = results.get(target)
     return !result || needsFetch(result, target.through)
   })
@@ -168,19 +184,17 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
     }, 400)
     return () => clearTimeout(timer)
   }, [signature])
-  const status = useMemo(
-    () =>
-      (source: Source, ids: string[]): PeriodStatus => {
-        const visible = new Set(ids)
-        const scope = targets
-          .filter((t) => t.exact && t.field === source && visible.has(t.site.workspaceId))
-          .map(identity)
-        return {
-          loading: scope.some((id) => busy.has(id) || reading.has(id)),
-          problems: scope.flatMap((id) => problems.get(id) ?? []),
-        }
-      },
-    [signature, busy, problems, targets.length, reading.size],
-  )
+  function status(source: Source, ids: string[]): PeriodStatus {
+    const visible = new Set(ids)
+    const scope = targets
+      .filter((t) => t.exact && t.field === source && visible.has(t.site.workspaceId))
+      .map(identity)
+    return {
+      loading:
+        scope.some((id) => busy.has(id) || reading.has(id)) ||
+        (source !== 'a' && ids.some((id) => renewing(id, source))),
+      problems: scope.flatMap((id) => problems.get(id) ?? []),
+    }
+  }
   return { readings, status }
 }

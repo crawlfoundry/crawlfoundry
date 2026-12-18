@@ -365,6 +365,11 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
               series.availableFrom > to ||
               field === 'previous' ||
               data.previous !== null)) ||
+          // Days a source has not delivered yet end the series early, inside the window.
+          (series.availableTo !== undefined &&
+            (series.availableTo < from ||
+              series.availableTo >= to ||
+              series.days.some((row) => row.date > (series.availableTo ?? to)))) ||
           series.days.some(
             (row, i, days) =>
               row.date < from || row.date > to || (i > 0 && row.date <= (days[i - 1]?.date ?? '')),

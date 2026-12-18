@@ -1,39 +1,16 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import type { Provider, UpdateRequest } from '@crawlfoundry/contracts/sources'
 import { Button, Check, Dialog } from '@crawlfoundry/ui'
 import { useEffect, useRef, useState } from 'react'
 import { workspaceApi, errorLabel } from './api.ts'
 import { displayDate, type Page } from './context.ts'
 import type { Label } from './messages.ts'
 import { sourceName, sourceIssue } from './source-info.tsx'
+import { connections, type Renewal } from './source-renewal.ts'
 
 type Board = Pick<Page, 't' | 'locale' | 'data' | 'feed' | 'generation'>
-type Target = { site: WorkspaceOverview; request: UpdateRequest; provider: Provider }
+type Target = Renewal
 type Outcome = { label: Label; at?: number }
 const limit = 20
-function connections(sites: WorkspaceOverview[], source?: 'b' | 'g') {
-  const results: Target[] = []
-  for (const site of sites) {
-    for (const feature of ['monitoring', 'googleSearch'] as const) {
-      const traffic = feature === 'monitoring'
-      if ((source && source !== (traffic ? 'b' : 'g')) || !site.modules?.includes(feature)) continue
-      const data = traffic ? site.indicators?.traffic : site.indicators?.search
-      if (
-        !data?.management?.permitted ||
-        data.management.restored ||
-        !data.history?.canRefresh ||
-        !data.fetchedAt
-      )
-        continue
-      results.push({
-        site,
-        provider: data.management.provider,
-        request: { feature, key: data.history.key, fetchedAt: data.fetchedAt },
-      })
-    }
-  }
-  return results
-}
 const identity = ({ site, request }: Target) =>
   [site.workspaceId, site.accessRevision, request.key, request.fetchedAt].join('/')
 export function RefreshReports({

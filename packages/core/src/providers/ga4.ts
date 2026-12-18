@@ -20,6 +20,7 @@ import {
   ranking,
   type Windows,
   windowLength,
+  lastDay,
 } from './periods.ts'
 
 const admin = 'https://analyticsadmin.googleapis.com/v1beta'
@@ -335,7 +336,7 @@ export function ga4(accessToken: string, send: Transport) {
     return { kind: 'traffic' as const, current, previous }
   }
   async function report(target: string, website: string, now: number): Promise<TrafficReport> {
-    const { current, previous } = dashboardWindows(dayName(now), 30)
+    const { current, previous } = dashboardWindows(lastDay(now), 30)
     const {
       current: a,
       previous: b,
@@ -377,9 +378,16 @@ export function ga4(accessToken: string, send: Transport) {
         groups[key] = ranking(entries, before, a.values.visitors ?? 0)
       })
     }
-    const today = a.days.at(-1)
+    // The running day is no part of the report. Its own tile reads it separately.
+    const day = dayName(now)
+    const running = {
+      dateRanges: [dateRange({ from: day, to: day })],
+      metrics: totals.map((name) => ({ name })),
+    }
     const live = canReadLive
-      ? await realtime(target, ids, today ? valuesOf(today) : missing).catch(() => null)
+      ? await reports([running])
+          .then(([total]) => realtime(target, ids, values(rows(total, totals)[0])))
+          .catch(() => null)
       : null
     return {
       kind: 'traffic',
@@ -392,7 +400,4 @@ export function ga4(accessToken: string, send: Transport) {
     }
   }
   return { sites, report, history }
-}
-function valuesOf({ visitors, visits, views, bounce, duration }: AnalyticsValues) {
-  return { visitors, visits, views, bounce, duration }
 }

@@ -104,7 +104,7 @@ const decision = {
 }
 export const EditionParts = z.strictObject({
   modules: z.array(z.string().max(40)).max(20),
-  template: z.array(z.string().max(200)).max(15),
+  template: z.array(z.string().max(200)).max(20),
   keywords: z
     .strictObject({
       tracked: count,
@@ -267,10 +267,23 @@ export async function consumeEditions(
 }
 
 // Reading and storing share one transaction. A paused or ended schedule yields null.
+// Theme, depth and branding of the template (report_plan.sql). The composer validates them.
+export const EditionStyle = z.strictObject({
+  theme: z.unknown().optional(),
+  depth: z.unknown().optional(),
+  brand: z.unknown().optional(),
+})
+export type EditionStyle = z.infer<typeof EditionStyle>
 export function issueEdition(
   db: Database,
   delivery: string,
-  compose: (input: EditionInput, parts: EditionParts | null) => { title: string; body: Report } | null,
+  compose: (
+    input: EditionInput,
+    parts: EditionParts | null,
+    style: EditionStyle,
+  ) => { title: string; body: Report } | null,
+  // Sends a ready edition to the recipients of its schedule in the same transaction.
+  deliver?: (tx: Tx) => Promise<unknown>,
 ) {
   return db.process(async (tx) => {
     const result = await tx.execute(sql`SELECT app.report_edition_input(${delivery}) AS value`)
@@ -278,13 +291,17 @@ export function issueEdition(
     if (value === null || value === undefined) return 'same' as const
     const extra = await tx.execute(sql`SELECT app.report_edition_parts(${delivery}) AS value`)
     const parts = extra.rows[0]?.value
+    const look = await tx.execute(sql`SELECT app.report_edition_style(${delivery}) AS value`)
     const edition = compose(
       EditionInput.parse(value),
       parts === null || parts === undefined ? null : EditionParts.parse(parts),
+      EditionStyle.parse(look.rows[0]?.value ?? {}),
     )
     const stored = await tx.execute(
       sql`SELECT app.finish_report_edition(${delivery},${edition?.title ?? null},${edition ? JSON.stringify(edition.body) : null}::jsonb) AS result`,
     )
-    return z.enum(['ready', 'empty', 'skipped', 'same']).parse(stored.rows[0]?.result)
+    const state = z.enum(['ready', 'empty', 'skipped', 'same']).parse(stored.rows[0]?.result)
+    if (state === 'ready' && deliver) await deliver(tx)
+    return state
   })
 }

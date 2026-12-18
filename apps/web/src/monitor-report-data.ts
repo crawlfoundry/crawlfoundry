@@ -15,6 +15,11 @@ export function measuredWindow({ period, availableFrom }: Series) {
     : period
 }
 
+// A day after the last delivered one: open, to be named as such, never zero.
+export function undelivered({ availableTo }: Series, date: string) {
+  return !!availableTo && date > availableTo
+}
+
 export function days(series: Series) {
   const values = new Map(series.days.map((row) => [row.date, readings(row)]))
   const window = measuredWindow(series)

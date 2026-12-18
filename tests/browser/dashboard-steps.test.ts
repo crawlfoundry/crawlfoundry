@@ -111,6 +111,20 @@ await test('all six dashboard steps show stored figures in one layout and load a
   await settled()
   assert.equal(loads.length, 2)
   assert.equal(calls.length, loaded)
+  // Loading ends for good: half a minute later nothing was asked again, no mark turns.
+  // A stored report that the source refreshed after is not a new state to load.
+  const requests: string[] = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/sources/period') && req.postData()?.includes('"refresh":true'))
+      requests.push(req.url())
+  })
+  await period.choose(480)
+  await registry.getByText('1:15').waitFor()
+  await page.waitForTimeout(30000)
+  assert.deepEqual(requests, [])
+  assert.equal(await main.locator('[data-mark="loading"]').count(), 0)
+  assert.equal(loads.length, 2)
+  assert.equal(calls.length, loaded)
   await screens('dashboard-step-stored')
 
   // The organization page reads the same reports and keeps its head the same way.

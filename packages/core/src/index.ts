@@ -107,6 +107,7 @@ export * as pricing from './pricing.ts'
 export * as sharedReports from './shared-reports.ts'
 export * as addresses from './addresses.ts'
 export * as reportLinks from './report-links.ts'
+export * as reportDelivery from './report-delivery.ts'
 
 export { organizationService } from './organizations.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'

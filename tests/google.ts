@@ -101,6 +101,7 @@ export function googleFixture() {
       const input = z
         .object({
           dimensions: z.array(z.string()),
+          startDate: z.string().optional(),
           endDate: z.string(),
           type: z.string(),
           dimensionFilterGroups: z.array(
@@ -136,7 +137,8 @@ export function googleFixture() {
                 impressions: 0,
                 position: 0,
                 ctr: 0,
-              }))
+                // Search Console never answers with a day before the asked window.
+              })).filter((row) => !input.startDate || (row.keys[0] ?? '') >= input.startDate)
             : []),
           ...(input.dimensions.join() === 'query,page'
             ? [

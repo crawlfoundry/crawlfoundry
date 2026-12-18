@@ -1,3 +1,4 @@
+import { deliverEdition } from './report-delivery.ts'
 import { z } from 'zod'
 import { WorkspaceId, OrganizationId, Site } from '@crawlfoundry/contracts/access'
 import { SearchValue, searchSummary, type Window } from '@crawlfoundry/contracts/analytics'
@@ -453,7 +454,11 @@ function storedParts(input: Edition, parts: Parts | null) {
 // Compose one edition from stored aggregates. Nothing is fetched or purchased.
 // The template's standard sections decide selection and order. A selected
 // section without data keeps its place with a note. A switched-off module drops it.
-export function composeEdition(input: Edition, parts: Parts | null = null) {
+export function composeEdition(
+  input: Edition,
+  parts: Parts | null = null,
+  style: sharedReports.EditionStyle = {},
+) {
   const stored = storedParts(input, parts)
   const section = (value: Section | ReportPart | undefined) =>
     value && ('section' in value ? value.section : value)
@@ -485,6 +490,7 @@ export function composeEdition(input: Edition, parts: Parts | null = null) {
       kind: 'report',
       language: input.language,
       ...(input.layout && { layout: input.layout }),
+      ...editionStyle(style),
       period: input.period,
       intro: input.intro,
       sections,
@@ -492,8 +498,22 @@ export function composeEdition(input: Edition, parts: Parts | null = null) {
   }
 }
 
+// Only valid template values carry over, so an old template still issues editions.
+function editionStyle(style: sharedReports.EditionStyle) {
+  const theme = Report.shape.theme.safeParse(style.theme)
+  const depth = Report.shape.depth.safeParse(style.depth)
+  const brand = Report.shape.brand.safeParse(style.brand)
+  return {
+    ...(theme.success && theme.data && { theme: theme.data }),
+    ...(depth.success && depth.data && { depth: depth.data }),
+    ...(brand.success && brand.data && { brand: brand.data }),
+  }
+}
+
 export const issueEditions = (db: Database) => sharedReports.dispatchEditions(db)
 export const processEdition = (db: Database, delivery: string) =>
-  sharedReports.issueEdition(db, delivery, composeEdition)
+  sharedReports.issueEdition(db, delivery, composeEdition, (tx) =>
+    deliverEdition(tx, db.queue, delivery),
+  )
 export const consumeEditions = (db: Database, signal: AbortSignal) =>
   sharedReports.consumeEditions(db, signal, (delivery) => processEdition(db, delivery))

@@ -248,13 +248,18 @@ await test('GSC scopes every total and breakdown to one host and compares final 
   })
   const snapshot = GoogleReport.parse(await provider.report(grant, domain, now))
   const { current, previous, groups } = snapshot
-  assert.deepEqual(current.period, { from: '2026-02-11', to: '2026-03-12' })
-  assert.deepEqual(previous?.period, { from: '2026-01-12', to: '2026-02-10' })
+  // The window ends yesterday (UTC) like every source. Final days end three Pacific
+  // days back: later days are not delivered yet, and the window before is read over
+  // the same 27 days.
+  assert.deepEqual(current.period, { from: '2026-02-14', to: '2026-03-15' })
+  assert.equal(current.availableTo, '2026-03-12')
+  assert.deepEqual(previous?.period, { from: '2026-01-15', to: '2026-02-13' })
+  assert.equal(previous?.availableTo, '2026-02-10')
   assert.deepEqual(current.values, values(24))
   assert.deepEqual(previous?.values, values(9))
   assert.deepEqual(current.days, [
     { date: current.period.from, ...values(5, 12, null) },
-    { date: current.period.to, ...values(0, 0, null) },
+    { date: '2026-03-12', ...values(0, 0, null) },
   ])
   assert.equal(snapshot.partial, true)
   assert.deepEqual(snapshot.sitemaps, [])
@@ -314,10 +319,39 @@ await test('GSC scopes every total and breakdown to one host and compares final 
 })
 
 await test('GSC uses the same 30 days for both the native report and its stored trend', async () => {
-  for (const [at, from, to, previousFrom, previousTo, length] of [
-    ['2027-01-03', '2026-12-02', '2026-12-31', '2026-11-02', '2026-12-01', 30],
-    ['2024-03-03', '2024-01-31', '2024-02-29', '2024-01-01', '2024-01-30', 30],
-    ['2026-04-02', '2026-03-01', '2026-03-30', '2026-01-30', '2026-02-28', 30],
+  // Read at noon UTC: the window ends yesterday, Search Console has delivered up to
+  // three Pacific days back. Both windows are read over the same 28 delivered days.
+  for (const [at, from, to, delivered, previousFrom, previousTo, previousDelivered, length] of [
+    [
+      '2027-01-03',
+      '2026-12-04',
+      '2027-01-02',
+      '2026-12-31',
+      '2026-11-04',
+      '2026-12-03',
+      '2026-12-01',
+      28,
+    ],
+    [
+      '2024-03-03',
+      '2024-02-02',
+      '2024-03-02',
+      '2024-02-29',
+      '2024-01-03',
+      '2024-02-01',
+      '2024-01-30',
+      28,
+    ],
+    [
+      '2026-04-02',
+      '2026-03-03',
+      '2026-04-01',
+      '2026-03-30',
+      '2026-02-01',
+      '2026-03-02',
+      '2026-02-28',
+      28,
+    ],
   ] as const) {
     const instant = Date.parse(at + 'T12:00:00Z')
     const { provider, calls } = stub((item) => {
@@ -329,7 +363,9 @@ await test('GSC uses the same 30 days for both the native report and its stored 
     const report = GoogleReport.parse(await provider.report(grant, domain, instant))
     const stored = PeriodSeries.parse(await provider.history(grant, domain, to, 30, instant))
     assert.deepEqual(report.current.period, { from, to })
+    assert.equal(report.current.availableTo, delivered)
     assert.deepEqual(report.previous?.period, { from: previousFrom, to: previousTo })
+    assert.equal(report.previous?.availableTo, previousDelivered)
     assert.deepEqual(stored.current, report.current)
     assert.deepEqual(stored.previous, report.previous)
     const queries = calls.filter((item) => item.body).map(queryOf)
@@ -344,7 +380,9 @@ await test('GSC uses the same 30 days for both the native report and its stored 
       if (q.dimensions.join() === 'date') assert.equal(q.rowLimit, length)
       assert.deepEqual(
         { from: q.startDate, to: q.endDate },
-        q.endDate === to ? report.current.period : report.previous?.period,
+        q.endDate === delivered
+          ? { from, to: delivered }
+          : { from: previousFrom, to: previousDelivered },
       )
     }
   }

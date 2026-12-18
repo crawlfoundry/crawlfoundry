@@ -3,7 +3,9 @@ import { z } from 'zod'
 import { ProviderResponse, type ProviderRequest, type Transport } from '@crawlfoundry/core/providers'
 
 // Simulated provider protocols shared by API and browser tests.
-const now = Date.parse('2026-04-30T12:00:00Z')
+const now = Date.parse('2026-05-01T12:00:00Z')
+// Reports end yesterday, the last complete day.
+const last = '2026-04-30'
 const token = 'secret-test-token'
 const account = '0123456789abcdef'.repeat(2)
 const host = 'garten.example'
@@ -37,7 +39,7 @@ function matomoResponse(request: ProviderRequest, moved: boolean) {
     assert.equal(input.get('idSite'), '17')
     assert.equal(input.get('segment'), 'pageUrl=^https://' + host + '/,pageUrl=^http://' + host + '/')
     const end = input.get('date')?.split(',')[1] ?? ''
-    const prior = !!end && end < '2026-04-30'
+    const prior = !!end && end < last
     const values = {
       nb_visits: '4',
       nb_pageviews: 8,
@@ -120,7 +122,7 @@ function plausibleResponse(request: ProviderRequest, moved: boolean) {
   assert.equal(payload.site_id, host)
   assert.deepEqual(payload.filters, [['is', 'event:hostname', [host]]])
   const end = payload.date_range[1] ?? ''
-  const prior = !!end && end < '2026-04-30'
+  const prior = !!end && end < last
   const dimension = payload.dimensions?.[0]
   const totals = [prior ? 2 : 3, 4, 8, 25, 75]
   const group = (value: string) => ({ dimensions: [value], metrics: [prior ? 1 : 2] })
@@ -173,16 +175,20 @@ function cloudflareResponse(request: ProviderRequest, moved: boolean) {
     if (query.includes('hosts:')) return { hosts: [entry(moved ? sibling : host, 8)] }
     if (query.includes('totals:')) {
       const start = /datetime_geq:"([0-9-]+)T/.exec(query)?.[1] ?? ''
-      assert.ok(query.includes('datetime_lt:"' + end + 'T12:00:00Z"'))
-      assert.ok(
-        query.includes('limit:' + (1 + (Date.parse(end) - Date.parse(start)) / 86400000) + ',filter:'),
-      )
+      // Whole days: the filter ends at midnight after the last day of the window.
+      assert.ok(query.includes('datetime_lt:"' + end + 'T00:00:00Z"'))
+      assert.ok(query.includes('limit:' + (Date.parse(end) - Date.parse(start)) / 86400000 + ',filter:'))
+      const day = new Date(Date.parse(end) - 86400000).toISOString().slice(0, 10)
       return {
         totals: [metrics],
-        daily: [{ ...metrics, dimensions: { value: end } }],
+        daily: [{ ...metrics, dimensions: { value: day } }],
       }
     }
-    if (query.includes('recent:')) return { recent: [{ count: 3 }], pages: [entry(path, 3)] }
+    if (query.includes('recent:')) {
+      // The running day has its own read, up to the moment of the request.
+      assert.match(query, /day:\w+\(limit:1,filter:\{AND:\[\{datetime_geq:"[0-9-]+T00:00:00Z"/)
+      return { recent: [{ count: 3 }], day: [metrics], pages: [entry(path, 3)] }
+    }
     assert.ok(query.includes('page:'))
     return {
       page: [

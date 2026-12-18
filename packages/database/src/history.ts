@@ -281,6 +281,10 @@ export const files = [
   'competitor_pool.sql',
   'keyword_stages.sql',
   'period_days.sql',
+  'source_window_end.sql',
+  'report_chapters.sql',
+  'report_delivery.sql',
+  'report_plan.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49
