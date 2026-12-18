@@ -665,7 +665,7 @@ await test('Google authorization is single-use, scoped and separate from the web
       assert.equal(result.issue, null)
       assert.ok(result.series?.kind === 'traffic')
       assert.equal(result.series.current.values.visitors, 16)
-      assert.equal(result.series.current.days.length, 488)
+      assert.equal(result.series.current.days.length, 480)
       assert.equal(result.series.current.days[0]?.visitors, null)
       assert.equal(calls.slice(before).filter((path) => path.endsWith(':batchRunReports')).length, 1)
       assert.equal(calls.slice(before).filter((path) => path.endsWith(':runRealtimeReport')).length, 0)

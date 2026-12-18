@@ -7,7 +7,8 @@ import {
 } from '@crawlfoundry/contracts/documents'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import type { Search } from './context.ts'
-import { periodStart } from './period.ts'
+import { dashboardStart } from '@crawlfoundry/contracts/monitoring'
+import { selectedSpan } from './period.ts'
 
 export type LinkPeriod = NonNullable<Search['zeit']>
 
@@ -16,7 +17,11 @@ export function linkContext({ zeit, kwMarket, kwLanguage, kwDevice, kwLocation }
 }
 
 export function linkStart(date: string, period: LinkPeriod) {
-  return new Date(periodStart(period, Date.parse(date))).toISOString().slice(0, 10)
+  // A saved list is its own last day: the window ends on the list date.
+  const span = selectedSpan(period)
+  return span
+    ? new Date(dashboardStart(Date.parse(date), span)).toISOString().slice(0, 10)
+    : '1970-01-01'
 }
 
 export type LinkScope = 'domain' | 'host' | 'directory' | 'page'

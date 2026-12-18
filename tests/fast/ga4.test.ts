@@ -39,8 +39,8 @@ function report(input: Query) {
   if (dimension === 'date')
     return {
       rows: day
-        ? [row([16, 17, 28, 0, 0], '20260330'), row([11, 14, 25, null, null], '20260228')]
-        : [row([3], '20260227')],
+        ? [row([16, 17, 28, 0, 0], '20260330'), row([11, 14, 25, null, null], '20260301')]
+        : [row([3], '20260228')],
     }
   const values: Record<string, string[]> = {
     countryId: ['de'],
@@ -185,17 +185,17 @@ await test('GA4 checks properties beyond the first 200 and distinguishes denied 
   await assert.rejects(search(1001).sites(domain), { issue: 'quota' })
 })
 
-await test('GA4 clamps the monthly window to February and keeps groups and daily totals aligned', async () => {
+await test('GA4 reads 30 days and the 30 days before and keeps groups and daily totals aligned', async () => {
   const calls: ProviderRequest[] = []
   const value = TrafficReport.parse(await ga4(token, sample(calls)).report('42', domain, now))
   const { current, previous, live, groups } = value
-  assert.deepEqual(current.period, { from: '2026-02-28', to: '2026-03-30' })
-  assert.deepEqual(previous?.period, { from: '2026-01-28', to: '2026-02-27' })
+  assert.deepEqual(current.period, { from: '2026-03-01', to: '2026-03-30' })
+  assert.deepEqual(previous?.period, { from: '2026-01-30', to: '2026-02-28' })
   assert.deepEqual(current.values, { visitors: 20, visits: 31, views: 53, bounce: 40, duration: 47.5 })
   assert.equal(previous?.values.visitors, 10)
   assert.equal(previous?.days.at(-1)?.visitors, 3)
   assert.equal(previous?.days.at(-1)?.visits, null)
-  assert.equal(current.days.length, 31)
+  assert.equal(current.days.length, 30)
   assert.equal(current.days[0]?.visitors, 11)
   assert.equal(current.days[0]?.bounce, null)
   assert.equal(current.days[5]?.visitors, null)
@@ -220,12 +220,12 @@ await test('GA4 clamps the monthly window to February and keeps groups and daily
   assert.equal(groups.country?.[0]?.name, 'DE')
   assert.doesNotMatch(JSON.stringify(value), /credential|mail|account|secret|never|unrelated/)
   const requests = calls.filter((r) => r.url.endsWith(':batchRunReports')).map(batchRequests)
-  assert.equal(requests[0]?.[1]?.limit, '31')
-  assert.equal(requests[0]?.[3]?.limit, '31')
+  assert.equal(requests[0]?.[1]?.limit, '30')
+  assert.equal(requests[0]?.[3]?.limit, '30')
   for (const group of requests.slice(1).flat())
     assert.deepEqual(group.dateRanges, [
-      { name: 'current', startDate: '2026-02-28', endDate: '2026-03-30' },
-      { name: 'previous', startDate: '2026-01-28', endDate: '2026-02-27' },
+      { name: 'current', startDate: '2026-03-01', endDate: '2026-03-30' },
+      { name: 'previous', startDate: '2026-01-30', endDate: '2026-02-28' },
     ])
   assert.deepEqual(
     requests.map((batch) => batch.length),

@@ -1,49 +1,35 @@
 import type { ReactNode } from 'react'
 import { PeriodPicker } from '@crawlfoundry/ui'
-import { usePage } from './context.ts'
+import { usePage, type Search } from './context.ts'
 import type { Label, Translate } from './messages.ts'
-import { periodKind, periodStep, periodSteps, type PeriodKind, type PeriodStep } from './period.ts'
+import { defaultStep, periodStep, periodSteps, type PeriodStep } from './period.ts'
 import { rangeOptions } from './period-range.ts'
 
-// Stored source reports are saved by calendar month. Their pages say so until the
-// stored spans know 28 and 84 days.
-const months = [
-  undefined,
-  { label: 'dbShort1m', title: 'dbLong1m' },
-  { label: 'dbShort3m', title: 'dbLong3m' },
-] as const
-
-// The one period choice of a page head: six steps, the value stays in the address
-// (?period=28). `kind` says whether the page reads fixed days or stored months.
+// The one period choice of a page head: the six steps of every page, the value stays
+// in the address (?period=90).
 export function SpanPicker({
   t,
-  kind,
   value,
   change,
   label = 'prLabel',
 }: {
   t: Translate
-  kind: PeriodKind
-  value: string
+  value: Search['zeit']
   change: (span: PeriodStep) => void
   label?: Label
 }) {
-  const options = rangeOptions(t).map((option, index) => {
-    const month = kind === 'months' ? months[index] : undefined
-    return {
-      value: periodSteps[kind][index] ?? '7',
-      label: month ? t(month.label) : option.label,
-      title: month ? t(month.title) : option.title,
-    }
-  })
+  const options = rangeOptions(t).map((option, index) => ({
+    ...option,
+    value: periodSteps[index] ?? defaultStep,
+  }))
   return (
     <PeriodPicker<string>
       label={t(label)}
-      value={value}
+      value={periodStep(value) ?? defaultStep}
       options={options}
       shortFold
       change={(next) => {
-        const span = options.find((option) => option.value === next)?.value
+        const span = periodSteps.find((step) => step === next)
         if (span) change(span)
       }}
     />
@@ -66,13 +52,5 @@ export function useSitePeriod(): ReactNode {
   } else if (path === '/berichte') {
     if (search.entry !== 'new' && search.entry !== 'messung') return null
   } else if (!['/domain', '/gebiet', '/backlinks', '/domains'].includes(path)) return null
-  const kind = periodKind(path, search)
-  return (
-    <SpanPicker
-      t={t}
-      kind={kind}
-      value={periodStep(kind, search.zeit) ?? '30'}
-      change={(zeit) => go(path, { ...search, zeit })}
-    />
-  )
+  return <SpanPicker t={t} value={search.zeit} change={(zeit) => go(path, { ...search, zeit })} />
 }

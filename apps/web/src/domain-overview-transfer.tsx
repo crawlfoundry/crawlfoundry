@@ -96,6 +96,11 @@ export function KeywordTransfer({
             picks.clear()
             openSite(website, submitted.tracked ? '/rankings' : '/datenbank', {
               ...regionParams(submitted),
+              // Tracked terms open in the keyword tab of their device, desktop unless mobile.
+              ...(submitted.tracked && {
+                ansicht: 'keywords',
+                device: submitted.device === 'mobile' ? 'mobile' : undefined,
+              }),
               kwLocation: submitted.location ?? undefined,
               zeit: search.zeit ?? '30',
             })

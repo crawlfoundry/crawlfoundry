@@ -164,7 +164,7 @@ await test('domain drilldowns reuse saved rankings, keep exact URLs separate and
   await click('Sprache wechseln · EN')
   await page.getByRole('table', { name: 'Ranking pages' }).waitFor()
   await screens('domain-overview-pages-en-dark')
-  assert.match(page.url(), /zeit=7/)
+  assert.match(page.url(), /[?&]period=7(&|$)/)
   assert.deepEqual(actions, ['compare'])
   p.clean()
 })

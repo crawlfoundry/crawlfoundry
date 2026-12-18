@@ -74,7 +74,7 @@ Bei verbundener Search Console findest du den **Google-Index** im **Site Audit**
 
 Mit **Im Prüfverlauf dieser Website speichern** behältst du die letzten beiden Prüfungen für bis zu 200 URLs. Die Option ist anfangs ausgeschaltet. Gespeichert werden der Beginn des Abrufs, Statuscodes, der letzte Crawl und zur Website und Property passende kanonische URLs. Filtere nach Adresse, Status oder Änderungen, vergleiche zwei Prüfungen und exportiere die gefilterten Zeilen. Bei einem Fehler für eine einzelne URL bleibt der vorige Befund sichtbar. Scheitert ein Sammelabruf, bleibt der gesamte Verlauf unverändert. Nach dem Trennen, einem Wechsel der Property oder einer Wiederherstellung ist der Verlauf leer. Einzelprüfungen zeigen nur die ausgewählten URLs.
 
-Wähle im **Dashboard**, in der **Organisation** oder im Verlauf unter **Besucher** oder **Google-Suche** einen Zeitraum. Beim Öffnen siehst du die gespeicherten Werte. Wer die Website verwaltet, kann fehlende Verläufe für bis zu 16 Kalendermonate ausdrücklich abrufen. Im Dashboard gilt der Abruf für die angezeigte Auswahl. Die Daten bleiben der jeweiligen Website, Verbindung und Zeitspanne zugeordnet. Eine neuere Messung der Quelle kennzeichnet einen früheren Abruf als veraltet. Je nach Anbieter ist die verfügbare Historie kürzer oder es fehlt eine Vergleichsperiode.
+Wähle im **Dashboard**, in der **Organisation** oder im Verlauf unter **Besucher** oder **Google-Suche** einen Zeitraum. Beim Öffnen siehst du die gespeicherten Werte. Wer die Website verwaltet, kann fehlende Verläufe für bis zu 480 Tage ausdrücklich abrufen. Im Dashboard gilt der Abruf für die angezeigte Auswahl. Die Daten bleiben der jeweiligen Website, Verbindung und Zeitspanne zugeordnet. Eine neuere Messung der Quelle kennzeichnet einen früheren Abruf als veraltet. Je nach Anbieter ist die verfügbare Historie kürzer oder es fehlt eine Vergleichsperiode.
 
 Öffne unter **Google-Suche** eine Suchanfrage, eine Zielseite oder eine gemessene Kombination für den Einzelverlauf. Der Server prüft die Zeile im gespeicherten Bericht und filtert auf die genaue Website. Der Zeitraum am Diagramm verändert die separat datierten Listen, Felddaten und Ereignisse nicht. Ein Verbindungswechsel, die Entfernung der Quelle oder eine Wiederherstellung macht diese zusätzlichen Abrufe ungültig.
 
@@ -100,6 +100,7 @@ Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlF
 - [Positionsänderungen und Suchnachfrage](rank-trends.md) sowie [Merkmale der Suchergebnisse](rank-features.md) auswerten.
 - [So berechnet der Server Ranking-Übersichten, Tabellen und Wettbewerber](rankings-lesemodell.md).
 - [Ein Wettbewerber-Pool je Website für Rankings, Wettbewerbsanalyse und Keyword-Recherche](wettbewerber-pool.md).
+- [Eine Definition des Zeitraums für jede Seite und Quelle: sechs Stufen in festen Tagen](zeitraeume.md).
 - [Testguthaben aufladen](aufladung.md) und eine Erstattung in der lokalen Demo prüfen.
 - [Ranking-Zeitpläne](ranking-zeitplaene.md) erklärt Einzelprüfungen, automatische Termine, Enddaten und Obergrenzen.
 - [Gebietsmessung](gebietsmessung.md) vergleicht die Abdeckung nach Messpunkt und Gerät.

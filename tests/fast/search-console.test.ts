@@ -248,8 +248,8 @@ await test('GSC scopes every total and breakdown to one host and compares final 
   })
   const snapshot = GoogleReport.parse(await provider.report(grant, domain, now))
   const { current, previous, groups } = snapshot
-  assert.deepEqual(current.period, { from: '2026-02-13', to: '2026-03-12' })
-  assert.deepEqual(previous?.period, { from: '2026-01-16', to: '2026-02-12' })
+  assert.deepEqual(current.period, { from: '2026-02-11', to: '2026-03-12' })
+  assert.deepEqual(previous?.period, { from: '2026-01-12', to: '2026-02-10' })
   assert.deepEqual(current.values, values(24))
   assert.deepEqual(previous?.values, values(9))
   assert.deepEqual(current.days, [
@@ -313,11 +313,11 @@ await test('GSC scopes every total and breakdown to one host and compares final 
   }
 })
 
-await test('GSC uses one calendar month for both the native report and its stored trend', async () => {
+await test('GSC uses the same 30 days for both the native report and its stored trend', async () => {
   for (const [at, from, to, previousFrom, previousTo, length] of [
-    ['2027-01-03', '2026-12-01', '2026-12-31', '2026-10-31', '2026-11-30', 31],
-    ['2024-03-03', '2024-02-01', '2024-02-29', '2024-01-03', '2024-01-31', 29],
-    ['2026-04-02', '2026-02-28', '2026-03-30', '2026-01-28', '2026-02-27', 31],
+    ['2027-01-03', '2026-12-02', '2026-12-31', '2026-11-02', '2026-12-01', 30],
+    ['2024-03-03', '2024-01-31', '2024-02-29', '2024-01-01', '2024-01-30', 30],
+    ['2026-04-02', '2026-03-01', '2026-03-30', '2026-01-30', '2026-02-28', 30],
   ] as const) {
     const instant = Date.parse(at + 'T12:00:00Z')
     const { provider, calls } = stub((item) => {
@@ -356,7 +356,7 @@ await test('GSC preserves missing comparison, omitted days and unavailable sitem
     if (item.url.endsWith('/sitemaps')) throw new ProviderResponse(403)
     const q = queryOf(item)
     if (q.type === 'googleNews' || q.dimensions.length === 2) throw new ProviderResponse(400)
-    if (q.endDate === '2026-02-12' || q.dimensions[0] === 'date') return {}
+    if (q.endDate === '2026-02-10' || q.dimensions[0] === 'date') return {}
     if (q.dimensions[0] === 'page')
       return { rows: [prefix + 'plants', ...outsidePrefix].map((p) => ({ keys: [p], ...values(2) })) }
     return analytics(q)
@@ -599,7 +599,7 @@ await test('GSC rejects invalid totals, wrong aggregation and duplicate or out-o
     const { provider } = stub((item) => (item.url === sites ? catalog(grant) : broken))
     await assert.rejects(provider.report(grant, domain, now), { issue: 'invalid', message: 'invalid' })
   }
-  for (const keys of [['bad date'], ['2026-02-12'], ['2026-02-13', '2026-02-13']]) {
+  for (const keys of [['bad date'], ['2026-02-10'], ['2026-02-11', '2026-02-11']]) {
     const { provider } = stub((item) =>
       item.url === sites
         ? catalog(grant)
@@ -759,9 +759,9 @@ await test('long Search Console ranges stop at the current Pacific history bound
   const { calls, provider } = stub((item) =>
     item.url === sites ? catalog(grant) : analytics(queryOf(item), 300),
   )
-  const data = PeriodSeries.parse(await provider.history(grant, domain, '2026-03-12', 480, now))
+  const data = PeriodSeries.parse(await provider.history(grant, domain, '2026-03-05', 480, now))
   assert.equal(data.kind, 'search')
-  assert.equal(data.current.period.from, '2024-11-13')
+  assert.equal(data.current.period.from, '2024-11-11')
   assert.equal(data.current.availableFrom, '2024-11-16')
   assert.equal(data.previous, null)
   assert.equal(data.current.days.length, 2)
@@ -771,14 +771,14 @@ await test('long Search Console ranges stop at the current Pacific history bound
   // Shares by day start where Google's history starts, one value per day.
   assert.equal(data.breakdown.daily?.device?.from, '2024-11-16')
   assert.equal(data.breakdown.daily?.device?.parts[0]?.name, 'MOBILE')
-  assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks.length, 482)
+  assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks.length, 475)
   assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks.at(-1), 3)
   assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks[0], 5)
   assert.ok(data.breakdown.groups.type?.every((row) => row.previous === null))
   assert.ok(data.breakdown.queryPages?.every((row) => row.previous === null))
   for (const q of queries) {
     assert.equal(q.startDate, '2024-11-16')
-    assert.equal(q.endDate, '2026-03-12')
+    assert.equal(q.endDate, '2026-03-05')
     assert.equal(q.dataState, 'final')
     if (q.dimensions.join() === 'date')
       assert.equal(q.rowLimit, 1 + (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86400000)
@@ -793,13 +793,14 @@ await test('long Search Console ranges stop at the current Pacific history bound
 
 await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 50000 in bounded batches', async () => {
   const windows = searchRowWindows(30, now)
-  assert.deepEqual(windows.period, { from: '2026-02-13', to: '2026-03-12' })
+  assert.deepEqual(windows.period, { from: '2026-02-11', to: '2026-03-12' })
   // The previous window has the same length as the current one (rangeEnding).
-  assert.deepEqual(windows.previous, { from: '2026-01-16', to: '2026-02-12' })
+  assert.deepEqual(windows.previous, { from: '2026-01-12', to: '2026-02-10' })
   assert.equal(windows.clipped, false)
 
+  // 480 days up to the last final day stay inside Google's 16 months.
   const horizon = searchRowWindows(480, now)
-  assert.equal(horizon.clipped, true)
+  assert.equal(horizon.clipped, false)
   assert.equal(horizon.previous, null)
   assert.equal(horizon.period.to, '2026-03-12')
 

@@ -51,15 +51,14 @@ function source(response?: Response) {
   return { requests, read, remote, page }
 }
 
-await test('tracking and Umami Cloud cover February and compare an equal interval through the same UTC time', async () => {
-  for (const [to, days, previousFrom] of [
-    ['2026-02-28', 28, '2026-01-04'],
-    ['2024-02-29', 29, '2024-01-03'],
+await test('tracking and Umami Cloud cover 30 days and compare an equal interval through the same UTC time', async () => {
+  const days = 30
+  for (const [to, from, previousFrom, previousTo] of [
+    ['2026-02-28', '2026-01-30', '2025-12-31', '2026-01-29'],
+    ['2024-02-29', '2024-01-31', '2024-01-01', '2024-01-30'],
   ] as const) {
     const { providers, remote } = analyticsFixture()
     const at = Date.parse(to + 'T08:13:27.456Z')
-    const from = to.slice(0, 7) + '-01'
-    const previousTo = to.slice(0, 4) + '-01-31'
     const transport = providers.trackingSend
     assert.ok(transport)
     const spans: string[][] = []
@@ -98,7 +97,7 @@ await test('all five percentiles, samples and daily series share one frozen UTC 
   assert.equal(requests.length, 11)
   const paths = requests.map(({ pathname, searchParams }) => {
     assert.ok(pathname.startsWith('/api/websites/' + remote + '/performance/'))
-    assert.equal(searchParams.get('startAt'), String(Date.parse('2026-02-28')))
+    assert.equal(searchParams.get('startAt'), String(Date.parse('2026-03-01')))
     assert.equal(searchParams.get('endAt'), String(now))
     assert.equal(searchParams.get('unit'), 'day')
     assert.equal(searchParams.get('timezone'), 'UTC')
@@ -133,7 +132,7 @@ await test('all five percentiles, samples and daily series share one frozen UTC 
       }, 0),
       vitals.details[key].count,
     )
-    assert.equal(daily.length, 31)
+    assert.equal(daily.length, 30)
     assert.deepEqual(
       daily.map((row) => row.date),
       current.days.map((row) => row.date),
@@ -176,7 +175,7 @@ await test('the LCP count cannot turn missing INP or CLS into a measured zero', 
   const { vitals } = await source((endpoint, metric) => {
     if (endpoint === 'stats') return { count: 4, lcp: { p75: 1400 }, inp: { p75: 0 }, cls: { p75: 0 } }
     if (metric === 'inp' && endpoint === 'metrics') return []
-    if (metric === 'inp') return { chart: [{ t: '2026-03-04T00:00:00Z', p75: null }] }
+    if (metric === 'inp') return { chart: [{ t: '2026-03-05T00:00:00Z', p75: null }] }
     throw new ProviderResponse(503)
   }).read()
   assert.ok(vitals?.details)
@@ -198,9 +197,9 @@ await test('failed or malformed groups cannot supply counts and a recorded daily
       if (metric === 'cls') return [invalid, invalid]
       if (metric === 'inp') return [{ name: 'desktop', count: 1, p75: null }]
     }
-    if (endpoint === 'chart' && metric === 'cls') return { chart: [{ t: '2026-03-04', p75: 0 }] }
+    if (endpoint === 'chart' && metric === 'cls') return { chart: [{ t: '2026-03-05', p75: 0 }] }
     if (endpoint === 'chart' && metric === 'inp')
-      return { chart: [{ t: '2026-02-27T00:00:00Z', p75: 239 }] }
+      return { chart: [{ t: '2026-02-28T00:00:00Z', p75: 239 }] }
     return undefined
   }).read()
   assert.ok(vitals?.details)
@@ -238,7 +237,7 @@ await test('a failed summary never causes a synthetic percentile from groups or 
     assert.equal(vitals[key], null)
     assert.ok(vitals.details[key].count)
     assert.equal(vitals.details[key].devices?.length, 2)
-    assert.equal(vitals.details[key].daily?.length, 31)
+    assert.equal(vitals.details[key].daily?.length, 30)
   }
 })
 
@@ -276,7 +275,7 @@ await test('path reads scope every measurement to an exact checked path without 
   assert.equal(requests.length, 11)
   for (const url of requests) {
     assert.deepEqual(url.searchParams.getAll('path'), ['eq.' + path])
-    assert.equal(url.searchParams.get('startAt'), String(Date.parse('2026-02-28')))
+    assert.equal(url.searchParams.get('startAt'), String(Date.parse('2026-03-01')))
     assert.equal(url.searchParams.get('endAt'), String(now))
     assert.equal(url.searchParams.has('hostname'), false)
   }
@@ -342,8 +341,8 @@ await test('Umami uses equal cutoffs, suppresses partially erased comparisons an
   const totals = stats.filter((params) => !params.has('path'))
   assert.equal(totals.length, 2)
   assert.equal(Number(totals[0]?.get('endAt')), now)
-  assert.equal(Number(totals[0]?.get('startAt')), Date.parse('2026-01-31'))
-  assert.equal(Number(totals[1]?.get('endAt')), Date.parse('2026-01-30T12:23:45.123Z'))
+  assert.equal(Number(totals[0]?.get('startAt')), Date.parse('2026-01-30'))
+  assert.equal(Number(totals[1]?.get('endAt')), Date.parse('2026-01-29T12:23:45.123Z'))
   assert.equal(stats.length, 3)
   const page = stats.find((params) => params.has('path'))
   assert.equal(page?.get('path'), 'eq./see')

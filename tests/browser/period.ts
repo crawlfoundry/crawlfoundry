@@ -1,19 +1,15 @@
 import type { Page } from 'playwright'
 
-// Pages that cut their own rows use fixed days (28, 84). Pages on stored source
-// reports use calendar months (30, 90).
+// The six steps of every page, in fixed days: 7, 30, 90, 180, 365 and 480.
 const titles = {
   7: '7 Tage',
-  28: '4 Wochen',
   30: '1 Monat',
-  84: '12 Wochen',
   90: '3 Monate',
   180: '6 Monate',
   365: '12 Monate',
   480: '16 Monate',
 } as const
-export const daySteps = ['7 Tage', '4 Wochen', '12 Wochen', '6 Monate', '12 Monate', '16 Monate']
-export const monthSteps = ['7 Tage', '1 Monat', '3 Monate', '6 Monate', '12 Monate', '16 Monate']
+export const daySteps = Object.values(titles)
 export type Span = keyof typeof titles
 
 // The period choice in every page head: six segments, or one select when the

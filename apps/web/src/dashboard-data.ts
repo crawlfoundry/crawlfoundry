@@ -161,8 +161,15 @@ function reading(
   useVisits = false,
 ): Reading | null {
   const { current } = report
-  const { span, size, from, to, exact, limited } = windowFor(current, period)
-  if (from < current.period.from) return null
+  const window = windowFor(current, period)
+  // A window longer than the report at hand: its days are the part delivered so far.
+  // They stay visible as partial coverage, the earlier days are open, never zero.
+  const open = window.from < current.period.from
+  const { span, to } = window
+  const from = open ? (current.availableFrom ?? current.period.from) : window.from
+  const size = open ? windowDays({ from, to }) : window.size
+  const exact = open || window.exact
+  const limited = open || window.limited
   const selected = !exact && span ? localPeriod(report, span) : report
   const days =
     !exact && selected

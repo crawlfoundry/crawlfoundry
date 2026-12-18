@@ -45,7 +45,7 @@ await test('a longer period shows stored data at once and loads its missing days
     assert.equal(await main.locator('details').count(), 0)
   }
 
-  // Two months: the stored month is there, the rest arrives without a click.
+  // Three months: the stored month is there, the rest arrives without a click.
   const before = google.calls.length
   await page.goto(address('tab=google&', 90))
   await page.reload()

@@ -54,9 +54,9 @@ function RunPicker({ shown }: { shown: AuditId | undefined }) {
   if (!shown || !runs.length) return null
   const total = Math.max(site.counts?.completed ?? 0, runs.length)
   const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
-  const points = new Map(series.data?.runs.map((run) => [run.auditId as string, run]))
+  const points = new Map(series.data?.runs.map((run) => [run.auditId, run]))
   const options = runs.map((job, index) => {
-    const point = points.get(job.auditId as string)
+    const point = job.auditId ? points.get(job.auditId) : undefined
     const pages = point?.pagesChecked
     return {
       value: job.auditId as string,
@@ -77,27 +77,20 @@ function RunPicker({ shown }: { shown: AuditId | undefined }) {
   const point = points.get(shown)
   const health = point?.stats ? runHealth(point.stats) : null
   return (
-    <label className="run-picker">
-      <span className="run-face" aria-hidden="true">
-        {current ? t('crRunNumber', { number: current.number }) : t('crRunOlder')}
-        {health !== null && <span className={'run-score ' + gradeTone[grade(health)]}>{health}</span>}
-        <Icon name="expand" />
-      </span>
-      <select
-        aria-label={t('crRunLabel') + (health !== null ? ' · ' + t('asHealth') + ' ' + health : '')}
-        value={shown}
-        onChange={(event) => {
-          const id = event.currentTarget.value
-          openSite(site, '/audit', { report: id === site.latest?.auditId ? undefined : id })
-        }}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Select
+      className="run-picker"
+      face={
+        <span className="run-face" aria-hidden="true">
+          {current ? t('crRunNumber', { number: current.number }) : t('crRunOlder')}
+          {health !== null && <span className={'run-score ' + gradeTone[grade(health)]}>{health}</span>}
+          <Icon name="expand" />
+        </span>
+      }
+      label={t('crRunLabel') + (health !== null ? ' · ' + t('asHealth') + ' ' + health : '')}
+      value={shown}
+      options={options}
+      change={(id) => openSite(site, '/audit', { report: id === site.latest?.auditId ? undefined : id })}
+    />
   )
 }
 

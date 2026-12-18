@@ -389,7 +389,8 @@ async function start<T>(
             discovery: { ...options.discovery, autocomplete: options.discovery?.autocomplete ?? config },
           }
         : {}),
-      ...(options.web ? { webRoot: join(root, 'apps/web/dist') } : {}),
+      // CF_WEB_DIST lets a check serve a separately built bundle (tests/browser/bundle.ts).
+      ...(options.web ? { webRoot: process.env.CF_WEB_DIST || join(root, 'apps/web/dist') } : {}),
     })
     resources.defer(() => service.close())
     if (options.worker !== false) {

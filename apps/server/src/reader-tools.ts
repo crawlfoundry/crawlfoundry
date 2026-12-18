@@ -172,8 +172,7 @@ const marketTools = [
   ),
 ]
 
-const periods =
-  'Use span 7 for seven days or 30, 60, 90, 180, 365, 480 for 1, 2, 3, 6, 12, 16 calendar months.'
+const periods = 'Use span 7, 30, 60, 90, 180, 365 or 480 for that many days up to the last reported day.'
 const pages =
   periods +
   ' Read up to 31 days newest first. Pass nextCursor with the same span. A null value is unknown.'

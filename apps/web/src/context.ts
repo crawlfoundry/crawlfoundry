@@ -23,7 +23,7 @@ import {
   Relation,
   SerpType,
 } from '@crawlfoundry/contracts/rankings'
-import { ranges } from './period-range.ts'
+import { formerRange, ranges } from './period-range.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
 import type { workspaceApi } from './api.ts'
@@ -64,7 +64,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   linkSample: z.literal('alpenrad').optional().catch(undefined),
-  // Each page maps the value to its own steps (period.ts): 28 and 84 days, or the
+  // Every page reads the value as one of the six fixed-day steps (period.ts), or the
   // calendar months of the stored reports.
   zeit: z.preprocess(
     (v) => (v === 'all' ? '30' : typeof v === 'number' ? String(v) : v),
@@ -91,7 +91,7 @@ export const searchSchema = z.object({
   device: z.enum(['desktop', 'mobile']).optional().catch(undefined),
   // The product-wide period of a page head (period-range.ts) and the comparison
   // with the previous period.
-  range: z.enum(ranges).optional().catch(undefined),
+  range: z.preprocess(formerRange, z.enum(ranges).optional().catch(undefined)),
   compare: z.literal('1').optional().catch(undefined),
   quelle: z.enum(['b', 'g', 'a']).optional().catch(undefined),
   ansicht: z

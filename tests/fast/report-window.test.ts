@@ -4,22 +4,22 @@ import { PeriodSeries, reportSpans } from '@crawlfoundry/contracts/monitoring'
 import { boundPeriod } from '../../packages/core/src/sources.ts'
 import { periodStart } from '../../apps/web/src/period.ts'
 
-await test('saved snapshots use an inclusive UTC date window across the new year', () => {
+await test('a period ends yesterday and starts fixed UTC days before, across the new year', () => {
   const now = Date.parse('2026-01-03T23:59:59Z')
-  assert.equal(periodStart('7', now), Date.parse('2025-12-28T00:00:00Z'))
+  assert.equal(periodStart('7', now), Date.parse('2025-12-27T00:00:00Z'))
   assert.equal(periodStart('all', now), 0)
   assert.equal(periodStart(undefined, now), 0)
 })
 
-await test('the seven display ranges use calendar boundaries and include the source cutoff day', () => {
+await test('every span counts fixed days, never calendar months', () => {
   const end = Date.parse('2026-04-30T23:59:59Z')
   assert.deepEqual(
     reportSpans.map((span) => new Date(periodStart(`${span}`, end)).toISOString().slice(0, 10)),
-    ['2026-04-24', '2026-04-01', '2026-03-01', '2026-02-01', '2025-11-01', '2025-05-01', '2025-01-01'],
+    ['2026-04-23', '2026-03-31', '2026-03-01', '2026-01-30', '2025-11-01', '2025-04-30', '2025-01-05'],
   )
-  assert.equal(periodStart('30', Date.parse('2024-02-29')), Date.parse('2024-02-01'))
+  assert.equal(periodStart('30', Date.parse('2024-02-29')), Date.parse('2024-01-30'))
   assert.equal(periodStart('30', Date.parse('2026-03-31')), Date.parse('2026-03-01'))
-  assert.equal(periodStart('60', Date.parse('2026-03-31')), Date.parse('2026-02-01'))
+  assert.equal(periodStart('60', Date.parse('2026-03-31')), Date.parse('2026-01-30'))
 })
 
 await test('a large window preserves daily totals and marks only clipped Google lists', () => {

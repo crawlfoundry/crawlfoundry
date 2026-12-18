@@ -74,7 +74,7 @@ With an active Search Console property, open **Google index** in **Site Audit** 
 
 Use **Save to this website's inspection history** to keep the last two observations for up to 200 URLs. The default is off. History keeps the request time, status codes, last crawl time and matching canonical URLs. Filter by URL, status or change, compare observations and export the filtered rows. A failed single check preserves the previous result. Failed batches leave the entire history unchanged. Disconnecting, switching the property or restoring clears this history. A few checked URLs cannot establish site-wide coverage.
 
-Choose a period on **Dashboard**, **Organization** or the trend in **Visitors** or **Google Search**. Opening a period reads stored measurements. An authorized website manager can explicitly request missing history for up to 16 calendar months. On the dashboard the button applies to the listed sites in the current selection. The local cache is private to the connection, site and period. A newer source measurement marks an earlier result as stale. Providers may return a shorter history or no comparison.
+Choose a period on **Dashboard**, **Organization** or the trend in **Visitors** or **Google Search**. Opening a period reads stored measurements. An authorized website manager can explicitly request missing history for up to 480 days. On the dashboard the button applies to the listed sites in the current selection. The local cache is private to the connection, site and period. A newer source measurement marks an earlier result as stale. Providers may return a shorter history or no comparison.
 
 In **Google Search**, open a query, a landing page or an observed pair to request its own trend. The server verifies the selected row in the stored report and applies the exact website filter. Changing a chart period leaves breakdowns, field data and events on their own dated snapshots. Reconnecting, removing the source or restoring the system invalidates these extra reads.
 
@@ -100,6 +100,7 @@ Optional server configuration lives in the private `CrawlFoundry/developer` dire
 - [Review ranking changes and demand](docs/rank-trends.md) and [inspect search result features](docs/rank-features.md).
 - [How the server computes ranking summaries, tables and competitors](docs/rankings-read.md).
 - [One competitor pool per website for rankings, the competitor analysis and keyword research](docs/competitors.md).
+- [One definition of a period for every page and source: six steps in fixed days](docs/periods.md).
 - [Try the payment simulator](docs/checkout.md) with a disposable test balance.
 - [Ranking schedules](docs/ranking-schedules.md) explains one-time checks, recurring checks, end dates and cost ceilings.
 - [Local rankings](docs/area-tracking.md) compares coverage by measurement point and device.

@@ -306,7 +306,7 @@ function discovery(workspaceId: string, release: string) {
   }
   const budget = { remainingCents: 4680, limits: [monthly] }
   // tight: the limit is almost used up, so a competitor purchase is blocked.
-  const limit = { tight: false, unconnected: false }
+  const limit = { tight: false, unconnected: false, slow: 0 }
   function quote(body: Record<string, unknown>) {
     const kind = body.kind as Order['kind']
     const keys = body.keys as string[] | undefined
@@ -392,6 +392,7 @@ function discovery(workspaceId: string, release: string) {
     if (path === 'runs' && method === 'POST') {
       created = true
       started.push(body.seeds)
+      if (limit.slow) await new Promise((done) => setTimeout(done, limit.slow))
       return json(run())
     }
     if (path === 'runs/7' && method === 'GET') return json(run())
@@ -745,6 +746,20 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await basis.getByRole('button', { name: /Als Basis recherchieren/ }).click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
   assert.deepEqual(fake.started, [['e-bike leasing', 'e-bike leasing rechner']])
+  // An open research rests: the chosen phrases started exactly one run, and five
+  // idle seconds bring no further run, address change or reload.
+  const moves: string[] = []
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) moves.push(frame.url())
+  })
+  const entries = () => page.evaluate(() => history.length)
+  const opened = { url: page.url(), entries: await entries() }
+  await page.locator('.kd-table table tbody tr').first().waitFor()
+  moves.length = 0
+  await page.waitForTimeout(5000)
+  assert.equal(fake.started.length, 1, 'one run from the chosen phrases')
+  assert.deepEqual(moves, [])
+  assert.deepEqual({ url: page.url(), entries: await entries() }, opened)
 
   // Results: flat bar, a real page of 50 of 1,000 rows, sort in the head.
   const table = main.locator('.kd-table table').first()
@@ -1188,5 +1203,22 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await page.keyboard.press('Enter')
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
   assert.deepEqual(fake.started.at(-1), [seed])
+
+  // Leaving while a search still starts: the answer must not pull the app back.
+  await page.getByRole('link', { name: 'Alle Recherchen' }).click()
+  await page.waitForURL((url) => url.pathname.endsWith('/keywords'))
+  fake.limit.slow = 1500
+  const startedBefore = fake.started.length
+  await field.fill(seed)
+  await page.keyboard.press('Enter')
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  await page.waitForURL((url) => !url.pathname.includes('/keywords'))
+  const away = page.url()
+  moves.length = 0
+  await page.waitForTimeout(5000)
+  assert.equal(fake.started.length, startedBefore + 1)
+  assert.equal(page.url(), away)
+  assert.deepEqual(moves, [])
+  fake.limit.slow = 0
   p.clean()
 })

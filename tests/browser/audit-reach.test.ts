@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { chromium } from 'playwright'
+import { chromium, type Route } from 'playwright'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
@@ -52,19 +52,32 @@ await test('link strength filters keep the selection in history and lead to the 
   // The candidate count depends on a complete crawl with sitemap evaluation. Both states are set here.
   let candidates: number | null = null
   const filters: (string | null)[] = []
-  await page.route('**/audits/*/insights?*', async (intercept) => {
+  const answer = async (intercept: Route) => {
+    const asked = new URL(intercept.request().url()).searchParams
+    if (asked.get('part') === 'depth') filters.push(asked.get('filter'))
     const response = await intercept.fetch()
     const value = AuditInsights.parse(await response.json())
     if (value.part !== 'depth' || !value.distribution) return intercept.fulfill({ response })
-    filters.push(new URL(intercept.request().url()).searchParams.get('filter'))
     const json = { ...value, distribution: { ...value.distribution, orphanCandidates: candidates } }
     return intercept.fulfill({ response, json })
-  })
+  }
+  // A reload or a newer filter cancels a pending read. Its route then has nothing left to answer.
+  await page.route('**/audits/*/insights?*', (intercept) =>
+    answer(intercept).catch((error: unknown) => {
+      if (!String(error).includes('disposed')) throw error
+    }),
+  )
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
   const show = (text: string | RegExp) =>
     page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor()
   const paths = async () =>
     (await page.locator('.audit-depth-panel tbody tr bdi').allInnerTexts()).sort()
+  // A filter is applied on the server, the previous rows stay until its answer arrives.
+  const rows = (count: number) =>
+    page.waitForFunction(
+      (n) => document.querySelectorAll('.audit-depth-panel tbody tr').length === n,
+      count,
+    )
 
   await page.goto(
     t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links&auditMap=depth',
@@ -82,22 +95,24 @@ await test('link strength filters keep the selection in history and lead to the 
   await show(
     'Ergänze Links im Haupttext thematisch verwandter Seiten. Links aus Navigation oder Fußzeile allein zeigen den Zusammenhang kaum.',
   )
+  await rows(1)
   assert.deepEqual(await paths(), ['/b/'])
   assert.equal(await button('Ohne Link aus dem Inhalt').getAttribute('aria-pressed'), 'true')
   await accessibility(page)
 
   await button('Nur eine Quellseite').click()
   await page.waitForURL(/filter=oneSource/)
-  await page.locator('.audit-depth-panel tbody tr').nth(1).waitFor()
+  await rows(2)
   assert.deepEqual(await paths(), ['/b/', '/c/'])
   await page.goBack()
   await page.waitForURL(/filter=noContent/)
-  await page.locator('.audit-depth-panel tbody tr').first().waitFor()
+  await rows(1)
   assert.deepEqual(await paths(), ['/b/'])
 
   await button('Eingehende Links zu /b/ · 1').click()
-  await page.waitForURL(/ansicht=links.*auditSide=in|auditSide=in.*ansicht=links/)
-  const links = page.getByRole('table', { name: 'Interne Links', exact: true }).locator('tbody')
+  await page.waitForURL(/side=in/)
+  // The first link table of the URL lists its incoming links.
+  const links = page.getByRole('table', { name: 'Links', exact: true }).first().locator('tbody')
   await links.locator('tr').first().waitFor()
   assert.match(await links.innerText(), /\//)
   await page.goBack()
@@ -106,8 +121,10 @@ await test('link strength filters keep the selection in history and lead to the 
   await show(
     'Eine andere Seite verlinkt hierher, keine davon aus dem Inhalt. Ergänze Links im Haupttext thematisch verwandter Seiten. Links aus Navigation oder Fußzeile allein zeigen den Zusammenhang kaum.',
   )
-  await button('Zurück zur Klicktiefe').click()
-  await page.waitForURL((url) => url.hash.includes('filter=noContent') && !url.hash.includes('url='))
+  await page.goBack()
+  await page.waitForURL(
+    (url) => url.searchParams.get('filter') === 'noContent' && !url.searchParams.has('url'),
+  )
   await button('Ohne Link aus dem Inhalt').waitFor()
 
   candidates = 1
@@ -120,7 +137,7 @@ await test('link strength filters keep the selection in history and lead to the 
   await show('Internal link strength')
   assert.equal(await button('1 sitemap URL without incoming links').getAttribute('aria-pressed'), 'true')
   await button('All depths').click()
-  await page.waitForURL((url) => !url.hash.includes('filter='))
+  await page.waitForURL((url) => !url.searchParams.has('filter'))
   await page.locator('.audit-depth-panel tbody tr').nth(3).waitFor()
   await page.unrouteAll({ behavior: 'wait' })
   assert.deepEqual(errors, [])

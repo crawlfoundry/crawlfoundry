@@ -121,13 +121,13 @@ await test('measurement projections enforce the permission and selected connecti
     },
   )
   await suite.test(
-    'wrong calendar months and filtered selections cannot substitute for site-wide totals',
+    'wrong windows and filtered selections cannot substitute for site-wide totals',
     async () => {
       const wrong = {
         ...snapshot,
         current: {
           ...current,
-          period: { ...current.period, from: '2026-03-02' },
+          period: { ...current.period, from: '2026-03-03' },
           values: { ...current.values, visitors: 500 },
         },
       }
@@ -144,14 +144,16 @@ await test('measurement projections enforce the permission and selected connecti
       )
       const month = await page(30)
       assert.equal(month.source, 'snapshot')
-      assert.equal(month.expectedDays, 31)
-      assert.equal(month.totals?.visitors, 42)
+      // 30 fixed days out of the stored 31: complete days, unique visitors stay unknown.
+      assert.equal(month.expectedDays, 30)
+      assert.equal(month.totals?.visitors, null)
+      assert.equal(month.totalsBasis, 'complete_days')
       const week = await page(7)
       assert.deepEqual(week.totals, { visitors: null, visits: 9, views: 14, bounce: 20, duration: 1 })
       assert.equal(week.totalsBasis, 'complete_days')
       const longer = await page(60)
       assert.equal(longer.totals, null)
-      assert.equal(longer.expectedDays, 59)
+      assert.equal(longer.expectedDays, 60)
       assert.equal(longer.nextAction, 'save_period')
       assert.ok(longer.nextCursor)
       await t.admin.query('UPDATE data.measurement_source SET fetched_at=1 WHERE id=$1', [id])

@@ -126,7 +126,7 @@ await test('domain link imports stay separate, preserve provenance and return to
   await visible('3 von 3 Links')
   assert.equal(await page.locator('.bl-changes').count(), 0)
   assert.equal(await page.locator('.bl-table').getByText('Neu', { exact: true }).count(), 0)
-  await period.choose(28)
+  await period.choose(30)
   await page.locator('.bl-table').getByText('Neu', { exact: true }).waitFor()
   await visible('Nur im früheren Stand · 1')
   await page.getByRole('button', { name: /Resonanz.*0–80/ }).click()

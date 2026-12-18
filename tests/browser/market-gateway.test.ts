@@ -83,7 +83,8 @@ await test('confirm each licensed module separately and open the stored result w
   await click('Linkdaten abrufen')
   assert.equal(reads, 1)
   await accept('Linkdaten für 0 € abrufen und speichern')
-  await page.waitForURL(/linkDoc=/)
+  // The saved analysis has its readable address (ADR 0010).
+  await page.waitForURL(/\/backlinks\/analyses\/\d+/)
   await visible('1 von 1 Links')
   await page.reload()
   await visible('1 von 1 Links')

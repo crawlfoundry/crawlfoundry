@@ -79,14 +79,15 @@ await test('an organic comparison group keeps market, source, coverage and exact
   await screens('domains-rivals')
   await click('Auswahl vergleichen · 2')
   await visible('Marktdaten für shop.example')
-  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  // The address names the saved snapshot by its readable number (ADR 0010).
+  const params = new URL(page.url()).searchParams
   for (const [key, value] of Object.entries({
-    marketDoc: id,
+    marketDoc: '2',
     kwMarket: 'AT',
     kwLanguage: 'de',
     kwDevice: 'mobile',
     kwLocation: 'Wien',
-    zeit: '7',
+    period: '7',
     rivals: 'shop.example,ratgeber.example',
   }))
     assert.equal(params.get(key), value)
@@ -133,18 +134,14 @@ await test('an organic comparison group keeps market, source, coverage and exact
   await page.getByRole('img', { name: /Scatter plot.*garten\.example/ }).waitFor()
   await screens('domains-rivals-dark')
   await click('Remove ratgeber.example from comparison')
-  await page.waitForURL(
-    (u) => new URLSearchParams(u.hash.split('?')[1]).get('rivals') === 'shop.example',
-  )
+  await page.waitForURL((u) => u.searchParams.get('rivals') === 'shop.example')
   await click('Change language · DE')
   await page.reload()
   await visible('Marktdaten für shop.example')
   assert.equal(await page.getByRole('button', { name: 'Mit ratgeber.example vergleichen' }).count(), 0)
   await page.getByRole('searchbox', { name: 'Weitere Domain vergleichen' }).fill('pflege.example')
   await click('Domain hinzufügen')
-  await page.waitForURL(
-    (u) => new URLSearchParams(u.hash.split('?')[1]).get('rivals') === 'shop.example,pflege.example',
-  )
+  await page.waitForURL((u) => u.searchParams.get('rivals') === 'shop.example,pflege.example')
   await visible('garten.example im Vergleich mit pflege.example')
   assert.deepEqual(writes, [])
   p.clean()

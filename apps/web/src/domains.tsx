@@ -88,7 +88,7 @@ function ComparisonView({
   editing: boolean
 }) {
   const { site, t, locale, client, openSite, sample, search: route, go: navigate } = usePage()
-  const zeit = route.zeit ?? '28'
+  const zeit = route.zeit ?? '30'
   const since = periodStart(zeit)
   const target =
     route.term && route.term !== site.domain
@@ -369,7 +369,7 @@ function ComparisonView({
                 const first = (page - 1) * comparisonLimit
                 const showExample =
                   sample &&
-                  zeit === '28' &&
+                  zeit === '30' &&
                   !route.term &&
                   !active &&
                   !data.total &&

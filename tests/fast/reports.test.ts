@@ -16,7 +16,7 @@ import {
   TrafficReport,
   GoogleReport,
   reportSpans,
-  dashboardStart,
+  periodWindow,
 } from '@crawlfoundry/contracts/monitoring'
 
 const workspaceId = WorkspaceId.parse(randomUUID())
@@ -257,7 +257,7 @@ await test('all header periods clip audit events at inclusive UTC boundaries but
   for (const end of ['2024-02-29', '2026-01-01', '2026-03-31']) {
     const now = Date.parse(end + 'T23:59:59Z')
     for (const span of reportSpans) {
-      const start = dashboardStart(now, span)
+      const start = Date.parse(periodWindow(span, now).current.from)
       const parts = (checkedAt: number) =>
         reportParts(
           { ...site, latest: { ...latest, checkedAt }, modules: ['googleSearch'] },

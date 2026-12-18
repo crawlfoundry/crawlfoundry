@@ -230,18 +230,17 @@ function Personal({
         : '/org'
     : initial
   const address = reading.state?.search
-  // Every page reads the period in its own steps. The address keeps what was chosen.
-  const search = useMemo(() => pageSearch(path, address ?? {}), [path, address])
+  // An address of an older version reads as the nearest of the six steps.
+  const search = useMemo(() => pageSearch(address ?? {}), [address])
   const capabilities = useQuery({
     queryKey: ['capabilities'],
     queryFn: api.capabilities,
     staleTime: Infinity,
   })
   const go: Go = (target, options = {}, replace = false) => {
-    // A page hands its search on with the period it reads. Its own default is no choice
-    // and stays out of the address.
-    const implied = !address?.zeit && options.zeit === search.zeit
-    const zeit = 'zeit' in options && !implied ? options.zeit : address?.zeit
+    // One month is what every page shows without a choice: it stays out of the address.
+    const implied = !address?.zeit && options.zeit === '30'
+    const zeit = 'zeit' in options && !implied ? options.zeit : search.zeit
     const next = Object.fromEntries(
       Object.entries(searchSchema.parse({ ...options, zeit })).filter(([, v]) => v !== undefined),
     )

@@ -149,30 +149,32 @@ await test('internal authority ranks rated pages and explains unrated and partia
   assert.ok(filters.includes('authorityHigh') && filters.includes('authorityLow'))
 
   await button('Beleg ansehen · /a/').click()
-  await page.waitForURL(/auditDetail=links/)
+  await page.waitForURL(/[?&]detail=links/)
   await show(/^Interne Autorität ist eine relative Rangstufe \(Perzentil\)/)
   assert.match(await fact('Interne Autorität').innerText(), /^\d{1,3},\d von 100$/)
   assert.equal(await fact('Andere Quellseiten').innerText(), '2')
-  await button('Zurück zur Klicktiefe').click()
-  await page.waitForURL((url) => url.hash.includes('filter=authorityLow') && !url.hash.includes('url='))
+  await page.goBack()
+  await page.waitForURL(
+    (url) => url.searchParams.get('filter') === 'authorityLow' && !url.searchParams.has('url'),
+  )
   assert.equal(await button('Schwächste zuerst').getAttribute('aria-pressed'), 'true')
 
   await button('Schwächste zuerst').click()
-  await page.waitForURL((url) => !url.hash.includes('filter='))
+  await page.waitForURL((url) => !url.searchParams.has('filter'))
   await settle((rows) => rows.length === 5)
   // A later run exists. Never suggest sources from this historical inventory.
   await button('Beleg ansehen · /b/').click()
   await show(/^Vorschläge gibt es nur für den neuesten Lauf/)
   assert.equal(await button('Quellseiten vorschlagen').count(), 0)
-  await button('Zurück zur Klicktiefe').click()
+  await page.goBack()
   await settle((rows) => rows.length === 5)
   await button('Beleg ansehen · /d/').click()
-  await page.waitForURL(/auditDetail=links/)
+  await page.waitForURL(/[?&]detail=links/)
   await show(/^Für diese Seite gibt es keine Einordnung der internen Autorität\./)
   assert.equal(await fact('Interne Autorität').innerText(), 'Nicht bewertet')
   assert.equal(await fact('Klicktiefe').innerText(), '3')
   await page.goBack()
-  await page.waitForURL((url) => url.hash.includes('auditMap=depth') && !url.hash.includes('url='))
+  await page.waitForURL((url) => url.searchParams.get('map') === 'depth' && !url.searchParams.has('url'))
 
   await page.goto(
     t.origin + '/#/audit?site=' + a + '&report=' + partialId + '&ansicht=links&auditMap=depth',

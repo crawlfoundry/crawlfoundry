@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { Button, ChartFrame, Pinned } from '@crawlfoundry/ui'
 import { useSessionPage as usePage } from './context.ts'
 
 export type Tone = 'teal' | 'blue' | 'amber' | 'red' | 'neutral' | 'purple'
@@ -65,12 +65,7 @@ export function ChartTip({ tip }: { tip: Tip }) {
   }, [state, tip.host])
   if (!state) return null
   return (
-    <div
-      ref={card}
-      className="as-tip"
-      aria-hidden="true"
-      style={place ? { left: place.left, top: place.top } : { visibility: 'hidden', left: 0, top: 0 }}
-    >
+    <Pinned ref={card} className="as-tip" at={place}>
       <strong>{state.title}</strong>
       {state.rows.map((row) => (
         <span key={row.label} className="as-tip-row">
@@ -79,7 +74,7 @@ export function ChartTip({ tip }: { tip: Tip }) {
           <b>{row.value}</b>
         </span>
       ))}
-    </div>
+    </Pinned>
   )
 }
 // Hover over a series chart: the nearest index to the pointer, arrow keys while
@@ -343,7 +338,8 @@ export function Donut({
   return (
     <div ref={tip.host} className="as-donut-figure as-tip-host">
       <div className="as-donut">
-        <svg viewBox="0 0 42 42" role="img" aria-label={label}>
+        {/* A group of named parts: each focusable part is a button or an image of its own. */}
+        <svg viewBox="0 0 42 42" role="group" aria-label={label}>
           <title>{label}</title>
           <circle className="as-donut-track" cx="21" cy="21" r="15.915" />
           {total > 0 &&
@@ -362,6 +358,7 @@ export function Donut({
                   strokeDasharray={`${Math.max(share - gap, 0.4)} ${100 - Math.max(share - gap, 0.4)}`}
                   strokeDashoffset={offset}
                   tabIndex={0}
+                  role={row.open ? 'button' : 'img'}
                   aria-label={row.label + ' · ' + row.value.toLocaleString(locale)}
                   onClick={row.open}
                   onKeyDown={(event) => {
@@ -441,13 +438,10 @@ export function Columns({ rows, total, label }: { rows: Slice[]; total: number; 
         return (
           <span role="listitem" key={row.key} className={'as-column ' + row.tone}>
             {row.open && row.value > 0 ? (
-              <Button
-                variant="ghost"
-                aria-label={t('asOpenPages', { label: row.label, count: row.value })}
-                onClick={row.open}
-                {...hint}
-              >
+              // The name starts with the visible figures (WCAG 2.5.3), the action follows for screen readers.
+              <Button variant="ghost" onClick={row.open} {...hint}>
                 {body}
+                <span className="sr">{t('asOpenPages', { label: row.label, count: row.value })}</span>
               </Button>
             ) : (
               <span className="as-column-static" tabIndex={0} {...hint}>
@@ -753,7 +747,7 @@ export function LineSeries({
       title: title(times[i]!),
       rows: series.map((s) => ({
         label: s.name,
-        value: s.values[i] == null ? '–' : format(s.values[i]!),
+        value: s.values[i] == null ? '–' : format(s.values[i]),
         tone: s.tone,
       })),
     }),
@@ -766,7 +760,7 @@ export function LineSeries({
     (i, n, all) => all.indexOf(i) === n && times[i] !== undefined,
   )
   return (
-    <div ref={box} className="as-line-box" style={{ minHeight: height }}>
+    <ChartFrame ref={box} className="as-line-box" minHeight={height}>
       <div ref={hover.tip.host} className="as-tip-host as-fill-host">
         {size && (
           <svg
@@ -811,7 +805,7 @@ export function LineSeries({
                       key={s.key}
                       className={'as-series-dot ' + s.tone}
                       cx={x(active)}
-                      cy={y(s.values[active]!)}
+                      cy={y(s.values[active])}
                       r="3.6"
                     />
                   ),
@@ -833,6 +827,6 @@ export function LineSeries({
         )}
         <ChartTip tip={hover.tip} />
       </div>
-    </div>
+    </ChartFrame>
   )
 }

@@ -251,8 +251,15 @@ await test('the own domain keeps website link evidence and monitored keywords se
   await screens('domain-website-link-proof')
   await page.keyboard.press('Escape')
   await page.locator('.do-snapshots').getByRole('button', { name: 'Gestiegen · 1' }).click()
-  await visible('1 von 1 Keywords')
-  assert.match(page.url(), /kwFilter=up/)
+  // A movement opens the keyword tab of the rankings with that quick filter set.
+  await page.waitForFunction(() => new URL(location.href).searchParams.get('show') === 'up')
+  const winners = page
+    .getByRole('main')
+    .getByRole('group', { name: 'Schnellfilter' })
+    .getByRole('button', { name: /^Gewinner/ })
+  await winners.waitFor()
+  assert.equal(await winners.getAttribute('aria-pressed'), 'true')
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'keywords')
   await page.goto(start + '&zeit=7')
   await picked.waitFor()
   await page.locator('.do-snapshots').getByText('Beobachtete Keywords', { exact: true }).waitFor()
@@ -267,7 +274,10 @@ await test('the own domain keeps website link evidence and monitored keywords se
   await visible('Eigene Linkliste')
   await screens('domain-local-backlinks')
   await click('Backlinks öffnen')
-  assert.match(page.url(), new RegExp('entry=' + id))
+  // The address names the saved link list by its readable number (ADR 0010).
+  await page.waitForURL(
+    (url) => url.pathname.endsWith('/backlinks') && url.searchParams.get('entry') === '1',
+  )
   await page.getByRole('table', { name: 'Einzelne Links' }).first().waitFor()
   p.clean()
 })

@@ -129,7 +129,8 @@ await test('a weakly linked page suggests matching source pages from the same au
 
   await table.getByRole('button', { name: '/rosen-schnitt/' }).click()
   await page.waitForURL((url) => !url.pathname.includes('~' + targetId))
-  await page.getByRole('heading', { level: 1, name: '/rosen-schnitt/' }).waitFor()
+  // The URL detail is headed by the page title of /rosen-schnitt/.
+  await page.getByRole('heading', { level: 1, name: 'Rosen schneiden' }).waitFor()
   assert.equal(address().run, run)
   assert.ok(address().page)
   assert.match(new URL(page.url()).pathname, /^\/o\/studio-nord\/w\/garten-example\/audit\//)

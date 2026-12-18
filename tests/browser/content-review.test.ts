@@ -477,7 +477,10 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await screens('content-performance')
   await accessibility(page)
   await click('Suchergebnisse vergleichen · Rosen im Winter pflegen')
-  await dialog.getByText('https://shop.rosarium.example/angebot/', { exact: true }).waitFor()
+  // The hit shows host and path, the link carries the full competitor address.
+  const competitor = dialog.getByRole('link', { name: 'shop.rosarium.example/angebot/', exact: true })
+  await competitor.waitFor()
+  assert.equal(await competitor.getAttribute('href'), 'https://shop.rosarium.example/angebot/')
   await dialog.getByText(/Diese Seite steht auf Platz 2/).waitFor()
   await dialog.getByText(/Der Suchbegriff steht nicht wörtlich/).waitFor()
   await dialog.getByText(/Position 1 · Wie schütze ich Rosen vor Frost/).waitFor()
@@ -514,7 +517,9 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await term.fill('Rosen schneiden')
   await click('Gespeicherte Treffer prüfen')
   await dialog.getByText(/Diese URL ist unter den ersten 2/).waitFor()
-  await dialog.getByText(origin + '/rosen-schnitt/', { exact: true }).waitFor()
+  const own = dialog.getByRole('link', { name: new URL(origin).host + '/rosen-schnitt/', exact: true })
+  await own.waitFor()
+  assert.equal(await own.getAttribute('href'), origin + '/rosen-schnitt/')
   await screens('content-serp-market')
   await page.keyboard.press('Escape')
   await click('Seiten vergleichen · rosen pflegen')
@@ -535,8 +540,9 @@ await test('content links observed HTML, query and page evidence and saved ranki
       await queries.getByText('Vorzeitraum · 38', { exact: true }).count(),
       span < 365 ? 1 : 0,
     )
+    // 480 days up to the last final day stay inside Google's 16 months: nothing is cut.
     if (span === 480) {
-      await page.getByText(/Messwerte sind erst ab dem/).waitFor()
+      assert.equal(await page.getByText(/Messwerte sind erst ab dem/).count(), 0)
       assert.equal(await page.getByText('Zusammenlegung prüfen').count(), 0)
       assert.equal(await page.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
     }
@@ -573,7 +579,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.locator('.ct-source-info summary').click()
   await page
     .locator('.ct-source-info')
-    .getByText(/Tageswerte für 1 von 184 Tagen/)
+    .getByText(/Tageswerte für 1 von 180 Tagen/)
     .waitFor()
   await click('Seiten vergleichen · rosen 180')
   await dialog.getByText('Rosen richtig schneiden', { exact: true }).waitFor()
@@ -719,7 +725,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
     assert.equal(work.before.snapshot.url, origin + '/rosen/')
     assert.equal(work.before.snapshot.query, query)
     assert.equal(work.before.snapshot.span, 180)
-    assert.deepEqual(work.before.snapshot.period, { from: '2026-05-16', to: '2026-11-15' })
+    assert.deepEqual(work.before.snapshot.period, { from: '2026-05-20', to: '2026-11-15' })
     assert.equal(work.before.snapshot.values.clicks, 14)
     assert.equal(work.before.snapshot.previous?.values.clicks, 38)
     await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))

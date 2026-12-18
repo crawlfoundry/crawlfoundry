@@ -14,11 +14,14 @@ function site(size = 30) {
   ).join('')
   const fetch: FetchPage = ({ path }) => {
     requests.push(path)
+    // The answer names its response time. A measured one varies under load and
+    // would make two otherwise identical runs differ.
     return Promise.resolve({
       ok: true,
       path,
       status: 200,
       redirects: 0,
+      elapsed: 12,
       html:
         '<html lang="en"><title>Garden</title><meta name="description" content="Same">' +
         '<h1>' +

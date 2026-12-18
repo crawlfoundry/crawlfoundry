@@ -33,10 +33,13 @@ await test('dashboard and organization share saved periods without implicit refr
   await page.waitForURL(/(?:zeit|period)=480/)
   await pull.waitFor()
   assert.equal(calls.length, before)
-  assert.equal(await registry.getByText('1:15').count(), 0)
+  // The stored month stays on the page as partial coverage of the longer window.
+  await registry.getByText('1:15').waitFor()
   assert.doesNotMatch(await page.getByRole('main').innerText(), /Beispieldaten/)
   await screens('dashboard-period-new')
   await pull.press('Enter')
+  // The partial figures were there before: the fetch is done once its button is gone.
+  await pull.waitFor({ state: 'hidden' })
   await registry.getByText('1:15').waitFor()
   await org.locator('.cu-table').getByText('1:15').waitFor()
   const reads = calls.length
@@ -64,7 +67,8 @@ await test('dashboard and organization share saved periods without implicit refr
   state.down = true
   await pull.click()
   await page.getByText(/Der Dienst ist gerade nicht erreichbar/).waitFor()
-  assert.equal(await registry.getByText('1:15').count(), 0)
+  // A failed fetch leaves the stored days where they are.
+  await registry.getByText('1:15').waitFor()
   state.down = false
   const after = calls.length
   await click('Sprache wechseln · EN')

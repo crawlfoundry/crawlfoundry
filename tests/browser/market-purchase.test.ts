@@ -154,7 +154,8 @@ await test('review one market module, recover a dropped receipt and reuse the re
   await dialog.getByText('1 module · Link data').waitFor()
   await accept('Confirm test request for up to €0.09')
   await accept('Open result')
-  await page.waitForURL(/linkDoc=/)
+  // The saved analysis has its readable address (ADR 0010).
+  await page.waitForURL(/\/backlinks\/analyses\/\d+/)
   await p.visible('This snapshot was already ordered. You can open it at no extra cost.')
   assert.deepEqual(
     receipts.map(({ kind }) => kind),

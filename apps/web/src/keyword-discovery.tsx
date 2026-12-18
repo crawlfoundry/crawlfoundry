@@ -232,6 +232,7 @@ function Research() {
             purchases={purchases}
             primary={!current}
             basis={basis}
+            taken={() => setBasis(undefined)}
           />
           {!current && <StartPage discovery={discovery} research={setBasis} />}
           {notice && <ToastLine toast={{ text: notice }} close={() => setNotice(undefined)} />}
@@ -455,6 +456,7 @@ function SearchPanel({
   purchases,
   primary,
   basis,
+  taken,
 }: {
   discovery: Discovery
   run: RunSummary | undefined
@@ -462,9 +464,13 @@ function SearchPanel({
   primary: boolean
   // Phrases chosen elsewhere on the page: they fill the field and start the search.
   basis: string[] | undefined
+  // The phrases are taken once. This panel mounts again for the new run, and a
+  // basis left standing would start the next run from there, without end.
+  taken: () => void
 }) {
   const { t, locale, go, site, filterText } = usePage()
   const options = useSiteOptions()
+  const refresh = useRefresh(discovery)
   const [text, setText] = useState(run ? run.seeds.join(', ') : filterText)
   const [typed, setTyped] = useState(false)
   const [region, setRegion] = useState<Region>()
@@ -511,6 +517,15 @@ function SearchPanel({
     ...known,
     ...(live.data?.suggestions.filter((s) => s.toLowerCase() !== typedLast && !known.includes(s)) ?? []),
   ]
+  // A start answers late. Once this panel is gone (the user moved on, or the run
+  // opened), the answer must not navigate any more.
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   async function submit(value = text) {
     const seeds = readSeeds(value)
     if (!seeds.length || busy) return
@@ -522,15 +537,17 @@ function SearchPanel({
         market: chosen.market,
         language: chosen.language,
       })
-      go('/keywords', { site: site.workspaceId, kwRun: created.number })
+      if (mounted.current) go('/keywords', { site: site.workspaceId, kwRun: created.number })
+      else refresh()
     } catch (failure) {
-      setError(failure)
+      if (mounted.current) setError(failure)
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
   useEffect(() => {
     if (!basis?.length) return
+    taken()
     const next = basis.join(', ')
     setText(next)
     setTyped(false)

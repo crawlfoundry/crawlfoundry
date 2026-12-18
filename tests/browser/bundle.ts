@@ -28,7 +28,9 @@ export async function serveBundle(context: BrowserContext, origin: string) {
         if (!body) return route.fallback()
         return route.fulfill({ body, contentType: type })
       }
-      if (request.resourceType() === 'document') {
+      // The build probe fetches /index.html to detect a newer release. It must see
+      // the same scratch bundle, or a differing shared dist reads as "new version".
+      if (request.resourceType() === 'document' || pathname === '/index.html') {
         const original = await route.fetch()
         return route.fulfill({
           response: original,

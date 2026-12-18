@@ -177,7 +177,7 @@ export function Rankings() {
                 value={r.range}
                 options={rangeOptions(t)}
                 shortFold
-                change={(range) => set({ range: range === '12w' ? undefined : range })}
+                change={(range) => set({ range: range === '3m' ? undefined : range })}
                 compare={{
                   label: t('prCompare'),
                   on: r.compare,

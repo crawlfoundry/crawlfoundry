@@ -31,7 +31,7 @@ import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
 import { agentBrief, indexability, pageChanges, severityCounts } from './audit-page-facts.ts'
 
-function ClickPath({ data }: { data: Insight<'page'> }) {
+function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean }) {
   const { t, site, openSite, locale } = usePage()
   const { route, page, auditId } = data
   const graph = page.graph
@@ -99,6 +99,28 @@ function ClickPath({ data }: { data: Insight<'page'> }) {
                 ]),
           ]}
         />
+      )}
+      {graph && graph.depth !== 0 && graph.contentSources !== undefined && (
+        <p className="audit-body">
+          {graph.sources
+            ? t('auReachPage', { sources: graph.sources, content: graph.contentSources }) +
+              ' ' +
+              t(
+                !graph.contentSources
+                  ? 'auReachNextNoContent'
+                  : graph.sources === 1
+                    ? 'auReachNextOneSource'
+                    : 'auReachPageFine',
+              )
+            : t(graph.fromSitemap ? 'auReachPageSitemap' : 'auReachPageNone')}
+        </p>
+      )}
+      {/* The 0-100 internal authority always comes with what it means and what to do. */}
+      {authority !== undefined && (
+        <p className="audit-body">
+          {t(authority === null ? 'auAuthorityPageNone' : 'auAuthorityPageNote')}
+          {partial && ' ' + t('auAuthoritySample')}
+        </p>
       )}
     </Panel>
   )
@@ -502,7 +524,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         <>
           {query.data ? (
             <>
-              <ClickPath data={query.data} />
+              <ClickPath data={query.data} partial={summary.coverage === 'partial'} />
               <FocusLists auditId={auditId} urlId={page.urlId} />
               {needsSources(query.data.page) && (
                 <SourceOpportunities

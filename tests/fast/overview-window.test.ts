@@ -29,9 +29,9 @@ const native: GoogleReport = {
 
 await test('a longer period shows the stored month at once, inside the whole window', () => {
   for (const [span, from] of [
-    [60, '2026-02-01'],
+    [60, '2026-01-31'],
     [90, '2026-01-01'],
-    [480, '2024-12-01'],
+    [480, '2024-12-07'],
   ] as const) {
     const report = partialReport(native, span)
     assert.ok(report && report.kind === 'search')

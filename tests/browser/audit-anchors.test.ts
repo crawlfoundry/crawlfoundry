@@ -60,60 +60,49 @@ await test('the link explorer summarizes the most common internal anchor texts o
     else json.anchors = { top: [], distinct: 0, empty: null, unlabelled: 2 }
     return intercept.fulfill({ response, json })
   })
-  const summary = page.locator('.audit-anchors > summary')
+  // The link overview shows the anchor summary of the run as an always open card.
+  const card = page.locator('.audit-anchors')
+  const heading = card.getByRole('heading', { level: 2 })
   const cells = async () =>
-    (await page.locator('.audit-anchors tbody tr').allInnerTexts()).map((row) =>
-      row.split(/\s+/).join(' '),
-    )
+    (await card.locator('tbody tr').allInnerTexts()).map((row) => row.split(/\s+/).join(' '))
 
   await page.goto(t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links')
   await page.getByRole('button', { name: 'Demo öffnen', exact: true }).first().click()
-  await summary.waitFor()
-  assert.match(await summary.innerText(), /Häufigste interne Linktexte\s+3 unterschiedliche Linktexte/)
-  assert.equal(await page.locator('.audit-anchors').getAttribute('open'), null)
-  await summary.click()
-  await page.getByText(/^Gilt für die gesamte gefilterte Auswahl/).waitFor()
+  await heading.waitFor()
+  assert.match(await heading.innerText(), /Häufigste interne Linktexte\s+3 unterschiedliche Linktexte/)
+  assert.match((await heading.getAttribute('title')) ?? '', /^Gilt für die gesamte gefilterte Auswahl/)
   assert.deepEqual(await cells(), ['A 3 2 1', 'B 1 1 1', 'C 1 1 1'])
-  const stats = page.locator('.audit-anchors dl')
+  const stats = card.locator('dl')
   assert.match(await stats.innerText(), /Weitere unterschiedliche Linktexte\s+0/)
   assert.match(await stats.innerText(), /Vorkommen ohne Linktext\s+0/)
+  // Anchor texts never enter the address.
+  assert.doesNotMatch(page.url(), /term=|Linktext/)
   await accessibility(page)
 
-  // Filtering keeps the overview open and recounts it without copying anchor text into the address.
-  await page.locator('.audit-links select:has(option[value="navigation"])').selectOption('navigation')
-  await page.waitForURL(/auditArea=navigation/)
-  await page.locator('.audit-anchors tbody tr').nth(1).waitFor()
-  assert.deepEqual(await cells(), ['A 1 1 1', 'B 1 1 1'])
-  assert.equal(await page.locator('.audit-anchors').getAttribute('open'), '')
-  assert.doesNotMatch(page.url(), /term=/)
-
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.locator('.audit-anchors tbody tr').nth(1).waitFor()
-  assert.ok(
-    await page
-      .locator('.audit-anchors')
-      .evaluate((element) => element.scrollWidth <= element.clientWidth),
-  )
+  await card.locator('tbody tr').nth(1).waitFor()
+  assert.ok(await card.evaluate((element) => element.scrollWidth <= element.clientWidth))
 
   mode = 'legacy'
   await page.reload()
-  await summary.click()
-  await page.getByText('Nicht gemessen', { exact: true }).waitFor()
-  assert.equal(await page.locator('.audit-anchors table').count(), 0)
+  await card.getByText('Nicht gemessen', { exact: true }).waitFor()
+  assert.equal(await card.locator('table').count(), 0)
   assert.match(
-    await page.locator('.audit-anchors dl').innerText(),
+    await card.locator('dl').innerText(),
     /Vorkommen mit unbekanntem oder ausgeblendetem Text\s+2/,
   )
   await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
   const attached = { state: 'attached' } as const
-  await page
-    .locator('.audit-anchors dt', { hasText: 'Occurrences with unknown or redacted text' })
-    .waitFor(attached)
-  await page.locator('.audit-anchors dd', { hasText: 'Not measured' }).waitFor(attached)
+  await card.locator('dt', { hasText: 'Occurrences with unknown or redacted text' }).waitFor(attached)
+  await card.locator('dd', { hasText: 'Not measured' }).waitFor(attached)
 
   mode = 'old'
+  const read = page.waitForResponse((r) => /insights\?part=links/.test(r.url()))
   await page.reload()
-  await page.locator('.audit-links tbody tr').first().waitFor()
+  await read
+  // The overview renders after its reads settle. A report without a summary shows no card.
+  await page.locator('.ax-links-wait').waitFor({ state: 'detached' })
+  await page.getByText('Most linked pages', { exact: true }).first().waitFor()
   assert.equal(await page.locator('.audit-anchors').count(), 0)
   await page.unrouteAll({ behavior: 'wait' })
   assert.deepEqual(errors, [])

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 // Parts of a whole as one bar. Each part carries a tone class (for example
 // `look-teal`) that sets --look; its title shows the value on hover.
@@ -20,6 +20,56 @@ export function ToneStack({
         ) : null,
       )}
     </span>
+  )
+}
+
+// One part of a flex bar, as wide as its share of the parts beside it. The
+// parent bar sets the colors through the class.
+export function Part({ value, className }: { value: number; className: string }) {
+  return <span className={className} style={{ flexGrow: value }} />
+}
+
+// A floating card at pixel coordinates inside its positioned host, hidden until
+// its place is measured. Screen readers get the same content elsewhere.
+export function Pinned({
+  at,
+  ref,
+  className,
+  children,
+}: {
+  at: { left: number; top: number } | null
+  ref?: Ref<HTMLDivElement>
+  className: string
+  children: ReactNode
+}) {
+  return (
+    <div
+      ref={ref}
+      className={className}
+      aria-hidden="true"
+      style={at ? { left: at.left, top: at.top } : { visibility: 'hidden', left: 0, top: 0 }}
+    >
+      {children}
+    </div>
+  )
+}
+
+// A block at least as tall as a chart that measures its own width.
+export function ChartFrame({
+  minHeight,
+  ref,
+  className,
+  children,
+}: {
+  minHeight: number
+  ref?: Ref<HTMLDivElement>
+  className: string
+  children: ReactNode
+}) {
+  return (
+    <div ref={ref} className={className} style={{ minHeight }}>
+      {children}
+    </div>
   )
 }
 

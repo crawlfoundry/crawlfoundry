@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { product } from './product.ts'
 
-await test('an invalid site audit response asks for a reload only when the served build changed', async () => {
+await test('an invalid audit preferences response asks for a reload only when the served build changed', async () => {
   await using p = await product()
   const { site, page, visible } = p
   const endpoint = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/audit-preferences'
@@ -25,7 +25,8 @@ await test('an invalid site audit response asks for a reload only when the serve
   const update = 'Eine neue Version ist verfügbar. Lade die Seite neu.'
   const reload = page.getByRole('button', { name: 'Neu laden', exact: true })
 
-  await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
+  // The crawler settings read the audit preferences (alert rules) on open.
+  await page.goto(site.origin + '/#/einstellungen?site=' + site.fixture.a + '&s=crawler')
   await visible(proxy)
   assert.ok(entries > 0)
   assert.equal(await page.getByText(update, { exact: true }).count(), 0)

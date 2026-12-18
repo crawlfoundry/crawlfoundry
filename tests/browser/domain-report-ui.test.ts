@@ -359,10 +359,10 @@ await test('saved modules open free, each addition needs its own quote and the r
   await pick('Gartenbedarf 25').check()
   await filter.fill('gartenschlauch')
   await pick('gartenschlauch').check()
-  await visible('2 von 100 Keywords ausgewählt · 1 davon ist gerade ausgeblendet')
+  await visible('2 von 200 Keywords ausgewählt · 1 davon ist gerade ausgeblendet')
   await filter.clear()
   // gartenschlauch is on page two now.
-  await visible('2 von 100 Keywords ausgewählt · 1 davon ist gerade ausgeblendet')
+  await visible('2 von 200 Keywords ausgewählt · 1 davon ist gerade ausgeblendet')
   await click('2 Keywords übernehmen')
   assert.equal(
     await dialog.getByLabel('Ein Suchbegriff pro Zeile').inputValue(),
@@ -383,7 +383,7 @@ await test('saved modules open free, each addition needs its own quote and the r
   await competitors.getByRole('checkbox', { name: rival + ' auswählen' }).check()
   await page.getByRole('searchbox', { name: 'Domain suchen' }).fill('zweiter')
   await competitors.getByRole('checkbox', { name: 'zweiter.example auswählen' }).check()
-  await visible('Vergleichsgruppe · 3 von 5 Domains · 1 davon ist gerade ausgeblendet')
+  await visible('Vergleichsgruppe · 3 von 20 Domains · 1 davon ist gerade ausgeblendet')
   await click('Auswahl vergleichen · 2')
   await page.waitForURL((url) => url.hash.startsWith('#/domains'))
   const link = new URLSearchParams(new URL(page.url()).hash.split('?')[1])

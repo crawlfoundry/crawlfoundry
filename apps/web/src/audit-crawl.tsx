@@ -9,7 +9,7 @@ import type {
   CrawlPoint,
   CrawlTimeline,
 } from '@crawlfoundry/contracts/audit-crawl-log'
-import { Badge, Button, DataTable, Panel, State } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Panel, Part, State } from '@crawlfoundry/ui'
 import { elapsed, usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { CancelAuditAction } from './cancel-audit.tsx'
@@ -365,14 +365,14 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
             ? [
                 [
                   t('crEnd'),
-                  ...((run.extent
+                  ...(run.extent
                     ? [runEnd(run.extent, t, locale).text, runEnd(run.extent, t, locale).tone]
                     : [
                         crawl.stop === 'limit'
                           ? t('crEnd_limit', { limit: run.pageLimit.toLocaleString(locale) })
                           : t(`crEnd_${crawl.stop ?? 'none'}`),
                         !crawl.stop ? 'teal' : crawl.stop === 'limit' ? 'neutral' : 'amber',
-                      ]) as [string, Tone]),
+                      ]),
                   [
                     t(`crMode_${crawl.mode}`),
                     crawl.throttled > 0 ? t('crThrottled', { count: crawl.throttled }) : '',
@@ -917,7 +917,6 @@ function RunBar({
 }) {
   const { t, locale } = usePage()
   const parts = liveParts(live)
-  const total = Math.max(1, parts.ok + parts.failed + parts.active + parts.queued)
   const items = [
     ['ok', parts.ok, t('crOk')],
     ['failed', parts.failed, t('crFailedAll')],
@@ -931,9 +930,7 @@ function RunBar({
       aria-label={label + ': ' + items.map(([, value, name]) => name + ' ' + value).join(', ')}
       title={items.map(([, value, name]) => name + ' ' + value.toLocaleString(locale)).join(' · ')}
     >
-      {items.map(([key, value]) =>
-        value ? <span key={key} className={key} style={{ width: (100 * value) / total + '%' }} /> : null,
-      )}
+      {items.map(([key, value]) => (value ? <Part key={key} className={key} value={value} /> : null))}
     </span>
   )
 }
@@ -999,5 +996,5 @@ export function LiveLine({ job }: { job: Operation }) {
 
 export function useCrawlHistory() {
   const query = useCrawlLog({ part: 'history' })
-  return new Map((query.data?.runs ?? []).map((run) => [run.auditId as AuditId, run]))
+  return new Map((query.data?.runs ?? []).map((run) => [run.auditId, run]))
 }

@@ -1,46 +1,50 @@
+import { periodWindow, windowEnding, type PeriodStep } from '@crawlfoundry/contracts/monitoring'
 import type { Translate } from './messages.ts'
 
 // The product-wide period choice of a page head (PeriodPicker). The address keeps
 // range and compare, every card, table delta and detail reads the same period.
-export const ranges = ['7d', '4w', '12w', '6m', '12m', '16m'] as const
+export const ranges = ['7d', '1m', '3m', '6m', '12m', '16m'] as const
 export type Range = (typeof ranges)[number]
-export const defaultRange: Range = '12w'
+export const defaultRange: Range = '3m'
 export type DayPeriod = { from: string; to: string }
+// The fixed days of each step, from the one definition of a period.
+export const rangeDays = {
+  '7d': 7,
+  '1m': 30,
+  '3m': 90,
+  '6m': 180,
+  '12m': 365,
+  '16m': 480,
+} as const satisfies Record<Range, PeriodStep>
+// Addresses of an older version: four weeks read as one month, twelve as three.
+export const formerRange = (value: unknown) => (value === '4w' ? '1m' : value === '12w' ? '3m' : value)
 
+// Fixed days back to yesterday (UTC), the last complete day. Measurements of the
+// running day stay visible, so the period reaches up to today. The comparison is the
+// equally long period right before.
 const day = 86400000
-const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
-
-// Both days included, ending today (UTC). Months count calendar months and stay
-// inside 16 months (488 days).
 export function periodOf(range: Range, now = Date.now()): DayPeriod {
-  const end = Math.floor(now / day) * day
-  const weeks = { '7d': 1, '4w': 4, '12w': 12 } as const
-  if (range in weeks)
-    return { from: iso(end - (weeks[range as keyof typeof weeks] * 7 - 1) * day), to: iso(end) }
-  const months = Number(range.slice(0, -1))
-  const start = new Date(end)
-  start.setUTCMonth(start.getUTCMonth() - months)
-  return { from: iso(Math.max(start.getTime() + day, end - 487 * day)), to: iso(end) }
+  return {
+    from: periodWindow(rangeDays[range], now).current.from,
+    to: new Date(now).toISOString().slice(0, 10),
+  }
 }
-
-// The equally long period right before.
 export function previousOf({ from, to }: DayPeriod): DayPeriod {
-  const length = (Date.parse(to) - Date.parse(from)) / day + 1
-  return { from: iso(Date.parse(from) - length * day), to: iso(Date.parse(from) - day) }
+  return windowEnding(Date.parse(from) - day, (Date.parse(to) - Date.parse(from)) / day).current
 }
 
 const short = {
   '7d': 'prShort7d',
-  '4w': 'prShort4w',
-  '12w': 'prShort12w',
+  '1m': 'prShort1m',
+  '3m': 'prShort3m',
   '6m': 'prShort6m',
   '12m': 'prShort12m',
   '16m': 'prShort16m',
 } as const
 const long = {
   '7d': 'prLong7d',
-  '4w': 'prLong4w',
-  '12w': 'prLong12w',
+  '1m': 'prLong1m',
+  '3m': 'prLong3m',
   '6m': 'prLong6m',
   '12m': 'prLong12m',
   '16m': 'prLong16m',

@@ -1,7 +1,6 @@
 import { previousAccount } from './source-measurement.ts'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Loading, Notice, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
-import { reportSpans } from '@crawlfoundry/contracts/monitoring'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { exampleTraffic, exampleGoogle } from './analytics-examples.ts'
@@ -26,19 +25,17 @@ import {
 import { GoogleIndex } from './google-index.tsx'
 import { BehaviorPanel } from './behavior.tsx'
 import { SpanPicker } from './period-header.tsx'
-import { selectedSpan, showsOverviewPeriod } from './period.ts'
+import { showsOverviewPeriod } from './period.ts'
 
 // The period of all three tabs. A longer one shows what is stored and loads the rest.
 function OverviewPeriod() {
   const { t, search, site, go, path } = usePage()
   if (!showsOverviewPeriod({ search, site })) return null
-  const span = selectedSpan(search.zeit)
   return (
     <SpanPicker
       t={t}
-      kind="months"
       label={search.tab ? 'gpWindow' : 'prLabel'}
-      value={String(reportSpans.find((n) => n === span) ?? 30)}
+      value={search.zeit}
       // Paging belongs to one period.
       change={(zeit) => go(path, { ...search, zeit, page: undefined })}
     />

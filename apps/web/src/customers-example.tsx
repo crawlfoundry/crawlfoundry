@@ -36,7 +36,7 @@ const details: Record<
 }
 
 // Only the preview represents trends as weighted changes, without previous reports.
-const trendScale = { 7: 1.5, 30: 1, 60: 0.9, 90: 0.85, 180: 0.75, 365: 0.6, 480: 0.5 }
+const trendScale = { 7: 1.5, 30: 1, 90: 0.85, 180: 0.75, 365: 0.6, 480: 0.5 }
 function summary(rows: SiteRow[], source: MetricSource) {
   const result = measurement(rows, source)
   function trend(field: 0 | 1 | 3) {
@@ -110,8 +110,7 @@ export function Example({ page, leave }: { page: OrganizationPage; leave: () => 
         context={
           <SpanPicker
             t={t}
-            kind="months"
-            value={String(period)}
+            value={`${period}`}
             change={(value) => setPeriod(samplePeriods.find((n) => String(n) === value) ?? 30)}
           />
         }

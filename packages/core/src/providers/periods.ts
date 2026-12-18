@@ -14,7 +14,7 @@ export function rangeEnding(lastDay: string, days: number) {
   const period = (end: number) => ({ from: dayName(end - (days - 1) * dayMs), to: dayName(end) })
   return { current: period(last), previous: period(last - days * dayMs) }
 }
-// Fixed-day controls and calendar-month controls share one inclusive end.
+// Every span counts fixed days back from one inclusive end.
 export function dashboardWindows(last: string, span: DashboardSpan) {
   const end = Date.parse(last)
   return rangeEnding(last, 1 + (end - dashboardStart(end, span)) / dayMs)

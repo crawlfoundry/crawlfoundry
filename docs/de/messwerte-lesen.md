@@ -17,7 +17,7 @@ Nutze GET unter `/api/v1/workspaces/{workspaceId}`. Für Streamable HTTP verbind
 | `/measurements/visibility?span=90` | `visibility_summary` | `visibility`   | Gespeicherte Antworten, verschiedene Fragen und Antworten mit Website-Zitat    |
 | `/measurements/content?span=60`    | `content_summary`    | `content`      | Gespeicherte Inhaltsprüfungen und verschiedene geprüfte Seiten                 |
 
-`7` steht für sieben Tage. Die Schlüssel `30`, `60`, `90`, `180`, `365` und `480` stehen für einen, zwei, drei, sechs, zwölf und sechzehn Kalendermonate. Der Zeitraum endet am letzten Berichtstag, bei den Dokumentzahlen am heutigen Tag. Gerechnet wird vom Folgetag zurück. Ein Monat bis zum 31. März umfasst damit den 1. bis 31. März. Die Schnittstelle lehnt `28`, eigene Datumsgrenzen, Filter und Aktualisierungsanfragen ab.
+Die Schlüssel `7`, `30`, `60`, `90`, `180`, `365` und `480` stehen jeweils für genau so viele Tage, nie für Kalendermonate (siehe [Zeiträume](zeitraeume.md)). Der Zeitraum endet am letzten Berichtstag, bei den Dokumentzahlen am heutigen Tag. `30` bis zum 31. März umfasst damit den 2. bis 31. März. Die Schnittstelle lehnt `28`, eigene Datumsgrenzen, Filter und Aktualisierungsanfragen ab.
 
 Für `search_days` kannst du folgende Argumente verwenden. Ersetze die Workspace-ID durch die ID der gewählten Website.
 

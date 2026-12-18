@@ -1,12 +1,12 @@
-import { reportSpans } from '@crawlfoundry/contracts/monitoring'
+import { periodSteps } from '@crawlfoundry/contracts/monitoring'
 import type { Counts, Reading, State, Website } from './dashboard-data.ts'
 import type { Label, Translate } from './messages.ts'
 
 // The self-contained Alpenrad example mirrors the published design preview.
 // Its domains, measurements and jobs are never passed to an application client.
-export const samplePeriods = reportSpans
+export const samplePeriods = periodSteps
 export type SamplePeriod = (typeof samplePeriods)[number]
-export const scales = { 7: 0.24, 30: 1, 60: 1.96, 90: 2.9, 180: 5.7, 365: 11.2, 480: 14.6 }
+export const scales = { 7: 0.24, 30: 1, 90: 2.9, 180: 5.7, 365: 11.2, 480: 14.6 }
 const teams = ['Kettenwerk Digital', 'Nordlicht Studio', 'Atelier Grün']
 type Values = [number, number | null, number, number, number]
 type Example = [string, boolean, Values | null, Values | null]

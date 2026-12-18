@@ -617,23 +617,30 @@ export function Dialog({
     </dialog>
   )
 }
+// A native choice. A custom face replaces the visible value and the arrow, the
+// select then lies over it and keeps the label as its name.
 export function Select<T extends string>({
   disabled = false,
   label,
   value,
   options,
   change,
+  face,
+  className = 'select',
 }: {
   label: string
   value: T
   options: { value: T; label: string }[]
   change: (value: T) => void
   disabled?: boolean
+  face?: ReactNode
+  className?: string
 }) {
   return (
-    <label className="select">
-      <span className="sr">{label}</span>
+    <label className={className}>
+      {face ?? <span className="sr">{label}</span>}
       <select
+        aria-label={face ? label : undefined}
         disabled={disabled}
         value={value}
         onChange={(e) => {
@@ -647,7 +654,7 @@ export function Select<T extends string>({
           </option>
         ))}
       </select>
-      <Icon name="expand" />
+      {!face && <Icon name="expand" />}
     </label>
   )
 }
@@ -925,6 +932,25 @@ export function Check({
     </label>
   )
 }
+// One choice of a named group. The surrounding fieldset names the group.
+export function Radio({
+  label,
+  name,
+  checked,
+  change,
+}: {
+  label: string
+  name: string
+  checked: boolean
+  change: () => void
+}) {
+  return (
+    <label className="check-control">
+      <input type="radio" name={name} checked={checked} onChange={change} />
+      <span>{label}</span>
+    </label>
+  )
+}
 export function TextArea({
   label,
   value,
@@ -1061,4 +1087,4 @@ export {
 export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
 export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
-export { Bars, Meter, Placed, ToneStack } from './tone-parts.tsx'
+export { Bars, ChartFrame, Meter, Part, Pinned, Placed, ToneStack } from './tone-parts.tsx'

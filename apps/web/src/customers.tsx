@@ -191,7 +191,7 @@ export function OrganizationSites(page: OrganizationPage) {
               ? 'g'
               : 'a'
   const jobs = source === 'a'
-  const period = periodStep('months', search.zeit) ?? '30'
+  const period = periodStep(search.zeit) ?? '30'
   const rows = selected.filter(({ site, customer }) =>
     matches(query, site.domain, site.displayName, customer?.name),
   )
@@ -212,7 +212,6 @@ export function OrganizationSites(page: OrganizationPage) {
           all.length > 0 && (
             <SpanPicker
               t={t}
-              kind="months"
               label={jobs ? 'cuPeriod' : 'prLabel'}
               value={period}
               change={(zeit) => change({ zeit })}

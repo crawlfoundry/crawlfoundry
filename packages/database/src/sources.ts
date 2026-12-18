@@ -114,7 +114,7 @@ export async function savedPeriod(tx: Tx, s: Scope, q: PeriodRequest): Promise<P
   const result = await tx.execute(sql`SELECT data.read_period(${periodArgs(s, q)}) AS value`)
   const saved = PeriodResult.nullable().parse(result.rows[0]?.value)
   if (!saved?.series) return saved
-  // Old 30/60/90-day entries share keys with calendar months. An explicit
+  // Entries saved for calendar months share keys with fixed days. An explicit
   // read must hide incompatible totals while a matching refresh is pending.
   const { from, to } = saved.series.current.period
   if (Date.parse(from) === dashboardStart(Date.parse(to), q.span)) return saved

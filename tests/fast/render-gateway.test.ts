@@ -225,11 +225,9 @@ await test('HTML forwards every enforcing CSP and only global robots restriction
   )
   // The response time varies. The security bit mask has CSP only.
   assert.ok(result.ok && result.elapsed !== undefined && result.headers === 2)
-  const {
-    elapsed: _elapsed,
-    headers: _headers,
-    ...fields
-  } = Fetched.parse(result) as typeof result & { elapsed?: number; headers?: number }
+  const fields: Record<string, unknown> = { ...Fetched.parse(result) }
+  delete fields.elapsed
+  delete fields.headers
   assert.deepEqual(fields, {
     ok: true,
     path: '/',

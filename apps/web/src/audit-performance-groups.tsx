@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Badge, Button, DataTable, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Notice, Panel, Part, Segments, Select } from '@crawlfoundry/ui'
 import { VitalMetric } from '@crawlfoundry/contracts/monitoring'
 import type { Connection, RecordedVitalsQuery, VitalPageResult } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
@@ -176,7 +176,7 @@ function PageReadings({
                     aria-label={ratings.map(([k, v]) => k + ' ' + v).join(', ')}
                   >
                     {ratings.map(([key, value]) =>
-                      value ? <span key={key} className={key} style={{ flexGrow: value }} /> : null,
+                      value ? <Part key={key} className={key} value={value} /> : null,
                     )}
                   </span>
                 )}

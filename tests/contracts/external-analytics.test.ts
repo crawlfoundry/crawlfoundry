@@ -102,8 +102,8 @@ await test('external website analytics stay bound to the workspace during collec
         ?.indicators?.traffic?.history
       assert.ok(history?.canRefresh)
       for (const [span, count] of [
-        [60, 61],
-        [480, 485],
+        [60, 60],
+        [480, 480],
       ] as const) {
         const requests = state.requests
         const input = { feature: 'monitoring', key: history.key, span, refresh: true }
@@ -114,7 +114,7 @@ await test('external website analytics stay bound to the workspace during collec
         assert.equal(data.series.previous?.days.length, count)
         assert.equal(data.series.current.days.at(-1)?.views, 8)
         assert.equal(data.series.current.values.visitors, login.provider === 'plausible' ? 3 : null)
-        assert.equal(data.series.previous?.period.to, span === 480 ? '2024-12-31' : '2026-02-28')
+        assert.equal(data.series.previous?.period.to, span === 480 ? '2025-01-05' : '2026-03-01')
         assert.equal(
           state.requests - requests,
           login.provider === 'plausible' ? 4 : login.provider === 'matomo' ? 2 : 3,

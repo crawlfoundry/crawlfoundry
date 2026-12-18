@@ -231,6 +231,7 @@ export function Keywords({
             onClick={() =>
               openSite(site, '/rankings', {
                 ...regionParams(scope.market),
+                device: scope.market.device === 'mobile' ? 'mobile' : undefined,
                 kwLocation: scope.market.location ?? undefined,
                 zeit: search.zeit ?? '30',
               })

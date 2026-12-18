@@ -206,9 +206,11 @@ await test('unanswered pages, broken redirects and a rate limited path do not en
   const worker = await t.worker()
   try {
     const id = await publicRun(t, worker, 12)
+    // Rule set 13 asks each page a second time as desktop. Retries belong to the crawl.
     const requested: string[] = []
-    const fetch: FetchPage = ({ path }) => {
-      requested.push(path)
+    const desktop: string[] = []
+    const fetch: FetchPage = ({ path, device }) => {
+      ;(device ? desktop : requested).push(path)
       if (path === '/artikel/2') return Promise.resolve({ ok: false, reason: 'unreachable' })
       if (path === '/artikel/3') return Promise.resolve({ ok: false, reason: 'redirect' })
       if (path === '/artikel/4')
@@ -220,6 +222,9 @@ await test('unanswered pages, broken redirects and a rate limited path do not en
     assert.equal(requested.filter((path) => path === '/artikel/2').length, 3)
     assert.equal(requested.filter((path) => path === '/artikel/3').length, 1)
     assert.equal(requested.filter((path) => path === '/artikel/4').length, 3)
+    // The desktop pass never repeats a page and never asks a page without an answer.
+    assert.equal(new Set(desktop).size, desktop.length)
+    assert.ok(!desktop.includes('/artikel/2'))
     const audit = (
       await t.admin.query<{
         id: string

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Dialog, Notice, Segments } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, Radio, Segments } from '@crawlfoundry/ui'
 import { downloadText } from './delimited.ts'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -485,15 +485,13 @@ export function AuditExport({
     <fieldset className="stack compact export-choice">
       <legend>{t('auExportWhat')}</legend>
       {choices.map((choice) => (
-        <label key={choice.value} className="check-control">
-          <input
-            type="radio"
-            name="export-what"
-            checked={chosen === choice.value}
-            onChange={() => setWhat(choice.value)}
-          />
-          {choice.label.replace(/ (als|as) CSV$| exportieren$/, '').replace(/^Export /, '')}
-        </label>
+        <Radio
+          key={choice.value}
+          name="export-what"
+          label={choice.label.replace(/ (als|as) CSV$| exportieren$/, '').replace(/^Export /, '')}
+          checked={chosen === choice.value}
+          change={() => setWhat(choice.value)}
+        />
       ))}
     </fieldset>
   )

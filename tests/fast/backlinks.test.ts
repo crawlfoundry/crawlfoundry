@@ -94,11 +94,12 @@ await test('backlink scope keeps subdomains, exact URLs and directories separate
 })
 await test('the default month ends on the snapshot date, lost links and unknown attributes stay distinct', () => {
   const links = linksFor(report, site)
-  assert.deepEqual(linkTotals(links), { domains: 3, active: 3, recent: 2, lost: 1 })
-  assert.equal(profile(links, site.host, report.date).start, '2025-03-01')
+  assert.deepEqual(linkTotals(links), { domains: 3, active: 3, recent: 1, lost: 1 })
+  assert.equal(profile(links, site.host, report.date).start, '2025-03-02')
   assert.deepEqual(
     links.map((row) => row.status),
-    ['new', 'new', 'lost', 'active'],
+    // First seen on 1 March: one day before the 30 days that end on 31 March.
+    ['new', 'active', 'lost', 'active'],
   )
   assert.equal(linkFilter(links, 'active', 'unknown', 'WINTER').length, 1)
   assert.equal(linkFilter(links, 'new', 'follow', 'rosen').length, 1)
@@ -226,17 +227,17 @@ await test('period filters retain active inventory, count both events and leave 
 })
 
 await test('UTC windows include the snapshot day and clip monthly drilldowns at the exact first day', () => {
-  assert.equal(linkStart('2025-02-28', '30'), '2025-02-01')
-  assert.equal(linkStart('2024-02-29', '30'), '2024-02-01')
-  assert.equal(linkStart('2025-03-31', '30'), '2025-03-01')
-  assert.equal(linkStart('2025-03-31', '60'), '2025-02-01')
-  assert.equal(linkStart('2025-04-15', '60'), '2025-02-16')
-  assert.equal(linkStart('2024-05-31', '90'), '2024-03-01')
-  assert.equal(linkStart('2024-08-29', '180'), '2024-02-29')
+  assert.equal(linkStart('2025-02-28', '30'), '2025-01-30')
+  assert.equal(linkStart('2024-02-29', '30'), '2024-01-31')
+  assert.equal(linkStart('2025-03-31', '30'), '2025-03-02')
+  assert.equal(linkStart('2025-03-31', '60'), '2025-01-31')
+  assert.equal(linkStart('2025-04-15', '60'), '2025-02-15')
+  assert.equal(linkStart('2024-05-31', '90'), '2024-03-03')
+  assert.equal(linkStart('2024-08-29', '180'), '2024-03-03')
   assert.equal(linkStart('2025-02-28', '365'), '2024-03-01')
-  assert.equal(linkStart('2026-04-30', '480'), '2025-01-01')
+  assert.equal(linkStart('2026-04-30', '480'), '2025-01-06')
   assert.equal(linkStart('2024-03-06', '7'), '2024-02-29')
-  const date = '2025-03-30'
+  const date = '2025-03-31'
   const rows = linksFor(
     {
       ...report,

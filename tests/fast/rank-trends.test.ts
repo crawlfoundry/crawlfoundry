@@ -52,7 +52,7 @@ function keyword(history: Position[], volume?: number) {
 
 await test('ranking filters use UTC periods and exact search depth only for tracked daily series', () => {
   const filter = rankingFilter({ zeit: '7', rnDepth: 20 }, now)
-  assert.equal(filter.since, Date.UTC(2026, 11, 6))
+  assert.equal(filter.since, Date.UTC(2026, 11, 5))
   assert.equal(filter.daily, true)
   assert.equal(filter.rankDepth, 20)
   assert.deepEqual(Filter.parse(filter), filter)

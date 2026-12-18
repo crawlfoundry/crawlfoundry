@@ -13,7 +13,7 @@ await test('domain import is previewed, saved once and scoped to the named marke
     if (path.endsWith('/documents/save')) saved.push(req.postData() ?? '')
     if (/\/keywords\/(import|orders|quote|readings)$/.test(path)) purchases.push(path)
   })
-  await page.goto(site.origin + '/#/domain?site=' + site.fixture.a + '&term=shop.example&zeit=60')
+  await page.goto(site.origin + '/#/domain?site=' + site.fixture.a + '&term=shop.example&zeit=90')
   await click('Domain-Daten importieren')
   await dialog.getByLabel('Quelle', { exact: true }).fill('Messung West')
   const content = dialog.locator('textarea')
@@ -42,7 +42,7 @@ await test('domain import is previewed, saved once and scoped to the named marke
   assert.ok(selected)
   assert.equal(saved.length, 1)
   assert.doesNotMatch(page.url(), /Rosen|Pflanzen|West/)
-  assert.ok(page.url().includes('zeit=60'))
+  assert.ok(page.url().includes('period=90'))
   await page.reload()
   await picker
     .locator('option:checked')

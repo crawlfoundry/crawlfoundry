@@ -1525,14 +1525,14 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   const choose = async (name: string) => {
     const values: Record<string, string> = {
       '7 Tage': '7d',
-      '4 Wochen': '4w',
-      '12 Wochen': '12w',
+      '1 Monat': '1m',
+      '3 Monate': '3m',
       '6 Monate': '6m',
     }
     if (await periodSelect.count()) await periodSelect.selectOption(values[name]!)
     else await picker.getByRole('button', { name, exact: true }).click()
   }
-  assert.equal(await periodSelect.inputValue(), '12w')
+  assert.equal(await periodSelect.inputValue(), '3m')
   const space = await page.evaluate(() => {
     const head = document.querySelector('.page-head')!.getBoundingClientRect()
     const next = document.querySelector('.page-head + *')!.getBoundingClientRect()
@@ -1571,7 +1571,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   const dist = main.locator('.rk-dist')
   await dist.locator('rect.rk-dist-bar').first().waitFor()
   assert.ok((await dist.locator('path.rk-flow').count()) > 20, 'flows between the columns')
-  await dist.getByText(/· 1[23] Säulen verdichtet/).waitFor()
+  await dist.getByText(/· 1[234] Säulen verdichtet/).waitFor()
   await dist.locator('rect.rk-dist-bar.heat-top3').last().hover()
   await dist
     .getByRole('tooltip')
@@ -1606,12 +1606,13 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await periodSelect.waitFor()
 
   // The period controls every card, the table and the detail, and lives in the address.
-  await choose('4 Wochen')
-  await page.waitForURL(() => url().searchParams.get('range') === '4w')
+  await choose('1 Monat')
+  await page.waitForURL(() => url().searchParams.get('range') === '1m')
   const periodPaths = ['summary', 'timeline', 'movers', 'competitors/timeline', 'keywords']
   for (const path of periodPaths)
-    await sent(ranks.fake.requests, path, (b) => days(b.period!).length === 28)
-  for (const path of periodPaths) assert.equal(periodOf(ranks.fake.requests, path), 28, path)
+    // 30 complete days up to yesterday and the running day with its fresh measurements.
+    await sent(ranks.fake.requests, path, (b) => days(b.period!).length === 31)
+  for (const path of periodPaths) assert.equal(periodOf(ranks.fake.requests, path), 31, path)
   assert.equal(await main.getByRole('heading', { name: 'Gewinner und Verlierer' }).count(), 1)
   // Regression: measured new keywords in an open order show "neu", on one line.
   const movers = main.locator('.rk-movers')
@@ -1628,7 +1629,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await picker.getByRole('button', { name: 'Mit Vorperiode vergleichen' }).click()
   await page.waitForURL(() => url().searchParams.get('compare') === '1')
   await main.locator('.rk-history .compare path').first().waitFor()
-  await choose('12 Wochen')
+  await choose('3 Monate')
   await page.waitForURL(() => url().searchParams.get('range') === null)
   assert.equal(url().searchParams.get('compare'), '1')
   await picker.getByRole('button', { name: 'Mit Vorperiode vergleichen' }).click()

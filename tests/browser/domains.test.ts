@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ComparisonQuery, MutationResult } from '@crawlfoundry/contracts/keywords'
-import { dashboardStart } from '@crawlfoundry/contracts/monitoring'
+import { periodWindow, type PeriodStep } from '@crawlfoundry/contracts/monitoring'
+
+const since = (step: PeriodStep) => Date.parse(periodWindow(step, Date.now()).current.from)
 import { Index } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
@@ -27,8 +29,8 @@ await test('competitors stay separate from the example and compare actual readin
   await visible(sample)
   assert.equal(
     ComparisonQuery.parse((await initial).postDataJSON()).since,
-    // Four weeks are 28 days.
-    dashboardStart(Date.now(), 28),
+    // One month is 30 days up to yesterday.
+    since(30),
   )
   await screens('domains-start')
   await page.getByRole('button', { name: /radhaus-lindner.de Händler/ }).click()
@@ -46,10 +48,7 @@ await test('competitors stay separate from the example and compare actual readin
   assert.ok(!page.url().includes('unbekannt.example'))
   const expanded = comparison()
   await click('Letzte 16 Monate prüfen')
-  assert.equal(
-    ComparisonQuery.parse((await expanded).postDataJSON()).since,
-    dashboardStart(Date.now(), 480),
-  )
+  assert.equal(ComparisonQuery.parse((await expanded).postDataJSON()).since, since(480))
   await visible('Keine passenden Suchergebnisse')
   await visible('garten.example im Vergleich mit unbekannt.example')
   assert.equal(await page.getByRole('button', { name: 'Letzte 16 Monate prüfen' }).count(), 0)
@@ -130,7 +129,7 @@ await test('competitors stay separate from the example and compare actual readin
   )
   const local = ComparisonQuery.parse((await localComparison).postDataJSON())
   assert.equal(local.location, 'Wien')
-  assert.equal(local.since, dashboardStart(Date.now(), 7))
+  assert.equal(local.since, since(7))
   await visible('garten.example im Vergleich mit shop.example')
   await visible('Keine passenden Suchergebnisse')
   await page.getByRole('button', { name: /Markt und Gerät/ }).click()

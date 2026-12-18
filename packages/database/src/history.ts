@@ -280,6 +280,7 @@ export const files = [
   'session_ended.sql',
   'competitor_pool.sql',
   'keyword_stages.sql',
+  'period_days.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

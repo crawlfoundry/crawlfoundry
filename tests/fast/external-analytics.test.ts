@@ -14,12 +14,12 @@ const identity = {
   domain: 'garten.example',
 }
 
-await test('external visitor reports cover each day of the month and an equally long comparison', async () => {
+await test('external visitor reports cover each of the 30 days and an equally long comparison', async () => {
   const { providers, configurations } = analyticsServices()
   for (const [from, to, previousEnd, length] of [
-    ['2026-02-01', '2026-02-28', '2026-01-31', 28],
-    ['2024-02-01', '2024-02-29', '2024-01-31', 29],
-    ['2026-03-01', '2026-03-31', '2026-02-28', 31],
+    ['2026-01-30', '2026-02-28', '2026-01-29', 30],
+    ['2024-01-31', '2024-02-29', '2024-01-30', 30],
+    ['2026-03-02', '2026-03-31', '2026-03-01', 30],
   ] as const) {
     const api = adapters({ ...providers, now: () => Date.parse(to + 'T12:00:00Z') })
     for (const { login, target } of configurations) {
@@ -33,7 +33,7 @@ await test('external visitor reports cover each day of the month and an equally 
   }
 })
 
-await test('Cloudflare never substitutes a shortened month when retention excludes part of it', async () => {
+await test('Cloudflare never substitutes a shortened window when retention excludes part of it', async () => {
   const { providers, configurations } = analyticsServices()
   const { login, target } = configurations[2]
   const read = (unavailableFrom: string) =>
@@ -45,8 +45,8 @@ await test('Cloudflare never substitutes a shortened month when retention exclud
           ? Promise.resolve(JSON.stringify({ errors: [{ message: 'retention limit' }] }))
           : providers.externalSend(request),
     }).read({ identity, login, target })
-  const report = TrafficReport.parse(await read('2026-01-29'))
+  const report = TrafficReport.parse(await read('2026-01-31'))
   assert.equal(report.previous, null)
   assert.equal(report.groups.page?.[0]?.before, null)
-  await assert.rejects(read('2026-03-01'), { issue: 'unavailable' })
+  await assert.rejects(read('2026-03-02'), { issue: 'unavailable' })
 })

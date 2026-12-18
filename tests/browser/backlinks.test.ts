@@ -88,23 +88,23 @@ await test('backlinks keep the free example separate from website history, filte
   await visible('Teilauszug')
   await visible('3 von 3 Links')
   const period = periodPicker(page)
-  assert.equal(await period.selected(), 28)
+  assert.equal(await period.selected(), 30)
   assert.deepEqual(await period.options(), [
     '7 Tage',
-    '4 Wochen',
-    '12 Wochen',
+    '1 Monat',
+    '3 Monate',
     '6 Monate',
     '12 Monate',
     '16 Monate',
   ])
-  // Four weeks are 28 days up to and including the list date.
-  await visible('4. März 2025 bis 31. März 2025')
+  // One month is 30 days up to and including the list date.
+  await visible('2. März 2025 bis 31. März 2025')
   assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
   await screens('backlinks-website')
   await period.choose(7)
   await visible('25. März 2025 bis 31. März 2025')
   await visible('2 von 2 Links')
-  await period.choose(28)
+  await period.choose(30)
   await click('Verloren am 21. März 2025 · 1')
   await visible('1 von 3 Links')
   await visible('https://verein.example/alt')
@@ -229,7 +229,7 @@ await test('the sample keeps evidence, URL scope and keyboard selection local ac
   await click('Beispiel anzeigen')
   await visible('19 von 19 Links')
   const period = periodPicker(page)
-  assert.equal(await period.selected(), 28)
+  assert.equal(await period.selected(), 30)
   await period.choose(180)
   await visible('21 von 21 Links')
   assert.equal(await period.selected(), 180)

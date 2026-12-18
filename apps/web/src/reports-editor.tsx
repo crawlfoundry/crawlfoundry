@@ -452,7 +452,7 @@ function Editor({
       // Only another period of this draft keeps the edits. The address module names
       // those targets, so the check follows the readable addresses.
       const query = Object.entries(next.search as Record<string, unknown>)
-      return ![undefined, ...periodSteps.months].some((zeit) => {
+      return ![undefined, ...periodSteps].some((zeit) => {
         if (zeit === search.zeit) return false
         const target = new URL(href('/berichte', { ...search, zeit }), location.origin)
         return (

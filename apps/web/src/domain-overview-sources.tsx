@@ -255,12 +255,14 @@ function Tracking({ market }: { market: Market }) {
     language: market.language,
     device: market.device,
   })
-  const rankings = (kwFilter?: 'up' | 'down' | 'new') =>
+  // A movement opens the keyword tab of the rankings with that quick filter.
+  const rankings = (rkShow?: 'up' | 'down' | 'new') =>
     openSite(site, '/rankings', {
       ...regionParams(market),
+      device: market.device === 'mobile' ? 'mobile' : undefined,
       kwLocation: market.location ?? undefined,
       zeit: search.zeit ?? '30',
-      kwFilter,
+      ...(rkShow ? { ansicht: 'keywords', rkShow } : {}),
     })
   return (
     <Snapshot title={t('doTracking')} action={t('doManage')} open={() => rankings()}>

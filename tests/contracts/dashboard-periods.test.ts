@@ -57,7 +57,7 @@ await test('saved dashboard periods stay bound to the measured website', async (
     },
   )
   await suite.test(
-    'calendar ranges use unique totals once and short daily chunks, then only saved data',
+    'long ranges use unique totals once and short daily chunks, then only saved data',
     async () => {
       const before = calls.length
       const response = await result(load)
@@ -67,7 +67,8 @@ await test('saved dashboard periods stay bound to the measured website', async (
       const { current, previous } = response.series
       assert.equal(current.period.to, snapshot.current.period.to)
       assert.equal(current.days.length, previous.days.length)
-      assert.ok(current.days.length >= 484 && current.days.length <= 490)
+      // 16 m are 480 days, never calendar months.
+      assert.equal(current.days.length, 480)
       assert.equal(Date.parse(current.period.from) - Date.parse(previous.period.to), 86400000)
       assert.equal(current.values.visitors, 1)
       assert.equal(current.values.visits, 2)
@@ -85,13 +86,12 @@ await test('saved dashboard periods stay bound to the measured website', async (
     },
   )
   await suite.test(
-    'a legacy 30-day cache stays hidden and allows a full month after the ordinary cooldown',
+    'a saved calendar month stays hidden and allows the 30 days after the ordinary cooldown',
     async () => {
       const month = { ...load, span: 30 }
       const current = {
         ...snapshot.current,
-        period: { from: '2026-03-02', to: '2026-03-31' },
-        days: snapshot.current.days.slice(1),
+        period: { from: '2026-03-01', to: '2026-03-31' },
       }
       await pg.query(
         `INSERT INTO data.dashboard_period
@@ -113,7 +113,7 @@ await test('saved dashboard periods stay bound to the measured website', async (
       await pg.query('UPDATE data.dashboard_period SET attempted_at=1 WHERE source=$1 AND span=30', [id])
       const refreshed = await result(month)
       assert.ok(calls.length > before)
-      assert.deepEqual(refreshed.series?.current.period, { from: '2026-03-01', to: '2026-03-31' })
+      assert.deepEqual(refreshed.series?.current.period, { from: '2026-03-02', to: '2026-03-31' })
       assert.deepEqual(await result({ ...month, refresh: false }, reader), refreshed)
     },
   )

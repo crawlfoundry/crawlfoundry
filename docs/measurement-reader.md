@@ -17,7 +17,7 @@ Use GET under `/api/v1/workspaces/{workspaceId}`. For Streamable HTTP, connect t
 | `/measurements/visibility?span=90` | `visibility_summary` | `visibility`   | Saved answers, distinct questions and answers citing this website    |
 | `/measurements/content?span=60`    | `content_summary`    | `content`      | Saved reviews and distinct pages reviewed                            |
 
-Use `7` for seven days. The keys `30`, `60`, `90`, `180`, `365` and `480` represent one, two, three, six, twelve and sixteen calendar months. Each window ends on the last reported date or, for document counts, today. Count back from the following day. For example, a month ending on 31 March includes 1–31 March. The reader rejects `28`, custom dates, filters and refresh requests.
+The keys `7`, `30`, `60`, `90`, `180`, `365` and `480` each stand for that many days, never calendar months (see [Periods](periods.md)). Each window ends on the last reported date or, for document counts, today. For example, `30` ending on 31 March includes 2–31 March. The reader rejects `28`, custom dates, filters and refresh requests.
 
 Example arguments for `search_days` follow. Replace the workspace ID with the selected website's ID.
 

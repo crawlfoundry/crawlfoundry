@@ -113,7 +113,7 @@ await test('assignment uses all pending and unresolved jobs even beyond the disp
 
 await test('job windows use UTC days, flag partial histories and use full server counts for all time', () => {
   const now = Date.parse('2026-12-15T12:00Z')
-  const oldest = Date.parse('2026-12-09T00:00Z')
+  const oldest = Date.parse('2026-12-08T00:00Z')
   function run(createdAt: number, status: Operation['status'], workspaceId = a.workspaceId) {
     return Operation.parse({
       operationId: randomUUID(),
@@ -255,8 +255,9 @@ await test('native ranges preserve unique visitors while a shorter window uses c
   assert.equal(week.sites[0]?.visits, null)
   assert.deepEqual(measurement(week.sites, 'b').values.slice(0, 2), [14, 14])
   assert.equal(measurement(week.sites, 'b').changes[0], 100)
-  assert.equal(measurement(siteRows(rows, '28', 0).sites, 'b').count, 0)
-  assert.equal(measurement(siteRows(rows, '90', 0).sites, 'b').count, 0)
+  // A longer window keeps what is stored as partial coverage instead of going empty.
+  assert.equal(measurement(siteRows(rows, '30', 0).sites, 'b').count, 1)
+  assert.equal(measurement(siteRows(rows, '90', 0).sites, 'b').count, 1)
   const missing = {
     ...site,
     indicators: { traffic: { ...traffic, current: { ...current, days: days.slice(0, -1) } } },

@@ -232,7 +232,7 @@ await test('period resolution handles native snapshots, stored periods, missing 
     kind: 'search',
     partial: false,
     current: {
-      period: { from: '2026-03-01', to: '2026-03-31' },
+      period: { from: '2026-03-02', to: '2026-03-31' },
       days: [],
       values: { clicks: 10, impressions: 100, position: 5 },
     },

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { AuditJobInput, PublicAudit } from '@crawlfoundry/contracts/audit'
 import { CrawlData } from '@crawlfoundry/contracts/evidence'
 import {
-  Fetched,
+  type Fetched,
   PublicHttpsBinding,
   PublicHttpsProfile,
   hostConnections,

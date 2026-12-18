@@ -75,7 +75,20 @@ await test('dashboard uses provider totals, contiguous comparisons, and only add
   assert.deepEqual(week?.values, [8, 20, 25, 10])
   assert.deepEqual(week?.previous, [7, 14, 0, 8])
   assert.equal(trafficReading(traffic, '28')?.values[0], 29)
-  assert.equal(trafficReading(traffic, '90'), null)
+  // A window longer than the stored report keeps the report on the page as partial
+  // coverage: its own days and totals, no comparison, never empty.
+  const month = trafficReading(traffic, '30')
+  for (const span of ['90', '180', '365', '480'] as const) {
+    const partial = trafficReading(traffic, span)
+    assert.equal(partial?.limited, true, span)
+    assert.equal(partial?.from, traffic.current.period.from, span)
+    assert.equal(partial?.to, traffic.current.period.to, span)
+    assert.deepEqual(partial?.values, month?.values, span)
+    assert.deepEqual(partial?.lines, month?.lines, span)
+    assert.equal(partial?.previous, undefined, span)
+    assert.equal(partial?.change, null, span)
+  }
+  assert.equal(month?.limited, undefined)
   const missing = {
     ...traffic,
     current: { ...traffic.current, days: traffic.current.days.slice(0, -1) },
@@ -233,8 +246,11 @@ await test('shorter coverage keeps the real window and never claims a full-perio
   assert.equal(short?.from, '2026-03-18')
   assert.equal(short?.lines[0].length, 13)
   assert.equal(short?.limited, true)
-  assert.equal(
-    trafficReading({ ...traffic, current: { ...traffic.current, availableFrom: '2026-03-29' } }, '480'),
-    null,
+  const long = trafficReading(
+    { ...traffic, current: { ...traffic.current, availableFrom: '2026-03-29' } },
+    '480',
   )
+  assert.equal(long?.from, '2026-03-29')
+  assert.equal(long?.limited, true)
+  assert.equal(long?.previous, undefined)
 })

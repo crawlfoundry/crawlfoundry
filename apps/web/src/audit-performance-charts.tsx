@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from 'react'
 import type { Distribution } from '@crawlfoundry/contracts/audit-performance'
+import { Part } from '@crawlfoundry/ui'
 import { useSessionPage as usePage } from './context.ts'
 import { ChartTip, useTip, type Slice, type TipContent, type Tone } from './audit-statistics-charts.tsx'
 
@@ -73,9 +74,7 @@ export function SplitBar({
         tabIndex={0}
         {...tip.target(content)}
       >
-        {parts.map(([key, value]) =>
-          value ? <span key={key} className={key} style={{ flexGrow: value }} /> : null,
-        )}
+        {parts.map(([key, value]) => (value ? <Part key={key} className={key} value={value} /> : null))}
       </span>
       <ChartTip tip={tip} />
     </span>

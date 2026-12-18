@@ -40,7 +40,7 @@ function sameView(before: readonly unknown[], next: readonly unknown[]) {
   const same = (i: number) => i === 4 || JSON.stringify(before[i]) === JSON.stringify(next[i])
   if (!next.slice(0, -1).every((_, i) => same(i))) return false
   const last = (value: unknown) =>
-    value && typeof value === 'object' && 'part' in value ? (value as { part: unknown }).part : value
+    value && typeof value === 'object' && 'part' in value ? value.part : value
   const a = before.at(-1)
   const b = next.at(-1)
   return typeof a === 'object' && typeof b === 'object' ? last(a) === last(b) : a === b

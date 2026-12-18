@@ -194,10 +194,17 @@ function period(now: number) {
   const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
   return dashboardWindows(last, 30)
 }
+// Google keeps 16 calendar months. That is its own limit, not a period of ours.
+function historyStart(now: number) {
+  const end = new Date(Date.parse(pacificDay(now)) + dayMs)
+  const month = end.getUTCMonth() - 16
+  const last = new Date(Date.UTC(end.getUTCFullYear(), month + 1, 0)).getUTCDate()
+  return dayName(Date.UTC(end.getUTCFullYear(), month, Math.min(last, end.getUTCDate())))
+}
 export function searchRowWindows(span: SearchRowSpan, now: number) {
   const last = dayName(Date.parse(pacificDay(now)) - 3 * dayMs)
   const windows = dashboardWindows(last, span)
-  const earliest = dashboardWindows(pacificDay(now), 480).current.from
+  const earliest = historyStart(now)
   const clipped = windows.current.from < earliest
   const current = clipped ? { from: earliest, to: last } : windows.current
   const previous = span >= 365 || windows.previous.from < earliest ? null : windows.previous
@@ -513,7 +520,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     match?: Match,
   ): Promise<PeriodSeries> {
     const windows = dashboardWindows(through, span)
-    const earliest = dashboardWindows(pacificDay(now), 480).current.from
+    const earliest = historyStart(now)
     if (through < earliest) throw new ProviderError('empty')
     const source = await measurements(target, website, 'history', match)
     const clipped = windows.current.from < earliest

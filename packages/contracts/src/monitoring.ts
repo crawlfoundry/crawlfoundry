@@ -142,21 +142,37 @@ export const dashboardSpans = [...reportSpans, 28] as const
 export const DashboardSpan = z.literal(dashboardSpans)
 export type DashboardSpan = z.infer<typeof DashboardSpan>
 
-// Numeric keys are kept stable for stored reports and links. Long windows use calendar months.
-export function calendarMonths(span: DashboardSpan) {
-  return span === 7 || span === 28 ? 0 : span === 365 ? 12 : span / 30
+// The one definition of a period. Every page and every source counts fixed days back:
+// 7 d = 7, 1 m = 30, 3 m = 90, 6 m = 180, 12 m = 365 and 16 m = 480 days. No calendar
+// months anywhere. Days are UTC days.
+export const periodSteps = [7, 30, 90, 180, 365, 480] as const
+export type PeriodStep = (typeof periodSteps)[number]
+const dayLength = 86400000
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+// A number of days from an older address or request names the nearest step that is at
+// least as long: 28 reads as 30, 60 and 84 as 90.
+export function nearestStep(days: number): PeriodStep {
+  return periodSteps.find((step) => days <= step) ?? 480
 }
 
-export function dashboardStart(lastDay: number, span: DashboardSpan) {
-  const day = 86400000
-  const end = (Math.floor(lastDay / day) + 1) * day
-  const months = calendarMonths(span)
-  if (!months) return end - span * day
-  const exclusive = new Date(end)
-  const month = exclusive.getUTCMonth() - months
-  const year = exclusive.getUTCFullYear()
-  const max = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  return Date.UTC(year, month, Math.min(max, exclusive.getUTCDate()))
+// The first instant of a window of `span` days whose last day holds `lastDay`.
+export function dashboardStart(lastDay: number, span: number) {
+  return (Math.floor(lastDay / dayLength) + 1 - span) * dayLength
+}
+
+// The window that ends on a given last day and the equally long window right before it.
+export function windowEnding(lastDay: number, span: number) {
+  const from = dashboardStart(lastDay, span)
+  const window = (start: number) => ({ from: dayOf(start), to: dayOf(start + (span - 1) * dayLength) })
+  return { current: window(from), previous: window(from - span * dayLength) }
+}
+
+// The window of a step as of now. It ends yesterday, the last complete day. A source
+// that has not delivered its newest days yet keeps this window: those days are open,
+// never zero.
+export function periodWindow(span: number, now: number) {
+  return windowEnding(now - dayLength, span)
 }
 export const SavedPeriod = z.strictObject({ span: DashboardSpan, at: z.int().positive() })
 export type SavedPeriod = z.infer<typeof SavedPeriod>

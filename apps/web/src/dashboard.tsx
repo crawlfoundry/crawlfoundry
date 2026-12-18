@@ -186,7 +186,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
     (!example && all.some((s) => s.indicators?.search) && !all.some((s) => s.indicators?.traffic)
       ? 'g'
       : 'b')
-  const period = periodStep('months', search.zeit) ?? '30'
+  const period = periodStep(search.zeit) ?? '30'
   const history = useDashboardPeriods(page, websites && !examples && source !== 'a' ? all : [], period)
   const visits =
     !examples &&
@@ -461,8 +461,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
               (sample ? (
                 <SpanPicker
                   t={t}
-                  kind="months"
-                  value={String(samplePeriod)}
+                  value={`${samplePeriod}`}
                   change={(value) =>
                     setSample({
                       ...sample,
@@ -471,7 +470,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
                   }
                 />
               ) : (
-                <SpanPicker t={t} kind="months" value={period} change={(zeit) => change({ zeit })} />
+                <SpanPicker t={t} value={period} change={(zeit) => change({ zeit })} />
               ))}
           </>
         }

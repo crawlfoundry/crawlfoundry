@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { product } from './product.ts'
-import { daySteps, monthSteps, periodPicker } from './period.ts'
+import { daySteps, periodPicker } from './period.ts'
 
-const short = {
-  days: ['7 T', '4 W', '12 W', '6 M', '12 M', '16 M'],
-  months: ['7 T', '1 M', '3 M', '6 M', '12 M', '16 M'],
-}
+const short = ['7 T', '1 M', '3 M', '6 M', '12 M', '16 M']
 
 await test('every page offers the same six period steps in its head, never in the top bar', async () => {
   // The worker runs the example crawl the Site Audit needs for its trend period.
@@ -26,23 +23,22 @@ await test('every page offers the same six period steps in its head, never in th
     assert.equal(await page.locator('header.top').locator('select, .period-picker').count(), 0, name)
   }
   await click('Beispiele ansehen')
-  await placed('dashboard', monthSteps)
+  await placed('dashboard')
   await click('Zurück zu meinen Websites')
-  // Pages that cut their own rows count fixed days. Pages on stored source reports
-  // keep calendar months and say so.
-  for (const [name, path, kind, first] of [
-    ['domain overview', 'domain', 'months', 30],
-    ['competitors', 'domains', 'days', 28],
-    ['backlinks', 'backlinks', 'days', 28],
+  // Every page names the same steps and opens on one month.
+  for (const [name, path] of [
+    ['domain overview', 'domain'],
+    ['competitors', 'domains'],
+    ['backlinks', 'backlinks'],
   ] as const) {
     await page.goto(site.origin + '/#/' + path + '?site=' + a)
-    await placed(name, kind === 'days' ? daySteps : monthSteps)
+    await placed(name)
     assert.deepEqual(
       await period.group.locator('.segment .btn > span:first-child').allInnerTexts(),
-      short[kind],
+      short,
       name,
     )
-    assert.equal(await period.selected(), first, name)
+    assert.equal(await period.selected(), 30, name)
     await period.choose(180)
     await page.waitForURL(/[?&]period=180(?:&|$)/)
     assert.equal(await period.selected(), 180, name)
@@ -50,22 +46,22 @@ await test('every page offers the same six period steps in its head, never in th
     await page.reload()
     assert.equal(await period.selected(), 180, name)
     // An address from another page or an older version marks the nearest longer step.
-    for (const [old, days, months] of [
-      [30, 28, 30],
-      [28, 28, 30],
-      [60, 84, 90],
-      [90, 84, 90],
-      [84, 84, 90],
+    for (const [old, step] of [
+      [28, 30],
+      [30, 30],
+      [60, 90],
+      [84, 90],
+      [90, 90],
     ] as const) {
       await page.goto(site.origin + '/#/' + path + '?site=' + a + '&zeit=' + old)
-      assert.equal(await period.selected(), kind === 'days' ? days : months, name + ' ' + old)
+      assert.equal(await period.selected(), step, name + ' ' + old)
     }
   }
   // Without room the segments fold into one select with the same short names.
   await page.setViewportSize({ width: 375, height: 900 })
   const select = period.group.getByRole('combobox')
   await select.waitFor()
-  assert.deepEqual(await select.locator('option').allInnerTexts(), short.days)
+  assert.deepEqual(await select.locator('option').allInnerTexts(), short)
   await period.choose(7)
   await page.waitForURL(/[?&]period=7(?:&|$)/)
   await page.setViewportSize({ width: 1440, height: 940 })
@@ -79,9 +75,9 @@ await test('every page offers the same six period steps in its head, never in th
   assert.equal(await page.locator('.page-bar .period-picker').count(), 0)
   assert.equal(await period.group.getAttribute('aria-label'), 'Zeitraum der Verläufe')
   assert.equal(await period.group.locator('[aria-pressed="true"]').getAttribute('title'), '16 Monate')
-  await period.group.getByRole('button', { name: '12 Wochen', exact: true }).click()
+  await period.group.getByRole('button', { name: '3 Monate', exact: true }).click()
   await page.waitForURL(/[?&]span=90d(?:&|$)/)
-  assert.equal(await period.group.locator('[aria-pressed="true"]').getAttribute('title'), '12 Wochen')
+  assert.equal(await period.group.locator('[aria-pressed="true"]').getAttribute('title'), '3 Monate')
   // Keyword research has no figures that follow a period.
   await page.goto(site.origin + '/#/keywords?site=' + a)
   await page.getByRole('heading', { level: 1 }).waitFor()

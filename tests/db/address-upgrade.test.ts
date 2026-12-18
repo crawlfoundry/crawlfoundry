@@ -277,7 +277,8 @@ await test('the address upgrade numbers and names existing data and keeps its gu
       { code: '42501' },
     )
     // Keyword discovery (keyword_discovery.sql) arrives empty on existing data, with
-    // forced row security on every table. Stored audit pages stay as they were.
+    // forced row security on every table. Stored audit pages stay as they were. The
+    // dispatch migration replaced its own monthly budget with the registered limits.
     const discovery = [
       'data.discovery_run',
       'data.discovery_candidate',
@@ -285,7 +286,6 @@ await test('the address upgrade numbers and names existing data and keeps its gu
       'data.discovery_task',
       'data.discovery_fanout',
       'data.discovery_usage',
-      'app.discovery_budget',
       'app.autocomplete_cache',
     ]
     assert.deepEqual(
