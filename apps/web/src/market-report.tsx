@@ -591,14 +591,14 @@ function Totals({
           {
             label: t('doOrganicTraffic'),
             icon: 'trend',
-            tone: 'purple',
+            tone: 'neutral',
             value: count(organic?.traffic, locale),
             note: t('mrValueUsd') + ' · ' + count(organic?.trafficValueUsd, locale),
           },
           {
             label: t('dmPaid') + ' · ' + t('mrKeywords'),
             icon: 'wallet',
-            tone: 'amber',
+            tone: 'neutral',
             value: count(paid?.keywords, locale),
             note: t('doTraffic') + ' · ' + count(paid?.traffic, locale),
           },
@@ -1339,14 +1339,14 @@ function LinkTotals({ report }: { report: Only<'linkTotals'> }) {
           {
             label: t('blDomains'),
             icon: 'globe',
-            tone: 'blue',
+            tone: 'neutral',
             value: count(row.domains, locale),
             note: t('blNoFollow') + ' · ' + count(row.nofollowDomains, locale),
           },
           {
             label: t('doAuthority'),
             icon: 'shield',
-            tone: 'purple',
+            tone: 'neutral',
             value: row.rank === undefined ? '–' : t('mrScale', { value: row.rank }),
             note:
               ratio === undefined

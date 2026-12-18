@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 export type ChartEvents = { label: string; byDay: ReadonlyMap<string, string> }
 // `note` says why a day has no value, such as a day the source has not delivered yet.
 export type SeriesPoint = { date: string; value: number | null; note?: string | undefined }
 type Series = { label: string; points: SeriesPoint[] }
+// What the main line measures. It fixes the colour of the chart.
+export type ChartSource = 'visitors' | 'search' | 'rankings' | 'backlinks' | 'audit' | 'ai'
 
 // Use four equal intervals. With discrete counts even the smallest scale has
 // integer ticks, so 0 and 1 never get duplicated on a quiet day.
@@ -31,6 +33,7 @@ export function TimeChart({
   floor,
   hover: shared,
   legend = true,
+  source,
 }: {
   title: string
   series: Series
@@ -52,7 +55,9 @@ export function TimeChart({
   hover?: { index: number | undefined; change: (index: number | undefined) => void }
   // The row naming the lines below the chart.
   legend?: boolean
+  source?: ChartSource | undefined
 }) {
+  const fill = useId()
   const frame = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(750)
   const [own, setOwn] = useState<number>()
@@ -103,8 +108,13 @@ export function TimeChart({
       : ''
   })
   const note = events?.byDay.get(series.points[index]?.date ?? '')
+  // The soft area belongs to the main line alone and never to a comparison of websites.
+  const filled =
+    (area || (!reverse && extra.length === 0)) &&
+    length > 1 &&
+    series.points.every((p) => p.value !== null)
   return (
-    <div className="daily-plot monitor-chart">
+    <div className={'daily-plot monitor-chart' + (extra.length ? ' versus' : '')} data-viz={source}>
       <div className="daily-scale" aria-hidden="true">
         {ticks.map((v) => (
           <span key={v}>{display(v)}</span>
@@ -119,7 +129,7 @@ export function TimeChart({
           viewBox={`0 0 ${Math.max(width, 1)} ${height}`}
         >
           {ticks.map((v) => (
-            <line key={v} x1={0} x2={width} y1={y(v)} y2={y(v)} stroke="var(--line)" />
+            <line key={v} x1={0} x2={width} y1={y(v)} y2={y(v)} stroke="var(--viz-grid)" />
           ))}
           {events &&
             series.points.map(
@@ -140,7 +150,14 @@ export function TimeChart({
                 ),
             )}
           {active && (
-            <line x1={x(index)} x2={x(index)} y1={0} y2={height} stroke="var(--sub)" opacity={0.45} />
+            <line
+              x1={x(index)}
+              x2={x(index)}
+              y1={0}
+              y2={height}
+              stroke="var(--viz-hover)"
+              opacity={0.45}
+            />
           )}
           {extra.map((s, k) => (
             <path
@@ -149,28 +166,35 @@ export function TimeChart({
               d={path(s)}
               stroke="currentColor"
               fill="none"
-              strokeWidth={1.25}
-              opacity={0.85}
+              strokeWidth={1.6}
+              opacity={0.9}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
           ))}
           {lines.map((s, k) => (
             <g key={k} className={k ? 'compare' : 'current'}>
-              {area && k === 0 && length > 1 && s.points.every((p) => p.value !== null) && (
+              {filled && k === 0 && (
+                <defs>
+                  <linearGradient id={fill} x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0" stopColor="currentColor" stopOpacity={0.42} />
+                    <stop offset="1" stopColor="currentColor" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+              )}
+              {filled && k === 0 && (
                 <path
-                  d={path(s) + ' L' + width + ' ' + y(0) + ' L0 ' + y(0) + ' Z'}
-                  fill="currentColor"
-                  opacity={0.1}
+                  d={path(s) + ' L' + width + ' ' + height + ' L0 ' + height + ' Z'}
+                  fill={'url(#' + fill + ')'}
                 />
               )}
               <path
                 d={path(s)}
                 stroke="currentColor"
                 fill="none"
-                strokeWidth={k ? 1.5 : 2}
-                strokeDasharray={k ? '4 4' : undefined}
-                opacity={k ? 0.75 : 1}
+                strokeWidth={k ? 1.5 : extra.length ? 3.4 : 2.6}
+                strokeDasharray={k ? '5 4' : undefined}
+                opacity={k ? 0.6 : 1}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />

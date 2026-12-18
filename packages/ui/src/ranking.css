@@ -17,24 +17,24 @@
   background: currentColor;
 }
 .rn-top3 {
-  color: var(--teal);
-  fill: var(--teal);
+  color: var(--viz-rank-1);
+  fill: var(--viz-rank-1);
 }
 .rn-top10 {
-  color: var(--blue);
-  fill: var(--blue);
+  color: var(--viz-rank-2);
+  fill: var(--viz-rank-2);
 }
 .rn-top20 {
-  color: var(--purple);
-  fill: var(--purple);
+  color: var(--viz-rank-3);
+  fill: var(--viz-rank-3);
 }
 .rn-further {
-  color: var(--amber);
-  fill: var(--amber);
+  color: var(--viz-rank-4);
+  fill: var(--viz-rank-4);
 }
 .rn-outside {
-  color: var(--red);
-  fill: var(--red);
+  color: var(--viz-rank-5);
+  fill: var(--viz-rank-5);
 }
 .rn-point-link.btn.link {
   display: block;

@@ -210,7 +210,7 @@ export function GooglePicker({ provider, close, back, state, complete }: Options
                   />
                   <p className="sub">{t(shared ? 'gcSharing' : 'gcWho')}</p>
                   {data.testing && (
-                    <Notice icon="clock" tone="amber" title={t('gcTest')} description={t('gcExpiry')} />
+                    <Notice icon="clock" tone="blue" title={t('gcTest')} description={t('gcExpiry')} />
                   )}
                   <div className="feature-row">
                     <Button

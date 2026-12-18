@@ -515,7 +515,7 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
         )}
         <span className="sub">{t('asOfLimit', { limit: run.pageLimit })}</span>
       </div>
-      <Meter value={checked} total={run.pageLimit} tone="teal" />
+      <Meter value={checked} total={run.pageLimit} tone="blue" />
       <h3 className="as-label-head">{t('auHttpMix')}</h3>
       <Breakdown
         bars={false}

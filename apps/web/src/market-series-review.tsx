@@ -28,7 +28,7 @@ export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; revi
         <strong>
           {t(intervals[plan.cadence])} · {t('rcChecks', { count: maximumRuns })}
         </strong>
-        {plan.simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+        {plan.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
       </div>
       <p className="sub">
         {t('dsRowLimit', { rows: plan.rows })} {pricing && t('mlCountryRanks')}

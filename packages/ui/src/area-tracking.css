@@ -72,16 +72,16 @@
   stroke-width: 2;
 }
 .ar-first {
-  color: var(--teal);
-  --ar-fill: var(--teal-bg);
+  color: var(--viz-rank-1);
+  --ar-fill: color-mix(in srgb, var(--viz-rank-1) 16%, var(--surface));
 }
 .ar-ten {
-  color: var(--blue);
-  --ar-fill: var(--blue-bg);
+  color: var(--viz-rank-2);
+  --ar-fill: color-mix(in srgb, var(--viz-rank-2) 16%, var(--surface));
 }
 .ar-other {
-  color: var(--amber);
-  --ar-fill: var(--amber-bg);
+  color: var(--viz-rank-3);
+  --ar-fill: color-mix(in srgb, var(--viz-rank-3) 18%, var(--surface));
 }
 .ar-missing {
   color: var(--sub);

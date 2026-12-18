@@ -153,7 +153,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--tone, var(--teal));
+  background: var(--tone, var(--viz-neutral));
 }
 .table-filter-end {
   margin-inline-start: auto;
@@ -377,23 +377,23 @@ dialog:has(.table-filter-form.wide) {
 }
 .stack-chart .tone-1,
 .rk-mini .tone-1 {
-  fill: var(--teal);
-  color: var(--teal);
+  fill: var(--viz-rank-1);
+  color: var(--viz-rank-1);
 }
 .stack-chart .tone-2,
 .rk-mini .tone-2 {
-  fill: color-mix(in srgb, var(--teal) 55%, var(--surface));
-  color: color-mix(in srgb, var(--teal) 55%, var(--surface));
+  fill: var(--viz-rank-2);
+  color: var(--viz-rank-2);
 }
 .stack-chart .tone-3,
 .rk-mini .tone-3 {
-  fill: var(--amber);
-  color: var(--amber);
+  fill: var(--viz-rank-3);
+  color: var(--viz-rank-3);
 }
 .stack-chart .tone-4,
 .rk-mini .tone-4 {
-  fill: var(--strong);
-  color: var(--strong);
+  fill: var(--viz-rank-4);
+  color: var(--viz-rank-4);
 }
 .stack-chart-marks {
   display: flex;
@@ -439,28 +439,43 @@ dialog:has(.table-filter-form.wide) {
   background: currentColor;
 }
 
-/* Thin comparison lines in the time chart. */
+/* Comparison lines in the time chart: one grey, told apart by their dashes. */
 .monitor-chart .other-1,
 .other-1 {
-  color: var(--blue);
+  color: var(--viz-rival-1);
 }
 .monitor-chart .other-2,
 .other-2 {
-  color: var(--purple);
+  color: var(--viz-rival-2);
 }
 .monitor-chart .other-3,
 .other-3 {
-  color: var(--amber);
+  color: var(--viz-rival-3);
 }
 .monitor-chart .other-4,
 .other-4 {
-  color: var(--red);
+  color: var(--viz-rival-4);
 }
 .monitor-chart .other-5,
 .other-5,
 .monitor-chart .other-6,
 .other-6 {
-  color: var(--sub);
+  color: var(--viz-rival-5);
+}
+.monitor-chart path.other-2 {
+  stroke-dasharray: 7 4;
+}
+.monitor-chart path.other-3 {
+  stroke-dasharray: 2 4;
+}
+.monitor-chart path.other-4 {
+  stroke-dasharray: 9 4 2 4;
+}
+.monitor-chart path.other-5 {
+  stroke-dasharray: 4 4;
+}
+.monitor-chart path.other-6 {
+  stroke-dasharray: 12 3;
 }
 
 @media (max-width: 760px) {

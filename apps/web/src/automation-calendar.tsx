@@ -112,7 +112,7 @@ function slotLines(at: number | null, locale: Locale): [string, string] {
 
 function ToolMark({ tool }: { tool: AutomationToolKind }) {
   return (
-    <span className="db-icon" data-db-tone={toolTone(tool)}>
+    <span className="db-icon" data-viz={toolTone(tool)}>
       <Icon name={toolIcon(tool)} />
     </span>
   )

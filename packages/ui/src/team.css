@@ -210,10 +210,10 @@ form.tm-dialog > .actions {
 .tm-dialog [role='alert'],
 .tm-dialog .btn.tm-remove,
 .tm-invitations .btn.tm-remove {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .tm-dialog .btn.primary.tm-destructive {
-  background: var(--red);
+  background: var(--viz-bad-text);
   color: var(--surface);
 }
 .tm-link {

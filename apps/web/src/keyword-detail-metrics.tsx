@@ -68,6 +68,7 @@ function CardChart({
     <TimeChart
       title={title}
       series={{ label: title, points }}
+      source={reverse ? 'rankings' : undefined}
       display={display}
       tick={format(false)}
       date={format(true)}

@@ -158,7 +158,7 @@ function PageEvents({
         items={[
           { label: t('msViews'), icon: 'pages', value: count(views) },
           { label: t('bhClicks'), icon: 'target', value: count(clicks) },
-          { label: t('scDead'), icon: 'eye', value: count(dead), tone: 'blue' },
+          { label: t('scDead'), icon: 'eye', value: count(dead), tone: 'neutral' },
           { label: t('bhSequenceLabel'), icon: 'activity', value: count(rage), tone: 'amber' },
         ]}
       />

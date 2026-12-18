@@ -34,11 +34,11 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--teal);
+  background: var(--viz-good);
   flex-shrink: 0;
 }
 .auto-ctl-dot.is-paused {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .auto-ctl-label {
   display: inline-block;
@@ -374,7 +374,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   fill: var(--strong);
 }
 .auto-meter-planned {
-  fill: var(--teal);
+  fill: var(--viz-info);
 }
 .auto-modal-foot {
   display: flex;
@@ -636,17 +636,17 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 }
 .btn.auto-heat-cell.l1,
 .auto-heat-key.l1 {
-  --cell-bg: color-mix(in srgb, var(--teal-bg) 70%, var(--surface));
+  --cell-bg: var(--viz-seq-1);
   background: var(--cell-bg);
 }
 .btn.auto-heat-cell.l2,
 .auto-heat-key.l2 {
-  --cell-bg: var(--teal-bg);
+  --cell-bg: var(--viz-seq-2);
   background: var(--cell-bg);
 }
 .btn.auto-heat-cell.l3,
 .auto-heat-key.l3 {
-  --cell-bg: color-mix(in srgb, var(--primary) 30%, var(--teal-bg));
+  --cell-bg: var(--viz-seq-3);
   background: var(--cell-bg);
 }
 .btn.auto-heat-cell.is-today {
@@ -689,7 +689,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   white-space: nowrap;
 }
 .auto-week .auto-meter-used {
-  fill: var(--teal);
+  fill: var(--viz-info);
 }
 .auto-week.is-total {
   border-top: 1px solid var(--line);
@@ -746,25 +746,25 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   flex-shrink: 0;
 }
 .auto-dot[data-tool='audit'] {
-  background: var(--teal);
+  background: var(--viz-source-audit);
 }
 .auto-dot[data-tool='tracking'] {
-  background: var(--blue);
+  background: var(--viz-source-rankings);
 }
 .auto-dot[data-tool='visibility'] {
-  background: var(--purple);
+  background: var(--viz-source-ai);
 }
 .auto-dot[data-tool='market'] {
-  background: var(--amber);
+  background: var(--viz-neutral);
 }
 .auto-dot[data-tool='links'] {
-  background: var(--sub);
+  background: var(--viz-source-backlinks);
 }
 .auto-dot[data-tool='competitors'] {
-  background: var(--red);
+  background: var(--viz-rival-1);
 }
 .auto-dot[data-tool='reports'] {
-  background: var(--strong);
+  background: var(--viz-muted);
 }
 
 /* Website rows: same cells, one line per website, cost on the right */
@@ -1115,21 +1115,21 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   height: 12px;
 }
 .auto-run-pip[data-status='completed'] {
-  background: var(--teal);
+  background: var(--viz-good);
   height: 14px;
 }
 .auto-run-pip[data-status='started'],
 .auto-run-pip[data-status='claimed'] {
-  background: var(--primary);
+  background: var(--viz-info);
   height: 10px;
 }
 .auto-run-pip[data-status='blocked_quota'],
 .auto-run-pip[data-status='blocked_budget'] {
-  background: var(--amber);
+  background: var(--viz-warn);
   height: 9px;
 }
 .auto-run-pip[data-status='failed'] {
-  background: var(--red);
+  background: var(--viz-bad);
   height: 14px;
 }
 .auto-run-pip[data-status='skipped'] {

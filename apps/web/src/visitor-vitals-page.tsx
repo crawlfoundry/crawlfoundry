@@ -126,7 +126,7 @@ export function VisitorMeasurements({
   const issue = page && result && (
     <>
       {!result.ok && result.issue === 'quota' && (
-        <Notice tone="amber" icon="clock" alert title={t('vvBusy')} />
+        <Notice tone="blue" icon="clock" alert title={t('vvBusy')} />
       )}
       {!result.ok && result.issue !== 'quota' && result.issue !== 'empty' && (
         <SourceError issue={result.issue} />

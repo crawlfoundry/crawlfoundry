@@ -47,8 +47,8 @@ export function LocalLinks({ market }: { market: Market }) {
               <Values
                 items={[
                   { label: t('doActiveLinks'), value: count(links.active), icon: 'link' },
-                  { label: t('blDomains'), value: count(links.domains), icon: 'globe', tone: 'blue' },
-                  { label: t('blLost'), value: count(links.lost), icon: 'trend', tone: 'amber' },
+                  { label: t('blDomains'), value: count(links.domains), icon: 'globe', tone: 'neutral' },
+                  { label: t('blLost'), value: count(links.lost), icon: 'trend', tone: 'red' },
                 ]}
               />
               <p className="do-foot sub">{t('doLinkDate')}</p>

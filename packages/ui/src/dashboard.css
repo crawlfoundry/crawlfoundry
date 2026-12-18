@@ -1,33 +1,6 @@
 .db-board {
-  --db-sea: var(--sea, #009c91);
-  --db-iris: var(--iris, #7864df);
-  --db-sky: var(--sky, #4582de);
-  --db-amber: var(--chart-amber, #e28524);
-  --db-hot: var(--hot, #dc5454);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
-}
-[data-theme='dark'] .db-board {
-  --db-sea: var(--sea, #34cbb9);
-  --db-iris: var(--iris, #a598ff);
-  --db-sky: var(--sky, #7babfa);
-  --db-amber: var(--chart-amber, #ffaf50);
-  --db-hot: var(--hot, #ff8381);
-}
-.db-board [data-db-tone='sea'] {
-  --tone: var(--db-sea);
-}
-.db-board [data-db-tone='iris'] {
-  --tone: var(--db-iris);
-}
-.db-board [data-db-tone='amber'] {
-  --tone: var(--db-amber);
-}
-.db-board [data-db-tone='hot'] {
-  --tone: var(--db-hot);
-}
-.db-board [data-db-tone='sky'] {
-  --tone: var(--db-sky);
 }
 /* Marks beside a card title: loading, partial coverage, older data. No line of their own. */
 .db-marks {
@@ -48,7 +21,7 @@
   height: 13px;
 }
 .db-mark[data-mark='warning'] {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .db-mark[data-mark='loading'] svg {
   animation: rotate 1s linear infinite;
@@ -115,8 +88,8 @@
   justify-content: space-between;
 }
 .db-example {
-  color: var(--amber);
-  background: var(--amber-bg);
+  color: var(--viz-info-text);
+  background: var(--viz-info-soft);
   padding: 3px 8px;
   font-size: 12px;
   border-radius: 6px;
@@ -242,10 +215,10 @@
   font-size: 26px;
 }
 .db-orders .db-values > .btn:nth-child(2) b {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .db-orders .db-values > .btn:nth-child(3) b {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .db-board .db-orders .db-values > .btn.link {
   gap: 4px;
@@ -547,12 +520,12 @@
   transform: rotate(45deg);
 }
 .db-delta.up {
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-up-soft);
+  color: var(--viz-up-text);
 }
 .db-delta.down {
-  background: var(--red-bg);
-  color: var(--red);
+  background: var(--viz-down-soft);
+  color: var(--viz-down-text);
 }
 .db-delta.down svg {
   transform: rotate(-45deg);

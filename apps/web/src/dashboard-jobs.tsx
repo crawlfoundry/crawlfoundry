@@ -5,11 +5,11 @@ import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { workspaceApi } from './api.ts'
 import { elapsed, usePage } from './context.ts'
 import type { State } from './dashboard-data.ts'
-import { services, serviceLabel, type Service, type SampleJob } from './dashboard-examples.ts'
+import { serviceLabel, type Service, type SampleJob } from './dashboard-examples.ts'
 import type { Order } from '@crawlfoundry/contracts/orders'
 import { OrderCost } from './order-details.tsx'
 import { JobTag } from './dashboard-metrics.tsx'
-import { icons } from './dashboard-registry.tsx'
+import { icons, serviceViz } from './dashboard-registry.tsx'
 import { JobScheduleCell } from './automation-job-backref.tsx'
 
 type Job = {
@@ -101,12 +101,7 @@ export function JobRows({ rows }: { rows: Job[] }) {
                   </td>
                   <td>
                     <Button variant="link" className="db-job-name" onClick={row.open}>
-                      <span
-                        className="db-icon"
-                        data-db-tone={
-                          ['sea', 'iris', 'amber', 'sky', 'hot', 'sea'][services.indexOf(row.service)]
-                        }
-                      >
+                      <span className="db-icon" data-viz={serviceViz[row.service]}>
                         <Icon name={icons[row.service]} />
                       </span>
                       <span>
@@ -212,10 +207,7 @@ export function JobRows({ rows }: { rows: Job[] }) {
       {rows.map((row) => (
         <div key={row.id} className={cls}>
           <Button variant="link" className="db-job-name" onClick={row.open}>
-            <span
-              className="db-icon"
-              data-db-tone={['sea', 'iris', 'amber', 'sky', 'hot', 'sea'][services.indexOf(row.service)]}
-            >
+            <span className="db-icon" data-viz={serviceViz[row.service]}>
               <Icon name={icons[row.service]} />
             </span>
             <span>

@@ -109,11 +109,11 @@ function SampleSuggestions({ choose }: { choose: Choose }) {
           {t('visRankings')}
         </Idea>
         <Idea text={t('visDealer')} choose={() => choose(t('visDealer'))}>
-          <Badge tone="amber">{t('visCompetitor')}</Badge>
+          <Badge tone="neutral">{t('visCompetitor')}</Badge>
           {t('visDatabase')}
         </Idea>
         <Idea text={t('visGravel')} choose={() => choose(t('visGravel'))}>
-          <Badge tone="teal">{t('visTestSource')}</Badge>
+          <Badge tone="neutral">{t('visTestSource')}</Badge>
           {t('visMagazine')}
         </Idea>
       </div>

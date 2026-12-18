@@ -13,7 +13,7 @@ import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
-import { Meter, type Tone } from './audit-statistics-charts.tsx'
+import { Meter, type PartTone, type Tone } from './audit-statistics-charts.tsx'
 import { duration, rate, ratingTone, size, Timeline } from './audit-performance-charts.tsx'
 
 export type Perf<K extends AuditPerformance['part']> = Extract<AuditPerformance, { part: K }>
@@ -87,12 +87,12 @@ const transferKeys = [
   'fetch',
   'other',
 ] as const
-const transferTone: Record<(typeof transferKeys)[number], Tone> = {
-  document: 'blue',
-  script: 'amber',
-  stylesheet: 'purple',
-  image: 'teal',
-  font: 'red',
+const transferTone: Record<(typeof transferKeys)[number], PartTone> = {
+  document: 'part1',
+  script: 'part2',
+  stylesheet: 'part3',
+  image: 'part4',
+  font: 'neutral',
   media: 'neutral',
   fetch: 'neutral',
   other: 'neutral',
@@ -128,10 +128,10 @@ export function phaseRows(
   t: ReturnType<typeof usePage>['t'],
 ) {
   return [
-    { key: 'ttfb', label: t('pfPhaseTtfb'), value: phases.ttfb, tone: 'blue' as const },
-    { key: 'loadDelay', label: t('pfPhaseDelay'), value: phases.loadDelay, tone: 'purple' as const },
-    { key: 'loadDuration', label: t('pfPhaseLoad'), value: phases.loadDuration, tone: 'amber' as const },
-    { key: 'renderDelay', label: t('pfPhaseRender'), value: phases.renderDelay, tone: 'teal' as const },
+    { key: 'ttfb', label: t('pfPhaseTtfb'), value: phases.ttfb, tone: 'part1' as const },
+    { key: 'loadDelay', label: t('pfPhaseDelay'), value: phases.loadDelay, tone: 'part2' as const },
+    { key: 'loadDuration', label: t('pfPhaseLoad'), value: phases.loadDuration, tone: 'part3' as const },
+    { key: 'renderDelay', label: t('pfPhaseRender'), value: phases.renderDelay, tone: 'part4' as const },
   ]
 }
 

@@ -218,7 +218,7 @@ function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
       : euro(quote.totalCents ?? 0, locale)
   return (
     <div className="ko-price stack compact">
-      {quote.simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+      {quote.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
       <div className="feature-row split">
         <span>{t('arPerRunLabel')}</span>
         <strong>{perCheck}</strong>

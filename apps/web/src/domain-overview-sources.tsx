@@ -208,7 +208,7 @@ function SearchPerformance({ links }: { links: LinkProfile | undefined }) {
                 <>
                   {(source?.failure || status?.stale) && (
                     <div>
-                      <Badge tone="amber">{t('ovPrevious')}</Badge>
+                      <Badge tone="neutral">{t('ovPrevious')}</Badge>
                     </div>
                   )}
                   <SearchDetails data={data} links={links} />

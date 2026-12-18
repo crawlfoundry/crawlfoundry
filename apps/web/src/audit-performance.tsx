@@ -364,7 +364,7 @@ function LabCharts({ auditId }: { auditId: AuditId }) {
   return (
     <>
       {desktopState && desktopState !== 'measured' && (
-        <Notice icon="audit" tone="amber" title={t(`dvLabDesktop_${desktopState}`)} />
+        <Notice icon="audit" tone="blue" title={t(`dvLabDesktop_${desktopState}`)} />
       )}
       <div className="as-grid three">
         <Panel className="as-distribution" title={t('pfScoreSpread')}>

@@ -207,11 +207,11 @@
 }
 .as-change.teal,
 .as-delta.teal {
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .as-change.red,
 .as-delta.red {
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .as-change.neutral {
   color: var(--sub);
@@ -229,7 +229,7 @@
   min-width: 40px;
 }
 .as-meter rect {
-  fill: var(--tone, var(--teal));
+  fill: var(--tone, var(--viz-source-audit));
 }
 .as-meter rect.track {
   fill: var(--soft);
@@ -244,32 +244,32 @@
 .as-meter.teal,
 .as-dot.teal,
 .as-chart.teal {
-  --tone: var(--teal);
-  color: var(--teal);
+  --tone: var(--viz-good);
+  color: var(--viz-good);
 }
 .as-meter.blue,
 .as-dot.blue,
 .as-chart.blue {
-  --tone: var(--blue);
-  color: var(--blue);
+  --tone: var(--viz-info);
+  color: var(--viz-info);
 }
 .as-meter.amber,
 .as-dot.amber,
 .as-chart.amber {
-  --tone: var(--amber);
-  color: var(--amber);
+  --tone: var(--viz-warn);
+  color: var(--viz-warn);
 }
 .as-meter.red,
 .as-dot.red,
 .as-chart.red {
-  --tone: var(--red);
-  color: var(--red);
+  --tone: var(--viz-bad);
+  color: var(--viz-bad);
 }
 .as-meter.purple,
 .as-dot.purple,
 .as-chart.purple {
-  --tone: var(--purple);
-  color: var(--purple);
+  --tone: var(--viz-source-audit);
+  color: var(--viz-source-audit);
 }
 .as-meter.neutral,
 .as-dot.neutral {
@@ -305,7 +305,7 @@
 .as-spark .chart-line {
   width: 100%;
   height: 22px;
-  color: var(--teal);
+  color: var(--viz-source-audit);
 }
 .as-legend {
   display: flex;
@@ -602,10 +602,10 @@
   border-top: 1px solid var(--line);
 }
 .as-compare-section.red h3 {
-  border-top-color: var(--red);
+  border-top-color: var(--viz-bad);
 }
 .as-compare-section.amber h3 {
-  border-top-color: var(--amber);
+  border-top-color: var(--viz-warn);
 }
 
 /* Organization */
@@ -695,19 +695,19 @@
   transition: stroke-width 0.12s ease;
 }
 .as-donut-part.teal {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
 }
 .as-donut-part.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .as-donut-part.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .as-donut-part.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .as-donut-part.purple {
-  --tone: var(--purple);
+  --tone: var(--viz-source-audit);
 }
 .as-donut-part.open {
   cursor: pointer;
@@ -834,7 +834,7 @@
   overflow: hidden;
 }
 .as-column-bar rect {
-  fill: var(--tone, var(--teal));
+  fill: var(--tone, var(--viz-source-audit));
 }
 .as-column-bar rect.track {
   fill: var(--hover);
@@ -849,16 +849,16 @@
   white-space: nowrap;
 }
 .as-column.teal {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
 }
 .as-column.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .as-column.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .as-column.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .as-stacked {
   display: grid;
@@ -888,19 +888,19 @@
   vector-effect: non-scaling-stroke;
 }
 .as-stacked-part.teal {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
 }
 .as-stacked-part.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .as-stacked-part.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .as-stacked-part.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .as-stacked-part.purple {
-  --tone: var(--purple);
+  --tone: var(--viz-source-audit);
 }
 .as-stacked-part.open {
   cursor: pointer;
@@ -920,7 +920,7 @@
 
 /* Performance: lab figures, scatter, load timeline and the URL table. */
 .as-column.purple {
-  --tone: var(--purple);
+  --tone: var(--viz-source-audit);
 }
 .as-column.neutral {
   --tone: var(--sub);
@@ -981,13 +981,13 @@
   stroke-width: 1;
 }
 .pf-dot.teal {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
 }
 .pf-dot.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .pf-dot.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .pf-dot.open {
   cursor: pointer;
@@ -1073,13 +1073,13 @@
   font-variant-numeric: tabular-nums;
 }
 .pf-score.teal {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .pf-score.amber {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .pf-score.red {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .pf-quiet p {
   padding: 12px 16px;
@@ -1175,14 +1175,14 @@
 
 /* Crawl history, crawl detail and live progress. */
 .cr-lines .cr-median {
-  stroke: var(--teal);
-  fill: var(--teal);
+  stroke: var(--viz-source-audit);
+  fill: var(--viz-source-audit);
 }
 .cr-lines polyline.cr-median {
   fill: none;
 }
 .cr-lines .cr-p90 {
-  stroke: var(--amber);
+  stroke: var(--viz-source-audit-2);
 }
 .cr-progress {
   display: grid;
@@ -1223,29 +1223,31 @@
   overflow: visible;
 }
 .as-areas polygon.second {
-  fill: var(--amber);
+  fill: var(--viz-warn);
   fill-opacity: 0.16;
 }
 .as-areas polygon.first {
-  fill: var(--red);
+  fill: var(--viz-bad);
   fill-opacity: 0.16;
 }
 .as-areas polyline {
   fill: none;
-  stroke-width: 1.8;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .as-areas .second {
-  stroke: var(--amber);
+  stroke: var(--viz-warn);
 }
 .as-areas .first {
-  stroke: var(--red);
+  stroke: var(--viz-bad);
 }
 .as-areas circle.second {
-  fill: var(--amber);
+  fill: var(--viz-warn);
   stroke: var(--surface);
 }
 .as-areas circle.first {
-  fill: var(--red);
+  fill: var(--viz-bad);
   stroke: var(--surface);
 }
 .as-areas .open {
@@ -1342,19 +1344,19 @@
   background: var(--sub);
 }
 .as-tip-mark.teal {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .as-tip-mark.blue {
-  background: var(--blue);
+  background: var(--viz-info);
 }
 .as-tip-mark.amber {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .as-tip-mark.red {
-  background: var(--red);
+  background: var(--viz-bad);
 }
 .as-tip-mark.purple {
-  background: var(--purple);
+  background: var(--viz-source-audit);
 }
 .as-guide {
   stroke: var(--strong);
@@ -1390,16 +1392,16 @@
   stroke-width: 1.5;
 }
 .as-multi .as-series.teal {
-  color: var(--teal);
+  color: var(--viz-good);
 }
 .as-multi .as-series.blue {
-  color: var(--blue);
+  color: var(--viz-info);
 }
 .as-multi .as-series.amber {
-  color: var(--amber);
+  color: var(--viz-warn);
 }
 .as-multi .as-series.red {
-  color: var(--red);
+  color: var(--viz-bad);
 }
 .as-multi .as-series.neutral {
   color: var(--sub);
@@ -1407,7 +1409,9 @@
 .as-series-line {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
 .as-series-area {
   fill: currentColor;
@@ -1418,16 +1422,16 @@
   stroke-width: 1.5;
 }
 .as-series-dot.teal {
-  fill: var(--teal);
+  fill: var(--viz-good);
 }
 .as-series-dot.blue {
-  fill: var(--blue);
+  fill: var(--viz-info);
 }
 .as-series-dot.amber {
-  fill: var(--amber);
+  fill: var(--viz-warn);
 }
 .as-series-dot.red {
-  fill: var(--red);
+  fill: var(--viz-bad);
 }
 .as-series-dot.neutral {
   fill: var(--sub);
@@ -1448,10 +1452,10 @@
   height: 100%;
 }
 .cr-bar > .ok {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .cr-bar > .failed {
-  background: var(--red);
+  background: var(--viz-bad);
 }
 .cr-bar > .queued {
   background: var(--strong);
@@ -1494,10 +1498,10 @@
   align-items: center;
 }
 .cr-bar > .active {
-  background: var(--blue);
+  background: var(--viz-info);
 }
 .cr-hang {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .cr-active table {
   table-layout: fixed;
@@ -1569,5 +1573,28 @@
   font-weight: 560;
 }
 .as-compare-section tr.row-marked td:first-child {
-  box-shadow: inset 3px 0 0 var(--blue);
+  box-shadow: inset 3px 0 0 var(--viz-info-text);
+}
+
+/* Parts of a whole that are no rating: steps of the audit colour. */
+.part1 {
+  --tone: var(--viz-source-audit);
+}
+.part2 {
+  --tone: var(--viz-source-audit-2);
+}
+.part3 {
+  --tone: var(--viz-source-audit-3);
+}
+.part4 {
+  --tone: var(--viz-source-audit-4);
+}
+:is(.as-meter, .as-dot, .as-chart, .ax-bar, .as-multi .as-series)[class*='part'] {
+  color: var(--tone);
+}
+.as-series-dot[class*='part'] {
+  fill: var(--tone);
+}
+.as-tip-mark[class*='part'] {
+  background: var(--tone);
 }

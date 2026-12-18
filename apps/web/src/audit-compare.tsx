@@ -421,7 +421,7 @@ export function AuditCompare() {
           options={options.filter((o) => o.value !== before)}
           change={(report) => choose({ report })}
         />
-        {before === ordered[1] && <Badge tone="amber">{t('asSwapped')}</Badge>}
+        {before === ordered[1] && <Badge tone="neutral">{t('asSwapped')}</Badge>}
         <span className="page-tools-end">
           <Segments<'all' | 'changed'>
             label={t('asOnlyChanges')}

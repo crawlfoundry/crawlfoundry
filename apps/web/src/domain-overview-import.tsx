@@ -37,7 +37,7 @@ function Summary({
             {
               label: t('doAuthority'),
               icon: 'shield',
-              tone: 'teal',
+              tone: 'neutral',
               value: authority
                 ? authority.value.toLocaleString(locale) + ' / ' + authority.max.toLocaleString(locale)
                 : '–',
@@ -51,13 +51,13 @@ function Summary({
             {
               label: t('doOrganicTraffic'),
               icon: 'trend',
-              tone: 'purple',
+              tone: 'neutral',
               value: traffic?.toLocaleString(locale) ?? '–',
             },
             {
               label: t('doTrafficValue'),
               icon: 'wallet',
-              tone: 'amber',
+              tone: 'neutral',
               value: currency(trafficValue, locale),
             },
           ]}

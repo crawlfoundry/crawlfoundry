@@ -47,7 +47,7 @@ export function InstallScript({ initial, close }: { initial: SourceState; close:
     >
       <div className="source-flow stack">
         {install.local && (
-          <Notice tone="amber" icon="monitor" title={t('scLocal')} description={t('scLocalDesc')} />
+          <Notice tone="blue" icon="monitor" title={t('scLocal')} description={t('scLocalDesc')} />
         )}
         <div className="stack compact">
           <strong>{t('scInsert')}</strong>
@@ -264,7 +264,7 @@ export function SourceStatus({
         <SourceError issue={source.failure} stale={!!source.fetchedAt} />
       ) : null}
       {!source.restored && previousAccount ? (
-        <Notice icon="clock" tone="amber" title={t('gcAwaitingReport')} />
+        <Notice icon="clock" tone="blue" title={t('gcAwaitingReport')} />
       ) : null}
       {!source.restored && source.provider === 'tracking' && !source.receivedAt && !source.failure && (
         // Setup still open: a card of its own with the next step, not a line above the page.

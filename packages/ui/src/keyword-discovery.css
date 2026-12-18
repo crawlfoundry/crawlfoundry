@@ -313,15 +313,15 @@
 .kd-difficulty b.teal,
 .kd-big small.up,
 .kd-trend small.up {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .kd-difficulty b.amber {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .kd-difficulty b.red,
 .kd-big small.down,
 .kd-trend small.down {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .kd-trend {
   display: inline-flex;
@@ -352,7 +352,7 @@
   color: var(--sub);
 }
 .btn.kd-save.done {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 /* Dialogs: purchase, setup, receipts, save and the two-column keyword detail. */
 dialog:has(.kd-detail) {
@@ -385,7 +385,7 @@ dialog:has(.kd-detail) {
 }
 .kd-short {
   margin: 0;
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .kd-models {
   border: 0;
@@ -541,16 +541,16 @@ dialog:has(.kd-detail) {
   margin-block: 6px 2px;
 }
 .kd-curve polygon {
-  fill: color-mix(in srgb, var(--teal) 14%, transparent);
+  fill: color-mix(in srgb, var(--viz-info) 14%, transparent);
 }
 .kd-curve polyline {
   fill: none;
-  stroke: var(--teal);
+  stroke: var(--viz-info);
   stroke-width: 1.6;
   vector-effect: non-scaling-stroke;
 }
 .kd-curve circle {
-  fill: var(--teal);
+  fill: var(--viz-info);
 }
 .kd-big-line {
   display: grid;

@@ -20,8 +20,8 @@
   align-self: flex-start;
 }
 .ov-wallet {
-  --ov-color: var(--teal);
-  --ov-bg: var(--teal-bg);
+  --ov-color: var(--viz-neutral-text);
+  --ov-bg: var(--viz-neutral-soft);
 }
 .do-results {
   list-style: none;
@@ -112,10 +112,10 @@
   background: color-mix(in srgb, currentColor 9%, var(--surface));
 }
 .do-grid .do-up {
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .do-grid .do-down {
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .do-view .do-link-row {
   display: flex;
@@ -143,28 +143,28 @@
   background: var(--band);
 }
 .do-band-r1 {
-  --band: var(--teal);
+  --band: var(--viz-rank-1);
 }
 .do-band-r2 {
-  --band: color-mix(in srgb, var(--teal) 68%, var(--surface));
+  --band: color-mix(in srgb, var(--viz-rank-1) 66%, var(--surface));
 }
 .do-band-r4 {
-  --band: var(--blue);
+  --band: var(--viz-rank-2);
 }
 .do-band-r11 {
-  --band: color-mix(in srgb, var(--blue) 65%, var(--surface));
+  --band: var(--viz-rank-3);
 }
 .do-band-r21 {
-  --band: var(--purple);
+  --band: var(--viz-rank-4);
 }
 .do-band-r31 {
-  --band: color-mix(in srgb, var(--purple) 65%, var(--surface));
+  --band: color-mix(in srgb, var(--viz-rank-4) 66%, var(--surface));
 }
 .do-band-r41 {
-  --band: var(--sub);
+  --band: color-mix(in srgb, var(--viz-rank-4) 40%, var(--surface));
 }
 .do-band-r51 {
-  --band: var(--strong);
+  --band: var(--viz-rank-5);
 }
 .do-title h2 {
   font-size: 1.35rem;
@@ -204,7 +204,7 @@
   text-align: right;
 }
 .do-bars progress {
-  --bar: var(--teal);
+  --bar: var(--viz-source-rankings);
   width: 100%;
   height: 7px;
   appearance: none;
@@ -259,10 +259,10 @@
   padding-top: 0;
 }
 .do-up {
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .do-down {
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .do-view td .btn.link {
   text-align: left;
@@ -353,7 +353,7 @@
   border-radius: 4px;
 }
 .mr-chart rect {
-  fill: var(--teal);
+  fill: var(--viz-source-rankings);
 }
 .mr-bars {
   display: grid;
@@ -372,7 +372,7 @@
 .mr-bars progress {
   width: 100%;
   height: 7px;
-  accent-color: var(--blue);
+  accent-color: var(--viz-source-rankings);
 }
 .mr-rival .field {
   flex: 1 1 220px;

@@ -733,7 +733,7 @@ function Cards({
       })}
       {missing && (
         <Notice
-          tone="amber"
+          tone="blue"
           icon="plug"
           title={t('kdSetupLine')}
           action={<Button onClick={purchases.setup}>{t('kdSetupShort')}</Button>}

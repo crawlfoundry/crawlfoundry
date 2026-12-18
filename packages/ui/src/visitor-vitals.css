@@ -95,10 +95,10 @@
   background: var(--line);
 }
 .vv-core meter::-webkit-meter-optimum-value {
-  background: var(--tone);
+  background: var(--mark, var(--tone));
 }
 .vv-core meter::-moz-meter-bar {
-  background: var(--tone);
+  background: var(--mark, var(--tone));
 }
 .vv-extra {
   padding: 10px 16px;

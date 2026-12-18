@@ -155,7 +155,7 @@ function PairedBadges({
         <Badge tone="teal">
           {t('klRankThree')} · {describe(pair.top3)}
         </Badge>
-        <Badge tone="blue">
+        <Badge tone="teal">
           {t('kwTopTen')} · {describe(pair.top10)}
         </Badge>
         <Badge tone="neutral">

@@ -407,7 +407,7 @@ export function RankingTable({
         title: t('klIntent'),
         sort: ({ stats }) => (stats?.intent ? t(intentLabels[stats.intent]) : ''),
         display: ({ stats }) =>
-          stats?.intent ? <Badge tone="blue">{t(intentLabels[stats.intent])}</Badge> : '–',
+          stats?.intent ? <Badge tone="neutral">{t(intentLabels[stats.intent])}</Badge> : '–',
       },
       {
         id: 'difficulty',

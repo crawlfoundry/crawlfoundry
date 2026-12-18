@@ -202,7 +202,7 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
                   <b>{hit.title ?? readable(hit.url, hit.host)}</b>
                   <span className="kp-hit-url">
                     <UrlLink url={hit.url} host />
-                    {hit.own && <Badge tone="teal">{site.domain}</Badge>}
+                    {hit.own && <Badge tone="blue">{site.domain}</Badge>}
                   </span>
                 </span>
               </td>

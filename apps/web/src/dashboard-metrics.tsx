@@ -24,19 +24,19 @@ export const states = [
   'cancelled',
 ] as const
 const labels = {
-  partial: ['koPartial', 'amber', 'warning'],
-  waiting: ['koWaiting', 'iris', 'clock'],
-  checking: ['mlChecking', 'amber', 'clock'],
-  blocked: ['blocked', 'hot', 'warning'],
-  review: ['dbReview', 'amber', 'clock'],
-  running: ['running', 'sea', 'activity'],
-  planned: ['dbPlanned', 'iris', 'clock'],
-  completed: ['completed', 'sky', 'check'],
-  cancelled: ['cancelled', 'sky', 'close'],
-  queued: ['queued', 'iris', 'clock'],
-  failed: ['failed', 'hot', 'error'],
-  unresolved: ['unresolved', 'amber', 'warning'],
-  acceptance_unknown: ['acceptance_unknown', 'amber', 'clock'],
+  partial: ['koPartial', 'warn', 'warning'],
+  waiting: ['koWaiting', 'neutral', 'clock'],
+  checking: ['mlChecking', 'info', 'clock'],
+  blocked: ['blocked', 'bad', 'warning'],
+  review: ['dbReview', 'warn', 'clock'],
+  running: ['running', 'info', 'activity'],
+  planned: ['dbPlanned', 'neutral', 'clock'],
+  completed: ['completed', 'good', 'check'],
+  cancelled: ['cancelled', 'neutral', 'close'],
+  queued: ['queued', 'neutral', 'clock'],
+  failed: ['failed', 'bad', 'error'],
+  unresolved: ['unresolved', 'warn', 'warning'],
+  acceptance_unknown: ['acceptance_unknown', 'warn', 'clock'],
 } as const satisfies Record<State, [Label, string, SymbolName]>
 
 export function stateLabel(value: State) {
@@ -52,7 +52,7 @@ export function JobTag({ state, extra }: { state: State; extra?: number }) {
   const { t } = usePage()
   const [label, tone, icon] = labels[state]
   return (
-    <span className="db-tag" data-db-tone={tone}>
+    <span className="db-tag" data-viz={tone}>
       {extra === undefined ? <span className="db-dot" /> : <Icon name={icon} />}
       {t(label)}
       {extra ? ' +' + extra : ''}
@@ -78,7 +78,7 @@ export function StatusFilters({
           <Button
             key={state}
             className="db-state"
-            data-db-tone={tone}
+            data-viz={tone}
             aria-pressed={status === state}
             onClick={() => choose(status === state ? undefined : state)}
           >
@@ -114,8 +114,8 @@ export function Spark({ values, area = false }: { values: (number | null)[]; are
         <>
           <defs>
             <linearGradient id={id} x2="0" y2="100%">
-              <stop stopColor="currentColor" stopOpacity=".21" />
-              <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
+              <stop stopColor="currentColor" stopOpacity=".42" />
+              <stop offset="1" stopColor="currentColor" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path d={path + ' V36 H0 Z'} fill={'url(#' + id + ')'} />
@@ -232,7 +232,7 @@ export function Change({ value }: { value: number | null }) {
   )
 }
 
-function CountLine({ counts }: { counts: number[] }) {
+function CountLine({ counts, tones }: { counts: number[]; tones: string[] }) {
   const sum = counts.reduce((a, b) => a + b, 0)
   if (!sum) return null
   return (
@@ -247,7 +247,7 @@ function CountLine({ counts }: { counts: number[] }) {
               height="6"
               rx="3"
               fill="currentColor"
-              data-db-tone={['sea', 'amber', 'hot'][i]}
+              data-viz={tones[i]}
             />
           ),
       )}
@@ -298,7 +298,7 @@ export function Summaries({
           <Button
             key={key}
             className="db-metric"
-            data-db-tone={key === 'b' ? 'sea' : 'iris'}
+            data-viz={key === 'b' ? 'visitors' : 'search'}
             aria-pressed={source === key}
             onClick={() => change(key)}
             title={
@@ -348,7 +348,7 @@ export function Summaries({
           </Button>
         )
       })}
-      <section className="db-metric db-orders" data-db-tone="sky" data-selected={source === 'a'}>
+      <section className="db-metric db-orders" data-viz="neutral" data-selected={source === 'a'}>
         <Button variant="link" aria-pressed={source === 'a'} onClick={() => change('a')}>
           {heading(
             example ? 'bot' : 'jobs',
@@ -364,7 +364,7 @@ export function Summaries({
             </Button>
           ))}
         </div>
-        <CountLine counts={counts} />
+        <CountLine counts={counts} tones={status.map((state) => labels[state][1])} />
       </section>
     </div>
   )

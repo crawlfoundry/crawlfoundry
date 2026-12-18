@@ -70,7 +70,7 @@ export function Selection({
             </div>
             <div className="ko-stand">
               {item?.pending ? (
-                <Badge tone="amber">{t('koPending')}</Badge>
+                <Badge tone="blue">{t('koPending')}</Badge>
               ) : (
                 item && (
                   <Badge tone={item.unit === null ? 'teal' : 'neutral'}>

@@ -213,7 +213,7 @@ export function Confirmation({
     >
       <div className="stack">
         <div className="actions">
-          <Badge tone="amber">{t('coSimulation')}</Badge>
+          <Badge tone="blue">{t('coSimulation')}</Badge>
         </div>
         <p>{t('coNote')}</p>
         <Facts

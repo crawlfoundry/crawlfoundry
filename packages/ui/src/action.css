@@ -34,7 +34,7 @@
   content: '';
   width: 8px;
   height: 8px;
-  background: var(--teal);
+  background: var(--viz-good);
   border-radius: 50%;
 }
 .ac-start {
@@ -77,16 +77,16 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .ac-board section:nth-child(2) header::before {
-  background: var(--purple);
+  background: var(--viz-neutral);
 }
 .ac-board section:nth-child(3) header::before {
-  background: var(--blue);
+  background: var(--viz-info);
 }
 .ac-board section:nth-child(4) header::before {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .ac-board h2 {
   font-size: 1rem;

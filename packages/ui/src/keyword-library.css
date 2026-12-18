@@ -88,14 +88,14 @@
 .kl-stat .chart-line {
   max-width: 68px;
   min-width: 34px;
-  color: var(--purple);
+  color: var(--viz-info);
 }
 .kl-donut {
   width: 40px;
   margin-left: auto;
   stroke-width: 5;
   fill: none;
-  color: var(--blue);
+  color: var(--viz-info);
 }
 .kl-tools {
   display: flex;
@@ -222,7 +222,7 @@
 }
 .kl-table tr:has(.check-control:checked) > td,
 .kl-results tr:has(.kl-own) > td {
-  background: var(--teal-bg);
+  background: var(--viz-info-soft);
 }
 .kl-table tr > :has(.kl-expand),
 .kl-table .row-detail,
@@ -309,16 +309,16 @@
   border-radius: 9px;
 }
 .kl-low {
-  --meter: #539526;
+  --meter: var(--viz-good);
 }
 .kl-medium {
-  --meter: #80951e;
+  --meter: var(--viz-warn);
 }
 .kl-high {
-  --meter: #a67903;
+  --meter: var(--viz-bad);
 }
 .kl-very-high {
-  --meter: #d74322;
+  --meter: var(--viz-bad);
 }
 .kl-table .chart-line {
   display: block;
@@ -326,10 +326,10 @@
   height: 24px;
 }
 .kl-loss .chart-line {
-  color: var(--red);
+  color: var(--viz-down);
 }
 .kl-gain .chart-line {
-  color: var(--primary);
+  color: var(--viz-up);
 }
 .kl-ranked .kl-table th {
   height: 33px;
@@ -554,7 +554,7 @@
   text-align: right;
 }
 .kl-own {
-  color: var(--teal);
+  color: var(--viz-info-text);
 }
 .kl-history .history-table {
   border-radius: 0 0 var(--radius) var(--radius);

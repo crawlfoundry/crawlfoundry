@@ -259,9 +259,8 @@ export function Brand({ home, href }: { home?: () => void; href?: string }) {
   )
 }
 export function SiteMark({ domain }: { domain: string }) {
-  const tones = ['teal', 'blue', 'purple', 'amber'] as const
   return (
-    <span aria-hidden="true" className={'site-mark ' + (tones[domain.charCodeAt(0) % 4] ?? 'teal')}>
+    <span aria-hidden="true" className="site-mark neutral">
       {domain[0]?.toUpperCase()}
     </span>
   )
@@ -468,7 +467,7 @@ export function Panel({
 export function Metric({
   title,
   icon,
-  tone = 'teal',
+  tone = 'neutral',
   value,
   note,
 }: {
@@ -1026,7 +1025,7 @@ export function Values({
     <div className="feature-values">
       {items.map((v) => (
         <div key={v.label}>
-          <span className={'tile ' + (v.tone ?? 'teal')}>
+          <span className={'tile ' + (v.tone ?? 'neutral')}>
             <Icon name={v.icon} />
           </span>
           <div>
@@ -1070,7 +1069,7 @@ export function Trend({
   )
 }
 
-export { TimeChart, type ChartEvents, type SeriesPoint } from './monitor-report.tsx'
+export { TimeChart, type ChartEvents, type ChartSource, type SeriesPoint } from './monitor-report.tsx'
 export { SuggestField } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
 import { MoreTabs } from './more-tabs.tsx'

@@ -84,7 +84,7 @@ export function DirectComparison({
         {row.index === 0 ? (
           <strong>{row.domain}</strong>
         ) : row.domain === active ? (
-          <Badge tone="teal">{row.domain}</Badge>
+          <Badge tone="blue">{row.domain}</Badge>
         ) : (
           <Button variant="link" onClick={() => focus(row.domain)}>
             {row.domain}

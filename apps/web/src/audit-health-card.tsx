@@ -395,8 +395,8 @@ export function HealthCard({
                   >
                     <defs>
                       <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0" stopColor="var(--primary)" stopOpacity="0.26" />
-                        <stop offset="1" stopColor="var(--primary)" stopOpacity="0.02" />
+                        <stop offset="0" stopColor="var(--viz-source-audit)" stopOpacity="0.42" />
+                        <stop offset="1" stopColor="var(--viz-source-audit)" stopOpacity="0" />
                       </linearGradient>
                     </defs>
                     {yTicks.map((tick) => {
@@ -409,7 +409,7 @@ export function HealthCard({
                             x2={vw - rightPad}
                             y1={py.toFixed(1)}
                             y2={py.toFixed(1)}
-                            stroke={dashed ? 'var(--strong)' : 'var(--line)'}
+                            stroke={dashed ? 'var(--viz-axis)' : 'var(--viz-grid)'}
                             strokeWidth={1}
                             strokeDasharray={dashed ? '2.5 2.5' : undefined}
                           />
@@ -429,8 +429,8 @@ export function HealthCard({
                     <polyline
                       points={linePoints}
                       fill="none"
-                      stroke="var(--primary)"
-                      strokeWidth={1.9}
+                      stroke="var(--viz-source-audit)"
+                      strokeWidth={2.4}
                       strokeLinejoin="round"
                       strokeLinecap="round"
                     />

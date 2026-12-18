@@ -109,7 +109,7 @@ function TreeRow({
           </Button>
         </span>
         <span className="ax-tree-bar">
-          <Bar value={row.pages} total={total} tone="teal" />
+          <Bar value={row.pages} total={total} tone="part1" />
         </span>
         <Button variant="link" className="number" onClick={() => update(filter)}>
           {number(row.pages)}

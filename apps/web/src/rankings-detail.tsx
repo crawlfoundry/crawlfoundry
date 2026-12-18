@@ -223,6 +223,7 @@ function Timeline({
                 points: data.points.map((p) => ({ date: p.day, value: p.position })),
               }}
               others={others}
+              source="rankings"
               display={(v) => String(Math.round(v))}
               unavailable={t('rkNotFoundShort')}
               tick={tick}

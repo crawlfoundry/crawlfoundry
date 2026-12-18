@@ -54,20 +54,20 @@
   border-color: var(--strong);
 }
 .ov-team {
-  --ov-color: var(--teal);
-  --ov-bg: var(--teal-bg);
+  --ov-color: var(--viz-source-visitors);
+  --ov-bg: var(--viz-source-visitors-soft);
 }
 .ov-search {
-  --ov-color: var(--purple);
-  --ov-bg: var(--purple-bg);
+  --ov-color: var(--viz-source-search-clicks);
+  --ov-bg: var(--viz-source-search-clicks-soft);
 }
 .ov-trend {
-  --ov-color: var(--amber);
-  --ov-bg: var(--amber-bg);
+  --ov-color: var(--viz-source-rankings);
+  --ov-bg: var(--viz-source-rankings-soft);
 }
 .ov-audit {
-  --ov-color: var(--blue);
-  --ov-bg: var(--blue-bg);
+  --ov-color: var(--viz-source-audit);
+  --ov-bg: var(--viz-source-audit-soft);
 }
 .ov-label {
   font-size: 14px;
@@ -130,12 +130,12 @@
   transform: rotate(45deg);
 }
 .ov-gain {
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-up-soft);
+  color: var(--viz-up-text);
 }
 .ov-drop {
-  background: var(--red-bg);
-  color: var(--red);
+  background: var(--viz-down-soft);
+  color: var(--viz-down-text);
 }
 .ov-tile {
   display: flex;
@@ -200,13 +200,13 @@
   flex: none;
 }
 .ov-teal {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .ov-red {
-  background: var(--red);
+  background: var(--viz-bad);
 }
 .ov-amber {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .ov-tile .btn.ov-link {
   min-height: 40px;
@@ -372,32 +372,56 @@
   height: 96px;
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-1 {
-  color: var(--teal);
-  fill: var(--teal);
+  color: var(--viz-chan-1);
+  fill: var(--viz-chan-1);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-2 {
-  color: var(--blue);
-  fill: var(--blue);
+  color: var(--viz-chan-2);
+  fill: var(--viz-chan-2);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-3 {
-  color: var(--purple);
-  fill: var(--purple);
+  color: var(--viz-chan-3);
+  fill: var(--viz-chan-3);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-4 {
-  color: var(--amber);
-  fill: var(--amber);
+  color: var(--viz-chan-4);
+  fill: var(--viz-chan-4);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-5 {
-  color: color-mix(in srgb, var(--teal) 50%, var(--surface));
-  fill: color-mix(in srgb, var(--teal) 50%, var(--surface));
+  color: var(--viz-chan-5);
+  fill: var(--viz-chan-5);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-6 {
-  color: color-mix(in srgb, var(--blue) 50%, var(--surface));
-  fill: color-mix(in srgb, var(--blue) 50%, var(--surface));
+  color: var(--viz-chan-6);
+  fill: var(--viz-chan-6);
 }
 :is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-7 {
-  color: var(--strong);
-  fill: var(--strong);
+  color: var(--viz-chan-7);
+  fill: var(--viz-chan-7);
+}
+/* Google clicks keep their own colour, in steps of the same hue. */
+.gd-card {
+  --share: var(--viz-source-search-clicks);
+}
+.gd-card :is(.mv-stack, .mv-list, .stack-chart) .tone-1 {
+  color: var(--viz-seq-5);
+  fill: var(--viz-seq-5);
+}
+.gd-card :is(.mv-stack, .mv-list, .stack-chart) .tone-2 {
+  color: var(--viz-seq-4);
+  fill: var(--viz-seq-4);
+}
+.gd-card :is(.mv-stack, .mv-list, .stack-chart) .tone-3 {
+  color: var(--viz-seq-3);
+  fill: var(--viz-seq-3);
+}
+.gd-card :is(.mv-stack, .mv-list, .stack-chart) .tone-4 {
+  color: var(--viz-seq-2);
+  fill: var(--viz-seq-2);
+}
+.gd-card :is(.mv-stack, .mv-list, .stack-chart) :is(.tone-5, .tone-6, .tone-7) {
+  color: var(--viz-seq-1);
+  fill: var(--viz-seq-1);
 }
 .mv-list {
   width: 100%;
@@ -492,7 +516,7 @@
   display: block;
   height: 100%;
   border-radius: 3px;
-  background: var(--teal);
+  background: var(--share, var(--viz-source-visitors));
 }
 .mv-before .mv-bar-track i {
   background: var(--strong);
@@ -529,8 +553,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .btn.source-link.attention {
-  color: var(--amber);
-  border-color: var(--amber);
+  color: var(--viz-warn-text);
+  border-color: var(--viz-warn-text);
 }
 .source-schedule {
   border: 1px solid var(--line);

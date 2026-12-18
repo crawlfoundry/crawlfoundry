@@ -167,10 +167,7 @@
   color: var(--tone);
 }
 .audit-ring.sample {
-  color: #738c20;
-}
-:root[data-theme='dark'] .audit-ring.sample {
-  color: #c6da73;
+  color: var(--viz-neutral);
 }
 .audit-ring circle {
   fill: none;
@@ -491,7 +488,7 @@
   background: var(--teal-bg);
 }
 .audit-slow {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .audit-facts {
   display: block;
@@ -1315,7 +1312,7 @@
   width: 100%;
   height: 8px;
   background: var(--line);
-  fill: var(--teal);
+  fill: var(--viz-source-audit);
   border-radius: 2px;
 }
 .audit-depth-row strong {
@@ -1457,13 +1454,13 @@
   font-variant-numeric: tabular-nums;
 }
 .audit-map .direct {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .audit-map .via {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .audit-map .broken {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .audit-map-connection {
   opacity: 0.9;
@@ -1701,16 +1698,16 @@
   font-weight: 450;
 }
 :is(.btn, div).ax-figure.teal {
-  --tone: var(--teal);
+  --tone: var(--viz-good-text);
 }
 :is(.btn, div).ax-figure.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn-text);
 }
 :is(.btn, div).ax-figure.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad-text);
 }
 :is(.btn, div).ax-figure.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info-text);
 }
 :is(.btn, div).ax-figure strong {
   font-size: 20px;
@@ -1743,13 +1740,13 @@
 .ax-bar {
   width: 100%;
   height: 4px;
-  color: var(--tone, var(--teal));
+  color: var(--tone, var(--viz-source-audit));
 }
 .ax-bar {
   height: 6px;
 }
 .ax-bar.teal {
-  color: var(--teal);
+  color: var(--viz-good);
 }
 .ax-share rect,
 .ax-bar rect {
@@ -1814,8 +1811,8 @@
   white-space: normal;
 }
 .ax-warn {
-  color: var(--amber);
-  border-color: var(--amber);
+  color: var(--viz-warn-text);
+  border-color: var(--viz-warn);
 }
 .ax-columns {
   display: grid;
@@ -1914,7 +1911,7 @@
   gap: 0.5rem;
 }
 .ax-check {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
   border: 1px solid var(--line);
   border-left: 3px solid var(--tone);
   border-radius: var(--radius);
@@ -1922,13 +1919,13 @@
   background: var(--surface);
 }
 .ax-check.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .ax-check.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .ax-check.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .ax-check summary {
   display: grid;
@@ -2033,19 +2030,19 @@
   gap: 1rem;
 }
 .ax-chart {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
   margin: 0;
   display: grid;
   gap: 0.25rem;
 }
 .ax-chart.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .ax-chart.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .ax-chart.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .ax-chart figcaption {
   display: flex;
@@ -2246,7 +2243,7 @@
   border-right: 0;
 }
 .ap-figures > .amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn-text);
 }
 .ap-figures dt {
   color: var(--sub);
@@ -2276,13 +2273,13 @@
   flex-basis: 0;
 }
 .ap-split > .good {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .ap-split > .medium {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .ap-split > .poor {
-  background: var(--red);
+  background: var(--viz-bad);
 }
 .ax-fit .audit-flags {
   flex-wrap: nowrap;
@@ -2509,10 +2506,10 @@
   font-variant-numeric: tabular-nums;
 }
 .ax-status .btn.ghost.ax-count.red {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .ax-status .btn.ghost.ax-count.amber {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .ax-status .segment .btn {
   min-height: 26px;
@@ -2553,23 +2550,23 @@
   min-height: 0;
   padding: 0;
   font-size: 13px;
-  color: var(--blue);
+  color: var(--viz-info-text);
 }
 .ax-group {
-  --tone: var(--teal);
+  --tone: var(--viz-good);
   margin: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
 }
 .ax-group.amber {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
 }
 .ax-group.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .ax-group.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .ax-group > h3 {
   display: grid;
@@ -2609,7 +2606,7 @@
   gap: 0;
 }
 .ax-group li {
-  --tone: var(--amber);
+  --tone: var(--viz-warn);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2618,17 +2615,17 @@
   line-height: 1.35;
 }
 .ax-group li.red {
-  --tone: var(--red);
+  --tone: var(--viz-bad);
 }
 .ax-group li.blue {
-  --tone: var(--blue);
+  --tone: var(--viz-info);
 }
 .ax-group li.passed {
   color: var(--sub);
 }
 .ax-group li.passed svg {
   width: 14px;
-  color: var(--teal);
+  color: var(--viz-good);
   flex: none;
 }
 .ax-group li .btn.link {
@@ -2649,7 +2646,7 @@
 
 /* Status marks of the technical blocks. */
 .ax-mark {
-  --tone: var(--teal);
+  --tone: var(--viz-good-text);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2668,13 +2665,13 @@
   background: var(--tone);
 }
 .ax-mark.review {
-  --tone: var(--amber);
+  --tone: var(--viz-warn-text);
 }
 .ax-mark.missing {
   --tone: var(--sub);
 }
 .ax-mark.tracked {
-  --tone: var(--blue);
+  --tone: var(--viz-info-text);
 }
 .ax-tech-grid {
   display: grid;
@@ -3177,16 +3174,16 @@
   background: var(--hover);
 }
 .run-score.teal {
-  color: var(--teal);
-  background: var(--teal-bg);
+  color: var(--viz-good-text);
+  background: var(--viz-good-soft);
 }
 .run-score.amber {
-  color: var(--amber);
-  background: var(--amber-bg);
+  color: var(--viz-warn-text);
+  background: var(--viz-warn-soft);
 }
 .run-score.red {
-  color: var(--red);
-  background: var(--red-bg);
+  color: var(--viz-bad-text);
+  background: var(--viz-bad-soft);
 }
 .audit-run-counter {
   display: inline-flex;
@@ -3211,7 +3208,7 @@
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  background: var(--red);
+  background: var(--viz-bad);
 }
 .page-status > .audit-live-line {
   height: 3px;
@@ -3251,16 +3248,16 @@
   border-top: 1px solid var(--line);
 }
 .audit-groups section.audit-sev.red {
-  --sev: var(--red);
-  --sev-bg: var(--red-bg);
+  --sev: var(--viz-bad-text);
+  --sev-bg: var(--viz-bad-soft);
 }
 .audit-groups section.audit-sev.amber {
-  --sev: var(--amber);
-  --sev-bg: var(--amber-bg);
+  --sev: var(--viz-warn-text);
+  --sev-bg: var(--viz-warn-soft);
 }
 .audit-groups section.audit-sev.blue {
-  --sev: var(--blue);
-  --sev-bg: var(--blue-bg);
+  --sev: var(--viz-info-text);
+  --sev-bg: var(--viz-info-soft);
 }
 .audit-groups section.audit-sev > h3.toolbar.audit-chips {
   padding: 8px 13px;

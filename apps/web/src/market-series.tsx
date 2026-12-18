@@ -166,7 +166,7 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
         {!screen ? (
           <>
             {success && <Notice tone="teal" icon="done" title={t('dsSaved')} />}
-            {!!error && <Notice alert tone="amber" title={t(problem)} />}
+            {!!error && <Notice alert tone="teal" title={t(problem)} />}
             <SeriesTarget {...target} />
             <Button
               icon="history"
@@ -279,7 +279,7 @@ function Entry({
       <div className="feature-row split">
         <SeriesTarget {...selection} />
         <Badge tone={tone}>{t(label)}</Badge>
-        {plan.simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+        {plan.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
       </div>
       <span>
         {t(intervals[plan.cadence])} ·{' '}

@@ -26,7 +26,7 @@ export function Assignment({ task }: { task: ActionPackage }) {
               {t('acOwner')} · <bdi>{assignment.name ?? t('acReassign')}</bdi>
             </strong>
             {assignment.approvedAt && assignment.approvedBy ? (
-              <Badge tone="teal">
+              <Badge tone="neutral">
                 {t('acApproved')} <bdi>{assignment.approvedBy}</bdi> ·{' '}
                 {displayDate(assignment.approvedAt, locale)}
               </Badge>

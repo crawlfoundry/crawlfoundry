@@ -264,16 +264,12 @@
   border-radius: 50%;
   background: var(--tone);
 }
+/* The course of a position in its own colour. The change beside it says
+   whether that is good. */
 .rk-spark {
   display: inline-block;
   width: 72px;
-  color: var(--sub);
-}
-.rk-spark.up {
-  color: var(--viz-up);
-}
-.rk-spark.down {
-  color: var(--viz-down);
+  color: var(--viz-source-rankings);
 }
 .rk-url {
   display: inline-flex;
@@ -576,11 +572,7 @@ dialog:has(.rk-add) {
   box-shadow: inset 0 0 0 1px var(--viz-rank-none-line);
 }
 .heat-none {
-  background: repeating-linear-gradient(
-    135deg,
-    transparent 0 3px,
-    var(--viz-rank-unmeasured) 3px 4px
-  );
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--viz-rank-unmeasured) 3px 4px);
 }
 .rk-heat-scroll {
   overflow-x: auto;
@@ -841,9 +833,12 @@ th.rk-vs-pos.own {
 .rk-bar .ahead {
   fill: var(--viz-bad);
 }
-.rk-bar .behind,
-.rk-bar .shared {
+.rk-bar .behind {
   fill: var(--viz-good);
+}
+/* A plain amount, in the colour of positions. */
+.rk-bar .shared {
+  fill: var(--viz-source-rankings);
 }
 .rk-bar .heat-top3 {
   fill: var(--viz-rank-1);

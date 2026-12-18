@@ -126,13 +126,13 @@
   font-size: 0.85rem;
 }
 .bh-detail .behavior-heat .weight-1 {
-  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+  background: var(--viz-seq-1);
 }
 .bh-detail .behavior-heat .weight-2 {
-  background: color-mix(in srgb, var(--primary) 27%, var(--surface));
+  background: var(--viz-seq-2);
 }
 .bh-detail .behavior-heat .weight-3 {
-  background: color-mix(in srgb, var(--primary) 38%, var(--surface));
+  background: var(--viz-seq-3);
 }
 .bh-detail .behavior-heat .weight-4 {
   color: var(--primary-text);

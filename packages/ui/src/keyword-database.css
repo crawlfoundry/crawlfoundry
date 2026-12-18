@@ -1,47 +1,33 @@
 /* Keyword database: rail, table, opportunity matrix, board and dialogs. */
+/* Label colours a person picks for lists, tags and stages. They borrow the hues
+   of the chart palette and are no rating. */
 .look-teal {
-  --look: var(--teal);
-  --look-bg: var(--teal-bg);
+  --look-hue: var(--viz-source-ai);
 }
 .look-blue {
-  --look: var(--blue);
-  --look-bg: var(--blue-bg);
+  --look-hue: var(--viz-info);
 }
 .look-purple {
-  --look: var(--purple);
-  --look-bg: var(--purple-bg);
+  --look-hue: var(--viz-source-search-clicks);
 }
 .look-red {
-  --look: var(--red);
-  --look-bg: var(--red-bg);
+  --look-hue: var(--viz-bad);
 }
 .look-amber {
-  --look: var(--amber);
-  --look-bg: var(--amber-bg);
+  --look-hue: var(--viz-warn);
 }
 .look-green {
-  --look: #2e7d32;
-  --look-bg: #e8f5e9;
+  --look-hue: var(--viz-good);
 }
 .look-pink {
-  --look: #b8327a;
-  --look-bg: #fdebf4;
+  --look-hue: color-mix(in srgb, var(--viz-bad) 50%, var(--viz-source-search-clicks));
 }
 .look-slate {
-  --look: #5b6577;
-  --look-bg: #eef1f5;
+  --look-hue: var(--viz-neutral);
 }
-:root[data-theme='dark'] .look-green {
-  --look: #8fd694;
-  --look-bg: #1e3a22;
-}
-:root[data-theme='dark'] .look-pink {
-  --look: #f4a3cf;
-  --look-bg: #44243a;
-}
-:root[data-theme='dark'] .look-slate {
-  --look: #aab4c4;
-  --look-bg: #2a313d;
+[class*='look-'] {
+  --look: color-mix(in srgb, var(--look-hue) 74%, var(--fg));
+  --look-bg: color-mix(in srgb, var(--look-hue) 14%, var(--surface));
 }
 
 .kl-layout {
@@ -317,7 +303,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--look);
+  background: var(--look-hue);
   flex: none;
   display: inline-block;
 }
@@ -354,7 +340,7 @@
   overflow: hidden;
 }
 .kr-stages i {
-  background: var(--look);
+  background: var(--look-hue);
   min-width: 3px;
 }
 
@@ -476,7 +462,7 @@
   width: 7px;
   height: 7px;
   border-radius: 2px;
-  background: var(--look);
+  background: var(--look-hue);
 }
 .kt-delta {
   display: inline-block;
@@ -489,12 +475,12 @@
   font-variant-numeric: tabular-nums;
 }
 .kt-delta.up {
-  color: var(--teal);
-  background: var(--teal-bg);
+  color: var(--viz-up-text);
+  background: var(--viz-up-soft);
 }
 .kt-delta.down {
-  color: var(--red);
-  background: var(--red-bg);
+  color: var(--viz-down-text);
+  background: var(--viz-down-soft);
 }
 .kt-delta.flat {
   color: var(--sub);
@@ -518,13 +504,13 @@
   font-weight: 600;
 }
 .kt-kd.easy {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .kt-kd.mid {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .kt-kd.hard {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .kt-spark {
   width: 58px;
@@ -542,10 +528,10 @@
   opacity: 0.1;
 }
 .kt-spark.up {
-  color: var(--teal);
+  color: var(--viz-up);
 }
 .kt-spark.down {
-  color: var(--red);
+  color: var(--viz-down);
 }
 .kt-spark.flat {
   color: var(--sub);
@@ -562,10 +548,10 @@
   font-weight: 600;
 }
 .kt-move.up {
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .kt-move.down {
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .kt-url,
 .kt-text {
@@ -610,7 +596,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--look);
+  background: var(--look-hue);
   flex: none;
 }
 .kt-stage .select select {
@@ -647,7 +633,7 @@
   vertical-align: middle;
 }
 .kt-mix i {
-  background: var(--look);
+  background: var(--look-hue);
   min-width: 3px;
 }
 .kt-sum .kr-stages {
@@ -659,13 +645,13 @@
   font-size: 0.8rem;
 }
 .kt-quality.missing {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .kt-quality.stale {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .kt-quality.fresh {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 
 /* Opportunity matrix */
@@ -708,15 +694,15 @@
 }
 .km-quad.quick,
 .km-area.quick {
-  --q: var(--teal);
+  --q: var(--viz-good);
 }
 .km-quad.big,
 .km-area.big {
-  --q: var(--blue);
+  --q: var(--viz-info);
 }
 .km-quad.niche,
 .km-area.niche {
-  --q: var(--purple);
+  --q: var(--viz-source-search-clicks);
 }
 .km-quad.hold,
 .km-area.hold {
@@ -756,9 +742,9 @@
   font-weight: 600;
 }
 .km-dot {
-  fill: var(--look);
+  fill: var(--look-hue);
   fill-opacity: 0.55;
-  stroke: var(--look);
+  stroke: var(--look-hue);
   stroke-width: 1;
   cursor: pointer;
 }
@@ -1110,7 +1096,7 @@ dialog:has(.ktg) {
   height: 26px;
   border-radius: 50%;
   border: 2px solid var(--surface);
-  background: var(--look);
+  background: var(--look-hue);
   box-shadow: 0 0 0 1px var(--line);
   cursor: pointer;
 }
@@ -1224,7 +1210,7 @@ dialog:has(.ktg) {
 }
 .kld-delete {
   margin-right: auto;
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 
 /* Rules of a smart list: field, operator, value and remove in one row. */
@@ -1363,7 +1349,7 @@ dialog:has(.ktg) {
   overflow: hidden;
 }
 .tone-stack i {
-  background: var(--look, var(--sub));
+  background: var(--look-hue, var(--sub));
   min-width: 3px;
 }
 .tone-meter {
@@ -1447,16 +1433,16 @@ dialog:has(.ktg) {
   box-shadow: 0 0 0 2px var(--surface);
 }
 .kl-orders.tone-teal .kl-orders-dot {
-  background: var(--teal);
+  background: var(--viz-good);
 }
 .kl-orders.tone-blue .kl-orders-dot {
-  background: var(--blue);
+  background: var(--viz-info);
 }
 .kl-orders.tone-amber .kl-orders-dot {
-  background: var(--amber);
+  background: var(--viz-warn);
 }
 .kl-orders.tone-red .kl-orders-dot {
-  background: var(--red);
+  background: var(--viz-bad);
 }
 @media (min-width: 761px) {
   .kl-layout {
@@ -1496,18 +1482,18 @@ dialog:has(.ktg) {
 .tone-bar-track i {
   width: 100%;
   border-radius: 5px 5px 2px 2px;
-  background: color-mix(in srgb, var(--teal) 28%, transparent);
+  background: color-mix(in srgb, var(--viz-info) 28%, transparent);
   transition: background 0.15s;
 }
 .tone-bar:hover .tone-bar-track i,
 .tone-bar:focus-visible .tone-bar-track i {
-  background: color-mix(in srgb, var(--teal) 55%, transparent);
+  background: color-mix(in srgb, var(--viz-info) 55%, transparent);
 }
 .tone-bar.on .tone-bar-track i {
-  background: var(--teal);
+  background: var(--viz-info);
 }
 .tone-bar.own .tone-bar-track i {
-  background: var(--amber);
+  background: var(--viz-source-rankings);
 }
 /* The value above a marked or hovered bar, the full reading in a tooltip. */
 .tone-bar.on .tone-bar-value,
@@ -1674,13 +1660,13 @@ dialog:has(.ktg) {
   height: 5px;
 }
 .kp-meter.easy {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .kp-meter.mid {
-  color: var(--amber);
+  color: var(--viz-warn-text);
 }
 .kp-meter.hard {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .kp-chip {
   padding: 2px 8px;
@@ -1689,16 +1675,16 @@ dialog:has(.ktg) {
   font-weight: 600;
 }
 .kp-chip.easy {
-  background: var(--teal-bg);
-  color: var(--teal);
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
 }
 .kp-chip.mid {
-  background: var(--amber-bg);
-  color: var(--amber);
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
 }
 .kp-chip.hard {
-  background: var(--red-bg);
-  color: var(--red);
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
 }
 .kp-two {
   display: grid;
@@ -1768,7 +1754,7 @@ dialog:has(.ktg) {
   white-space: nowrap;
 }
 .kp-table tr.own td {
-  background: var(--teal-bg);
+  background: var(--viz-info-soft);
 }
 .kp-hit {
   display: grid;
@@ -1941,7 +1927,7 @@ dialog:has(.ktg) {
   border-radius: var(--control);
 }
 .kp-google-results li.own {
-  background: var(--teal-bg);
+  background: var(--viz-info-soft);
 }
 .kp-google-site {
   display: flex;
@@ -2089,15 +2075,15 @@ dialog:has(.ktg) {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--amber);
+  background: var(--viz-serp);
 }
 .kp-feature.own {
-  border-color: color-mix(in srgb, var(--teal) 40%, transparent);
-  background: var(--teal-bg);
-  color: var(--teal);
+  border-color: color-mix(in srgb, var(--viz-info) 40%, transparent);
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
 }
 .kp-feature.own i {
-  background: var(--teal);
+  background: var(--viz-info);
 }
 .kp-feature.other i {
   background: var(--sub);
@@ -2170,7 +2156,7 @@ dialog:has(.ktg) {
   overflow: hidden;
 }
 .kp-google-results li.own .kp-google-side {
-  border-color: color-mix(in srgb, var(--teal) 40%, transparent);
+  border-color: color-mix(in srgb, var(--viz-info) 40%, transparent);
 }
 @media (max-width: 1100px) {
   .kp-google-results li {
@@ -2293,7 +2279,7 @@ dialog:has(.ktg) {
   font-size: 0.8rem;
 }
 .kt tbody tr.lit :is(td, th) {
-  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  background: color-mix(in srgb, var(--viz-info) 14%, transparent);
 }
 
 /* Board columns of the website: the head is the drag handle, a narrow slot at

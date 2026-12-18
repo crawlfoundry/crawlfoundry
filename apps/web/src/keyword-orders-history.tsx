@@ -64,7 +64,7 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
         {order.simulated && (
           <>
             {' '}
-            · <Badge tone="amber">{t('koSimulated')}</Badge>
+            · <Badge tone="blue">{t('koSimulated')}</Badge>
           </>
         )}
       </div>

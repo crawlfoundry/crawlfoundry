@@ -317,7 +317,7 @@ function OrderDialog({
           <strong>
             {site.domain} · {t('koCount', { count: order?.requested ?? rows.length })}
           </strong>
-          {simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+          {simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
         </div>
         {simulated && <p className="sub">{t('koSimulation')}</p>}
         {order ? (
@@ -341,12 +341,12 @@ function OrderDialog({
             {planIssue && <p className="sub">{t(planIssue)}</p>}
             {noNewUnits &&
               (counts.pending ? (
-                <Notice icon="clock" tone="amber" title={t('koPendingOnly')} />
+                <Notice icon="clock" tone="blue" title={t('koPendingOnly')} />
               ) : (
                 <Notice icon="done" tone="teal" title={t('koAllCurrent')} />
               ))}
-            {expired && !uncertain && <Notice alert tone="amber" title={t('koExpired')} />}
-            {!!error && <Notice alert tone="amber" title={t(issue)} />}
+            {expired && !uncertain && <Notice alert tone="teal" title={t('koExpired')} />}
+            {!!error && <Notice alert tone="teal" title={t(issue)} />}
           </>
         )}
         <div className="actions end">

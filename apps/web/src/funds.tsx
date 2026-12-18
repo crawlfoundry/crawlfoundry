@@ -299,14 +299,14 @@ export function OrganizationFunds(props: Props) {
           />
           <Metric
             icon="clock"
-            tone="amber"
+            tone="blue"
             title={t('fundsHeld')}
             value={euro(wallet.reservedCents)}
             note={t('fundsHeldNote')}
           />
           <Metric
             icon="trend"
-            tone="blue"
+            tone="neutral"
             title={t('fundsCharged')}
             value={euro(usage.chargedCents)}
             note={t('fundsPeriod')}
@@ -317,13 +317,13 @@ export function OrganizationFunds(props: Props) {
           <Metric icon="jobs" title={t('fundsJobs')} value={usage.reservations.toLocaleString(locale)} />
           <Metric
             icon="done"
-            tone="blue"
+            tone="neutral"
             title={t('fundsCaptures')}
             value={usage.captures.toLocaleString(locale)}
           />
           <Metric
             icon="history"
-            tone="purple"
+            tone="neutral"
             title={t('fundsReleases')}
             value={usage.releases.toLocaleString(locale)}
           />

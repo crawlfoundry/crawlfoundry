@@ -2,7 +2,14 @@ import type { KeyboardEvent } from 'react'
 import type { Distribution } from '@crawlfoundry/contracts/audit-performance'
 import { Part } from '@crawlfoundry/ui'
 import { useSessionPage as usePage } from './context.ts'
-import { ChartTip, useTip, type Slice, type TipContent, type Tone } from './audit-statistics-charts.tsx'
+import {
+  ChartTip,
+  useTip,
+  type Slice,
+  type TipContent,
+  type PartTone,
+  type Tone,
+} from './audit-statistics-charts.tsx'
 
 // Milliseconds below one second stay whole, longer times read in seconds.
 export function duration(value: number | null | undefined, locale: string) {
@@ -182,7 +189,7 @@ export function Scatter({
   )
 }
 
-export type Phase = { key: string; label: string; value: number; tone: Tone }
+export type Phase = { key: string; label: string; value: number; tone: PartTone }
 // Consecutive phases of one load as a timeline: each row starts where the previous ended.
 export function Timeline({ phases, label }: { phases: Phase[]; label: string }) {
   const { locale } = usePage()

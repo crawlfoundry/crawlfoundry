@@ -47,7 +47,7 @@ export function AreaTotals({ stats }: { stats: AreaStats }) {
           },
           {
             icon: 'chart',
-            tone: 'blue',
+            tone: 'teal',
             label: t('kwTopTen'),
             value: fraction(stats.top10),
             note: percent(stats.top10.hits, stats.top10.eligible),
@@ -59,7 +59,7 @@ export function AreaTotals({ stats }: { stats: AreaStats }) {
           <Badge tone={stats.complete === stats.planned ? 'teal' : 'amber'}>
             {t('arStatus', { done: stats.complete, partial: stats.partial, missing: stats.missing })}
           </Badge>
-          <Badge tone="blue">
+          <Badge tone="neutral">
             {t('arAvgPosition')}: {formatAverage(stats.average, locale)}
           </Badge>
         </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Panel, Segments, TimeChart } from '@crawlfoundry/ui'
+import { Panel, Segments, TimeChart, type ChartSource } from '@crawlfoundry/ui'
 import { shiftDay, windowDays, type ReportData } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
 import type { Measure } from './analytics-data.ts'
@@ -11,6 +11,7 @@ type Hover = { index: number | undefined; change: (index: number | undefined) =>
 
 function TrendCard({
   title,
+  source,
   report,
   options,
   from,
@@ -18,6 +19,7 @@ function TrendCard({
   hover,
 }: {
   title: string
+  source: ChartSource
   report: ReportData
   options: Measure[]
   from: string
@@ -59,6 +61,7 @@ function TrendCard({
     >
       <TimeChart
         key={metric}
+        source={metric === 'position' ? 'rankings' : source}
         title={title + ' · ' + t(metrics[metric])}
         height={188}
         hover={hover}
@@ -100,6 +103,7 @@ export function OverviewTrends({ data }: { data: OverviewData }) {
       {traffic && shown.includes(traffic) && (
         <TrendCard
           title={t('ovTrendVisitors')}
+          source="visitors"
           report={traffic}
           options={['visitors', 'visits', 'views']}
           from={from}
@@ -110,6 +114,7 @@ export function OverviewTrends({ data }: { data: OverviewData }) {
       {search && shown.includes(search) && (
         <TrendCard
           title={t('ovTrendSearch')}
+          source="search"
           report={search}
           options={['clicks', 'impressions', 'position']}
           from={from}

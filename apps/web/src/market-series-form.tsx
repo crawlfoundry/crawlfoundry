@@ -108,7 +108,7 @@ export function SeriesForm({
         <Loading label={t('loading')} />
       ) : !source || source.unavailable ? (
         <Notice
-          tone="amber"
+          tone="neutral"
           title={t(source?.unavailable ? reasons[source.unavailable] : 'dsUnavailable')}
         />
       ) : (

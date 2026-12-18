@@ -264,11 +264,11 @@ function ResponseLines({ points, label }: { points: CrawlPoint[]; label: string 
         {
           key: 'median',
           name: t('asMedian'),
-          tone: 'teal',
+          tone: 'part1',
           values: points.map((p) => p.median),
           area: true,
         },
-        { key: 'p90', name: 'P90', tone: 'amber', values: points.map((p) => p.p90) },
+        { key: 'p90', name: 'P90', tone: 'part2', values: points.map((p) => p.p90) },
       ]}
       format={(v) => duration(v, locale)}
       mark={(time) => clock(time, locale, shortSpan(points.map((p) => p.at)))}

@@ -88,7 +88,7 @@ export function OrderSummary({
           {order.report && ' · ' + t(reportNames[order.report.type])}
         </strong>
         <Badge tone={tone}>{t(label)}</Badge>
-        {order.simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+        {order.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
       </div>
       <div className="sub">
         {displayDate(order.acceptedAt, locale)}
@@ -198,7 +198,7 @@ export function RecoverPurchase({ quote, purchase, clear, ...props }: Recovery) 
           {receipt.isLoading ? (
             <Loading label={t('mlChecking')} />
           ) : (
-            <Notice tone="amber" title={t(order === null ? 'mlNoReceipt' : 'mlCheckReceipt')} />
+            <Notice tone="blue" title={t(order === null ? 'mlNoReceipt' : 'mlCheckReceipt')} />
           )}
           <code>{quote.id}</code>
           <Button icon="refresh" disabled={checking} onClick={verify}>
@@ -414,7 +414,7 @@ export function MarketPurchase({
             : t(quote.kind === 'domainSnapshot' ? 'mlOneDomain' : 'mlOneLinks')}
         </strong>
         {refresh && <Badge tone="neutral">{t('mlRefresh')}</Badge>}
-        {quote.simulated && <Badge tone="amber">{t('koSimulated')}</Badge>}
+        {quote.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
       </div>
       <p className="sub">{t('mlRows', { count: quote.rows, site: quote.domain })}</p>
       {coverage}

@@ -15,7 +15,6 @@ import {
   stateTitle,
 } from './dashboard-metrics.tsx'
 
-const tones = ['sea', 'iris', 'amber', 'sky', 'hot']
 const destinations = {
   audit: '/audit',
   rankings: '/rankings',
@@ -31,6 +30,15 @@ export const icons: Record<Service, SymbolName> = {
   visibility: 'bot',
   backlinks: 'link',
   reports: 'chart',
+}
+// The fixed colour of each figure (data-viz). Tools without one stay neutral.
+export const serviceViz: Record<Service, string> = {
+  audit: 'audit',
+  rankings: 'rankings',
+  content: 'neutral',
+  visibility: 'ai',
+  backlinks: 'backlinks',
+  reports: 'neutral',
 }
 type ShowJobs = (row: Website, state?: State, service?: Service) => void
 
@@ -229,7 +237,7 @@ export function WebsiteGrid({
     <div
       className={'db-grid' + (matrix ? ' db-matrix' : '') + (source === 'a' ? ' db-counts' : '')}
       data-columns={columns.length}
-      data-db-tone={source === 'g' ? 'iris' : 'sea'}
+      data-viz={source === 'g' ? 'search' : source === 'b' ? 'visitors' : 'neutral'}
     >
       <div className="db-row db-labels">
         {(['site', ...columns] as Label[]).map((label, i) => {
@@ -260,11 +268,7 @@ export function WebsiteGrid({
             return (
               <div key={row.id} className="db-row">
                 <Button className="db-site" variant="link" title={row.domain} onClick={() => open(row)}>
-                  <span
-                    className="db-monogram"
-                    aria-hidden="true"
-                    data-db-tone={tones[row.index % tones.length]}
-                  >
+                  <span className="db-monogram" aria-hidden="true" data-viz="neutral">
                     {row.domain[0]?.toUpperCase()}
                   </span>
                   <strong>

@@ -231,6 +231,7 @@ function Histories({
             ) : (
               <TimeChart
                 title={t('rkChartOf', { metric: t(item.label) })}
+                source="rankings"
                 series={{
                   label: t(item.label),
                   points: points.map((p) => ({ date: p.day, value: item.value(p) })),

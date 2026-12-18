@@ -105,7 +105,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
               }}
             >
               {data.sample && (
-                <Badge tone="teal" icon="monitor">
+                <Badge tone="blue" icon="monitor">
                   {t('demo')}
                 </Badge>
               )}

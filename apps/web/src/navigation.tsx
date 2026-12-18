@@ -682,7 +682,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="utilities">
             <div className="desktop">
               {sample && (
-                <Badge tone="teal" icon="monitor">
+                <Badge tone="blue" icon="monitor">
                   {t('demo')}
                 </Badge>
               )}

@@ -41,7 +41,7 @@ function Metrics({
       <Values
         items={[
           { label: t('visObservations'), value: stats.total, icon: 'report' },
-          { label: t('visMentions'), value: fraction(stats.mentions), icon: 'eye', tone: 'blue' },
+          { label: t('visMentions'), value: fraction(stats.mentions), icon: 'eye', tone: 'neutral' },
           {
             label: t('visRate'),
             value: (stats.mentions / stats.total).toLocaleString(locale, {
@@ -49,7 +49,7 @@ function Metrics({
               maximumFractionDigits: 1,
             }),
             icon: 'chart',
-            tone: 'purple',
+            tone: 'neutral',
           },
           { label: t('visCitation'), value: fraction(stats.cited), icon: 'link' },
         ]}
@@ -58,6 +58,7 @@ function Metrics({
         <Panel title={t('visPerDay')} className="monitor-plot">
           <TimeChart
             title={t('visPerDay')}
+            source="ai"
             series={{ label: t('visMentions'), points }}
             display={(n) => n.toLocaleString(locale)}
             tick={tick}

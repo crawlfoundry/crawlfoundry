@@ -140,7 +140,12 @@ export function Trends({
   }
   return (
     <>
-      <div className="measure-grid monitor-metrics" role="group" aria-label={t('msDetails')}>
+      <div
+        className="measure-grid monitor-metrics"
+        data-viz={google ? 'search' : 'visitors'}
+        role="group"
+        aria-label={t('msDetails')}
+      >
         {keys
           .filter((k) => k !== secondary)
           .map((key, i) => {
@@ -227,6 +232,7 @@ export function Trends({
         {missing < delivered.length && (
           <TimeChart
             key={selected}
+            source={selected === 'position' ? 'rankings' : google ? 'search' : 'visitors'}
             events={events}
             title={chartName}
             series={{

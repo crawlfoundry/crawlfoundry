@@ -206,7 +206,7 @@ export function MatrixView({
                 })}
                 onClick={() => onDrillDown(row.topic, axis, col)}
               >
-                <Badge tone="blue">{cell.count.toLocaleString(locale)}</Badge>{' '}
+                <Badge tone="neutral">{cell.count.toLocaleString(locale)}</Badge>{' '}
                 <span className="sub">{cell.volume.toLocaleString(locale)}</span>
               </Button>
             )

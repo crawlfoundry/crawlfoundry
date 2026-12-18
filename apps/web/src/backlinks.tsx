@@ -267,7 +267,7 @@ function Example({ target }: { target: LinkTarget }) {
     <div className="stack">
       <div className="feature-row split bl-meta">
         <div className="feature-row">
-          <Badge tone="amber">{t('msExampleSite')}</Badge>
+          <Badge tone="blue">{t('msExampleSite')}</Badge>
           <span className="sub">{t('blDate', { date })}</span>
         </div>
         <div className="feature-row">

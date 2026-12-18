@@ -126,7 +126,7 @@ function Simulation({ organization: o, euro }: Props) {
     <Panel
       className="co-panel"
       title={t('coTitle')}
-      tools={<Badge tone="amber">{t('coSimulation')}</Badge>}
+      tools={<Badge tone="blue">{t('coSimulation')}</Badge>}
     >
       <ResultPanel query={query}>
         {(book) => {

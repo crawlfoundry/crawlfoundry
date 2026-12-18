@@ -58,13 +58,13 @@ const toolIcons: Record<AutomationToolKind, SymbolName> = {
   reports: 'chart',
 }
 const toolTones: Record<AutomationToolKind, string> = {
-  audit: 'sea',
-  tracking: 'iris',
-  visibility: 'sky',
-  market: 'amber',
-  links: 'sky',
-  competitors: 'hot',
-  reports: 'amber',
+  audit: 'audit',
+  tracking: 'rankings',
+  visibility: 'ai',
+  market: 'neutral',
+  links: 'backlinks',
+  competitors: 'neutral',
+  reports: 'neutral',
 }
 export const toolIcon = (tool: AutomationToolKind) => toolIcons[tool]
 export const toolTone = (tool: AutomationToolKind) => toolTones[tool]

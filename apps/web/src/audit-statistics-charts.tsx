@@ -2,7 +2,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { Button, ChartFrame, Pinned } from '@crawlfoundry/ui'
 import { useSessionPage as usePage } from './context.ts'
 
+// A tone rates a value: teal good, amber medium, red poor, blue information.
 export type Tone = 'teal' | 'blue' | 'amber' | 'red' | 'neutral' | 'purple'
+// The parts of a whole that are no rating take steps of the audit colour.
+export type PartTone = Tone | 'part1' | 'part2' | 'part3' | 'part4'
 export type Point = { time: number; value: number }
 
 const shortDate = (time: number, locale: string) =>
@@ -18,7 +21,7 @@ function ticks(max: number) {
 
 // One hover card for every chart: title, then a colour mark, name and value per
 // series. It follows the pointer or the focused element and stays inside its host.
-export type TipRow = { label: string; value: string; tone?: Tone | undefined }
+export type TipRow = { label: string; value: string; tone?: PartTone | undefined }
 export type TipContent = { title: string; rows: TipRow[] }
 type TipState = TipContent & { x: number; y: number }
 export type Tip = ReturnType<typeof useTip>
@@ -189,8 +192,8 @@ export function RunChart({
       >
         <defs>
           <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="currentColor" stopOpacity="0.28" />
-            <stop offset="1" stopColor="currentColor" stopOpacity="0.02" />
+            <stop offset="0" stopColor="currentColor" stopOpacity="0.42" />
+            <stop offset="1" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
         {scale.map((v) => (
@@ -205,7 +208,14 @@ export function RunChart({
           points={`${x(0)},${y(0)} ${line} ${x(points.length - 1)},${y(0)}`}
           fill={`url(#${gradient})`}
         />
-        <polyline points={line} fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <polyline
+          points={line}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
         {active && (
           <line
             className="as-guide"
@@ -244,7 +254,7 @@ export function RunChart({
   )
 }
 
-export function Meter({ value, total, tone }: { value: number; total: number; tone: Tone }) {
+export function Meter({ value, total, tone }: { value: number; total: number; tone: PartTone }) {
   const share = total > 0 ? Math.min(100, (100 * value) / total) : 0
   return (
     <svg
@@ -712,7 +722,13 @@ export function RunAreas({
 
 // Several series over shared times, for example response time median and P90
 // or crawl progress. Areas are drawn for series marked so, lines for all.
-export type Series = { key: string; name: string; tone: Tone; values: (number | null)[]; area?: boolean }
+export type Series = {
+  key: string
+  name: string
+  tone: PartTone
+  values: (number | null)[]
+  area?: boolean
+}
 export function LineSeries({
   times,
   series,

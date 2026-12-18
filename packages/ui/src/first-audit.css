@@ -82,7 +82,7 @@
   gap: 7px;
   font-size: 0.91rem;
   font-weight: 500;
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .fa-error svg {
   margin-top: 2px;

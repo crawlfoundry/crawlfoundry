@@ -106,7 +106,7 @@
   overflow: hidden;
   appearance: none;
   background: var(--line);
-  color: var(--primary);
+  color: var(--viz-source-backlinks);
 }
 .bl-bars progress::-webkit-progress-bar {
   background: var(--line);
@@ -167,19 +167,19 @@
 }
 .bl-key span:first-child,
 .bl-brand {
-  --bl-color: var(--teal);
+  --bl-color: var(--viz-source-backlinks);
 }
 .bl-key span:last-child {
-  --bl-color: var(--red);
+  --bl-color: var(--viz-source-backlinks-3);
 }
 .bl-topic {
-  --bl-color: var(--blue);
+  --bl-color: var(--viz-source-backlinks-2);
 }
 .bl-url {
-  --bl-color: var(--purple);
+  --bl-color: var(--viz-source-backlinks-3);
 }
 .bl-generic {
-  --bl-color: var(--amber);
+  --bl-color: var(--viz-source-backlinks-4);
 }
 .bl-empty {
   --bl-color: var(--sub);
@@ -219,11 +219,11 @@
 .bl-months .btn.row svg {
   width: 20px;
   height: 40px;
-  color: var(--red);
+  color: var(--viz-down-text);
 }
 .bl-months .btn.row.bl-first svg {
   transform: scaleY(-1);
-  color: var(--teal);
+  color: var(--viz-up-text);
 }
 .bl-stack {
   display: block;

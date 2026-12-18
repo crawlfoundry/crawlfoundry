@@ -6,8 +6,8 @@
   overflow-wrap: anywhere;
 }
 .account-identity > svg {
-  color: var(--blue);
-  background: var(--blue-bg);
+  color: var(--viz-neutral-text);
+  background: var(--viz-neutral-soft);
   width: 42px;
   height: 42px;
   padding: 10px;
@@ -29,10 +29,10 @@
   border-top: 0;
 }
 .account-panel [role='alert'] {
-  color: var(--red);
+  color: var(--viz-bad-text);
 }
 .account-panel [role='status'] {
-  color: var(--teal);
+  color: var(--viz-good-text);
 }
 .account-panel .btn {
   white-space: normal;
