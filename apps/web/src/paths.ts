@@ -85,6 +85,7 @@ export const pathTable = [
   '/o/$org/w/$ws/domain',
   '/o/$org/w/$ws/competitors',
   '/o/$org/w/$ws/competitors/$n',
+  '/o/$org/w/$ws/competitors/duel/$a/$b',
   '/o/$org/w/$ws/ai/prompts',
   '/o/$org/w/$ws/ai/prompts/$n',
   '/o/$org/w/$ws/ai/explorer',
@@ -96,6 +97,9 @@ export const pathTable = [
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const digits = /^[1-9]\d{0,9}$/
 const word = /^[a-z][a-z0-9-]{0,39}$/
+// A host of the competitor pool in a duel address.
+const host =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
 
 type Personal =
   | '/'
@@ -254,6 +258,8 @@ const queryNames = words({
   blText: 'find',
   blSize: 'limit',
   blAt: 'asof',
+  cpRel: 'versus',
+  cpMetric: 'metric',
 })
 // Internal search keys that carry an object of a workspace. In the query the object
 // appears by its number. A number that cannot be found keeps the identifier, so the
@@ -484,8 +490,22 @@ function workspaceParts(
       }
       return ['content', 'runs', ...run]
     }
-    case '/domains':
+    case '/domains': {
+      const view = text(rest.cpView)
+      const a = text(rest.cpA)
+      const b = text(rest.cpB)
+      if (view === 'duel' && a && b && host.test(a) && host.test(b)) {
+        delete rest.cpView
+        delete rest.cpA
+        delete rest.cpB
+        return ['competitors', 'duel', a, b]
+      }
+      if ((view === 'topics' || view === 'keywords') && !rest.entry) {
+        delete rest.cpView
+        return ['competitors', view]
+      }
       return object('entry', 'document', ['competitors'])
+    }
     case '/ki/prompts':
       return object('entry', 'document', ['ai', 'prompts'])
     case '/einstellungen': {
@@ -781,6 +801,17 @@ function workspaceRoute(
     case 'domain':
       return a === undefined ? '/domain' : undefined
     case 'competitors':
+      if (a === 'duel') {
+        if (!b || !c || d || !host.test(b) || !host.test(c)) return undefined
+        search.cpView = 'duel'
+        search.cpA = b
+        search.cpB = c
+        return '/domains'
+      }
+      if ((a === 'topics' || a === 'keywords') && !b) {
+        search.cpView = a
+        return '/domains'
+      }
       return !b && object('entry', 'document', a) ? '/domains' : undefined
     case 'ai':
       if (a === 'prompts') return !c && object('entry', 'document', b) ? '/ki/prompts' : undefined

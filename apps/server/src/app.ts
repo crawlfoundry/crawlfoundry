@@ -308,7 +308,7 @@ export async function createApp(options: ServerOptions) {
         : { profile: () => hub.keywordProfile(), rates: hub.rates },
     ),
   )
-  app.route('/', competitorRoutes(services))
+  app.route('/', competitorRoutes(services, hub.supplier))
   app.route('/', backlinkRoutes(services, hub.supplier))
   app.route(
     '/',

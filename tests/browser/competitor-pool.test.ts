@@ -70,7 +70,6 @@ await test('competitor pool: one pool for the analysis and rankings', async () =
 
   // Competitor analysis: empty pool, twelve suggestions on two pages.
   await page.goto(site.origin + '/#/domains?site=' + site.fixture.a)
-  await page.getByText('www.rival02.example', { exact: true }).waitFor()
   const pool = page.locator('.cp-pool')
   await pool.getByRole('heading', { name: 'Wettbewerber-Pool' }).waitFor()
   await pool.getByRole('button', { name: 'Im Pool 0/10' }).waitFor()
@@ -91,15 +90,18 @@ await test('competitor pool: one pool for the analysis and rankings', async () =
   await accessibility(page)
 
   await pool.getByRole('button', { name: 'rival01.example in den Pool aufnehmen' }).click()
-  await pool.getByRole('button', { name: 'Vorschläge 11' }).waitFor()
-  await pool.getByRole('button', { name: 'rival02.example ausblenden' }).click()
-  await pool.getByRole('button', { name: 'Vorschläge 10' }).waitFor()
-  // A hidden host leaves the comparison suggestions of the analysis as well.
-  await page.getByText('www.rival02.example', { exact: true }).waitFor({ state: 'detached' })
-  await pool.getByRole('button', { name: 'Ausgeblendet 1' }).click()
-  await rows.filter({ hasText: 'rival02.example' }).waitFor()
-  await pool.getByRole('button', { name: 'Im Pool 1/10' }).click()
-  await rows.filter({ hasText: 'rival01.example' }).waitFor()
+  // With a first competitor the analysis opens. The pool stays one click away in a modal.
+  await page.getByRole('button', { name: 'Wettbewerber 1/10' }).click()
+  const managed = page.getByRole('dialog', { name: 'Wettbewerber-Pool' }).locator('.cp-pool')
+  const listed = managed.locator('tbody tr')
+  await managed.getByRole('button', { name: 'Vorschläge 11' }).click()
+  await managed.getByRole('button', { name: 'rival02.example ausblenden' }).click()
+  await managed.getByRole('button', { name: 'Vorschläge 10' }).waitFor()
+  await managed.getByRole('button', { name: 'Ausgeblendet 1' }).click()
+  await listed.filter({ hasText: 'rival02.example' }).waitFor()
+  await managed.getByRole('button', { name: 'Im Pool 1/10' }).click()
+  await listed.filter({ hasText: 'rival01.example' }).waitFor()
+  await page.keyboard.press('Escape')
 
   // Rankings: the same pool, the taken host is a fixed competitor there.
   await page.goto(site.origin + '/')
@@ -126,8 +128,9 @@ await test('competitor pool: one pool for the analysis and rankings', async () =
 
   // Back in the analysis: the change made in rankings is there.
   await page.goto(site.origin + '/#/domains?site=' + site.fixture.a)
-  await pool.getByRole('button', { name: 'Im Pool 1/10' }).waitFor()
-  await rows.filter({ hasText: 'rival03.example' }).waitFor()
-  assert.equal(await rows.filter({ hasText: 'rival01.example' }).count(), 0)
+  await page.getByRole('button', { name: 'Wettbewerber 1/10' }).click()
+  await managed.getByRole('button', { name: 'Im Pool 1/10' }).click()
+  await listed.filter({ hasText: 'rival03.example' }).waitFor()
+  assert.equal(await listed.filter({ hasText: 'rival01.example' }).count(), 0)
   await p.screens('competitor-pool')
 })

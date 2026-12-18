@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Placed, Share, TimeChart } from '@crawlfoundry/ui'
 import type { BacklinkPoint, BacklinkView } from '@crawlfoundry/contracts/backlinks'
 import { usePage } from './context.ts'
@@ -132,6 +132,20 @@ export function Card({
 
 // ---------------------------------------------------------------- course
 
+// The lowest value of a line chart's scale: the data's range with a quarter of
+// margin below, rounded down to a step that reads well. Counts never go below 0.
+export function scaleFloor(values: (number | null)[]) {
+  const known = values.filter((v): v is number => v !== null)
+  if (!known.length) return 0
+  const low = Math.min(...known)
+  const high = Math.max(...known)
+  const margin = Math.max((high - low) * 0.25, high * 0.04, 1)
+  const raw = low - margin
+  if (raw <= 0) return 0
+  const step = 10 ** Math.floor(Math.log10(Math.max(1, high - raw)))
+  return Math.max(0, Math.floor(raw / step) * step)
+}
+
 export type Metric = 'domains' | 'links' | 'authority' | 'changes'
 const pick = (metric: Metric, p: BacklinkPoint) =>
   metric === 'domains'
@@ -155,7 +169,7 @@ function Bars({
 }) {
   const { t, locale } = usePage()
   const { ref, width } = useWidth<HTMLDivElement>()
-  const height = 54
+  const height = 64
   const middle = height / 2
   const domains = points.some((p) => p.newDomains !== null)
   const gained = (p: BacklinkPoint) => (domains ? p.newDomains : p.newLinks)
@@ -168,12 +182,13 @@ function Bars({
   const label = (day: string) => (unit === 'day' ? longDay(day, locale) : monthName(day, locale))
   return (
     <div className="daily-plot monitor-chart bl2-bars" data-viz="backlinks">
-      <div className="daily-scale" aria-hidden="true">
+      <div className="daily-scale bl2-bar-scale" aria-hidden="true">
         <span>
-          <Mark kind="new" /> {t('b2New')}
+          <Mark kind="new" /> {number(peak, locale)}
         </span>
+        <span>0</span>
         <span>
-          <Mark kind="lost" /> {t('b2LostShort')}
+          <Mark kind="lost" /> {number(peak, locale)}
         </span>
       </div>
       <div
@@ -207,7 +222,7 @@ function Bars({
                     width={bar}
                     height={h(up)}
                     rx={1.5}
-                    fill="var(--viz-new)"
+                    fill="var(--viz-up)"
                   />
                 )}
                 {down > 0 && (
@@ -217,7 +232,7 @@ function Bars({
                     width={bar}
                     height={h(down)}
                     rx={1.5}
-                    fill="var(--viz-lost)"
+                    fill="var(--viz-down)"
                   />
                 )}
               </g>
@@ -314,6 +329,13 @@ export function CourseCard({ view }: { view: BacklinkView }) {
   } as const
   const tick = (day: string) =>
     course?.unit === 'month' ? monthName(day, locale) : shortDay(day, locale)
+  const floor =
+    shown === 'changes'
+      ? 0
+      : scaleFloor([
+          ...(course?.points ?? []).map((p) => pick(shown, p)),
+          ...(course?.previous ?? []).map((p) => pick(shown, p)),
+        ])
   const series = (points: BacklinkPoint[], label: string) => ({
     label,
     points: points.map((p) => ({ date: p.date, value: pick(shown, p) })),
@@ -350,7 +372,8 @@ export function CourseCard({ view }: { view: BacklinkView }) {
             tick={tick}
             date={(day) => (course.unit === 'month' ? monthName(day, locale) : longDay(day, locale))}
             source="backlinks"
-            height={186}
+            floor={floor}
+            height={236}
             hover={{ index: hover, change: setHover }}
           />
           {course.points.some((p) => p.newLinks !== null) && (
@@ -391,10 +414,10 @@ export function ScoreCard({
   const radius = 52
   const length = Math.PI * radius
   const parts = [
-    ['strength', 'b2PartStrength', 40],
-    ['quality', 'b2PartQuality', 25],
-    ['diversity', 'b2PartDiversity', 15],
-    ['momentum', 'b2PartMomentum', 20],
+    ['strength', 'b2PartStrength', 40, 'b2PartStrengthHint'],
+    ['quality', 'b2PartQuality', 25, 'b2PartQualityHint'],
+    ['diversity', 'b2PartDiversity', 15, 'b2PartDiversityHint'],
+    ['momentum', 'b2PartMomentum', 20, 'b2PartMomentumHint'],
   ] as const
   const [title, hint] = actionLabels[score.action]
   return (
@@ -425,11 +448,14 @@ export function ScoreCard({
         </div>
       </div>
       <dl className="bl2-parts">
-        {parts.map(([id, label, weight]) => {
+        {parts.map(([id, label, weight, hint]) => {
           const value = score.parts[id]
           return (
             <div key={id}>
-              <dt>{t(label)}</dt>
+              <dt>
+                {t(label)}
+                <span className="sub">{t(hint)}</span>
+              </dt>
               <dd className="sub">{weight} %</dd>
               <dd>
                 {value === null ? (
@@ -465,7 +491,45 @@ export function ScoreCard({
 
 // ---------------------------------------------------------------- link map
 
-type Dot = BacklinkView['map'][number]
+// The map's geometry. Domains first seen before the time field form a swarm in
+// their own band: each steps sideways from the centre until it touches no other.
+function mapLayout(view: BacklinkView, height: number, left: number, bottom: number, plot: number) {
+  const end = Date.parse(view.period.to) + 86400000
+  const span = Math.max(365, 2 * spanDays(view)) * 86400000
+  const start = end - span
+  const band = Math.min(170, Math.max(90, plot * 0.2))
+  const gap = 14
+  const field = Math.max(10, plot - band - gap)
+  const fieldX = (time: number) => left + band + gap + ((time - start) / span) * field
+  const y = (authority: number) => 8 + ((100 - authority) / 100) * (height - bottom - 16)
+  const radius = (links: number) => Math.min(9, 2.6 + Math.sqrt(links) * 0.9)
+  const placed: { cx: number; cy: number; r: number }[] = []
+  const center = left + band / 2
+  const dots: Dot[] = view.map
+    .filter((d) => d.authority !== null)
+    .toSorted((a, b) => b.links - a.links)
+    .map((d) => {
+      const r = radius(d.links)
+      const cy = y(d.authority ?? 0)
+      const time = d.first ? Date.parse(d.first) : NaN
+      if (Number.isFinite(time) && time >= start) return { ...d, cx: fieldX(time), cy }
+      let cx = center
+      for (let i = 1; i < 200; i++) {
+        const offset = Math.ceil(i / 2) * 2 * (i % 2 ? 1 : -1)
+        if (Math.abs(offset) > band / 2 - r) break
+        const at = center + (i === 1 ? 0 : offset)
+        if (placed.every((o) => Math.hypot(o.cx - at, o.cy - cy) >= o.r + r + 0.5)) {
+          cx = at
+          break
+        }
+      }
+      placed.push({ cx, cy, r })
+      return { ...d, cx, cy }
+    })
+  return { band, gap, start, span, fieldX, y, radius, dots }
+}
+
+type Dot = BacklinkView['map'][number] & { cx: number; cy: number }
 export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: string) => void }) {
   const { t, locale } = usePage()
   const { ref, width, height: frame } = useWidth<HTMLDivElement>(700)
@@ -474,20 +538,14 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
   const left = 34
   const bottom = 22
   const plot = Math.max(10, width - left - 10)
-  const end = Date.parse(view.period.to) + 86400000
-  const span = Math.max(365, 2 * spanDays(view)) * 86400000
-  const start = end - span
-  const band = plot * 0.1
-  const x = (first: string | null) => {
-    const time = first ? Date.parse(first) : NaN
-    if (!Number.isFinite(time) || time < start) return left + band * 0.5
-    return left + band + ((time - start) / span) * (plot - band)
-  }
-  const y = (authority: number) => 8 + ((100 - authority) / 100) * (height - bottom - 16)
-  const dots = view.map.filter((d) => d.authority !== null)
-  const radius = (links: number) => Math.min(9, 2.6 + Math.sqrt(links) * 0.9)
-  const periodX = x(view.period.from)
+  const { band, gap, start, span, fieldX, y, radius, dots } = useMemo(
+    () => mapLayout(view, height, left, bottom, plot),
+    [view, height, plot],
+  )
+  const periodX = fieldX(Date.parse(view.period.from))
   const ticks = Array.from({ length: 4 }, (_, i) => start + ((i + 1) * span) / 5)
+  const tickLabel = (time: number) =>
+    new Date(time).toLocaleDateString(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
   const counts = {
     active: view.map.filter((d) => d.state === 'active' && !d.spam).length,
     new: view.map.filter((d) => d.state === 'new').length,
@@ -498,8 +556,8 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
     let best: Dot | undefined
     let distance = 16
     for (const d of dots) {
-      const dx = x(d.first) - px
-      const dy = y(d.authority ?? 0) - py
+      const dx = d.cx - px
+      const dy = d.cy - py
       const r = Math.hypot(dx, dy)
       if (r < distance) {
         distance = r
@@ -514,7 +572,7 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
       return (
         <path
           d={`M${cx - r} ${cy - r}L${cx + r} ${cy + r}M${cx + r} ${cy - r}L${cx - r} ${cy + r}`}
-          stroke="var(--viz-lost)"
+          stroke="var(--viz-down)"
           strokeWidth={2}
           strokeLinecap="round"
         />
@@ -525,7 +583,7 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
       return (
         <path
           d={`M${cx} ${cy - r * 1.2}L${cx + r * 1.1} ${cy + r * 0.8}L${cx - r * 1.1} ${cy + r * 0.8}Z`}
-          fill="var(--viz-new)"
+          fill="var(--viz-up)"
         />
       )
     return (
@@ -579,41 +637,45 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
           className={hover ? 'pick' : undefined}
         >
           <rect
+            x={left}
+            y={4}
+            width={band}
+            height={height - bottom - 4}
+            rx={6}
+            fill="var(--viz-neutral-soft)"
+            opacity={0.45}
+          />
+          <rect
             x={periodX}
             y={4}
             width={Math.max(0, left + plot - periodX)}
             height={height - bottom - 4}
-            fill="var(--viz-neutral-soft)"
-            opacity={0.7}
+            fill="var(--viz-up-soft)"
+            opacity={0.8}
           />
+          <text x={left + plot - 4} y={18} textAnchor="end" className="bl2-axis bl2-axis-strong">
+            {t('b2PeriodFrom', { date: longDay(view.period.from, locale) })}
+          </text>
           {[0, 30, 60, 100].map((v) => (
             <g key={v}>
-              <line x1={left} x2={left + plot} y1={y(v)} y2={y(v)} stroke="var(--viz-grid)" />
+              <line
+                x1={left + band + gap}
+                x2={left + plot}
+                y1={y(v)}
+                y2={y(v)}
+                stroke="var(--viz-grid)"
+              />
               <text x={left - 6} y={y(v) + 4} textAnchor="end" className="bl2-axis">
                 {v}
               </text>
             </g>
           ))}
-          <line
-            x1={left + band}
-            x2={left + band}
-            y1={4}
-            y2={height - bottom}
-            stroke="var(--viz-grid)"
-            strokeDasharray="3 4"
-          />
           <text x={left + band / 2} y={height - 6} textAnchor="middle" className="bl2-axis">
-            {t('b2Older')}
+            {t('b2OlderThan', { date: tickLabel(start) })}
           </text>
           {ticks.map((time) => (
-            <text
-              key={time}
-              x={x(new Date(time).toISOString().slice(0, 10))}
-              y={height - 6}
-              textAnchor="middle"
-              className="bl2-axis"
-            >
-              {monthName(new Date(time).toISOString().slice(0, 10), locale)}
+            <text key={time} x={fieldX(time)} y={height - 6} textAnchor="middle" className="bl2-axis">
+              {tickLabel(time)}
             </text>
           ))}
           <text x={left + plot} y={height - 6} textAnchor="end" className="bl2-axis">
@@ -621,13 +683,13 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
           </text>
           {dots.map((d) => (
             <g key={d.domain + d.state} opacity={hover && hover !== d ? 0.75 : 1}>
-              {shape(d, x(d.first), y(d.authority ?? 0))}
+              {shape(d, d.cx, d.cy)}
             </g>
           ))}
           {hover && (
             <circle
-              cx={x(hover.first)}
-              cy={y(hover.authority ?? 0)}
+              cx={hover.cx}
+              cy={hover.cy}
               r={radius(hover.links) + 4}
               fill="none"
               stroke="var(--viz-hover)"
@@ -636,11 +698,11 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
         </svg>
         {hover && (
           <Tip
-            x={x(hover.first)}
-            y={y(hover.authority ?? 0) + (y(hover.authority ?? 0) < height / 2 ? 14 : -14)}
+            x={hover.cx}
+            y={hover.cy + (hover.cy < height / 2 ? 14 : -14)}
             frame={width}
             height={height}
-            className={y(hover.authority ?? 0) < height / 2 ? 'bl2-map-tip' : 'bl2-map-tip above'}
+            className={hover.cy < height / 2 ? 'bl2-map-tip' : 'bl2-map-tip above'}
             title={hover.domain}
             lines={[
               {
@@ -712,6 +774,7 @@ export function RivalsCard({ view, gap }: { view: BacklinkView; gap: ReactNode }
           display={(v) => Math.round(v).toLocaleString(locale)}
           tick={(day) => monthName(day, locale)}
           source="backlinks"
+          floor={scaleFloor(view.rivals.flatMap((r) => r.points.map((p) => p.domains)))}
           height={150}
           legend={false}
         />

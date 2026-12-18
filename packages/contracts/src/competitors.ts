@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
+import { Day } from './analytics.ts'
+import { Market, Phrase } from './keywords.ts'
+import { Period, RankingFilter } from './rankings.ts'
 import { WebsiteDomain } from './settings.ts'
 
 // One competitor pool per website (docs/competitors.md). Rankings, the
@@ -92,6 +95,139 @@ export type PoolRemoval = z.infer<typeof PoolRemoval>
 
 export const PoolResult = z.strictObject({ workspaceId: WorkspaceId, entry: PoolEntry.nullable() })
 export type PoolResult = z.infer<typeof PoolResult>
+
+// ---------------------------------------------------------------------------
+// Competitor analysis (docs/competitors.md, "Analysis"). Every figure reads the
+// own rankings measurement of the pool: free, no supplier call.
+
+// The selection of the rankings read model: period and keyword filter.
+export const AnalysisQuery = z.strictObject({ period: Period, filter: RankingFilter.default({}) })
+export type AnalysisQuery = z.input<typeof AnalysisQuery>
+
+const host = z.string().min(1).max(253)
+const rank = z.int().min(1).max(100)
+// Own website first, then the confirmed hosts in the order they joined.
+const perHost = z.array(count).max(poolLimit + 1)
+export const HostStanding = z.strictObject({
+  host,
+  label: z.string().max(80).nullable(),
+  own: z.boolean(),
+  // State on the newest result list of each keyword in the period.
+  keywords: count,
+  top3: count,
+  top10: count,
+  // Best positions 1–3, 4–10, 11–20, 21–50 and 51–100.
+  bands: z.array(count).length(5),
+  // Keywords measured at least twice in the period that entered or left the
+  // first ten between the first and the newest result list.
+  entered: count,
+  left: count,
+  // Keywords whose AI overview, featured snippet or local pack names the host.
+  // Null while no result list of the selection stored its element types.
+  ai: count.nullable(),
+  snippet: count.nullable(),
+  local: count.nullable(),
+})
+export type HostStanding = z.infer<typeof HostStanding>
+export const TopicStanding = z.strictObject({
+  // The topic of tracked keywords, null for keywords without one.
+  topic: z.string().max(120).nullable(),
+  keywords: count,
+  // Keywords of the topic with the host in the first ten, same order as hosts.
+  top10: perHost,
+  // Search volume of the topic where a pool host is in the first ten and the own website is not.
+  gapVolume: count,
+})
+export type TopicStanding = z.infer<typeof TopicStanding>
+export const CompetitorAnalysis = z.strictObject({
+  workspaceId: WorkspaceId,
+  period: Period,
+  // Newest measurement day of the selection, null without one.
+  day: z.iso.date().nullable(),
+  // Keywords with a stored result list in the period.
+  sample: count,
+  // Of those, keywords with an earlier result list in the period.
+  compared: count,
+  hosts: z
+    .array(HostStanding)
+    .min(1)
+    .max(poolLimit + 1),
+  topics: z.array(TopicStanding).max(50),
+  // AI answers of the period that cite a host as a source, per model.
+  answers: z.strictObject({
+    total: count,
+    models: z
+      .array(z.strictObject({ model: z.string().min(1).max(100), answers: count, cited: perHost }))
+      .max(12),
+  }),
+})
+export type CompetitorAnalysis = z.infer<typeof CompetitorAnalysis>
+
+// Two hosts of the pool or the own website against each other.
+export const DuelQuery = AnalysisQuery.extend({ a: WebsiteDomain, b: WebsiteDomain }).refine(
+  (q) => poolHost(q.a) !== poolHost(q.b),
+)
+export type DuelQuery = z.input<typeof DuelQuery>
+export const duelPointLimit = 2000
+export const CompetitorDuel = z.strictObject({
+  workspaceId: WorkspaceId,
+  period: Period,
+  a: host,
+  b: host,
+  // Keywords of the newest result lists on which at least one side ranks.
+  total: count,
+  // The keywords with most search volume first, at most duelPointLimit.
+  points: z
+    .array(
+      z.strictObject({
+        phrase: Phrase,
+        volume: count.nullable(),
+        a: rank.nullable(),
+        b: rank.nullable(),
+      }),
+    )
+    .max(duelPointLimit),
+  // Keywords whose better side changed between two result lists in the period.
+  changes: count,
+  // The newest changes, the most searched first on the same day.
+  recent: z
+    .array(
+      z.strictObject({
+        phrase: Phrase,
+        day: z.iso.date(),
+        a: rank.nullable(),
+        b: rank.nullable(),
+        leader: z.enum(['a', 'b']),
+      }),
+    )
+    .max(5),
+})
+export type CompetitorDuel = z.infer<typeof CompetitorDuel>
+
+// Binding maximum per module as a fresh quote would state it, without an offer.
+export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages'])
+export type AnalysisModule = z.infer<typeof AnalysisModule>
+export const PriceQuery = z.strictObject({
+  domains: z
+    .array(WebsiteDomain)
+    .min(1)
+    .max(poolLimit + 1),
+  market: Market,
+  from: Day,
+  to: Day,
+})
+export type PriceQuery = z.infer<typeof PriceQuery>
+export const AnalysisPrices = z.strictObject({
+  workspaceId: WorkspaceId,
+  // The person may buy: editor of the website with an active supplier.
+  canBuy: z.boolean(),
+  items: z
+    .array(z.strictObject({ domain: WebsiteDomain, module: AnalysisModule, maximumCents: count }))
+    .max((poolLimit + 1) * AnalysisModule.options.length),
+})
+export type AnalysisPrices = z.infer<typeof AnalysisPrices>
+// Below this binding maximum a module starts at once. From it, a confirmation shows first.
+export const directPurchaseCents = 10
 
 // The host as stored: lowercase, without "www.".
 export function poolHost(domain: string) {

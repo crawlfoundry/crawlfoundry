@@ -1,6 +1,16 @@
+import type { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { reportKind } from '@crawlfoundry/contracts/market-reports'
 import {
+  AnalysisPrices,
+  AnalysisModule,
+  AnalysisQuery,
+  CompetitorAnalysis,
+  CompetitorDuel,
   CompetitorPool,
+  DuelQuery,
+  PriceQuery,
+  duelPointLimit,
   PoolChange,
   PoolQuery,
   PoolRemoval,
@@ -11,9 +21,20 @@ import {
   poolPageSize,
   type PoolEntry,
 } from '@crawlfoundry/contracts/competitors'
-import { competitors, rankings, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  competitorAnalysis as analysis,
+  competitors,
+  rankings,
+  settings,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
 import { Fault } from './fault.ts'
+import { previewMarket } from './market-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import type { SupplierSource } from './providers/market-supplier.ts'
 
 // The competitor pool of a website (docs/competitors.md): readers of the
 // keyword module see it, editors change it. Row security repeats both in SQL.
@@ -93,6 +114,127 @@ export function competitorPoolService(db: Database) {
         if (!(await competitors.remove(tx, s, host))) throw new Fault('not_found')
       })
       return result(actor, id, host)
+    },
+  }
+}
+
+// The competitor analysis (docs/competitors.md, "Analysis"): readers of the
+// keyword module read the own measurement of the pool for free. Prices are
+// previews only, a purchase always takes its own quote and confirmation.
+export function competitorAnalysisService(db: Database, supplier?: SupplierSource) {
+  const read = <S extends z.ZodType>(
+    actor: Principal,
+    id: WorkspaceId,
+    schema: S,
+    load: (tx: Tx, s: Scope) => Promise<z.input<S> | undefined>,
+  ) => moduleQuery('keywords', db, actor, WorkspaceId.parse(id), schema, load)
+  return {
+    analysis(actor: Principal, id: WorkspaceId, input: AnalysisQuery) {
+      const q = AnalysisQuery.parse(input)
+      return read(actor, id, CompetitorAnalysis, async (tx, s) => {
+        const data = await analysis.standing(tx, s, q)
+        const hosts = data.hosts.map((h) => ({
+          host: h.host,
+          label: h.label,
+          own: h.ord === 0,
+          keywords: h.keywords,
+          top3: h.top3,
+          top10: h.top10,
+          bands: [h.b1, h.b2, h.b3, h.b4, h.b5],
+          entered: h.entered,
+          left: h.exited,
+          ai: data.features ? h.ai : null,
+          snippet: data.features ? h.snippet : null,
+          local: data.features ? h.local : null,
+        }))
+        const models = await analysis.citations(
+          tx,
+          s,
+          q.period,
+          hosts.map((h) => h.host),
+        )
+        return {
+          workspaceId: s.site,
+          period: q.period,
+          day: data.day === null ? null : rankings.isoDay(data.day),
+          sample: data.sample,
+          compared: data.compared,
+          hosts,
+          topics: data.topics.map((t) => ({
+            topic: t.topic,
+            keywords: t.keywords,
+            top10: hosts.map((h) => (h.own ? t.own : (t.hosts[h.host] ?? 0))),
+            gapVolume: t.gap,
+          })),
+          answers: {
+            total: models.reduce((sum, m) => sum + m.answers, 0),
+            models: models.map((m) => ({
+              model: m.model.slice(0, 100),
+              answers: m.answers,
+              cited: m.cited,
+            })),
+          },
+        }
+      })
+    },
+
+    // Both sides must be the own website or confirmed pool hosts. Any other
+    // host answers like an unknown one.
+    duel(actor: Principal, id: WorkspaceId, input: DuelQuery) {
+      const q = DuelQuery.parse(input)
+      return read(actor, id, CompetitorDuel, async (tx, s) => {
+        const own = rankings.ownHost(s.domain)
+        const side = async (domain: string) => {
+          const host = poolHost(domain)
+          if (host === own) return null
+          if (!(await analysis.confirmedHost(tx, s, host))) throw new Fault('not_found')
+          return host
+        }
+        const a = await side(q.a)
+        const b = await side(q.b)
+        const data = await analysis.duel(tx, s, q, a, b, duelPointLimit)
+        return {
+          workspaceId: s.site,
+          period: q.period,
+          a: a ?? own,
+          b: b ?? own,
+          total: data.total,
+          points: data.points,
+          changes: data.changes,
+          recent: data.recent.map((r) => ({ ...r, day: rankings.isoDay(r.day) })),
+        }
+      })
+    },
+
+    prices(actor: Principal, id: WorkspaceId, input: PriceQuery) {
+      const q = PriceQuery.parse(input)
+      return read(actor, id, AnalysisPrices, async (tx, s) => {
+        const canBuy = (await settings.preferences(tx, s)).canManage
+        const items = !canBuy
+          ? []
+          : q.domains.flatMap((domain) =>
+              AnalysisModule.options.flatMap((module) => {
+                const price = previewMarket(
+                  s,
+                  {
+                    selection: {
+                      kind: reportKind(module),
+                      domain,
+                      market: q.market,
+                      from: q.from,
+                      to: q.to,
+                      page: 1,
+                    },
+                    refresh: false,
+                    report: { type: module },
+                  },
+                  supplier,
+                )
+                return price ? [{ domain, module, maximumCents: price.maximumCents }] : []
+              }),
+            )
+        return { workspaceId: s.site, canBuy: canBuy && items.length > 0, items }
+      })
     },
   }
 }

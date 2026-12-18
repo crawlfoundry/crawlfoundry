@@ -18,7 +18,7 @@ const bits = z.coerce.bigint().nullable()
 
 // The matching rows of the keyword table as "sel". The table sort only
 // decides which metrics join.
-function selected(s: Scope, q: Omit<RowsInput, 'sort'> & { sort?: unknown }, withVolume = false) {
+export function selected(s: Scope, q: Omit<RowsInput, 'sort'> & { sort?: unknown }, withVolume = false) {
   const { sort: raw, ...rest } = q
   const sort = RankingSort.safeParse(raw).data
   const rows: RowsInput & { withVolume: boolean } = { ...rest, withVolume, ...(sort && { sort }) }
@@ -339,7 +339,7 @@ export async function competitorGrid(
   q: Selection & {
     page: number
     pageSize: number
-    relation?: Relation | undefined
+    relation?: Relation | 'shared' | undefined
     gap?: 'behind' | 'ahead' | undefined
   },
 ) {
@@ -357,7 +357,13 @@ export async function competitorGrid(
         LEFT JOIN LATERAL (SELECT min(h.organic) AS best FROM data.rank_hit h
           WHERE h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day AND h.profile=r.profile
             AND h.organic IS NOT NULL AND h.host=ANY(ARRAY(SELECT host FROM fixed))) c ON r.observed_at IS NOT NULL),
-      matched AS MATERIALIZED (SELECT * FROM rel r ${q.relation ? sql`WHERE r.relation=${q.relation}` : sql``}),
+      matched AS MATERIALIZED (SELECT * FROM rel r ${
+        q.relation === 'shared'
+          ? sql`WHERE r.relation IN ('ahead','behind')`
+          : q.relation
+            ? sql`WHERE r.relation=${q.relation}`
+            : sql``
+      }),
       page AS MATERIALIZED (SELECT r.*,row_number() OVER (ORDER BY ${
         q.gap ? sql.raw(q.gap === 'behind' ? 'r.gap DESC NULLS LAST,' : 'r.gap ASC NULLS LAST,') : sql``
       }${orderBy(q.sort, q.desc)}) AS ord FROM matched r

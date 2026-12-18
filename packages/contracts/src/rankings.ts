@@ -969,7 +969,8 @@ export type OrderKeywords = z.infer<typeof OrderKeywords>
 // Same selection, order and paging as the keyword table.
 export const CompetitorHeatmapQuery = KeywordTableQuery.omit({ facets: true, pageSize: true }).extend({
   pageSize: paging.pageSize,
-  relation: Relation.optional(),
+  // shared: both found, the own website ahead or behind.
+  relation: z.union([Relation, z.literal('shared')]).optional(),
   // Order by the gap instead of sort: largest deficit (behind) or largest
   // lead (ahead) first, keywords without a gap last.
   gap: z.enum(['behind', 'ahead']).optional(),

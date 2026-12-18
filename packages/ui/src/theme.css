@@ -42,6 +42,7 @@
 @import './backlinks.css';
 @import './backlinks-situation.css';
 @import './automation.css';
+@import './competitors.css';
 @font-face {
   font-family: Geist;
   src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
@@ -146,6 +147,18 @@
   --viz-rival-3: #9492ac;
   --viz-rival-4: #9492ac;
   --viz-rival-5: #9492ac;
+  /* One colour per pool domain of the competitor analysis (with a shape as second
+     channel). Checked: at least 3:1 on the card, apart from self, good, warn and bad. */
+  --viz-domain-1: #2f9ab8;
+  --viz-domain-2: #a2639c;
+  --viz-domain-3: #8f8440;
+  --viz-domain-4: #5c7fa6;
+  --viz-domain-5: #a8735c;
+  --viz-domain-6: #6b7280;
+  --viz-domain-7: #4f9a94;
+  --viz-domain-8: #8d7fb0;
+  --viz-domain-9: #7d6a4f;
+  --viz-domain-10: #a345ad;
   --viz-chan-1: #5f72ed;
   --viz-chan-2: #788df3;
   --viz-chan-3: #91a4f7;
@@ -312,6 +325,16 @@
     --viz-rival-3: #8584a2;
     --viz-rival-4: #8584a2;
     --viz-rival-5: #8584a2;
+    --viz-domain-1: #6cc3dc;
+    --viz-domain-2: #cf9bc9;
+    --viz-domain-3: #c4b96f;
+    --viz-domain-4: #93b1d4;
+    --viz-domain-5: #d3a28c;
+    --viz-domain-6: #a3aab8;
+    --viz-domain-7: #84c7c1;
+    --viz-domain-8: #b9add6;
+    --viz-domain-9: #b59f80;
+    --viz-domain-10: #bd6fc9;
     --viz-chan-1: #8e9af2;
     --viz-chan-2: color-mix(in srgb, var(--viz-chan-1) 83%, var(--surface));
     --viz-chan-3: color-mix(in srgb, var(--viz-chan-1) 66%, var(--surface));

@@ -221,7 +221,7 @@ export function useOverlap(r: Rankings) {
 export function useCompetitorHeatmap(
   r: Rankings,
   query: KeywordTableQuery,
-  relation: Relation | undefined,
+  relation: Relation | 'shared' | undefined,
   gap?: 'behind' | 'ahead',
 ) {
   const api = useDepthApi()

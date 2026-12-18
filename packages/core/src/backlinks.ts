@@ -584,6 +584,11 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       distinct: anchorsDoc.total ?? rows.length,
       groups,
       top: topic ? { anchor: topic.anchor ?? '', links: topic.links, kind: 'topic' } : null,
+      leaders: rows
+        .filter((row) => row.anchor)
+        .toSorted((a, b) => b.links - a.links)
+        .slice(0, 3)
+        .map((row) => ({ anchor: row.anchor ?? '', links: row.links, kind: row.kind })),
       risk:
         topic && total
           ? Math.round(clamp(topic.links / total / thresholds.dominantAnchor, 0, 1) * 100)
@@ -620,8 +625,13 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       }
     : null
   const origin =
-    summary && (summary.tlds || summary.countries)
-      ? { tlds: summary.tlds ?? [], countries: summary.countries ?? [], links: summary.links }
+    summary && (summary.tlds || summary.countries || summary.platforms)
+      ? {
+          tlds: summary.tlds ?? [],
+          countries: summary.countries ?? [],
+          platforms: summary.platforms ?? [],
+          links: summary.links,
+        }
       : null
   const pages = pagesDoc
     ? pagesDoc.report.rows

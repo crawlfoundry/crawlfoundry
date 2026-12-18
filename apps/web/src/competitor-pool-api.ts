@@ -2,7 +2,13 @@ import { hc } from 'hono/client'
 import type { Site } from '@crawlfoundry/contracts/access'
 import type { CompetitorApi } from '@crawlfoundry/server/competitors'
 import {
+  AnalysisPrices,
+  AnalysisQuery,
+  CompetitorAnalysis,
+  CompetitorDuel,
   CompetitorPool,
+  DuelQuery,
+  PriceQuery,
   PoolChange,
   PoolQuery,
   PoolResult,
@@ -28,5 +34,26 @@ export function competitorPoolApi(session: string, { workspaceId, accessRevision
     change: (json: PoolChange) =>
       read(route.pool.$put({ param, json: PoolChange.parse(json) }), PoolResult),
     remove: (json: PoolRemoval) => read(route.pool.$delete({ param, json }), PoolResult),
+    analysis: (json: AnalysisQuery, signal?: AbortSignal) =>
+      read(
+        route.analysis.$post(
+          { param, json: AnalysisQuery.parse(json) },
+          { init: { signal: signal ?? null } },
+        ),
+        CompetitorAnalysis,
+      ),
+    duel: (json: DuelQuery, signal?: AbortSignal) =>
+      read(
+        route.duel.$post({ param, json: DuelQuery.parse(json) }, { init: { signal: signal ?? null } }),
+        CompetitorDuel,
+      ),
+    prices: (json: PriceQuery, signal?: AbortSignal) =>
+      read(
+        route.prices.$post(
+          { param, json: PriceQuery.parse(json) },
+          { init: { signal: signal ?? null } },
+        ),
+        AnalysisPrices,
+      ),
   }
 }

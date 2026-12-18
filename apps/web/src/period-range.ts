@@ -50,5 +50,6 @@ const long = {
   '16m': 'prLong16m',
 } as const
 export const rangeName = (t: Translate, range: Range) => t(long[range])
+export const rangeShort = (t: Translate, range: Range) => t(short[range])
 export const rangeOptions = (t: Translate) =>
   ranges.map((value) => ({ value, label: t(short[value]), title: t(long[value]) }))

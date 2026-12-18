@@ -135,6 +135,10 @@ export const BacklinkView = z.strictObject({
       distinct: count,
       groups: z.array(z.strictObject({ kind: AnchorKind, links: count })),
       top: z.strictObject({ anchor: z.string().max(300), links: count, kind: AnchorKind }).nullable(),
+      // The most frequent anchors with text, most links first.
+      leaders: z
+        .array(z.strictObject({ anchor: z.string().max(300), links: count, kind: AnchorKind }))
+        .max(5),
       // 0 to 100: how strongly one topic anchor dominates.
       risk: score,
     })
@@ -163,7 +167,14 @@ export const BacklinkView = z.strictObject({
   authority: z
     .strictObject({ buckets: z.array(count).length(10), median: score, domains: count })
     .nullable(),
-  origin: z.strictObject({ tlds: z.array(Share), countries: z.array(Share), links: count }).nullable(),
+  origin: z
+    .strictObject({
+      tlds: z.array(Share),
+      countries: z.array(Share),
+      platforms: z.array(Share),
+      links: count,
+    })
+    .nullable(),
   pages: z.array(
     z.strictObject({
       url: PublicPage,

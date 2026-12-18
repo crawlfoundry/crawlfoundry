@@ -3,22 +3,30 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  AnalysisPrices,
+  AnalysisQuery,
+  CompetitorAnalysis,
+  CompetitorDuel,
   CompetitorPool,
+  DuelQuery,
+  PriceQuery,
   PoolChange,
   PoolQuery,
   PoolRemoval,
   PoolResult,
 } from '@crawlfoundry/contracts/competitors'
 import { Fault } from '@crawlfoundry/core'
-import { competitorPoolService } from '@crawlfoundry/core/competitors'
+import { competitorAnalysisService, competitorPoolService } from '@crawlfoundry/core/competitors'
+import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
 // The competitor pool of one website (docs/competitors.md), shared by rankings,
 // the competitor analysis and keyword research. Bodies only, never query
 // strings, and only for the signed-in app with its headers.
-export function competitorRoutes({ actor, db }: Services) {
+export function competitorRoutes({ actor, db }: Services, supplier?: SupplierSource) {
   const service = competitorPoolService(db)
+  const analysis = competitorAnalysisService(db, supplier)
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   return (
     new Hono()
@@ -70,6 +78,54 @@ export function competitorRoutes({ actor, db }: Services) {
             c,
             PoolResult,
             await service.remove(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // The own website and the confirmed pool on the rankings measurement of the period.
+      .post(
+        '/analysis',
+        validator('json', (raw) => input(AnalysisQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CompetitorAnalysis,
+            await analysis.analysis(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Two sides of the pool or the own website. Other hosts answer 404.
+      .post(
+        '/duel',
+        validator('json', (raw) => input(DuelQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CompetitorDuel,
+            await analysis.duel(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Binding maximum per market module as a fresh quote would state it. Creates no offer.
+      .post(
+        '/prices',
+        validator('json', (raw) => input(PriceQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnalysisPrices,
+            await analysis.prices(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

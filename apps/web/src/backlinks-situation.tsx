@@ -521,6 +521,20 @@ function AnchorsCard({
           )
         })}
       </ul>
+      {anchors.leaders.length > 0 && (
+        <div className="bl2-leaders">
+          <strong className="bl2-fact-label">{t('b2TopAnchors')}</strong>
+          <ol>
+            {anchors.leaders.map((row) => (
+              <li key={row.anchor}>
+                <span className={'bl2-swatch k-' + row.kind} aria-hidden="true" />
+                <span className="bl2-clip">{row.anchor}</span>
+                <b className="bl2-num">{number(row.links, locale)}</b>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       <Button variant="ghost" className={'bl2-risk ' + tone} onClick={() => open('topic')}>
         <span
           className={'bl2-step-icon ' + (tone === 'good' ? 'new' : tone === 'warn' ? 'warn' : 'lost')}
@@ -685,6 +699,9 @@ function SignalsCard({ view }: { view: BacklinkView }) {
         <span className="bl2-fact-label">{t('b2FollowShare')}</span>
         <span className="bl2-tile-value">
           <b>{percent(s.follow, s.links, locale)}</b>
+          <Status
+            tone={s.follow / s.links >= 0.6 ? 'good' : s.follow / s.links >= 0.4 ? 'warn' : 'bad'}
+          />
         </span>
         <span className="sub">{t('b2FollowHint', { count: number(s.follow, locale) })}</span>
       </div>,
@@ -710,6 +727,7 @@ function SignalsCard({ view }: { view: BacklinkView }) {
         <span className="bl2-fact-label">{t('b2Redirects')}</span>
         <span className="bl2-tile-value">
           <b>{number(s.redirects, locale)}</b>
+          {s.links ? <span className="sub">{percent(s.redirects, s.links, locale)}</span> : null}
         </span>
         <span className="sub">{t('b2RedirectsHint')}</span>
       </div>,
@@ -720,9 +738,14 @@ function SignalsCard({ view }: { view: BacklinkView }) {
         <span className="bl2-fact-label">{t('b2Ips')}</span>
         <span className="bl2-tile-value">
           <b>{number(s.ips, locale)}</b>
+          {s.domains ? (
+            <Status
+              tone={s.ips / s.domains >= 0.7 ? 'good' : s.ips / s.domains >= 0.4 ? 'warn' : 'bad'}
+            />
+          ) : null}
         </span>
         <span className="sub">
-          {s.subnets === null ? '' : t('b2Subnets', { count: number(s.subnets, locale) })}
+          {s.subnets === null ? '' : t('b2NetsShort', { count: number(s.subnets, locale) })}
         </span>
       </div>,
     )
@@ -732,8 +755,11 @@ function SignalsCard({ view }: { view: BacklinkView }) {
         <span className="bl2-fact-label">{t('b2LinksPerDomain')}</span>
         <span className="bl2-tile-value">
           <b>{(s.links / s.domains).toLocaleString(locale, { maximumFractionDigits: 1 })}</b>
+          <Status
+            tone={s.links / s.domains <= 5 ? 'good' : s.links / s.domains <= 15 ? 'warn' : 'bad'}
+          />
         </span>
-        <span className="sub">{t('b2LinksPerDomainHint')}</span>
+        <span className="sub">{t('b2DensityShort')}</span>
       </div>,
     )
   if (!tiles.length) return null
@@ -807,6 +833,17 @@ function AuthorityCard({
   )
 }
 
+const platformKeys = {
+  b2Platform_blogs: 1,
+  b2Platform_news: 1,
+  b2Platform_ecommerce: 1,
+  b2Platform_cms: 1,
+  b2Platform_message_boards: 1,
+  b2Platform_organization: 1,
+  b2Platform_wikis: 1,
+  b2Platform_unknown: 1,
+}
+
 function OriginCard({ origin }: { origin: NonNullable<BacklinkView['origin']> }) {
   const { t, locale } = usePage()
   const regions = useMemo(() => new Intl.DisplayNames(locale, { type: 'region' }), [locale])
@@ -815,7 +852,7 @@ function OriginCard({ origin }: { origin: NonNullable<BacklinkView['origin']> })
     const peak = Math.max(1, ...rows.map((r) => r.count))
     return (
       <ul className="bl2-bars-list">
-        {rows.slice(0, 6).map((row) => (
+        {rows.slice(0, 7).map((row) => (
           <li key={row.name}>
             <span className="bl2-clip">{name(row.name)}</span>
             <span className="bl2-hbar">
@@ -833,6 +870,10 @@ function OriginCard({ origin }: { origin: NonNullable<BacklinkView['origin']> })
     } catch {
       return code
     }
+  }
+  const platformName = (name: string) => {
+    const key = ('b2Platform_' + name.replaceAll('-', '_')) as 'b2Platform_blogs'
+    return key in platformKeys ? t(key) : name
   }
   return (
     <Card
@@ -854,6 +895,14 @@ function OriginCard({ origin }: { origin: NonNullable<BacklinkView['origin']> })
           </div>
         )}
       </div>
+      {origin.platforms.length > 0 && (
+        <Split
+          title={t('b2Platforms')}
+          rows={origin.platforms}
+          total={origin.links}
+          names={platformName}
+        />
+      )}
     </Card>
   )
 }
@@ -880,30 +929,87 @@ function Row({ children, wide }: { children: ReactNode[]; wide?: boolean }) {
 
 // ---------------------------------------------------------------- page
 
+// A silhouette of one card of the situation: shapes only, never numbers.
+function Ghost({ kind }: { kind: 'line' | 'gauge' | 'dots' | 'bars' | 'list' | 'stack' }) {
+  const stroke = {
+    stroke: 'var(--viz-grid)',
+    strokeWidth: 3,
+    fill: 'none',
+    strokeLinecap: 'round',
+  } as const
+  const fill = { fill: 'var(--viz-neutral-soft)' }
+  return (
+    <svg
+      className="bl2-ghost"
+      viewBox="0 0 120 56"
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+    >
+      {kind === 'line' && <path d="M4 44 L28 38 L50 40 L72 26 L94 22 L116 12" {...stroke} />}
+      {kind === 'gauge' && <path d="M34 50 A26 26 0 0 1 86 50" {...stroke} strokeWidth={8} />}
+      {kind === 'dots' &&
+        [
+          [14, 40],
+          [26, 22],
+          [44, 34],
+          [58, 14],
+          [70, 42],
+          [86, 26],
+          [100, 36],
+          [110, 16],
+        ].map(([cx = 0, cy = 0]) => <circle key={cx} cx={cx} cy={cy} r={4} {...fill} />)}
+      {kind === 'bars' &&
+        [30, 42, 24, 36, 18, 28, 12].map((h, i) => (
+          <rect key={i} x={6 + i * 16} y={52 - h} width={11} height={h} rx={2} {...fill} />
+        ))}
+      {kind === 'list' &&
+        [10, 24, 38, 52].map((y, i) => (
+          <rect key={y} x={4} y={y - 5} width={110 - i * 18} height={6} rx={3} {...fill} />
+        ))}
+      {kind === 'stack' && (
+        <>
+          <rect x={4} y={14} width={112} height={10} rx={5} {...fill} />
+          <rect x={4} y={34} width={70} height={6} rx={3} {...fill} />
+          <rect x={4} y={46} width={48} height={6} rx={3} {...fill} />
+        </>
+      )}
+    </svg>
+  )
+}
+
 function EmptyStart({ fetch, own, domain }: { fetch: Fetch; own: boolean; domain: string }) {
   const { t, locale } = usePage()
-  const items = ['b2EmptyCourse', 'b2EmptyMap', 'b2EmptyLists', 'b2EmptyRivals'] as const
+  const cards = [
+    ['b2Course', 'line'],
+    ['b2Strength', 'gauge'],
+    ['b2Map', 'dots'],
+    ['b2Rivals', 'line'],
+    ['b2TargetPages', 'list'],
+    ['b2Anchors', 'stack'],
+    ['b2Features', 'stack'],
+    ['b2Authority', 'bars'],
+    ['b2Origin', 'list'],
+  ] as const
   return (
     <section className="panel bl2-card bl2-empty-start">
-      <div className="bl2-empty-body">
-        <span className="bl2-empty-icon" aria-hidden="true">
-          <Icon name="link" />
-        </span>
+      <header className="panel-title">
         <h2>{t(own ? 'b2EmptyTitle' : 'b2EmptyForeign', { domain })}</h2>
-        <p className="sub">{t('b2EmptyLead')}</p>
-        <ul>
-          {items.map((key) => (
-            <li key={key}>
-              <Icon name="check" />
-              {t(key)}
+        <span className="sub bl2-note">{t('b2PreviewLead')}</span>
+      </header>
+      <div className="bl2-body">
+        <ul className="bl2-preview">
+          {cards.map(([title, kind]) => (
+            <li key={title}>
+              <strong>{t(title)}</strong>
+              <Ghost kind={kind} />
             </li>
           ))}
         </ul>
-        <div className="bl2-empty-action">
-          <Icon name="wallet" />
-          <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
-        </div>
       </div>
+      <footer className="bl2-foot bl2-empty-action">
+        <Icon name="wallet" />
+        <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+      </footer>
     </section>
   )
 }

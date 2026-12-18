@@ -26,6 +26,7 @@ import { knowledgeMessages } from './knowledge-messages.ts'
 import { reportsMessages } from './reports-messages.ts'
 import { contentMessages } from './content-messages.ts'
 import { domainsMessages } from './domains-messages.ts'
+import { competitorsMessages } from './competitors-messages.ts'
 import { googleIndexMessages } from './google-index-messages.ts'
 import { googleMessages } from './google-messages.ts'
 import { keywordOrderMessages } from './keyword-orders-messages.ts'
@@ -92,6 +93,7 @@ export const messages = {
   ...googleMessages,
   ...googleIndexMessages,
   ...domainsMessages,
+  ...competitorsMessages,
   ...contentMessages,
   ...backlinksMessages,
   ...knowledgeMessages,

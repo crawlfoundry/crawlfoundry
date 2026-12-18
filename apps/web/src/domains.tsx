@@ -22,8 +22,9 @@ import { MarketComparison } from './domains-snapshot.tsx'
 import { comparisonGroup } from './domains-rival-data.ts'
 import { DomainTrend } from './domains-trend.tsx'
 import { CompetitorPool, usePoolMembers } from './competitor-pool.tsx'
+import { CompetitorAnalysisPage } from './competitors.tsx'
 
-function MarketDialog({
+export function MarketDialog({
   initial,
   close,
   apply,
@@ -581,6 +582,24 @@ export function Domains() {
   const { site, t, search, openSite } = usePage()
   const settings = useSiteOptions()
   const record = useDocument('competitor', search.entry)
+  // The analysis of the pool. Older links to one saved domain, a direct
+  // comparison or a market report keep the earlier view.
+  const legacy = !!(search.entry || search.term || search.rivals || search.marketDoc)
+  if (!legacy)
+    return (
+      <ResultPanel query={settings}>
+        {(value) =>
+          value.workspaceId !== site.workspaceId ? (
+            <Notice title={t('wrongTarget')} tone="amber" />
+          ) : (
+            <CompetitorAnalysisPage
+              key={site.workspaceId + ':' + site.accessRevision}
+              settings={value}
+            />
+          )
+        }
+      </ResultPanel>
+    )
   return (
     <div className="stack">
       <PageHeader

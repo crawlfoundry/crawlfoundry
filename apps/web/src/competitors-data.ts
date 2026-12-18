@@ -1,0 +1,253 @@
+import { useMemo } from 'react'
+import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { DomainReport } from '@crawlfoundry/contracts/domain-report'
+import type { LinkReport } from '@crawlfoundry/contracts/link-report'
+import type { Market } from '@crawlfoundry/contracts/keywords'
+import type {
+  AnalysisModule,
+  CompetitorAnalysis,
+  HostStanding,
+} from '@crawlfoundry/contracts/competitors'
+import type { RankingFilter } from '@crawlfoundry/contracts/rankings'
+import { RequestError } from './api.ts'
+import { usePage, type Search } from './context.ts'
+import { competitorPoolApi } from './competitor-pool-api.ts'
+import { documentKind, reportBody, type ReportBody } from './market-report-data.ts'
+import { periodOf, previousOf, type Range } from './period-range.ts'
+import { periodStep } from './period.ts'
+import { rankingsApi } from './rankings-api.ts'
+import type { Rankings } from './rankings-data.ts'
+
+// The competitor analysis (W4): one period for every figure, the own website
+// first, then the confirmed pool in the order hosts joined.
+
+const ranges = { '7': '7d', '30': '1m', '90': '3m', '180': '6m', '365': '12m', '480': '16m' } as const
+export function rangeOf(zeit: Search['zeit']): Range {
+  return ranges[periodStep(zeit) ?? '30']
+}
+
+// The rankings selection of the page: tracked keywords of one device.
+export function useAnalysisScope(): Rankings {
+  const { data, site, generation, search } = usePage()
+  const session = data.identity.session
+  const { workspaceId, accessRevision } = site
+  const api = useMemo(() => rankingsApi(session, site), [session, workspaceId, accessRevision])
+  const range = rangeOf(search.zeit)
+  const today = new Date().toISOString().slice(0, 10)
+  const period = useMemo(() => periodOf(range), [range, today])
+  const previous = useMemo(() => previousOf(period), [period])
+  const device = search.kwDevice === 'mobile' ? 'mobile' : 'desktop'
+  const filter: RankingFilter = { device, tracked: true }
+  return {
+    api,
+    scope: ['rankings', generation, workspaceId, accessRevision] as const,
+    range,
+    period,
+    previous,
+    device,
+    filter,
+    baseline: 'start',
+    compare: false,
+  }
+}
+
+export function usePoolApi() {
+  const { data, site } = usePage()
+  const session = data.identity.session
+  return useMemo(
+    () => competitorPoolApi(session, site),
+    [session, site.workspaceId, site.accessRevision],
+  )
+}
+
+const read = { retry: false, placeholderData: keepPreviousData } as const
+export function useAnalysis(r: Rankings) {
+  const api = usePoolApi()
+  return useQuery({
+    queryKey: [...r.scope, 'competitor-analysis', r.period, r.filter],
+    queryFn: ({ signal }) => api.analysis({ period: r.period, filter: r.filter }, signal),
+    ...read,
+  })
+}
+
+export function useDuel(r: Rankings, a: string, b: string) {
+  const api = usePoolApi()
+  return useQuery({
+    queryKey: [...r.scope, 'competitor-duel', r.period, r.filter, a, b],
+    queryFn: ({ signal }) => api.duel({ period: r.period, filter: r.filter, a, b }, signal),
+    ...read,
+  })
+}
+
+// One colour and one shape per side. The own website keeps the strongest colour.
+export const shapes = [
+  'circle',
+  'square',
+  'triangle',
+  'diamond',
+  'plus',
+  'ring',
+  'cross',
+  'star',
+  'hexagon',
+  'bar',
+  'chevron',
+] as const
+export type Shape = (typeof shapes)[number]
+export type Side = {
+  host: string
+  label: string | null
+  own: boolean
+  // 0 for the own website, then 1 … 10 in pool order.
+  index: number
+  color: string
+  // Class that sets --c to the colour, for CSS that cannot take an attribute.
+  tone: string
+  shape: Shape
+}
+export function sideOf(host: Pick<HostStanding, 'host' | 'label' | 'own'>, index: number): Side {
+  return {
+    host: host.host,
+    label: host.label,
+    own: host.own,
+    index,
+    color: host.own ? 'var(--viz-self)' : `var(--viz-domain-${index})`,
+    tone: 'ca-c' + index,
+    shape: shapes[index] ?? 'circle',
+  }
+}
+export function sidesOf(data: CompetitorAnalysis | undefined): Side[] {
+  return (data?.hosts ?? []).map((host, i) => sideOf(host, i))
+}
+// The shorter name of a host for dense cards: without the public suffix.
+export function shortHost(host: string) {
+  const parts = host.split('.')
+  return parts.length > 1 ? parts.slice(0, -1).join('.') : host
+}
+
+// Market figures per domain: the newest saved module inside the period window.
+export type Figures = {
+  totals: Extract<ReportBody, { kind: 'domainReport' }> | null
+  links: Extract<ReportBody, { kind: 'linkReport' }> | null
+  pages: Extract<ReportBody, { kind: 'domainReport' }> | null
+}
+export const reportModules = ['totals', 'linkTotals', 'pages'] as const satisfies AnalysisModule[]
+export function marketWindow(period: { from: string }) {
+  return { from: period.from, to: new Date().toISOString().slice(0, 10) }
+}
+
+export function useFigures(domains: string[], market: Market, period: { from: string }, enabled = true) {
+  const { client, site, generation } = usePage()
+  const { from, to } = marketWindow(period)
+  const owner = { totals: 'keywords', linkTotals: 'backlinks', pages: 'keywords' } as const
+  const jobs = domains.flatMap((domain) => reportModules.map((type) => ({ domain, type })))
+  const results = useQueries({
+    queries: jobs.map(({ domain, type }) => ({
+      queryKey: [
+        'competitor-figures',
+        generation,
+        site.workspaceId,
+        site.accessRevision,
+        domain,
+        market,
+        type,
+        from,
+        to,
+      ],
+      enabled: enabled && !!site.modules?.includes(owner[type]),
+      retry: false,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const kind = documentKind(type)
+        if (kind === 'domainSnapshot') return null
+        const index = await client.browse(
+          { kind, domain, market, from, to, page: 1, reportType: type },
+          signal,
+        )
+        if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+        const newest = index.items
+          .filter((item) => item.kind === kind && item.reportType === type)
+          .toSorted(
+            (x, y) =>
+              (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') ||
+              y.updatedAt - x.updatedAt,
+          )[0]
+        if (!newest) return null
+        const id = DocumentId.parse(newest.id)
+        const doc = await client.document(kind, id, signal)
+        const body = reportBody(doc, site.workspaceId, id, type, { domain, market, from, to })
+        if (!body) throw new RequestError('proxy')
+        return body
+      },
+    })),
+  })
+  const figures = new Map<string, Figures>()
+  jobs.forEach(({ domain, type }, i) => {
+    const entry = figures.get(domain) ?? { totals: null, links: null, pages: null }
+    const body = results[i]?.data ?? null
+    if (type === 'totals' && body?.kind === 'domainReport') entry.totals = body
+    if (type === 'linkTotals' && body?.kind === 'linkReport') entry.links = body
+    if (type === 'pages' && body?.kind === 'domainReport') entry.pages = body
+    figures.set(domain, entry)
+  })
+  return {
+    figures,
+    loading: results.some((r) => r.isPending && r.fetchStatus !== 'idle'),
+    refetch: () => Promise.all(results.map((r) => r.refetch())),
+  }
+}
+
+type Only<R, T> = Extract<R, { type: T }>
+export function totalsRow(figures: Figures | undefined) {
+  const report = figures?.totals?.report as Only<DomainReport, 'totals'> | undefined
+  return report?.rows[0]
+}
+export function linkRow(figures: Figures | undefined) {
+  const report = figures?.links?.report as Only<LinkReport, 'linkTotals'> | undefined
+  return report?.rows[0]
+}
+export function pageRows(figures: Figures | undefined) {
+  const report = figures?.pages?.report as Only<DomainReport, 'pages'> | undefined
+  return report?.rows ?? []
+}
+
+// Binding maximum per module, previewed without an offer.
+export function usePrices(domains: string[], market: Market, period: { from: string }, enabled = true) {
+  const api = usePoolApi()
+  const { site, generation } = usePage()
+  const { from, to } = marketWindow(period)
+  return useQuery({
+    queryKey: [
+      'competitor-prices',
+      generation,
+      site.workspaceId,
+      site.accessRevision,
+      domains,
+      market,
+      from,
+      to,
+    ],
+    queryFn: ({ signal }) => api.prices({ domains, market, from, to }, signal),
+    enabled: enabled && domains.length > 0 && site.canStart,
+    ...read,
+  })
+}
+export function priceOf(
+  prices: { items: { domain: string; module: AnalysisModule; maximumCents: number }[] } | undefined,
+  lines: { domain: string; module: AnalysisModule }[],
+) {
+  let sum = 0
+  for (const line of lines) {
+    const item = prices?.items.find((p) => p.domain === line.domain && p.module === line.module)
+    if (!item) return undefined
+    sum += item.maximumCents
+  }
+  return sum
+}
+
+// The modules a domain lacks in the period window.
+export function missing(figures: Figures | undefined, modules: readonly AnalysisModule[]) {
+  return modules.filter((m) =>
+    m === 'totals' ? !figures?.totals : m === 'linkTotals' ? !figures?.links : !figures?.pages,
+  )
+}
