@@ -274,6 +274,9 @@ export const files = [
   'keyword_serp_end.sql',
   'keyword_workflow.sql',
   'rankings_depth.sql',
+  'rankings_shift.sql',
+  'keyword_catalog.sql',
+  'keyword_metrics_split.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

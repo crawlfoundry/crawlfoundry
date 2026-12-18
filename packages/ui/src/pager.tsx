@@ -32,6 +32,7 @@ export function Pager({
   pageSize,
   total,
   sizes = [25, 50, 100],
+  auto,
   change,
   text,
 }: {
@@ -39,7 +40,10 @@ export function Pager({
   pageSize: number
   total: number
   sizes?: number[]
-  change: (next: { page: number; pageSize: number }) => void
+  // A first size choice for rows that fill the window (usePageFit). `on`: the
+  // shown size is that one, `auto` in the change tells it was picked.
+  auto?: { label: string; on: boolean } | undefined
+  change: (next: { page: number; pageSize: number; auto?: boolean }) => void
   text: PagerText
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
@@ -88,9 +92,18 @@ export function Pager({
       <label className="select pager-size">
         <span className="sr">{text.perPage}</span>
         <select
-          value={pageSize}
-          onChange={(e) => change({ page: 1, pageSize: Number(e.currentTarget.value) })}
+          value={auto?.on ? 'auto' : pageSize}
+          onChange={(e) => {
+            const value = e.currentTarget.value
+            if (value === 'auto') change({ page: 1, pageSize, auto: true })
+            else change({ page: 1, pageSize: Number(value) })
+          }}
         >
+          {auto && (
+            <option value="auto">
+              {auto.label} · {text.perPage}
+            </option>
+          )}
           {sizes.map((n) => (
             <option key={n} value={n}>
               {text.format(n)} · {text.perPage}

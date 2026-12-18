@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Notice } from '@crawlfoundry/ui'
 import {
   dashboardStart,
@@ -19,10 +19,22 @@ import { LoadProblem } from './evidence.tsx'
 import { SourceError } from './source-info.tsx'
 import { localPeriod } from './dashboard-data.ts'
 import { previousAccount } from './source-measurement.ts'
+import { needsFetch, partialReport } from './window-report-data.ts'
 
-export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boolean, local = false) {
+// One automatic fetch per stored state and session. The server bounds the rest:
+// a fresh period answers from its store, a running one refuses a second lease.
+const attempted = new Set<string>()
+
+export function useStoredPeriod(
+  request: PeriodRequest | undefined,
+  allowed: boolean,
+  local = false,
+  // The newest day of the source's own report. Set, the period loads itself.
+  auto?: string,
+) {
   const { t, locale, feed, client, generation } = usePage()
   const controller = useRef<AbortController | null>(null)
+  const occupied = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const [issue, setIssue] = useState<SourceFailure>()
@@ -50,6 +62,33 @@ export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boo
     request?.selection?.index,
   ])
   const current = saved.isSuccess ? saved.data : undefined
+  const mark =
+    auto && request && allowed && current && needsFetch(current, auto)
+      ? [
+          generation,
+          request.feature,
+          request.key,
+          request.span,
+          request.selection?.group,
+          request.selection?.index,
+          request.selection?.snapshotAt,
+          current.fetchedAt,
+          auto,
+        ].join('/')
+      : undefined
+  useEffect(() => {
+    if (!mark || attempted.has(mark)) return
+    attempted.add(mark)
+    refresh()
+    // A source refresh or a second window holds the lease for a moment: try again
+    // afterwards, three times at most.
+    let left = 3
+    const again = setInterval(() => {
+      if (!occupied.current || !left--) clearInterval(again)
+      else refresh()
+    }, 20000)
+    return () => clearInterval(again)
+  }, [mark])
   function refresh() {
     if (!request || !allowed || controller.current || feed.getSnapshot().generation !== generation)
       return
@@ -63,7 +102,8 @@ export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boo
       .sourcePeriod({ ...request, refresh: true }, run.signal)
       .then(async (response) => {
         if (!active()) return
-        if (response.issue) setIssue(response.issue)
+        occupied.current = !!auto && response.issue === 'quota'
+        if (response.issue && !occupied.current) setIssue(response.issue)
         // Publishing a source-wide report advances the workspace revision. Wait for
         // its query instead of briefly opening the result under the old revision.
         if (!request.selection && response.series && !response.issue) feed.refresh()
@@ -84,6 +124,8 @@ export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boo
   }
   if (!request) return { current: undefined, controls: null, loading: false }
   const failure = issue ?? current?.issue
+  // A page that loads its periods itself only speaks up when something failed.
+  const quiet = !!auto
   const controls = saved.isError ? (
     <LoadProblem
       error={saved.error}
@@ -91,6 +133,13 @@ export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boo
         saved.refetch().catch(() => undefined)
       }}
     />
+  ) : quiet ? (
+    error || failure ? (
+      <>
+        {!!error && <LoadProblem error={error} {...(allowed ? { retry: () => refresh() } : {})} />}
+        {failure && <SourceError issue={failure} stale={!!current?.series} />}
+      </>
+    ) : null
   ) : (
     <>
       <div className="feature-row split gp-trend-status">
@@ -108,7 +157,7 @@ export function useStoredPeriod(request: PeriodRequest | undefined, allowed: boo
                     : t('gpNoSaved')}
         </span>
         {current && allowed && (!current.series || current.stale || failure) && (
-          <Button icon={busy ? 'loading' : 'chart'} disabled={busy} onClick={refresh}>
+          <Button icon={busy ? 'loading' : 'chart'} disabled={busy} onClick={() => refresh()}>
             {t('gpMeasure')}
           </Button>
         )}
@@ -147,6 +196,8 @@ export function useWindowReport(
   feature: SourceFeature,
   native: ReportData | undefined,
   periods: SavedPeriods | undefined,
+  // Load a missing or outdated period without asking and show what is there meanwhile.
+  auto = false,
 ) {
   const { search, t, path, site } = usePage()
   const span = selectedSpan(search.zeit) ?? 30
@@ -161,19 +212,27 @@ export function useWindowReport(
       ? { feature, key: periods.key, span, refresh: false }
       : undefined
   const local = request ? localPeriod(native, span) : undefined
-  const { current, controls, loading } = useStoredPeriod(request, !!periods?.canRefresh, !!local)
-  const series = current?.series ?? (current ? local : undefined)
-  const report = !alternate ? native : series ? asReport(series) : undefined
+  const partial = auto && alternate && native ? partialReport(native, span) : undefined
+  const { current, controls, loading } = useStoredPeriod(
+    request,
+    !!periods?.canRefresh,
+    !!local,
+    auto ? period?.to : undefined,
+  )
+  const series = current?.series ?? (current || auto ? local : undefined)
+  const report = !alternate ? native : series ? asReport(series) : partial
   return {
     report,
     loading,
     local: !!series && !current?.series,
+    // The longer window holds the source's own days and breakdown until it is loaded.
+    partial: alternate && !series && !!partial,
     span,
     alternate,
     stale: !!(current?.issue || current?.stale),
     fetchedAt: current?.fetchedAt ?? undefined,
     saved: current?.series && current.fetchedAt ? { span, at: current.fetchedAt } : undefined,
-    controls: alternate && !periods ? <Notice title={t('gpUnsupported')} /> : controls,
+    controls: alternate && !periods ? auto ? null : <Notice title={t('gpUnsupported')} /> : controls,
   }
 }
 
@@ -181,6 +240,7 @@ export function useSourceWindow(
   feature: SourceFeature,
   source: Connection | null | undefined,
   canRefresh: boolean,
+  auto = false,
 ) {
   const { site } = usePage()
   const indicator = feature === 'googleSearch' ? site.indicators?.search : site.indicators?.traffic
@@ -194,7 +254,7 @@ export function useSourceWindow(
     source.fetchedAt === indicator.fetchedAt
       ? { ...history, canRefresh: canRefresh && history.canRefresh }
       : undefined
-  const window = useWindowReport(feature, source?.snapshot ?? undefined, periods)
+  const window = useWindowReport(feature, source?.snapshot ?? undefined, periods, auto)
   return {
     ...window,
     source: source && window.alternate ? { ...source, snapshot: window.report ?? null } : source,

@@ -1,11 +1,12 @@
+import { Fragment, type ReactNode } from 'react'
 import { Button, DataTable, Icon, Loading, type Column } from '@crawlfoundry/ui'
 import type { SerpKeywords, SerpOverview, SerpType } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { tableQuery, type Rankings } from './rankings-data.ts'
+import { listPageSize, sizeAddress, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
 import { useSerp, useSerpKeywords } from './rankings-depth.ts'
 import { Bar } from './rankings-heatmap.tsx'
-import { serpIcon, serpLabel } from './rankings-serp-types.ts'
+import { serpIcon, serpLabel, serpShort } from './rankings-serp-types.ts'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
 import type { Label } from './messages.ts'
 
@@ -21,11 +22,11 @@ const owned: [Item['owners'][number]['feature'], SerpType, Label][] = [
 // Search results (F1, kept lean): which features the result pages show and
 // how often the own site is in them, who appears, what changed, and the
 // keywords with the feature columns only.
-export function RankingSerp({ r }: { r: Rankings }) {
+export function RankingSerp({ r, fit }: { r: Rankings; fit: Fit }) {
   const { t, locale, search, go, path } = usePage()
-  const query = tableQuery(r, search)
+  const query = { ...tableQuery(r, search), pageSize: search.rkSize ?? fit.rows ?? listPageSize }
   const overview = useSerp(r, query)
-  const changes = useSerpKeywords(r, query, { changed: true, pageSize: 25 })
+  const changes = useSerpKeywords(r, { ...query, page: 1 }, { changed: true, pageSize: 25 })
   const list = useSerpKeywords(r, query, {
     type: search.rkFeature,
     changed: search.rkChanged === '1',
@@ -110,7 +111,7 @@ export function RankingSerp({ r }: { r: Rankings }) {
           <Changes data={changes.data} />
         </div>
       )}
-      <section className="panel rk-table-panel">
+      <section className="panel rk-table-panel" ref={fit.ref}>
         <div className="table-filters">
           <div className="table-filter-row" role="group" aria-label={t('kdFilters')}>
             <KeywordSearch />
@@ -167,6 +168,12 @@ function Chip({
   )
 }
 
+const ownerLabel = {
+  own: 'rkSerpOwnerOwn',
+  competitor: 'rkSerpOwnerRival',
+  other: 'rkSerpOwnerOther',
+} as const
+
 function Owners({
   label,
   type,
@@ -211,14 +218,21 @@ function Owners({
             />
           </span>
           <span className="rk-owner-keys sub">
-            {parts
-              .filter(([key]) => owners[key] > 0)
-              .map(([key, l]) => (
-                <span key={key}>
-                  <i className={'rk-key owner-' + key} aria-hidden="true" />
-                  {t(l)} {owners[key].toLocaleString(locale)}
-                </span>
-              ))}
+            {feature?.hosts?.length
+              ? feature.hosts.slice(0, 3).map((h) => (
+                  <span key={h.host} title={t(ownerLabel[h.owner]) + ' · ' + h.host}>
+                    <i className={'rk-key owner-' + h.owner} aria-hidden="true" />
+                    <bdi className="rk-truncate">{h.host}</bdi> {h.keywords.toLocaleString(locale)}
+                  </span>
+                ))
+              : parts
+                  .filter(([key]) => owners[key] > 0)
+                  .map(([key, l]) => (
+                    <span key={key}>
+                      <i className={'rk-key owner-' + key} aria-hidden="true" />
+                      {t(l)} {owners[key].toLocaleString(locale)}
+                    </span>
+                  ))}
           </span>
         </>
       ) : (
@@ -228,13 +242,10 @@ function Owners({
   )
 }
 
-// The newest feature changes of the selection, newest first.
+// The newest feature changes of the selection, newest first: the keyword,
+// the feature by name in green (new) or red (gone), the day.
 function Changes({ data }: { data: SerpKeywords | undefined }) {
   const { t, locale } = usePage()
-  const day = (value: string) =>
-    new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
-      Date.parse(value),
-    )
   const all = (data?.items ?? [])
     .flatMap((item) => item.changes.map((c) => ({ ...c, phrase: item.phrase, id: item.id })))
     .toSorted((a, b) => b.day.localeCompare(a.day))
@@ -244,11 +255,9 @@ function Changes({ data }: { data: SerpKeywords | undefined }) {
       <header className="panel-title">
         <h2>{t('rkSerpChanges')}</h2>
         {data && (
-          <span className="sub rk-ahead-keys">
-            <i className="rk-key added" aria-hidden="true" />
-            {t('rkSerpAdded', { count: added })}
-            <i className="rk-key removed" aria-hidden="true" />
-            {t('rkSerpRemoved', { count: all.length - added })}
+          <span className="sub">
+            {t('rkSerpAddedCount', { count: added })} ·{' '}
+            {t('rkSerpRemovedCount', { count: all.length - added })}
           </span>
         )}
       </header>
@@ -258,24 +267,9 @@ function Changes({ data }: { data: SerpKeywords | undefined }) {
         <ul className="rk-change-list">
           {all.slice(0, 8).map((c, i) => (
             <li key={c.id + c.type + c.day + i}>
-              <span className={'rk-change-mark ' + c.change} aria-hidden="true">
-                {c.change === 'added' ? '+' : '–'}
-              </span>
               <bdi className="rk-truncate">{c.phrase}</bdi>
-              <span
-                className="rk-serp-icon"
-                title={t(c.change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', {
-                  feature: serpLabel(c.type, t),
-                })}
-              >
-                <Icon name={serpIcon(c.type)} />
-                <span className="sr">
-                  {t(c.change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', {
-                    feature: serpLabel(c.type, t),
-                  })}
-                </span>
-              </span>
-              <span className="sub rk-num">{day(c.day)}</span>
+              <FeatureChip type={c.type} change={c.change} />
+              <span className="sub rk-num">{shortDay(c.day, locale)}</span>
             </li>
           ))}
         </ul>
@@ -286,6 +280,72 @@ function Changes({ data }: { data: SerpKeywords | undefined }) {
   )
 }
 
+const shortDay = (value: string | number, locale: string) =>
+  new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
+    typeof value === 'number' ? value : Date.parse(value),
+  )
+
+// A result page feature as a small chip with symbol and short name, the full
+// name as title. Own: the own site appears in it. A change shows its sign in
+// green (new) or red (gone) instead of the symbol.
+function FeatureChip({
+  type,
+  own = false,
+  change,
+  title,
+}: {
+  type: SerpType
+  own?: boolean
+  change?: 'added' | 'removed' | undefined
+  title?: string | undefined
+}) {
+  const { t } = usePage()
+  const full = change
+    ? t(change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', { feature: serpLabel(type, t) })
+    : serpLabel(type, t)
+  return (
+    <span
+      className={'rk-feature-chip' + (own ? ' own' : '') + (change ? ' ' + change : '')}
+      title={title ?? full}
+    >
+      {change ? (
+        <b aria-hidden="true">{change === 'added' ? '+' : '−'}</b>
+      ) : (
+        <Icon name={serpIcon(type)} />
+      )}
+      <span aria-hidden="true">{change ? serpLabel(type, t) : serpShort(type, t)}</span>
+      <span className="sr">{full}</span>
+    </span>
+  )
+}
+
+// Chips of one cell, at most `limit`, the rest as a count with their names.
+function Chips({
+  items,
+  limit = 4,
+}: {
+  items: { key: string; chip: ReactNode; name: string }[]
+  limit?: number
+}) {
+  if (!items.length) return <span className="rk-nil">–</span>
+  const rest = items.slice(limit)
+  return (
+    <span className="rk-feature-chips">
+      {items.slice(0, limit).map((item) => (
+        <Fragment key={item.key}>{item.chip}</Fragment>
+      ))}
+      {rest.length > 0 && (
+        <span className="sub rk-num" title={rest.map((item) => item.name).join(' · ')}>
+          +{rest.length}
+        </span>
+      )}
+    </span>
+  )
+}
+
+const posClass = (p: number) =>
+  p <= 3 ? 'top3' : p <= 10 ? 'top10' : p <= 20 ? 'top20' : p <= 50 ? 'top50' : 'top100'
+
 function SerpTable({
   data,
   error,
@@ -295,88 +355,101 @@ function SerpTable({
   error: unknown
   retry: () => unknown
 }) {
-  const { t, search, go, path } = usePage()
-  const ownerCell = (item: Item, feature: Item['owners'][number]['feature'], type: SerpType) => {
-    const entry = item.owners.find((o) => o.feature === feature)
-    if (!entry) {
-      if (item.types === null)
-        return (
-          <span className="rk-nil" title={t('rkSerpUnknownRow')}>
-            ?
-          </span>
-        )
-      return item.types.includes(type) ? (
-        <span className="sub">{t('rkSerpPresent')}</span>
-      ) : (
-        <span className="rk-nil">–</span>
-      )
-    }
-    if (entry.owner === 'own')
-      return (
-        <span className="rk-serp-own">
-          <Icon name={serpIcon(type)} />
-          {t('rkSerpOwnerOwn')}
-        </span>
-      )
-    const hosts = entry.hosts
-    return hosts.length ? (
-      <span className="rk-serp-hosts" title={hosts.join(' · ')}>
-        <Icon name={serpIcon(type)} />
-        <code>{hosts[0]}</code>
-        {hosts.length > 1 && <span className="sub">+{hosts.length - 1}</span>}
-      </span>
-    ) : (
-      <span className="sub">{t('rkSerpPresent')}</span>
-    )
+  const { t, locale, search, go, path } = usePage()
+  // The feature kinds the own site appears in, and who holds the others.
+  const ownTypes = (item: Item) =>
+    owned.filter(([feature]) => item.owners.some((o) => o.feature === feature && o.owner === 'own'))
+  const holders = (item: Item, type: SerpType) => {
+    const kind = owned.find(([, o]) => o === type)?.[0]
+    const hosts = item.owners.find((o) => o.feature === kind)?.hosts ?? []
+    return hosts.length ? serpLabel(type, t) + ' · ' + hosts.join(' · ') : undefined
   }
   const columns: Column<Item>[] = [
     {
       id: 'phrase',
       title: t('rkKeyword'),
       mobile: true,
-      display: (item) => <bdi className="rk-truncate">{item.phrase}</bdi>,
+      display: (item) => <bdi>{item.phrase}</bdi>,
+    },
+    {
+      id: 'volume',
+      title: t('rkVolume'),
+      numeric: true,
+      display: (item) =>
+        item.volume === null ? <span className="rk-nil">–</span> : item.volume.toLocaleString(locale),
     },
     {
       id: 'position',
       title: t('rkPositionShort'),
-      numeric: true,
+      mobile: true,
       display: (item) =>
         item.position === null ? (
           <span className="rk-nil">–</span>
         ) : (
-          <b className="rk-num">{item.position}</b>
+          <span className={'rk-pos heat-' + posClass(item.position)}>{item.position}</span>
         ),
     },
-    ...owned.map(([feature, type, label]): Column<Item> => ({
-      id: feature,
-      title: t(label),
-      display: (item) => ownerCell(item, feature, type),
-    })),
+    {
+      id: 'own',
+      title: t('rkSerpWeAppear'),
+      display: (item) => (
+        <Chips
+          items={ownTypes(item).map(([, type]) => ({
+            key: type,
+            name: serpLabel(type, t),
+            chip: <FeatureChip type={type} own />,
+          }))}
+        />
+      ),
+    },
     {
       id: 'types',
-      title: t('rkSerpMore'),
+      title: t('rkSerpTypes'),
       display: (item) => {
         if (item.types === null)
           return (
-            <span className="rk-nil" title={t('rkSerpUnknownRow')}>
-              ?
+            <span className="sub" title={t('rkSerpUnknownRow')}>
+              {t('rkSerpNotStored')}
             </span>
           )
-        const others = item.types.filter((type) => !owned.some(([, o]) => o === type))
-        return others.length ? (
-          <span className="rk-features">
-            {others.slice(0, 6).map((type) => (
-              <span key={type} className="rk-feature" title={serpLabel(type, t)}>
-                <Icon name={serpIcon(type)} />
-                <span className="sr">{serpLabel(type, t)}</span>
-              </span>
-            ))}
-            {others.length > 6 && <span className="sub">+{others.length - 6}</span>}
-          </span>
-        ) : (
-          <span className="rk-nil">–</span>
+        const mine = new Set(ownTypes(item).map(([, type]) => type))
+        return (
+          <Chips
+            items={item.types
+              .filter((type) => !mine.has(type))
+              .map((type) => ({
+                key: type,
+                name: serpLabel(type, t),
+                chip: <FeatureChip type={type} title={holders(item, type)} />,
+              }))}
+          />
         )
       },
+    },
+    {
+      id: 'net',
+      title: t('rkSerpNet'),
+      display: (item) => (
+        <Chips
+          limit={2}
+          items={[
+            ...item.added.map((type) => ({ type, change: 'added' as const })),
+            ...item.removed.map((type) => ({ type, change: 'removed' as const })),
+          ].map(({ type, change }) => ({
+            key: change + type,
+            name: t(change === 'added' ? 'rkSerpAddedOne' : 'rkSerpRemovedOne', {
+              feature: serpLabel(type, t),
+            }),
+            chip: <FeatureChip type={type} change={change} />,
+          }))}
+        />
+      ),
+    },
+    {
+      id: 'measured',
+      title: t('rkSerpLast'),
+      numeric: true,
+      display: (item) => <span className="sub rk-num">{shortDay(item.measuredAt, locale)}</span>,
     },
   ]
   if (error)
@@ -391,7 +464,7 @@ function SerpTable({
   if (!data) return <Loading label={t('loading')} />
   return (
     <>
-      <div className="rk-table">
+      <div className="rk-serp-table">
         <DataTable
           caption={t('rkSerpCaption')}
           rows={data.items}
@@ -406,11 +479,11 @@ function SerpTable({
             page={data.page}
             pageSize={data.pageSize}
             total={data.total}
-            change={({ page, pageSize }) =>
+            change={(next) =>
               go(path, {
                 ...search,
-                page: page > 1 ? page : undefined,
-                rkSize: pageSize === 25 || pageSize === 100 ? pageSize : undefined,
+                page: next.page > 1 ? next.page : undefined,
+                rkSize: sizeAddress(next),
               })
             }
           />

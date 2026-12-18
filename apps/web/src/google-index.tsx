@@ -15,13 +15,16 @@ import {
   Field,
   Loading,
   Notice,
+  Pager,
   Panel,
   TextArea,
+  UrlLink,
   type Column,
   type Tone,
 } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { pagerText } from './overview-pager.ts'
 import {
   inspectionLabel,
   inspectionHint,
@@ -53,6 +56,7 @@ function InspectionRow({ row }: { row: Inspection }) {
   const missing = t('giUnavailable')
   const description = (code: string | null) => t(inspectionLabel(code))
   const hint = inspectionHint(row)
+  const [open, show] = useState(false)
   const tone =
     row.verdict === 'PASS'
       ? 'teal'
@@ -61,15 +65,12 @@ function InspectionRow({ row }: { row: Inspection }) {
         : row.verdict === 'PARTIAL' || row.verdict === 'NEUTRAL'
           ? 'amber'
           : 'neutral'
-  return (
-    <details className="gi-check">
-      <summary>
-        <span className="stack compact">
-          <bdi>{row.url}</bdi>
-          {row.coverage && <span className="sub">{row.coverage}</span>}
-        </span>
+  const facts = (
+    <div className="stack">
+      <div className="feature-row split">
+        <bdi className="url-path">{row.url}</bdi>
         <Badge tone={tone}>{description(row.verdict)}</Badge>
-      </summary>
+      </div>
       <dl className="facts">
         <dt>{t('giCrawled')}</dt>
         <dd>{row.crawledAt ? displayDate(row.crawledAt, locale) : missing}</dd>
@@ -122,7 +123,32 @@ function InspectionRow({ row }: { row: Inspection }) {
         <Addresses label={t('giReferring')} items={row.referring} />
       </dl>
       {hint && <div className="data-summary">{t(hint)}</div>}
-    </details>
+    </div>
+  )
+  // The verdict stays on the page. The full reading opens in place.
+  return (
+    <div className="gi-check feature-row split">
+      <span className="stack compact">
+        <bdi>{row.url}</bdi>
+        {row.coverage && <span className="sub">{row.coverage}</span>}
+      </span>
+      <span className="feature-row">
+        <Badge tone={tone}>{description(row.verdict)}</Badge>
+        <Button
+          className="gp-open"
+          icon="expand"
+          variant="ghost"
+          title={t('mvOpenDetail')}
+          aria-label={row.url}
+          onClick={() => show(true)}
+        />
+      </span>
+      {open && (
+        <Dialog dismissible title={t('giCheckTitle')} close={() => show(false)} closeLabel={t('close')}>
+          {facts}
+        </Dialog>
+      )}
+    </div>
   )
 }
 
@@ -152,9 +178,12 @@ function Results({ paths, result }: Response) {
 function Inspector({
   source,
   initial,
+  compact,
 }: {
   source: Connection | undefined
   initial?: string | undefined
+  // The overview shows the form as one dense card beside the sitemaps.
+  compact: boolean
 }) {
   const { t, locale, site, client } = usePage()
   const ref = useRef<HTMLFormElement>(null)
@@ -174,10 +203,25 @@ function Inspector({
   const store = saveFor === source.id
   return (
     <>
-      <Panel title={t('giTitle')}>
+      <Panel
+        title={t('giTitle')}
+        className={compact ? 'mv-card' : ''}
+        tools={
+          compact && (
+            <span
+              className="gi-property"
+              title={t('giIntro', { domain: site.domain }) + '\n' + t('giScope')}
+            >
+              <Badge icon="help">
+                <bdi>{source.target}</bdi>
+              </Badge>
+            </span>
+          )
+        }
+      >
         <form
           ref={ref}
-          className="feature-pad gi-form"
+          className={'feature-pad gi-form' + (compact ? ' compact' : '')}
           onSubmit={(event) => {
             event.preventDefault()
             if (pending) return
@@ -191,18 +235,20 @@ function Inspector({
               )
           }}
         >
-          <div className="stack compact">
-            <p>{t('giIntro', { domain: site.domain })}</p>
-            <p className="sub">{t('giScope')}</p>
-            <div className="feature-row">
-              <span className="sub">{t('giProperty')}</span>
-              <bdi>{source.target}</bdi>
+          {!compact && (
+            <div className="stack compact">
+              <p>{t('giIntro', { domain: site.domain })}</p>
+              <p className="sub">{t('giScope')}</p>
+              <div className="feature-row">
+                <span className="sub">{t('giProperty')}</span>
+                <bdi>{source.target}</bdi>
+              </div>
             </div>
-          </div>
+          )}
           <div className="stack compact">
             <TextArea
               required
-              rows={3}
+              rows={compact ? 2 : 3}
               disabled={pending}
               label={t('giAddresses')}
               maxLength={4096}
@@ -223,7 +269,7 @@ function Inspector({
                 remember(value ? source.id : undefined)
               }}
             />
-            {store && <p className="sub">{t('giRetention')}</p>}
+            {store && !compact && <p className="sub">{t('giRetention')}</p>}
             <div className="feature-row">
               <Button
                 type="submit"
@@ -242,6 +288,7 @@ function Inspector({
       </Panel>
       <InspectionList
         source={source}
+        quiet={compact}
         choose={(url) => {
           setText(url)
           warn(false)
@@ -266,17 +313,20 @@ function Sitemaps({
   stored,
   source,
   permitted,
+  compact,
 }: {
   stored: Sitemap[] | null | undefined
   source: Connection
   permitted: boolean
+  compact: boolean
 }) {
   const { t, locale, client } = usePage()
   const { pending, run, problem } = useCommand()
   const [fresh, update] = useState<SitemapResult>()
   const [filter, search] = useState('')
   const [selected, select] = useState<Sitemap>()
-  const [limit, more] = useState(15)
+  const [paging, turn] = useState({ page: 1, pageSize: 10 })
+  const first = () => turn((now) => ({ ...now, page: 1 }))
   const rows = fresh?.result.ok ? fresh.result.items : stored
   const actions = (
     <div className="feature-row">
@@ -295,7 +345,7 @@ function Sitemaps({
                 select(undefined)
                 if (value.result.ok) {
                   search('')
-                  more(15)
+                  first()
                 }
               },
             )
@@ -325,24 +375,32 @@ function Sitemaps({
   )
   if (!rows?.length)
     return (
-      <Panel title={t('giMaps')} tools={actions}>
+      <Panel title={t('giMaps')} className={compact ? 'mv-card' : ''} tools={actions}>
         {failure}
-        <div className="feature-pad sub">{t(rows ? 'giMapsEmpty' : 'giMapsMissing')}</div>
+        <div className={compact ? 'mv-empty sub' : 'feature-pad sub'}>
+          {t(rows ? 'giMapsEmpty' : 'giMapsMissing')}
+        </div>
       </Panel>
     )
   const visible = rows.filter((row) => row.path.toLowerCase().includes(filter.trim().toLowerCase()))
+  const page = Math.min(paging.page, Math.max(1, Math.ceil(visible.length / paging.pageSize)))
   const number = (n: number | null) => (n === null ? t('giUnavailable') : n.toLocaleString(locale))
   const date = (at: number | null) => (at ? displayDate(at, locale) : t('giUnavailable'))
   const values: Column<Sitemap>[] = [
-    { id: 'pages', title: t('giPages'), numeric: true, display: (r) => number(r.pages) },
+    {
+      id: 'pages',
+      title: compact ? t('mvMapPages') : t('giPages'),
+      numeric: true,
+      display: (r) => number(r.pages),
+    },
     { id: 'errors', title: t('giErrors'), numeric: true, display: (r) => number(r.errors) },
     { id: 'warnings', title: t('giWarnings'), numeric: true, display: (r) => number(r.warnings) },
     { id: 'downloaded', title: t('giDownloaded'), numeric: true, display: (r) => date(r.downloadedAt) },
   ]
   return (
     <Panel
-      title={t('giMaps')}
-      className="gi-maps"
+      title={<span title={t('giMapsHelp')}>{t('giMaps')}</span>}
+      className={'gi-maps' + (compact ? ' mv-card' : '')}
       tools={
         <div className="feature-row">
           {rows.length > 1 && (
@@ -351,7 +409,7 @@ function Sitemaps({
               value={filter}
               change={(text) => {
                 search(text)
-                more(15)
+                first()
               }}
             />
           )}
@@ -362,7 +420,7 @@ function Sitemaps({
       {failure}
       <DataTable
         caption={t('giMaps')}
-        rows={visible.slice(0, limit)}
+        rows={visible.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
         identify={(row) => row.path}
         columns={[
           {
@@ -370,9 +428,16 @@ function Sitemaps({
             title: t('giMap'),
             mobile: true,
             display: (row) => (
-              <Button variant="link" onClick={() => select(row)}>
-                <bdi>{row.path}</bdi>
-              </Button>
+              <span className="gp-address">
+                <UrlLink url={row.path} />
+                <Button
+                  className="gp-open"
+                  icon="expand"
+                  variant="ghost"
+                  aria-label={row.path}
+                  onClick={() => select(row)}
+                />
+              </span>
             ),
           },
           {
@@ -384,7 +449,7 @@ function Sitemaps({
               return <Badge tone={tones[state]}>{t(state)}</Badge>
             },
           },
-          ...values,
+          ...(compact ? values.slice(0, 3) : values),
         ]}
         empty={
           <Notice
@@ -394,14 +459,16 @@ function Sitemaps({
           />
         }
       />
-      {visible.length > limit && (
-        <div className="toolbar">
-          <Button variant="link" onClick={() => more(limit + 15)}>
-            {t('docNext')}
-          </Button>
-        </div>
+      {visible.length > 10 && (
+        <Pager
+          page={page}
+          pageSize={paging.pageSize}
+          total={visible.length}
+          sizes={[10, 25, 50]}
+          text={pagerText(t, locale)}
+          change={turn}
+        />
       )}
-      <div className="data-summary sub">{t('giMapsHelp')}</div>
       {selected && (
         <Dialog title={t('giMap')} closeLabel={t('close')} close={() => select(undefined)}>
           <div className="stack">
@@ -428,9 +495,11 @@ function Sitemaps({
 export function GoogleIndex({
   state,
   initial,
+  compact = false,
 }: {
   state: SourceState | undefined
   initial?: string | undefined
+  compact?: boolean
 }) {
   const { site } = usePage()
   const source =
@@ -441,18 +510,21 @@ export function GoogleIndex({
       : null
   const permitted = source ? inspectionSource(state) : undefined
   const report = searchSnapshot(state, site.workspaceId)
+  const maps = source && (report || permitted) && (
+    <Sitemaps
+      key={[source.id, source.fetchedAt, !!permitted, site.accessRevision].join('/')}
+      source={source}
+      permitted={!!permitted}
+      stored={report?.sitemaps}
+      compact={compact}
+    />
+  )
+  if (!permitted && !maps) return null
   return (
-    <>
-      <Inspector source={permitted} initial={initial} />
-      {source && (report || permitted) && (
-        <Sitemaps
-          key={[source.id, source.fetchedAt, !!permitted, site.accessRevision].join('/')}
-          source={source}
-          permitted={!!permitted}
-          stored={report?.sitemaps}
-        />
-      )}
-    </>
+    <div className={compact ? 'mv-grid gi-grid' : 'stack'}>
+      <Inspector source={permitted} initial={initial} compact={compact} />
+      {maps}
+    </div>
   )
 }
 export function AuditGoogleIndex() {

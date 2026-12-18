@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { dashboardStart } from '@crawlfoundry/contracts/monitoring'
 import { analyticsServices } from '../analytics-services.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
@@ -10,8 +9,6 @@ const labels = { views: 'Seitenaufrufe', visits: 'Besuche', visitors: 'Besucher'
 
 await test('visitors connect Matomo, Plausible and Cloudflare and distinguish missing metrics from zero', async () => {
   const { providers, configurations, sensitive } = analyticsServices()
-  const asOf = providers.now()
-  const monthDays = 1 + Math.floor((asOf - dashboardStart(asOf, 30)) / 86400000)
   await using p = await product(providers)
   const { page, site, visible, click, accept, dialog } = p
   const consoleErrors: string[] = []
@@ -25,7 +22,9 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
   })
   const sample = 'Beispieldaten · alpenrad.de'
   const metrics = page.getByRole('group', { name: 'Messwerte im Detail' })
-  const daily = page.getByRole('table', { name: 'Tageswerte' })
+  // The connected service is named on the connection icon of the page head.
+  const connection = (name: string) =>
+    page.getByRole('button', { name: new RegExp('^Verbindung · ' + name) })
   await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + site.fixture.a)
   await visible(sample)
 
@@ -49,14 +48,11 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     assert.match(await dialog.locator('option:checked').innerText(), /garten\.example/)
     await accept('Verbinden und abrufen')
     await dialog.waitFor({ state: 'hidden' })
-    await visible(name)
+    await connection(name).waitFor()
     await visible('/rosen')
     assert.equal(await page.getByText(sample).count(), 0)
     assert.equal(await page.getByText('Snippet anzeigen').count(), 0)
-    assert.doesNotMatch(
-      (await page.locator('.monitor-tables,.recent-row').allInnerTexts()).join(' '),
-      sensitive,
-    )
+    assert.doesNotMatch((await page.locator('.mv-table,.mv-grid').allInnerTexts()).join(' '), sensitive)
     assert.equal(
       await page.getByText('Letzte Besuche', { exact: true }).count(),
       login.provider === 'matomo' ? 1 : 0,
@@ -98,19 +94,10 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
         .and(page.getByText('Nicht messbar', { exact: true }))
         .waitFor()
     }
-    await page.locator('summary', { hasText: 'Tageswerte' }).click()
-    const rows = daily.locator('tbody tr')
-    assert.equal(await rows.count(), monthDays)
-    assert.deepEqual(
-      (await rows.first().locator('td').allInnerTexts()).slice(1),
-      cloud
-        ? ['–', '0', '0', '–', '–']
-        : plausible
-          ? ['0', '0', '0', '–', '–']
-          : ['–', '–', '–', '–', '–'],
-    )
+    // Daily values are the chart on the page, nothing folds open.
+    assert.equal(await page.getByRole('main').locator('details').count(), 0)
     await page.reload()
-    await visible(name)
+    await connection(name).waitFor()
     await visible('/rosen')
     assert.deepEqual(await metrics.locator('.figure').allInnerTexts(), figures)
     await page.setViewportSize({ width: 375, height: 900 })
@@ -121,7 +108,9 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     })
     await verifyLayout(page, name + ' mobile')
     await page.setViewportSize({ width: 1440, height: 940 })
-    await click('Verbindung trennen')
+    await connection(name).click()
+    await accept('Verbindung trennen')
+    await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
     await accept('Verbindung trennen')
     await visible(sample)
   }

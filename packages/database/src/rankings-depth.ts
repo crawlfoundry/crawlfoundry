@@ -32,6 +32,15 @@ const pointOf = (s: Scope, r: string) => {
   return sql`p.workspace_id=${s.site} AND p.keyword_id=${a}.id AND p.day=${a}.day AND p.profile=${a}.profile`
 }
 
+// Stored changes between consecutive measurements (data.rank_shift) in a
+// period, from the data view the request reads: the active profile where the
+// keyword has its points, otherwise the manual one. Row security limits the
+// views to these two.
+const shifts = (s: Scope, from: number, to: number) => sql`(
+    SELECT x.* FROM data.rank_shift x WHERE x.workspace_id=${s.site} AND x.day BETWEEN ${from} AND ${to}
+      AND (x.view<>'' OR NOT EXISTS (SELECT FROM data.rank_latest l WHERE l.workspace_id=x.workspace_id
+        AND l.keyword_id=x.keyword_id AND l.profile<>'')))`
+
 // The measurement days of the website in a period: one index probe per day.
 export async function measuredDays(tx: Tx, s: Scope, period: RowsInput['period']) {
   const w = span(period)
@@ -143,6 +152,8 @@ export const GroupRow = z.object({
   best_phrase: z.string().nullable(),
   best_position: int.nullable(),
   conflicts: n,
+  rivals: z.array(z.tuple([z.string(), n])).nullable(),
+  rival_total: n.nullable(),
 })
 export async function groups(
   tx: Tx,
@@ -154,9 +165,29 @@ export async function groups(
     desc: boolean
     page: number
     pageSize: number
+    conflicted?: boolean | undefined
   },
 ) {
   const g = groupName(q.by, q.level)
+  // Pages only: the other own pages in the result lists of the keywords of a
+  // page, counted by shared keywords.
+  const rivals =
+    q.by === 'page'
+      ? sql`,
+      rival AS MATERIALIZED (SELECT r.rurl AS name,data.rank_page(h.url) AS page,min(h.url) AS url,
+          count(DISTINCT r.id) AS shared
+        FROM sel r JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day
+          AND h.profile=r.profile
+        WHERE r.pos IS NOT NULL AND r.own_urls>1 AND h.organic IS NOT NULL AND ${ownSql(s, sql`h.host`)}
+          AND data.rank_page(h.url)<>data.rank_page(r.rurl)
+        GROUP BY 1,2)`
+      : sql``
+  const rivalColumns =
+    q.by === 'page'
+      ? sql`(SELECT jsonb_agg(jsonb_build_array(v.url,v.shared) ORDER BY v.shared DESC,v.url) FROM (
+          SELECT * FROM rival v WHERE v.name=g.name ORDER BY v.shared DESC,v.url LIMIT 5) v) AS rivals,
+        (SELECT count(*) FROM rival v WHERE v.name=g.name) AS rival_total`
+      : sql`NULL AS rivals,NULL AS rival_total`
   const way = sql.raw(q.desc ? 'DESC NULLS LAST' : 'ASC NULLS LAST')
   const result = await tx.execute(sql`WITH ${selected(s, q, true)},
       grouped AS MATERIALIZED (SELECT ${g.name} AS name,count(*) AS keywords,count(DISTINCT r.rurl) AS pages,
@@ -170,12 +201,15 @@ export async function groups(
         count(*) FILTER (WHERE r.pos IS NULL AND r.depth<100) AS beyond,
         (array_agg(r.phrase ORDER BY r.pos,r.volume DESC NULLS LAST,r.normalized) FILTER (WHERE r.pos IS NOT NULL))[1]
           AS best_phrase,min(r.pos) AS best_position,count(*) FILTER (WHERE r.own_urls>1) AS conflicts
-        FROM ${g.from} WHERE ${g.where} GROUP BY 1)
-    SELECT (SELECT count(*) FROM grouped) AS total,
+        FROM ${g.from} WHERE ${g.where} GROUP BY 1)${rivals},
+      matched AS MATERIALIZED (SELECT * FROM grouped g ${q.conflicted ? sql`WHERE g.conflicts>0` : sql``})
+    SELECT (SELECT count(*) FROM matched) AS total,
+      (SELECT count(*) FROM grouped WHERE conflicts>0) AS with_conflict,
       (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.ord),'[]') FROM (
-        SELECT g.*,row_number() OVER (ORDER BY ${sql.raw(groupOrder[q.sort])} ${way},name ASC NULLS LAST) AS ord
-        FROM grouped g ORDER BY ord ${paged(q.page, q.pageSize)}) x) AS items`)
-  return z.object({ total: n, items: z.array(GroupRow) }).parse(result.rows[0])
+        SELECT g.*,${rivalColumns},
+          row_number() OVER (ORDER BY ${sql.raw(groupOrder[q.sort])} ${way},name ASC NULLS LAST) AS ord
+        FROM matched g ORDER BY ord ${paged(q.page, q.pageSize)}) x) AS items`)
+  return z.object({ total: n, with_conflict: n, items: z.array(GroupRow) }).parse(result.rows[0])
 }
 
 // Keywords with several own URLs in their newest result list or a change of
@@ -188,14 +222,9 @@ export async function cannibalization(
   const w = span(q.period)
   const result = await tx.execute(sql`WITH ${selected(s, q)},
       measured AS MATERIALIZED (SELECT * FROM sel WHERE observed_at IS NOT NULL),
-      best AS (SELECT DISTINCT ON (p.keyword_id,p.day) p.keyword_id,p.day,p.url FROM data.rank_point p
-        WHERE p.workspace_id=${s.site} AND p.day BETWEEN ${w.from} AND ${w.to}
-          AND p.keyword_id IN (SELECT id FROM measured)
-        ORDER BY p.keyword_id,p.day,p.observed_at DESC,p.profile DESC),
-      seq AS (SELECT keyword_id,day,url,lag(url) OVER (PARTITION BY keyword_id ORDER BY day) AS prev
-        FROM best WHERE url IS NOT NULL),
-      sw AS MATERIALIZED (SELECT keyword_id,day,prev AS from_url,url AS to_url FROM seq
-        WHERE prev IS NOT NULL AND data.rank_page(prev)<>data.rank_page(url)),
+      sw AS MATERIALIZED (SELECT x.keyword_id,x.day,x.url_from AS from_url,x.url_to AS to_url
+        FROM ${shifts(s, w.from, w.to)} x
+        WHERE x.url_to IS NOT NULL AND x.url_since>=${w.from} AND x.keyword_id IN (SELECT id FROM measured)),
       own AS MATERIALIZED (SELECT r.id,h.url,h.organic FROM measured r JOIN data.rank_hit h
         ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day AND h.profile=r.profile
         WHERE r.own_urls>1 AND h.organic IS NOT NULL AND ${ownSql(s, sql`h.host`)}),
@@ -203,7 +232,11 @@ export async function cannibalization(
         (SELECT count(*) FROM sw WHERE sw.keyword_id=r.id) AS switches FROM measured r
         WHERE r.own_urls>1 OR r.id IN (SELECT keyword_id FROM sw)),
       pg AS MATERIALIZED (SELECT h.*,row_number() OVER (ORDER BY h.switches DESC,h.own_urls DESC,h.normalized,h.id) AS ord
-        FROM hit h ORDER BY ord ${paged(q.page, q.pageSize)})
+        FROM hit h ORDER BY ord ${paged(q.page, q.pageSize)}),
+      best AS (SELECT DISTINCT ON (p.keyword_id,p.day) p.keyword_id,p.day,p.url FROM data.rank_point p
+        WHERE p.workspace_id=${s.site} AND p.day BETWEEN ${w.from} AND ${w.to}
+          AND p.keyword_id IN (SELECT id FROM pg)
+        ORDER BY p.keyword_id,p.day,p.observed_at DESC,p.profile DESC)
     SELECT (SELECT count(*) FROM measured) AS measured,(SELECT count(*) FROM hit) AS keywords,
       (SELECT count(DISTINCT data.rank_page(u)) FROM (SELECT url AS u FROM own UNION ALL SELECT from_url FROM sw
         WHERE keyword_id IN (SELECT id FROM hit) UNION ALL SELECT to_url FROM sw) x) AS pages,
@@ -215,7 +248,7 @@ export async function cannibalization(
             ORDER BY v.day DESC),'[]') FROM (SELECT * FROM sw WHERE sw.keyword_id=x.id ORDER BY day DESC LIMIT 20) v))
         ORDER BY x.ord),'[]') FROM pg x) AS items,
       (SELECT coalesce(jsonb_agg(jsonb_build_array(b.keyword_id,b.day,b.url) ORDER BY b.keyword_id,b.day),'[]')
-        FROM best b WHERE b.keyword_id IN (SELECT id FROM pg)) AS band`)
+        FROM best b) AS band`)
   return z
     .object({
       measured: n,
@@ -303,7 +336,12 @@ export async function overlap(
 export async function competitorGrid(
   tx: Tx,
   s: Scope,
-  q: Selection & { page: number; pageSize: number; relation?: Relation | undefined },
+  q: Selection & {
+    page: number
+    pageSize: number
+    relation?: Relation | undefined
+    gap?: 'behind' | 'ahead' | undefined
+  },
 ) {
   // The relation compares the own position with the best fixed competitor of
   // the newest result list. Keywords without a stored list have none.
@@ -312,24 +350,28 @@ export async function competitorGrid(
       rel AS MATERIALIZED (SELECT r.*,coalesce(p.results,0) AS results,c.best,
         CASE WHEN r.observed_at IS NULL OR coalesce(p.results,0)=0 THEN NULL
           WHEN r.pos IS NOT NULL AND c.best IS NOT NULL THEN CASE WHEN r.pos<c.best THEN 'ahead' ELSE 'behind' END
-          WHEN c.best IS NOT NULL THEN 'onlyThem' WHEN r.pos IS NOT NULL THEN 'onlyUs' END AS relation
+          WHEN c.best IS NOT NULL THEN 'onlyThem' WHEN r.pos IS NOT NULL THEN 'onlyUs' END AS relation,
+        CASE WHEN r.observed_at IS NOT NULL AND coalesce(p.results,0)>0 AND (r.pos IS NOT NULL OR c.best IS NOT NULL)
+          THEN coalesce(r.pos,r.depth+1)-coalesce(c.best,r.depth+1) END AS gap
         FROM sel r LEFT JOIN data.rank_point p ON ${pointOf(s, 'r')}
         LEFT JOIN LATERAL (SELECT min(h.organic) AS best FROM data.rank_hit h
           WHERE h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day AND h.profile=r.profile
-            AND h.organic IS NOT NULL AND h.host IN (SELECT host FROM fixed)) c ON r.observed_at IS NOT NULL),
+            AND h.organic IS NOT NULL AND h.host=ANY(ARRAY(SELECT host FROM fixed))) c ON r.observed_at IS NOT NULL),
       matched AS MATERIALIZED (SELECT * FROM rel r ${q.relation ? sql`WHERE r.relation=${q.relation}` : sql``}),
-      page AS MATERIALIZED (SELECT r.*,row_number() OVER (ORDER BY ${orderBy(q.sort, q.desc)}) AS ord FROM matched r
+      page AS MATERIALIZED (SELECT r.*,row_number() OVER (ORDER BY ${
+        q.gap ? sql.raw(q.gap === 'behind' ? 'r.gap DESC NULLS LAST,' : 'r.gap ASC NULLS LAST,') : sql``
+      }${orderBy(q.sort, q.desc)}) AS ord FROM matched r
         ORDER BY ord ${paged(q.page, q.pageSize)})
     SELECT (SELECT count(*) FROM matched) AS total,
       (SELECT coalesce(jsonb_agg(host ORDER BY host),'[]') FROM fixed) AS hosts,
       (SELECT coalesce(jsonb_object_agg(relation,cnt),'{}') FROM (SELECT relation,count(*) AS cnt FROM rel
         WHERE relation IS NOT NULL GROUP BY relation) x) AS relations,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'phrase',x.phrase,'pos',x.pos,'depth',x.depth,
-          'volume',x.volume,'relation',x.relation,'measured',x.observed_at IS NOT NULL,'results',x.results,
+          'volume',x.volume,'relation',x.relation,'gap',x.gap,'measured',x.observed_at IS NOT NULL,'results',x.results,
           'hosts',(SELECT coalesce(jsonb_object_agg(h.host,h.best),'{}') FROM (
             SELECT h.host,min(h.organic) AS best FROM data.rank_hit h
             WHERE h.workspace_id=${s.site} AND h.keyword_id=x.id AND h.day=x.day AND h.profile=x.profile
-              AND h.organic IS NOT NULL AND h.host IN (SELECT host FROM fixed) GROUP BY h.host) h))
+              AND h.organic IS NOT NULL AND h.host=ANY(ARRAY(SELECT host FROM fixed)) GROUP BY h.host) h))
         ORDER BY x.ord),'[]') FROM page x) AS rows`)
   return z
     .object({
@@ -344,6 +386,7 @@ export async function competitorGrid(
           depth: n.nullable(),
           volume: n.nullable(),
           relation: z.enum(['ahead', 'behind', 'onlyThem', 'onlyUs']).nullable(),
+          gap: int.nullable(),
           measured: z.boolean(),
           results: n,
           hosts: z.record(z.string(), n),
@@ -355,12 +398,12 @@ export async function competitorGrid(
 
 // Who appears in AI overview, featured snippet and local pack of a point:
 // own, a fixed competitor, another host, or unknown (seen without a source).
-const featureOwners = (s: Scope) => sql`fo AS MATERIALIZED (
+const featureOwners = (s: Scope, from = 'cur') => sql`fo AS MATERIALIZED (
     SELECT c.id,f.feature,bool_or(${ownSql(s, sql`f.host`)}) AS own,
       bool_or(f.host IN (SELECT host FROM data.rank_competitor WHERE workspace_id=${s.site})) AS competitor,
       (array_agg(f.host ORDER BY f.host))[1:20] AS hosts
-    FROM cur c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id AND f.day=c.day
-      AND f.profile=c.profile GROUP BY c.id,f.feature)`
+    FROM ${sql.raw(from)} c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id
+      AND f.day=c.day AND f.profile=c.profile GROUP BY c.id,f.feature)`
 // The three features with a stored state and their bit in data.rank_serp_names().
 export const legacy = [
   ['ai', 'ai_overview', 0],
@@ -371,7 +414,7 @@ export const legacy = [
 // the types from the feature state.
 const shows = (column: string, bit: number) =>
   sql.raw(
-    `(CASE WHEN c.serp IS NOT NULL THEN c.serp&(1::bigint<<${bit})<>0 ELSE c.${column} IN ('own','other','present') END)`,
+    `(CASE WHEN c.serp IS NOT NULL THEN c.serp&(1::bigint<<${bit})<>0 ELSE coalesce(c.${column} IN ('own','other','present'),false) END)`,
   )
 const knows = (column: string) => sql.raw(`(c.serp IS NOT NULL OR c.${column} IS NOT NULL)`)
 const ownerOf = (column: string, feature: string) =>
@@ -382,13 +425,10 @@ const ownerJoins = legacy.map(([column]) =>
 )
 
 // Changes of element types between consecutive measurements in the period.
+// ids: a keyword (one probe per row) or a small set of them.
 const changesSql = (s: Scope, from: number, to: number, ids: SQL) => sql`(
-    SELECT keyword_id,day,serp,prev FROM (
-      SELECT keyword_id,day,serp,lag(serp) OVER (PARTITION BY keyword_id ORDER BY day) AS prev FROM (
-        SELECT DISTINCT ON (p.keyword_id,p.day) p.keyword_id,p.day,p.serp FROM data.rank_point p
-        WHERE p.workspace_id=${s.site} AND p.day BETWEEN ${from} AND ${to} AND p.keyword_id IN (${ids})
-        ORDER BY p.keyword_id,p.day,p.observed_at DESC,p.profile DESC) b WHERE serp IS NOT NULL) x
-    WHERE prev IS NOT NULL AND prev<>serp)`
+    SELECT x.keyword_id,x.day,x.serp_to AS serp,x.serp_from AS prev FROM ${shifts(s, from, to)} x
+    WHERE x.serp_to IS NOT NULL AND x.serp_since>=${from} AND x.keyword_id IN (${ids}))`
 
 export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
   const w = span(q.period)
@@ -408,7 +448,8 @@ export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
         AS own_ai,
       (SELECT count(*) FROM cur c LEFT JOIN fo o ON o.id=c.id AND o.feature='snippet' WHERE c.snippet='own' OR o.own)
         AS own_snippets,
-      (SELECT coalesce(sum(bit_count((serp#prev)::bit(64))),0) FROM ${changesSql(s, w.from, w.to, sql`SELECT id FROM cur`)} ch)
+      (SELECT coalesce(sum(bit_count((ch.serp#ch.prev)::bit(64))),0) FROM cur c
+        CROSS JOIN LATERAL ${changesSql(s, w.from, w.to, sql`c.id`)} ch)
         AS changes,
       (SELECT coalesce(jsonb_agg(jsonb_build_array(t.i,t.cnt) ORDER BY t.i),'[]') FROM (
         SELECT u.i,count(*) AS cnt FROM cur c CROSS JOIN generate_series(0,62) u(i)
@@ -453,22 +494,23 @@ export async function serpKeywords(
   const known = legacy.find(([, , bit]) => bit === q.bit)
   if (q.bit !== undefined)
     where.push(known ? shows(known[0], q.bit) : sql`c.serp&(1::bigint<<${q.bit}::integer)<>0`)
-  if (q.changed)
-    where.push(
-      sql`c.id IN (SELECT keyword_id FROM ${changesSql(s, w.from, w.to, sql`SELECT id FROM cur`)} ch)`,
-    )
+  if (q.changed) where.push(sql`EXISTS (SELECT FROM ${changesSql(s, w.from, w.to, sql`c.id`)} ch)`)
   const owners = legacy.map(
     ([column]) => sql`jsonb_build_object('feature',${column}::text,'owner',${ownerOf(column, column)},
       'hosts',coalesce(to_jsonb(${sql.raw(`o_${column}.hosts`)}),'[]'),'shows',${shows(column, legacy.find(([c]) => c === column)![2])})`,
   )
-  const result = await tx.execute(sql`WITH ${selected(s, q, true)}, ${current(s)}, ${featureOwners(s)},
-      matched AS MATERIALIZED (SELECT c.*,r.observed_at,r.volume,jsonb_build_array(${sql.join(owners, sql`,`)}) AS owners,
+  // Owners only for the rows of the page.
+  const result = await tx.execute(sql`WITH ${selected(s, q, true)}, ${current(s)},
+      matched AS MATERIALIZED (SELECT c.*,r.observed_at,r.volume,
         row_number() OVER (ORDER BY ${orderBy(q.sort, q.desc, 'r')}) AS ord
-        FROM cur c JOIN sel r ON r.id=c.id ${sql.join(ownerJoins, sql` `)} WHERE ${sql.join(where, sql` AND `)}),
-      page AS MATERIALIZED (SELECT * FROM matched ORDER BY ord ${paged(q.page, q.pageSize)})
+        FROM cur c JOIN sel r ON r.id=c.id WHERE ${sql.join(where, sql` AND `)}),
+      page AS MATERIALIZED (SELECT * FROM matched ORDER BY ord ${paged(q.page, q.pageSize)}),
+      ${featureOwners(s, 'page')}
     SELECT (SELECT count(*) FROM matched) AS total,
-      (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'phrase',x.phrase,'pos',x.pos,
-          'measuredAt',x.observed_at,'volume',x.volume,'serp',x.serp::text,'owners',x.owners) ORDER BY x.ord),'[]') FROM page x) AS rows,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('id',c.id,'phrase',c.phrase,'pos',c.pos,
+          'measuredAt',c.observed_at,'volume',c.volume,'serp',c.serp::text,
+          'owners',jsonb_build_array(${sql.join(owners, sql`,`)})) ORDER BY c.ord),'[]')
+        FROM page c ${sql.join(ownerJoins, sql` `)}) AS rows,
       (SELECT coalesce(jsonb_agg(jsonb_build_array(ch.keyword_id,ch.day,ch.serp::text,ch.prev::text)
         ORDER BY ch.keyword_id,ch.day DESC),'[]')
         FROM ${changesSql(s, w.from, w.to, sql`SELECT id FROM page`)} ch) AS changes`)

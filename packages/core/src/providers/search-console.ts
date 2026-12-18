@@ -15,6 +15,7 @@ import type {
   GoogleReport,
   DashboardSpan,
   PeriodSeries,
+  SearchDailyGroup,
   SearchGroup,
   SearchSection,
   SearchResult,
@@ -445,6 +446,32 @@ export function searchConsole(accessToken: string, send: Transport) {
       }
       return rows
     }
+    // One dimension for every day of the range, in a single response. Shares
+    // over time are an addition: a failed or cut response leaves them out.
+    const dayLimit = 25000
+    const byDay = async (range: Window, dimension: SearchDailyGroup) => {
+      try {
+        const input = asJson({
+          startDate: range.from,
+          endDate: range.to,
+          type: 'web',
+          dataState: 'final',
+          rowLimit: dayLimit,
+          dimensions: ['date', dimension],
+          dimensionFilterGroups: [{ filters }],
+        })
+        const rows = (await result(request, { url, method: 'POST', ...input }, Results)).rows ?? []
+        if (rows.length >= dayLimit || rows.some((row) => row.keys?.length !== 2)) return null
+        return rows
+      } catch (e) {
+        if (!(
+          e instanceof ProviderError &&
+          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
+        ))
+          throw e
+        return null
+      }
+    }
     const detail = Boolean(match?.page || match?.query)
     const series = async (range: Window) => {
       const [total] = await query(range)
@@ -474,7 +501,7 @@ export function searchConsole(accessToken: string, send: Transport) {
           : await optional('previous', () => series(previous))
       return { current: a, previous: b }
     }
-    return { query, periods, detail, domain, optional, limited, unavailable }
+    return { query, byDay, periods, detail, domain, optional, limited, unavailable }
   }
 
   async function history(
@@ -518,7 +545,7 @@ export function searchConsole(accessToken: string, send: Transport) {
 
   async function sections(
     target: string,
-    { query, domain, optional, limited, unavailable }: Awaited<ReturnType<typeof measurements>>,
+    { query, byDay, domain, optional, limited, unavailable }: Awaited<ReturnType<typeof measurements>>,
     { current: a, previous: b }: Pick<GoogleReport, 'current' | 'previous'>,
     previousTypeWindow = b?.period,
   ): Promise<Omit<GoogleReport, 'kind' | 'current' | 'previous' | 'sitemaps'>> {
@@ -604,8 +631,38 @@ export function searchConsole(accessToken: string, send: Transport) {
       return [{ name, ...metrics(row, feed), previous: old ? metrics(old, feed) : null }]
     })
     groups.type = types.concat(other.flat())
+    // Devices and the largest countries for every day of the period.
+    const daily: NonNullable<GoogleReport['daily']> = {}
+    const length = 1 + Math.round((Date.parse(current.to) - Date.parse(current.from)) / dayMs)
+    for (const group of ['device', 'country'] as const) {
+      const names = (groups[group] ?? [])
+        .toSorted((x, y) => y.clicks - x.clicks || y.impressions - x.impressions)
+        .slice(0, 6)
+        .map((row) => row.name)
+      if (!names.length || length < 2 || length > 550) continue
+      const rows = await byDay(current, group)
+      if (!rows) continue
+      const parts = new Map(
+        names.map((name) => [
+          name,
+          { name, clicks: Array<number>(length).fill(0), impressions: Array<number>(length).fill(0) },
+        ]),
+      )
+      for (const row of rows) {
+        const date = Day.safeParse(row.keys?.[0]).data
+        if (!date || date < current.from || date > current.to) throw new ProviderError('invalid')
+        const part = parts.get(row.keys?.[1] ?? '')
+        if (!part) continue
+        const index = Math.round((Date.parse(date) - Date.parse(current.from)) / dayMs)
+        const value = metrics(row)
+        part.clicks[index] = value.clicks
+        part.impressions[index] = value.impressions
+      }
+      daily[group] = { from: current.from, parts: [...parts.values()] }
+    }
     return {
       groups,
+      ...(Object.keys(daily).length ? { daily } : {}),
       ...(latest ? { queryPages } : {}),
       ...(unavailable.size ? { unavailable: [...unavailable].sort() } : {}),
       ...(limited.size ? { limited: [...limited].sort() } : {}),
@@ -640,24 +697,17 @@ export function searchConsole(accessToken: string, send: Transport) {
       try {
         return await load()
       } catch (e) {
-        if (
-          !(
-            e instanceof ProviderError &&
-            (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
-          )
-        )
+        if (!(
+          e instanceof ProviderError &&
+          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
+        ))
           throw e
         unavailable.add(section)
         return null
       }
     }
 
-    async function fetchPage(
-      range: Window,
-      dimensions: string[],
-      rowLimit: number,
-      startRow: number,
-    ) {
+    async function fetchPage(range: Window, dimensions: string[], rowLimit: number, startRow: number) {
       const body = asJson({
         startDate: range.from,
         endDate: range.to,
@@ -724,9 +774,7 @@ export function searchConsole(accessToken: string, send: Transport) {
           const normalized = normalizeRow(dim, raw)
           if (!normalized) continue
           const dedup =
-            normalized.page !== undefined
-              ? normalized.key + '\0' + normalized.page
-              : normalized.key
+            normalized.page !== undefined ? normalized.key + '\0' + normalized.page : normalized.key
           if (seen.has(dedup)) continue
           seen.add(dedup)
           chunk.push(normalized)

@@ -1,7 +1,7 @@
-import type { Filter, Statistics } from '@crawlfoundry/contracts/keywords'
+import type { Statistics } from '@crawlfoundry/contracts/keywords'
 import { sampleRows, sample } from './keyword-research-examples.ts'
 import type { Translate } from './messages.ts'
-import type { Entry, Summary } from './keyword-library-data.ts'
+import type { Entry } from './keyword-library-data.ts'
 
 // Fixed, isolated Alpenrad example records from the interface reference.
 const additional = [
@@ -122,76 +122,4 @@ export function exampleEntries(t: Translate, tracking = false) {
     }
   })
   return tracking ? tracked : entries.map((row) => tracked.find((entry) => entry.id === row.id) ?? row)
-}
-export function exampleSummary(rows: Entry[]): Summary {
-  const difficulty = rows.flatMap((r) => (r.metrics?.difficulty == null ? [] : [r.metrics.difficulty]))
-  const volumes = rows.flatMap((r) => (r.metrics?.volume == null ? [] : [r.metrics.volume]))
-  return {
-    total: rows.length,
-    lists: [...new Set(rows.flatMap((r) => r.lists))],
-    withSerp: rows.length,
-    topTen: rows.filter((r) => r.position !== null && r.position <= 10).length,
-    summary: {
-      volume: volumes.length ? volumes.reduce((a, b) => a + b, 0) : null,
-      volumeCount: volumes.length,
-      difficulty: difficulty.length
-        ? Math.round(difficulty.reduce((a, b) => a + b, 0) / difficulty.length)
-        : null,
-      difficultyCount: difficulty.length,
-      topThree: rows.filter((r) => r.position !== null && r.position <= 3).length,
-      up: rows.filter((r) => typeof r.delta === 'number' && r.delta > 0).length,
-      down: rows.filter((r) => typeof r.delta === 'number' && r.delta < 0).length,
-      new: rows.filter((r) => r.delta === 'new').length,
-    },
-  }
-}
-export type ExampleState = 'live' | 'open' | 'plan'
-export function filterExamples(rows: Entry[], q: Filter, status?: ExampleState) {
-  function eligible(r: Entry) {
-    if (q.list && !r.lists.includes(q.list)) return false
-    if (status && status !== r.status && !(status === 'plan' && r.status === 'work')) return false
-    if (
-      q.text &&
-      !(r.phrase + ' ' + (q.tracked ? (r.url ?? '') : ''))
-        .toLowerCase()
-        .includes(q.text.trim().toLowerCase())
-    )
-      return false
-    if (!q.focus) return true
-    switch (q.focus) {
-      case 'easy':
-        return r.metrics?.difficulty != null && r.metrics.difficulty <= 40
-      case 'top3':
-        return r.position !== null && r.position <= 3
-      case 'top10':
-        return r.position !== null && r.position <= 10
-      case 'up':
-        return typeof r.delta === 'number' && r.delta > 0
-      case 'down':
-        return typeof r.delta === 'number' && r.delta < 0
-      case 'new':
-        return r.delta === 'new'
-      case 'tracked':
-        return r.url !== null
-      case 'untracked':
-        return r.url === null
-      case 'missing':
-        return r.metrics?.volume == null
-    }
-  }
-  function value(r: Entry) {
-    return q.order === 'phrase'
-      ? r.phrase
-      : q.order === 'position'
-        ? r.position
-        : q.order === 'difficulty'
-          ? r.metrics?.difficulty
-          : r.metrics?.volume
-  }
-  return rows.filter(eligible).sort((a, b) => {
-    const x = value(a),
-      y = value(b)
-    if (x == null || y == null) return Number(x == null) - Number(y == null)
-    return (q.desc ? -1 : 1) * (x > y ? 1 : x < y ? -1 : 0)
-  })
 }

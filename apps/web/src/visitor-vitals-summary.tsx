@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button, Panel, Values } from '@crawlfoundry/ui'
 import { VitalMetric, type Vitals } from '@crawlfoundry/contracts/monitoring'
 import type { Window } from '@crawlfoundry/contracts/analytics'
@@ -17,10 +17,13 @@ export function VisitorVitals({
   vitals,
   period,
   page,
+  tools,
 }: {
   vitals: Vitals
   period: Window
   page?: string | undefined
+  // The page choice of the overview sits in the card's own head.
+  tools?: ReactNode
 }) {
   const { t, locale } = usePage()
   const title = page ? (
@@ -39,9 +42,12 @@ export function VisitorVitals({
       <Panel
         title={title}
         tools={
-          vitals.count !== null && (
-            <span className="sub">{t('auVitQuantity', { count: vitals.count })}</span>
-          )
+          <>
+            {vitals.count !== null && (
+              <span className="sub">{t('auVitQuantity', { count: vitals.count })}</span>
+            )}
+            {tools}
+          </>
         }
       >
         <Values
@@ -54,13 +60,23 @@ export function VisitorVitals({
             }
           })}
         />
-        <p className="data-summary sub">{t(page ? 'vvPageLegacy' : 'vvLegacy')}</p>
       </Panel>
     )
   }
   return (
     <>
-      <Panel className="vv-summary" title={title} tools={<span className="sub">{t('auVitTitle')}</span>}>
+      <Panel
+        className="vv-summary"
+        title={title}
+        tools={
+          <>
+            <span className="sub" title={t('vvP75') + '\n' + t('vvScore')}>
+              {t('auVitTitle')}
+            </span>
+            {tools}
+          </>
+        }
+      >
         <div className="vv-core" role="group" aria-label={t('auVitTitle')}>
           {coreMetrics.map((metric) => {
             const { p75, count } = vitalReading(vitals, metric)
@@ -122,13 +138,6 @@ export function VisitorVitals({
             )
           })}
         </div>
-        <details className="monitor-days">
-          <summary>{t('vvMeaning')}</summary>
-          <div className="vv-about sub">
-            <p>{t('vvP75')}</p>
-            <p>{t('vvScore')}</p>
-          </div>
-        </details>
       </Panel>
       <VitalDetailView metric={selected} vitals={vitals} period={period} page={page} />
     </>

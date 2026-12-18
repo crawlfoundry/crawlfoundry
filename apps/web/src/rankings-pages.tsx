@@ -1,11 +1,28 @@
-import { Badge, DataTable, Field, Loading, Segments, UrlLink, type Column } from '@crawlfoundry/ui'
-import type { GroupBy, RankingCannibalization, RankingGroups } from '@crawlfoundry/contracts/rankings'
+import { useState } from 'react'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  Field,
+  Loading,
+  Segments,
+  UrlLink,
+  urlPath,
+  type Column,
+} from '@crawlfoundry/ui'
+import type {
+  GroupBy,
+  KeywordTableQuery,
+  RankingCannibalization,
+  RankingGroups,
+} from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { Delta } from './rankings-cards.tsx'
 import { Bar } from './rankings-heatmap.tsx'
-import { tableQuery, type Rankings } from './rankings-data.ts'
-import { useCannibalization, useGroups, type GroupSort } from './rankings-depth.ts'
+import { listPageSize, sizeAddress, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
+import { useConflicts, useGroups, type GroupSort } from './rankings-depth.ts'
 import { RankPager } from './rankings-table.tsx'
 import type { Label } from './messages.ts'
 
@@ -21,26 +38,31 @@ const classes: [keyof Group['distribution'], Label][] = [
 ]
 const sorts: GroupSort[] = ['name', 'keywords', 'position', 'change', 'volume', 'traffic']
 
-// Pages (S1): ranking pages, directories or topics of the own website in one
-// table, then keywords where several own pages compete or the ranking page
-// changed. Same keyword selection as the table, computed on the server.
-export function RankingPages({ r }: { r: Rankings }) {
+// Pages (S1, round 5): ranking pages, directories or topics of the own website
+// in one dense table. Each page names the own pages it competes with, a chip
+// opens the shared keywords with the ranking page per measurement.
+export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
   const { t, locale, search, go, path } = usePage()
   const by: GroupBy =
     search.rkGroup === 'verzeichnisse' ? 'directory' : search.rkGroup === 'themen' ? 'topic' : 'page'
   const query = tableQuery(r, search)
   const sort = search.rkGroupSort ?? 'traffic'
   const desc = search.rkGroupSort ? search.direction === 'desc' : true
+  const size = search.rkSize ?? fit.rows ?? listPageSize
+  const conflictOnly = search.rkConflict === '1' && by === 'page'
   const groups = useGroups(r, query, by, {
     page: search.page ?? 1,
-    pageSize: search.rkSize ?? 50,
+    pageSize: size,
     sort,
     desc,
+    ...(conflictOnly ? { conflicted: true } : {}),
   })
+  const [shown, show] = useState<{ page: string; other: string }>()
   const n = (v: number) => v.toLocaleString(locale)
   const one = (v: number | null) =>
     v === null ? '–' : v.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const data = groups.data
+  const conflictPages = data?.withConflict
   const most = Math.max(1, ...(data?.items.map((g) => g.traffic ?? 0) ?? []))
   const sortable = () => 0
   const sortLabel = (column: string) => t('kdSortBy', { column })
@@ -103,6 +125,69 @@ export function RankingPages({ r }: { r: Rankings }) {
       display: (g) => (g.volume === null ? <span className="rk-nil">–</span> : n(g.volume)),
     },
     {
+      id: 'best',
+      title: t('rkBestKeyword'),
+      display: (g) =>
+        g.best ? (
+          <span className="rk-best" title={g.best.phrase + ' · ' + g.best.position}>
+            <bdi className="rk-truncate">{g.best.phrase}</bdi>
+            <b className="rk-num">{g.best.position}</b>
+          </span>
+        ) : (
+          <span className="rk-nil">–</span>
+        ),
+    },
+    by === 'page'
+      ? {
+          id: 'rivals',
+          title: t('rkCannibalWith'),
+          display: (g) => {
+            const others = g.rivals?.items ?? []
+            if (!g.name || !others.length) return <span className="rk-nil">–</span>
+            const rest = (g.rivals?.total ?? 0) - Math.min(2, others.length)
+            return (
+              <span className="rk-chips">
+                {others.slice(0, 2).map((other) => (
+                  <Button
+                    key={other.url}
+                    variant="ghost"
+                    className="rk-chip"
+                    title={t('rkCannibalOpen', { page: other.path })}
+                    onClick={() => show({ page: g.name!, other: other.url })}
+                  >
+                    <bdi>{other.path}</bdi>
+                    <b className="rk-num">{n(other.keywords)}</b>
+                  </Button>
+                ))}
+                {rest > 0 && (
+                  <span
+                    className="sub"
+                    title={others
+                      .slice(2)
+                      .map((o) => o.path)
+                      .join(' · ')}
+                  >
+                    +{rest}
+                  </span>
+                )}
+              </span>
+            )
+          },
+        }
+      : {
+          id: 'conflicts',
+          title: t('rkConflicts'),
+          numeric: true,
+          display: (g) =>
+            g.conflicts ? (
+              <span title={t('rkConflictsHint')}>
+                <Badge tone="amber">{n(g.conflicts)}</Badge>
+              </span>
+            ) : (
+              <span className="rk-nil">–</span>
+            ),
+        },
+    {
       id: 'traffic',
       title: t('rkTraffic'),
       sort: sortable,
@@ -120,9 +205,31 @@ export function RankingPages({ r }: { r: Rankings }) {
   ]
   return (
     <>
-      <section className="panel rk-table-panel">
-        <div className="table-filters rk-pages-head">
+      <section className="panel rk-table-panel" ref={fit.ref}>
+        <div className="table-filter-row rk-pages-head">
           <UrlSearch />
+          {by === 'page' && (
+            <span className="table-quick" role="group" aria-label={t('rkQuick')}>
+              <Button
+                variant="ghost"
+                className="table-chip"
+                aria-pressed={!conflictOnly}
+                onClick={() => go(path, { ...search, rkConflict: undefined, page: undefined }, true)}
+              >
+                {t('rkAll')}
+              </Button>
+              <Button
+                variant="ghost"
+                className="table-chip amber"
+                aria-pressed={conflictOnly}
+                onClick={() => go(path, { ...search, rkConflict: '1', page: undefined }, true)}
+              >
+                <i className="table-chip-dot" aria-hidden="true" />
+                {t('rkWithConflict')}
+                {conflictPages !== undefined && <b>{n(conflictPages)}</b>}
+              </Button>
+            </span>
+          )}
           <Segments
             label={t('rkGroupBy')}
             value={by}
@@ -131,6 +238,7 @@ export function RankingPages({ r }: { r: Rankings }) {
                 ...search,
                 rkGroup:
                   next === 'directory' ? 'verzeichnisse' : next === 'topic' ? 'themen' : undefined,
+                rkConflict: undefined,
                 page: undefined,
               })
             }
@@ -188,11 +296,11 @@ export function RankingPages({ r }: { r: Rankings }) {
                   page={data.page}
                   pageSize={data.pageSize}
                   total={data.total}
-                  change={({ page, pageSize }) =>
+                  change={(next) =>
                     go(path, {
                       ...search,
-                      page: page > 1 ? page : undefined,
-                      rkSize: pageSize === 25 || pageSize === 100 ? pageSize : undefined,
+                      page: next.page > 1 ? next.page : undefined,
+                      rkSize: sizeAddress(next),
                     })
                   }
                 />
@@ -201,7 +309,15 @@ export function RankingPages({ r }: { r: Rankings }) {
           </>
         )}
       </section>
-      <Cannibalization r={r} />
+      {shown && (
+        <ConflictDialog
+          r={r}
+          query={query}
+          page={shown.page}
+          other={shown.other}
+          close={() => show(undefined)}
+        />
+      )}
     </>
   )
 }
@@ -260,17 +376,96 @@ function SpreadLegend() {
   )
 }
 
-// Keywords where several own pages rank or the ranking page changed.
-function Cannibalization({ r }: { r: Rankings }) {
-  const { t, locale, search, go, path } = usePage()
-  const query = tableQuery(r, search)
-  const list = useCannibalization(r, query, search.rkCPage ?? 1)
-  const data = list.data
-  const n = (v: number) => v.toLocaleString(locale)
+// Which own page ranked when, in the colours of the URL columns.
+function PageBand({
+  conflict,
+  day,
+  first,
+  second,
+}: {
+  conflict: Conflict
+  day: (value: string) => string
+  first: string
+  second: string
+}) {
+  const { t } = usePage()
+  const band = conflict.band
+  if (!band.length) return <span className="rk-nil">–</span>
+  const order = [
+    first,
+    second,
+    ...conflict.urls.map((u) => u.url).filter((u) => u !== first && u !== second),
+  ]
+  for (const part of band) if (part.url && !order.includes(part.url)) order.push(part.url)
+  const start = Date.parse(band[0]!.from)
+  const span = Math.max(1, Date.parse(band.at(-1)!.to) + 86400000 - start)
+  const text = (part: (typeof band)[number]) =>
+    (part.url ? urlPath(part.url) : t('rkNotFoundShort')) + ' · ' + day(part.from) + ' – ' + day(part.to)
+  return (
+    <span className="rk-band rk-cband">
+      <svg
+        viewBox="0 0 100 10"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={t('rkUrlBand') + ': ' + band.map(text).join(', ')}
+      >
+        {band.map((part, i) => {
+          const x = ((Date.parse(part.from) - start) / span) * 100
+          const w = Math.max(
+            0.8,
+            ((Date.parse(part.to) + 86400000 - Date.parse(part.from)) / span) * 100,
+          )
+          return (
+            <rect
+              key={i}
+              className={part.url ? 'url-' + ((order.indexOf(part.url) % 4) + 1) : 'url-none'}
+              x={x}
+              width={w}
+              height={10}
+            >
+              <title>{text(part)}</title>
+            </rect>
+          )
+        })}
+      </svg>
+    </span>
+  )
+}
+
+// The pages a keyword ranked with now or in the period.
+const pagesOf = (item: Conflict) =>
+  new Set([
+    ...item.urls.map((u) => u.url),
+    ...item.band.flatMap((part) => (part.url ? [part.url] : [])),
+    ...item.switches.flatMap((s) => (s.from ? [s.from, s.to] : [s.to])),
+  ])
+
+// The keywords two own pages share, with the ranking page per measurement.
+function ConflictDialog({
+  r,
+  query,
+  page,
+  other,
+  close,
+}: {
+  r: Rankings
+  query: KeywordTableQuery
+  page: string
+  other: string
+  close: () => void
+}) {
+  const { t, locale } = usePage()
+  // The conflicting keywords of the selection, those of this pair.
+  const conflicts = useConflicts(r, query)
+  const items = conflicts.items.filter((item) => {
+    const pages = pagesOf(item)
+    return pages.has(page) && pages.has(other)
+  })
   const day = (value: string) =>
     new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
       Date.parse(value),
     )
+  const positionOf = (c: Conflict, url: string) => c.urls.find((u) => u.url === url)?.position
   const columns: Column<Conflict>[] = [
     {
       id: 'phrase',
@@ -279,45 +474,22 @@ function Cannibalization({ r }: { r: Rankings }) {
       display: (c) => <bdi className="rk-truncate">{c.phrase}</bdi>,
     },
     {
-      id: 'position',
-      title: t('rkPositionShort'),
+      id: 'page',
+      title: urlPath(page),
       numeric: true,
-      display: (c) =>
-        c.position === null ? <span className="rk-nil">–</span> : <b className="rk-num">{c.position}</b>,
+      display: (c) => <b className="rk-num">{positionOf(c, page) ?? '–'}</b>,
     },
     {
-      id: 'ranking',
-      title: t('rkRankingUrl'),
+      id: 'other',
+      title: urlPath(other),
+      numeric: true,
+      display: (c) => <b className="rk-num">{positionOf(c, other) ?? '–'}</b>,
+    },
+    {
+      id: 'band',
+      title: t('rkPageBand'),
       mobile: true,
-      display: (c) => {
-        const first = c.urls[0]
-        return first ? (
-          <span className="rk-url">
-            <i className="rk-key behind" aria-hidden="true" />
-            <UrlLink url={first.url} />
-          </span>
-        ) : (
-          <span className="rk-nil">–</span>
-        )
-      },
-    },
-    {
-      id: 'competing',
-      title: t('rkCompetingUrl'),
-      display: (c) => {
-        const others = c.urls.slice(1)
-        const first = others[0]
-        return first ? (
-          <span className="rk-url" title={others.map((u) => u.position + ' · ' + u.url).join('\n')}>
-            <i className="rk-key ahead" aria-hidden="true" />
-            <b className="rk-num">{first.position}</b>
-            <UrlLink url={first.url} />
-            {others.length > 1 && <span className="sub">+{others.length - 1}</span>}
-          </span>
-        ) : (
-          <span className="rk-nil">–</span>
-        )
-      },
+      display: (c) => <PageBand conflict={c} day={day} first={page} second={other} />,
     },
     {
       id: 'switches',
@@ -336,55 +508,37 @@ function Cannibalization({ r }: { r: Rankings }) {
     },
   ]
   return (
-    <section className="panel rk-table-panel">
-      <header className="panel-title">
-        <h2>{t('rkCannibalTitle')}</h2>
-        {data && (
-          <span className="sub">
-            {data.total
-              ? t('rkCannibalSub', {
-                  keywords: n(data.keywords),
-                  pages: n(data.pages),
-                  share: data.share.toLocaleString(locale, { maximumFractionDigits: 1 }),
-                })
-              : t('rkCannibalNone')}
-          </span>
-        )}
-      </header>
-      {list.isError ? (
-        <LoadProblem
-          error={list.error}
-          retry={() => {
-            list.refetch().catch(() => undefined)
-          }}
+    <Dialog
+      title={t('rkCannibalPair', { page: urlPath(page), other: urlPath(other) })}
+      close={close}
+      closeLabel={t('close')}
+      dismissible
+    >
+      <p className="rk-pair-key">
+        <span>
+          <i className="rk-key url-1" aria-hidden="true" />
+          <UrlLink url={page} />
+        </span>
+        <span>
+          <i className="rk-key url-2" aria-hidden="true" />
+          <UrlLink url={other} />
+        </span>
+      </p>
+      <div className="rk-table rk-conflict-list">
+        <DataTable
+          caption={t('rkCannibalTitle')}
+          rows={items}
+          columns={columns}
+          identify={(c) => c.id}
+          empty={
+            conflicts.first.data ? (
+              <p className="sub rk-empty-list">{t('rkCannibalNone')}</p>
+            ) : (
+              <Loading label={t('loading')} />
+            )
+          }
         />
-      ) : !data ? (
-        <Loading label={t('loading')} />
-      ) : data.total > 0 ? (
-        <>
-          <div className="rk-table">
-            <DataTable
-              caption={t('rkCannibalTitle')}
-              rows={data.items}
-              columns={columns}
-              identify={(c) => c.id}
-              empty={null}
-            />
-          </div>
-          {data.total > data.pageSize && (
-            <div className="rk-table-foot">
-              <RankPager
-                page={data.page}
-                pageSize={data.pageSize}
-                total={data.total}
-                change={({ page }) =>
-                  go(path, { ...search, rkCPage: page > 1 ? page : undefined }, true)
-                }
-              />
-            </div>
-          )}
-        </>
-      ) : null}
-    </section>
+      </div>
+    </Dialog>
   )
 }

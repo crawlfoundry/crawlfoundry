@@ -1,4 +1,5 @@
 import type { Connection, PeriodSelection } from '@crawlfoundry/contracts/sources'
+import { Loading } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { selectedSpan } from './period.ts'
 import { useStoredPeriod } from './window-report.tsx'
@@ -27,13 +28,24 @@ export function MeasurementHistory({
     (!selection.saved || selection.saved.span === span)
       ? { feature: 'googleSearch' as const, key: history.key, span, refresh: false, selection }
       : undefined
-  const { current, controls } = useStoredPeriod(request, canRefresh && !!history?.canRefresh)
-  if (!request) return null
+  // The history of one row loads itself, like the page around it.
+  const { current, controls, loading } = useStoredPeriod(
+    request,
+    canRefresh && !!history?.canRefresh,
+    false,
+    source.snapshot?.current.period.to,
+  )
+  // Nothing stored and nothing on its way: no heading over an empty space.
+  if (!request || (!current?.series && !loading && !controls)) return null
   return (
     <>
       <h3>{t('gpHeadline')}</h3>
       {controls}
-      {current?.series && <Trends key={current.fetchedAt} data={current.series} sample={false} />}
+      {current?.series ? (
+        <Trends key={current.fetchedAt} data={current.series} sample={false} plain />
+      ) : (
+        loading && <Loading label={t('gpMeasuring')} />
+      )}
     </>
   )
 }

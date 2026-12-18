@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import type { Connection, SourceFeature, DailyState } from '@crawlfoundry/contracts/sources'
-import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Badge, Button, Icon, Notice } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery, ResultPanel } from './feature-state.tsx'
-import { sourceName, sourceIssue } from './source-info.tsx'
+import { sourceIssue } from './source-info.tsx'
 
 function time(row: DailyState) {
   const n = row.utcMinute
@@ -29,45 +29,24 @@ export function useDailyState(feature: SourceFeature, source: Connection) {
   }, [plan, refetch])
   return query
 }
-export function DailyPlan({ source, feature, allowed }: Props) {
+// The daily fetch inside the connection dialog: the product's schedule row
+// (clock, rhythm, state) and its switch, without a dialog of its own.
+export function DailySchedule({ source, feature, allowed }: Props) {
   const { t } = usePage()
-  const [open, show] = useState(false)
   const query = useDailyState(feature, source)
   const plan = query.data
-  const needsReview = plan?.mode === 'blocked' || plan?.failure || plan?.interrupted
   if (!allowed && plan?.mode === 'off') return null
   return (
-    <>
-      <Button icon="clock" onClick={() => show(true)}>
-        {needsReview
-          ? t('drNeeds')
-          : plan?.mode === 'on'
-            ? t('drTime', { time: time(plan) })
-            : t('drTitle')}
-      </Button>
-      {open && (
-        <Dialog title={t('drTitle')} close={() => show(false)} closeLabel={t('close')}>
-          <ResultPanel query={query}>
-            {(row) => <Details source={source} row={row} allowed={allowed} close={() => show(false)} />}
-          </ResultPanel>
-        </Dialog>
-      )}
-    </>
+    <section className="source-schedule" aria-label={t('drTitle')}>
+      <ResultPanel query={query}>{(row) => <Details row={row} allowed={allowed} />}</ResultPanel>
+    </section>
   )
 }
-function Details({
-  source,
-  row,
-  allowed,
-  close,
-}: Pick<Props, 'source' | 'allowed'> & { row: DailyState; close: () => void }) {
-  const { t, locale, site, client } = usePage()
+function Details({ row, allowed }: Pick<Props, 'allowed'> & { row: DailyState }) {
+  const { t, locale, client } = usePage()
   const { run, pending, problem } = useCommand()
   const change = (action: 'enable' | 'pause') =>
-    run(
-      () => client.sourceSchedule({ id: row.id, feature: row.feature, version: row.version, action }),
-      close,
-    )
+    run(() => client.sourceSchedule({ id: row.id, feature: row.feature, version: row.version, action }))
   const on = row.mode === 'on'
   const localTime = new Intl.DateTimeFormat(locale, {
     year: 'numeric',
@@ -87,18 +66,18 @@ function Details({
           ? t('drRunning')
           : t('drNever')
   return (
-    <div className="stack">
+    <div className="stack compact">
       <div className="feature-row split">
-        <strong className="url-path">{site.domain}</strong>
+        <span className="source-schedule-name">
+          <Icon name="clock" />
+          <strong>{t('drTitle')}</strong>
+          <span className="sub">{t('drTime', { time: time(row) })}</span>
+        </span>
         <Badge tone={on ? 'teal' : row.mode === 'blocked' ? 'amber' : 'neutral'}>
           {t(on ? 'drOn' : 'drOff')}
         </Badge>
       </div>
       <dl className="confirmation">
-        <dt>{t('drConnection')}</dt>
-        <dd>{sourceName(t, source.provider)}</dd>
-        <dt>{t('drDue')}</dt>
-        <dd>{time(row)}</dd>
         {row.nextAt && (
           <>
             <dt>{t('drNext')}</dt>
@@ -121,13 +100,9 @@ function Details({
       ) : row.mode === 'blocked' ? (
         <Notice tone="amber" icon="warning" title={t('drBlocked')} />
       ) : null}
-      <p>{t('drConsent')}</p>
-      <p className="sub">{t('drPolicy')}</p>
+      {!on && allowed && <p className="sub">{t('drConsent')}</p>}
       {problem}
-      <div className="feature-row split">
-        <Button variant="ghost" onClick={close}>
-          {t('close')}
-        </Button>
+      <div className="feature-row">
         {row.mode !== 'off' && (
           <Button disabled={pending} onClick={() => change('pause')}>
             {t('drPause')}

@@ -61,11 +61,18 @@ await test('Google consent returns to the right site, requires explicit property
     .getByText(/^Abgerufen am/)
     .waitFor()
   assert.ok(calls.length > beforeMaps)
-  await click('Tagesabruf')
-  await dialog.getByText('09:20 UTC').waitFor()
+  // Connection actions, the data date and the daily fetch live behind one icon.
+  assert.equal(await page.getByRole('main').locator('.visitor-controls').count(), 0)
+  const connection = page.getByRole('button', {
+    name: /^Verbindung · Google Search Console · Datenstand/,
+  })
+  await connection.click()
+  await dialog.getByRole('heading', { name: 'Verbindung', exact: true }).waitFor()
+  await dialog.getByText('Täglich · 09:20 UTC').waitFor()
+  await dialog.getByRole('button', { name: 'Verbindung trennen', exact: true }).waitFor()
   await accept('Tagesabruf aktivieren')
-  await click('Täglich · 09:20 UTC')
   await dialog.getByText('Nächster Termin').waitFor()
+  await dialog.getByText('Eingeschaltet', { exact: true }).waitFor()
   await screens('google-daily-on')
   await page.keyboard.press('Escape')
   const callsBeforeCoverage = calls.length
@@ -91,10 +98,13 @@ await test('Google consent returns to the right site, requires explicit property
   await retry.waitFor({ state: 'hidden' })
   await keep.check()
   await click('Indexstatus abrufen')
-  await page.locator('summary').filter({ hasText: url }).click()
+  // The verdict stays in the row, the full reading opens as a dialog.
   await visible('Gecrawlt und indexiert')
-  await visible('Letzter Crawl')
+  await page.locator('.gi-check').getByRole('button', { name: url, exact: true }).click()
+  await dialog.getByText('Letzter Crawl').waitFor()
   await screens('google-inspected')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
   const history = page.locator('.gi-history')
   await history.getByRole('button', { name: url, exact: true }).waitFor()
   const before = calls.length
@@ -229,6 +239,10 @@ await test('Google consent returns to the right site, requires explicit property
     await select('rosen pflegen')
     await accept('Kombination ansehen')
     await select(url)
+    // Opening a row loads its own trend. The audit and the work package ask Google nothing.
+    await dialog.locator('.gp-history .monitor-chart').waitFor()
+    const rowCalls = calls.length
+    assert.ok(rowCalls > after)
     await accept('Befunde im Audit öffnen')
     const create = page.getByRole('button', {
       name: 'Arbeitspaket anlegen · Seitentitel fehlt · /rosen',
@@ -253,14 +267,15 @@ await test('Google consent returns to the right site, requires explicit property
     assert.equal(task.before.snapshot?.rule, 'title_missing')
     await visible('Manuell umgesetzt')
     await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
-    assert.equal(calls.length, after)
+    assert.equal(calls.length, rowCalls)
   } finally {
     await admin.end()
     await worker.close()
   }
   await page.goto(website)
   await visible('2 von 2 URLs')
-  await click('Google-Zugang wechseln')
+  await connection.click()
+  await accept('Google-Zugang wechseln')
   await accept('Anderes Konto hinzufügen')
   await dialog.getByLabel('Name für diesen Zugang').fill('Redaktion')
   await accept('Mit Google verbinden')
@@ -274,7 +289,9 @@ await test('Google consent returns to the right site, requires explicit property
   await visible('rosen pflegen')
   await page.reload()
   await visible('rosen pflegen')
-  await page.locator('.gi-history-empty').waitFor()
+  // Without a saved inspection the history takes no room at all.
+  await page.locator('.gi-grid').waitFor()
+  assert.equal(await page.locator('.gi-history-empty, .gi-history').count(), 0)
   await page.locator('.measure-table').getByRole('button', { name: 'Seiten', exact: true }).click()
   await page.locator('.measure-table').getByRole('button', { name: url, exact: true }).click()
   await dialog.getByText(url, { exact: true }).waitFor()
@@ -290,10 +307,14 @@ await test('Google consent returns to the right site, requires explicit property
   const beforeResearch = calls.length
   await page.goto(site.origin + '/#/keywords?site=' + site.fixture.a)
   await page.locator('.kd-search').waitFor()
-  assert.doesNotMatch(await page.locator('.kd-area').innerText(), /rosen pflegen|alpenrad.de/i)
+  // The research may start from the stored report of this website (free start
+  // suggestions), never from example data and never with a request to Google.
+  assert.doesNotMatch(await page.locator('.kd-area').innerText(), /alpenrad\.de/i)
   assert.equal(calls.length, beforeResearch)
   await page.goto(website)
-  await click('Verbindung trennen')
+  await connection.click()
+  await accept('Verbindung trennen')
+  await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
   await accept('Verbindung trennen')
   await visible('Beispieldaten · alpenrad.de')
   await click('Besucher')
@@ -307,7 +328,7 @@ await test('Google consent returns to the right site, requires explicit property
   await dialog.getByLabel('Property auswählen').waitFor()
   assert.equal(await dialog.getByLabel('Property auswählen').inputValue(), '42')
   await accept('Property verbinden')
-  await visible('Google Analytics 4')
+  await page.getByRole('button', { name: /^Verbindung · Google Analytics 4/ }).waitFor()
   await visible('16')
   await screens('analytics-connected')
   await page.goto(site.origin + '/#/einstellungen?s=connections&site=' + site.fixture.a)

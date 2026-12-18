@@ -6,18 +6,12 @@ import {
   aggregateDemand,
   comparableRanks,
   estimateClicks,
-  libraryDefaults,
   monthChange,
   rankChange,
-  rankingDefaults,
   recentDemand,
   toEntry,
 } from '../../apps/web/src/keyword-library-data.ts'
-import {
-  exampleEntries,
-  exampleSummary,
-  filterExamples,
-} from '../../apps/web/src/keyword-library-examples.ts'
+import { exampleEntries } from '../../apps/web/src/keyword-library-examples.ts'
 import { translator } from '../../apps/web/src/messages.ts'
 
 const t = translator('de')
@@ -31,14 +25,7 @@ const position: Position = {
   observedAt: Date.now(),
   source: 'manual',
 }
-await test('the two example views share stable drill-down IDs, and counts describe the available rows', () => {
-  const { total, topTen, summary } = exampleSummary(sample)
-  assert.deepEqual([total, topTen, summary?.volume, summary?.difficulty], [20, 7, 192390, 41])
-  const tracked = exampleSummary(rankings)
-  assert.deepEqual(
-    [tracked.total, tracked.topTen, tracked.summary?.up, tracked.summary?.down, tracked.summary?.new],
-    [12, 8, 6, 3, 1],
-  )
+await test('the two example views share stable drill-down IDs and demand needs every row', () => {
   assert.equal(aggregateDemand(sample, 20).length, 12)
   assert.equal(aggregateDemand(sample, 21).length, 0)
   assert.ok([...sample, ...rankings].every((row) => !row.saved && !KeywordId.safeParse(row.id).success))
@@ -49,41 +36,6 @@ await test('the two example views share stable drill-down IDs, and counts descri
   )
   assert.equal(estimateClicks(calculator?.metrics?.volume, 3), 726)
   assert.equal(estimateClicks(calculator?.metrics?.volume, 1), 1822)
-})
-await test('list, publication status, ranking movements, URL search, scores and order filter the examples independently', () => {
-  assert.equal(filterExamples(sample, libraryDefaults)[0]?.phrase, 'e-bike kaufen')
-  assert.equal(filterExamples(sample, { ...libraryDefaults, list: 'E-Bike Leasing' }).length, 10)
-  assert.equal(filterExamples(sample, libraryDefaults, 'plan').length, 2)
-  assert.ok(
-    filterExamples(sample, { ...libraryDefaults, focus: 'easy' }).some(
-      (row) => row.metrics?.difficulty === 40,
-    ),
-  )
-  assert.ok(
-    filterExamples(sample, { ...libraryDefaults, focus: 'easy' }).every(
-      (row) => Number(row.metrics?.difficulty) <= 40,
-    ),
-  )
-  assert.deepEqual(
-    filterExamples(rankings, { ...rankingDefaults, focus: 'top3', desc: true }).map(
-      (row) => row.position,
-    ),
-    [3, 1],
-  )
-  assert.deepEqual(
-    filterExamples(rankings, { ...rankingDefaults, focus: 'up', text: '/WERKSTATT/' }).map(
-      (row) => row.delta,
-    ),
-    [1],
-  )
-  assert.deepEqual(
-    filterExamples(rankings, { ...rankingDefaults, focus: 'new' }).map((row) => row.delta),
-    ['new'],
-  )
-  assert.deepEqual(
-    filterExamples(rankings, { ...rankingDefaults, focus: 'down' }).map((row) => row.delta),
-    [-2, -4, -3],
-  )
 })
 await test('a rank change requires two comparable observations and charts stop at gaps', () => {
   const earlier = { ...position, observedAt: position.observedAt - 1000, organic: 6 }

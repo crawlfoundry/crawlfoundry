@@ -29,11 +29,14 @@ export default defineConfig({
             { name: 'messages', test: /[\\/]web[\\/]src[\\/](?:[\w-]+-)?messages\.ts$/ },
             // Configure Zod in its own dependency before constructing any contract.
             // Otherwise a split chunk can probe dynamic code under the browser CSP.
+            // The priorities keep Zod out of a chunk that merely depends on it: a
+            // message dictionary importing a contract once pulled both into `messages`.
             {
               name: 'validation',
+              priority: 30,
               test: /[\\/](?:web[\\/]src[\\/]validation\.ts$|node_modules[\\/]zod[\\/])/,
             },
-            { name: 'contracts', test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/ },
+            { name: 'contracts', priority: 20, test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/ },
           ],
         },
       },

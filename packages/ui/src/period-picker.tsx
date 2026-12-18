@@ -12,6 +12,7 @@ export function PeriodPicker<T extends string>({
   options,
   change,
   compare,
+  shortFold = false,
 }: {
   label: string
   value: T
@@ -24,10 +25,14 @@ export function PeriodPicker<T extends string>({
     disabledLabel?: string
     change: (on: boolean) => void
   }
+  // The folded select names the periods as short as the segments ("12 W").
+  shortFold?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
   const folded = useRef(0)
+  // Width of the head when the segments folded: a wider head tries them again.
+  const foldedAt = useRef(Infinity)
   useLayoutEffect(() => {
     const own = ref.current
     const bar = own?.closest<HTMLElement>('.page-bar') ?? own?.parentElement
@@ -44,10 +49,16 @@ export function PeriodPicker<T extends string>({
       const isNarrow = own.dataset.narrow === 'true'
       if (!isNarrow) {
         folded.current = own.getBoundingClientRect().width
-        if (over()) setNarrow(true)
+        if (over()) {
+          foldedAt.current = bar.clientWidth
+          setNarrow(true)
+        }
       } else if (
         bar.dataset.fit !== 'wrap' &&
-        free() > folded.current - own.getBoundingClientRect().width
+        // Stretching parts (tabs) hide free room, so growth alone also tries
+        // the segments again. They fold back at once when they still do not fit.
+        (free() > folded.current - own.getBoundingClientRect().width ||
+          bar.clientWidth > foldedAt.current + 1)
       )
         setNarrow(false)
     }
@@ -76,8 +87,8 @@ export function PeriodPicker<T extends string>({
             }}
           >
             {options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.title}
+              <option key={o.value} value={o.value} title={o.title}>
+                {shortFold ? o.label : o.title}
               </option>
             ))}
           </select>

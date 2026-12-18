@@ -462,7 +462,7 @@ function Details({
       {data ? (
         <>
           <MultiplePages data={data} />
-          <SearchResults data={data} />
+          <SearchResults data={data} id={KeywordId.safeParse(row.id).data} />
           <History data={data} />
         </>
       ) : (

@@ -1,6 +1,7 @@
+// First of all: no module may build a schema before dynamic code is ruled out.
+import './validation.ts'
 import { invitationLink } from './invitation-link.ts'
 import { oauthConsentLink, OAuthConsentPage } from './oauth-consent.tsx'
-import './validation.ts'
 import { createRoot } from 'react-dom/client'
 import {
   lazy,

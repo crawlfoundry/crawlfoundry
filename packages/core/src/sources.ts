@@ -153,6 +153,13 @@ export async function manage(tx: Tx, s: Scope) {
 // Reserve space for jsonb separators and numeric normalization. Preserve totals
 // and daily readings even if individual URLs or queries are unusually long.
 export function boundPeriod(data: PeriodSeries) {
+  // Shares by day are an addition to the breakdown and the first to go.
+  if (
+    data.kind === 'search' &&
+    data.breakdown?.daily &&
+    Buffer.byteLength(JSON.stringify(data)) > 384 * 1024
+  )
+    delete data.breakdown.daily
   while (data.breakdown && Buffer.byteLength(JSON.stringify(data)) > 384 * 1024) {
     const groups: Partial<Record<string, unknown[]>> = data.breakdown.groups
     const lists = Object.values(groups).filter((rows) => rows !== undefined)

@@ -43,7 +43,7 @@ All reads use the selection of the keyword table (period, filters, column filter
 - **Search results**: analyzed and unknown pages, own AI citations and snippets, element type changes between consecutive measurements, the share of each element type and who appears in AI overview, snippet and local pack (own, fixed competitor, other host, unknown).
 - **Measurements**: the keywords of an order with delivered, missing or pending.
 
-Feature hosts older than 400 days leave with the result rows. Page 1 keeps one row per keyword and data profile.
+Feature hosts older than 400 days leave with the result rows. Page 1 keeps one row per keyword and data profile. Changes of the element types and of the ranking page between consecutive measurements are stored when they happen, per keyword and data view, so cannibalization and result page changes read only the changes of a period, not every measurement.
 
 ## Exports
 

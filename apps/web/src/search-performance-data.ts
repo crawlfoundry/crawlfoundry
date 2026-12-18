@@ -1,4 +1,5 @@
 import { searchTypes } from './analytics-labels.ts'
+import { appearances, readableCode } from './search-dimensions-data.ts'
 import type { Translate, Locale } from './messages.ts'
 import { previousAccount } from './source-measurement.ts'
 import type { GoogleReport, SearchGroup, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
@@ -55,7 +56,10 @@ export function localizeRows(rows: SearchRow[], group: Group, locale: Locale, t:
     }
     if (group === 'type' && Object.hasOwn(searchTypes, raw))
       return t(searchTypes[raw as keyof typeof searchTypes])
-    if (group === 'appearance') return raw.replaceAll('_', ' ')
+    if (group === 'appearance')
+      return Object.hasOwn(appearances, raw)
+        ? t(appearances[raw as keyof typeof appearances])
+        : readableCode(raw)
     return raw
   }
   return rows.map((row) => ({ ...row, name: label(row.name) }))

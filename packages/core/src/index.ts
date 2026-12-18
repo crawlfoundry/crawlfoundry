@@ -17,6 +17,15 @@ export {
   bestOrganic,
 } from './keywords.ts'
 export {
+  keywordTags,
+  createKeywordTag,
+  updateKeywordTag,
+  deleteKeywordTag,
+  previewKeywordList,
+  keywordScatter,
+  keywordSerpMoves,
+} from './keyword-catalog.ts'
+export {
   websiteSources,
   connectionKey,
   proof,

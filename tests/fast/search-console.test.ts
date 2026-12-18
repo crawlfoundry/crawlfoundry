@@ -80,6 +80,19 @@ function values(clicks: number, impressions = 50, position: number | null = 2.25
 function analytics(q: Query, pairLimit = 500) {
   const current = q.endDate === '2026-03-12'
   const group = q.dimensions[0]
+  // Devices and countries by day: one response for the whole window.
+  if (q.dimensions.length === 2 && group === 'date') {
+    assert.ok(q.dimensions[1] === 'device' || q.dimensions[1] === 'country')
+    assert.equal(q.rowLimit, 25000)
+    const part = q.dimensions[1] === 'device' ? 'MOBILE' : 'deu'
+    return {
+      rows: [
+        { keys: [q.startDate, part], ...values(5, 12, null) },
+        { keys: [q.endDate, part], ...values(3, 9) },
+        { keys: [q.endDate, 'unlisted'], ...values(1) },
+      ],
+    }
+  }
   if (q.dimensions.length === 2) {
     assert.deepEqual(q.dimensions, ['query', 'page'])
     assert.equal(q.rowLimit, pairLimit)
@@ -293,7 +306,10 @@ await test('GSC scopes every total and breakdown to one host and compares final 
         ],
       },
     ])
-    assert.equal(q.dimensions.length, q.rowLimit === 1 ? 0 : q.rowLimit === 500 ? 2 : 1)
+    assert.equal(
+      q.dimensions.length,
+      q.rowLimit === 1 ? 0 : q.rowLimit === 500 || q.rowLimit === 25000 ? 2 : 1,
+    )
   }
 })
 
@@ -317,9 +333,15 @@ await test('GSC uses one calendar month for both the native report and its store
     assert.deepEqual(stored.current, report.current)
     assert.deepEqual(stored.previous, report.previous)
     const queries = calls.filter((item) => item.body).map(queryOf)
-    assert.equal(queries.filter((q) => q.dimensions[0] === 'date').length, 4)
+    const dayQueries = queries.filter((q) => q.dimensions.join() === 'date')
+    assert.equal(dayQueries.length, 4)
+    // The report and its stored trend each read devices and countries by day.
+    assert.equal(
+      queries.filter((q) => q.dimensions.length === 2 && q.dimensions[0] === 'date').length,
+      4,
+    )
     for (const q of queries) {
-      if (q.dimensions[0] === 'date') assert.equal(q.rowLimit, length)
+      if (q.dimensions.join() === 'date') assert.equal(q.rowLimit, length)
       assert.deepEqual(
         { from: q.startDate, to: q.endDate },
         q.endDate === to ? report.current.period : report.previous?.period,
@@ -744,15 +766,21 @@ await test('long Search Console ranges stop at the current Pacific history bound
   assert.equal(data.previous, null)
   assert.equal(data.current.days.length, 2)
   const queries = calls.filter((item) => item.url !== sites).map(queryOf)
-  assert.equal(queries.length, 13)
+  assert.equal(queries.length, 15)
   assert.ok(data.breakdown)
+  // Shares by day start where Google's history starts, one value per day.
+  assert.equal(data.breakdown.daily?.device?.from, '2024-11-16')
+  assert.equal(data.breakdown.daily?.device?.parts[0]?.name, 'MOBILE')
+  assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks.length, 482)
+  assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks.at(-1), 3)
+  assert.equal(data.breakdown.daily?.device?.parts[0]?.clicks[0], 5)
   assert.ok(data.breakdown.groups.type?.every((row) => row.previous === null))
   assert.ok(data.breakdown.queryPages?.every((row) => row.previous === null))
   for (const q of queries) {
     assert.equal(q.startDate, '2024-11-16')
     assert.equal(q.endDate, '2026-03-12')
     assert.equal(q.dataState, 'final')
-    if (q.dimensions[0] === 'date')
+    if (q.dimensions.join() === 'date')
       assert.equal(q.rowLimit, 1 + (Date.parse(q.endDate) - Date.parse(q.startDate)) / 86400000)
     if (!q.dimensions.length) assert.equal(q.rowLimit, 1)
     assert.equal(q.dimensionFilterGroups[0]?.filters[0]?.dimension, 'page')

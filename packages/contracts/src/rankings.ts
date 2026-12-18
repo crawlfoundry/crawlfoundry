@@ -156,6 +156,9 @@ export const TimelinePoint = RankState.omit({
   top100: true,
 }).extend({
   day,
+  // Observed keywords of the selection created by that day and not yet
+  // measured by it.
+  never: count,
 })
 export type TimelinePoint = z.infer<typeof TimelinePoint>
 export const RankingTimeline = z.strictObject({
@@ -595,7 +598,7 @@ export const Owner = z.enum(['own', 'competitor', 'other', 'unknown'])
 export type Owner = z.infer<typeof Owner>
 const paging = {
   page: z.int().min(1).max(10000).default(1),
-  pageSize: z.union([z.literal(25), z.literal(50), z.literal(100)]).default(50),
+  pageSize: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(50),
 }
 const host = z.string().max(253)
 const url = z.string().max(2048)
@@ -668,6 +671,12 @@ export const RankingScatter = z.strictObject({
         keywords: count,
         // The keyword of a single point.
         keyword: z.strictObject({ id: KeywordId, phrase: Phrase }).nullable(),
+        // The keywords of the point with the most volume, at most 3.
+        top: z
+          .array(
+            z.strictObject({ id: KeywordId, phrase: Phrase, position: rank.nullable(), volume: count }),
+          )
+          .max(3),
       }),
     )
     .max(2000),
@@ -684,6 +693,8 @@ export const GroupQuery = KeywordTableQuery.omit({ facets: true, sort: true, pag
   level: z.int().min(1).max(3).default(1),
   sort: z.enum(['keywords', 'position', 'change', 'volume', 'traffic', 'name']).default('traffic'),
   pageSize: paging.pageSize,
+  // Only groups with a cannibalization conflict.
+  conflicted: z.boolean().optional(),
 })
 export type GroupQuery = z.infer<typeof GroupQuery>
 const Distribution = z.strictObject({
@@ -710,6 +721,14 @@ export const GroupRow = z.strictObject({
   best: z.strictObject({ phrase: Phrase, position: rank }).nullable(),
   // Keywords of the group with several own pages in their newest result list.
   conflicts: count,
+  // Pages only (null otherwise): the other own pages in the result lists of
+  // the group's keywords, by shared keywords, at most 5, and their number.
+  rivals: z
+    .strictObject({
+      total: count,
+      items: z.array(z.strictObject({ url, path: url, keywords: count })).max(5),
+    })
+    .nullable(),
 })
 export const RankingGroups = z.strictObject({
   workspaceId: WorkspaceId,
@@ -718,6 +737,8 @@ export const RankingGroups = z.strictObject({
   page: z.int().min(1),
   pageSize: z.int().min(1).max(rankingPageLimit),
   total: count,
+  // Groups with a conflict under every other filter.
+  withConflict: count,
   items: z.array(GroupRow).max(rankingPageLimit),
 })
 export type RankingGroups = z.infer<typeof RankingGroups>
@@ -819,6 +840,9 @@ export const CompetitorHeatmap = z.strictObject({
         phrase: Phrase,
         volume: count.nullable(),
         relation: Relation.nullable(),
+        // Own position minus the best fixed competitor, a missing side at
+        // depth + 1. Positive: behind. Null without a stored result list.
+        gap: z.int().min(-100).max(100).nullable(),
         own: HeatCell,
         // One cell per host, same order. Null cell: no stored result list.
         cells: z.array(HeatCell).max(competitorLimit),
@@ -946,6 +970,9 @@ export type OrderKeywords = z.infer<typeof OrderKeywords>
 export const CompetitorHeatmapQuery = KeywordTableQuery.omit({ facets: true, pageSize: true }).extend({
   pageSize: paging.pageSize,
   relation: Relation.optional(),
+  // Order by the gap instead of sort: largest deficit (behind) or largest
+  // lead (ahead) first, keywords without a gap last.
+  gap: z.enum(['behind', 'ahead']).optional(),
 })
 export type CompetitorHeatmapQuery = z.infer<typeof CompetitorHeatmapQuery>
 // Same selection as the table, without paging.

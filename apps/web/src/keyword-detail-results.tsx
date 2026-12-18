@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Badge, Button, DataTable, Field, Panel, Segments } from '@crawlfoundry/ui'
-import type { Detail, Result } from '@crawlfoundry/contracts/keywords'
+import type { Detail, KeywordId, Result } from '@crawlfoundry/contracts/keywords'
+import { RequestError } from './api.ts'
+import { useSiteQuery } from './feature-state.tsx'
 import { usePage } from './context.ts'
 import { Score } from './keyword-library-view.tsx'
 import { readingLabel } from './keyword-library-data.ts'
@@ -70,8 +72,34 @@ export function ExampleResults({ id }: { id: string }) {
     </Panel>
   )
 }
-export function SearchResults({ data }: { data: Pick<Detail, 'results'> }) {
-  const { site, t } = usePage()
+// Movement of each hit since the measurement before and, per domain, how many
+// saved keywords it ranks for. Both come from stored SERP data only.
+function useSerpMoves(id: KeywordId | undefined) {
+  const { client, site } = usePage()
+  return useSiteQuery(
+    ['serp-moves', id],
+    async (signal) => {
+      if (!id) throw new RequestError('not_found')
+      const res = await client.keywordSerpMoves(id, signal)
+      if (res.workspaceId !== site.workspaceId || res.keywordId !== id)
+        throw new RequestError('forbidden')
+      return res
+    },
+    !!id,
+  )
+}
+export function SearchResults({
+  data,
+  id,
+}: {
+  data: Pick<Detail, 'results'>
+  id?: KeywordId | undefined
+}) {
+  const { site, t, locale } = usePage()
+  const moves = useSerpMoves(id)
+  const before = new Map(moves.data?.urls.map((u) => [u.url, u.previous]) ?? [])
+  const hosts = new Map(moves.data?.hosts.map((h) => [h.host, h]) ?? [])
+  const compared = !!moves.data?.previousAt
   const [needle, set] = useState('')
   const [kind, pick] = useState<'all' | 'organic' | 'other'>('all')
   const result = data.results
@@ -162,6 +190,44 @@ export function SearchResults({ data }: { data: Pick<Detail, 'results'> }) {
             mobile: true,
             numeric: true,
             display: (r) => r.organic ?? '–',
+          },
+          ...(compared
+            ? [
+                {
+                  id: 'move',
+                  title: t('klMovement'),
+                  numeric: true,
+                  display: (r: Result) => {
+                    if (r.organic === null) return '–'
+                    const prior = before.get(r.url)
+                    if (prior == null) return <span className="kt-move up">{t('klNew')}</span>
+                    const change = prior - r.organic
+                    if (!change) return <span className="sub">±0</span>
+                    return (
+                      <span className={'kt-move ' + (change > 0 ? 'up' : 'down')}>
+                        {change > 0 ? '▲' : '▼'}
+                        {Math.abs(change)}
+                      </span>
+                    )
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'host',
+            title: t('klHostFigures'),
+            numeric: true,
+            display: (r: Result) => {
+              const name = new URL(r.url).hostname
+              const host = hosts.get(name) ?? hosts.get(name.replace(/^www\./, ''))
+              return host ? (
+                <span title={t('klHostHint', { keywords: host.keywords, top: host.topTen })}>
+                  {host.keywords.toLocaleString(locale)} · {host.topTen.toLocaleString(locale)}
+                </span>
+              ) : (
+                '–'
+              )
+            },
           },
           { id: 'abs', title: t('kwAbs'), mobile: true, numeric: true, display: (r) => r.absolute },
         ]}

@@ -1,418 +1,298 @@
 import { useState } from 'react'
-import { Button, Dialog, Field, Select } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Select, SelectionBar, type SelectionAction } from '@crawlfoundry/ui'
 import {
   Description,
-  KeywordId,
+  KeywordStatus,
   ListName,
-  Priority,
-  importLimit,
+  TagName,
+  bulkLimit,
   type BulkFilter,
+  type KeywordRow,
   type ModifyKeywords,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { ExportKeywords } from './keyword-library-export.tsx'
 import { KeywordOrderButton, type OrderAccess } from './keyword-orders.tsx'
-import type { Entry } from './keyword-library-data.ts'
-import { parseTargetPageInput } from './keyword-lists-rules.tsx'
+import { stageLabel } from './keyword-lists-rules.tsx'
 
-type DialogKind =
-  | 'listAdd'
-  | 'listRemove'
-  | 'topic'
-  | 'targetPage'
-  | 'priority'
-  | 'erase'
-  | null
+type Change = ModifyKeywords['change']
+type Form = 'status' | 'tag' | 'list' | 'topic' | 'delete'
 
-type Props = {
-  orders: OrderAccess
-  rows: Entry[]
-  list: string | undefined
-  lists: string[]
-  manualLists?: string[]
-  topics?: string[]
-  allMatching?: boolean
-  totalMatching?: number
-  canSelectAllMatching?: boolean
-  onSelectAllMatching?: () => void
-  filter?: BulkFilter
-  tracking: boolean
-  clear: () => void
-  done: (message: string) => void
-}
-export function BulkActions(props: Props) {
-  const { site } = usePage()
-  return site.canStart && props.rows.every((r) => !!r.saved) ? (
-    <EditableSelection {...props} />
-  ) : (
-    <Selection {...props} canManage={false} />
-  )
-}
-function EditableSelection(props: Props) {
-  const prefs = useSiteOptions()
-  return <Selection {...props} canManage={!!prefs.data?.canManage} />
-}
-function Selection({
-  orders,
+// The selection bar of the keyword database: one row at the bottom with the
+// count, "all matches", data purchase with its price dialog and the changes.
+export function SelectionActions({
   rows,
-  tracking,
-  list,
-  lists,
-  manualLists,
-  topics = [],
-  allMatching = false,
-  totalMatching,
-  canSelectAllMatching = false,
-  onSelectAllMatching,
+  all,
+  total,
   filter,
+  list,
+  manualLists,
+  tags,
+  topics,
+  orders,
+  selectAll,
   clear,
   done,
-  canManage,
-}: Props & { canManage: boolean }) {
-  const { site, t, locale, client } = usePage()
-  const { run, pending, problem, clear: clearProblem } = useCommand()
-  const [dialog, setDialog] = useState<DialogKind>(null)
-  const [name, setName] = useState('')
-  const [existing, setExisting] = useState('')
-  const [topicText, setTopicText] = useState('')
-  const [topicPick, setTopicPick] = useState('')
-  const [targetPageText, setTargetPageText] = useState('')
-  const [targetPageInvalid, setTargetPageInvalid] = useState(false)
-  const [priorityVal, setPriorityVal] = useState<'' | Priority>('high')
-
-  const editableLists = manualLists ?? lists
-  const targetList = existing || name.trim()
-  const availableAdd = editableLists.filter(
-    (label) => allMatching || !rows.every((r) => r.lists.includes(label)),
-  )
-  const availableRemove = editableLists.filter(
-    (label) => allMatching || rows.some((r) => r.lists.includes(label)),
-  )
-  const targets = rows.flatMap(({ saved }) => (saved ? [{ id: saved.id, version: saved.version }] : []))
-  const canEdit = site.canStart && targets.length === rows.length && rows.length > 0
-  const canDelete = canEdit && canManage
-  const effectiveCount = allMatching && totalMatching !== undefined ? totalMatching : rows.length
-  const stop = !allMatching && (tracking || rows.every((row) => row.saved?.tracked))
-  const listIsManual = !!list && editableLists.includes(list)
-
-  function openDialog(next: DialogKind) {
-    clearProblem()
-    setName('')
-    setExisting(
-      next === 'listRemove' ? (listIsManual ? list : (availableRemove[0] ?? '')) : '',
-    )
-    setTopicText('')
-    setTopicPick('')
-    setTargetPageText('')
-    setTargetPageInvalid(false)
-    setPriorityVal('high')
-    setDialog(next)
-  }
-
-  function modify(change: ModifyKeywords['change']) {
-    if (!canEdit || pending || (change.type === 'delete' && !canDelete)) return
-    const msg = t(change.type === 'delete' ? 'kwRemoved' : 'kwUpdated')
-    if (allMatching && filter) {
-      run(
-        () => client.bulkKeywords({ selection: { kind: 'filter', filter }, change }),
-        () => {
-          setDialog(null)
-          done(msg)
-        },
-      )
-      return
-    }
-    if (rows.length > importLimit) {
-      run(
-        () =>
-          client.bulkKeywords({
-            selection: { kind: 'ids', ids: rows.map((r) => KeywordId.parse(r.id)) },
-            change,
-          }),
-        () => {
-          setDialog(null)
-          done(msg)
-        },
-      )
-      return
-    }
-    run(
-      () => client.modifyKeywords({ targets, change }),
-      () => {
-        setDialog(null)
-        done(msg)
+}: {
+  rows: KeywordRow[]
+  all: boolean
+  total: number
+  filter: BulkFilter
+  list: string | undefined
+  manualLists: string[]
+  tags: string[]
+  topics: string[]
+  orders: OrderAccess
+  selectAll: () => void
+  clear: () => void
+  done: (message: string) => void
+}) {
+  const { t, locale, client, site } = usePage()
+  const prefs = useSiteOptions()
+  const canManage = !!prefs.data?.canManage
+  const command = useCommand('kw-selection')
+  const [form, open] = useState<Form>()
+  const [stage, setStage] = useState<KeywordStatus>('researched')
+  const [tagAction, setTagAction] = useState<'tag' | 'untag'>('tag')
+  const [tag, setTag] = useState('')
+  const [target, setTarget] = useState('')
+  const [topic, setTopic] = useState('')
+  const n = (v: number) => v.toLocaleString(locale)
+  const count = all ? total : rows.length
+  const listed = list && manualLists.includes(list) ? list : undefined
+  function apply(change: Change) {
+    command.run(
+      () =>
+        client.bulkKeywords({
+          selection: all ? { kind: 'filter', filter } : { kind: 'ids', ids: rows.map((r) => r.id) },
+          change,
+        }),
+      (res) => {
+        open(undefined)
+        done(t(change.type === 'delete' ? 'klDeleted' : 'kwUpdated', { count: res.changed }))
       },
     )
   }
-
-  function submitTargetPage() {
-    const parsed = parseTargetPageInput(targetPageText, site.domain)
-    if (!parsed.ok || parsed.value === null) {
-      setTargetPageInvalid(true)
-      return
-    }
-    modify({ type: 'targetPage', targetPage: parsed.value })
-  }
-
-  const effectiveTopic = topicPick || topicText.trim()
-
+  const actions: SelectionAction[] = [
+    {
+      id: 'status',
+      label: t('klBulkStage'),
+      short: t('klStage'),
+      icon: 'done',
+      priority: 0,
+      run: () => open('status'),
+    },
+    {
+      id: 'tag',
+      label: t('klBulkTag'),
+      short: t('klTag'),
+      icon: 'tag',
+      priority: 1,
+      run: () => open('tag'),
+    },
+    {
+      id: 'list',
+      label: t('klBulkList'),
+      short: t('klLists'),
+      icon: 'bookmark',
+      priority: 2,
+      run: () => open('list'),
+    },
+    ...(listed
+      ? [
+          {
+            id: 'unlist',
+            label: t('klBulkListRemove', { list: listed }),
+            short: t('klRemove'),
+            icon: 'close' as const,
+            priority: 4,
+            run: () => apply({ type: 'remove', list: listed }),
+          },
+        ]
+      : []),
+    {
+      id: 'topic',
+      label: t('klBulkTopic'),
+      short: t('klTopic'),
+      icon: 'folder',
+      priority: 3,
+      run: () => open('topic'),
+    },
+    ...(canManage
+      ? [
+          {
+            id: 'delete',
+            label: t('klBulkDelete'),
+            short: t('klDelete'),
+            icon: 'trash' as const,
+            priority: 5,
+            iconOnly: true,
+            run: () => open('delete'),
+          },
+        ]
+      : []),
+  ]
   return (
     <>
-      <div className="selection-bar feature-row split">
-        <div className="feature-row">
-          <strong>
-            {allMatching && totalMatching !== undefined
-              ? t('klSelectedAllMatching', { count: totalMatching.toLocaleString(locale) })
-              : t('kwSelected', { count: rows.length })}
-          </strong>
-          {canEdit && canSelectAllMatching && !allMatching && onSelectAllMatching && totalMatching !== undefined && (
-            <Button variant="ghost" disabled={pending} onClick={onSelectAllMatching}>
-              {t('klSelectAllMatching', { count: totalMatching.toLocaleString(locale) })}
-            </Button>
-          )}
-        </div>
-        <div className="actions">
-          {canEdit && (
-            <>
-              {!allMatching && rows.length <= 100 && (
-                <KeywordOrderButton
-                  status={orders}
-                  rows={rows.flatMap((row) => (row.saved ? [row.saved] : []))}
-                  tracking={tracking}
-                  disabled={pending || !!dialog}
-                />
-              )}
-              <Button disabled={pending} icon="bookmark" onClick={() => openDialog('listAdd')}>
-                {t('kwAddList')}
+      <SelectionBar
+        label={t('klSelection')}
+        count={t('klSelectedCount', { count: n(count) })}
+        extra={
+          <>
+            {!all && total > rows.length && total <= bulkLimit && (
+              <Button variant="link" onClick={selectAll}>
+                {t('klSelectAll', { count: n(total) })}
               </Button>
-              {listIsManual ? (
-                <Button disabled={pending} onClick={() => modify({ type: 'remove', list })}>
-                  {t('kwRemoveList')}
-                </Button>
-              ) : (
-                availableRemove.length > 0 && (
-                  <Button disabled={pending} onClick={() => openDialog('listRemove')}>
-                    {t('klBulkListRemove')}
-                  </Button>
-                )
-              )}
-              <Button disabled={pending} onClick={() => openDialog('topic')}>
-                {t('klBulkTopic')}
-              </Button>
-              <Button disabled={pending} onClick={() => openDialog('targetPage')}>
-                {t('klBulkTargetPage')}
-              </Button>
-              <Button disabled={pending} onClick={() => openDialog('priority')}>
-                {t('klBulkPriority')}
-              </Button>
-              <Button
-                disabled={pending}
-                icon="trend"
-                onClick={() => modify({ type: 'track', enabled: !stop })}
-              >
-                {t(stop ? 'kwStop' : 'kwStartTracking')}
-              </Button>
-              {canDelete && (
-                <Button disabled={pending} icon="trash" onClick={() => openDialog('erase')}>
-                  {t('kwRemove')}
-                </Button>
-              )}
-            </>
-          )}
-          {!allMatching && <ExportKeywords rows={rows} tracking={tracking} selection />}
-          <Button
-            icon="close"
-            variant="ghost"
-            aria-label={t('kwClear')}
-            disabled={pending}
-            onClick={clear}
-          />
-        </div>
-      </div>
-      {dialog && canEdit ? (
+            )}
+            {!all && site.canStart && (
+              <KeywordOrderButton
+                status={orders}
+                rows={rows}
+                tracking={false}
+                disabled={command.pending}
+              />
+            )}
+          </>
+        }
+        measureExtra={
+          <>
+            {!all && total > rows.length && total <= bulkLimit && (
+              <Button variant="link">{t('klSelectAll', { count: n(total) })}</Button>
+            )}
+            {!all && site.canStart && <Button icon="refresh">{t('koRequest')}</Button>}
+          </>
+        }
+        actions={actions}
+        close={clear}
+        closeLabel={t('klSelectionClear')}
+        moreLabel={t('klMore')}
+      />
+      {form && (
         <Dialog
-          title={t(
-            dialog === 'listAdd'
-              ? 'kwAddList'
-              : dialog === 'listRemove'
-                ? 'klBulkListRemove'
-                : dialog === 'topic'
-                  ? 'klBulkTopic'
-                  : dialog === 'targetPage'
-                    ? 'klBulkTargetPage'
-                    : dialog === 'priority'
-                      ? 'klBulkPriority'
-                      : 'kwRemove',
-          )}
+          title={actions.find((a) => a.id === form)?.label ?? ''}
           closeLabel={t('close')}
-          close={() => setDialog(null)}
+          close={() => open(undefined)}
+          dismissible
         >
-          <div className="stack">
-            {dialog === 'listAdd' && (
-              <>
-                {!!availableAdd.length && (
-                  <Select
-                    label={t('kwLists')}
-                    options={[
-                      { value: '', label: t('klCreateList') },
-                      ...availableAdd.map((value) => ({ value, label: value })),
-                    ]}
-                    value={existing}
-                    change={setExisting}
-                  />
-                )}
-                {!existing && (
-                  <Field
-                    type="text"
-                    label={t('kwList')}
-                    value={name}
-                    change={setName}
-                    maxLength={80}
-                  />
-                )}
-              </>
-            )}
-            {dialog === 'listRemove' && (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (form === 'status') apply({ type: 'status', status: stage })
+              if (form === 'tag' && TagName.safeParse(tag.trim()).success)
+                apply(
+                  tagAction === 'tag'
+                    ? { type: 'tag', tag: tag.trim() }
+                    : { type: 'untag', tag: tag.trim() },
+                )
+              if (form === 'list' && ListName.safeParse(target.trim()).success)
+                apply({ type: 'add', list: target.trim() })
+              if (form === 'topic') {
+                const value = topic.trim()
+                if (!value || Description.safeParse(value).success)
+                  apply({ type: 'topic', topic: value || null })
+              }
+              if (form === 'delete') apply({ type: 'delete', confirmed: true })
+            }}
+          >
+            <p className="sub">{t('klAppliesTo', { count: n(count) })}</p>
+            {form === 'status' && (
               <Select
-                label={t('kwList')}
-                options={availableRemove.map((value) => ({ value, label: value }))}
-                value={existing}
-                change={setExisting}
+                label={t('klStage')}
+                value={stage}
+                options={KeywordStatus.options.map((s) => ({ value: s, label: t(stageLabel[s]) }))}
+                change={setStage}
               />
             )}
-            {dialog === 'topic' && (
+            {form === 'tag' && (
               <>
-                {!!topics.length && (
-                  <Select
-                    label={t('kwTopics')}
-                    options={[
-                      { value: '', label: t('klAllTopics') },
-                      ...topics.map((value) => ({ value, label: value })),
-                    ]}
-                    value={topicPick}
-                    change={setTopicPick}
-                  />
-                )}
-                {!topicPick && (
-                  <Field
-                    type="text"
-                    label={t('kwTopic')}
-                    value={topicText}
-                    change={setTopicText}
-                    maxLength={64}
-                  />
-                )}
-              </>
-            )}
-            {dialog === 'targetPage' && (
-              <>
-                <Field
-                  type="text"
-                  label={t('klTargetPage')}
-                  value={targetPageText}
-                  change={(value) => {
-                    setTargetPageText(value)
-                    setTargetPageInvalid(false)
-                  }}
-                  maxLength={1024}
+                <Select
+                  label={t('klTagAction')}
+                  value={tagAction}
+                  options={[
+                    { value: 'tag', label: t('klTagAdd') },
+                    { value: 'untag', label: t('klTagRemove') },
+                  ]}
+                  change={setTagAction}
                 />
-                {targetPageInvalid && (
-                  <span className="feature-error">{t('klInvalidTargetPage')}</span>
-                )}
+                <Choices label={t('klTagName')} value={tag} change={setTag} options={tags} max={40} />
               </>
             )}
-            {dialog === 'priority' && (
-              <Select
-                label={t('klPriority')}
-                value={priorityVal}
-                options={[
-                  { value: 'high', label: t('klPriorityHigh') },
-                  { value: 'medium', label: t('klPriorityMedium') },
-                  { value: 'low', label: t('klPriorityLow') },
-                  { value: '', label: t('klPriorityNone') },
-                ]}
-                change={(v) => setPriorityVal(v === '' ? '' : Priority.parse(v))}
-              />
+            {form === 'list' && (
+              <>
+                <Choices
+                  label={t('klListName')}
+                  value={target}
+                  change={setTarget}
+                  options={manualLists}
+                  max={80}
+                />
+                <p className="sub">{t('klListNewHint')}</p>
+              </>
             )}
-            {dialog === 'erase' && (
-              <p>{t('kwRemoveWarning', { count: effectiveCount, domain: site.domain })}</p>
+            {form === 'topic' && (
+              <>
+                <Choices
+                  label={t('klTopic')}
+                  value={topic}
+                  change={setTopic}
+                  options={topics}
+                  max={120}
+                />
+                <p className="sub">{t('klEmptyClears')}</p>
+              </>
             )}
-            {problem}
+            {form === 'delete' && <p>{t('klDeleteConfirm', { count: n(count) })}</p>}
+            {command.problem}
             <div className="actions end">
-              <Button disabled={pending} onClick={() => setDialog(null)}>
-                {t('cancel')}
+              <Button onClick={() => open(undefined)}>{t('cancel')}</Button>
+              <Button
+                variant="primary"
+                type="submit"
+                icon={form === 'delete' ? 'trash' : 'done'}
+                disabled={command.pending}
+              >
+                {form === 'delete' ? t('klDelete') : t('klApply')}
               </Button>
-              {dialog === 'topic' && (
-                <Button disabled={pending} onClick={() => modify({ type: 'topic', topic: null })}>
-                  {t('klBulkTopicClear')}
-                </Button>
-              )}
-              {dialog === 'targetPage' && (
-                <Button
-                  disabled={pending}
-                  onClick={() => modify({ type: 'targetPage', targetPage: null })}
-                >
-                  {t('klBulkTargetPageClear')}
-                </Button>
-              )}
-              {dialog === 'listAdd' && (
-                <Button
-                  variant="primary"
-                  disabled={pending || !ListName.safeParse(targetList).success}
-                  onClick={() => modify({ type: 'add', list: ListName.parse(targetList) })}
-                >
-                  {t('save')}
-                </Button>
-              )}
-              {dialog === 'listRemove' && (
-                <Button
-                  variant="primary"
-                  disabled={pending || !ListName.safeParse(existing).success}
-                  onClick={() => modify({ type: 'remove', list: ListName.parse(existing) })}
-                >
-                  {t('klBulkListRemove')}
-                </Button>
-              )}
-              {dialog === 'topic' && (
-                <Button
-                  variant="primary"
-                  disabled={pending || !Description.safeParse(effectiveTopic).success}
-                  onClick={() => modify({ type: 'topic', topic: Description.parse(effectiveTopic) })}
-                >
-                  {t('save')}
-                </Button>
-              )}
-              {dialog === 'targetPage' && (
-                <Button variant="primary" disabled={pending} onClick={submitTargetPage}>
-                  {t('save')}
-                </Button>
-              )}
-              {dialog === 'priority' && (
-                <Button
-                  variant="primary"
-                  disabled={pending}
-                  onClick={() => modify({ type: 'priority', priority: priorityVal || null })}
-                >
-                  {t('save')}
-                </Button>
-              )}
-              {dialog === 'erase' && (
-                <Button
-                  variant="primary"
-                  disabled={pending || !canDelete}
-                  onClick={() => modify({ type: 'delete', confirmed: true })}
-                >
-                  {t('kwRemove')}
-                </Button>
-              )}
             </div>
-          </div>
+          </form>
         </Dialog>
-      ) : (
-        problem
       )}
     </>
+  )
+}
+// A text field with the known values as one-click choices.
+function Choices({
+  label,
+  value,
+  change,
+  options,
+  max,
+}: {
+  label: string
+  value: string
+  change: (v: string) => void
+  options: string[]
+  max: number
+}) {
+  return (
+    <div className="stack">
+      <Field type="text" label={label} value={value} maxLength={max} change={change} />
+      {options.length > 0 && (
+        <div className="kl-choices">
+          {options.slice(0, 12).map((option) => (
+            <Button
+              key={option}
+              variant="ghost"
+              aria-pressed={value === option}
+              onClick={() => change(option)}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

@@ -43,7 +43,7 @@ Alle Abfragen nutzen die Auswahl der Keyword-Tabelle (Zeitraum, Filter, Spaltenf
 - **Suchergebnisse**: analysierte und unbekannte Seiten, eigene KI-Zitate und Snippets, Änderungen der Elementtypen zwischen aufeinanderfolgenden Messungen, der Anteil jedes Elementtyps und wer in KI-Übersicht, Snippet und Local Pack erscheint (eigen, fester Wettbewerber, anderer Host, unbekannt).
 - **Messungen**: die Keywords eines Auftrags mit geliefert, fehlend oder ausstehend.
 
-Merkmal-Hosts älter als 400 Tage gehen mit den Ergebniszeilen. Seite 1 behält eine Zeile je Keyword und Datenprofil.
+Merkmal-Hosts älter als 400 Tage gehen mit den Ergebniszeilen. Seite 1 behält eine Zeile je Keyword und Datenprofil. Wechsel der Elementtypen und der rankenden Seite zwischen aufeinanderfolgenden Messungen werden beim Speichern je Keyword und Datensicht festgehalten. Kannibalisierung und Änderungen der Suchergebnisse lesen so nur die Wechsel eines Zeitraums, nicht jede Messung.
 
 ## Exporte
 

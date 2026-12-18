@@ -92,69 +92,66 @@ export function VisitorMeasurements({
     choose(next)
   }
   const vitals = page ? (result?.ok ? result.vitals : null) : data.vitals
+  const chooser = pages.length > 0 && source.fetchedAt && (
+    <>
+      {focus !== undefined ? (
+        <bdi title={page}>{caption}</bdi>
+      ) : (
+        <Select
+          label={t('vvChoosePage')}
+          value={page}
+          change={select}
+          options={[
+            { value: '', label: t('vvAll') },
+            ...pages.map((value) => ({ value, label: value })),
+          ]}
+        />
+      )}
+      {page && (
+        <>
+          <PageRequest
+            key={locale + page}
+            query={{ id: source.id, fetchedAt: source.fetchedAt, page }}
+            receive={receive}
+          />
+          {focus === undefined && (
+            <Button variant="link" onClick={() => select('')}>
+              {t('vvBack')}
+            </Button>
+          )}
+        </>
+      )}
+    </>
+  )
+  const issue = page && result && (
+    <>
+      {!result.ok && result.issue === 'quota' && (
+        <Notice tone="amber" icon="clock" alert title={t('vvBusy')} />
+      )}
+      {!result.ok && result.issue !== 'quota' && result.issue !== 'empty' && (
+        <SourceError issue={result.issue} />
+      )}
+    </>
+  )
+  const none = page && result && (result.ok ? !result.vitals : result.issue === 'empty')
   return (
     <>
-      {pages.length > 0 && source.fetchedAt && (
-        <Panel className="feature-pad stack compact">
-          <div className="feature-row">
-            <strong>{t('vvScope')}</strong>
-            {focus !== undefined ? (
-              <bdi>{caption}</bdi>
-            ) : (
-              <Select
-                label={t('vvChoosePage')}
-                value={page}
-                change={select}
-                options={[
-                  { value: '', label: t('vvAll') },
-                  ...pages.map((value) => ({ value, label: value })),
-                ]}
-              />
-            )}
-            {page && (
-              <>
-                <PageRequest
-                  key={locale + page}
-                  query={{ id: source.id, fetchedAt: source.fetchedAt, page }}
-                  receive={receive}
-                />
-                {focus === undefined && (
-                  <Button variant="link" onClick={() => select('')}>
-                    {t('vvBack')}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-          {caption !== page && (
-            <details className="sub" key={page}>
-              <summary>{t('vvFullPath')}</summary>
-              <bdi>{page}</bdi>
-            </details>
-          )}
-          {page && result && !result.ok && result.issue === 'quota' && (
-            <Notice tone="amber" icon="clock" alert title={t('vvBusy')} />
-          )}
-          {page && result && !result.ok && result.issue !== 'quota' && result.issue !== 'empty' && (
-            <SourceError issue={result.issue} />
-          )}
-          {page && result && (result.ok ? !result.vitals : result.issue === 'empty') && (
-            <p role="status" className="sub">
-              {t('vvPageEmpty')}
-            </p>
-          )}
-        </Panel>
-      )}
+      {issue}
       {vitals ? (
         <VisitorVitals
           key={page}
           page={caption || undefined}
           vitals={vitals}
           period={data.current.period}
+          tools={chooser}
         />
-      ) : !page && supported ? (
-        <Panel title={t('msSpeed')}>
-          <p className="feature-pad sub">{t('auVitNoSamples')}</p>
+      ) : supported || page ? (
+        <Panel title={t('msSpeed')} tools={chooser}>
+          {(none || !page) && (
+            <p className="feature-pad sub" {...(none ? { role: 'status' } : {})}>
+              {t(none ? 'vvPageEmpty' : 'auVitNoSamples')}
+            </p>
+          )}
         </Panel>
       ) : null}
     </>

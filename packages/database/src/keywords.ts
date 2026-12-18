@@ -32,6 +32,19 @@ import {
   Description,
   KeywordStatus,
   TagName,
+  Intent,
+  staleAfter,
+  ListFigures,
+  ListIcon,
+  LookColor,
+  KeywordTag,
+  TagId,
+  tagCatalogLimit,
+  type CreateTagInput,
+  type UpdateTagInput,
+  type KeywordScatterQuery,
+  scatterColumns,
+  scatterRows,
   pageSize,
   normalize,
   type Market,
@@ -251,6 +264,50 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
   return sql`SELECT DISTINCT ON (observed_at / 86400000) observed_at,source,depth,obs
     FROM (${source}) combined ORDER BY observed_at / 86400000 DESC,${newest} LIMIT ${limit}`
 }
+// Whole workspace: metrics and the two newest positions of every keyword are
+// resolved once per statement (cf_metrics, cf_positions) instead of per row,
+// so tables, sums, lists and the matrix scale to many keywords.
+function wholeSet(q: {
+  addresses?: string[] | undefined
+  daily?: boolean | undefined
+  id?: KeywordId | undefined
+}) {
+  return !q.addresses && !q.daily && !q.id
+}
+function recentCtes(
+  s: Scope,
+  q: Pick<Filter, 'since' | 'daily' | 'rankDepth'> & { addresses?: string[]; id?: KeywordId },
+): SQL[] {
+  if (!wholeSet(q)) return []
+  const { since, rankDepth } = q
+  const period = since === undefined ? sql`` : sql`AND observed_at >= ${since}`
+  const exact = rankDepth === undefined ? sql`` : sql`AND depth = ${rankDepth}`
+  return [
+    sql`cf_metrics AS MATERIALIZED (
+ SELECT keyword_id,kind,observed_at,source,value FROM data.keyword_metrics(${s.site},NULL::uuid[]))`,
+    sql`cf_positions AS MATERIALIZED (
+ SELECT keyword_id,(array_agg(obs ORDER BY rn))[1] AS latest,(array_agg(obs ORDER BY rn))[2] AS prior
+ FROM (
+   SELECT keyword_id,obs,row_number() OVER (PARTITION BY keyword_id ORDER BY ${newest}) AS rn
+   FROM (
+     SELECT keyword_id,observed_at,source,${positionProjection} AS obs
+     FROM data.keyword_reading WHERE workspace_id=${s.site} AND kind='serp' ${period} ${exact}
+     UNION ALL
+     SELECT keyword_id,observed_at,source,${compactProjection} AS obs
+     FROM data.keyword_positions(${s.site},NULL::uuid[],${since === undefined ? sql`NULL::bigint` : sql`${since}::bigint`},${rankDepth === undefined ? sql`NULL::integer` : sql`${rankDepth}::integer`},NULL::integer)
+   ) every
+ ) ranked WHERE rn<=2 GROUP BY keyword_id)`,
+  ]
+}
+// Prefix for statements that use recent() without CTEs of their own.
+function withRecent(ctes: SQL[]) {
+  return ctes.length ? sql`WITH ${sql.join(ctes, sql`,`)} ` : sql``
+}
+// Whole-set reads keep tens of thousands of metric rows in memory instead of
+// temporary files and can hash them against the selection.
+async function roomy(tx: Tx) {
+  await tx.execute(sql`SET LOCAL work_mem='64MB'`)
+}
 function recent(
   s: Scope,
   {
@@ -280,9 +337,13 @@ function recent(
     : daily
       ? sql`SELECT observed_at,source,obs FROM (${dailyPositions(positionSeries(s, sql`k.id`, since, rankDepth), 2)}) daily`
       : sql`SELECT observed_at,source,obs FROM (${positionSeries(s, sql`k.id`, since, rankDepth, 2)}) combined ORDER BY ${newest} LIMIT 2`
-  return sql`LEFT JOIN (
- SELECT keyword_id,${readingProjection} AS metrics FROM data.keyword_metrics(${s.site},${sql.param(id ? [id] : null)}::uuid[])
- ) m ON m.keyword_id=k.id
+  const metrics = sql`LEFT JOIN (
+ SELECT keyword_id,kind,source,value,observed_at,${readingProjection} AS metrics FROM data.keyword_metrics(${s.site},${sql.param(id ? [id] : null)}::uuid[])
+ ) m ON m.keyword_id=k.id`
+  if (wholeSet({ addresses, daily, id }))
+    return sql`LEFT JOIN (SELECT keyword_id,kind,source,value,observed_at,${readingProjection} AS metrics FROM cf_metrics) m ON m.keyword_id=k.id
+ LEFT JOIN cf_positions p ON p.keyword_id=k.id`
+  return sql`${metrics}
  LEFT JOIN LATERAL (
  SELECT (array_agg(obs ORDER BY ${newest}))[1] AS latest,(array_agg(obs ORDER BY ${newest}))[2] AS prior
  FROM (${positions}) snapshots
@@ -301,9 +362,18 @@ function parseRow(row: unknown) {
 }
 const latestOrganic = sql`(p.latest->>'organic')::int`
 const priorOrganic = sql`(p.prior->>'organic')::int`
-const volume = sql`(m.metrics#>>'{value,volume}')::bigint`
-const difficulty = sql`(m.metrics#>>'{value,difficulty}')::int`
-const intentCol = sql`m.metrics#>>'{value,intent}'`
+const volume = sql`(m.value->>'volume')::bigint`
+const difficulty = sql`(m.value->>'difficulty')::int`
+const intentCol = sql`m.value->>'intent'`
+const cpcCol = sql`(m.value#>>'{cpc,minor}')::bigint`
+const measuredAt = sql`m.observed_at`
+const staleBefore = sql`((extract(epoch FROM now())*1000)::bigint-${staleAfter})`
+// Newest month against the month before, only for adjacent months with demand.
+const lastMonth = sql`(m.value#>>'{trend,-1,volume}')::numeric`
+const priorMonth = sql`(m.value#>>'{trend,-2,volume}')::numeric`
+const momentum = sql`CASE WHEN ${priorMonth}>0
+  AND (m.value#>>'{trend,-2,month}')::date=((m.value#>>'{trend,-1,month}')::date-interval '1 month')::date
+  THEN round((${lastMonth}-${priorMonth})*100/${priorMonth}) END`
 const priorityScore = sql`CASE k.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 END`
 // Board order: the stage a keyword has reached.
 const statusScore = sql`array_position(ARRAY['backlog','researched','in_progress','published','archived'],k.status)`
@@ -355,6 +425,24 @@ function conditionSql(c: ListCondition): SQL {
     case 'origin':
       if (c.operator === 'in') return sql`k.source=ANY(${sql.param(c.values)}::text[])`
       return sql`NOT (k.source=ANY(${sql.param(c.values)}::text[]))`
+    case 'status':
+      if (c.operator === 'in') return sql`k.status=ANY(${sql.param(c.values)}::text[])`
+      return sql`NOT (k.status=ANY(${sql.param(c.values)}::text[]))`
+    case 'tag':
+      if (c.operator === 'in') return sql`k.tags && ${sql.param(c.values)}::text[]`
+      return sql`NOT (k.tags && ${sql.param(c.values)}::text[])`
+    case 'cpc':
+      return numericSql(cpcCol, c)
+    case 'topic':
+      if (c.operator === 'missing') return sql`k.topic IS NULL`
+      if (c.operator === 'present') return sql`k.topic IS NOT NULL`
+      if (c.operator === 'equals') return sql`lower(k.topic)=lower(${c.value})`
+      if (c.operator === 'contains') return sql`strpos(lower(k.topic),lower(${c.value}))>0`
+      return sql`FALSE`
+    case 'data':
+      if (c.operator === 'missing') return sql`${volume} IS NULL`
+      if (c.operator === 'stale') return sql`(${volume} IS NOT NULL AND ${measuredAt}<${staleBefore})`
+      return sql`(${volume} IS NOT NULL AND ${measuredAt}>=${staleBefore})`
   }
 }
 function rulesClause(rules: ListRules): SQL {
@@ -426,8 +514,13 @@ async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   return sql.join(clauses, sql` AND `)
 }
 export async function library(tx: Tx, s: Scope, q: Filter) {
+  await roomy(tx)
   const filter = await buildFilter(tx, s, q)
   const joins = recent(s, q)
+  const selected = sql`CROSS JOIN LATERAL (SELECT k.cf_value AS value,k.cf_observed AS observed_at,
+      CASE WHEN k.cf_value IS NOT NULL THEN jsonb_build_object('kind',k.cf_kind,'observedAt',k.cf_observed,'source',k.cf_source,
+        'costCents',CASE WHEN k.cf_source='provider' THEN NULL ELSE 0 END,'value',k.cf_value) END AS metrics) m
+    CROSS JOIN LATERAL (SELECT k.cf_latest AS latest,k.cf_prior AS prior) p`
   const dates =
     q.since === undefined
       ? sql``
@@ -442,19 +535,19 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     position: latestOrganic,
     priority: priorityScore,
     changed: sql`k.updated_at`,
-    cpc: sql`(m.metrics#>>'{value,cpc,minor}')::bigint`,
-    competition: sql`(m.metrics#>>'{value,competition}')::int`,
+    cpc: cpcCol,
+    momentum,
+    competition: sql`(m.value->>'competition')::int`,
     intent: intentCol,
     status: statusScore,
     topic: sql`lower(k.topic)`,
     created: sql`k.created_at`,
   }[q.order]
   const size = q.size ?? pageSize
-  const meta =
-    await tx.execute(sql`SELECT count(*)::int AS total,count(*) FILTER(WHERE k.tracked)::int AS tracked,
+  const metaSql = sql`SELECT count(*)::int AS total,count(*) FILTER(WHERE k.tracked)::int AS tracked,
    CASE WHEN count(*)=0 THEN jsonb_array_length(jobs.keyword_history(${s.site},NULL))>0
      OR jobs.has_rank_campaign(${s.site}) ELSE false END AS "hasOrders",
-   count(*) FILTER(WHERE m.metrics#>>'{value,volume}' IS NOT NULL)::int AS "withMetrics",
+   count(*) FILTER(WHERE m.value->>'volume' IS NOT NULL)::int AS "withMetrics",
    count(p.latest)::int AS "withSerp",
    ${dates}
    count(*) FILTER(WHERE ${focuses.top10})::int AS "topTen",
@@ -473,23 +566,16 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
      ) all_lists ORDER BY name LIMIT ${listLimit}
    ) AS lists,
    ARRAY(SELECT DISTINCT topic FROM data.keyword WHERE workspace_id=${s.site} AND topic IS NOT NULL ORDER BY topic LIMIT 500) AS topics,
-   ARRAY(SELECT DISTINCT unnest(tags) AS tag FROM data.keyword WHERE workspace_id=${s.site} ORDER BY tag LIMIT 500) AS tags
- FROM data.keyword k ${joins} WHERE ${filter}`)
-  const { hasOrders, positionPeriod, ...data } = z
-    .strictObject({
-      hasOrders: z.boolean(),
-      total: z.int(),
-      tracked: z.int(),
-      withMetrics: z.int(),
-      withSerp: z.int(),
-      positionPeriod: Library.shape.positionPeriod.nullable(),
-      topTen: z.int(),
-      summary: Library.shape.summary.unwrap(),
-      lists: z.array(ListName),
-      topics: z.array(Description),
-      tags: z.array(TagName),
-    })
-    .parse(meta.rows[0])
+   ARRAY(SELECT DISTINCT unnest(tags) AS tag FROM data.keyword WHERE workspace_id=${s.site} ORDER BY tag LIMIT 500) AS tags,
+   jsonb_build_object(${sql.join(
+     KeywordStatus.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE k.status=${v})`),
+     sql`,`,
+   )}) AS stages,
+   jsonb_build_object(${sql.join(
+     Intent.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE ${intentCol}=${v})`),
+     sql`,`,
+   )},'unknown',count(*) FILTER(WHERE ${intentCol} IS NULL)) AS intents
+ FROM sel k ${selected}`
   const readings = rankReadings(s, q.since, q.rankDepth)
   const positions = positionSeries(s, sql`k.id`, q.since, q.rankDepth)
   // Group before limiting so repeated measurements never displace a previous UTC day.
@@ -508,17 +594,66 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
         FROM data.keyword_metrics(${s.site},ARRAY[k.id],true) ORDER BY ${newest} LIMIT 24) AS "rankVolumes"`
     : sql`,coalesce((SELECT jsonb_agg(obs ORDER BY ${newest})
       FROM (SELECT observed_at,source,obs FROM (${positionSeries(s, sql`k.id`, q.since, q.rankDepth, 12)}) combined ORDER BY ${newest} LIMIT 12) latest),'[]') AS history`
-  const rows = await tx.execute(sql`SELECT ${projection}${history}${tracking}
-    FROM data.keyword k ${joins} WHERE ${filter}
- ORDER BY ${order} ${q.desc ? sql`DESC` : sql`ASC`} NULLS LAST,k.id LIMIT ${size} OFFSET ${(q.page - 1) * size}`)
+  // One statement: the selection, its metrics and positions are resolved once
+  // for figures, demand and the page.
+  const direction = q.desc ? sql`DESC` : sql`ASC`
+  const statement =
+    await tx.execute(sql`WITH ${sql.join([...recentCtes(s, q), sql`sel AS MATERIALIZED (`], sql`,`)}
+    SELECT k.*,m.value AS cf_value,m.observed_at AS cf_observed,m.kind AS cf_kind,m.source AS cf_source,
+      p.latest AS cf_latest,p.prior AS cf_prior
+    FROM data.keyword k ${joins} WHERE ${filter})
+  SELECT (SELECT to_jsonb(x) FROM (${metaSql}) x) AS meta,
+    (SELECT coalesce(jsonb_agg(d ORDER BY d.month),'[]') FROM (
+      SELECT t->>'month' AS month,sum((t->>'volume')::bigint)::bigint AS volume,count(*)::int AS counted
+      FROM sel k ${selected} CROSS JOIN LATERAL jsonb_array_elements(coalesce(m.value->'trend','[]')) t
+      GROUP BY 1 ORDER BY 1 DESC LIMIT 12) d) AS demand,
+    (SELECT coalesce(jsonb_agg(r ORDER BY r.cf_rank),'[]') FROM (
+      SELECT ${projection}${history}${tracking},k.cf_rank FROM (
+        SELECT k.*,row_number() OVER () AS cf_rank FROM (
+          SELECT k.* FROM sel k ${selected}
+          ORDER BY ${order} ${direction} NULLS LAST,k.id LIMIT ${size} OFFSET ${(q.page - 1) * size}) k
+      ) k ${selected}) r) AS items`)
+  const result = z
+    .object({
+      meta: z.unknown(),
+      demand: z.array(z.unknown()),
+      items: z.array(z.record(z.string(), z.unknown())),
+    })
+    .parse(statement.rows[0])
+  const { hasOrders, positionPeriod, ...data } = z
+    .strictObject({
+      hasOrders: z.boolean(),
+      total: z.int(),
+      tracked: z.int(),
+      withMetrics: z.int(),
+      withSerp: z.int(),
+      positionPeriod: Library.shape.positionPeriod.nullable(),
+      topTen: z.int(),
+      summary: Library.shape.summary.unwrap(),
+      lists: z.array(ListName),
+      topics: z.array(Description),
+      tags: z.array(TagName),
+      stages: Library.shape.stages.unwrap(),
+      intents: Library.shape.intents.unwrap(),
+    })
+    .parse(result.meta)
+  // Twelve newest months that keywords of the selection report.
+  const demand = z
+    .array(z.strictObject({ month: z.string(), volume: z.coerce.number(), counted: z.int() }))
+    .parse(result.demand)
   return {
     workspaceId: s.site,
     revision: s.revision,
     ...data,
     ...(positionPeriod ? { positionPeriod } : {}),
     ...(hasOrders ? { hasOrders: true } : {}),
+    demand,
     page: q.page,
-    items: rows.rows.map(parseRow),
+    items: result.items.map((row) => {
+      const rest: Record<string, unknown> = { ...row }
+      delete rest.cf_rank
+      return parseRow(rest)
+    }),
     costCents: 0 as const,
   }
 }
@@ -630,57 +765,95 @@ const listRow = z.strictObject({
   name: ListName,
   mode: z.enum(['manual', 'smart']),
   rules: ListRules.nullable(),
+  color: LookColor,
+  icon: ListIcon,
   createdAt: z.coerce.number(),
   updatedAt: z.coerce.number(),
 })
-async function countSmartLists(tx: Tx, s: Scope, smarts: z.infer<typeof listRow>[]) {
-  const counts = new Map<ListId, number>()
-  for (let i = 0; i < smarts.length; i += 50) {
-    const batch = smarts.slice(i, i + 50)
-    const selects = batch.map((item, idx) =>
-      item.rules
-        ? sql`count(*) FILTER (WHERE ${rulesClause(item.rules)})::int AS ${sql.raw(`c${idx}`)}`
-        : sql`0::int AS ${sql.raw(`c${idx}`)}`,
-    )
-    const result = await tx.execute(
-      sql`SELECT ${sql.join(selects, sql`, `)} FROM data.keyword k ${recent(s, {})} WHERE k.workspace_id=${s.site}`,
-    )
-    const row = z.record(z.string(), z.coerce.number().int().nonnegative()).parse(result.rows[0] ?? {})
-    batch.forEach((item, idx) => {
-      counts.set(item.id, row[`c${idx}`] ?? 0)
-    })
-  }
-  return counts
+// Count, coverage and sums of the keywords matching one condition.
+function figureColumns(condition: SQL, n: number) {
+  const c = (name: string) => sql.raw(name + n)
+  return sql`count(*) FILTER (WHERE ${condition})::int AS ${c('n')},
+    count(${volume}) FILTER (WHERE ${condition})::int AS ${c('w')},
+    coalesce(sum(${volume}) FILTER (WHERE ${condition}),0)::bigint AS ${c('v')},
+    round(avg(${difficulty}) FILTER (WHERE ${condition}),1)::float8 AS ${c('d')},
+    count(*) FILTER (WHERE ${condition} AND ${focuses.top10})::int AS ${c('t')}`
 }
-async function manualCounts(tx: Tx, s: Scope) {
-  const result = await tx.execute(
-    sql`SELECT l.name, count(*)::int AS cnt FROM data.keyword k CROSS JOIN LATERAL unnest(k.lists) AS l(name) WHERE k.workspace_id=${s.site} GROUP BY l.name`,
-  )
-  const counts = new Map<string, number>()
-  for (const row of result.rows) {
-    const parsed = z.strictObject({ name: ListName, cnt: z.int().nonnegative() }).parse(row)
-    counts.set(parsed.name, parsed.cnt)
+const figureRow = z.record(z.string(), z.coerce.number().nullable())
+function readFigures(row: z.infer<typeof figureRow>, n: number) {
+  return {
+    count: row['n' + n] ?? 0,
+    figures: ListFigures.parse({
+      withVolume: row['w' + n] ?? 0,
+      volume: row['v' + n] ?? 0,
+      difficulty: row['d' + n] ?? null,
+      topTen: row['t' + n] ?? 0,
+    }),
   }
-  return counts
+}
+// Figures of up to 50 conditions in one pass over the workspace.
+async function figuresOf(tx: Tx, s: Scope, conditions: SQL[]) {
+  const out: ReturnType<typeof readFigures>[] = []
+  for (let i = 0; i < conditions.length; i += 50) {
+    const batch = conditions.slice(i, i + 50)
+    const result = await tx.execute(
+      sql`${withRecent(recentCtes(s, {}))}SELECT ${sql.join(
+        batch.map((condition, n) => figureColumns(condition, n)),
+        sql`, `,
+      )} FROM data.keyword k ${recent(s, {})} WHERE k.workspace_id=${s.site}`,
+    )
+    const row = figureRow.parse(result.rows[0] ?? {})
+    batch.forEach((_, n) => out.push(readFigures(row, n)))
+  }
+  return out
 }
 async function projectLists(tx: Tx, s: Scope, items: z.infer<typeof listRow>[]) {
-  const smarts = items.filter((item) => item.mode === 'smart')
-  const [manual, smart] = await Promise.all([
-    items.some((item) => item.mode === 'manual')
-      ? manualCounts(tx, s)
-      : Promise.resolve(new Map<string, number>()),
-    countSmartLists(tx, s, smarts),
-  ])
-  return items.map((item) =>
-    KeywordList.parse({
-      ...item,
-      count: item.mode === 'smart' ? (smart.get(item.id) ?? 0) : (manual.get(item.name) ?? 0),
-    }),
+  const figures = await figuresOf(
+    tx,
+    s,
+    items.map((item) =>
+      item.mode === 'smart' && item.rules ? rulesClause(item.rules) : sql`${item.name}=ANY(k.lists)`,
+    ),
   )
+  return items.map((item, i) => KeywordList.parse({ ...item, ...figures[i] }))
+}
+// Count, figures and the ten largest matches of rules not yet saved.
+export async function previewList(tx: Tx, s: Scope, rules: ListRules) {
+  await roomy(tx)
+  const condition = rulesClause(rules)
+  const joins = recent(s, {})
+  const result =
+    await tx.execute(sql`${withRecent(recentCtes(s, {}))}SELECT ${figureColumns(condition, 0)},
+    (SELECT coalesce(jsonb_agg(top),'[]') FROM (
+      SELECT k.id,k.phrase,${volume} AS volume,${difficulty} AS difficulty
+      FROM data.keyword k ${joins} WHERE k.workspace_id=${s.site} AND ${condition}
+      ORDER BY ${volume} DESC NULLS LAST,k.normalized LIMIT 10) top) AS items
+    FROM data.keyword k ${joins} WHERE k.workspace_id=${s.site}`)
+  const { items, ...figureValues } = z
+    .object({ items: z.array(z.unknown()) })
+    .catchall(z.coerce.number().nullable())
+    .parse(result.rows[0])
+  const { count, figures } = readFigures(figureValues, 0)
+  return {
+    workspaceId: s.site,
+    count,
+    figures,
+    items: z
+      .array(
+        z.strictObject({
+          id: KeywordId,
+          phrase: z.string(),
+          volume: z.coerce.number().nullable(),
+          difficulty: z.coerce.number().nullable(),
+        }),
+      )
+      .parse(items),
+  }
 }
 export async function lists(tx: Tx, s: Scope) {
+  await roomy(tx)
   const res = await tx.execute(
-    sql`SELECT id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt" FROM data.keyword_list WHERE workspace_id=${s.site} ORDER BY lower(name),name LIMIT ${listLimit}`,
+    sql`SELECT id,name,mode,rules,color,icon,created_at AS "createdAt",updated_at AS "updatedAt" FROM data.keyword_list WHERE workspace_id=${s.site} ORDER BY lower(name),name LIMIT ${listLimit}`,
   )
   return projectLists(
     tx,
@@ -713,10 +886,10 @@ export async function createList(tx: Tx, s: Scope, input: CreateListInput, now: 
   if (z.int().parse(totalRes.rows[0]?.n) >= listLimit) return { status: 'limit_reached' as const }
   const rulesJson = input.mode === 'smart' ? JSON.stringify(input.rules) : null
   const inserted = await tx.execute(
-    sql`INSERT INTO data.keyword_list(workspace_id,name,mode,rules,created_at,updated_at)
-      VALUES(${s.site},${input.name},${input.mode},${rulesJson}::jsonb,${now},${now})
+    sql`INSERT INTO data.keyword_list(workspace_id,name,mode,rules,color,icon,created_at,updated_at)
+      VALUES(${s.site},${input.name},${input.mode},${rulesJson}::jsonb,${input.color ?? 'teal'},${input.icon ?? 'list'},${now},${now})
       ON CONFLICT (workspace_id,name) DO NOTHING
-      RETURNING id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"`,
+      RETURNING id,name,mode,rules,color,icon,created_at AS "createdAt",updated_at AS "updatedAt"`,
   )
   if (inserted.rows.length === 0) return { status: 'conflict' as const }
   const [list] = await projectLists(tx, s, [listRow.parse(inserted.rows[0])])
@@ -725,7 +898,7 @@ export async function createList(tx: Tx, s: Scope, input: CreateListInput, now: 
 export async function updateList(tx: Tx, s: Scope, id: ListId, input: UpdateListInput, now: number) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
   const found = await tx.execute(
-    sql`SELECT id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"
+    sql`SELECT id,name,mode,rules,color,icon,created_at AS "createdAt",updated_at AS "updatedAt"
       FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} FOR UPDATE`,
   )
   const raw = found.rows[0]
@@ -743,9 +916,10 @@ export async function updateList(tx: Tx, s: Scope, id: ListId, input: UpdateList
   const updated = await tx.execute(
     sql`UPDATE data.keyword_list
       SET name=${nextName},rules=${nextRules ? JSON.stringify(nextRules) : null}::jsonb,
+          color=${input.color ?? existingRow.color},icon=${input.icon ?? existingRow.icon},
           updated_at=greatest(created_at,${now})
       WHERE workspace_id=${s.site} AND id=${id}
-      RETURNING id,name,mode,rules,created_at AS "createdAt",updated_at AS "updatedAt"`,
+      RETURNING id,name,mode,rules,color,icon,created_at AS "createdAt",updated_at AS "updatedAt"`,
   )
   if (existingRow.mode === 'manual' && nextName !== existingRow.name) {
     await tx.execute(
@@ -809,12 +983,13 @@ export async function bulkSelect(
   const filter = await buildFilter(tx, s, selection.filter)
   const joins = recent(s, selection.filter)
   const res = await tx.execute(
-    sql`SELECT ${keywordProjection} FROM data.keyword k ${joins} WHERE ${filter} ORDER BY k.id LIMIT ${bulkLimit + 1}`,
+    sql`${withRecent(recentCtes(s, selection.filter))}SELECT ${keywordProjection} FROM data.keyword k ${joins} WHERE ${filter} ORDER BY k.id LIMIT ${bulkLimit + 1}`,
   )
   if (res.rows.length > bulkLimit) return { status: 'limit_reached' as const }
   return { status: 'ok' as const, rows: res.rows.map(parseKeyword) }
 }
 export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
+  await roomy(tx)
   const columns =
     query.axis === 'intent'
       ? ['informational', 'navigational', 'commercial', 'transactional', 'unknown']
@@ -835,14 +1010,8 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
         END`
   const filter = await buildFilter(tx, s, query.filter)
   const joins = recent(s, query.filter)
-  const totalRes = await tx.execute(
-    sql`SELECT count(*)::int AS total,coalesce(sum(${volume}),0)::bigint AS volume FROM data.keyword k ${joins} WHERE ${filter}`,
-  )
-  const totals = z
-    .strictObject({ total: z.int().nonnegative(), volume: z.coerce.number().int().nonnegative() })
-    .parse(totalRes.rows[0])
   const grouped = await tx.execute(sql`
-    WITH base AS (
+    WITH ${sql.join([...recentCtes(s, query.filter), sql`base AS MATERIALIZED (`], sql`,`)}
       SELECT k.topic,(${bucket}) AS bucket,coalesce(${volume},0)::bigint AS vol
       FROM data.keyword k ${joins} WHERE ${filter}
     ),
@@ -853,13 +1022,16 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
     SELECT topic,
       sum(cnt)::int AS total,
       sum(vol)::bigint AS volume,
-      jsonb_agg(jsonb_build_object('column',bucket,'count',cnt,'volume',vol)) AS cells
+      jsonb_agg(jsonb_build_object('column',bucket,'count',cnt,'volume',vol)) AS cells,
+      (SELECT count(*) FROM base)::int AS all_total,(SELECT coalesce(sum(vol),0) FROM base)::bigint AS all_volume
     FROM agg
     GROUP BY topic
     ORDER BY topic IS NULL ASC,lower(topic) ASC
     LIMIT 200
   `)
   const rawRow = z.strictObject({
+    all_total: z.int(),
+    all_volume: z.coerce.number(),
     topic: Description.nullable(),
     total: z.int().nonnegative(),
     volume: z.coerce.number().int().nonnegative(),
@@ -885,8 +1057,8 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
     workspaceId: s.site,
     axis: query.axis,
     columns,
-    total: totals.total,
-    volume: totals.volume,
+    total: grouped.rows.length ? rawRow.parse(grouped.rows[0]).all_total : 0,
+    volume: grouped.rows.length ? rawRow.parse(grouped.rows[0]).all_volume : 0,
     rows,
   }
 }
@@ -945,4 +1117,258 @@ export async function deleteSavedView(tx: Tx, s: Scope, id: SavedViewId) {
     sql`DELETE FROM data.keyword_saved_view WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
   )
   return deleted.rows.length === 1
+}
+
+const tagRow = z.strictObject({
+  id: TagId,
+  name: TagName,
+  color: LookColor,
+  count: z.coerce.number().int().nonnegative(),
+})
+const tagSelect = sql`t.id,t.name,t.color`
+async function tagCounts(tx: Tx, s: Scope, names: string[] | null) {
+  const res =
+    await tx.execute(sql`SELECT tag,count(*)::int AS n FROM data.keyword k CROSS JOIN LATERAL unnest(k.tags) tag
+    WHERE k.workspace_id=${s.site} AND k.tags<>'{}' ${names ? sql`AND tag=ANY(${sql.param(names)}::text[])` : sql``}
+    GROUP BY tag`)
+  return new Map(res.rows.map((row) => [String(row.tag), Number(row.n)]))
+}
+export async function tags(tx: Tx, s: Scope) {
+  const res = await tx.execute(
+    sql`SELECT ${tagSelect} FROM data.keyword_tag t WHERE t.workspace_id=${s.site} ORDER BY lower(t.name),t.name LIMIT ${tagCatalogLimit}`,
+  )
+  const counts = await tagCounts(tx, s, null)
+  return res.rows.map((row) =>
+    KeywordTag.parse(tagRow.parse({ ...row, count: counts.get(String(row.name)) ?? 0 })),
+  )
+}
+async function tagLock(tx: Tx, s: Scope) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-tag:' + s.site}, 0))`)
+}
+// Tags given to keywords join the catalog with the neutral color.
+export async function ensureTags(tx: Tx, s: Scope, names: string[], now: number) {
+  if (!names.length) return 'ok' as const
+  await tagLock(tx, s)
+  await tx.execute(sql`INSERT INTO data.keyword_tag(workspace_id,name,color,created_at,updated_at)
+    SELECT ${s.site},n,'slate',${now},${now} FROM unnest(${sql.param(names)}::text[]) n
+    ON CONFLICT (workspace_id,name) DO NOTHING`)
+  const total = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.keyword_tag WHERE workspace_id=${s.site}`,
+  )
+  return z.int().parse(total.rows[0]?.n) > tagCatalogLimit ? ('limit_reached' as const) : ('ok' as const)
+}
+async function readTag(tx: Tx, s: Scope, id: TagId) {
+  const res = await tx.execute(
+    sql`SELECT ${tagSelect} FROM data.keyword_tag t WHERE t.workspace_id=${s.site} AND t.id=${id}`,
+  )
+  const row = res.rows[0]
+  if (!row) return undefined
+  const counts = await tagCounts(tx, s, [String(row.name)])
+  return KeywordTag.parse(tagRow.parse({ ...row, count: counts.get(String(row.name)) ?? 0 }))
+}
+export async function createTag(tx: Tx, s: Scope, input: CreateTagInput, now: number) {
+  await tagLock(tx, s)
+  const total = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.keyword_tag WHERE workspace_id=${s.site}`,
+  )
+  if (z.int().parse(total.rows[0]?.n) >= tagCatalogLimit) return { status: 'limit_reached' as const }
+  const inserted =
+    await tx.execute(sql`INSERT INTO data.keyword_tag(workspace_id,name,color,created_at,updated_at)
+    VALUES(${s.site},${input.name},${input.color},${now},${now})
+    ON CONFLICT (workspace_id,name) DO NOTHING RETURNING id`)
+  const id = inserted.rows[0]?.id
+  if (!id) return { status: 'conflict' as const }
+  return { status: 'ok' as const, tag: (await readTag(tx, s, TagId.parse(id)))! }
+}
+export async function updateTag(tx: Tx, s: Scope, id: TagId, input: UpdateTagInput, now: number) {
+  await tagLock(tx, s)
+  const current = await readTag(tx, s, id)
+  if (!current) return { status: 'not_found' as const }
+  const name = input.name ?? current.name
+  if (name !== current.name) {
+    const clash = await tx.execute(
+      sql`SELECT 1 FROM data.keyword_tag WHERE workspace_id=${s.site} AND name=${name} AND id<>${id}`,
+    )
+    if (clash.rows.length) return { status: 'conflict' as const }
+    // A keyword that already carries the new name keeps it once.
+    await tx.execute(sql`UPDATE data.keyword
+      SET tags=ARRAY(SELECT x FROM unnest(array_replace(tags,${current.name},${name})) WITH ORDINALITY AS t(x,ord)
+        GROUP BY x ORDER BY min(ord)),
+        updated_at=greatest(updated_at,${now}),version=version+1
+      WHERE workspace_id=${s.site} AND tags @> ARRAY[${current.name}]::text[]`)
+  }
+  await tx.execute(sql`UPDATE data.keyword_tag SET name=${name},color=${input.color ?? current.color},
+    updated_at=greatest(created_at,${now}) WHERE workspace_id=${s.site} AND id=${id}`)
+  return { status: 'ok' as const, tag: (await readTag(tx, s, id))! }
+}
+export async function deleteTag(tx: Tx, s: Scope, id: TagId, now: number) {
+  await tagLock(tx, s)
+  const current = await readTag(tx, s, id)
+  if (!current) return false
+  await tx.execute(sql`UPDATE data.keyword SET tags=array_remove(tags,${current.name}),
+    updated_at=greatest(updated_at,${now}),version=version+1
+    WHERE workspace_id=${s.site} AND tags @> ARRAY[${current.name}]::text[]`)
+  const deleted = await tx.execute(
+    sql`DELETE FROM data.keyword_tag WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
+  )
+  return deleted.rows.length === 1
+}
+
+// Keywords with volume and difficulty folded into a grid. Difficulty columns
+// cover the used range, volume rows a log scale between smallest and largest.
+export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
+  await roomy(tx)
+  const filter = await buildFilter(tx, s, q.filter)
+  const joins = recent(s, q.filter)
+  const lead = q.color === 'intent' ? sql`coalesce(${intentCol},'unknown')` : sql`k.status`
+  // One statement: the selection, its range and medians, the grid and the quadrants.
+  const statement = await tx.execute(sql`WITH ${sql.join(
+    [
+      ...recentCtes(s, q.filter),
+      sql`b AS MATERIALIZED (SELECT k.phrase,${volume} AS v,${difficulty} AS d,${lead} AS c
+        FROM data.keyword k ${joins} WHERE ${filter})`,
+    ],
+    sql`,`,
+  )},
+  raw AS (SELECT count(*)::int AS total,count(v) FILTER (WHERE d IS NOT NULL)::int AS plotted,
+    min(d) FILTER (WHERE v IS NOT NULL)::int AS dmin,max(d) FILTER (WHERE v IS NOT NULL)::int AS dmax,
+    min(v) FILTER (WHERE d IS NOT NULL)::float8 AS vmin,max(v) FILTER (WHERE d IS NOT NULL)::float8 AS vmax,
+    round(percentile_cont(0.5) WITHIN GROUP (ORDER BY v) FILTER (WHERE d IS NOT NULL))::bigint AS mv,
+    round(percentile_cont(0.5) WITHIN GROUP (ORDER BY d) FILTER (WHERE v IS NOT NULL))::int AS md FROM b),
+  lo AS (SELECT raw.*,greatest(0,floor(dmin/5.0)*5)::int AS dfrom,greatest(1,vmin) AS vlow FROM raw),
+  hi AS (SELECT lo.*,least(100,greatest(dfrom+5,ceil((dmax+1)/5.0)*5))::int AS dto,greatest(vlow*10,vmax+1) AS vhigh FROM lo),
+  st AS (SELECT hi.*,greatest(1,ceil((dto-dfrom)/${scatterColumns}::numeric))::int AS dstep,ln(vhigh)-ln(vlow) AS span FROM hi),
+  g AS (SELECT b.*,
+      least(ceil((st.dto-st.dfrom)::numeric/st.dstep)::int-1,greatest(0,floor((d-st.dfrom)::float8/st.dstep)))::int AS x,
+      least(${scatterRows - 1},greatest(0,floor((ln(greatest(v,1))-ln(st.vlow))/st.span*${scatterRows})))::int AS y,
+      v>=st.mv AS large,d<st.md AS easy
+    FROM b,st WHERE v IS NOT NULL AND d IS NOT NULL)
+  SELECT (SELECT to_jsonb(raw) FROM raw) AS stats,
+    (SELECT coalesce(jsonb_agg(cell ORDER BY cell.y,cell.x),'[]') FROM (
+      SELECT x,y,count(*)::int AS count,mode() WITHIN GROUP (ORDER BY c) AS lead,
+        (array_agg(phrase ORDER BY v DESC,phrase))[1:3] AS samples FROM g GROUP BY x,y) cell) AS cells,
+    (SELECT jsonb_build_object('quick',count(*) FILTER (WHERE large AND easy),'big',count(*) FILTER (WHERE large AND NOT easy),
+      'niche',count(*) FILTER (WHERE NOT large AND easy),'hold',count(*) FILTER (WHERE NOT large AND NOT easy)) FROM g) AS quadrants`)
+  const result = z
+    .object({ stats: z.unknown(), cells: z.unknown(), quadrants: z.unknown() })
+    .parse(statement.rows[0])
+  const stats = z
+    .strictObject({
+      total: z.int(),
+      plotted: z.int(),
+      dmin: z.int().nullable(),
+      dmax: z.int().nullable(),
+      vmin: z.number().nullable(),
+      vmax: z.number().nullable(),
+      mv: z.coerce.number().nullable(),
+      md: z.int().nullable(),
+    })
+    .parse(result.stats)
+  const empty = { quick: 0, big: 0, niche: 0, hold: 0 }
+  if (
+    !stats.plotted ||
+    stats.dmin === null ||
+    stats.dmax === null ||
+    stats.vmin === null ||
+    stats.vmax === null
+  )
+    return {
+      workspaceId: s.site,
+      color: q.color,
+      total: stats.total,
+      plotted: 0,
+      median: null,
+      difficulty: [],
+      volume: [],
+      cells: [],
+      quadrants: empty,
+    }
+  // Same edges as computed in the statement.
+  const from = Math.max(0, Math.floor(stats.dmin / 5) * 5)
+  const to = Math.min(100, Math.max(from + 5, Math.ceil((stats.dmax + 1) / 5) * 5))
+  const step = Math.max(1, Math.ceil((to - from) / scatterColumns))
+  const columns = Math.ceil((to - from) / step)
+  const low = Math.max(1, stats.vmin)
+  const high = Math.max(low * 10, stats.vmax + 1)
+  const span = Math.log(high) - Math.log(low)
+  const mv = stats.mv ?? 0
+  const md = stats.md ?? 0
+  return {
+    workspaceId: s.site,
+    color: q.color,
+    total: stats.total,
+    plotted: stats.plotted,
+    median: { volume: mv, difficulty: md },
+    difficulty: Array.from({ length: columns + 1 }, (_, i) => Math.min(100, from + i * step)),
+    volume: Array.from({ length: scatterRows + 1 }, (_, i) =>
+      Math.round(Math.exp(Math.log(low) + (span * i) / scatterRows)),
+    ),
+    cells: z
+      .array(
+        z.strictObject({
+          x: z.int(),
+          y: z.int(),
+          count: z.int(),
+          lead: z.string(),
+          samples: z.array(z.string()),
+        }),
+      )
+      .parse(result.cells),
+    quadrants: z
+      .strictObject({ quick: z.int(), big: z.int(), niche: z.int(), hold: z.int() })
+      .parse(result.quadrants),
+  }
+}
+
+// Page-1 movement per URL against the measurement before, and how often each
+// host of that page ranks for the workspace's keywords in the last 30 days.
+export async function serpMoves(tx: Tx, s: Scope, id: KeywordId) {
+  const points = await tx.execute(sql`SELECT day,profile,observed_at FROM data.rank_point
+    WHERE workspace_id=${s.site} AND keyword_id=${id} ORDER BY day DESC,observed_at DESC LIMIT 1`)
+  const latest = z
+    .object({ day: z.int(), profile: z.string(), observed_at: z.coerce.number() })
+    .optional()
+    .parse(points.rows[0])
+  if (!latest) return { measuredAt: null, previousAt: null, urls: [], hosts: [] }
+  const before = await tx.execute(sql`SELECT day,observed_at FROM data.rank_point
+    WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day<${latest.day}
+    ORDER BY day DESC LIMIT 1`)
+  const prior = z
+    .object({ day: z.int(), observed_at: z.coerce.number() })
+    .optional()
+    .parse(before.rows[0])
+  const urls = prior
+    ? await tx.execute(sql`SELECT url,min(organic)::int AS previous FROM data.rank_hit
+        WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day=${prior.day}
+          AND organic IS NOT NULL GROUP BY url LIMIT 100`)
+    : { rows: [] }
+  const hosts = await tx.execute(sql`WITH page AS (
+      SELECT DISTINCT host FROM data.rank_hit
+      WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day=${latest.day}
+        AND organic IS NOT NULL AND organic<=10
+    ), newest AS (
+      SELECT DISTINCT ON (keyword_id) keyword_id,day,profile FROM data.rank_point
+      WHERE workspace_id=${s.site} AND day>=${latest.day - 30} ORDER BY keyword_id,day DESC
+    )
+    SELECT h.host,count(DISTINCT h.keyword_id)::int AS keywords,
+      count(DISTINCT h.keyword_id) FILTER (WHERE h.organic<=10)::int AS "topTen",
+      round(avg(h.organic),1)::float8 AS average
+    FROM page JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.host=page.host AND h.organic IS NOT NULL
+    JOIN newest n ON n.keyword_id=h.keyword_id AND n.day=h.day AND n.profile=h.profile
+    GROUP BY h.host LIMIT 100`)
+  return {
+    measuredAt: latest.observed_at,
+    previousAt: prior?.observed_at ?? null,
+    urls: z.array(z.object({ url: z.string(), previous: z.int().nullable() })).parse(urls.rows),
+    hosts: z
+      .array(
+        z.object({
+          host: z.string(),
+          keywords: z.int(),
+          topTen: z.int(),
+          average: z.number().nullable(),
+        }),
+      )
+      .parse(hosts.rows),
+  }
 }

@@ -39,6 +39,7 @@ import {
   readDelta,
   readMany,
   resetFilters,
+  sizeAddress,
 } from './rankings-data.ts'
 import { rangeAddress, readRange } from './keyword-discovery-view.ts'
 import type { Label } from './messages.ts'
@@ -129,6 +130,7 @@ export function RankingsTable({
   full = false,
   layout,
   body,
+  fit,
 }: {
   table: RankingTable
   counts: Partial<Record<'top10' | 'up' | 'down' | 'new' | 'lost', number>>
@@ -154,6 +156,8 @@ export function RankingsTable({
   layout?: { value: Layout; change: (next: Layout) => void } | undefined
   // Replaces the table rows (heatmap, scatter). Null hides the pager too.
   body?: { content: ReactNode; paged: boolean } | undefined
+  // The card that fills the window with its rows.
+  fit?: ((node: HTMLElement | null) => void) | undefined
 }) {
   const { t, locale, search, go, path, site } = usePage()
   const rows = table.items
@@ -367,15 +371,12 @@ export function RankingsTable({
     { id: 'top10', label: t('rkTop10'), count: counts.top10 },
     { id: 'up', label: t('rkWinners'), count: counts.up, tone: 'teal' },
     { id: 'down', label: t('rkLosers'), count: counts.down, tone: 'red' },
-    { id: 'new', label: t('rkNewPlural'), count: counts.new, tone: 'blue' },
-    { id: 'lost', label: t('rkLostPlural'), count: counts.lost, tone: 'red' },
-    { id: 'flagged', label: t('rkFlagged'), count: table.flaggedCount, tone: 'amber' },
   ]
-  const { fields, values, change } = filterSetup(table, lists, search, t, (patch) => set(patch))
+  const { fields, values, change } = filterSetup(table, lists, search, t, (patch) => set(patch), counts)
   const filtered = narrowed(search)
   const selected = selection.size
   return (
-    <section className="panel rk-table-panel">
+    <section className="panel rk-table-panel" ref={fit}>
       <TableFilters
         lead={<KeywordSearch />}
         end={
@@ -386,59 +387,33 @@ export function RankingsTable({
                 value={layout.value}
                 change={layout.change}
                 options={[
-                  { value: 'table', label: t('rkLayoutTable') },
-                  { value: 'heatmap', label: t('rkLayoutHeatmap') },
-                  { value: 'scatter', label: t('rkLayoutScatter') },
+                  { value: 'table', label: t('rkLayoutTable'), icon: 'rows' },
+                  { value: 'heatmap', label: t('rkLayoutHeatmap'), icon: 'grid' },
+                  { value: 'scatter', label: t('rkLayoutScatter'), icon: 'chart' },
                 ]}
               />
             )}
-            <Button icon="download" onClick={exportCsv}>
-              {t('kdCsv')}
-            </Button>
+            <Button
+              icon="download"
+              className="icon-only"
+              aria-label={t('kdCsv')}
+              title={t('kdCsv')}
+              onClick={exportCsv}
+            />
           </>
         }
         quick={quick}
         quickValue={search.rkShow ?? 'all'}
         quickChange={(id) =>
-          set({
-            rkShow:
-              id === 'top10' ||
-              id === 'up' ||
-              id === 'down' ||
-              id === 'new' ||
-              id === 'lost' ||
-              id === 'flagged'
-                ? id
-                : undefined,
-          })
+          set({ rkShow: id === 'top10' || id === 'up' || id === 'down' ? id : undefined })
         }
+        compact
         fields={fields}
         values={values}
         change={change}
         total={filtered ? table.total : undefined}
         views={views}
-        text={{
-          label: t('kdFilters'),
-          quick: t('rkQuick'),
-          filter: t('rkFilter'),
-          apply: t('rkApply'),
-          reset: t('kdReset'),
-          removeAll: t('rkRemoveAll'),
-          remove: (tag) => t('rkRemoveTag', { tag }),
-          matches: (count) => t('rkMatches', { count }),
-          contains: t('rkContains'),
-          excludes: t('rkExcludes'),
-          from: t('rkFrom'),
-          to: t('rkTo'),
-          views: t('rkViews'),
-          viewName: t('rkViewName'),
-          saveView: t('rkSaveView'),
-          deleteView: (name) => t('rkDeleteView', { name }),
-          noViews: t('rkNoViews'),
-          close: t('close'),
-          cancel: t('cancel'),
-          format: n,
-        }}
+        text={filterText(t, n)}
       />
       {body ? (
         body.content
@@ -480,16 +455,11 @@ export function RankingsTable({
             page={table.page}
             pageSize={table.pageSize}
             total={table.total}
-            change={({ page, pageSize }) =>
+            change={(next) =>
               go(path, {
                 ...search,
-                page: page > 1 ? page : undefined,
-                rkSize:
-                  pageSize === 50
-                    ? undefined
-                    : pageSize === 25 || pageSize === 100
-                      ? pageSize
-                      : undefined,
+                page: next.page > 1 ? next.page : undefined,
+                rkSize: sizeAddress(next),
               })
             }
           />
@@ -629,8 +599,19 @@ function filterSetup(
   search: Search,
   t: ReturnType<typeof usePage>['t'],
   set: (patch: Partial<Search>) => void,
+  counts: { new?: number | undefined; lost?: number | undefined },
 ) {
   const facets = table.facets
+  // States beside the quick filters (rkShow), one at a time.
+  const states = {
+    new: t('rkNewPlural'),
+    lost: t('rkLostPlural'),
+    flagged: t('rkFlagged'),
+    notFound: t('rkNotFoundTitle'),
+  } as const
+  const stateOf = (v: string | undefined) =>
+    v === 'new' || v === 'lost' || v === 'flagged' || v === 'notFound' ? v : undefined
+  const state = stateOf(search.rkShow)
   const choices = (
     facet: { value: string | null; count: number }[] | undefined,
     chosen: (string | null)[],
@@ -663,6 +644,23 @@ function filterSetup(
     { id: 'position', label: t('rkPositionShort'), kind: 'range', min: 1, max: 100 },
     { id: 'volume', label: t('rkVolume'), kind: 'range', min: 0 },
     { id: 'change', label: t('rkChange'), kind: 'range', min: -99, max: 99 },
+    {
+      id: 'state',
+      label: t('rkState'),
+      kind: 'choice',
+      multiple: false,
+      options: (Object.keys(states) as (keyof typeof states)[]).map((value) => ({
+        value,
+        label: states[value],
+        ...(value === 'flagged'
+          ? { count: table.flaggedCount }
+          : value === 'new' || value === 'lost'
+            ? counts[value] === undefined
+              ? {}
+              : { count: counts[value] }
+            : {}),
+      })),
+    },
     {
       id: 'flag',
       label: t('rkFlagged'),
@@ -727,6 +725,7 @@ function filterSetup(
     ['position', range(search.rkPos)],
     ['volume', range(search.kwVolume)],
     ['change', delta ? { kind: 'range', from: delta.min ?? null, to: delta.max ?? null } : undefined],
+    ['state', state ? { kind: 'choice', values: [state] } : undefined],
     ['flag', flag ? { kind: 'choice', values: [flag] } : undefined],
     ['measurement', measured ? { kind: 'choice', values: [measured] } : undefined],
     ['place', many(places)],
@@ -745,7 +744,9 @@ function filterSetup(
   const change = (next: FilterValues) => {
     const picked = next.flag?.kind === 'choice' ? next.flag.values[0] : undefined
     const contains = text(next.phrase, 'contains')
+    const chosen = stateOf(next.state?.kind === 'choice' ? next.state.values[0] : undefined)
     set({
+      ...(chosen ? { rkShow: chosen } : state ? { rkShow: undefined } : {}),
       kwOut: text(next.phrase, 'excludes'),
       ...(contains ? { kwText: contains } : {}),
       rkUrl: text(next.url, 'contains')?.slice(0, 200),
@@ -766,6 +767,30 @@ function filterSetup(
   return { fields, values, change }
 }
 
+// The texts of every ranking filter row.
+export const filterText = (t: ReturnType<typeof usePage>['t'], n: (v: number) => string) => ({
+  label: t('kdFilters'),
+  quick: t('rkQuick'),
+  filter: t('rkFilter'),
+  apply: t('rkApply'),
+  reset: t('kdReset'),
+  removeAll: t('rkRemoveAll'),
+  remove: (tag: string) => t('rkRemoveTag', { tag }),
+  matches: (count: number) => t('rkMatches', { count }),
+  contains: t('rkContains'),
+  excludes: t('rkExcludes'),
+  from: t('rkFrom'),
+  to: t('rkTo'),
+  views: t('rkViews'),
+  viewName: t('rkViewName'),
+  saveView: t('rkSaveView'),
+  deleteView: (name: string) => t('rkDeleteView', { name }),
+  noViews: t('rkNoViews'),
+  close: t('close'),
+  cancel: t('cancel'),
+  format: n,
+})
+
 // The pager of every ranking table, with the same texts.
 export function RankPager({
   page,
@@ -776,9 +801,9 @@ export function RankPager({
   page: number
   pageSize: number
   total: number
-  change: (next: { page: number; pageSize: number }) => void
+  change: (next: { page: number; pageSize: number; auto?: boolean }) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, search } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   return (
     <Pager
@@ -786,6 +811,7 @@ export function RankPager({
       pageSize={pageSize}
       total={total}
       sizes={[...pageSizes]}
+      auto={{ label: t('rkAutoSize'), on: search.rkSize === undefined }}
       change={change}
       text={{
         label: t('rkPages'),

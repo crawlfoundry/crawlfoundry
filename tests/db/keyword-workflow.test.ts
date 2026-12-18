@@ -20,7 +20,7 @@ await test('keyword database: status, tags, filters, pages, matrix, views and bu
     Filter.safeParse({ page: 1, order: 'volume', desc: true, volumeMin: 500, volumeMax: 10 }).success,
     false,
   )
-  assert.equal(Filter.safeParse({ page: 1, order: 'volume', desc: true, size: 30 }).success, false)
+  assert.equal(Filter.safeParse({ page: 1, order: 'volume', desc: true, size: 101 }).success, false)
   assert.equal(KeywordChange.safeParse({ type: 'tag', tag: '' }).success, false)
   assert.equal(KeywordChange.safeParse({ type: 'status', status: 'done' }).success, false)
   assert.equal(

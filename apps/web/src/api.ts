@@ -172,6 +172,17 @@ import {
   SavedViews,
   type SaveViewInput,
   type UpdateListInput,
+  type CreateTagInput,
+  DeleteTagResult,
+  KeywordScatter,
+  type KeywordScatterQuery,
+  KeywordTags,
+  ListPreview,
+  type ListPreviewQuery,
+  SerpMoves,
+  type TagId,
+  TagMutationResult,
+  type UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
   KeywordQuote,
@@ -665,6 +676,20 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       ),
     deleteKeywordView: (viewId: SavedViewId) =>
       read(terms.views[':viewId'].$delete({ param: { workspaceId, viewId } }), DeleteSavedViewResult),
+    keywordTags: (signal: AbortSignal) =>
+      read(terms.tags.$get({ param }, { init: { signal } }), KeywordTags),
+    createKeywordTag: (json: CreateTagInput) =>
+      read(terms.tags.$post({ param, json }), TagMutationResult),
+    updateKeywordTag: (tagId: TagId, json: UpdateTagInput) =>
+      read(terms.tags[':tagId'].$patch({ param: { workspaceId, tagId }, json }), TagMutationResult),
+    deleteKeywordTag: (tagId: TagId) =>
+      read(terms.tags[':tagId'].$delete({ param: { workspaceId, tagId } }), DeleteTagResult),
+    previewKeywordList: (json: ListPreviewQuery, signal: AbortSignal) =>
+      read(terms['list-preview'].$post({ param, json }, { init: { signal } }), ListPreview),
+    keywordScatter: (json: KeywordScatterQuery, signal: AbortSignal) =>
+      read(terms.scatter.$post({ param, json }, { init: { signal } }), KeywordScatter),
+    keywordSerpMoves: (id: KeywordId, signal: AbortSignal) =>
+      read(terms['serp-moves'].$post({ param, json: { id } }, { init: { signal } }), SerpMoves),
     keyword: (id: KeywordId, signal: AbortSignal) =>
       read(terms[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), Detail),
     importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), MutationResult),

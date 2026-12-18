@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { hc } from 'hono/client'
 import type { z } from 'zod'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import type { Site } from '@crawlfoundry/contracts/access'
 import type { RankingApi } from '@crawlfoundry/server/rankings'
 import {
@@ -24,6 +24,7 @@ import {
   SerpQuery,
   type GroupBy,
   type KeywordTableQuery,
+  type Relation,
   type SerpType,
 } from '@crawlfoundry/contracts/rankings'
 import { read } from './api.ts'
@@ -85,7 +86,50 @@ export function useDepthApi() {
 }
 
 const options = { retry: false, placeholderData: keepPreviousData } as const
-const pageSize = (value: number): 25 | 50 | 100 => (value === 25 || value === 100 ? value : 50)
+// The depth endpoints page by 10, 25, 50 or 100 rows. A fixed size loads its
+// page, the size that fills the window is cut from one or two server pages of
+// 100, so paging stays on the server.
+type Paged = { page: number; pageSize: number; total: number }
+const sizes = [10, 25, 50, 100] as const
+function usePaged<T extends Paged, K extends keyof T>(
+  key: readonly unknown[],
+  load: (paging: { page: number; pageSize: (typeof sizes)[number] }, signal: AbortSignal) => Promise<T>,
+  list: K,
+  page: number,
+  size: number,
+  enabled = true,
+) {
+  const server = sizes.find((s) => s === size) ?? 100
+  const first = (page - 1) * size
+  const from = Math.floor(first / server) + 1
+  const to = Math.floor((first + size - 1) / server) + 1
+  const offset = first - (from - 1) * server
+  return useQueries({
+    queries: (from === to ? [from] : [from, to]).map((n) => ({
+      queryKey: [...key, { page: n, pageSize: server }],
+      queryFn: ({ signal }: { signal: AbortSignal }) => load({ page: n, pageSize: server }, signal),
+      enabled,
+      ...options,
+    })),
+    combine: (results) => {
+      const data = results.every((q) => q.data)
+        ? ({
+            ...results[0]!.data!,
+            page,
+            pageSize: size,
+            [list]: results.flatMap((q) => q.data![list] as unknown[]).slice(offset, offset + size),
+          } as T)
+        : undefined
+      const failed = results.find((q) => q.isError)
+      return {
+        data,
+        isError: !!failed,
+        error: failed?.error ?? null,
+        refetch: () => Promise.all(results.map((q) => q.refetch())),
+      }
+    },
+  })
+}
 // The table selection without its own paging and facets.
 function omit<T extends object, K extends keyof T>(value: T, ...keys: K[]) {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key as K))) as Omit<
@@ -97,13 +141,15 @@ const selection = (query: KeywordTableQuery) => omit(query, 'facets', 'page', 'p
 
 export function useHeatmap(r: Rankings, query: KeywordTableQuery, enabled: boolean) {
   const api = useDepthApi()
-  const json = { ...omit(query, 'facets'), pageSize: pageSize(query.pageSize), columns: 30 }
-  return useQuery({
-    queryKey: [...r.scope, 'heatmap', json],
-    queryFn: ({ signal }) => api.heatmap(json, signal),
+  const json = { ...omit(query, 'facets', 'page', 'pageSize'), columns: 30 }
+  return usePaged<RankingHeatmap, 'rows'>(
+    [...r.scope, 'heatmap', json],
+    (paging, signal) => api.heatmap({ ...json, ...paging }, signal),
+    'rows',
+    query.page,
+    query.pageSize,
     enabled,
-    ...options,
-  })
+  )
 }
 export function useScatter(r: Rankings, query: KeywordTableQuery, enabled: boolean) {
   const api = useDepthApi()
@@ -120,24 +166,48 @@ export function useGroups(
   r: Rankings,
   query: KeywordTableQuery,
   by: GroupBy,
-  paging: { page: number; pageSize: number; sort: GroupSort; desc: boolean },
+  paging: { page: number; pageSize: number; sort: GroupSort; desc: boolean; conflicted?: boolean },
 ) {
   const api = useDepthApi()
-  const json = { ...selection(query), by, ...paging, pageSize: pageSize(paging.pageSize) }
-  return useQuery({
-    queryKey: [...r.scope, 'groups', json],
-    queryFn: ({ signal }) => api.groups(json, signal),
-    ...options,
-  })
+  const json = {
+    ...selection(query),
+    by,
+    sort: paging.sort,
+    desc: paging.desc,
+    ...(paging.conflicted ? { conflicted: true } : {}),
+  }
+  return usePaged<RankingGroups, 'items'>(
+    [...r.scope, 'groups', json],
+    (server, signal) => api.groups({ ...json, ...server }, signal),
+    'items',
+    paging.page,
+    paging.pageSize,
+  )
 }
-export function useCannibalization(r: Rankings, query: KeywordTableQuery, page: number) {
+// Every keyword with competing own pages, up to five pages of 100, for the
+// shared keywords of two pages in the pages table.
+export function useConflicts(r: Rankings, query: KeywordTableQuery) {
   const api = useDepthApi()
-  const json = { ...selection(query), page, pageSize: 25 as const }
-  return useQuery({
-    queryKey: [...r.scope, 'cannibalization', json],
-    queryFn: ({ signal }) => api.cannibalization(json, signal),
+  const base = { ...selection(query), pageSize: 100 as const }
+  const key = (page: number) => [...r.scope, 'cannibalization', { ...base, page }]
+  const first = useQuery({
+    queryKey: key(1),
+    queryFn: ({ signal }) => api.cannibalization({ ...base, page: 1 }, signal),
     ...options,
   })
+  const more = Math.min(4, Math.max(0, Math.ceil((first.data?.total ?? 0) / 100) - 1))
+  const rest = useQueries({
+    queries: Array.from({ length: more }, (_, i) => ({
+      queryKey: key(i + 2),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.cannibalization({ ...base, page: i + 2 }, signal),
+      retry: false,
+    })),
+  })
+  return {
+    first,
+    items: [...(first.data?.items ?? []), ...rest.flatMap((q) => q.data?.items ?? [])],
+  }
 }
 export function useOverlap(r: Rankings) {
   const api = useDepthApi()
@@ -148,14 +218,25 @@ export function useOverlap(r: Rankings) {
     ...options,
   })
 }
-export function useCompetitorHeatmap(r: Rankings, query: KeywordTableQuery) {
+export function useCompetitorHeatmap(
+  r: Rankings,
+  query: KeywordTableQuery,
+  relation: Relation | undefined,
+  gap?: 'behind' | 'ahead',
+) {
   const api = useDepthApi()
-  const json = { ...omit(query, 'facets'), pageSize: pageSize(query.pageSize) }
-  return useQuery({
-    queryKey: [...r.scope, 'competitor-heatmap', json],
-    queryFn: ({ signal }) => api.competitorHeatmap(json, signal),
-    ...options,
-  })
+  const json = {
+    ...omit(query, 'facets', 'page', 'pageSize'),
+    ...(relation ? { relation } : {}),
+    ...(gap ? { gap } : {}),
+  }
+  return usePaged<CompetitorHeatmap, 'rows'>(
+    [...r.scope, 'competitor-heatmap', json],
+    (paging, signal) => api.competitorHeatmap({ ...json, ...paging }, signal),
+    'rows',
+    query.page,
+    query.pageSize,
+  )
 }
 export function useSerp(r: Rankings, query: KeywordTableQuery) {
   const api = useDepthApi()
@@ -173,14 +254,24 @@ export function useSerpKeywords(
 ) {
   const api = useDepthApi()
   const json = {
-    ...omit(query, 'facets'),
-    pageSize: pageSize(pick.pageSize ?? query.pageSize),
+    ...omit(query, 'facets', 'page', 'pageSize'),
     ...(pick.type ? { type: pick.type } : {}),
     ...(pick.changed ? { changed: true } : {}),
   }
+  return usePaged<SerpKeywords, 'items'>(
+    [...r.scope, 'serp-keywords', json],
+    (paging, signal) => api.serpKeywords({ ...json, ...paging }, signal),
+    'items',
+    query.page,
+    pick.pageSize ?? query.pageSize,
+  )
+}
+export function useOrderKeywords(r: Rankings, orderId: string | undefined) {
+  const api = useDepthApi()
   return useQuery({
-    queryKey: [...r.scope, 'serp-keywords', json],
-    queryFn: ({ signal }) => api.serpKeywords(json, signal),
-    ...options,
+    queryKey: [...r.scope, 'order-keywords', orderId],
+    queryFn: ({ signal }) => api.orderKeywords(orderId!, signal),
+    enabled: orderId !== undefined,
+    retry: false,
   })
 }

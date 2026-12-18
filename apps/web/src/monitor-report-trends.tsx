@@ -9,7 +9,7 @@ import {
   type ChartEvents,
   type Column,
 } from '@crawlfoundry/ui'
-import type { PeriodSeries } from '@crawlfoundry/contracts/monitoring'
+import { shiftDay, windowDays, type PeriodSeries } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
 import {
   change,
@@ -75,11 +75,14 @@ export function Trends({
   sample,
   events,
   tools,
+  plain = false,
 }: {
   data: PeriodSeries
   sample: boolean
   events?: ChartEvents | undefined
   tools?: ReactNode
+  // Tiles and chart only: the chart itself shows gaps and the covered part.
+  plain?: boolean
 }) {
   const { t, locale } = usePage()
   const google = data.kind === 'search'
@@ -103,10 +106,23 @@ export function Trends({
       : (keys.find((k) => current[k] != null) ?? (google ? 'clicks' : 'visitors'))
   const daily = days(data.current)
   const earlier = prior && days(prior)
-  const series = daily.map(({ date, values }) => ({ date, value: values?.[selected] ?? null }))
+  const measured = daily.map(({ date, values }) => ({ date, value: values?.[selected] ?? null }))
+  // A window the source only covers in part keeps its full width: the open
+  // days stay empty instead of shrinking the axis to the measured part.
+  const open = plain ? windowDays(data.current.period) - daily.length : 0
+  const series =
+    open > 0
+      ? [
+          ...Array.from({ length: open }, (_, i) => ({
+            date: shiftDay(data.current.period.from, i),
+            value: null,
+          })),
+          ...measured,
+        ]
+      : measured
   const compare = earlier?.map(({ date, values }) => ({ date, value: values?.[selected] ?? null }))
   const hasPrevious = compare?.some((p) => p.value !== null)
-  const missing = series.filter((p) => p.value === null).length
+  const missing = measured.filter((p) => p.value === null).length
   const chartName = t('msTrend', { metric: t(metrics[selected]) })
   function format(metric: Measure, value: number | null | undefined) {
     if (value == null) return '–'
@@ -200,7 +216,7 @@ export function Trends({
           ) : null
         }
       >
-        {missing < series.length && (
+        {missing < measured.length && (
           <TimeChart
             key={selected}
             events={events}
@@ -210,7 +226,7 @@ export function Trends({
               points: series,
             }}
             previous={
-              prior && compare && hasPrevious
+              prior && compare && hasPrevious && !open
                 ? {
                     label: sample ? t('msEarlier') : range(t, locale, prior.period),
                     points: compare,
@@ -225,24 +241,27 @@ export function Trends({
             display={(value) => format(selected, value)}
           />
         )}
-        {through && <p className="data-summary sub">{t('rpThrough', { time: through })}</p>}
-        {google && data.current.availableFrom && (
+        {plain && missing === measured.length && (
+          <div className="data-summary sub">{t('msUnavailable')}</div>
+        )}
+        {!plain && through && <p className="data-summary sub">{t('rpThrough', { time: through })}</p>}
+        {!plain && google && data.current.availableFrom && (
           <p className="data-summary sub">
             {t('gpAvailableFrom', { date: formatDay(data.current.availableFrom, locale) })}
           </p>
         )}
-        {missing > 0 && (
+        {!plain && missing > 0 && (
           <div className="data-summary sub">
-            {missing === series.length ? t('msUnavailable') : t('msIncomplete', { count: missing })}
+            {missing === measured.length ? t('msUnavailable') : t('msIncomplete', { count: missing })}
           </div>
         )}
-        {google && !sample && missing < series.length && !hasPrevious && (
+        {!plain && google && !sample && missing < measured.length && !hasPrevious && (
           <div className="data-summary sub">{prior ? t('msNoPriorDays') : t('msNoPrior')}</div>
         )}
-        {!sample && (data.current.days.length > 0 || !!prior?.days.length) && (
+        {!plain && !sample && (data.current.days.length > 0 || !!prior?.days.length) && (
           <details className="monitor-days" onToggle={(event) => expand(event.currentTarget.open)}>
             <summary>{t('msDayTable')}</summary>
-            {!google && missing < series.length && !hasPrevious && (
+            {!google && missing < measured.length && !hasPrevious && (
               <div className="data-summary sub">{prior ? t('msNoPriorDays') : t('msNoPrior')}</div>
             )}
             {prior && prior.days.length > 0 && (

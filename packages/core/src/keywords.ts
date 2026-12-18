@@ -254,6 +254,8 @@ export function importKeywords(
   const request = ImportKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
     const now = Date.now()
+    if (request.tags && (await keywords.ensureTags(tx, s, request.tags, now)) === 'limit_reached')
+      throw new Fault('limit_reached')
     if (request.list) {
       const ensured = await keywords.ensureManualList(tx, s, request.list, now)
       if (ensured === 'smart_conflict') throw new Fault('conflict')
@@ -308,6 +310,8 @@ export type KeywordAction =
   | { kind: 'deleteView'; id: SavedViewId }
 
 async function ensureManualForChange(tx: Tx, s: Scope, change: ModifyKeywords['change'], now: number) {
+  if (change.type === 'tag' && (await keywords.ensureTags(tx, s, [change.tag], now)) === 'limit_reached')
+    throw new Fault('limit_reached')
   if (change.type !== 'add') return
   const ensured = await keywords.ensureManualList(tx, s, change.list, now)
   if (ensured === 'smart_conflict') throw new Fault('conflict')

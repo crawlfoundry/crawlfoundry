@@ -125,10 +125,12 @@ function List({
   source,
   items,
   choose,
+  quiet,
 }: {
   source: Connection
   items: SavedInspection[]
   choose: (url: string) => void
+  quiet: boolean
 }) {
   const { t, locale, site, client, search: selection } = usePage()
   const { run, pending, problem, clear } = useCommand(JSON.stringify([source.id, selection.zeit]))
@@ -195,7 +197,7 @@ function List({
         ]),
     )
   }
-  if (!items.length) return <p className="gi-history-empty sub">{t('giHistoryEmpty')}</p>
+  if (!items.length) return quiet ? null : <p className="gi-history-empty sub">{t('giHistoryEmpty')}</p>
   return (
     <Panel
       className="gi-history"
@@ -307,7 +309,7 @@ function List({
           </Button>
         </div>
       )}
-      <div className="data-summary sub">{t('giHistoryScope')}</div>
+      {!quiet && <div className="data-summary sub">{t('giHistoryScope')}</div>}
       {selected && (
         <Dialog title={t('giCompare')} closeLabel={t('close')} close={() => show(undefined)}>
           <div className="stack">
@@ -333,14 +335,17 @@ function List({
 export function InspectionList({
   source,
   choose,
+  quiet = false,
 }: {
   source: Connection
   choose: (url: string) => void
+  // Without the empty line and the closing sentence.
+  quiet?: boolean
 }) {
   const query = useHistory(source)
   return (
     <ResultPanel query={query}>
-      {(data) => <List items={data.items} source={source} choose={choose} />}
+      {(data) => <List items={data.items} source={source} choose={choose} quiet={quiet} />}
     </ResultPanel>
   )
 }

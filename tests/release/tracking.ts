@@ -124,9 +124,11 @@ assert.equal(period.series.previous, null)
 await screens('tracking-verified')
 // Advance only the isolated database's deadline. No dashboard tab or page
 // timer is running when the worker restarts and delivers the overdue job.
-await click('Tagesabruf')
+await page.getByRole('button', { name: /^Verbindung · / }).click()
 await accept('Tagesabruf aktivieren')
 await visible('Täglich · 00:30 UTC')
+await visible('Eingeschaltet')
+await page.keyboard.press('Escape')
 const reportUrl = page.url()
 await page.goto('about:blank')
 const admin = new Client({ connectionString: site.urls.migrate })

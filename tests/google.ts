@@ -130,6 +130,7 @@ export function googleFixture() {
             ? Array.from({ length: 6 }, (_, d) => ({
                 keys: [
                   new Date(Date.parse(input.endDate) - (6 - d) * 86400000).toISOString().slice(0, 10),
+                  ...input.dimensions.slice(1).map((name) => labels[name]),
                 ],
                 clicks: 0,
                 impressions: 0,
@@ -137,7 +138,7 @@ export function googleFixture() {
                 ctr: 0,
               }))
             : []),
-          ...(input.dimensions.length === 2
+          ...(input.dimensions.join() === 'query,page'
             ? [
                 ...(state.related
                   ? [

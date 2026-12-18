@@ -1,14 +1,14 @@
 import { Button, Check, Field, Segments, Select } from '@crawlfoundry/ui'
 import {
   Intent,
+  KeywordStatus,
   ListRules,
   Origin,
   PublicPage,
-  normalize,
   type ListCondition,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
-import { originLabel, type Entry } from './keyword-library-data.ts'
+import { originLabel } from './keyword-library-data.ts'
 import type { Translate } from './messages.ts'
 
 export function parseTargetPageInput(
@@ -22,187 +22,78 @@ export function parseTargetPageInput(
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false }
 }
 
-function matchNumeric(
-  actual: number | null | undefined,
-  c: { operator: 'gte' | 'lte' | 'eq'; value: number } | { operator: 'missing' | 'present' },
-): boolean {
-  switch (c.operator) {
-    case 'missing':
-      return actual == null
-    case 'present':
-      return actual != null
-    case 'gte':
-      return actual != null && actual >= c.value
-    case 'lte':
-      return actual != null && actual <= c.value
-    case 'eq':
-      return actual != null && actual === c.value
-  }
-}
-
-export function matchesCondition(entry: Entry, c: ListCondition): boolean {
-  switch (c.field) {
-    case 'phrase': {
-      const hay = normalize(entry.phrase)
-      const needle = normalize(c.value)
-      if (c.operator === 'contains') return hay.includes(needle)
-      if (c.operator === 'not_contains') return !hay.includes(needle)
-      return hay === needle
-    }
-    case 'volume':
-      return matchNumeric(entry.metrics?.volume, c)
-    case 'difficulty':
-      return matchNumeric(entry.metrics?.difficulty, c)
-    case 'position':
-      return matchNumeric(entry.position, c)
-    case 'intent': {
-      const intent = entry.metrics?.intent ?? null
-      if (c.operator === 'missing') return intent === null
-      if (c.operator === 'in') return intent !== null && c.values.includes(intent)
-      return intent === null || !c.values.includes(intent)
-    }
-    case 'origin': {
-      const source = entry.saved?.source
-      if (!source) return c.operator === 'not_in'
-      return c.operator === 'in' ? c.values.includes(source) : !c.values.includes(source)
-    }
-  }
-}
-
-export function matchesRules(entry: Entry, rules: ListRules): boolean {
-  return rules.match === 'all'
-    ? rules.conditions.every((c) => matchesCondition(entry, c))
-    : rules.conditions.some((c) => matchesCondition(entry, c))
-}
-
 export type RuleField = ListCondition['field']
 export type DraftCondition = {
   key: number
   field: RuleField
   operator: string
   text: string
-  intents: Intent[]
-  origins: Origin[]
+  values: string[]
 }
-export type DraftRules = {
-  match: ListRules['match']
-  conditions: DraftCondition[]
-}
+export type DraftRules = { match: ListRules['match']; conditions: DraftCondition[] }
 
+// Fields with a number, a text or a set of choices. Operators without a value
+// (missing, present, stale, fresh) need no input.
+const numeric = new Set<RuleField>(['volume', 'difficulty', 'position', 'cpc'])
+const choices = new Set<RuleField>(['intent', 'origin', 'status', 'tag'])
+const bare = new Set(['missing', 'present', 'stale', 'fresh'])
+const start: Record<RuleField, [string, string, string[]]> = {
+  phrase: ['contains', '', []],
+  volume: ['gte', '100', []],
+  difficulty: ['lte', '40', []],
+  position: ['lte', '10', []],
+  intent: ['in', '', ['commercial', 'transactional']],
+  origin: ['in', '', ['search_console']],
+  status: ['in', '', ['backlog']],
+  tag: ['in', '', []],
+  cpc: ['gte', '1', []],
+  topic: ['equals', '', []],
+  data: ['missing', '', []],
+}
 let nextKey = 1
 export function newDraftCondition(field: RuleField = 'volume'): DraftCondition {
-  const key = nextKey++
-  switch (field) {
-    case 'phrase':
-      return { key, field, operator: 'contains', text: '', intents: ['commercial'], origins: ['manual'] }
-    case 'volume':
-      return { key, field, operator: 'gte', text: '100', intents: ['commercial'], origins: ['manual'] }
-    case 'difficulty':
-      return { key, field, operator: 'lte', text: '40', intents: ['commercial'], origins: ['manual'] }
-    case 'position':
-      return { key, field, operator: 'lte', text: '10', intents: ['commercial'], origins: ['manual'] }
-    case 'intent':
-      return {
-        key,
-        field,
-        operator: 'in',
-        text: '',
-        intents: ['commercial', 'transactional'],
-        origins: ['manual'],
-      }
-    case 'origin':
-      return { key, field, operator: 'in', text: '', intents: ['commercial'], origins: ['search_console'] }
-  }
+  const [operator, text, values] = start[field]
+  return { key: nextKey++, field, operator, text, values }
 }
-
 export function toDraftRules(rules: ListRules | null | undefined): DraftRules {
   if (!rules) return { match: 'all', conditions: [newDraftCondition('volume')] }
   return {
     match: rules.match,
-    conditions: rules.conditions.map((c) => {
-      const key = nextKey++
-      switch (c.field) {
-        case 'phrase':
-          return {
-            key,
-            field: 'phrase',
-            operator: c.operator,
-            text: c.value,
-            intents: ['commercial'],
-            origins: ['manual'],
-          }
-        case 'volume':
-        case 'difficulty':
-        case 'position':
-          return {
-            key,
-            field: c.field,
-            operator: c.operator,
-            text: 'value' in c ? String(c.value) : '',
-            intents: ['commercial'],
-            origins: ['manual'],
-          }
-        case 'intent':
-          return {
-            key,
-            field: 'intent',
-            operator: c.operator,
-            text: '',
-            intents: c.operator === 'missing' ? ['commercial'] : [...c.values],
-            origins: ['manual'],
-          }
-        case 'origin':
-          return {
-            key,
-            field: 'origin',
-            operator: c.operator,
-            text: '',
-            intents: ['commercial'],
-            origins: [...c.values],
-          }
-      }
-    }),
+    conditions: rules.conditions.map((c) => ({
+      key: nextKey++,
+      field: c.field,
+      operator: c.operator,
+      text: 'value' in c ? (c.field === 'cpc' ? String(c.value / 100) : String(c.value)) : '',
+      values: 'values' in c ? [...c.values] : [],
+    })),
   }
 }
-
 export function compileDraftRules(draft: DraftRules): ListRules | null {
-  const conditions: unknown[] = []
-  for (const row of draft.conditions) {
-    switch (row.field) {
-      case 'phrase':
-        conditions.push({ field: 'phrase', operator: row.operator, value: row.text })
-        break
-      case 'volume':
-      case 'difficulty':
-      case 'position':
-        if (row.operator === 'missing' || row.operator === 'present') {
-          conditions.push({ field: row.field, operator: row.operator })
-        } else {
-          if (!/^\d+$/.test(row.text.trim())) return null
-          conditions.push({
-            field: row.field,
-            operator: row.operator,
-            value: Number(row.text.trim()),
-          })
-        }
-        break
-      case 'intent':
-        conditions.push(
-          row.operator === 'missing'
-            ? { field: 'intent', operator: 'missing' }
-            : { field: 'intent', operator: row.operator, values: row.intents },
-        )
-        break
-      case 'origin':
-        conditions.push({ field: 'origin', operator: row.operator, values: row.origins })
-        break
+  const conditions = draft.conditions.map((row) => {
+    const { field, operator } = row
+    if (bare.has(operator)) return { field, operator }
+    if (choices.has(field)) return { field, operator, values: row.values }
+    const text = row.text.trim()
+    if (field === 'cpc') {
+      const euros = Number(text.replace(',', '.'))
+      return { field, operator, value: Number.isFinite(euros) && text ? Math.round(euros * 100) : -1 }
     }
-  }
+    if (numeric.has(field)) return { field, operator, value: /^\d+$/.test(text) ? Number(text) : -1 }
+    return { field, operator, value: text }
+  })
   const parsed = ListRules.safeParse({ match: draft.match, conditions })
   return parsed.success ? parsed.data : null
 }
 
 function operatorsFor(field: RuleField, t: Translate): { value: string; label: string }[] {
+  const sets = [
+    { value: 'in', label: t('klOpIn') },
+    { value: 'not_in', label: t('klOpNotIn') },
+  ]
+  const known = [
+    { value: 'present', label: t('klOpPresent') },
+    { value: 'missing', label: t('klOpMissing') },
+  ]
   switch (field) {
     case 'phrase':
       return [
@@ -216,9 +107,10 @@ function operatorsFor(field: RuleField, t: Translate): { value: string; label: s
         { value: 'gte', label: t('klOpGte') },
         { value: 'lte', label: t('klOpLte') },
         { value: 'eq', label: t('klOpEquals') },
-        { value: 'present', label: t('klOpPresent') },
-        { value: 'missing', label: t('klOpMissing') },
+        ...known,
       ]
+    case 'cpc':
+      return [{ value: 'gte', label: t('klOpGte') }, { value: 'lte', label: t('klOpLte') }, ...known]
     case 'position':
       return [
         { value: 'lte', label: t('klOpPosLte') },
@@ -228,15 +120,22 @@ function operatorsFor(field: RuleField, t: Translate): { value: string; label: s
         { value: 'missing', label: t('klOpPosMissing') },
       ]
     case 'intent':
-      return [
-        { value: 'in', label: t('klOpIn') },
-        { value: 'not_in', label: t('klOpNotIn') },
-        { value: 'missing', label: t('klOpMissing') },
-      ]
+      return [...sets, { value: 'missing', label: t('klOpMissing') }]
     case 'origin':
+    case 'status':
+    case 'tag':
+      return sets
+    case 'topic':
       return [
-        { value: 'in', label: t('klOpIn') },
-        { value: 'not_in', label: t('klOpNotIn') },
+        { value: 'equals', label: t('klOpEquals') },
+        { value: 'contains', label: t('klOpContains') },
+        ...known,
+      ]
+    case 'data':
+      return [
+        { value: 'missing', label: t('klQualityMissing') },
+        { value: 'stale', label: t('klQualityStale') },
+        { value: 'fresh', label: t('klQualityFresh') },
       ]
   }
 }
@@ -247,14 +146,23 @@ const intentLabel = {
   commercial: 'kwIntentCommercial',
   transactional: 'kwIntentTransactional',
 } as const satisfies Record<Intent, Parameters<Translate>[0]>
+export const stageLabel = {
+  backlog: 'klStageBacklog',
+  researched: 'klStageResearched',
+  in_progress: 'klStageInProgress',
+  published: 'klStagePublished',
+  archived: 'klStageArchived',
+} as const satisfies Record<KeywordStatus, Parameters<Translate>[0]>
 
 export function RuleBuilder({
   value,
   change,
+  tags,
   disabled = false,
 }: {
   value: DraftRules
   change: (next: DraftRules) => void
+  tags: string[]
   disabled?: boolean
 }) {
   const { t } = usePage()
@@ -263,141 +171,105 @@ export function RuleBuilder({
     { value: 'volume', label: t('klVolume') },
     { value: 'difficulty', label: t('kwDifficulty') },
     { value: 'position', label: t('kwPosition') },
+    { value: 'cpc', label: t('klCpc') },
     { value: 'intent', label: t('klIntent') },
+    { value: 'status', label: t('klStage') },
+    { value: 'tag', label: t('klTag') },
+    { value: 'topic', label: t('klTopic') },
+    { value: 'data', label: t('klQuality') },
     { value: 'origin', label: t('krOrigin') },
   ]
+  function options(field: RuleField): { value: string; label: string }[] {
+    if (field === 'intent') return Intent.options.map((v) => ({ value: v, label: t(intentLabel[v]) }))
+    if (field === 'origin') return Origin.options.map((v) => ({ value: v, label: t(originLabel(v)) }))
+    if (field === 'status')
+      return KeywordStatus.options.map((v) => ({ value: v, label: t(stageLabel[v]) }))
+    return tags.map((v) => ({ value: v, label: v }))
+  }
   function patchRow(key: number, next: DraftCondition) {
-    change({
-      ...value,
-      conditions: value.conditions.map((c) => (c.key === key ? next : c)),
-    })
+    change({ ...value, conditions: value.conditions.map((c) => (c.key === key ? next : c)) })
   }
   return (
-    <div className="stack">
-      <div className="feature-row split">
-        <span className="sub">{t('klRules')}</span>
-        <Segments
-          label={t('klRuleMatchLabel')}
-          value={value.match}
-          change={(match) => change({ ...value, match })}
-          options={[
-            { value: 'all', label: t('klRuleMatchAll') },
-            { value: 'any', label: t('klRuleMatchAny') },
-          ]}
-        />
-      </div>
+    <div className="kl-rules">
+      <Segments
+        label={t('klRuleMatchLabel')}
+        value={value.match}
+        change={(match) => change({ ...value, match })}
+        options={[
+          { value: 'all', label: t('klRuleMatchAll') },
+          { value: 'any', label: t('klRuleMatchAny') },
+        ]}
+      />
       {value.conditions.map((row) => {
-        const operators = operatorsFor(row.field, t)
-        const needsText =
-          row.field === 'phrase' ||
-          ((row.field === 'volume' || row.field === 'difficulty' || row.field === 'position') &&
-            row.operator !== 'missing' &&
-            row.operator !== 'present')
-        const needsIntent = row.field === 'intent' && row.operator !== 'missing'
-        const needsOrigin = row.field === 'origin'
+        const valueless = bare.has(row.operator)
+        const picks = !valueless && choices.has(row.field)
         return (
-          <div key={row.key} className="feature-inset stack">
-            <div className="feature-row">
-              <div className="grow">
-                <Select
-                  label={t('klRuleField')}
-                  value={row.field}
-                  options={fieldOptions}
-                  change={(nextField) => {
-                    const fresh = newDraftCondition(nextField)
-                    patchRow(row.key, { ...fresh, key: row.key })
-                  }}
-                />
-              </div>
-              <div className="grow">
-                <Select
-                  label={t('klRuleOperator')}
-                  value={row.operator}
-                  options={operators}
-                  change={(operator) => patchRow(row.key, { ...row, operator })}
-                />
-              </div>
-              <Button
-                icon="close"
-                variant="ghost"
-                aria-label={t('klRuleRemove')}
-                disabled={disabled || value.conditions.length <= 1}
-                onClick={() =>
-                  change({
-                    ...value,
-                    conditions: value.conditions.filter((c) => c.key !== row.key),
-                  })
-                }
-              />
-            </div>
-            {needsText && (
+          <div key={row.key} className="kl-rule">
+            <Select
+              label={t('klRuleField')}
+              value={row.field}
+              options={fieldOptions}
+              change={(field) => patchRow(row.key, { ...newDraftCondition(field), key: row.key })}
+            />
+            <Select
+              label={t('klRuleOperator')}
+              value={row.operator}
+              options={operatorsFor(row.field, t)}
+              change={(operator) => patchRow(row.key, { ...row, operator })}
+            />
+            {!valueless && !picks && (
               <Field
                 type="text"
-                label={t('klRuleValue')}
+                label={row.field === 'cpc' ? t('klRuleEuro') : t('klRuleValue')}
                 value={row.text}
                 disabled={disabled}
-                maxLength={row.field === 'phrase' ? 180 : 12}
+                maxLength={row.field === 'phrase' || row.field === 'topic' ? 180 : 12}
                 change={(text) => patchRow(row.key, { ...row, text })}
               />
             )}
-            {needsIntent && (
-              <div className="feature-row" role="group" aria-label={t('klIntent')}>
-                {Intent.options.map((intent) => (
+            {picks && (
+              <div className="kl-rule-picks" role="group" aria-label={t('klRuleValue')}>
+                {options(row.field).map((option) => (
                   <Check
-                    key={intent}
-                    label={t(intentLabel[intent])}
-                    checked={row.intents.includes(intent)}
+                    key={option.value}
+                    label={option.label}
+                    checked={row.values.includes(option.value)}
                     disabled={disabled}
                     change={(checked) =>
                       patchRow(row.key, {
                         ...row,
-                        intents: checked
-                          ? [...new Set([...row.intents, intent])]
-                          : row.intents.filter((item) => item !== intent),
+                        values: checked
+                          ? [...new Set([...row.values, option.value])]
+                          : row.values.filter((item) => item !== option.value),
                       })
                     }
                   />
                 ))}
+                {options(row.field).length === 0 && <span className="sub">{t('klNoTags')}</span>}
               </div>
             )}
-            {needsOrigin && (
-              <div className="feature-row" role="group" aria-label={t('krOrigin')}>
-                {Origin.options.map((origin) => (
-                  <Check
-                    key={origin}
-                    label={t(originLabel(origin))}
-                    checked={row.origins.includes(origin)}
-                    disabled={disabled}
-                    change={(checked) =>
-                      patchRow(row.key, {
-                        ...row,
-                        origins: checked
-                          ? [...new Set([...row.origins, origin])]
-                          : row.origins.filter((item) => item !== origin),
-                      })
-                    }
-                  />
-                ))}
-              </div>
-            )}
+            <Button
+              icon="close"
+              variant="ghost"
+              aria-label={t('klRuleRemove')}
+              disabled={disabled || value.conditions.length <= 1}
+              onClick={() =>
+                change({ ...value, conditions: value.conditions.filter((c) => c.key !== row.key) })
+              }
+            />
           </div>
         )
       })}
-      <div className="feature-row">
-        <Button
-          icon="plus"
-          variant="ghost"
-          disabled={disabled || value.conditions.length >= 20}
-          onClick={() =>
-            change({
-              ...value,
-              conditions: [...value.conditions, newDraftCondition('phrase')],
-            })
-          }
-        >
-          {t('klRuleAdd')}
-        </Button>
-      </div>
+      <Button
+        icon="plus"
+        variant="ghost"
+        disabled={disabled || value.conditions.length >= 20}
+        onClick={() =>
+          change({ ...value, conditions: [...value.conditions, newDraftCondition('phrase')] })
+        }
+      >
+        {t('klRuleAdd')}
+      </Button>
     </div>
   )
 }

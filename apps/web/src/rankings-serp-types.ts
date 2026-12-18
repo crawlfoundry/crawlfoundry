@@ -33,3 +33,18 @@ export const serpLabel = (type: SerpType, t: (key: Label) => string) => {
   return known ? t(known[0]) : type.replaceAll('_', ' ')
 }
 export const serpIcon = (type: SerpType): SymbolName => serpTypes[type]?.[1] ?? 'list'
+// Short names for chips in narrow table cells, the full name stays the title.
+const shortNames: Partial<Record<SerpType, Label>> = {
+  featured_snippet: 'rkSerpSnippetShort',
+  local_pack: 'rkSerpLocalShort',
+  people_also_ask: 'rkSerpQuestionsShort',
+  popular_products: 'rkSerpProductsShort',
+  related_searches: 'rkSerpRelatedShort',
+  discussions_and_forums: 'rkSerpForumsShort',
+  google_reviews: 'rkSerpReviewsShort',
+  knowledge_graph: 'rkSerpKnowledgeShort',
+}
+export const serpShort = (type: SerpType, t: (key: Label) => string) => {
+  const short = shortNames[type]
+  return short ? t(short) : serpLabel(type, t)
+}

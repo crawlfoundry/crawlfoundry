@@ -1,35 +1,79 @@
-import { measuredWindow } from './monitor-report-data.ts'
 import { previousAccount } from './source-measurement.ts'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Badge, Button, Loading, Notice, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  Loading,
+  Notice,
+  PageHeader,
+  PeriodPicker,
+  type HeaderTabs,
+} from '@crawlfoundry/ui'
+import { reportSpans } from '@crawlfoundry/contracts/monitoring'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { exampleTraffic, exampleGoogle } from './analytics-examples.ts'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
 import { VisibilityList } from './visibility.tsx'
-import { Summary } from './audit.tsx'
-import { Progress, Start, useStartState } from './start.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useSource, useOverviewData } from './overview-sources.ts'
 import { OverviewCards } from './overview-cards.tsx'
-import { range } from './analytics-labels.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { GooglePicker } from './google-picker.tsx'
 import { SourcePicker } from './source-picker.tsx'
-import { InstallScript, SourceTools, RemoveSource } from './source-install.tsx'
+import {
+  InstallScript,
+  RemoveSource,
+  SourceConnection,
+  SourceStatus,
+  sourceNeedsAttention,
+  sourceSummary,
+  useSourceRefresh,
+} from './source-install.tsx'
 import { GoogleIndex } from './google-index.tsx'
 import { BehaviorPanel } from './behavior.tsx'
+import { periodName } from './dashboard-periods.tsx'
+import { selectedSpan, showsOverviewPeriod } from './period.ts'
+
+const shortSpans = {
+  7: 'ovSpan7',
+  30: 'ovSpan30',
+  60: 'ovSpan60',
+  90: 'ovSpan90',
+  180: 'ovSpan180',
+  365: 'ovSpan365',
+  480: 'ovSpan480',
+} as const
+
+// The period of all three tabs. A longer one shows what is stored and loads the rest.
+function OverviewPeriod() {
+  const { t, search, site, go, path } = usePage()
+  if (!showsOverviewPeriod({ search, site })) return null
+  const span = selectedSpan(search.zeit)
+  return (
+    <PeriodPicker
+      label={t(search.tab ? 'gpWindow' : 'dbRange')}
+      value={String(reportSpans.find((n) => n === span) ?? 30) as `${(typeof reportSpans)[number]}`}
+      shortFold
+      options={reportSpans.map((n) => ({
+        value: `${n}` as const,
+        label: t(shortSpans[n]),
+        title: periodName(t, n),
+      }))}
+      // Paging belongs to one period.
+      change={(zeit) => go(path, { ...search, zeit, page: undefined })}
+    />
+  )
+}
 
 type OverviewTabs = HeaderTabs<Tab>
 function Header({
   sample = false,
-  period,
   actions,
   tabs,
 }: {
   sample?: boolean
-  period?: string | undefined
   actions?: ReactNode
   tabs: OverviewTabs
 }) {
@@ -44,7 +88,7 @@ function Header({
             {t('msExampleSite')}
           </Badge>
         ) : (
-          period && <span className="sub">{period}</span>
+          <OverviewPeriod />
         )
       }
       actions={
@@ -65,56 +109,24 @@ function Header({
 }
 
 function Board({ tabs }: { tabs: OverviewTabs }) {
-  const { site, t, locale } = usePage()
+  const { t } = usePage()
   const native = useOverviewData()
-  const trafficWindow = useSourceWindow('monitoring', native.traffic, true)
-  const searchWindow = useSourceWindow('googleSearch', native.search, true)
+  const trafficWindow = useSourceWindow('monitoring', native.traffic, true, true)
+  const searchWindow = useSourceWindow('googleSearch', native.search, true, true)
   const data = { ...native, traffic: trafficWindow.source, search: searchWindow.source }
-  const start = useStartState()
-  const current = site.operations[0]
   const problem = data.problem
-  const traffic = data.traffic?.snapshot && measuredWindow(data.traffic.snapshot.current)
-  const search = data.search?.snapshot && measuredWindow(data.search.snapshot.current)
-  const period = traffic ?? search
-  const different = traffic && search && (traffic.from !== search.from || traffic.to !== search.to)
   return (
     <div className="stack">
-      <Header
-        sample={data.sample}
-        period={
-          different
-            ? [
-                t('googleSearch') + ' ' + range(t, locale, search),
-                t('monitoring') + ' ' + range(t, locale, traffic),
-              ].join(' · ')
-            : period
-              ? range(t, locale, period)
-              : undefined
-        }
-        actions={<Start state={start} />}
-        tabs={tabs}
-      />
-      {current && <Progress job={current} />}
-      {trafficWindow.controls && (
-        <div>
-          <strong>{t('monitoring')}</strong>
-          {trafficWindow.controls}
-        </div>
-      )}
-      {searchWindow.controls && (
-        <div>
-          <strong>{t('googleSearch')}</strong>
-          {searchWindow.controls}
-        </div>
-      )}
+      <Header sample={data.sample} tabs={tabs} />
+      {trafficWindow.controls}
+      {searchWindow.controls}
       {problem && <LoadProblem error={problem.error} retry={data.retry} />}
       {data.loading ? <Loading label={t('loading')} /> : <OverviewCards data={data} />}
-      {site.latest && <Summary result={site.latest} />}
     </div>
   )
 }
 type Popup =
-  | { kind: 'choose' | 'install'; state: SourceState }
+  | { kind: 'choose' | 'install' | 'connection'; state: SourceState }
   | { kind: 'remove'; state: SourceState; source: Connection }
 function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTabs }) {
   const { t, site, search, go, locale } = usePage()
@@ -138,13 +150,15 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     controls: periodTools,
     saved,
     alternate,
-  } = useSourceWindow(google ? 'googleSearch' : 'monitoring', state?.source, state?.canRefresh === true)
-  const tools = useRef<HTMLDivElement>(null)
-  const compact =
-    state?.source?.snapshot &&
-    !state?.source?.failure &&
-    !state?.source?.restored &&
-    !previousAccount(state?.source)
+    partial,
+  } = useSourceWindow(
+    google ? 'googleSearch' : 'monitoring',
+    state?.source,
+    state?.canRefresh === true,
+    true,
+  )
+  const sync = useSourceRefresh(state, state?.source)
+  const connected = state?.source
   const setup =
     state && !state.source && state.canManage && (google || state.providers.length > 0) ? (
       <Button
@@ -155,46 +169,36 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
         {t(google ? (state.providers.length ? 'msSearchSetup' : 'gcSetup') : 'msMonitorSetup')}
       </Button>
     ) : undefined
+  // The connection lives behind one icon: its tooltip names the source and its
+  // last report, the dialog holds the daily fetch and every action.
+  const connection =
+    state && connected ? (
+      <Button
+        className={
+          'icon-only source-link' + (sourceNeedsAttention(state, connected) ? ' attention' : '')
+        }
+        icon={sync.pending ? 'loading' : 'link'}
+        aria-label={t('drConnection') + ' · ' + sourceSummary(t, locale, connected)}
+        title={t('drConnection') + ' · ' + sourceSummary(t, locale, connected)}
+        onClick={() => set({ kind: 'connection', state })}
+      />
+    ) : undefined
   return (
     <div className="stack">
-      <Header
-        sample={state?.source === null}
-        period={report && range(t, locale, measuredWindow(report.current))}
-        actions={
-          compact ? (
-            <Button
-              variant="ghost"
-              icon="link"
-              onClick={() => {
-                tools.current?.focus({ preventScroll: true })
-                tools.current?.scrollIntoView({ block: 'center' })
-              }}
-            >
-              {t('vsSettings')}
-            </Button>
-          ) : (
-            setup
-          )
-        }
-        tabs={tabs}
-      />
+      <Header sample={state?.source === null} actions={connection ?? setup} tabs={tabs} />
       <ResultPanel query={query}>
         {(state) => {
           const { source } = state
           if (!source) return <MonitorReport data={google ? exampleGoogle : exampleTraffic} sample />
           const emptySearch = google && !source.snapshot && source.failure === 'empty'
-          const controls = (
-            <SourceTools
-              state={state}
-              source={source}
-              show={() => set({ kind: 'install', state })}
-              remove={() => set({ kind: 'remove', state, source })}
-              renew={() => set({ kind: 'choose', state })}
-            />
-          )
           return (
             <>
-              {!compact && controls}
+              <SourceStatus
+                state={state}
+                source={source}
+                install={state.canManage ? () => set({ kind: 'install', state }) : undefined}
+              />
+              {sync.problem}
               {periodTools}
               {report ? (
                 <MonitorReport
@@ -202,19 +206,17 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
                   data={report}
                   source={source}
                   saved={saved}
+                  partial={partial}
                   canRefresh={state.canRefresh === true && !previousAccount(source)}
                 />
-              ) : alternate ? null : source.loading ? (
+              ) : alternate ? (
+                <Loading label={t('loading')} />
+              ) : source.loading ? (
                 <Loading label={t('scFirst')} />
               ) : emptySearch ? (
                 <Notice icon="search" title={t('giReady')} description={t('giNoWeb')} />
               ) : (
                 <Notice title={t('scWaiting')} />
-              )}
-              {compact && (
-                <div ref={tools} tabIndex={-1} className="visitor-controls stack compact">
-                  {controls}
-                </div>
               )}
               {!alternate && source.provider === 'tracking' && !source.restored && source.receivedAt && (
                 <BehaviorPanel id={source.id} />
@@ -223,13 +225,24 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
           )
         }}
       </ResultPanel>
-      {google && <GoogleIndex state={state} />}
+      {google && <GoogleIndex state={state} compact />}
       {returning && !popup && (
         <GooglePicker
           provider={google ? 'gsc' : 'ga4'}
           close={close}
           complete={close}
           state={returning}
+        />
+      )}
+      {popup?.kind === 'connection' && state?.source && (
+        <SourceConnection
+          state={state}
+          source={state.source}
+          sync={sync}
+          show={() => set({ kind: 'install', state })}
+          renew={() => set({ kind: 'choose', state })}
+          remove={() => state.source && set({ kind: 'remove', state, source: state.source })}
+          close={close}
         />
       )}
       {popup?.kind === 'choose' && (

@@ -10,9 +10,19 @@ import { test } from 'node:test'
 import type { BrowserContext, Page, Route } from 'playwright'
 import { Detail, KeywordRow } from '@crawlfoundry/contracts/keywords'
 import { KeywordOrder, KeywordOrders, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import type { z } from 'zod'
 import {
+  CannibalQuery,
+  CompetitorHeatmapQuery,
   CompetitorTimeline,
   FixedCompetitors,
+  GroupQuery,
+  HeatmapQuery,
+  OrderKeywords,
+  OverlapQuery,
+  ScatterQuery,
+  SerpKeywordsQuery,
+  SerpQuery,
   CompetitorHeatmap,
   CompetitorOverlap,
   KeywordHistory,
@@ -67,6 +77,9 @@ type Body = {
   columns?: number
   type?: string
   changed?: boolean
+  relation?: string
+  gap?: string
+  conflicted?: boolean
   measurement?: string | undefined
   count?: number
   depth?: number
@@ -195,7 +208,8 @@ function days({ from, to }: { from: string; to: string }) {
   return out
 }
 function groups(n: number, lift: number) {
-  const scale = (share: number) => Math.round(n * share * (1 + lift))
+  // Shares add up to 80 %, so lifts up to 0.45 stay below every measured keyword.
+  const scale = (share: number) => Math.round(n * share * (1 + lift / 2))
   return {
     pos1: scale(0.02),
     pos2_3: scale(0.05),
@@ -251,7 +265,11 @@ function rankings(
   const fake = {
     total: 1240,
     requests: [] as { path: string; body: Body }[],
+    // Requests the real request schema refused: must stay empty.
+    rejected: [] as string[],
     views: [] as SavedViews['items'],
+    // Measurements in the timeline: every day of the period, or only the newest ones.
+    points: undefined as number | undefined,
     fixed: [{ host: rivals[0]!, label: 'Rosenhof', createdAt: now - 9 * day }] as {
       host: string
       label: string | null
@@ -355,7 +373,9 @@ function rankings(
               ? (r.url ?? '')
               : sort === 'measured'
                 ? (r.measuredAt ?? 0)
-                : (r.position ?? 101)
+                : sort === 'traffic'
+                  ? (r.traffic ?? -1)
+                  : (r.position ?? 101)
     return list.toSorted((a, b) => {
       const x = value(a)
       const y = value(b)
@@ -432,6 +452,25 @@ function rankings(
         slice: list.slice((page - 1) * pageSize, page * pageSize),
       }
     }
+    // Every request of the data depth client must pass the real request schema.
+    const queries: Record<string, z.ZodType> = {
+      heatmap: HeatmapQuery,
+      scatter: ScatterQuery,
+      groups: GroupQuery,
+      cannibalization: CannibalQuery,
+      'competitors/overlap': OverlapQuery,
+      'competitors/heatmap': CompetitorHeatmapQuery,
+      serp: SerpQuery,
+      'serp/keywords': SerpKeywordsQuery,
+    }
+    const schema = queries[path]
+    if (schema) {
+      const checked = schema.safeParse(request.postDataJSON())
+      if (!checked.success) {
+        fake.rejected.push(path + ': ' + checked.error.message)
+        return route.fulfill({ status: 400, json: { error: { code: 'invalid_request' } } })
+      }
+    }
     const heat = (position: number | null, depth = 100) =>
       position === null
         ? { position: null, depth, class: 'notFound' as const }
@@ -480,6 +519,15 @@ function rankings(
                       : Math.max(1, Math.min(100, r.position + ((k * 3) % 5) - 2)),
                   ),
             ),
+            // The page switches in the middle of the period for changed URLs.
+            urls: columns.map((_, k) =>
+              r.measurement !== 'measured' || r.url === null
+                ? null
+                : {
+                    url: r.flags.includes('urlChanged') && k < count / 2 ? r.baseline!.url : r.url,
+                    changed: r.flags.includes('urlChanged') && k === Math.floor(count / 2),
+                  },
+            ),
           })),
         }),
       )
@@ -499,11 +547,22 @@ function rankings(
             volume: r.volume,
             keywords: 1,
             keyword: { id: r.id, phrase: r.phrase },
+            top: [{ id: r.id, phrase: r.phrase, position: r.position, volume: r.volume }],
           })),
         }),
       )
     }
     if (path === 'groups') {
+      const rivalsOf = (list: RankingRow[]) => {
+        const count = new Map<string, number>()
+        for (const r of list)
+          if (r.flags.includes('urlChanged') && r.baseline?.url && r.baseline.url !== r.url)
+            count.set(r.baseline.url, (count.get(r.baseline.url) ?? 0) + 1)
+        const items = [...count]
+          .toSorted((a, b) => b[1] - a[1])
+          .map(([url, keywords]) => ({ url, path: new URL(url).pathname, keywords }))
+        return { total: items.length, items: items.slice(0, 5) }
+      }
       const by = body.by ?? 'page'
       const groups = new Map<string | null, RankingRow[]>()
       for (const r of select(body)) {
@@ -532,6 +591,14 @@ function rankings(
           change: list.length % 3 === 0 ? -0.5 : 1.5,
           volume: list.reduce((s, r) => s + (r.volume ?? 0), 0),
           traffic,
+          best: ranked.length
+            ? (({ phrase, position }) => ({ phrase, position: position! }))(
+                ranked.toSorted((a, b) => a.position! - b.position!)[0]!,
+              )
+            : null,
+          conflicts: list.filter((r) => r.flags.includes('urlChanged')).length,
+          // The previous page of a keyword that changed its page competes with it.
+          rivals: by === 'page' ? rivalsOf(list) : null,
           distribution: {
             top3: ranked.filter((r) => r.position! <= 3).length,
             top10: ranked.filter((r) => r.position! > 3 && r.position! <= 10).length,
@@ -543,7 +610,7 @@ function rankings(
         }
       })
       items.sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))
-      const list = paged(items)
+      const list = paged(body.conflicted ? items.filter((g) => g.conflicts > 0) : items)
       return json(
         RankingGroups.parse({
           workspaceId,
@@ -552,6 +619,7 @@ function rankings(
           page: list.page,
           pageSize: list.pageSize,
           total: list.total,
+          withConflict: items.filter((g) => g.conflicts > 0).length,
           items: list.slice,
         }),
       )
@@ -580,6 +648,10 @@ function rankings(
               { url: r.baseline!.url!, position: Math.min(100, r.position! + 12) },
             ],
             switches: [{ day: days(period).at(-3)!, from: r.baseline!.url, to: r.url! }],
+            band: [
+              { from: days(period)[0]!, to: days(period).at(-4)!, url: r.baseline!.url },
+              { from: days(period).at(-3)!, to: days(period).at(-1)!, url: r.url! },
+            ],
           })),
         }),
       )
@@ -615,23 +687,52 @@ function rankings(
     }
     if (path === 'competitors/heatmap') {
       const hosts = fake.fixed.map((f) => f.host)
-      const list = paged(sorted(select(body), body.sort ?? 'position', body.desc === true))
+      const all = sorted(select(body), body.sort ?? 'position', body.desc === true).map((r, i) => {
+        const cells = hosts.map((_, k) =>
+          (i + k) % 7 === 0 ? null : heat((i + k) % 5 === 0 ? null : 1 + ((i * 3 + k * 11) % 40)),
+        )
+        const own = r.measurement === 'measured' ? heat(r.position) : null
+        const theirs = cells.map((c) => c?.position ?? null).filter((p): p is number => p !== null)
+        const best = theirs.length ? Math.min(...theirs) : null
+        const mine = own?.position ?? null
+        const relation = !hosts.length
+          ? null
+          : mine !== null && best !== null
+            ? mine <= best
+              ? ('ahead' as const)
+              : ('behind' as const)
+            : best !== null
+              ? ('onlyThem' as const)
+              : mine !== null
+                ? ('onlyUs' as const)
+                : null
+        const gap = relation === null ? null : (mine ?? 101) - (best ?? 101)
+        return { id: r.id, phrase: r.phrase, volume: r.volume, relation, gap, own, cells }
+      })
+      const counted = (k: string) => all.filter((x) => x.relation === k).length
+      // The gap order replaces the sort: largest deficit or lead first, no gap last.
+      if (body.gap) {
+        const sign = body.gap === 'behind' ? 1 : -1
+        all.sort(
+          (a, b) => (b.gap === null ? -1e9 : sign * b.gap) - (a.gap === null ? -1e9 : sign * a.gap),
+        )
+      }
+      const list = paged(all.filter((x) => !body.relation || x.relation === body.relation))
       return json(
         CompetitorHeatmap.parse({
           workspaceId,
           period,
           hosts,
+          relations: {
+            ahead: counted('ahead'),
+            behind: counted('behind'),
+            onlyThem: counted('onlyThem'),
+            onlyUs: counted('onlyUs'),
+          },
           page: list.page,
           pageSize: list.pageSize,
           total: list.total,
-          rows: list.slice.map((r, i) => ({
-            id: r.id,
-            phrase: r.phrase,
-            own: r.measurement === 'measured' ? heat(r.position) : null,
-            cells: hosts.map((_, k) =>
-              (i + k) % 7 === 0 ? null : heat((i + k) % 5 === 0 ? null : 1 + ((i * 3 + k * 11) % 40)),
-            ),
-          })),
+          rows: list.slice,
         }),
       )
     }
@@ -662,6 +763,16 @@ function rankings(
                   unknown: 0,
                 }
               : null,
+            hosts:
+              type === 'ai_overview'
+                ? [
+                    { host: domain, keywords: 40, owner: 'own' },
+                    { host: rivals[1]!, keywords: 31, owner: 'competitor' },
+                    { host: 'wiki.example', keywords: 12, owner: 'other' },
+                  ]
+                : type === 'featured_snippet' || type === 'local_pack'
+                  ? []
+                  : null,
           })),
         }),
       )
@@ -687,6 +798,9 @@ function rankings(
             position: r.position,
             measuredAt: r.measuredAt,
             types: r.serp === null ? null : serpOf(r),
+            volume: r.volume,
+            added: serpChanges(r),
+            removed: r.serp !== null && parseInt(r.id.slice(-4), 16) % 11 === 0 ? ['video'] : [],
             owners:
               r.features.ai === 'absent'
                 ? []
@@ -706,6 +820,25 @@ function rankings(
         }),
       )
     }
+    const orderKeywords = /^orders\/([0-9a-f-]{36})\/keywords$/.exec(path)
+    if (orderKeywords)
+      return json(
+        OrderKeywords.parse({
+          workspaceId,
+          orderId: orderKeywords[1],
+          depth: 100,
+          items: rows('desktop')
+            .slice(0, 12)
+            .map((r, i) => ({
+              id: r.id,
+              phrase: r.phrase,
+              state: i % 6 === 5 ? 'missing' : 'delivered',
+              position: i % 6 === 5 ? null : i % 4 === 3 ? null : r.position,
+              depth: i % 6 === 5 ? null : 100,
+              measuredAt: i % 6 === 5 ? null : now - day,
+            })),
+        }),
+      )
     if (path === 'measure/price') {
       const selection = body.selection
       const keywords =
@@ -785,24 +918,27 @@ function rankings(
           period,
           source: 'daySums',
           points: n
-            ? days(period).map((d, k, all) => {
-                const p = state(n, lift(period) + (k / all.length) * 0.2)
-                const { measured, ranked, notFound, beyond, visibility, averagePosition, groups } = p
-                return {
-                  measured,
-                  ranked,
-                  notFound,
-                  beyond,
-                  visibility,
-                  visibilityVolume: p.visibilityVolume,
-                  volumeKnown: p.volumeKnown,
-                  averagePosition,
-                  groups,
-                  nearTop10: p.nearTop10,
-                  estimatedClicks: p.estimatedClicks,
-                  day: d,
-                }
-              })
+            ? days(period)
+                .slice(fake.points ? -fake.points : 0)
+                .map((d, k, all) => {
+                  const p = state(n, lift(period) + (k / all.length) * 0.2)
+                  const { measured, ranked, notFound, beyond, visibility, averagePosition, groups } = p
+                  return {
+                    measured,
+                    ranked,
+                    notFound,
+                    beyond,
+                    visibility,
+                    visibilityVolume: p.visibilityVolume,
+                    volumeKnown: p.volumeKnown,
+                    averagePosition,
+                    groups,
+                    nearTop10: p.nearTop10,
+                    estimatedClicks: p.estimatedClicks,
+                    never: Math.max(0, n - measured),
+                    day: d,
+                  }
+                })
             : [],
         }),
       )
@@ -1147,7 +1283,10 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
             name: 'Kern',
             mode: 'manual',
             rules: null,
+            color: 'teal',
+            icon: 'list',
             count: 310,
+            figures: { withVolume: 300, volume: 41000, difficulty: null, topTen: 90 },
             createdAt: now - 9 * day,
             updatedAt: now - day,
           },
@@ -1268,21 +1407,36 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   const main = page.getByRole('main')
   const url = () => new URL(page.url())
 
-  // Head: device, period and comparison in one row, the table shows one real page.
+  // Head: one row with areas, device, period, schedule, measuring and adding.
   await page.setViewportSize({ width: 1480, height: 960 })
   await page.goto(base)
   await main.getByRole('heading', { name: 'Rankings', exact: true }).waitFor()
   const table = main.locator('.rk-table table')
-  await table.locator('tbody tr').nth(49).waitFor()
-  assert.equal(await table.locator('tbody tr').count(), 50)
-  await main.getByText('1 bis 50 von 1.240').waitFor()
-  // Six areas, the period and the actions stay in one row.
+  const areas = main.getByRole('navigation', { name: 'Bereiche der Rankings' })
+  const oneRow = async (selector: string) =>
+    page.evaluate((s) => {
+      const row = document.querySelector(s)!
+      const kids = [...row.querySelectorAll(':scope > *, :scope > * > *')].filter(
+        (e) => e.getBoundingClientRect().height > 0,
+      )
+      const tops = kids.map((e) => {
+        const box = e.getBoundingClientRect()
+        return Math.round(box.top + box.height / 2)
+      })
+      return Math.max(...tops) - Math.min(...tops)
+    }, selector)
   assert.notEqual(await page.locator('.page-bar').getAttribute('data-fit'), 'wrap')
   // With six areas the period folds into a compact choice when its buttons do not fit.
   const picker = main.getByRole('group', { name: 'Zeitraum' })
   const periodSelect = picker.getByRole('combobox')
   const choose = async (name: string) => {
-    if (await periodSelect.count()) await periodSelect.selectOption({ label: name })
+    const values: Record<string, string> = {
+      '7 Tage': '7d',
+      '4 Wochen': '4w',
+      '12 Wochen': '12w',
+      '6 Monate': '6m',
+    }
+    if (await periodSelect.count()) await periodSelect.selectOption(values[name]!)
     else await picker.getByRole('button', { name, exact: true }).click()
   }
   assert.equal(await periodSelect.inputValue(), '12w')
@@ -1293,43 +1447,69 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   })
   assert.equal(space, 12, 'head to content')
   assert.equal(await page.locator('.rk [class*=handeln]').count(), 0)
-  // Visibility weighted by search volume, marked as such with the share of known volumes.
-  const basis = main.getByText('12 Wochen · nach Suchvolumen')
-  await basis.waitFor()
-  assert.match((await basis.getAttribute('title')) ?? '', /1\.200 von 1\.240 gemessenen Keywords/)
-  await main
-    .getByRole('group', { name: 'Kennzahl im Diagramm' })
-    .getByRole('button', { name: /Sichtbarkeit\s*30\s*von 100/ })
+
+  // Overview (round 5): six histories with one hover, distribution over every
+  // measurement, demand, scatter, competitors, movers, top keywords and pages.
+  const histories = main.locator('.rk-history')
+  await histories.nth(5).locator('svg').waitFor()
+  assert.deepEqual(await histories.locator('.rk-history-name > span:first-child').allInnerTexts(), [
+    'Klicks/Monat',
+    'Ø Position',
+    'Sichtbarkeit',
+    'Top 10',
+    'Kurz vor Top 10',
+    'Nicht gefunden',
+  ])
+  const firstPlot = histories.first().locator('input[type=range]')
+  const plotBox = (await firstPlot.boundingBox())!
+  await page.mouse.move(plotBox.x + plotBox.width * 0.3, plotBox.y + plotBox.height / 2)
+  const hovered = await histories.locator('.rk-history-name .sub').allInnerTexts()
+  assert.ok(
+    hovered.every((text) => /^\d\d\.\d\d\.$/.test(text) && text === hovered[0]),
+    'one hovered day in every history: ' + hovered.join(', '),
+  )
+  await page.mouse.move(0, 0)
+  // Twelve weeks of daily sums condense to one column per week, joined by flows.
+  const dist = main.locator('.rk-dist')
+  await dist.locator('rect.rk-dist-bar').first().waitFor()
+  assert.ok((await dist.locator('path.rk-flow').count()) > 20, 'flows between the columns')
+  await dist.getByText(/· 1[23] Säulen verdichtet/).waitFor()
+  await dist.locator('rect.rk-dist-bar.heat-top3').last().hover()
+  await dist
+    .getByRole('tooltip')
+    .getByText(/^Messung vom /)
     .waitFor()
+  await main.locator('.rk-demand svg[aria-label^="Suchnachfrage gesamt"]').waitFor()
+  await main.locator('.rk-ov-scatter svg circle').nth(5).waitFor()
   // Competitors as lines over the period, one per host.
   const rivalCard = main.locator('.rk-rivals')
   await rivalCard.locator('svg[aria-label="Sichtbarkeit im Vergleich mit Wettbewerbern"]').waitFor()
   assert.equal(await rivalCard.locator('path.other').count(), 4)
   assert.equal(await rivalCard.locator('.rk-rival-list li').count(), 5)
+  const topKeywords = main.locator('.rk-top-keywords')
+  await topKeywords.locator('tbody tr').nth(7).waitFor()
+  assert.equal(await topKeywords.locator('tbody tr').count(), 8)
+  await sent(ranks.fake.requests, 'keywords', (b) => b.sort === 'traffic' && b.pageSize === 8)
+  await topKeywords.getByRole('button', { name: 'Kurz vor Top 10' }).click()
+  await sent(ranks.fake.requests, 'keywords', (b) => b.position?.min === 11 && b.position.max === 20)
+  await main.locator('.rk-top-pages tbody tr').nth(2).waitFor()
+  assert.equal(await main.locator('.rk-overview-table, .rk-table-panel').count(), 0)
+  await verifyLayout(page, 'overview')
   await shot(page, 'main-light')
   await theme(page, true)
   await shot(page, 'main-dark')
   await theme(page, false)
-
-  // Tiles switch the chart, the competitor card follows the tile.
-  const tiles = main.getByRole('group', { name: 'Kennzahl im Diagramm' })
-  await main.locator('svg[aria-label="Sichtbarkeit im Zeitverlauf"]').waitFor()
-  await tiles.getByRole('button', { name: /Ø Position/ }).click()
-  await main.locator('svg[aria-label="Ø Position im Zeitverlauf"]').waitFor()
-  await main.getByText('Ø Position · dieselben Keywords · nach Suchvolumen').waitFor()
-  await rivalCard.locator('svg[aria-label="Ø Position im Vergleich mit Wettbewerbern"]').waitFor()
-  await tiles.getByRole('button', { name: /Top 10/ }).click()
-  await main.locator('svg[aria-label="Top 10 im Zeitverlauf"]').waitFor()
-  await tiles.getByRole('button', { name: /Verteilung/ }).click()
-  await main.locator('.stack-chart svg[aria-label="Verteilung im Zeitverlauf"]').waitFor()
-  await main.getByText('Sichtbarkeit · dieselben Keywords · nach Suchvolumen').waitFor()
-  await shot(page, 'spread-light', false)
-  await tiles.getByRole('button', { name: /Sichtbarkeit/ }).click()
+  // A class of the distribution opens the Keywords tab with that filter.
+  await dist.getByRole('button', { name: /^4–10/ }).click()
+  await page.waitForURL(
+    () => url().searchParams.get('view') === 'keywords' && url().searchParams.get('pos') === '4-10',
+  )
+  await page.goto(base)
+  await periodSelect.waitFor()
 
   // The period controls every card, the table and the detail, and lives in the address.
   await choose('4 Wochen')
   await page.waitForURL(() => url().searchParams.get('range') === '4w')
-  await main.getByText('1 bis 50 von 1.240').waitFor()
   const periodPaths = ['summary', 'timeline', 'movers', 'competitors/timeline', 'keywords']
   for (const path of periodPaths)
     await sent(ranks.fake.requests, path, (b) => days(b.period!).length === 28)
@@ -1349,7 +1529,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await sent(ranks.fake.requests, 'keywords', (b) => b.baseline === 'previous')
   await picker.getByRole('button', { name: 'Mit Vorperiode vergleichen' }).click()
   await page.waitForURL(() => url().searchParams.get('compare') === '1')
-  await main.locator('.rk-chart .compare path').first().waitFor()
+  await main.locator('.rk-history .compare path').first().waitFor()
   await choose('12 Wochen')
   await page.waitForURL(() => url().searchParams.get('range') === null)
   assert.equal(url().searchParams.get('compare'), '1')
@@ -1363,15 +1543,89 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await main.getByRole('button', { name: 'Desktop', exact: true }).click()
   await page.waitForURL(() => !url().searchParams.has('device'))
 
+  // A table card that fills the window: no scrollbar inside, no fat band
+  // below. Alone on the page it ends at the window edge, so the page does
+  // not scroll, below other cards it fills one screen under the top bar.
+  const fitted = async (selector: string, label: string, alone: boolean) => {
+    await page.waitForTimeout(400)
+    const m = await main
+      .locator(selector)
+      .first()
+      .evaluate((node) => {
+        const card = node.closest('.panel') ?? node
+        const box = card.getBoundingClientRect()
+        const body = card.querySelector('tbody')
+        const rows = body ? body.rows.length : 0
+        return {
+          top: box.top + scrollY,
+          bottom: box.bottom + scrollY,
+          height: box.height,
+          inner: card.scrollHeight - card.clientHeight,
+          row: body && rows ? body.getBoundingClientRect().height / rows : 0,
+          view: innerHeight,
+          page: document.documentElement.scrollHeight,
+          bar: document.querySelector<HTMLElement>('.top')?.offsetHeight ?? 0,
+        }
+      })
+    assert.ok(m.inner <= 1, label + ': no scrollbar inside the card')
+    assert.ok(m.row > 0, label + ': rows')
+    if (alone) {
+      assert.ok(m.page <= m.view + 1, label + ': the page does not scroll ' + JSON.stringify(m))
+      assert.ok(m.view - m.bottom < 49, label + ': no empty band below ' + JSON.stringify(m))
+    } else {
+      const room = m.view - m.bar
+      assert.ok(m.height <= room + 1, label + ': the card fits one screen ' + JSON.stringify(m))
+      assert.ok(room - m.height < m.row + 64, label + ': and fills it ' + JSON.stringify(m))
+    }
+  }
+
+  // Keywords tab: without a chosen size the rows fill the window at any
+  // height. One tool row with search, four quick filters, filter, views,
+  // layout and export.
+  await areas.getByRole('button', { name: 'Keywords' }).click()
+  await page.waitForURL(() => url().searchParams.get('view') === 'keywords')
+  await table.locator('tbody tr').nth(4).waitFor()
+  for (const height of [900, 1300]) {
+    await page.setViewportSize({ width: 1480, height })
+    await fitted('.rk-table-panel', 'keywords ' + height, true)
+  }
+  const sizes = main.getByRole('navigation', { name: 'Seiten der Tabelle' }).getByRole('combobox')
+  assert.equal(await sizes.inputValue(), 'auto')
+  await sizes.selectOption('25')
+  await page.waitForURL(() => url().searchParams.get('size') === '25')
+  await table.locator('tbody tr').nth(24).waitFor()
+  assert.equal(await table.locator('tbody tr').count(), 25)
+  await main.getByText('1 bis 25 von 1.240').waitFor()
+  for (const width of [1480, 1100]) {
+    await page.setViewportSize({ width, height: 960 })
+    await page.waitForTimeout(150)
+    assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
+    assert.ok((await oneRow('.rk .table-filter-row')) <= 4, 'tools in one row at ' + width)
+    const clipped = await page.evaluate(() => {
+      const row = document.querySelector('.rk .table-filter-row')!
+      const end = row.getBoundingClientRect().right
+      return (
+        Math.max(...[...row.querySelectorAll('.btn')].map((e) => e.getBoundingClientRect().right)) - end
+      )
+    })
+    assert.ok(clipped <= 0, 'tools inside the row at ' + width + ': ' + clipped)
+  }
+  await page.setViewportSize({ width: 1480, height: 960 })
   // Quick filters: one click, server side, in the address.
   const quick = main.getByRole('group', { name: 'Schnellfilter' })
+  assert.deepEqual(
+    (await quick.getByRole('button').allInnerTexts()).map((s) => s.replace(/\s+[\d.]+$/, '')),
+    ['Alle', 'Top 10', 'Gewinner', 'Verlierer'],
+  )
   await quick.getByRole('button', { name: /Gewinner/ }).click()
   await page.waitForURL(() => url().searchParams.get('show') === 'up')
   await sent(ranks.fake.requests, 'keywords', (b) => b.status === 'up')
   await quick.getByRole('button', { name: /Top 10/ }).click()
   await page.waitForURL(() => url().searchParams.get('show') === 'top10')
-  // Needs a look: filtered on the server, the reason in the title of the dot.
-  await quick.getByRole('button', { name: /Auffällig/ }).click()
+  // Needs a look: in the filter dialog, filtered on the server, the reason in the title of the dot.
+  await main.getByRole('button', { name: 'Filter', exact: true }).click()
+  await dialog.getByRole('group', { name: 'Zustand' }).getByText('Auffällig').click()
+  await dialog.getByRole('button', { name: 'Anwenden' }).click()
   await page.waitForURL(() => url().searchParams.get('show') === 'flagged')
   await sent(ranks.fake.requests, 'keywords', (b) => b.flag === 'any')
   await main.getByText(/^1 bis 50 von 1\.240$/).waitFor({ state: 'detached' })
@@ -1478,7 +1732,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   const pages = main.getByRole('navigation', { name: 'Seiten der Tabelle' })
   await pages.getByRole('button', { name: 'Seite 2', exact: true }).click()
   await page.waitForURL(() => url().searchParams.get('page') === '2')
-  await main.getByText('51 bis 100 von 1.240').waitFor()
+  await main.getByText('26 bis 50 von 1.240').waitFor()
   await pages.getByRole('combobox').selectOption('100')
   await page.waitForURL(() => url().searchParams.get('size') === '100')
   await main.getByText('1 bis 100 von 1.240').waitFor()
@@ -1496,8 +1750,8 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   assert.match((await link.innerText()).trim(), /^\/rosen\//)
   assert.ok((await table.locator('.rk-flag').count()) > 0, 'rows that need a look carry a dot')
   // The head measures what the filters select, also beyond 100 keywords.
-  await quick.getByRole('button', { name: /Auffällig/ }).click()
-  await page.waitForURL(() => url().searchParams.get('show') === 'flagged')
+  await page.goto(base + '?view=keywords&show=flagged&size=100')
+  await table.locator('tbody tr').first().waitFor()
   await sent(ranks.fake.requests, 'keywords', (b) => b.flag === 'any')
   await main.getByRole('button', { name: /Treffer messen/ }).click()
   const measured = await sent(ranks.fake.requests, 'measure/quotes', (b) => !!b.selection?.query)
@@ -1523,6 +1777,8 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await dialog.getByRole('button', { name: 'Tag vergeben' }).click()
   await main.getByText('2 Keywords haben den Tag').waitFor()
   assert.deepEqual(terms.fake.bulk.at(-1)?.change, { type: 'add', list: 'Saison' })
+  await page.goto(base + '?view=keywords&size=100')
+  await table.locator('tbody tr').nth(99).waitFor()
   await table.locator('thead input[type=checkbox]').check()
   await actions.getByText('100 ausgewählt').first().waitFor()
   await actions.getByRole('button', { name: /^Messen\s*3,00 €$/ }).click()
@@ -1541,7 +1797,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   assert.equal(terms.fake.quotes.at(-1)?.targets.length, 100)
 
   // Detail E2: position, link, one history with competitor lines, page band, top ten, facts.
-  await page.goto(base)
+  await page.goto(base + '?view=keywords')
   await table.locator('tbody tr').nth(10).waitFor()
   const firstPhrase = (await table.locator('button.rk-phrase').first().innerText()).trim()
   const secondPhrase = (await table.locator('button.rk-phrase').nth(1).innerText()).trim()
@@ -1625,7 +1881,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   assert.ok(ranks.fake.requests.some((x) => x.path === 'measure/price' && x.body.count === 6))
 
   // Observed keywords without a measurement stay in the table: "–" and a quiet state.
-  await page.goto(base + '?measure=never')
+  await page.goto(base + '?view=keywords&measure=never')
   const never = main.locator('.rk-table tbody tr').first()
   await never.getByText('noch nie gemessen').waitFor()
   assert.equal(
@@ -1633,12 +1889,33 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
     'never',
   )
   await main.getByRole('button', { name: /^Filter 1$/ }).waitFor()
-  await page.goto(base + '?measure=measuring')
+  await page.goto(base + '?view=keywords&measure=measuring')
   await main.locator('.rk-table tbody tr').first().getByText('wird gemessen').waitFor()
   await shot(page, 'unmeasured-light', false)
   await page.goto(base)
 
-  const areas = main.getByRole('navigation', { name: 'Bereiche der Rankings' })
+  // No child reaches past the edge of its card, and no card table scrolls sideways.
+  const contained = async (label: string) => {
+    const out = await main.locator('.panel').evaluateAll((cards) =>
+      cards.flatMap((card) => {
+        const box = card.getBoundingClientRect()
+        const name: string = card.querySelector('h2')?.textContent ?? String(card.className)
+        const wide = [...card.querySelectorAll<HTMLElement>('.rk-ov-table')]
+          .filter((e) => e.scrollWidth > e.clientWidth + 1)
+          .map(() => name + ': table scrolls')
+        const past = [...card.querySelectorAll<HTMLElement>('*')]
+          .filter((e) => {
+            const r = e.getBoundingClientRect()
+            return r.width > 1 && r.height > 1 && (r.right > box.right + 1 || r.left < box.left - 1)
+          })
+          .slice(0, 2)
+          .map((e) => name + ': ' + e.tagName + '.' + String(e.className))
+        return [...wide, ...past]
+      }),
+    )
+    assert.deepEqual(out, [], label)
+  }
+
   const views = async (name: string, widths = [1480, 1100, 375]) => {
     for (const width of widths) {
       await page.setViewportSize({ width, height: 1000 })
@@ -1657,7 +1934,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   // Keywords tab: the one list with full data depth, as table, heatmap or scatter.
   await areas.getByRole('button', { name: 'Keywords' }).click()
   await page.waitForURL(() => url().searchParams.get('view') === 'keywords')
-  await table.locator('tbody tr').nth(10).waitFor()
+  await table.locator('tbody tr').nth(4).waitFor()
   for (const column of ['CPC', 'Klicks/Monat', 'Merkmale'])
     await table
       .getByRole('columnheader', { name: new RegExp(column) })
@@ -1669,27 +1946,67 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await layout.getByRole('button', { name: 'Heatmap' }).click()
   await page.waitForURL(() => url().searchParams.get('layout') === 'heatmap')
   const heat = main.locator('.rk-heat table')
-  await heat.locator('tbody tr').nth(10).waitFor()
-  assert.equal(await heat.locator('tbody tr').count(), 50)
+  await heat.locator('tbody tr').nth(4).waitFor()
+  await fitted('.rk-table-panel', 'heatmap', true)
+  // The fitted rows are cut from server pages of 50 or 100.
+  await sent(ranks.fake.requests, 'heatmap', (x) => x.pageSize === 50 || x.pageSize === 100)
+  await page.goto(base + '?view=keywords&layout=heatmap&size=50')
+  await heat.locator('tbody tr').nth(49).waitFor()
   assert.ok((await heat.locator('thead th.rk-heat-day').count()) >= 5, 'one column per period')
   assert.ok((await heat.locator('td.heat-top3').count()) > 0)
   assert.ok((await heat.locator('td.heat-none').count()) > 0, 'unmeasured cells are hatched')
-  await sent(ranks.fake.requests, 'heatmap', (x) => x.pageSize === 50)
+  assert.ok((await heat.locator('td.switched').count()) > 0, 'a changed ranking page is marked')
+  assert.match(
+    (await heat.locator('td.switched').first().getAttribute('title')) ?? '',
+    /\/[a-z]+\/[a-z0-9/]*\/ · Seite gewechselt$/,
+  )
   await views('keywords-heatmap')
   await layout.getByRole('button', { name: 'Streuung' }).click()
   await page.waitForURL(() => url().searchParams.get('layout') === 'streuung')
-  await main.locator('svg[aria-label="Position und Suchvolumen der Keywords"] circle').nth(10).waitFor()
+  const cloud = main.locator('svg[aria-label="Position und Suchvolumen der Keywords"]')
+  await cloud.locator('circle').nth(10).waitFor()
   await main.getByText(/dargestellt · \d+ ohne Suchvolumen/).waitFor()
+  // Over 240 keywords fold into cells with their count, hover names the strongest.
+  assert.ok((await cloud.locator('.rk-dot-count').count()) > 0, 'cells carry their count')
+  const cell = cloud
+    .locator('.rk-dot')
+    .filter({ has: page.locator('.rk-dot-count') })
+    .first()
+  await cell.locator('circle').hover()
+  const tip = main.locator('.rk-scatter-tip')
+  await tip.getByText(/Keywords · /).waitFor()
+  assert.ok((await tip.locator('span').count()) >= 2, 'top keywords of the cell')
   await views('keywords-scatter', [1480, 375])
 
-  // Pages tab: one table of pages, directories or topics, then cannibalization.
+  // Pages tab: one dense table, competing own pages as chips with a modal.
   await areas.getByRole('button', { name: 'Seiten' }).click()
   await page.waitForURL(() => url().searchParams.get('view') === 'seiten')
   const groupsTable = main.locator('table').first()
   await groupsTable.locator('tbody tr').nth(2).waitFor()
+  await fitted('.rk-table-panel', 'pages', true)
   assert.equal(await groupsTable.locator('a.url-link').first().getAttribute('target'), '_blank')
-  await main.getByRole('heading', { name: 'Kannibalisierung' }).waitFor()
-  await main.getByText(/Keywords · \d+ Seiten · [\d,]+ % der gemessenen/).waitFor()
+  for (const column of ['Bestes Keyword', 'Kannibalisiert mit'])
+    await groupsTable.getByRole('columnheader', { name: column }).waitFor()
+  assert.equal(await main.locator('table').count(), 1, 'no second block below')
+  assert.equal(await main.getByRole('heading', { name: 'Kannibalisierung' }).count(), 0)
+  // Competing pages and the conflict filter come from the server.
+  await groupsTable.locator('.rk-chip').first().waitFor()
+  const conflictChip = main.getByRole('button', { name: /^Mit Konflikt \d+$/ })
+  await conflictChip.click()
+  await page.waitForURL(() => url().searchParams.get('conflict') === '1')
+  await sent(ranks.fake.requests, 'groups', (x) => x.conflicted === true)
+  const chip = groupsTable.locator('.rk-chip').first()
+  await chip.waitFor()
+  assert.ok((await groupsTable.locator('tbody tr').count()) > 0)
+  await chip.click()
+  await dialog.locator('.rk-pair-key').waitFor()
+  await sent(ranks.fake.requests, 'cannibalization', (x) => x.pageSize === 100)
+  await dialog.locator('tbody tr').first().waitFor()
+  assert.ok((await dialog.locator('.rk-cband svg rect').count()) >= 2, 'page band per keyword')
+  await shot(page, 'pages-conflict-light', false)
+  await page.keyboard.press('Escape')
+  await main.locator('.rk-pages-head').getByRole('button', { name: 'Alle' }).click()
+  await page.waitForURL(() => !url().searchParams.has('conflict'))
   await views('pages')
   await main
     .getByRole('group', { name: 'Gruppieren nach' })
@@ -1700,17 +2017,83 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await main.locator('code.rk-path').first().waitFor()
   await shot(page, 'pages-directories-light')
 
-  // Competitors tab (W1): all in the history, ahead/behind, discovered, matrix.
+  // Competitors tab (W1) without a followed competitor: discovered domains
+  // fill both places as one-click suggestions.
+  const firstFixed = ranks.fake.fixed
+  ranks.fake.fixed = []
   await areas.getByRole('button', { name: 'Wettbewerber' }).click()
   await page.waitForURL(() => url().searchParams.get('view') === 'wettbewerber')
   await main.getByRole('heading', { name: 'Vor und hinter uns' }).waitFor()
+  assert.equal(
+    await main.locator('.rk-ahead-list li.suggested').count(),
+    5,
+    'five suggestions with their bars',
+  )
+  const cardHeights = await main
+    .locator('.rk-cards > .panel')
+    .evaluateAll((list) => list.map((e) => Math.round(e.getBoundingClientRect().height)))
+  assert.equal(new Set(cardHeights).size, 1, 'three cards of one height: ' + cardHeights.join())
+  const suggest = main.locator('.rk-suggest')
+  await suggest.getByRole('button', { name: 'rosenhof.example als Wettbewerber verfolgen' }).waitFor()
+  await verifyLayout(page, 'rivals empty')
+  await shot(page, 'rivals-empty-light')
+  await theme(page, true)
+  await shot(page, 'rivals-empty-dark')
+  await theme(page, false)
+  await suggest.getByRole('button', { name: 'rosenhof.example als Wettbewerber verfolgen' }).click()
+  await suggest.waitFor({ state: 'detached' })
+  assert.equal(ranks.fake.fixed.at(-1)?.host, 'rosenhof.example')
+  assert.equal(firstFixed[0]?.host, 'rosenhof.example')
+
+  // Competitors tab (W1): all in the history, ahead/behind, discovered, matrix.
   await main.locator('.rk-ahead-list').getByText('rosenhof.example').waitFor()
   await main.getByRole('heading', { name: 'Entdeckte Domains' }).waitFor()
-  const matrix = main.locator('.rk-heat table')
-  await matrix.locator('tbody tr').nth(5).waitFor()
-  assert.ok((await matrix.locator('td.rk-heat-cell.own').count()) > 0, 'own column is outlined')
+  const matrix = main.locator('.rk-vs-table table')
+  await matrix.locator('tbody tr').nth(4).waitFor()
+  // Positions as chips in their class colour, the gap as chip and scale.
+  assert.ok((await matrix.locator('td.rk-vs-pos .rk-pos').count()) > 0, 'position chips')
+  assert.equal(
+    await matrix.locator('td.rk-vs-pos.own').count(),
+    await matrix.locator('tbody tr').count(),
+    'own column',
+  )
+  assert.ok((await matrix.locator('.rk-gap-chip.up, .rk-gap-chip.down').count()) > 0, 'gap chips')
+  assert.ok((await matrix.locator('svg.rk-dumbbell').count()) > 0, 'gap scale')
+  assert.equal(await main.locator('.rk-matrix .rk-heat-legend').count(), 0, 'no legend needed')
+  await matrix.getByRole('columnheader', { name: 'Suchvolumen' }).waitFor()
+  // Rows of one screen, the largest deficit first, by volume from the head,
+  // a preferred group by tag.
+  await fitted('.rk-matrix', 'matrix', false)
+  await sent(ranks.fake.requests, 'competitors/heatmap', (x) => x.gap === 'behind')
+  const firstGap = matrix.locator('tbody tr').first().locator('.rk-gap-chip')
+  assert.match((await firstGap.getAttribute('class')) ?? '', /down/, 'largest deficit first')
+  await matrix.getByRole('button', { name: /Suchvolumen/ }).click()
+  await page.waitForURL(() => url().searchParams.get('by') === 'volume')
+  await sent(
+    ranks.fake.requests,
+    'competitors/heatmap',
+    (x) => x.sort === 'volume' && x.desc === true && x.gap === undefined,
+  )
+  await matrix.getByRole('button', { name: /Abstand/ }).click()
+  await page.waitForURL(() => !url().searchParams.has('by'))
+  await main.locator('.rk-matrix').getByRole('button', { name: 'Filter', exact: true }).click()
+  await dialog.getByRole('group', { name: 'Tags' }).getByText('Kern').click()
+  await dialog.getByRole('button', { name: 'Anwenden' }).click()
+  await page.waitForURL(() => url().searchParams.get('tag') === 'Kern')
+  await sent(ranks.fake.requests, 'competitors/heatmap', (x) => x.lists?.join() === 'Kern')
+  await main.locator('.rk-matrix .table-tags').getByRole('button', { name: 'Alle entfernen' }).click()
+  await page.waitForURL(() => !url().searchParams.has('tag'))
+  const relationChips = main.locator('.rk-matrix .table-quick')
+  await relationChips.getByRole('button', { name: /^Nur Wettbewerber \d+$/ }).click()
+  await page.waitForURL(() => url().searchParams.get('relation') === 'onlyThem')
+  await sent(ranks.fake.requests, 'competitors/heatmap', (x) => x.relation === 'onlyThem')
+  await relationChips.getByRole('button', { name: 'Alle' }).click()
+  await page.waitForURL(() => !url().searchParams.has('relation'))
   await views('rivals')
-  await main.getByRole('button', { name: 'pflanzenwelt.example als Wettbewerber verfolgen' }).click()
+  await main
+    .locator('.rk-found')
+    .getByRole('button', { name: 'pflanzenwelt.example als Wettbewerber verfolgen' })
+    .click()
   await main.locator('.rk-ahead-list').getByText('pflanzenwelt.example').waitFor()
   assert.equal(ranks.fake.fixed.at(-1)?.host, 'pflanzenwelt.example')
   await main.getByRole('button', { name: 'Hinzufügen' }).first().click()
@@ -1725,16 +2108,33 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await main.getByRole('heading', { name: 'SERP-Merkmale' }).waitFor()
   await main.getByRole('heading', { name: 'Wer in den Merkmalen erscheint' }).waitFor()
   await main.getByRole('heading', { name: 'SERP-Änderungen' }).waitFor()
-  const serpTable = main.locator('.rk-table table')
-  await serpTable.locator('tbody tr').nth(5).waitFor()
+  const serpTable = main.locator('.rk-serp-table table')
+  await serpTable.locator('tbody tr').nth(4).waitFor()
+  await fitted('.rk-serp-table', 'serp', false)
   for (const column of [
-    'KI-Übersicht',
-    'Hervorgehobenes Snippet',
-    'Lokale Ergebnisse',
-    'Weitere Merkmale',
+    'Keyword',
+    'Suchvolumen',
+    'Position',
+    'Wir erscheinen in',
+    'Merkmale',
+    'Änderung',
+    'Letzte Messung',
   ])
-    await serpTable.getByRole('columnheader', { name: column }).waitFor()
-  assert.equal(await serpTable.getByRole('columnheader', { name: 'Suchvolumen' }).count(), 0)
+    await serpTable.getByRole('columnheader', { name: column, exact: true }).waitFor()
+  // Features as chips with their names, the own ones highlighted.
+  await serpTable.locator('.rk-feature-chip.own').getByText('KI-Übersicht').first().waitFor()
+  // Changes name their feature, green when new, red when gone.
+  const changeChip = main.locator('.rk-serp-changes .rk-feature-chip.added').first()
+  assert.match((await changeChip.textContent()) ?? '', /^\+\S/)
+  assert.equal(await main.locator('.rk-serp-changes .rk-change-mark').count(), 0)
+  await page.goto(base + '?view=suchergebnisse&size=50')
+  await serpTable.locator('tbody tr').nth(49).waitFor()
+  assert.ok((await serpTable.locator('.rk-feature-chip.added').count()) > 0, 'new features')
+  const otherChip = serpTable.locator('.rk-feature-chip:not(.own):not(.added):not(.removed)').first()
+  assert.match((await otherChip.innerText()).trim(), /^\p{L}/u, 'feature chips carry a name')
+  await page.goto(base + '?view=suchergebnisse')
+  await serpTable.locator('tbody tr').nth(4).waitFor()
+  await main.locator('.rk-owners').getByText('wiki.example').waitFor()
   await views('serp')
   await main
     .locator('.table-quick')
@@ -1758,13 +2158,22 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await sent(ranks.fake.requests, 'measure/retry', (b) => b.orderId === terms.fake.orders[1]!.id)
   await page.keyboard.press('Escape')
   await shot(page, 'runs-light')
+  // Every order opens its keywords with what each delivered.
+  await runs.locator('tbody tr').first().getByRole('button').first().click()
+  await dialog.getByRole('heading', { name: /^Keywords der Messung vom / }).waitFor()
+  await dialog.locator('tbody tr').nth(11).waitFor()
+  assert.equal(await dialog.locator('tbody tr').count(), 12)
+  await dialog.getByText('fehlt').first().waitFor()
+  await dialog.getByText('>100').first().waitFor()
+  await shot(page, 'runs-keywords-light', false)
+  await page.keyboard.press('Escape')
   terms.fake.orders = []
-  await areas.getByRole('button', { name: 'Überblick' }).click()
-  await page.waitForURL(() => !url().searchParams.has('view'))
+  await areas.getByRole('button', { name: 'Keywords' }).click()
+  await page.waitForURL(() => url().searchParams.get('view') === 'keywords')
 
   // Keyboard: the period choice and the table pages work without a pointer.
   await periodSelect.focus()
-  await periodSelect.selectOption({ label: '6 Monate' })
+  await periodSelect.selectOption('6m')
   await page.waitForURL(() => url().searchParams.get('range') === '6m')
   await pages.getByRole('button', { name: 'Seite 2', exact: true }).focus()
   await page.keyboard.press('Enter')
@@ -1775,11 +2184,10 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await page.keyboard.press('Escape')
 
   // Layout at three widths, light and dark. Narrow heads fold the period into a select.
-  // Six areas: the period keeps its segments only in very wide windows.
-  for (const width of [1920, 1480, 1100, 375]) {
+  // Six areas: the period keeps its segments only in very wide windows and
+  // unfolds again when the window grows back.
+  for (const width of [1480, 1100, 375, 1920]) {
     await page.setViewportSize({ width, height: 900 })
-    // The folded choice only unfolds on load: stretched tabs leave no measured room.
-    if (width === 1920) await page.reload()
     await table.locator('tbody tr').first().waitFor()
     await page.waitForTimeout(150)
     await verifyLayout(page, 'rankings ' + width)
@@ -1793,6 +2201,33 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   }
   await page.setViewportSize({ width: 1480, height: 960 })
   await accessibility(page)
+
+  // Overview at every width, and with a single measurement: one column, no hole.
+  await areas.getByRole('button', { name: 'Überblick' }).click()
+  await page.waitForURL(() => !url().searchParams.has('view'))
+  await dist.locator('rect.rk-dist-bar').first().waitFor()
+  await views('overview', [1480, 1100, 375])
+  for (const width of [1480, 1240, 1100]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await main.locator('.rk-top-keywords tbody tr').nth(7).waitFor()
+    await page.waitForTimeout(150)
+    await contained('overview cards ' + width)
+  }
+  ranks.fake.points = 1
+  await page.goto(base)
+  await dist.locator('rect.rk-dist-bar').first().waitFor()
+  assert.equal(await dist.locator('path.rk-flow').count(), 0)
+  const bars = await dist
+    .locator('rect.rk-dist-bar')
+    .evaluateAll((list) => new Set(list.map((e) => e.getAttribute('x'))).size)
+  assert.equal(bars, 1, 'one column')
+  await verifyLayout(page, 'overview one measurement')
+  await shot(page, 'overview-one-light')
+  await theme(page, true)
+  await shot(page, 'overview-one-dark')
+  await theme(page, false)
+  ranks.fake.points = undefined
+  assert.deepEqual(ranks.fake.rejected, [], 'every request passes its request schema')
   p.clean()
 })
 
@@ -1806,7 +2241,7 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
 
   // 10,000 keywords: the browser holds one page, sorting and paging stay quick.
   ranks.fake.total = 10000
-  await page.goto(base)
+  await page.goto(base + '?view=keywords&size=50')
   await main.getByText('1 bis 50 von 10.000').waitFor()
   assert.equal(await table.locator('tbody tr').count(), 50)
   await main.getByRole('button', { name: /Messen\s*300,00 €/ }).click()
@@ -1833,6 +2268,19 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
   assert.ok(pageMs < 2500, 'page change took ' + pageMs)
   assert.equal(await page.locator('.rk-table tbody tr').count(), 50)
   await shot(page, 'rankings-10000-light')
+
+  // 67 keywords: every area at the usual width, light and dark.
+  ranks.fake.total = 67
+  for (const view of ['', 'keywords', 'seiten', 'wettbewerber', 'suchergebnisse']) {
+    await page.goto(base + (view ? '?view=' + view : ''))
+    await main.locator('table tbody tr, .rk-history svg').first().waitFor()
+    await page.waitForTimeout(300)
+    await verifyLayout(page, '67 ' + (view || 'overview'))
+    await shot(page, 'k67-' + (view || 'overview') + '-light')
+    await theme(page, true)
+    await shot(page, 'k67-' + (view || 'overview') + '-dark')
+    await theme(page, false)
+  }
 
   // Measuring: line at the head and the counter in the button.
   ranks.fake.total = 1240

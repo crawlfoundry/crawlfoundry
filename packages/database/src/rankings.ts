@@ -320,10 +320,29 @@ export async function timeline(tx: Tx, s: Scope, period: Period, filter: Ranking
     CROSS JOIN LATERAL (SELECT * FROM state WHERE state.day<=g.d ORDER BY state.day DESC LIMIT 1) x
     WHERE x.measured>0 ORDER BY g.d`)
   const rows = z.array(DayRow).parse(result.rows)
+  // Never measured by a day: observed keywords of the selection (tracked or
+  // measured) created by that day without a first measurement by it. Each
+  // keyword counts from its creation to its first measurement.
+  const pending = await tx.execute(sql`WITH k AS MATERIALIZED (
+      SELECT k.tracked,(k.created_at/86400000)::integer AS born,
+        (SELECT min(l.first_day) FROM data.rank_latest l WHERE l.workspace_id=k.workspace_id AND l.keyword_id=k.id) AS first
+      FROM data.keyword k WHERE ${keywordWhere(s, filter)}),
+      ev AS (SELECT born AS day,1 AS d FROM k WHERE (first IS NULL AND tracked) OR first>born
+        UNION ALL SELECT first,-1 FROM k WHERE first>born),
+      run AS (SELECT day,sum(sum(d)) OVER (ORDER BY day) AS never FROM ev WHERE day<=${w.to} GROUP BY day)
+    SELECT g.d AS day,coalesce((SELECT never FROM run WHERE run.day<=g.d ORDER BY run.day DESC LIMIT 1),0) AS never
+    FROM generate_series(${w.from}::integer,${w.to}::integer) g(d)`)
+  const never = new Map(
+    z
+      .array(z.object({ day: z.coerce.number(), never: z.coerce.number() }))
+      .parse(pending.rows)
+      .map((r) => [r.day, Math.max(0, r.never)]),
+  )
   return {
     source: fromSums ? ('daySums' as const) : ('points' as const),
-    points: rows.map((r): { day: string } & RawState => ({
+    points: rows.map((r): { day: string; never: number } & RawState => ({
       day: isoDay(r.day),
+      never: never.get(r.day) ?? 0,
       measured: r.measured,
       ranked: r.ranked,
       notFound: r.not_found,

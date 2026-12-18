@@ -48,10 +48,10 @@ const keywords: Hint[] = [
   ['.kd-table tbody button.kd-phrase', 'hpTry'],
 ]
 const database: Hint[] = [
-  ['.kl-tools .search input', 'hpFind'],
-  ['.kl-pick select', 'hpLists'],
-  ['.kl-tools .segment', 'hpPotential'],
-  ['.kl-table .kl-name button', 'hpKeywordOpen'],
+  ['.kl-search input', 'hpFind'],
+  ['.kr', 'hpLists'],
+  ['.kt thead .kt-col-volume .btn', 'hpPotential'],
+  ['.kt tbody .kt-phrase .btn', 'hpKeywordOpen'],
 ]
 const reports: Hint[] = [
   ['.stack:has(> .rp-index, > .rp-empty) > .page-head .page-actions .btn.primary', 'hpNewReport'],

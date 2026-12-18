@@ -1,12 +1,12 @@
 import { VisitorCheck } from './visitor-check.tsx'
 import { previousAccount as earlierConnection } from './source-measurement.ts'
 import { useEffect, useState, useRef } from 'react'
-import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Notice, Panel } from '@crawlfoundry/ui'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { SourceError, sourceName } from './source-info.tsx'
-import { DailyPlan } from './source-daily.tsx'
+import { DailySchedule } from './source-daily.tsx'
 
 function at(ms: number, locale: string) {
   return new Date(ms).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
@@ -163,32 +163,24 @@ export function RemoveSource({
     </Dialog>
   )
 }
-export function SourceTools({
-  state,
-  source,
-  show,
-  renew,
-  remove,
-}: {
-  state: SourceState
-  source: Connection
-  show: () => void
-  renew: () => void
-  remove: () => void
-}) {
-  const { t, locale, client } = usePage()
+// Keeps the open report current while its tab is visible and offers one manual refresh.
+export function useSourceRefresh(state: SourceState | undefined, source: Connection | null | undefined) {
+  const { client } = usePage()
   const { run, pending, problem } = useCommand()
   const attempted = useRef(0)
   const [now, tick] = useState(() => Date.now())
   const allowed =
+    !!state &&
+    !!source &&
     state.canManage &&
     state.canRefresh === true &&
     !source.restored &&
     state.providers.includes(source.provider)
-  const previousAccount = earlierConnection(source)
-  const latest = source.attemptedAt ?? 0
-  const seconds = Math.max(0, Math.ceil((latest + (source.loading ? 90000 : 30000) - now) / 1000))
-  const google = state.feature === 'googleSearch'
+  const latest = source?.attemptedAt ?? 0
+  const seconds = Math.max(0, Math.ceil((latest + (source?.loading ? 90000 : 30000) - now) / 1000))
+  const google = state?.feature === 'googleSearch'
+  const feature = state?.feature
+  const id = source?.id
   useEffect(() => {
     if (!allowed) return
     const resume = () => {
@@ -204,6 +196,8 @@ export function SourceTools({
   useEffect(() => {
     if (
       !allowed ||
+      !feature ||
+      !id ||
       !latest ||
       pending ||
       now - attempted.current < 30000 ||
@@ -214,67 +208,50 @@ export function SourceTools({
     const controller = window.setTimeout(() => {
       if (document.hidden) return
       attempted.current = Date.now()
-      run(() => client.sourceRefresh({ feature: state.feature, id: source.id, automatic: true }))
+      run(() => client.sourceRefresh({ feature, id, automatic: true }))
     }, 100)
     return () => window.clearTimeout(controller)
-  }, [now, allowed, google, source.id, latest, pending, client, state.feature])
+  }, [now, allowed, google, id, latest, pending, client, feature])
+  return {
+    allowed,
+    seconds,
+    pending,
+    problem,
+    refresh: () => {
+      if (feature && id) run(() => client.sourceRefresh({ feature, id, automatic: false }))
+    },
+  }
+}
+export type SourceRefresh = ReturnType<typeof useSourceRefresh>
+
+// Only what needs attention: a failed, restored or waiting connection.
+export function sourceNeedsAttention(state: SourceState, source: Connection) {
+  const google = state.feature === 'googleSearch'
+  return (
+    source.restored ||
+    earlierConnection(source) ||
+    (!!source.failure && !(google && source.failure === 'empty' && !source.snapshot)) ||
+    (state.canManage &&
+      state.canRefresh === false &&
+      (source.provider === 'gsc' || source.provider === 'ga4')) ||
+    (source.provider === 'tracking' && !source.receivedAt && !source.failure)
+  )
+}
+export function SourceStatus({
+  state,
+  source,
+  install,
+}: {
+  state: SourceState
+  source: Connection
+  // Opens the snippet, for those who may install it.
+  install?: (() => void) | undefined
+}) {
+  const { t } = usePage()
+  const google = state.feature === 'googleSearch'
+  const previousAccount = earlierConnection(source)
   return (
     <>
-      <div className="feature-row split">
-        <div className="feature-row">
-          <Badge
-            tone={source.failure || source.restored || previousAccount ? 'amber' : 'teal'}
-            icon="link"
-          >
-            {sourceName(t, source.provider)}
-          </Badge>
-          {source.fetchedAt && (
-            <span className="sub">
-              {t('scLast', { time: at(source.fetchedAt, locale) })}
-              {allowed ? ' · ' + t(google ? 'scGscEvery' : 'scEvery') : ''}
-            </span>
-          )}
-          {source.failure && source.attemptedAt && (
-            <span className="sub">{t('scAttempt', { time: at(source.attemptedAt, locale) })}</span>
-          )}
-        </div>
-        {state.canManage && (
-          <div className="feature-row">
-            {allowed && (
-              <Button
-                disabled={!!seconds || pending}
-                icon={pending ? 'loading' : 'refresh'}
-                onClick={() =>
-                  run(() =>
-                    client.sourceRefresh({ feature: state.feature, id: source.id, automatic: false }),
-                  )
-                }
-              >
-                {seconds ? t('scRefreshWait', { seconds }) : t('scRefresh')}
-              </Button>
-            )}
-            {!source.restored && source.fetchedAt && !previousAccount && (
-              <DailyPlan key={source.id} source={source} feature={state.feature} allowed={allowed} />
-            )}
-            {(source.provider === 'gsc' || source.provider === 'ga4') &&
-              state.providers.includes(source.provider) && (
-                <Button icon="switch" disabled={pending} onClick={renew}>
-                  {t('gcRenew')}
-                </Button>
-              )}
-            <VisitorCheck state={state} />
-            {state.install && (
-              <Button icon="copy" disabled={pending} onClick={show}>
-                {t('scShow')}
-              </Button>
-            )}
-            <Button variant="ghost" icon="offline" disabled={pending} onClick={remove}>
-              {t('scDrop')}
-            </Button>
-          </div>
-        )}
-      </div>
-      {problem}
       {state.canManage &&
         !source.restored &&
         state.canRefresh === false &&
@@ -290,12 +267,123 @@ export function SourceTools({
         <Notice icon="clock" tone="amber" title={t('gcAwaitingReport')} />
       ) : null}
       {!source.restored && source.provider === 'tracking' && !source.receivedAt && !source.failure && (
-        <Notice
-          icon="clock"
-          title={t('scPending')}
-          description={t('scPendingHint', { domain: source.label })}
-        />
+        // Setup still open: a card of its own with the next step, not a line above the page.
+        <Panel className="source-setup">
+          <Notice
+            icon="clock"
+            title={t('scPending')}
+            description={t('scPendingHint', { domain: source.label })}
+            action={
+              install && (
+                <Button icon="copy" onClick={install}>
+                  {t('scSnippet')}
+                </Button>
+              )
+            }
+          />
+        </Panel>
       )}
     </>
+  )
+}
+
+// "Google Search Console · Datenstand 17.12.2026, 22:51" for the head icon.
+export function sourceSummary(t: ReturnType<typeof usePage>['t'], locale: string, source: Connection) {
+  return (
+    sourceName(t, source.provider) +
+    (source.fetchedAt ? ' · ' + t('scLast', { time: at(source.fetchedAt, locale) }) : '')
+  )
+}
+
+// The one place for a connection: its state, the daily fetch and every action.
+export function SourceConnection({
+  state,
+  source,
+  sync,
+  show,
+  renew,
+  remove,
+  close,
+}: {
+  state: SourceState
+  source: Connection
+  sync: SourceRefresh
+  show: () => void
+  renew: () => void
+  remove: () => void
+  close: () => void
+}) {
+  const { t, locale, site } = usePage()
+  const { allowed, seconds, pending, refresh, problem } = sync
+  const previousAccount = earlierConnection(source)
+  const google = state.feature === 'googleSearch'
+  const healthy = !source.failure && !source.restored && !previousAccount
+  return (
+    <Dialog title={t('drConnection')} close={close} closeLabel={t('close')}>
+      <div className="stack source-connection">
+        <div className="feature-row split">
+          <strong className="url-path">{site.domain}</strong>
+          <Badge tone={healthy ? 'teal' : 'amber'} icon="link">
+            {sourceName(t, source.provider)}
+          </Badge>
+        </div>
+        <dl className="confirmation">
+          {source.fetchedAt && (
+            <>
+              <dt>{t('scData')}</dt>
+              <dd>
+                {at(source.fetchedAt, locale)}
+                {allowed ? ' · ' + t(google ? 'scGscEvery' : 'scEvery') : ''}
+              </dd>
+            </>
+          )}
+          {source.failure && source.attemptedAt && (
+            <>
+              <dt>{t('scTried')}</dt>
+              <dd>{at(source.attemptedAt, locale)}</dd>
+            </>
+          )}
+        </dl>
+        {problem}
+        {state.canManage && (
+          <div className="feature-row source-actions">
+            {allowed && (
+              <Button
+                disabled={!!seconds || pending}
+                icon={pending ? 'loading' : 'refresh'}
+                onClick={refresh}
+              >
+                {seconds ? t('scRefreshWait', { seconds }) : t('scRefresh')}
+              </Button>
+            )}
+            {(source.provider === 'gsc' || source.provider === 'ga4') &&
+              state.providers.includes(source.provider) && (
+                <Button icon="switch" disabled={pending} onClick={renew}>
+                  {t('gcRenew')}
+                </Button>
+              )}
+            {state.install && (
+              <Button icon="copy" disabled={pending} onClick={show}>
+                {t('scShow')}
+              </Button>
+            )}
+            <VisitorCheck state={state} />
+          </div>
+        )}
+        {!source.restored && source.fetchedAt && !previousAccount && (
+          <DailySchedule key={source.id} source={source} feature={state.feature} allowed={allowed} />
+        )}
+        <div className="feature-row split">
+          {state.canManage ? (
+            <Button variant="ghost" icon="offline" disabled={pending} onClick={remove}>
+              {t('scDrop')}
+            </Button>
+          ) : (
+            <span />
+          )}
+          <Button onClick={close}>{t('close')}</Button>
+        </div>
+      </div>
+    </Dialog>
   )
 }

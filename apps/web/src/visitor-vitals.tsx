@@ -73,7 +73,6 @@ function DeviceBreakdown({ metric, detail }: { metric: VitalMetric; detail: Vita
           },
         ]}
       />
-      <p className="data-summary sub">{t('vvDeviceHint')}</p>
     </>
   )
 }
@@ -91,7 +90,6 @@ function DailyTrend({
   const points = vitalDays(period, detail)
   if (!points?.some(({ value }) => value !== null))
     return <p className="vv-empty sub">{t(points ? 'vvDaysEmpty' : 'vvDaysMissing')}</p>
-  const missing = points.filter(({ value }) => value === null).length
   const title = t('vvDays', { metric: metric.toUpperCase() })
   return (
     <>
@@ -105,40 +103,6 @@ function DailyTrend({
         fractional={metric === 'cls'}
         display={(value) => displayVital(metric, value, locale)}
       />
-      <p className="data-summary sub">
-        {missing > 0 && t('msIncomplete', { count: missing }) + ' '}
-        {t('vvDayHint')}
-      </p>
-      <details className="monitor-days">
-        <summary>{title}</summary>
-        <DataTable
-          rows={points}
-          caption={title}
-          identify={(r) => r.date}
-          empty={null}
-          columns={[
-            {
-              id: 'date',
-              title: t('msDay'),
-              mobile: true,
-              sort: (r) => r.date,
-              display: (r) => formatDay(r.date, locale),
-            },
-            {
-              id: 'p75',
-              title: 'P75',
-              mobile: true,
-              numeric: true,
-              display: (r) => (r.value === null ? '–' : displayVital(metric, r.value, locale)),
-            },
-            {
-              id: 'rating',
-              title: t('vvStatus'),
-              display: (r) => (r.value === null ? '–' : <VitalStatus metric={metric} value={r.value} />),
-            },
-          ]}
-        />
-      </details>
     </>
   )
 }
@@ -160,6 +124,14 @@ export function VitalDetailView({
   if (!detail) return <p className="sub">{t(page ? 'vvPageLegacy' : 'vvLegacy')}</p>
   const { p75, count } = vitalReading(vitals, metric)
   const [good, poor] = vitalLimits[metric]
+  // The thresholds and what the metric means, on the status instead of a line.
+  const target =
+    t('auVitTarget', {
+      good: displayVital(metric, good, locale),
+      poor: displayVital(metric, poor, locale),
+    }) +
+    ' · ' +
+    t(vitalNotes[metric])
   return (
     <Panel
       className="vv-detail"
@@ -183,7 +155,9 @@ export function VitalDetailView({
             {p75 !== null ? (
               <>
                 <strong className="figure">{displayVital(metric, p75, locale)}</strong>
-                <VitalStatus metric={metric} value={p75} />
+                <span className="vv-target" title={target}>
+                  <VitalStatus metric={metric} value={p75} />
+                </span>
               </>
             ) : (
               <strong>{t(count === 0 ? 'vvNone' : 'vvNoValue')}</strong>
@@ -192,14 +166,6 @@ export function VitalDetailView({
           <div className="sub">
             {range(t, locale, period)} · {count === null ? t('vvCountUnknown') : t('vvCount', { count })}
           </div>
-        </div>
-        <div className="sub">
-          {t('auVitTarget', {
-            good: displayVital(metric, good, locale),
-            poor: displayVital(metric, poor, locale),
-          })}
-          {' · '}
-          {t(vitalNotes[metric])}
         </div>
       </div>
       {view === 'days' ? (

@@ -84,6 +84,8 @@ export const sourceMessages = {
   scRefreshWait: ['In {seconds, number} s aktualisieren', 'Refresh in {seconds, number} s'],
   scEvery: ['Bei sichtbarem Reiter alle 5 Min.', 'Every 5 minutes while this tab is visible'],
   scStale: ['Letzter Abruf fehlgeschlagen', 'Last refresh failed'],
+  scData: ['Datenstand', 'Data as of'],
+  scTried: ['Letzter Versuch', 'Last attempt'],
   scLast: ['Datenstand · {time}', 'As of {time}'],
   scRestored: [
     'Verbindung nach Wiederherstellung pausiert. Bitte Quelle trennen und neu verbinden.',

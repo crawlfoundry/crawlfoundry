@@ -6,6 +6,7 @@ import { OAuthStart } from '@crawlfoundry/contracts/google'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
 import { featureClient, ok } from '../features.ts'
+import { periodPicker } from './period.ts'
 
 // Readable addresses carry the workspace slug in the path (ADR 0010). Only the
 // rest of the address must stay free of search terms and domains.
@@ -14,7 +15,7 @@ const shown = (address: string) => {
   return url.pathname.replace(/^\/o\/[^/]+\/w\/[^/]+/, '') + url.search + url.hash
 }
 
-await test('only an explicit refresh loads Google trends and a reader can reopen the saved exact query', async () => {
+await test('a chosen period loads its Google report once, a query trend only on request and a reader can reopen the saved exact query', async () => {
   const google = googleFixture()
   google.state.daily = true
   await using p = await product(google.providers)
@@ -46,21 +47,33 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   await page.goto(report)
   await page.reload()
   await visible('rosen pflegen')
-  const period = page.getByRole('combobox', { name: 'Zeitraum für den Verlauf', exact: true })
+  const period = periodPicker(page)
+  const figure = () =>
+    page.locator('.monitor-metrics .figure').getByText('19', { exact: true }).first().waitFor()
+  const noPrompt = async () => {
+    assert.equal(
+      await page.getByRole('main').getByRole('button', { name: 'Verlauf abrufen' }).count(),
+      0,
+    )
+    assert.equal(await page.getByText(/noch kein Verlauf gespeichert/).count(), 0)
+  }
   const season = 'rosen im sommer'
   const open = (name = 'rosen pflegen') =>
     page.locator('.measure-table').getByRole('button', { name, exact: true }).click()
   const trend = dialog.locator('.gp-history')
   const detailPicker = dialog.getByRole('combobox', { name: /Zeitraum/ })
-  const pull = trend.getByRole('button', { name: 'Verlauf abrufen' })
+  const pull = dialog.getByRole('button', { name: 'Verlauf abrufen' })
   const value = trend.locator('.monitor-value .figure').first()
+  // The trend of one row loads itself, like the page around it.
   await open()
-  await pull.waitFor()
+  await trend.locator('.monitor-chart').waitFor()
+  assert.equal(await pull.count(), 0)
   assert.equal(await detailPicker.count(), 0)
+  assert.equal(await dialog.locator('details').count(), 0)
   await page.keyboard.press('Escape')
-  assert.equal(google.calls.length, prior)
-  assert.equal(await page.locator('#period-header select').count(), 1)
-  assert.deepEqual(await period.locator('option').allTextContents(), [
+  // The period belongs to the page head, not to the shell.
+  assert.equal(await page.locator('#period-header select').count(), 0)
+  assert.deepEqual(await period.options(), [
     '7 Tage',
     '1 Monat',
     '2 Monate',
@@ -69,21 +82,20 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
     '12 Monate',
     '16 Monate',
   ])
-  await period.selectOption('7')
-  await page.getByText(/^Aus gespeicherten Tageswerten/).waitFor()
-  await page.locator('.monitor-metrics .figure').getByText('19', { exact: true }).first().waitFor()
-  assert.equal(await page.locator('.measure-table').count(), 0)
-  assert.equal(google.calls.length, prior)
-  await period.selectOption('180')
-  await visible('Verlauf abrufen')
-  assert.equal(await page.locator('.measure-table').count(), 0)
-  assert.equal(await page.locator('.monitor-metrics').count(), 0)
-  assert.equal(google.calls.length, prior)
+  // A shorter period shows the stored days at once and loads its own rows.
+  await period.choose(7)
+  await figure()
+  await noPrompt()
+  await page.locator('.measure-table').waitFor()
+  assert.ok(google.calls.length > prior)
+  // A longer one shows the stored month and loads the missing days itself.
   google.state.query = season
-  await click('Verlauf abrufen')
-  await page.locator('.monitor-metrics .figure').getByText('19', { exact: true }).first().waitFor()
-  await page.getByText(/^Aufschlüsselung · /).waitFor()
-  assert.equal(await period.inputValue(), '180')
+  await period.choose(180)
+  await figure()
+  await noPrompt()
+  await visible(season)
+  assert.equal(await period.selected(), 180)
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
   const beforeExport = google.calls.length
   const postCount = posts.length
   async function exported() {
@@ -103,16 +115,10 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
       .some((item) => item.includes('"refresh":false') && item.includes('"span":180')),
   )
   await open(season)
-  await pull.waitFor()
-  await pull.press('Enter')
   await trend.locator('.monitor-chart').waitFor()
+  assert.equal(await pull.count(), 0)
   assert.equal(await value.innerText(), '7')
   assert.equal(google.filters.at(-1)?.at(-1)?.expression, season)
-  await trend.locator('.monitor-days summary').click()
-  const days = trend.getByRole('table', { name: 'Tageswerte' })
-  await days.waitFor()
-  assert.ok((await days.locator('tbody tr').count()) > 175)
-  await trend.locator('.monitor-days summary').click()
   await screens('google-query-trend')
   await page.keyboard.press('Escape')
   assert.doesNotMatch(shown(page.url()), /rosen|query|garten/)
@@ -134,7 +140,7 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   await screens('domain-overview')
   await click('Alle Google-Daten')
   await visible(season)
-  assert.equal(await period.inputValue(), '180')
+  assert.equal(await period.selected(), 180)
   assert.equal(google.calls.length, saved)
   await open(season)
   assert.equal(await detailPicker.count(), 0)
@@ -151,14 +157,9 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   // The actual 16-month horizon is shorter than the requested window when
   // final search dates lag today. Exports must start at the first available day.
   google.state.queryClicks = 19
-  await period.selectOption('480')
-  await visible('Verlauf abrufen')
-  await click('Verlauf abrufen')
+  await period.choose(480)
   await visible(season)
-  await page
-    .getByText(/^Messwerte sind erst ab dem 19\. Juli? 2025/)
-    .first()
-    .waitFor()
+  await noPrompt()
   const record = (await exported())
     .split('\r\n')[1]!
     .split(',')
@@ -167,7 +168,6 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
   assert.ok(Math.abs(Number(record[5]) - (100 * 19) / 210) < 0.001)
   assert.equal(Number(record[6]), 4.7)
   await open(season)
-  await pull.click()
   await trend.locator('.monitor-chart').waitFor()
   const metrics = await trend.locator('.monitor-metrics .figure').allTextContents()
   assert.deepEqual(
@@ -186,16 +186,19 @@ await test('only an explicit refresh loads Google trends and a reader can reopen
     200,
   )
   await page.reload()
-  await period.selectOption('180')
+  await period.choose(180)
   await visible(season)
   await open(season)
   await trend.locator('.monitor-chart').waitFor()
   assert.equal(await value.innerText(), '7')
   await page.keyboard.press('Escape')
-  await period.selectOption('30')
+  // A reader sees a stored trend and no empty promise where none was stored.
+  await period.choose(7)
   await visible('rosen pflegen')
   await open()
-  await trend.getByText(/Für diese Auswahl ist noch kein Verlauf/).waitFor()
+  await dialog.waitFor()
+  await dialog.getByRole('button', { name: 'In der Keyword-Recherche öffnen' }).waitFor()
+  await dialog.getByRole('heading', { name: 'Verlauf', exact: true }).waitFor({ state: 'hidden' })
   assert.equal(await pull.count(), 0)
   assert.equal(await value.count(), 0)
   assert.equal(google.calls.length, saved)

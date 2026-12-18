@@ -45,21 +45,6 @@
   color: var(--tone);
   white-space: nowrap;
 }
-.rk-verdict {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.84rem;
-  font-weight: 580;
-  color: var(--tone);
-}
-.rk-verdict i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--tone);
-}
-
 /* Head: device switch and measuring button sit next to the period choice. */
 .rk-device .btn[aria-pressed='true'] {
   background: var(--teal-bg);
@@ -96,63 +81,12 @@
   font-size: 1rem;
   margin: 0;
 }
-.rk-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-bottom: 1px solid var(--line);
-}
-.btn.rk-tile {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: 2px;
-  min-width: 0;
-  height: auto;
-  padding: 10px 12px 11px;
-  border-radius: 0;
-  text-align: left;
-  white-space: normal;
-}
-.btn.rk-tile + .btn.rk-tile {
-  border-inline-start: 1px solid var(--line);
-}
-.btn.rk-tile[aria-pressed='true'] {
-  background: var(--inset);
-  box-shadow: inset 0 -2px 0 var(--teal);
-}
-.rk-tile .rk-line {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.rk-tile .rk-line b {
-  font-size: 1.3rem;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-}
-.rk-tile .sub {
-  font-size: 0.8rem;
-}
 .rk-mini {
   display: block;
   width: 100%;
   height: 8px;
   margin: 8px 0 4px;
   border-radius: 3px;
-}
-.rk-chart {
-  flex: 1;
-  min-height: 0;
-  padding: 4px 6px 0;
-}
-.rk-chart .monitor-chart.daily-plot {
-  padding: 10px 12px;
-}
-.rk-chart .stack-chart {
-  padding: 12px;
 }
 .rk-empty-chart,
 .rk-empty-list {
@@ -710,32 +644,126 @@ dialog:has(.rk-add) {
   outline: 2px solid var(--text, currentColor);
   outline-offset: -2px;
 }
-.rk-heat-host {
-  max-width: 9rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Keywords in comparison: a calm table, positions as chips in the colours of
+   their class, the gap as a chip and a small scale own vs. best competitor. */
+.rk-vs-table {
+  overflow-x: auto;
 }
-.rk-heat-host.own {
+.rk-vs-table table {
+  width: 100%;
+  table-layout: auto;
+}
+.rk-vs-table :is(th, td) {
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+.rk-vs-table :is(th, td):first-child {
+  width: 28%;
+  min-width: 12rem;
+  padding-inline-start: var(--pad);
+  white-space: normal;
+}
+.rk-vs-table tbody th {
+  color: var(--fg);
+  font-size: inherit;
+  font-weight: 540;
+}
+.rk-vs-table :is(th, td):last-child {
+  padding-inline-end: var(--pad);
+}
+.rk-vs-table td:last-child bdi {
+  display: block;
+  max-width: 11rem;
+}
+.rk-vs-table th.rk-vs-pos {
+  max-width: 8rem;
+}
+.rk-vs-table th.rk-vs-pos bdi {
+  display: block;
+}
+.rk-vs-pos {
+  text-align: center;
+}
+th.rk-vs-pos.own {
   color: var(--primary);
 }
-.rk-heat-gap,
-.rk-heat-best {
-  padding: 0 8px;
-  text-align: start;
+.rk-pos {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2.2em;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.rk-gap {
+.rk-vs-gap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.rk-gap-chip {
+  /* Holds its hidden label inside the scrolling table. */
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 3.4em;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--inset);
+  color: var(--sub);
   font-size: 0.8rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.rk-gap.up {
+.rk-gap-chip span[aria-hidden] {
+  font-size: 0.6rem;
+}
+.rk-gap-chip.up {
+  background: var(--teal-bg);
   color: var(--teal);
 }
-.rk-gap.down {
+.rk-gap-chip.down {
+  background: var(--red-bg);
   color: var(--red);
 }
-.rk-gap.missing {
-  color: var(--amber);
+.rk-dumbbell {
+  width: 96px;
+  height: 12px;
+  flex: none;
+}
+.rk-dumbbell .scale {
+  stroke: var(--line);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.rk-dumbbell .span {
+  stroke: var(--sub);
+  stroke-width: 2;
+}
+.rk-dumbbell.up .span {
+  stroke: var(--teal);
+}
+.rk-dumbbell.down .span {
+  stroke: var(--red);
+}
+.rk-dumbbell circle {
+  stroke-width: 1.5;
+}
+.rk-dumbbell .own {
+  fill: var(--teal);
+  stroke: var(--teal);
+}
+.rk-dumbbell .rival {
+  fill: var(--sub);
+  stroke: var(--sub);
+}
+.rk-dumbbell .missing {
+  fill: var(--surface);
 }
 .rk-heat-legend {
   display: flex;
@@ -963,8 +991,60 @@ dialog:has(.rk-add) {
   min-height: 28px;
   padding: 0 6px;
 }
-.rk-ahead-list li.rk-ahead-more {
-  font-size: 0.85rem;
+.rk-ahead-list li.suggested .rk-dot {
+  background: var(--line);
+}
+.rk-ahead-list li.suggested .btn {
+  min-height: 28px;
+  padding: 0 8px;
+}
+/* One-click suggestions where no competitor is followed yet. */
+.rk-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px var(--pad) 16px;
+}
+.rk-suggest .btn b {
+  font-weight: 560;
+  color: var(--sub);
+}
+.rk-heat-volume {
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+/* The ranking page changed against the measurement before. */
+.rk-heat-cell.switched {
+  background-image: linear-gradient(225deg, var(--amber) 0 6px, transparent 6px);
+}
+.rk-heat-legend i.heat-switched {
+  background: linear-gradient(225deg, var(--amber) 0 5px, var(--heat-top50) 5px);
+}
+.rk-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 12rem;
+}
+.rk-cband {
+  display: block;
+  width: 9rem;
+}
+.rk-cband > svg {
+  border-radius: 3px;
+}
+.rk-key.url-1 {
+  background: var(--teal);
+}
+.rk-key.url-2 {
+  background: var(--blue);
+}
+dialog:has(.rk-order-list) {
+  width: min(640px, calc(100vw - 28px));
+}
+.rk-order-list {
+  max-height: 60vh;
 }
 .rk-matrix-head {
   gap: 12px;
@@ -1094,7 +1174,7 @@ dialog:has(.rk-add) {
 }
 .rk-change-list li {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 20px 3.4rem;
+  grid-template-columns: minmax(0, 1fr) auto 3.2rem;
   align-items: center;
   gap: 10px;
   min-height: 34px;
@@ -1103,53 +1183,81 @@ dialog:has(.rk-add) {
 .rk-change-list .sub {
   text-align: end;
 }
-.rk-change-mark {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  font-weight: 700;
+/* Result page features as small chips: symbol and short name, the own site
+   in teal, a change as + in teal or − in red. */
+.rk-feature-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
-.rk-change-mark.added,
-.rk-key.added {
-  background: var(--blue-bg);
-  color: var(--blue);
-}
-.rk-change-mark.removed,
-.rk-key.removed {
-  background: var(--red-bg);
-  color: var(--red);
-}
-.rk-key.added {
-  background: var(--blue);
-}
-.rk-key.removed {
-  background: var(--red);
-}
-.rk-serp-own,
-.rk-serp-hosts {
+.rk-feature-chip {
+  /* Holds its hidden label inside the scrolling table. */
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 14rem;
-  overflow: hidden;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font-size: 0.8rem;
+  font-weight: 520;
   white-space: nowrap;
 }
-.rk-serp-own {
+.rk-feature-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--sub);
+}
+.rk-feature-chip b {
+  font-weight: 700;
+}
+.rk-feature-chip.own {
+  border-color: transparent;
+  background: var(--teal-bg);
   color: var(--teal);
   font-weight: 600;
 }
-.rk-serp-own svg,
-.rk-serp-hosts svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
+.rk-feature-chip.own svg {
+  color: currentColor;
 }
-.rk-serp-hosts code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 0.8rem;
+.rk-feature-chip.added {
+  border-color: transparent;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.rk-feature-chip.removed {
+  border-color: transparent;
+  background: var(--red-bg);
+  color: var(--red);
+}
+/* Search results table: the keyword and the features share the width. */
+.rk-serp-table {
+  overflow-x: auto;
+}
+.rk-serp-table table {
+  width: 100%;
+  table-layout: auto;
+}
+.rk-serp-table :is(th, td) {
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+.rk-serp-table :is(th, td):first-child {
+  min-width: 11rem;
+  padding-inline-start: var(--pad);
+  white-space: normal;
+}
+.rk-serp-table :is(th, td):nth-child(5) {
+  width: 40%;
+  white-space: normal;
+}
+.rk-serp-table :is(th, td):last-child {
+  padding-inline-end: var(--pad);
 }
 .rk-more-types {
   font-size: 0.75rem;
@@ -1172,15 +1280,12 @@ dialog:has(.rk-add) {
   .rk-matrix-head .field {
     width: 100%;
   }
-  .rk-tiles,
   .rk-counts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .btn.rk-tile:nth-child(3),
   .btn.rk-count:nth-child(3) {
     border-inline-start: 0;
   }
-  .btn.rk-tile:nth-child(n + 3),
   .btn.rk-count:nth-child(n + 3) {
     border-top: 1px solid var(--line);
   }
@@ -1194,5 +1299,562 @@ dialog:has(.rk-add) {
   .rk-top li > .url-link {
     grid-column: 2 / -1;
     grid-row: 2;
+  }
+}
+
+/* Round 5: tight tool rows, one line each. Labels of icon segments, the
+   filter button and chip counts fold away when the row runs out of space. */
+.rk .table-filters.compact {
+  container-type: inline-size;
+  padding: 0;
+}
+.rk .table-filters.compact .table-filter-row {
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 6px;
+}
+.rk .table-filters.compact .table-filter-row > .field {
+  flex: 0 1 15rem;
+  min-width: 6.5rem;
+}
+.rk .table-filters.compact .table-filter-end {
+  gap: 6px;
+}
+.rk .table-filters.compact .table-quick,
+.rk .table-filters.compact .table-filter-end {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.rk .table-filters.compact .table-filter-end {
+  flex-shrink: 0;
+}
+.rk .segment .btn {
+  position: relative;
+}
+@container (max-width: 60rem) {
+  .rk .table-filters.compact .segment-label,
+  .rk .table-filters.compact .table-filter-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container (max-width: 44rem) {
+  .rk .table-filters.compact .table-quick .btn.table-chip b {
+    display: none;
+  }
+}
+.rk-pages-head {
+  border-bottom: 1px solid var(--line);
+}
+.rk-pages-head .segment {
+  margin-inline-start: auto;
+}
+
+/* Competitor cards: rows share the height of the tallest card. */
+.rk-ahead-list li {
+  flex: 1;
+  align-content: center;
+}
+
+/* Pages: competing own pages as chips, the pair in a modal. */
+.rk-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.rk .btn.rk-chip {
+  min-height: 26px;
+  max-width: 11rem;
+  padding: 2px 8px;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 10%, var(--surface));
+  font-size: 0.8rem;
+}
+.rk .btn.rk-chip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk .btn.rk-chip b {
+  color: var(--sub);
+  font-weight: 560;
+}
+.rk-pair-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 12px;
+}
+.rk-pair-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+dialog:has(.rk-conflict-list) {
+  width: min(56rem, calc(100vw - 32px));
+}
+.rk-conflict-list .rk-cband {
+  min-width: 9rem;
+}
+
+/* Overview (round 5): six small histories on one grid. */
+.rk-histories.panel {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+}
+.rk-history {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px var(--pad) 10px;
+}
+.rk-history:nth-child(n + 4) {
+  border-top: 1px solid var(--line);
+}
+.rk-history:not(:nth-child(3n + 1)) {
+  border-inline-start: 1px solid var(--line);
+}
+.rk-history header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+}
+.rk-history-name {
+  display: grid;
+  min-width: 0;
+  font-weight: 560;
+}
+.rk-history-name .sub {
+  overflow: hidden;
+  font-size: 0.8rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-history header > b {
+  font-size: 1.35rem;
+  font-weight: 620;
+}
+.rk-history .daily-plot {
+  min-width: 0;
+}
+.rk-ov-row {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+.rk-ov-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: stretch;
+}
+.rk-ov-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.rk-ov-scatter .rk-scatter {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* Distribution over every measurement: stacked columns joined class by class. */
+.rk-dist-chart {
+  position: relative;
+  flex: 1;
+  padding: 12px var(--pad) 0;
+}
+.rk-dist-chart svg {
+  display: block;
+}
+.rk-dist-bar {
+  cursor: pointer;
+}
+.rk-dist-bar.on {
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.rk-flow {
+  opacity: 0.42;
+}
+.rk-dist-day {
+  fill: var(--sub);
+  font-size: 12px;
+}
+.rk-dist-count {
+  pointer-events: none;
+  fill: var(--fg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.rk-dist-count.heat-top3 {
+  fill: white;
+}
+:root[data-theme='dark'] .rk-dist-count.heat-top3 {
+  fill: var(--bg);
+}
+.rk-dist-bar.heat-top3,
+.rk-flow.heat-top3 {
+  fill: var(--heat-top3);
+}
+.rk-dist-bar.heat-top10,
+.rk-flow.heat-top10 {
+  fill: var(--heat-top10);
+}
+.rk-dist-bar.heat-top20,
+.rk-flow.heat-top20 {
+  fill: var(--heat-top20);
+}
+.rk-dist-bar.heat-top50,
+.rk-flow.heat-top50 {
+  fill: var(--heat-top100);
+}
+.rk-dist-bar.heat-notFound,
+.rk-flow.heat-notFound {
+  fill: var(--heat-notFound);
+}
+.rk-dist-bar.heat-none,
+.rk-flow.heat-none {
+  fill: color-mix(in srgb, var(--line) 70%, var(--surface));
+}
+svg .heat-top3,
+svg .heat-top10,
+svg .heat-top20,
+svg .heat-top50,
+svg .heat-notFound,
+svg .heat-none {
+  background: none;
+}
+.rk-dist-tip,
+.rk-scatter-tip {
+  position: absolute;
+  top: 12px;
+  right: var(--pad);
+  z-index: 2;
+  display: grid;
+  gap: 3px;
+  min-width: 12rem;
+  max-width: 18rem;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+.rk-dist-tip {
+  left: auto;
+  right: var(--pad);
+}
+.rk-dist-tip.left,
+.rk-scatter-tip.left {
+  right: auto;
+  left: calc(var(--pad) + 48px);
+}
+.rk-dist-tip span,
+.rk-scatter-tip span {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.rk-scatter-tip span {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.rk-scatter-tip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-dist-tip span.on {
+  font-weight: 620;
+}
+.rk-dist-tip i,
+.rk-dist-field i,
+.rk-demand-list i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.rk-dist-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+.rk .btn.rk-dist-field {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  height: auto;
+  padding: 8px var(--pad);
+  border-radius: 0;
+}
+.rk .btn.rk-dist-field:nth-child(n + 4) {
+  border-top: 1px solid var(--line);
+}
+.rk .btn.rk-dist-field:not(:nth-child(3n + 1)) {
+  border-inline-start: 1px solid var(--line);
+}
+.rk-dist-field .rk-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.8rem;
+}
+.rk-dist-field .rk-line b {
+  font-size: 1.1rem;
+}
+
+/* Search demand by position as a ring. */
+.rk-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 16px var(--pad) 8px;
+}
+.rk-ring svg {
+  width: min(100%, 13rem);
+  transform: rotate(-90deg);
+}
+.rk-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--line) 70%, transparent);
+  stroke-width: 6;
+}
+.rk-ring-part {
+  fill: none;
+  stroke-width: 6;
+}
+.rk-ring-part.heat-top3 {
+  stroke: var(--heat-top3);
+}
+.rk-ring-part.heat-top10 {
+  stroke: var(--heat-top10);
+}
+.rk-ring-part.heat-top20 {
+  stroke: var(--heat-top20);
+}
+.rk-ring-part.heat-top50 {
+  stroke: var(--heat-top100);
+}
+.rk-ring-part.heat-notFound {
+  stroke: var(--heat-notFound);
+}
+.rk-ring-total {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+}
+.rk-ring-total b {
+  font-size: 1.3rem;
+}
+.rk-ring-total .sub {
+  font-size: 0.75rem;
+}
+.rk-demand-list {
+  display: grid;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+.rk-demand-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 3rem;
+  align-items: center;
+  gap: 8px;
+  padding: 5px var(--pad);
+  font-size: 0.85rem;
+}
+.rk-demand-list li .sub {
+  text-align: end;
+}
+.rk-demand-note {
+  margin: 0;
+  padding: 0 var(--pad) 10px;
+  font-size: 0.8rem;
+}
+
+/* Scatter: hover, cells with counts. */
+.rk-scatter {
+  position: relative;
+}
+.rk-scatter .rk-dot circle {
+  cursor: default;
+}
+.rk-scatter .rk-dot.on circle {
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.rk-dot-count {
+  pointer-events: none;
+  fill: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.rk-scatter.compact .rk-scatter-grid text,
+.rk-scatter.compact .rk-scatter-axis {
+  font-size: 18px;
+}
+.rk-scatter.compact .rk-dot-count {
+  font-size: 15px;
+}
+
+@media (max-width: 1180px) {
+  .rk-ov-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rk-ov-row > :first-child {
+    grid-column: 1 / -1;
+  }
+  .rk-ov-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .rk-histories.panel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rk-history:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .rk-history:not(:nth-child(3n + 1)) {
+    border-inline-start: 0;
+  }
+  .rk-history:nth-child(2n) {
+    border-inline-start: 1px solid var(--line);
+  }
+  .rk-ov-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rk-dist-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rk .btn.rk-dist-field:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .rk .btn.rk-dist-field:not(:nth-child(3n + 1)) {
+    border-inline-start: 0;
+  }
+  .rk .btn.rk-dist-field:nth-child(2n) {
+    border-inline-start: 1px solid var(--line);
+  }
+}
+.rk-ov-head > .segment {
+  margin-inline-start: auto;
+}
+.rk-ov-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding: 6px var(--pad);
+  border-top: 1px solid var(--line);
+}
+/* Top keywords and pages: the name column takes the rest and shortens, the
+   figures keep their width, nothing leaves the card. */
+.rk-ov-table table {
+  width: 100%;
+  table-layout: auto;
+}
+.rk-ov-table :is(th, td) {
+  width: 1%;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.rk-ov-table :is(th, td):first-child {
+  width: 100%;
+  max-width: 0;
+  padding-inline-start: var(--pad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rk-ov-table :is(th, td):last-child {
+  padding-inline-end: var(--pad);
+}
+.rk-ov-table .btn.rk-phrase,
+.rk-ov-table .url-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.rk-ov-table .rk-traffic {
+  min-width: 0;
+}
+.rk-ov-table .rk-traffic .rk-bar {
+  flex: 0 0 4rem;
+  min-width: 0;
+}
+.rk-ov-table .rk-spread {
+  width: 6rem;
+}
+
+/* A tight head keeps one row: measuring and adding show their icons, the
+   device switch shows the chosen device and switches to the other. */
+@media (max-width: 1400px) {
+  .rk .page-actions .btn {
+    position: relative;
+  }
+  .rk .page-actions .rk-head-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .rk .page-actions .btn:has(> .rk-head-label) {
+    gap: 0;
+  }
+  .rk .rk-device .btn[aria-pressed='false'] {
+    display: none;
+  }
+}
+@media (max-width: 1400px) {
+  .rk .page-bar[data-fit='compact'] > .tabs {
+    gap: 0 9px;
+  }
+  .rk .page-actions {
+    gap: 6px;
+  }
+}
+/* The folded period names "12 W", so the select needs no fixed width. */
+.rk .period-picker .select {
+  min-width: 0;
+}
+/* Phones: the tools wrap below the search, the row stays in the screen. */
+@container (max-width: 36rem) {
+  .rk .table-filters.compact .table-filter-row,
+  .rk .table-filters.compact .table-quick,
+  .rk .table-filters.compact .table-filter-end {
+    flex-wrap: wrap;
+  }
+  .rk .table-filters.compact .table-filter-row > .field {
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 720px) {
+  .rk-history header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rk-history-name {
+    grid-column: 1 / -1;
+  }
+  .rk-history header > b {
+    font-size: 1.1rem;
   }
 }

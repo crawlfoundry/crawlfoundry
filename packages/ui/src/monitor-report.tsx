@@ -28,6 +28,8 @@ export function TimeChart({
   others = [],
   height = 208,
   floor,
+  hover: shared,
+  legend = true,
 }: {
   title: string
   series: Series
@@ -45,10 +47,16 @@ export function TimeChart({
   height?: number
   // The smallest value of the scale, 1 for positions. Defaults to 0.
   floor?: number
+  // One hovered day across several charts of the same days.
+  hover?: { index: number | undefined; change: (index: number | undefined) => void }
+  // The row naming the lines below the chart.
+  legend?: boolean
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(750)
-  const [hover, setHover] = useState<number>()
+  const [own, setOwn] = useState<number>()
+  const hover = shared ? shared.index : own
+  const setHover = shared ? shared.change : setOwn
   useLayoutEffect(() => {
     const el = frame.current
     if (!el) return
@@ -243,14 +251,16 @@ export function TimeChart({
           )}
         </div>
       </div>
-      <div className="feature-row daily-labels">
-        {lines.map((s, k) => (
-          <span key={k} className={k ? 'compare' : 'current'}>
-            {s.label}
-          </span>
-        ))}
-        {events && events.byDay.size > 0 && <span className="monitor-event">{events.label}</span>}
-      </div>
+      {legend && (
+        <div className="feature-row daily-labels">
+          {lines.map((s, k) => (
+            <span key={k} className={k ? 'compare' : 'current'}>
+              {s.label}
+            </span>
+          ))}
+          {events && events.byDay.size > 0 && <span className="monitor-event">{events.label}</span>}
+        </div>
+      )}
     </div>
   )
 }

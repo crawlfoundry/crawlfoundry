@@ -24,6 +24,7 @@
 @import './keyword-research.css';
 @import './keyword-discovery.css';
 @import './keyword-library.css';
+@import './keyword-database.css';
 @import './keyword-orders.css';
 @import './google-index.css';
 @import './domains.css';
@@ -1064,9 +1065,6 @@ tr:hover td {
 }
 tr.row-marked td {
   background: var(--teal-bg);
-}
-tr.row-marked td:first-child {
-  box-shadow: inset 3px 0 0 var(--teal);
 }
 tbody tr:last-child td:first-child {
   border-bottom-left-radius: var(--radius);

@@ -50,11 +50,35 @@ export type KeywordStatus = z.infer<typeof KeywordStatus>
 export const TagName = label(40)
 export type TagName = z.infer<typeof TagName>
 export const tagLimit = 20
-// Rows per page of the keyword database.
-export const PageSize = z.union([z.literal(25), z.literal(50), z.literal(100)])
+// Rows per page of the keyword database: 10, 25, 50, 100 or as many as fit the window.
+export const PageSize = z.int().min(5).max(100)
 export type PageSize = z.infer<typeof PageSize>
 export const largestPage = 100
 export const listLimit = 1000
+// Look of a list or tag: one of eight colors, lists also one of fourteen symbols.
+export const LookColor = z.enum(['teal', 'green', 'blue', 'purple', 'pink', 'red', 'amber', 'slate'])
+export type LookColor = z.infer<typeof LookColor>
+export const ListIcon = z.enum([
+  'list',
+  'bookmark',
+  'tag',
+  'folder',
+  'target',
+  'layers',
+  'chart',
+  'trend',
+  'globe',
+  'book',
+  'document',
+  'eye',
+  'place',
+  'team',
+])
+export type ListIcon = z.infer<typeof ListIcon>
+export const TagId = z.uuid().toLowerCase().brand<'KeywordTag'>()
+export type TagId = z.infer<typeof TagId>
+// Tags of one workspace with their color. Keywords carry the names.
+export const tagCatalogLimit = 500
 export const savedViewLimit = 100
 export const bulkLimit = 10000
 export const Device = z.enum(['desktop', 'mobile'])
@@ -123,6 +147,8 @@ export const Criterion = z.enum([
   'status',
   'topic',
   'created',
+  // Change of the newest month against the month before, in percent.
+  'momentum',
 ])
 const time = z.int().min(946684800000).max(8640000000000000)
 const rankDepth = z.int().min(1).max(100)
@@ -190,7 +216,51 @@ export const ListCondition = z.union([
       .max(7)
       .refine((v) => new Set(v).size === v.length),
   }),
+  z.strictObject({
+    field: z.literal('status'),
+    operator: z.enum(['in', 'not_in']),
+    values: z
+      .array(KeywordStatus)
+      .min(1)
+      .max(5)
+      .refine((v) => new Set(v).size === v.length),
+  }),
+  z.strictObject({
+    field: z.literal('tag'),
+    operator: z.enum(['in', 'not_in']),
+    values: z
+      .array(TagName)
+      .min(1)
+      .max(tagLimit)
+      .refine((v) => new Set(v).size === v.length),
+  }),
+  // Click price in minor units of its currency (cents).
+  z.strictObject({
+    field: z.literal('cpc'),
+    operator: z.enum(['gte', 'lte']),
+    value: z.int().min(0).max(100000000),
+  }),
+  z.strictObject({
+    field: z.literal('cpc'),
+    operator: z.enum(['missing', 'present']),
+  }),
+  z.strictObject({
+    field: z.literal('topic'),
+    operator: z.enum(['equals', 'contains']),
+    value: Description,
+  }),
+  z.strictObject({
+    field: z.literal('topic'),
+    operator: z.enum(['missing', 'present']),
+  }),
+  // missing: no search volume. stale: metrics older than staleAfter. fresh: newer.
+  z.strictObject({
+    field: z.literal('data'),
+    operator: z.enum(['missing', 'stale', 'fresh']),
+  }),
 ])
+// Metrics older than this count as outdated (data quality).
+export const staleAfter = 180 * 24 * 60 * 60 * 1000
 export type ListCondition = z.infer<typeof ListCondition>
 export const ListRules = z.strictObject({
   match: z.enum(['all', 'any']),
@@ -452,12 +522,24 @@ export const BulkResult = z.strictObject({
   costCents: z.literal(0),
 })
 export type BulkResult = z.infer<typeof BulkResult>
+// Figures of one list. Most keywords arrive without metrics, so coverage
+// (withVolume of count) comes with every sum.
+export const ListFigures = z.strictObject({
+  withVolume: z.int().nonnegative(),
+  volume: count,
+  difficulty: z.number().min(0).max(100).nullable(),
+  topTen: z.int().nonnegative(),
+})
+export type ListFigures = z.infer<typeof ListFigures>
 export const KeywordList = z.strictObject({
   id: ListId,
   name: ListName,
   mode: z.enum(['manual', 'smart']),
   rules: ListRules.nullable(),
+  color: LookColor,
+  icon: ListIcon,
   count: z.int().nonnegative(),
+  figures: ListFigures,
   createdAt: time,
   updatedAt: time,
 })
@@ -467,17 +549,19 @@ export const KeywordLists = z.strictObject({
   lists: z.array(KeywordList).max(listLimit),
 })
 export type KeywordLists = z.infer<typeof KeywordLists>
+const look = { color: LookColor.optional(), icon: ListIcon.optional() }
 export const CreateListInput = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('manual'), name: ListName }),
-  z.strictObject({ mode: z.literal('smart'), name: ListName, rules: ListRules }),
+  z.strictObject({ mode: z.literal('manual'), name: ListName, ...look }),
+  z.strictObject({ mode: z.literal('smart'), name: ListName, rules: ListRules, ...look }),
 ])
 export type CreateListInput = z.infer<typeof CreateListInput>
 export const UpdateListInput = z
   .strictObject({
     name: ListName.optional(),
     rules: ListRules.optional(),
+    ...look,
   })
-  .refine((v) => v.name !== undefined || v.rules !== undefined)
+  .refine((v) => Object.values(v).some((x) => x !== undefined))
 export type UpdateListInput = z.infer<typeof UpdateListInput>
 export const ListMutationResult = z.strictObject({
   workspaceId: WorkspaceId,
@@ -490,6 +574,118 @@ export const DeleteListResult = z.strictObject({
   deleted: z.boolean(),
 })
 export type DeleteListResult = z.infer<typeof DeleteListResult>
+// Preview of a smart list before it is saved: count, figures and first matches.
+export const ListPreviewQuery = z.strictObject({ rules: ListRules })
+export type ListPreviewQuery = z.infer<typeof ListPreviewQuery>
+export const ListPreview = z.strictObject({
+  workspaceId: WorkspaceId,
+  count: z.int().nonnegative(),
+  figures: ListFigures,
+  items: z
+    .array(
+      z.strictObject({
+        id: KeywordId,
+        phrase: Phrase,
+        volume: count.nullable(),
+        difficulty: percent.nullable(),
+      }),
+    )
+    .max(10),
+})
+export type ListPreview = z.infer<typeof ListPreview>
+export const KeywordTag = z.strictObject({
+  id: TagId,
+  name: TagName,
+  color: LookColor,
+  count: z.int().nonnegative(),
+})
+export type KeywordTag = z.infer<typeof KeywordTag>
+export const KeywordTags = z.strictObject({
+  workspaceId: WorkspaceId,
+  tags: z.array(KeywordTag).max(tagCatalogLimit),
+})
+export type KeywordTags = z.infer<typeof KeywordTags>
+export const CreateTagInput = z.strictObject({ name: TagName, color: LookColor })
+export type CreateTagInput = z.infer<typeof CreateTagInput>
+// Renaming changes the tag on every keyword that carries it.
+export const UpdateTagInput = z
+  .strictObject({ name: TagName.optional(), color: LookColor.optional() })
+  .refine((v) => v.name !== undefined || v.color !== undefined)
+export type UpdateTagInput = z.infer<typeof UpdateTagInput>
+export const TagMutationResult = z.strictObject({ workspaceId: WorkspaceId, tag: KeywordTag })
+export type TagMutationResult = z.infer<typeof TagMutationResult>
+export const DeleteTagResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  id: TagId,
+  deleted: z.boolean(),
+})
+export type DeleteTagResult = z.infer<typeof DeleteTagResult>
+// Opportunity matrix: every keyword with volume and difficulty, folded into
+// cells of a difficulty × log(volume) grid. Medians split the four quadrants.
+export const ScatterColor = z.enum(['intent', 'status'])
+export type ScatterColor = z.infer<typeof ScatterColor>
+export const KeywordScatterQuery = z.strictObject({ filter: BulkFilter, color: ScatterColor })
+export type KeywordScatterQuery = z.infer<typeof KeywordScatterQuery>
+export const scatterColumns = 40
+export const scatterRows = 24
+export const KeywordScatter = z.strictObject({
+  workspaceId: WorkspaceId,
+  color: ScatterColor,
+  total: count,
+  plotted: count,
+  median: z.strictObject({ volume: count, difficulty: percent }).nullable(),
+  // Cell edges: difficulty from and to per column, volume per row (log scale).
+  difficulty: z.array(percent).max(scatterColumns + 1),
+  volume: z.array(count).max(scatterRows + 1),
+  cells: z
+    .array(
+      z.strictObject({
+        x: z
+          .int()
+          .min(0)
+          .max(scatterColumns - 1),
+        y: z
+          .int()
+          .min(0)
+          .max(scatterRows - 1),
+        count: z.int().min(1),
+        // Most frequent intent or stage in the cell.
+        lead: z.string().max(20),
+        samples: z.array(Phrase).max(3),
+      }),
+    )
+    .max(scatterColumns * scatterRows),
+  quadrants: z.strictObject({
+    quick: count,
+    big: count,
+    niche: count,
+    hold: count,
+  }),
+})
+export type KeywordScatter = z.infer<typeof KeywordScatter>
+// Movements on page 1 against the measurement before and the presence of each
+// host across the workspace's keywords (latest measurement per keyword, 30 days).
+export const SerpMovesQuery = z.strictObject({ id: KeywordId })
+export const SerpMoves = z.strictObject({
+  workspaceId: WorkspaceId,
+  keywordId: KeywordId,
+  measuredAt: time.nullable(),
+  previousAt: time.nullable(),
+  urls: z
+    .array(z.strictObject({ url: z.string().max(2048), previous: z.int().min(1).max(100).nullable() }))
+    .max(100),
+  hosts: z
+    .array(
+      z.strictObject({
+        host: z.string().max(253),
+        keywords: z.int().nonnegative(),
+        topTen: z.int().nonnegative(),
+        average: z.number().min(1).max(100).nullable(),
+      }),
+    )
+    .max(100),
+})
+export type SerpMoves = z.infer<typeof SerpMoves>
 export const KeywordMatrixQuery = z.strictObject({
   filter: BulkFilter,
   axis: MatrixAxis,
@@ -695,6 +891,15 @@ export const Library = z.strictObject({
   lists: z.array(ListName).max(listLimit),
   topics: z.array(Description).max(500).optional(),
   tags: z.array(TagName).max(500).optional(),
+  // Distribution of the whole selection, not only the page.
+  stages: z.record(KeywordStatus, count).optional(),
+  intents: z.record(z.enum([...Intent.options, 'unknown']), count).optional(),
+  // Summed monthly search volume of the selection over the last twelve months.
+  // counted: keywords with a value in that month.
+  demand: z
+    .array(z.strictObject({ month: date, volume: count, counted: count }))
+    .max(12)
+    .optional(),
   items: z.array(KeywordRow).max(largestPage),
   page: Filter.shape.page,
   costCents: z.literal(0),

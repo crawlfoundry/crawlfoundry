@@ -43,29 +43,24 @@ await test('overview links the eight available tools, keeps examples separate an
   await click('Light theme')
   await click('Change language · DE')
 
+  // Every card leads to the readable address of its tool inside this workspace.
   const destinations = [
-    ['Alle Besucherdaten', 'uebersicht', 'besucher'],
-    ['Alle Google-Daten', 'uebersicht', 'google'],
+    ['Alle Besucherdaten', 'overview/visitors'],
+    ['Alle Google-Daten', 'overview/search'],
     ['Alle Rankings', 'rankings'],
     ['Zum Site Audit', 'audit'],
-    ['Zur Keyword-Datenbank', 'datenbank'],
-    ['Domains und Wettbewerber', 'domains'],
-    ['Alle KI-Daten', 'uebersicht', 'ki'],
+    ['Zur Keyword-Datenbank', 'keywords/library'],
+    ['Domains und Wettbewerber', 'competitors'],
+    ['Alle KI-Daten', 'overview/ai'],
     ['Zu den Backlinks', 'backlinks'],
   ] as const
-  for (const [name, path, tab] of destinations) {
+  const home = new URL(page.url()).pathname
+  assert.match(home, /^\/o\/studio-nord\/w\/[a-z0-9-]+$/)
+  for (const [name, path] of destinations) {
     const action = board.getByRole('button', { name, exact: true })
     await action.focus()
     await page.keyboard.press('Enter')
-    await page.waitForURL((url) => {
-      const [route, query] = url.hash.split('?')
-      const params = new URLSearchParams(query)
-      return (
-        route === '#/' + path &&
-        params.get('site') === site.fixture.a &&
-        params.get('tab') === (tab ?? null)
-      )
-    })
+    await page.waitForURL((url) => url.pathname === home + '/' + path)
     await board.waitFor({ state: 'detached' })
     await page.goBack()
     await visible('Zum Site Audit')
@@ -209,7 +204,7 @@ await test('overview links the eight available tools, keeps examples separate an
   await page.getByRole('combobox', { name: 'Testzugang wählen' }).selectOption('reader')
   await click('Demo öffnen')
   await click('garten.example')
-  await visible('Du hast Lesezugriff.')
+  // A reader sees the same board: no start block, no check to launch.
   await noPreview()
   assert.equal(await main.getByRole('button', { name: 'Beispiel prüfen' }).count(), 0)
   assert.equal(await tile('Backlinks').count(), 0)

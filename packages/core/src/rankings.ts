@@ -302,10 +302,11 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           workspaceId: s.site,
           period: q.period,
           source: result.source,
-          points: result.points.map(({ day, ...raw }) => {
+          points: result.points.map(({ day, never, ...raw }) => {
             const value = state(raw, weighted)
             return {
               day,
+              never,
               measured: value.measured,
               ranked: value.ranked,
               notFound: value.notFound,

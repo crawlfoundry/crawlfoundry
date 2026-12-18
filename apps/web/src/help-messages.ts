@@ -189,13 +189,13 @@ export const helpMessages = {
   ],
   hpLists: ['Liste wählen', 'Choose a list'],
   hpListsText: [
-    'Grenze die Tabelle auf eine Keyword-Liste ein. Die Kennzahlen fassen die Auswahl zusammen.',
-    'Filter the table to one keyword list. The metrics summarize that selection.',
+    'Grenze die Tabelle links auf eine Liste, einen Tag oder einen Status ein. Die Kennzahlen darunter fassen die Auswahl zusammen.',
+    'Narrow the table on the left to a list, tag or status. The figures below summarize that selection.',
   ],
   hpPotential: ['Potenzial vergleichen', 'Compare potential'],
   hpPotentialText: [
-    'Wechsle die Ansicht, um Suchvolumen und Potenzial getrennt zu betrachten. Das Potenzial ist eine Schätzung.',
-    'Switch views to compare search volume and potential. Potential is an estimate.',
+    'Sortiere nach Suchvolumen oder öffne die Matrix, um Chancen nach Schwierigkeit und Volumen zu vergleichen.',
+    'Sort by search volume or open the matrix to compare chances by difficulty and volume.',
   ],
   hpKeywordOpen: ['Ein Keyword untersuchen', 'Inspect a keyword'],
   hpKeywordOpenText: [

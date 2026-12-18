@@ -1,5 +1,5 @@
 import { Button, Icon } from '@crawlfoundry/ui'
-import { SharedDays } from './overview-days.tsx'
+import { OverviewTrends } from './overview-trend.tsx'
 import { Spark } from './dashboard-metrics.tsx'
 import { usePage, type Route, type Search } from './context.ts'
 import type { Label, Locale } from './messages.ts'
@@ -75,7 +75,7 @@ export function OverviewCards({ data }: { data: OverviewData }) {
           <Indicator key={item.icon} item={item} open={() => show(item.area)} />
         ))}
       </div>
-      {!data.sample && <SharedDays data={data} />}
+      <OverviewTrends data={data} />
       <div className="ov-tiles">
         {(Object.keys(areas) as Area[]).map((area) => {
           const tile = tiles[area]

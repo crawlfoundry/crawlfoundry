@@ -47,6 +47,18 @@ import {
   SavedViews,
   SaveViewInput,
   UpdateListInput,
+  CreateTagInput,
+  DeleteTagResult,
+  KeywordScatter,
+  KeywordScatterQuery,
+  KeywordTags,
+  ListPreview,
+  ListPreviewQuery,
+  SerpMoves,
+  SerpMovesQuery,
+  TagId,
+  TagMutationResult,
+  UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
   Fault,
@@ -64,6 +76,13 @@ import {
   importKeywords,
   modifyKeywords,
   addReading,
+  keywordTags,
+  createKeywordTag,
+  updateKeywordTag,
+  deleteKeywordTag,
+  previewKeywordList,
+  keywordScatter,
+  keywordSerpMoves,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -310,6 +329,108 @@ export function keywordRoutes(
               id: input(SavedViewId, c.req.param('viewId')),
               input: c.req.valid('json'),
             },
+          ),
+          200,
+        ),
+    )
+    .get('/tags', async (c) =>
+      respond(
+        c,
+        KeywordTags,
+        await keywordTags(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
+        200,
+      ),
+    )
+    .post(
+      '/tags',
+      validator('json', (raw) => input(CreateTagInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          TagMutationResult,
+          await createKeywordTag(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .patch(
+      '/tags/:tagId',
+      validator('json', (raw) => input(UpdateTagInput, raw)),
+      async (c) =>
+        respond(
+          c,
+          TagMutationResult,
+          await updateKeywordTag(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            input(TagId, c.req.param('tagId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .delete('/tags/:tagId', async (c) =>
+      respond(
+        c,
+        DeleteTagResult,
+        await deleteKeywordTag(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+          input(TagId, c.req.param('tagId')),
+        ),
+        200,
+      ),
+    )
+    .post(
+      '/list-preview',
+      validator('json', (raw) => input(ListPreviewQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          ListPreview,
+          await previewKeywordList(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/scatter',
+      validator('json', (raw) => input(KeywordScatterQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          KeywordScatter,
+          await keywordScatter(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/serp-moves',
+      validator('json', (raw) => input(SerpMovesQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          SerpMoves,
+          await keywordSerpMoves(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
           ),
           200,
         ),

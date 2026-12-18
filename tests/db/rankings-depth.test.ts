@@ -171,6 +171,9 @@ await test('rankings data depth', async (suite) => {
     })
     const timeline = await service.timeline(owner, a, base)
     assert.equal(timeline.points.at(-1)?.estimatedClicks, 79)
+    // Teich is tracked and never measured. The others were created before
+    // the keywords were measured, so they never count.
+    assert.equal(timeline.points.at(-1)?.never, 1)
     const table = await service.table(owner, a, { ...base, sort: 'traffic', desc: true })
     assert.equal(table.items[0]?.id, hecke)
     const row = (id: string) => table.items.find((r) => r.id === id)
@@ -217,6 +220,9 @@ await test('rankings data depth', async (suite) => {
     assert.equal(plot.aggregated, false)
     assert.equal(plot.plotted, 2)
     assert.equal(plot.withoutVolume, 2)
+    assert.deepEqual(plot.points.find((p) => p.keyword?.id === hecke)?.top, [
+      { id: hecke, phrase: 'Hecke pflanzen', position: 2, volume: 500 },
+    ])
     assert.deepEqual(
       plot.points.map((p) => [p.keyword?.id, p.position, p.volume]).sort(),
       [
@@ -238,6 +244,17 @@ await test('rankings data depth', async (suite) => {
     assert.equal(rose?.traffic, 0)
     assert.deepEqual(rose?.best, { phrase: 'Rosen schneiden', position: 15 })
     assert.equal(pages.items.find((g) => g.name === page('hecke'))?.conflicts, 1)
+    assert.deepEqual(pages.items.find((g) => g.name === page('hecke'))?.rivals, {
+      total: 1,
+      items: [{ url: page('hecke-schnitt'), path: '/hecke-schnitt', keywords: 1 }],
+    })
+    assert.deepEqual(rose?.rivals, { total: 0, items: [] })
+    assert.equal(pages.withConflict, 1)
+    const conflicted = await service.groups(owner, a, { ...base, by: 'page', conflicted: true })
+    assert.deepEqual(
+      [conflicted.total, conflicted.withConflict, conflicted.items.map((g) => g.name)],
+      [1, 1, [page('hecke')]],
+    )
     assert.deepEqual(rose?.distribution, {
       top3: 0,
       top10: 0,
@@ -246,7 +263,8 @@ await test('rankings data depth', async (suite) => {
       notFound: 0,
       beyond: 0,
     })
-    const dirs = await service.groups(owner, a, { ...base, by: 'directory' })
+    const dirs = await service.groups(owner, a, { ...base, by: 'directory', pageSize: 10 })
+    assert.equal(dirs.items[0]?.rivals, null)
     assert.deepEqual(
       dirs.items.map((g) => [g.name, g.keywords, g.pages]),
       [['garten.example/', 3, 3]],
@@ -313,6 +331,23 @@ await test('rankings data depth', async (suite) => {
     const alone = await service.competitorHeatmap(owner, a, { ...base, relation: 'onlyThem' })
     assert.deepEqual([alone.total, alone.rows.map((r) => r.id)], [1, [baum]])
     assert.deepEqual(alone.relations, grid.relations)
+    assert.equal(row?.gap, 14)
+    const behind = await service.competitorHeatmap(owner, a, { ...base, gap: 'behind', pageSize: 10 })
+    assert.deepEqual(
+      behind.rows.map((r) => [r.id, r.gap]),
+      [
+        [baum, 100],
+        [rosen, 14],
+        [rasen, 2],
+        [hecke, 1],
+        [teich, null],
+      ],
+    )
+    const ahead = await service.competitorHeatmap(owner, a, { ...base, gap: 'ahead' })
+    assert.deepEqual(
+      ahead.rows.map((r) => r.id),
+      [hecke, rasen, rosen, baum, teich],
+    )
   })
 
   await suite.test('result pages: landscape, owners and changes', async () => {
@@ -433,6 +468,87 @@ await test('rankings data depth', async (suite) => {
     ])
       assert.equal(await code(run), 'not_found')
     assert.equal(await code(() => service.serpPage(owner, b, rosen)), 'not_found')
+  })
+
+  await suite.test('every read answers for old, early and never measured keywords', async () => {
+    // Website B: one keyword measured before element types and feature
+    // sources were stored, one only before the period, one never.
+    const ids = (
+      await importKeywords(t.app, owner, b, {
+        entries: [
+          { phrase: 'Rad alt', topic: null },
+          { phrase: 'Rad vorher', topic: null },
+          { phrase: 'Rad nie', topic: null },
+        ],
+        tracked: true,
+        maximumCents: 0,
+        source: 'manual',
+        list: null,
+        market: 'DE',
+        language: 'de',
+        engine: 'google',
+        device: 'desktop',
+        location: null,
+      } satisfies ImportKeywords)
+    ).ids
+    const [early, , never] = ids
+    assert.ok(early && never)
+    const radhaus = (path: string) => `https://radhaus.example/${path}`
+    const old = (id: string, observedAt: number) =>
+      addReading(t.app, owner, b, {
+        id: id as never,
+        reading: {
+          kind: 'serp',
+          source: 'manual',
+          costCents: 0,
+          observedAt,
+          value: { depth: 100, results: serp({ 2: radhaus('a'), 6: radhaus('b') }).results },
+        },
+      })
+    await old(ids[0]!, at(today - 3))
+    await old(ids[1]!, at(today - 40))
+    const stored = await t.admin.query<{ serp: string | null; ai: string | null }>(
+      'SELECT serp,ai FROM data.rank_point WHERE keyword_id=$1',
+      [ids[0]],
+    )
+    assert.deepEqual(stored.rows, [{ serp: null, ai: null }])
+    const all = { period, filter: {} }
+    const q = { ...all, pageSize: 10 as const }
+    const answers: unknown[] = [
+      await service.summary(owner, b, all),
+      await service.timeline(owner, b, all),
+      await service.table(owner, b, q),
+      await service.heatmap(owner, b, q),
+      await service.scatter(owner, b, all),
+      await service.cannibalization(owner, b, q),
+      await service.overlap(owner, b, q),
+      await service.competitorHeatmap(owner, b, { ...q, gap: 'behind' }),
+      await service.serp(owner, b, all),
+      await service.serpPage(owner, b, early),
+      await service.serpPage(owner, b, never),
+    ]
+    for (const by of ['page', 'directory', 'topic', 'list'] as const)
+      answers.push(await service.groups(owner, b, { ...q, by, conflicted: by === 'page' }))
+    for (const sort of ['position', 'phrase', 'traffic', 'cpc', 'volume'] as const)
+      for (const type of [undefined, 'ai_overview', 'local_pack', 'images'] as const)
+        answers.push(await service.serpKeywords(owner, b, { ...q, sort, ...(type && { type }) }))
+    answers.push(await service.serpKeywords(owner, b, { ...q, changed: true }))
+    assert.equal(answers.length, 36)
+    // The state on the last day carries the measurement before the period.
+    const list = await service.serpKeywords(owner, b, { ...q, sort: 'phrase' })
+    assert.deepEqual(
+      list.items.map((i) => [i.phrase, i.types, i.owners]),
+      [
+        ['Rad alt', null, []],
+        ['Rad vorher', null, []],
+      ],
+    )
+    const overview = await service.serp(owner, b, all)
+    assert.deepEqual([overview.analyzed, overview.unknown, overview.features], [0, 2, []])
+    const timeline = await service.timeline(owner, b, all)
+    assert.equal(timeline.points.at(-1)?.never, 1)
+    const groups = await service.groups(owner, b, { ...q, by: 'page' })
+    assert.deepEqual(groups.items[0]?.rivals?.items, [{ url: radhaus('b'), path: '/b', keywords: 2 }])
   })
 
   await suite.test('an older reading never replaces a newer page 1', async () => {

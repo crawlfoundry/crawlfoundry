@@ -309,3 +309,495 @@
     font-size: 24px;
   }
 }
+
+/* Overview rework: charts on the page, dense cards in equal rows. */
+.ov-trends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--space);
+}
+.ov-trend-card .time-chart,
+.ov-trend-card > :not(.panel-title) {
+  min-width: 0;
+}
+.mv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space);
+  align-items: stretch;
+}
+.mv-grid.gd-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+.mv-grid.gi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+.mv-grid > .panel,
+.mv-card.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+}
+.mv-card.panel > .panel-title {
+  flex-wrap: nowrap;
+  min-height: 52px;
+  padding-block: 9px;
+}
+.mv-card.panel > .panel-title h2 {
+  white-space: nowrap;
+}
+.mv-card .segment {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.mv-stack {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  margin: 14px var(--pad) 4px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.mv-stack i {
+  flex: 0 0 0;
+  min-width: 3px;
+  background: currentColor;
+}
+.mv-card .stack-chart {
+  margin: 10px var(--pad) 0;
+}
+.mv-card .stack-chart svg {
+  height: 96px;
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-1 {
+  color: var(--teal);
+  fill: var(--teal);
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-2 {
+  color: var(--blue);
+  fill: var(--blue);
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-3 {
+  color: var(--purple);
+  fill: var(--purple);
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-4 {
+  color: var(--amber);
+  fill: var(--amber);
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-5 {
+  color: color-mix(in srgb, var(--teal) 50%, var(--surface));
+  fill: color-mix(in srgb, var(--teal) 50%, var(--surface));
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-6 {
+  color: color-mix(in srgb, var(--blue) 50%, var(--surface));
+  fill: color-mix(in srgb, var(--blue) 50%, var(--surface));
+}
+:is(.mv-stack, .mv-list, .mv-card .stack-chart) .tone-7 {
+  color: var(--strong);
+  fill: var(--strong);
+}
+.mv-list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 0.93rem;
+  font-variant-numeric: tabular-nums;
+}
+.mv-list caption:not(.sr) {
+  padding: 12px var(--pad) 4px;
+  text-align: start;
+  color: var(--sub);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.mv-list :is(td, th) {
+  padding: 7px 6px;
+  border-top: 1px solid var(--line);
+  text-align: end;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.mv-list thead th {
+  border-top: 0;
+  color: var(--sub);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.mv-list tbody tr:first-child :is(td, th) {
+  border-top: 0;
+}
+.mv-list thead + tbody tr:first-child :is(td, th) {
+  border-top: 1px solid var(--line);
+}
+.mv-list :is(td, th):first-child {
+  padding-inline-start: var(--pad);
+}
+.mv-list :is(td, th):last-child {
+  padding-inline-end: var(--pad);
+}
+.mv-list tbody th {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.mv-list tbody th > i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 8px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.mv-list tbody th bdi {
+  color: var(--fg);
+}
+.mv-visits tbody th {
+  width: 40%;
+}
+.mv-visits .mv-meta {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mv-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 22px var(--pad);
+  text-align: center;
+}
+.mv-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.mv-bar-track {
+  flex: 0 0 clamp(40px, 7vw, 96px);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--inset);
+  overflow: hidden;
+}
+.mv-bar-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--teal);
+}
+.mv-before .mv-bar-track i {
+  background: var(--strong);
+}
+.mv-pair {
+  display: inline-grid;
+  gap: 3px;
+  justify-items: end;
+}
+.mv-table.panel {
+  min-width: 0;
+}
+.mv-live .values {
+  border-bottom: 1px solid var(--line);
+}
+.gp-address {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.gp-partial,
+.gi-property {
+  display: inline-flex;
+  min-width: 0;
+  cursor: help;
+}
+.gi-property .badge {
+  max-width: 16rem;
+  overflow: hidden;
+}
+.gi-form.compact {
+  grid-template-columns: minmax(0, 1fr);
+}
+.btn.source-link.attention {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+.source-schedule {
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+}
+.source-schedule-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.source-connection {
+  display: grid;
+  gap: 14px;
+}
+.source-connection-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.mv-list {
+  table-layout: fixed;
+}
+.mv-list :is(td, thead th) {
+  width: 4.4rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mv-list :is(td, thead th).wide {
+  width: 8.2rem;
+}
+.mv-list thead th:first-child,
+.mv-list tbody th {
+  width: auto;
+  max-width: none;
+}
+.mv-card .mv-bar-track {
+  flex-basis: 44px;
+}
+.mv-visits td {
+  width: 7.5rem;
+}
+.mv-visits td:first-of-type {
+  width: 34%;
+}
+.mv-card .stack-chart-marks {
+  font-size: 10.5px;
+}
+.mv-table th {
+  white-space: nowrap;
+}
+.vv-target {
+  display: inline-flex;
+  cursor: help;
+}
+.gi-grid .gi-maps :is(th, .badge) {
+  white-space: nowrap;
+}
+@media (min-width: 75rem) {
+  .mv-grid.gi-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+.btn.ghost.gp-open {
+  flex: none;
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  color: var(--sub);
+}
+.btn.ghost.gp-open:hover {
+  color: var(--fg);
+}
+/* Search dimensions sit two by two: a third column would squeeze the names away. */
+.mv-grid.gd-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+.mv-list :is(td, thead th).wide {
+  width: 7rem;
+}
+.gi-grid .gi-maps > .panel-title .feature-row {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  min-width: 0;
+}
+@media (min-width: 44rem) {
+  .gi-grid .gi-maps > .panel-title .feature-row > * {
+    white-space: nowrap;
+  }
+}
+.gi-grid .gi-maps :is(td, th) {
+  padding-inline: 8px;
+}
+div.gi-check {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px var(--pad);
+}
+div.gi-check > .stack {
+  min-width: 0;
+  gap: 2px;
+}
+div.gi-check > .feature-row {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+/* Search dimensions: two wide cards, then one card with two short lists. Numbers
+   and titles always fit, only a long name gives way. */
+.mv-grid.gd-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+.mv-grid.gd-grid:empty {
+  display: none;
+}
+.gd-list.mv-list {
+  table-layout: auto;
+}
+.gd-list.mv-list :is(td, thead th),
+.gd-list.mv-list :is(td, thead th).wide {
+  width: 1%;
+  overflow: visible;
+}
+.gd-list.mv-list tbody th {
+  width: auto;
+  max-width: 0;
+}
+.gd-card .mv-bar-track {
+  flex-basis: clamp(44px, 6vw, 96px);
+}
+.gd-card .stack-chart svg {
+  height: 120px;
+}
+.gd-note {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.gd-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  flex: 1;
+  column-gap: var(--space);
+  align-items: start;
+}
+.source-setup.panel {
+  margin: 0;
+}
+/* Index check and sitemaps share a row only where both heads fit on one line. */
+.mv-grid.gi-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 75rem) {
+  .mv-grid.gi-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
+@media (min-width: 44rem) {
+  .gi-grid .gi-maps > .panel-title,
+  .gi-grid .gi-maps > .panel-title .feature-row {
+    flex-wrap: nowrap;
+  }
+}
+/* Three share cards: side by side when wide, else two and the third across. */
+.mv-grid.mv-shares {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 44rem) {
+  .mv-grid.mv-shares {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mv-grid.mv-shares > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 82rem) {
+  .mv-grid.mv-shares {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+  .mv-grid.mv-shares > :last-child:nth-child(odd) {
+    grid-column: auto;
+  }
+}
+/* The name keeps its share of a dimension list, the numbers take what they need. */
+.gd-list.mv-list tbody th,
+.gd-list.mv-list thead th:first-child {
+  width: 42%;
+}
+/* Entries and exits give way first when the page table gets narrow. */
+@media (max-width: 82rem) {
+  .mv-pages :is(th, td):nth-child(5),
+  .mv-pages :is(th, td):nth-child(6) {
+    display: none;
+  }
+}
+/* The connection dialog on a phone: every part may shrink and wrap. */
+.source-connection > *,
+.source-schedule > *,
+.source-schedule .stack > * {
+  min-width: 0;
+}
+.source-schedule-name {
+  flex-wrap: wrap;
+}
+.source-schedule dd,
+.source-connection dd {
+  overflow-wrap: anywhere;
+}
+/* A figure never breaks between its digits, the bar gives way instead. */
+.mv-bar {
+  white-space: nowrap;
+}
+.mv-bar > :last-child {
+  flex: none;
+}
+.mv-bar-track {
+  flex-shrink: 1;
+  min-width: 24px;
+}
+.mv-pages :is(th, td):nth-child(2) {
+  min-width: 9.5rem;
+}
+/* Share cards: names in full, numbers as wide as they are. */
+.mv-shares .mv-list {
+  table-layout: auto;
+}
+.mv-shares .mv-list :is(td, thead th) {
+  width: 1%;
+  overflow: visible;
+}
+.mv-shares .mv-list tbody th {
+  width: auto;
+  max-width: none;
+  overflow: visible;
+  white-space: normal;
+}
+/* Devices: rows keep their height, the chart takes the room the countries need. */
+.gd-card.panel > .stack-chart {
+  flex: 1;
+  grid-template-rows: minmax(120px, 1fr) auto;
+}
+.gd-card.panel > .stack-chart svg {
+  height: 100%;
+  min-height: 120px;
+}
+/* Without daily values the split of the period fills the same room as a bar. */
+.gd-card.panel > .mv-stack {
+  flex: 1;
+  height: auto;
+  min-height: 10px;
+}
+/* Live figures and events each take the full width: five tiles in one row, no empty cell. */
+.mv-grid.mv-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mv-table .mv-bar-track {
+  flex: 0 0 clamp(48px, 6vw, 96px);
+}
+/* Names of dimension rows break onto a second line instead of being cut. */
+:is(.gd-card, .gd-kinds) .mv-list tbody th {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+}

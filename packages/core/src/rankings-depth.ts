@@ -51,6 +51,12 @@ export const pageKey = (url: string) =>
     .replace(/^https?:\/\/(www\.)?/i, '')
     .replace(/\/$/, '')
     .toLowerCase()
+// The path of an address with query, "/" for the start page.
+export function pathOf(url: string) {
+  const match = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*([^#]*)/i.exec(url)
+  const path = match ? match[1]! : url
+  return (path.startsWith('/') ? path : '/' + path).slice(0, 2048)
+}
 export function heatCell(position: number | null, depth: number | null): HeatClass {
   if (depth === null) return null
   const cls =
@@ -180,6 +186,18 @@ export function depthQueries(query: Query) {
     },
 
     scatter(actor: Principal, id: WorkspaceId, input: z.input<typeof ScatterQuery>) {
+      type Row = { id: string; phrase: string; pos: number | null; volume: number | null }
+      const top = (r: Row) => ({
+        id: KeywordId.parse(r.id),
+        phrase: r.phrase,
+        position: r.pos,
+        volume: r.volume ?? 0,
+      })
+      // Most volume first, then the better position, then the phrase.
+      const byVolume = (x: Row, y: Row) =>
+        (y.volume ?? 0) - (x.volume ?? 0) ||
+        (x.pos ?? 101) - (y.pos ?? 101) ||
+        x.phrase.localeCompare(y.phrase)
       const q = ScatterQuery.parse(input)
       return query(actor, id, RankingScatter, async (tx, s) => {
         const rows = await rankingDepth.scatter(tx, s, q)
@@ -196,16 +214,26 @@ export function depthQueries(query: Query) {
               volume: r.volume!,
               keywords: 1,
               keyword: { id: KeywordId.parse(r.id), phrase: r.phrase },
+              top: [top(r)],
             })),
           }
         const cells = new Map<
           string,
-          { position: number; ranked: number; volume: number; keywords: number }
+          {
+            position: number
+            ranked: number
+            volume: number
+            keywords: number
+            top: (typeof plotted)[number][]
+          }
         >()
         for (const r of plotted) {
           const key = `${positionBucket(r.pos)}:${r.volume ? Math.round(Math.log10(r.volume) * 5) : -1}`
-          const cell = cells.get(key) ?? { position: 0, ranked: 0, volume: 0, keywords: 0 }
+          const cell = cells.get(key) ?? { position: 0, ranked: 0, volume: 0, keywords: 0, top: [] }
           cell.keywords += 1
+          cell.top.push(r)
+          cell.top.sort(byVolume)
+          cell.top.length = Math.min(cell.top.length, 3)
           cell.volume += r.volume!
           if (r.pos !== null) {
             cell.position += r.pos
@@ -222,6 +250,7 @@ export function depthQueries(query: Query) {
             volume: Math.round(c.volume / c.keywords),
             keywords: c.keywords,
             keyword: null,
+            top: c.top.map(top),
           })),
         }
       })
@@ -238,6 +267,7 @@ export function depthQueries(query: Query) {
           page: q.page,
           pageSize: q.pageSize,
           total: data.total,
+          withConflict: data.with_conflict,
           items: data.items.map((g) => ({
             name: g.name,
             keywords: g.keywords,
@@ -259,6 +289,17 @@ export function depthQueries(query: Query) {
                 ? { phrase: g.best_phrase, position: g.best_position }
                 : null,
             conflicts: g.conflicts,
+            rivals:
+              q.by === 'page'
+                ? {
+                    total: g.rival_total ?? 0,
+                    items: (g.rivals ?? []).map(([url, keywords]) => ({
+                      url,
+                      path: pathOf(url),
+                      keywords,
+                    })),
+                  }
+                : null,
           })),
         }
       })
@@ -346,6 +387,7 @@ export function depthQueries(query: Query) {
             phrase: r.phrase,
             volume: r.volume,
             relation: r.relation,
+            gap: r.gap,
             own: r.measured ? heatCell(r.pos, r.depth) : null,
             // Without a stored result list nothing is known about the competitors.
             cells: data.hosts.map((host) =>

@@ -1,28 +1,19 @@
 import type { ReactNode } from 'react'
-import { Button, StackChart, TimeChart, type SeriesPoint, type Tone } from '@crawlfoundry/ui'
+import { Button, TimeChart } from '@crawlfoundry/ui'
 import type {
   CompetitorTimeline,
   RankingMovers,
   RankingRow,
   RankingSummary,
-  RankingTimeline,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
-import { rangeName } from './period-range.ts'
-import { bandCounts, type Rankings } from './rankings-data.ts'
-import type { Label } from './messages.ts'
+import type { Rankings } from './rankings-data.ts'
 
 export type Metric = 'visibility' | 'position' | 'top10' | 'spread'
-type Point = RankingTimeline['points'][number]
 
-const top10 = (p: { groups: Point['groups'] }) => p.groups.pos1 + p.groups.pos2_3 + p.groups.pos4_10
 // Visibility is weighted by search volume as soon as one measured keyword has a
 // known volume. Without any volume the plain share stands in, marked as such.
-type Visible = { visibility: number; visibilityVolume: number | null }
 export const weightedBy = (summary: RankingSummary) => summary.current.visibilityVolume !== null
-const visibleOf = (weighted: boolean, p: Visible) => (weighted ? p.visibilityVolume : p.visibility)
-const valueOf = (metric: Exclude<Metric, 'spread'>, p: Point, weighted: boolean) =>
-  metric === 'visibility' ? visibleOf(weighted, p) : metric === 'position' ? p.averagePosition : top10(p)
 
 // A change with direction: green when it is better, red when worse.
 export function Delta({ value, digits = 0 }: { value: number | null | undefined; digits?: number }) {
@@ -61,13 +52,7 @@ export function RowChange({ row }: { row: RankingRow }) {
   return <Delta value={row.change} />
 }
 
-function verdict(visibility: number): { tone: Tone; label: Label } {
-  if (visibility >= 40) return { tone: 'teal', label: 'rkStrong' }
-  if (visibility >= 12) return { tone: 'amber', label: 'rkFair' }
-  return { tone: 'red', label: 'rkWeak' }
-}
-
-const dayLabel =
+export const dayLabel =
   (locale: string, long = false) =>
   (day: string) =>
     new Intl.DateTimeFormat(locale, {
@@ -76,222 +61,6 @@ const dayLabel =
       ...(long ? { year: '2-digit' } : {}),
       timeZone: 'UTC',
     }).format(Date.parse(day))
-
-export function StandCard({
-  r,
-  summary,
-  timeline,
-  previous,
-  metric,
-  pick,
-  showNear,
-}: {
-  r: Rankings
-  summary: RankingSummary
-  timeline: RankingTimeline | undefined
-  previous: RankingTimeline | undefined
-  metric: Metric
-  pick: (metric: Metric) => void
-  showNear: () => void
-}) {
-  const { t, locale } = usePage()
-  const points = timeline?.points ?? []
-  const first = points[0]
-  const now = summary.current
-  const before = r.compare && summary.previous.measured ? summary.previous : undefined
-  const weighted = weightedBy(summary)
-  const visible = visibleOf(weighted, now) ?? 0
-  const vis = Math.round(visible)
-  const status = verdict(visible)
-  const was = before ? visibleOf(weighted, before) : first ? visibleOf(weighted, first) : null
-  const deltas = {
-    visibility: was === null ? null : visible - was,
-    position:
-      now.averagePosition === null
-        ? null
-        : before?.averagePosition != null
-          ? before.averagePosition - now.averagePosition
-          : first?.averagePosition != null
-            ? first.averagePosition - now.averagePosition
-            : null,
-    top10: before ? now.top10 - before.top10 : first ? now.top10 - top10(first) : null,
-  }
-  const spread = bandCounts(now.groups)
-  const n = (v: number) => v.toLocaleString(locale)
-  const tile = (id: Metric, label: string, body: ReactNode) => (
-    <Button
-      variant="ghost"
-      className="rk-tile"
-      aria-pressed={metric === id}
-      title={t('rkShowInChart', { metric: label })}
-      onClick={() => pick(id)}
-    >
-      <span className="rk-label">{label}</span>
-      {body}
-    </Button>
-  )
-  const near = now.groups.pos11_20
-  const tick = dayLabel(locale, r.range === '12m' || r.range === '16m')
-  const chartLabel = {
-    visibility: t('rkVisibility'),
-    position: t('rkPosition'),
-    top10: t('rkTop10'),
-    spread: t('rkSpread'),
-  }[metric]
-  let chart: ReactNode
-  if (!points.length) chart = <p className="sub rk-empty-chart">{t('rkNoTimeline')}</p>
-  else if (metric === 'spread')
-    chart = (
-      <StackChart
-        title={t('rkChartOf', { metric: chartLabel })}
-        columns={points.map((p) => ({ date: p.day, values: bandCounts(p.groups) }))}
-        parts={[t('rkTop3'), '4–10', '11–20', t('rkBeyond')]}
-        tick={tick}
-        display={n}
-      />
-    )
-  else {
-    const series: SeriesPoint[] = points.map((p) => ({
-      date: p.day,
-      value: valueOf(metric, p, weighted),
-    }))
-    const length = (Date.parse(r.period.to) - Date.parse(r.period.from)) / 86400000 + 1
-    const earlier = new Map((previous?.points ?? []).map((p) => [p.day, p]))
-    const shifted = (day: string) =>
-      new Date(Date.parse(day) - length * 86400000).toISOString().slice(0, 10)
-    chart = (
-      <TimeChart
-        title={t('rkChartOf', { metric: chartLabel })}
-        series={{ label: chartLabel, points: series }}
-        previous={
-          r.compare && previous
-            ? {
-                label: t('rkPreviousPeriod'),
-                points: points.map((p) => {
-                  const old = earlier.get(shifted(p.day))
-                  return { date: p.day, value: old ? valueOf(metric, old, weighted) : null }
-                }),
-              }
-            : undefined
-        }
-        display={(v) =>
-          metric === 'position'
-            ? v.toLocaleString(locale, { maximumFractionDigits: 1 })
-            : metric === 'visibility'
-              ? v.toLocaleString(locale, { maximumFractionDigits: 1 })
-              : n(Math.round(v))
-        }
-        tick={tick}
-        reverse={metric === 'position'}
-        floor={metric === 'position' ? 1 : 0}
-        fractional={metric !== 'top10'}
-        area={metric !== 'position'}
-        height={150}
-      />
-    )
-  }
-  return (
-    <section className="panel rk-card rk-stand">
-      <header className="panel-title">
-        <h2>{t('rkStand')}</h2>
-        <span
-          className="sub"
-          title={
-            weighted
-              ? t('rkWeightedHint', { known: n(now.volumeKnown), measured: now.measured })
-              : t('rkUnweightedHint')
-          }
-        >
-          {rangeName(t, r.range)} · {t(weighted ? 'rkWeighted' : 'rkUnweighted')}
-        </span>
-      </header>
-      <div className="rk-tiles" role="group" aria-label={t('rkChartMetric')}>
-        {tile(
-          'visibility',
-          t('rkVisibility'),
-          <>
-            <span className="rk-line">
-              <b>{n(vis)}</b>
-              <span className="sub">{t('rkOf100')}</span>
-              <Delta value={deltas.visibility} />
-            </span>
-            <span className={'rk-verdict ' + status.tone}>
-              <i aria-hidden="true" />
-              {t(status.label)}
-            </span>
-          </>,
-        )}
-        {tile(
-          'position',
-          t('rkPosition'),
-          <>
-            <span className="rk-line">
-              <b>
-                {now.averagePosition === null
-                  ? '–'
-                  : now.averagePosition.toLocaleString(locale, {
-                      minimumFractionDigits: 1,
-                      maximumFractionDigits: 1,
-                    })}
-              </b>
-              <Delta value={deltas.position} digits={1} />
-            </span>
-            <span className="sub">{t('rkRanked', { count: now.ranked })}</span>
-          </>,
-        )}
-        {tile(
-          'top10',
-          t('rkTop10'),
-          <>
-            <span className="rk-line">
-              <b>{n(now.top10)}</b>
-              <Delta value={deltas.top10} />
-            </span>
-            <span className="sub">{t('rkOfKeywords', { count: summary.keywords })}</span>
-          </>,
-        )}
-        {tile(
-          'spread',
-          t('rkSpread'),
-          <>
-            <MiniBar values={spread} />
-            <span className="sub rk-num">{spread.map(n).join(' · ')}</span>
-          </>,
-        )}
-      </div>
-      <div className="rk-chart">{chart}</div>
-      <footer className="rk-foot">
-        <span>
-          <span className={'rk-verdict ' + status.tone}>
-            <i aria-hidden="true" />
-            {t(status.label)}
-          </span>{' '}
-          · {near ? t('rkNextNear', { count: near }) : t('rkNextNone')}
-        </span>
-        {near > 0 && (
-          <Button variant="link" onClick={showNear}>
-            {t('rkShow')}
-          </Button>
-        )}
-      </footer>
-    </section>
-  )
-}
-
-function MiniBar({ values }: { values: number[] }) {
-  const total = values.reduce((a, b) => a + b, 0) || 1
-  let x = 0
-  return (
-    <svg className="rk-mini" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">
-      {values.map((v, i) => {
-        const w = (v / total) * 100
-        const rect = <rect key={i} className={'tone-' + (i + 1)} x={x} width={w} height={8} />
-        x += w
-        return rect
-      })}
-    </svg>
-  )
-}
 
 const moverKinds = [
   ['up', 'teal', 'rkWinners'],
@@ -306,12 +75,14 @@ export function MoversCard({
   active,
   filter,
   open,
+  limit = 6,
 }: {
   r: Rankings
   movers: RankingMovers | undefined
   active: string | undefined
   filter: (kind: 'up' | 'down' | 'new' | 'lost') => void
   open: (rows: RankingRow[], index: number) => void
+  limit?: number
 }) {
   const { t, locale } = usePage()
   const counts = movers ? (r.baseline === 'previous' ? movers.sinceLast : movers.sinceStart) : undefined
@@ -321,7 +92,7 @@ export function MoversCard({
   const rows = moverKinds
     .flatMap(([kind]) => lists?.[kind] ?? [])
     .toSorted((a, b) => weight(b) - weight(a) || (b.volume ?? 0) - (a.volume ?? 0))
-    .slice(0, 6)
+    .slice(0, limit)
   const tick = dayLabel(locale)
   return (
     <section className="panel rk-card rk-movers">

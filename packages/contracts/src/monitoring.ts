@@ -177,6 +177,26 @@ export const Sitemap = z.strictObject({
   pages: z.int().nonnegative().nullable(),
 })
 export type Sitemap = z.infer<typeof Sitemap>
+// Clicks and impressions of the largest parts of one dimension for every day
+// from `from` on. All series are equally long, a day without rows counts zero.
+const dayCounts = z.array(z.int().nonnegative()).max(550)
+export const SearchDaily = z
+  .strictObject({
+    from: Day,
+    parts: z
+      .array(z.strictObject({ name: shortText(64), clicks: dayCounts, impressions: dayCounts }))
+      .max(8),
+  })
+  .refine((value) =>
+    value.parts.every(
+      (part) =>
+        part.clicks.length === part.impressions.length &&
+        part.clicks.length === value.parts[0]?.clicks.length,
+    ),
+  )
+export type SearchDaily = z.infer<typeof SearchDaily>
+export const SearchDailyGroup = z.enum(['device', 'country'])
+export type SearchDailyGroup = z.infer<typeof SearchDailyGroup>
 export const SearchSection = z.union([SearchGroup, z.enum(['queryPage', 'date', 'previous'])])
 export type SearchSection = z.infer<typeof SearchSection>
 export const GoogleReport = z.strictObject({
@@ -190,6 +210,8 @@ export const GoogleReport = z.strictObject({
     .max(2500)
     .optional(),
   groups: z.partialRecord(SearchGroup, z.array(SearchResult).max(5000)),
+  // Older snapshots hold each dimension for the whole period only.
+  daily: z.partialRecord(SearchDailyGroup, SearchDaily).optional(),
   partial: z.boolean(),
   // Older snapshots did not distinguish limited breakdowns from aggregate coverage.
   totals: z.literal('direct').optional(),

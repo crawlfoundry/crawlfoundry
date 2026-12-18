@@ -152,8 +152,9 @@ await test('the path selector follows source scope, exact snapshot rows, restora
     longPath,
   ])
   await select.selectOption(longPath)
-  await page.getByText('Vollständiger Seitenpfad', { exact: true }).click()
-  await page.locator('details').getByText(longPath, { exact: true }).waitFor()
+  // The choice itself names the whole path, nothing folds open.
+  assert.equal(await select.inputValue(), longPath)
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
   await click(back)
   for (const state of ['legacy', 'unsupported', 'restored']) {
     mode = state
@@ -232,7 +233,7 @@ await test('a busy source is explained, and late responses cannot replace anothe
     hold.resolve()
   }
   await visible('Loading time for real visitors')
-  assert.doesNotMatch(await page.locator('.vv-summary').innerText(), /\/see/)
+  assert.doesNotMatch(await page.locator('.vv-summary h2').innerText(), /\/see/)
   await click('Change language · DE')
   await page.getByRole('combobox', { name: label }).selectOption('/see')
   await page.route(

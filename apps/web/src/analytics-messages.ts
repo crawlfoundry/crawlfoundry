@@ -16,16 +16,7 @@ export const analyticsMessages = {
   vsArchive: ['Gespeicherter Stand', 'Saved snapshot'],
   vsEvents: ['Ereignisse', 'Events'],
   vsEvent: ['Ereignis', 'Event'],
-  vsEventHint: [
-    'Jede Auslösung zählt. Mehrere Ereignisse können zur selben Anfrage gehören.',
-    'Each occurrence counts. Multiple events may refer to a single enquiry.',
-  ],
   vsEventCount: ['Anzahl', 'Count'],
-  vsPageStats: ['Besuche nach Seite', 'Visits by page'],
-  vsTopPages: [
-    'Bis zu zehn meistbesuchte Seiten. Ein Besuch kann mehrere Seiten umfassen.',
-    'Up to ten most visited pages. One visit can include multiple pages.',
-  ],
   vsRecent: ['Letzte 30 Minuten', 'Last 30 minutes'],
   vsPeople: ['Besucher', 'Visitors'],
   vsAddProof: [

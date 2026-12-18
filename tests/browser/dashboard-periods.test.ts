@@ -5,6 +5,7 @@ import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { analyticsFixture } from '../tracking.ts'
 import { ok, featureClient } from '../features.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('dashboard and organization share saved periods without implicit refreshes', async () => {
   const { providers, calls, state } = analyticsFixture()
@@ -29,7 +30,7 @@ await test('dashboard and organization share saved periods without implicit refr
   await page.reload()
   await registry.getByText('1:15').waitFor()
   await period.selectOption({ label: '16 Monate' })
-  await page.waitForURL(/zeit=480/)
+  await page.waitForURL(/(?:zeit|period)=480/)
   await pull.waitFor()
   assert.equal(calls.length, before)
   assert.equal(await registry.getByText('1:15').count(), 0)
@@ -41,10 +42,8 @@ await test('dashboard and organization share saved periods without implicit refr
   const reads = calls.length
   await org.getByRole('button', { name: 'Details für garten.example' }).click()
   await org.locator('.cu-expanded').getByRole('button', { name: 'Zur Auswertung' }).click()
-  await org.waitForURL(/uebersicht.*zeit=480/)
-  const range = org.getByRole('combobox', { name: 'Zeitraum für den Verlauf' })
-  await range.waitFor()
-  assert.equal(await range.inputValue(), '480')
+  await org.waitForURL(/(?:uebersicht|overview).*(?:zeit|period)=480/)
+  assert.equal(await periodPicker(org).selected(), 480)
   await org.locator('.monitor-plot').waitFor()
   assert.equal(calls.length, reads)
   await org.close()

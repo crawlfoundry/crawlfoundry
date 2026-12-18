@@ -31,6 +31,7 @@ export function SelectionBar({
   label,
   count,
   extra,
+  measureExtra,
   actions,
   close,
   closeLabel,
@@ -42,6 +43,9 @@ export function SelectionBar({
   count: string
   // One short link next to the count, such as "Alle 1.000".
   extra?: ReactNode
+  // A stateless copy of `extra` for the width measurement, needed when
+  // `extra` holds stateful controls that must exist only once.
+  measureExtra?: ReactNode
   actions: SelectionAction[]
   close: () => void
   closeLabel: string
@@ -180,7 +184,7 @@ export function SelectionBar({
       <div className="floating-selection-measure" aria-hidden="true" inert ref={measure}>
         <div className="floating-selection-count" data-size="count">
           <strong>{count}</strong>
-          {extra}
+          {measureExtra ?? extra}
         </div>
         {actions.map((a) => button(a, !!a.iconOnly, 'full'))}
         {actions.map((a) => button(a, true, 'icon'))}

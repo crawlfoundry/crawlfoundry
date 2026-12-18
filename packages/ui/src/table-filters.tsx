@@ -86,6 +86,7 @@ export function TableFilters({
   total,
   views,
   text,
+  compact = false,
 }: {
   lead?: ReactNode
   end?: ReactNode
@@ -103,13 +104,15 @@ export function TableFilters({
     remove: (id: string) => void
   }
   text: TableFilterText
+  // One tight row: saved views as an icon, labels fold away when space runs out.
+  compact?: boolean
 }) {
   const [open, setOpen] = useState<'filter' | 'views'>()
   const shown = fields.filter((f) => active(values[f.id]))
   const without = (id: string) =>
     Object.fromEntries(Object.entries(values).filter(([key]) => key !== id))
   return (
-    <div className="table-filters">
+    <div className={'table-filters' + (compact ? ' compact' : '')}>
       <div className="table-filter-row" role="group" aria-label={text.label}>
         {lead}
         <span className="table-quick" role="group" aria-label={text.quick}>
@@ -128,13 +131,25 @@ export function TableFilters({
           ))}
         </span>
         <span className="table-filter-end">
-          <Button icon="filter" aria-haspopup="dialog" onClick={() => setOpen('filter')}>
-            {text.filter}
+          <Button
+            icon="filter"
+            aria-haspopup="dialog"
+            title={compact ? text.filter : undefined}
+            onClick={() => setOpen('filter')}
+          >
+            {compact ? <span className="table-filter-label">{text.filter}</span> : text.filter}
             {shown.length > 0 && <b className="table-count">{shown.length}</b>}
           </Button>
           {views && (
-            <Button icon="bookmark" aria-haspopup="dialog" onClick={() => setOpen('views')}>
-              {text.views}
+            <Button
+              icon="bookmark"
+              aria-haspopup="dialog"
+              className={compact ? 'icon-only' : undefined}
+              aria-label={compact ? text.views : undefined}
+              title={compact ? text.views : undefined}
+              onClick={() => setOpen('views')}
+            >
+              {!compact && text.views}
             </Button>
           )}
           {end}

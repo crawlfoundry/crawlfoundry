@@ -1,7 +1,22 @@
-import { Badge, Button, DataTable, State, type Column, type Tone } from '@crawlfoundry/ui'
+import { useState } from 'react'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  Loading,
+  State,
+  type Column,
+  type Tone,
+} from '@crawlfoundry/ui'
+import type { OrderKeywords } from '@crawlfoundry/contracts/rankings'
 import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
+import { LoadProblem } from './evidence.tsx'
 import { cost, usd } from './order-money.tsx'
+import { listPageSize, sizeAddress, type Fit, type Rankings } from './rankings-data.ts'
+import { RankPager } from './rankings-table.tsx'
+import { useOrderKeywords } from './rankings-depth.ts'
 import { operatorCents, type Measure } from './rankings-measure.tsx'
 import type { Label } from './messages.ts'
 
@@ -19,17 +34,23 @@ const states: Record<KeywordOrder['state'], readonly [Tone, Label]> = {
 
 // Ranking measurements of the website: each order with its state, how many
 // keywords answered, the cost and a remeasure of the missing ones.
-export function RankingRuns({ measure }: { measure: Measure }) {
-  const { t, locale, site } = usePage()
+export function RankingRuns({ r, measure, fit }: { r: Rankings; measure: Measure; fit: Fit }) {
+  const { t, locale, site, search, go, path } = usePage()
+  const [shown, setShown] = useState<KeywordOrder>()
   const n = (v: number) => v.toLocaleString(locale)
+  const started = (o: KeywordOrder) =>
+    new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(o.createdAt)
   const missing = (o: KeywordOrder) => Math.max(0, o.requested - o.delivered - o.cached)
   const columns: Column<KeywordOrder>[] = [
     {
       id: 'date',
       title: t('rkRunDate'),
       mobile: true,
-      display: (o) =>
-        new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(o.createdAt),
+      display: (o) => (
+        <Button variant="link" aria-haspopup="dialog" onClick={() => setShown(o)}>
+          {started(o)}
+        </Button>
+      ),
     },
     {
       id: 'state',
@@ -95,19 +116,127 @@ export function RankingRuns({ measure }: { measure: Measure }) {
         ) : null,
     },
   ]
+  // Orders of the newest first, ten to a page (the order list comes whole).
+  const size = search.rkSize ?? fit.rows ?? listPageSize
+  const page = Math.min(search.page ?? 1, Math.max(1, Math.ceil(measure.orders.length / size)))
   if (!measure.orders.length)
     return <State icon="refresh" title={t('rkRunsNone')} description={t('rkRunsNoneText')} />
   return (
-    <section className="panel rk-table-panel">
+    <section className="panel rk-table-panel" ref={fit.ref}>
       <div className="rk-table">
         <DataTable
           caption={t('rkRunsOf', { domain: site.domain })}
-          rows={measure.orders}
+          rows={measure.orders.slice((page - 1) * size, page * size)}
           columns={columns}
           identify={(o) => o.id}
           empty={null}
         />
       </div>
+      {measure.orders.length > Math.min(size, listPageSize) && (
+        <div className="rk-table-foot">
+          <RankPager
+            page={page}
+            pageSize={size}
+            total={measure.orders.length}
+            change={(next) =>
+              go(
+                path,
+                {
+                  ...search,
+                  page: next.page > 1 ? next.page : undefined,
+                  rkSize: sizeAddress(next),
+                },
+                true,
+              )
+            }
+          />
+        </div>
+      )}
+      {shown && (
+        <OrderDialog
+          r={r}
+          order={shown}
+          title={t('rkRunKeywords', { date: started(shown) })}
+          close={() => setShown(undefined)}
+        />
+      )}
     </section>
+  )
+}
+
+const itemStates: Record<OrderKeywords['items'][number]['state'], readonly [Tone, Label]> = {
+  delivered: ['teal', 'rkRunItemDelivered'],
+  missing: ['red', 'rkRunItemMissing'],
+  pending: ['blue', 'rkRunItemPending'],
+}
+
+// The keywords of one order with what each delivered.
+function OrderDialog({
+  r,
+  order,
+  title,
+  close,
+}: {
+  r: Rankings
+  order: KeywordOrder
+  title: string
+  close: () => void
+}) {
+  const { t } = usePage()
+  const list = useOrderKeywords(r, order.id)
+  type Item = OrderKeywords['items'][number]
+  const columns: Column<Item>[] = [
+    {
+      id: 'phrase',
+      title: t('rkKeyword'),
+      mobile: true,
+      display: (i) => <bdi className="rk-truncate">{i.phrase}</bdi>,
+    },
+    {
+      id: 'state',
+      title: t('rkRunState'),
+      mobile: true,
+      display: (i) => {
+        const [tone, label] = itemStates[i.state]
+        return <Badge tone={tone}>{t(label)}</Badge>
+      },
+    },
+    {
+      id: 'position',
+      title: t('rkPositionShort'),
+      numeric: true,
+      display: (i) =>
+        i.state !== 'delivered' ? (
+          <span className="rk-nil">–</span>
+        ) : i.position === null ? (
+          <span className="sub">{'>' + (i.depth ?? list.data?.depth ?? 100)}</span>
+        ) : (
+          <b className="rk-num">{i.position}</b>
+        ),
+    },
+  ]
+  return (
+    <Dialog title={title} close={close} closeLabel={t('close')}>
+      {list.isError ? (
+        <LoadProblem
+          error={list.error}
+          retry={() => {
+            list.refetch().catch(() => undefined)
+          }}
+        />
+      ) : !list.data ? (
+        <Loading label={t('loading')} />
+      ) : (
+        <div className="rk-table rk-order-list">
+          <DataTable
+            caption={title}
+            rows={list.data.items}
+            columns={columns}
+            identify={(i) => i.id}
+            empty={<p className="sub rk-empty-list">{t('rkRunNoKeywords')}</p>}
+          />
+        </div>
+      )}
+    </Dialog>
   )
 }

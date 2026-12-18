@@ -90,7 +90,14 @@ export function useCompetitorTimeline(r: Rankings, limit = 5) {
   })
 }
 
-export const pageSizes = [25, 50, 100] as const
+export const pageSizes = [10, 25, 50, 100] as const
+// Without a size in the address a table card shows the rows that fill the
+// window (usePageFit). The other lists fall back to 25 and 10 rows.
+export const keywordPageSize = 25
+export const listPageSize = 10
+export type Fit = { ref: (node: HTMLElement | null) => void; rows: number | undefined }
+export const sizeAddress = (next: { pageSize: number; auto?: boolean }) =>
+  next.auto ? undefined : pageSizes.find((s) => s === next.pageSize)
 
 // Several values of one column in the address: "|" between them, "~" for
 // national (location) or no topic.
@@ -130,11 +137,11 @@ export function deltaAddress(from: number | null, to: number | null) {
 }
 
 // The table request from the address: quick filter, column filters, sort, page.
-export function tableQuery(r: Rankings, search: Search): KeywordTableQuery {
+export function tableQuery(r: Rankings, search: Search, rows?: number): KeywordTableQuery {
   const show = search.rkShow
   const status: RankStatus | undefined =
     show === 'up' || show === 'down' || show === 'new' || show === 'lost' ? show : undefined
-  const band = show === 'top10' ? 'top10' : undefined
+  const band = show === 'top10' ? 'top10' : show === 'notFound' ? 'notFound' : undefined
   const flag = search.rkFlag ?? (show === 'flagged' ? 'any' : undefined)
   const position = bounds(readRange(search.rkPos), 1, 100)
   const volume = bounds(readRange(search.kwVolume), 0, 2_000_000_000)
@@ -168,7 +175,7 @@ export function tableQuery(r: Rankings, search: Search): KeywordTableQuery {
     sort: search.rkSort ?? 'position',
     desc: search.direction === 'desc',
     page: search.page ?? 1,
-    pageSize: search.rkSize ?? 50,
+    pageSize: search.rkSize ?? rows ?? keywordPageSize,
   }
 }
 // The same rows without paging, for the export and for measuring by filter.

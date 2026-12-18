@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
+import { periodPicker } from './period.ts'
 
 await test('changing periods discards a failed or pending index history export without losing the URL filter', async () => {
   const { providers, url, calls } = googleFixture()
@@ -20,17 +21,19 @@ await test('changing periods discards a failed or pending index history export w
   await click('Indexstatus abrufen')
   const history = page.locator('.gi-history')
   const filter = history.getByLabel('URL filtern')
-  const period = page.locator('#period-header select')
+  const period = periodPicker(page)
   const download = history.getByRole('button', { name: 'Verlauf exportieren' })
   const retry = history.getByRole('button', { name: 'Erneut versuchen', exact: true })
   await history.getByRole('button', { name: url, exact: true }).waitFor()
-  const before = calls.length
+  // A new period loads its own report. The export itself never asks Google again.
+  const inspections = () => calls.filter((path) => path.endsWith('index:inspect')).length
+  const before = inspections()
   await filter.fill('/rot')
   await page.route('**/google/history', (route) => route.abort(), { times: 1 })
   await download.click()
   await retry.waitFor()
-  await period.selectOption('7')
-  await page.waitForURL(/zeit=(?:%22)?7(?:%22)?(?:&|$)/)
+  await period.choose(7)
+  await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
   await retry.waitFor({ state: 'hidden' })
   assert.equal(await filter.inputValue(), '/rot')
   const ready = Promise.withResolvers<void>()
@@ -52,8 +55,8 @@ await test('changing periods discards a failed or pending index history export w
   await download.click()
   await ready.promise
   try {
-    await period.selectOption('180')
-    await page.waitForURL(/zeit=(?:%22)?180(?:%22)?(?:&|$)/)
+    await period.choose(180)
+    await page.waitForURL(/(?:zeit|period)=(?:%22)?180(?:%22)?(?:&|$)/)
     await filter.waitFor()
     assert.ok(await filter.isEnabled())
   } finally {
@@ -68,6 +71,6 @@ await test('changing periods discards a failed or pending index history export w
   for await (const chunk of await (await file).createReadStream()) rows.push(chunk as Buffer)
   assert.equal(Buffer.concat(rows).toString('utf8').trim().split('\n').length, 3)
   assert.equal(files.length, 1)
-  assert.equal(calls.length, before)
+  assert.equal(inspections(), before)
   p.clean()
 })

@@ -5,10 +5,24 @@ import { AuditCriterion } from '@crawlfoundry/contracts/audit-insights'
 import { StructuredType } from '@crawlfoundry/contracts/evidence'
 import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/orders'
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
-import { Market } from '@crawlfoundry/contracts/keywords'
+import {
+  Criterion,
+  Intent,
+  KeywordStatus,
+  ListName,
+  Market,
+  TagName,
+  SavedViewName,
+} from '@crawlfoundry/contracts/keywords'
 import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
-import { RankFlag, RankingSort, RankMeasurement, SerpType } from '@crawlfoundry/contracts/rankings'
+import {
+  RankFlag,
+  RankingSort,
+  RankMeasurement,
+  Relation,
+  SerpType,
+} from '@crawlfoundry/contracts/rankings'
 import { ranges } from './period-range.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
@@ -225,11 +239,14 @@ export const searchSchema = z.object({
   kwDevice: Market.shape.device.optional().catch(undefined),
   kwLocation: Market.shape.location.unwrap().optional().catch(undefined),
   // Rankings table: quick filter, sort, page size and column filters (ADR 0010).
-  rkShow: z.enum(['top10', 'up', 'down', 'new', 'lost', 'flagged']).optional().catch(undefined),
+  rkShow: z
+    .enum(['top10', 'up', 'down', 'new', 'lost', 'flagged', 'notFound'])
+    .optional()
+    .catch(undefined),
   rkSort: RankingSort.optional().catch(undefined),
   rkSize: z.coerce
     .number()
-    .pipe(z.union([z.literal(25), z.literal(50), z.literal(100)]))
+    .pipe(z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]))
     .optional()
     .catch(undefined),
   // Several values of one column separated by "|", "~" stands for national or no topic.
@@ -257,11 +274,39 @@ export const searchSchema = z.object({
   rkCPage: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
   rkFeature: SerpType.optional().catch(undefined),
   rkChanged: z.literal('1').optional().catch(undefined),
+  rkRelation: Relation.optional().catch(undefined),
+  rkConflict: z.literal('1').optional().catch(undefined),
   rkPlace: z.string().max(800).optional().catch(undefined),
   rkTopic: z.string().max(800).optional().catch(undefined),
   rnDepth: z.coerce.number().int().min(1).max(100).optional().catch(undefined),
   // Keyword database view, columns and filters.
   kwPage: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
+  kbMode: z.enum(['matrix', 'topics', 'board']).optional().catch(undefined),
+  kbSort: Criterion.optional().catch(undefined),
+  kbAsc: z.literal('1').optional().catch(undefined),
+  kbSize: z.coerce.number().int().min(5).max(100).optional().catch(undefined),
+  kbCols: z.string().max(400).optional().catch(undefined),
+  kbList: ListName.optional().catch(undefined),
+  kbStatus: KeywordStatus.optional().catch(undefined),
+  kbTag: TagName.optional().catch(undefined),
+  kbIntent: z
+    .union([Intent, z.literal('unknown')])
+    .optional()
+    .catch(undefined),
+  kbTopic: z.string().max(120).optional().catch(undefined),
+  kbData: z.literal('missing').optional().catch(undefined),
+  // Ranges as from-to, either side may be empty.
+  kbVolume: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
+  kbDifficulty: z
+    .string()
+    .regex(/^\d{0,3}-\d{0,3}$/)
+    .optional()
+    .catch(undefined),
+  kbView: SavedViewName.optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check']).optional().catch(undefined),
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
 })

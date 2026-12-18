@@ -1,0 +1,271 @@
+// Keyword database catalog on a real RLS database: list looks and figures,
+// smart-list fields, the tag catalog, the opportunity matrix, distributions
+// of the selection and page-1 movements.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  addReading,
+  createKeywordTag,
+  deleteKeywordTag,
+  importKeywords,
+  keywordScatter,
+  keywordSerpMoves,
+  keywordTags,
+  library,
+  modifyKeywords,
+  previewKeywordList,
+  updateKeywordTag,
+} from '@crawlfoundry/core'
+import { KeywordId, type Results } from '@crawlfoundry/contracts/keywords'
+import { setup } from '../setup.ts'
+
+const market = {
+  market: 'DE',
+  language: 'de',
+  device: 'desktop',
+  location: null,
+  engine: 'google',
+} as const
+const day = 86400000
+const today = Math.floor(Date.now() / day)
+const at = (n: number) => n * day + 6 * 3600000
+function serp(own: number | null, rival: number): Results {
+  const results = []
+  for (let organic = 1; organic <= 10; organic++)
+    results.push({
+      absolute: organic,
+      organic,
+      url:
+        organic === own
+          ? 'https://garten.example/hochbeet'
+          : organic === rival
+            ? 'https://rival.example/hochbeet'
+            : `https://site${organic}.example/x`,
+      title: 'Titel ' + organic,
+    })
+  return { depth: 10, results }
+}
+
+await test('keyword catalog: looks, figures, smart fields, tags, matrix and moves stay in the workspace', async () => {
+  await using t = await setup()
+  const { a, b, editor, reader, owner, other } = t.fixture
+
+  const ids = (
+    await importKeywords(t.app, editor, a, {
+      ...market,
+      source: 'manual',
+      list: 'Hochbeet',
+      tracked: false,
+      tags: ['ratgeber'],
+      maximumCents: 0,
+      entries: Array.from({ length: 12 }, (_, i) => ({
+        phrase: 'hochbeet ' + String(i).padStart(2, '0'),
+        topic: i < 4 ? 'Hochbeet' : null,
+      })),
+    })
+  ).ids.map((id) => KeywordId.parse(id))
+  // Eight of twelve keywords get metrics: coverage stays visible.
+  for (const [i, id] of ids.slice(0, 8).entries())
+    await addReading(t.app, editor, a, {
+      id,
+      reading: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt: at(today - 1),
+        value: {
+          volume: 100 * (i + 1),
+          difficulty: 10 * i,
+          competition: null,
+          cpc: { minor: 50 * (i + 1), currency: 'EUR' },
+          intent: i % 2 ? 'commercial' : 'informational',
+          trend: [
+            { month: '2026-10-01', volume: 100 },
+            { month: '2026-11-01', volume: 100 + 10 * i },
+          ],
+        },
+      },
+    })
+
+  // Import put the tag into the catalog. Tagging adds more, renaming and deleting reach every keyword.
+  let catalog = await keywordTags(t.app, reader, a)
+  assert.deepEqual(
+    catalog.tags.map((tag) => [tag.name, tag.color, tag.count]),
+    [['ratgeber', 'slate', 12]],
+  )
+  const rows = await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, size: 10 })
+  assert.equal(rows.items.length, 10)
+  const first = rows.items[0]
+  assert.ok(first)
+  await modifyKeywords(t.app, editor, a, {
+    targets: [{ id: first.id, version: first.version }],
+    change: { type: 'tag', tag: 'shop' },
+  })
+  catalog = await keywordTags(t.app, reader, a)
+  assert.deepEqual(
+    catalog.tags.map((tag) => tag.name),
+    ['ratgeber', 'shop'],
+  )
+  await assert.rejects(createKeywordTag(t.app, reader, a, { name: 'leser', color: 'red' }), /forbidden/)
+  await assert.rejects(createKeywordTag(t.app, editor, a, { name: 'shop', color: 'red' }), /conflict/)
+  const saison = await createKeywordTag(t.app, editor, a, { name: 'saison', color: 'amber' })
+  assert.equal(saison.tag.count, 0)
+  const ratgeber = catalog.tags.find((tag) => tag.name === 'ratgeber')
+  assert.ok(ratgeber)
+  await assert.rejects(updateKeywordTag(t.app, editor, a, ratgeber.id, { name: 'shop' }), /conflict/)
+  const renamed = await updateKeywordTag(t.app, editor, a, ratgeber.id, { name: 'guide', color: 'blue' })
+  assert.equal(renamed.tag.count, 12)
+  assert.equal(
+    (await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, tag: 'guide' })).total,
+    12,
+  )
+  assert.equal(
+    (await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, tag: 'ratgeber' })).total,
+    0,
+  )
+  // Other workspaces see neither the catalog nor its ids.
+  assert.equal((await keywordTags(t.app, owner, b)).tags.length, 0)
+  await assert.rejects(keywordTags(t.app, other, a), /not_found/)
+  await assert.rejects(updateKeywordTag(t.app, owner, b, ratgeber.id, { color: 'red' }), /not_found/)
+  await deleteKeywordTag(t.app, editor, a, saison.tag.id)
+  const shop = (await keywordTags(t.app, reader, a)).tags.find((tag) => tag.name === 'shop')
+  assert.ok(shop)
+  await deleteKeywordTag(t.app, editor, a, shop.id)
+  assert.equal(
+    (await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, tag: 'shop' })).total,
+    0,
+  )
+
+  // Lists carry color, symbol and figures with coverage.
+  const smart = await modifyKeywords(t.app, editor, a, {
+    kind: 'createList',
+    input: {
+      mode: 'smart',
+      name: 'Schnelle Chancen',
+      color: 'green',
+      icon: 'target',
+      rules: {
+        match: 'all',
+        conditions: [
+          { field: 'difficulty', operator: 'lte', value: 30 },
+          { field: 'status', operator: 'in', values: ['backlog'] },
+          { field: 'tag', operator: 'in', values: ['guide'] },
+          { field: 'cpc', operator: 'gte', value: 50 },
+          { field: 'topic', operator: 'equals', value: 'hochbeet' },
+          { field: 'data', operator: 'fresh' },
+        ],
+      },
+    },
+  })
+  assert.equal(smart.list.color, 'green')
+  assert.equal(smart.list.icon, 'target')
+  assert.equal(smart.list.count, 4)
+  assert.deepEqual(smart.list.figures, { withVolume: 4, volume: 1000, difficulty: 15, topTen: 0 })
+  const lists = await library(t.app, reader, a, { kind: 'lists' })
+  const manual = lists.lists.find((list) => list.name === 'Hochbeet')
+  assert.equal(manual?.count, 12)
+  assert.equal(manual?.figures.withVolume, 8)
+  assert.equal(manual?.color, 'teal')
+  const recolored = await modifyKeywords(t.app, editor, a, {
+    kind: 'updateList',
+    id: smart.list.id,
+    input: { color: 'red', icon: 'eye' },
+  })
+  assert.equal(recolored.list.color, 'red')
+  assert.equal(recolored.list.count, 4)
+  // Missing data and preview before saving.
+  const missing = await previewKeywordList(t.app, reader, a, {
+    rules: { match: 'any', conditions: [{ field: 'data', operator: 'missing' }] },
+  })
+  assert.equal(missing.count, 4)
+  assert.equal(missing.figures.withVolume, 0)
+  const preview = await previewKeywordList(t.app, reader, a, {
+    rules: {
+      match: 'all',
+      conditions: [
+        { field: 'cpc', operator: 'present' },
+        { field: 'topic', operator: 'missing' },
+      ],
+    },
+  })
+  assert.equal(preview.count, 4)
+  assert.equal(preview.items[0]?.volume, 800)
+  await assert.rejects(
+    previewKeywordList(t.app, other, a, {
+      rules: { match: 'all', conditions: [{ field: 'data', operator: 'missing' }] },
+    }),
+    /not_found/,
+  )
+
+  // Distributions, summed demand, momentum sort and page size 10.
+  const all = await library(t.app, reader, a, { page: 1, order: 'momentum', desc: true, size: 10 })
+  assert.equal(all.stages?.backlog, 12)
+  assert.equal(all.intents?.informational, 4)
+  assert.equal(all.intents?.commercial, 4)
+  assert.equal(all.intents?.unknown, 4)
+  assert.deepEqual(
+    all.demand?.map((m) => [m.month, m.counted]),
+    [
+      ['2026-10-01', 8],
+      ['2026-11-01', 8],
+    ],
+  )
+  assert.equal(all.items[0]?.phrase, 'hochbeet 07')
+  assert.equal(all.items[7]?.phrase, 'hochbeet 00')
+
+  // Opportunity matrix: eight plotted keywords, medians split the quadrants.
+  const scatter = await keywordScatter(t.app, reader, a, { filter: {}, color: 'intent' })
+  assert.equal(scatter.total, 12)
+  assert.equal(scatter.plotted, 8)
+  assert.equal(
+    scatter.cells.reduce((sum, cell) => sum + cell.count, 0),
+    8,
+  )
+  const q = scatter.quadrants
+  assert.equal(q.quick + q.big + q.niche + q.hold, 8)
+  assert.ok(scatter.median)
+  assert.equal(
+    (
+      await library(t.app, reader, a, {
+        page: 1,
+        order: 'volume',
+        desc: true,
+        volumeMin: scatter.median.volume,
+        difficultyMax: scatter.median.difficulty - 1,
+      })
+    ).total,
+    q.quick,
+  )
+  await assert.rejects(keywordScatter(t.app, other, a, { filter: {}, color: 'status' }), /not_found/)
+
+  // Page-1 movements against the measurement before and host presence.
+  const target = ids[0]
+  assert.ok(target)
+  assert.equal((await keywordSerpMoves(t.app, reader, a, { id: target })).measuredAt, null)
+  await addReading(t.app, editor, a, {
+    id: target,
+    reading: {
+      kind: 'serp',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 3),
+      value: serp(5, 2),
+    },
+  })
+  await addReading(t.app, editor, a, {
+    id: target,
+    reading: {
+      kind: 'serp',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 1),
+      value: serp(3, 4),
+    },
+  })
+  const moves = await keywordSerpMoves(t.app, reader, a, { id: target })
+  assert.ok(moves.measuredAt && moves.previousAt)
+  assert.equal(moves.urls.find((u) => u.url === 'https://garten.example/hochbeet')?.previous, 5)
+  assert.equal(moves.urls.find((u) => u.url === 'https://rival.example/hochbeet')?.previous, 2)
+  assert.equal(moves.hosts.find((h) => h.host === 'rival.example')?.topTen, 1)
+  await assert.rejects(keywordSerpMoves(t.app, owner, b, { id: target }), /not_found/)
+})

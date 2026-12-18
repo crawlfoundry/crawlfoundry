@@ -6,20 +6,23 @@ import type {
   SearchRowSort,
 } from '@crawlfoundry/contracts/analytics'
 import {
+  Badge,
   Button,
   DataTable,
   Field,
   Loading,
   Notice,
+  Pager,
   Panel,
   Segments,
   Select,
+  UrlLink,
   type Column,
 } from '@crawlfoundry/ui'
 import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
-import { sitePath } from './content-data.ts'
+import { pagerText } from './overview-pager.ts'
 import { searchMetrics } from './analytics-data.ts'
 import { dimensions, metrics } from './analytics-labels.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -47,13 +50,14 @@ import {
 } from './search-performance-detail.tsx'
 import { SearchExport } from './search-performance-export.tsx'
 
-const PAGE_SIZE = 50
 const isRowDimension = (group: Group): group is SearchRowDimension =>
   group === 'query' || group === 'page' || group === 'queryPage'
 
 const initial = { column: 'clicks', descending: true }
 const all = { text: '', focus: 'all' as Focus, band: 'all' as Band }
-const groups: Group[] = ['query', 'page', 'queryPage', 'country', 'device', 'type', 'appearance']
+// Queries, pages and their pairs share one table. Countries, devices, search
+// types and appearances are shown as their own cards (search-dimensions.tsx).
+const groups: Group[] = ['query', 'page', 'queryPage']
 const bandLabels = {
   all: 'gpAny',
   top: 'gpTop',
@@ -99,23 +103,28 @@ export function GoogleTables({
   sample: boolean
   source: Connection | undefined
 }) {
-  const { t, locale, site, client } = usePage()
+  const { t, locale, site, client, search, go, path } = usePage()
   const [selected, set] = useState<Group>('query')
   const [pivot, pin] = useState<Pivot>()
   const [filters, filter] = useState(all)
-  const [limit, more] = useState(10)
-  const [page, setPage] = useState(1)
+  const [pageSize, setSize] = useState(10)
+  const page = search.page ?? 1
+  const setPage = (next: number) => {
+    if (next !== page) go(path, { ...search, page: next > 1 ? next : undefined }, true)
+  }
   const [id, show] = useState<string>()
   const [order, sort] = useState(initial)
   const [syncIssue, setSyncIssue] = useState<SearchRowFailure>()
   const sync = useCommand('search-rows-sync')
 
   const hasInline =
-    data.groups.query !== undefined ||
-    data.groups.page !== undefined ||
-    data.queryPages !== undefined
+    data.groups.query !== undefined || data.groups.page !== undefined || data.queryPages !== undefined
   const canQueryServer =
-    !sample && !!source && source.provider === 'gsc' && !previousAccount(source) && !!site.modules?.includes('googleSearch')
+    !sample &&
+    !!source &&
+    source.provider === 'gsc' &&
+    !previousAccount(source) &&
+    !!site.modules?.includes('googleSearch')
   const historyKey =
     site.indicators?.search?.history && !site.indicators.search.history.previousAccount
       ? site.indicators.search.history.key
@@ -147,7 +156,9 @@ export function GoogleTables({
     if (isRowDimension(group)) {
       if (serverDims) return serverDims.includes(group)
       if (!hasInline && canQueryServer) return true
-      return group === 'queryPage' ? !sample && data.queryPages !== undefined : data.groups[group] !== undefined
+      return group === 'queryPage'
+        ? !sample && data.queryPages !== undefined
+        : data.groups[group] !== undefined
     }
     return data.groups[group] !== undefined
   })
@@ -169,7 +180,7 @@ export function GoogleTables({
         }
       : null
   const serverReq: SearchRowQuery | null = serverQueryParams
-    ? { ...serverQueryParams, page, pageSize: PAGE_SIZE }
+    ? { ...serverQueryParams, page, pageSize }
     : null
   const serverResult = useSiteQuery(
     ['search-rows', source?.id, serverReq],
@@ -180,16 +191,11 @@ export function GoogleTables({
   const overlap = useMemo(() => overlappingQueries(data), [data])
   const inlineRows = useMemo(
     () =>
-      active && !serverActive
-        ? localizeRows(searchRows(data, active, pivot), active, locale, t)
-        : [],
+      active && !serverActive ? localizeRows(searchRows(data, active, pivot), active, locale, t) : [],
     [data, active, pivot, locale, t, serverActive],
   )
   const serverData = serverActive ? serverResult.data : undefined
-  const serverRows = useMemo(
-    () => (serverData ? serverData.items.map(toSearchRow) : []),
-    [serverData],
-  )
+  const serverRows = useMemo(() => (serverData ? serverData.items.map(toSearchRow) : []), [serverData])
   const effectiveOptions = useMemo(() => {
     if (!hasInline && serverData) {
       return groups.filter((group) =>
@@ -208,7 +214,13 @@ export function GoogleTables({
     !previousAccount(source) &&
     !!site.indicators?.search?.management?.permitted
 
-  if (!active || (!hasInline && serverActive && serverData?.source === 'none' && effectiveOptions.every((g) => isRowDimension(g)))) {
+  if (
+    !active ||
+    (!hasInline &&
+      serverActive &&
+      serverData?.source === 'none' &&
+      effectiveOptions.every((g) => isRowDimension(g)))
+  ) {
     return (
       <Notice
         icon="search"
@@ -243,7 +255,6 @@ export function GoogleTables({
   function select(group: Group, value?: Pivot) {
     set(group)
     pin(value)
-    more(10)
     setPage(1)
     filter(all)
     show(undefined)
@@ -258,7 +269,6 @@ export function GoogleTables({
       )
     }
     filter({ ...filters, ...next })
-    more(10)
     setPage(1)
   }
 
@@ -290,32 +300,66 @@ export function GoogleTables({
       focuses.push('overlap')
     if (inlineRows.some((entry) => entry.prior)) focuses.push('growth', 'decline')
   }
-  const visibleRows: DetailedSearchRow[] = serverActive ? serverRows : list.slice(0, limit)
+  const localPage = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)))
+  const visibleRows: DetailedSearchRow[] = serverActive
+    ? serverRows
+    : list.slice((localPage - 1) * pageSize, localPage * pageSize)
   const detail = visibleRows.find((r) => r.id === id)
   const totalCount = serverActive ? (serverData?.total ?? 0) : list.length
   const unfilteredCount = serverActive ? (serverData?.unfilteredTotal ?? 0) : inlineRows.length
-  const pageTitle = (row: DetailedSearchRow) => (pairs && !pivot ? row.query + ' · ' + row.page : row.name)
-  // Keep the address for identity, evidence and CSV. On narrow screens the
-  // repeated site prefix would otherwise obscure the distinguishing path.
-  const pageLabel = (url: string) => sitePath(url, site.domain, 'https://' + site.domain) ?? url
+  const pageTitle = (row: DetailedSearchRow) =>
+    pairs && !pivot ? row.query + ' · ' + row.page : row.name
   const rowTitle = pageTitle
+  // Why the rows may add up to less than the totals above.
+  const notes = [
+    data.unavailable?.length
+      ? t('gpUnavailable', {
+          groups: data.unavailable
+            .map((key) =>
+              key === 'date'
+                ? t('msDayTable')
+                : key === 'previous'
+                  ? t('msPrevious')
+                  : key === 'type'
+                    ? t('msSourceType')
+                    : key === 'queryPage'
+                      ? t('gpPairs')
+                      : t(dimensions[key]),
+            )
+            .join(', '),
+        })
+      : '',
+    (serverActive ? serverData?.limited : data.limited?.includes(active)) ? t('gpLimited') : '',
+    data.partial ? t('msSearchSummary') : '',
+    pairs ? t('gpPairHint') : '',
+  ].filter(Boolean)
   const columns: Column<DetailedSearchRow>[] = [
     {
       id: 'name',
       title: field,
       mobile: true,
       sort: (r) => r.name,
-      display: (r) => (
-        <Button
-          variant="link"
-          title={rowTitle(r)}
-          aria-label={r.page === r.name ? r.page : undefined}
-          onClick={() => show(r.id)}
-        >
-          <bdi>{r.page && r.name === r.page ? pageLabel(r.page) : r.name}</bdi>
-          {pairs && !pivot && r.page && <bdi className="sub gp-page">{pageLabel(r.page)}</bdi>}
-        </Button>
-      ),
+      display: (r) =>
+        r.page && r.name === r.page && /^https?:\/\//.test(r.page) ? (
+          <span className="gp-address">
+            <UrlLink url={r.page} />
+            <Button
+              className="gp-open"
+              icon="expand"
+              variant="ghost"
+              title={t('mvOpenDetail')}
+              aria-label={r.page}
+              onClick={() => show(r.id)}
+            />
+          </span>
+        ) : (
+          <span className="gp-address">
+            <Button variant="link" title={rowTitle(r)} onClick={() => show(r.id)}>
+              <bdi>{r.name}</bdi>
+            </Button>
+            {pairs && !pivot && r.page && /^https?:\/\//.test(r.page) && <UrlLink url={r.page} />}
+          </span>
+        ),
     },
   ]
   for (const metric of searchMetrics) {
@@ -364,6 +408,11 @@ export function GoogleTables({
           change={(group) => select(group)}
         />
         <div className="actions">
+          {notes.length > 0 && (
+            <span className="gp-partial" title={notes.join('\n')}>
+              <Badge icon="help">{t('mvPartial')}</Badge>
+            </span>
+          )}
           {canManageSync && source && (
             <Button
               variant="ghost"
@@ -455,12 +504,8 @@ export function GoogleTables({
               options={focuses.map((value) => ({ value, label: t(focusLabels[value]) }))}
             />
           )}
-          {filters.focus === 'near' && <p className="sub">{t('gpNear')}</p>}
-          {filters.focus === 'lowCtr' && <p className="sub">{t('msCtrDetail')}</p>}
-          {filters.focus === 'overlap' && <p className="sub">{t('gpOverlapHint')}</p>}
         </div>
       )}
-      {pairs && <p className="sub gp-note">{t('gpPairHint')}</p>}
       {serverActive && serverResult.isError ? (
         <LoadProblem
           error={serverResult.error}
@@ -479,7 +524,6 @@ export function GoogleTables({
             ...order,
             change: (column, descending) => {
               sort({ column, descending })
-              more(10)
               setPage(1)
             },
           }}
@@ -491,67 +535,19 @@ export function GoogleTables({
           }
         />
       )}
-      {serverActive ? (
-        serverData && (totalCount > 0 || unfilteredCount > 0) ? (
-          <div className="toolbar">
-            <span className="sub">
-              {filtered && totalCount <= PAGE_SIZE && page === 1
-                ? t('gpTotal', { shown: visibleRows.length, total: unfilteredCount })
-                : t('msRowCount', { shown: visibleRows.length, total: totalCount })}
-            </span>
-            {totalCount > PAGE_SIZE && (
-              <div className="actions">
-                <Button variant="link" disabled={page <= 1} onClick={() => setPage(1)}>
-                  {t('firstPage')}
-                </Button>
-                <Button
-                  icon="left"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  {t('back')}
-                </Button>
-                <Button
-                  disabled={page * PAGE_SIZE >= totalCount}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  {t('next')}
-                </Button>
-              </div>
-            )}
-          </div>
-        ) : null
-      ) : (
-        (list.length > 10 || (!sample && inlineRows.length > 0)) && (
-          <div className="toolbar">
-            <span className="sub">
-              {filtered && limit >= list.length
-                ? t('gpTotal', { shown: list.length, total: inlineRows.length })
-                : t('msRowCount', { shown: Math.min(limit, list.length), total: list.length })}
-            </span>
-            {list.length > 10 && (
-              <Button variant="link" onClick={() => more(limit < list.length ? limit + 50 : 10)}>
-                {t(limit < list.length ? 'docNext' : 'msLess')}
-              </Button>
-            )}
-          </div>
-        )
+      {(serverActive ? !!serverData : true) && totalCount > 10 && (
+        <Pager
+          page={serverActive ? page : localPage}
+          pageSize={pageSize}
+          total={totalCount}
+          sizes={[10, 25, 50, 100]}
+          text={pagerText(t, locale)}
+          change={(next) => {
+            setSize(next.pageSize)
+            setPage(next.page)
+          }}
+        />
       )}
-      {data.unavailable?.length ? (
-        <div className="data-summary sub">
-          {t('gpUnavailable', {
-            groups: data.unavailable
-              .map((key) =>
-                key === 'date' ? t('msDayTable') : key === 'previous' ? t('msPrevious') : label(key),
-              )
-              .join(', '),
-          })}
-        </div>
-      ) : null}
-      {(serverActive ? serverData?.limited : data.limited?.includes(active)) && (
-        <div className="data-summary sub">{t('gpLimited')}</div>
-      )}
-      {data.partial && <div className="data-summary sub">{t('msSearchSummary')}</div>}
       {detail && (
         <SearchDetail
           saved={saved}

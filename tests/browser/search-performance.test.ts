@@ -175,7 +175,10 @@ await test('a reader can follow only observed search pairs, filter opportunities
   assert.equal(await rows.count(), 2)
   assert.equal(reads, start)
   assert.equal(await page.locator('.monitor-metrics').innerText(), summary)
-  assert.doesNotMatch(page.url(), /rosen|garten|kaufen/i)
+  // The readable address names the workspace, never a query or a page of the report.
+  const address = new URL(page.url())
+  assert.match(address.pathname, /^\/o\/[a-z0-9-]+\/w\/[a-z0-9-]+\/overview\/search$/)
+  assert.doesNotMatch(address.search + address.hash, /rosen|garten|kaufen/i)
   await screens('search-combinations')
   const download = page.waitForEvent('download')
   await action('Exportieren')

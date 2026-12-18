@@ -939,7 +939,8 @@ export function Segments<T extends string>({
 }: {
   label: string
   value: T
-  options: { value: T; label: string }[]
+  // With an icon the label may fold away in a tight toolbar (.segment-label).
+  options: { value: T; label: string; icon?: SymbolName }[]
   change: (value: T) => void
 }) {
   return (
@@ -948,11 +949,13 @@ export function Segments<T extends string>({
         <Button
           key={option.value}
           variant="ghost"
+          icon={option.icon}
+          title={option.icon ? option.label : undefined}
           aria-pressed={option.value === value}
           active={option.value === value}
           onClick={() => change(option.value)}
         >
-          {option.label}
+          {option.icon ? <span className="segment-label">{option.label}</span> : option.label}
         </Button>
       ))}
     </div>
@@ -1015,6 +1018,7 @@ export { TimeChart, type ChartEvents, type SeriesPoint } from './monitor-report.
 export { SuggestField } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
 export { Pager, type PagerText } from './pager.tsx'
+export { usePageFit } from './page-fit.ts'
 export { UrlLink, urlPath } from './url-link.tsx'
 export {
   TableFilters,
@@ -1027,3 +1031,5 @@ export {
 } from './table-filters.tsx'
 export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
+export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
+export { Meter, Placed, ToneStack } from './tone-parts.tsx'

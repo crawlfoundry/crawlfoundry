@@ -439,7 +439,8 @@ await test('rankings model', async (suite) => {
           kind: 'serp',
           source: 'manual',
           costCents: 0,
-          observedAt: at(n),
+          // Before 06:00 UTC today's reading takes an hour that already passed.
+          observedAt: Math.min(at(n), Date.now() - 60000),
           value: serp(positions),
         },
       })

@@ -82,6 +82,8 @@ type ImportOptions = Dismiss & {
   initial?: string[]
   origin?: ImportOrigin
   topic?: string | undefined
+  // A list the keywords join, prefilled and changeable.
+  list?: string | undefined
   done: (site: WorkspaceOverview, result: MutationResult, submitted: ImportKeywords) => void
 }
 
@@ -147,12 +149,13 @@ function KeywordForm({
   origin = 'manual',
   topic,
   tracked: initialTracked = false,
+  list: initialList,
   target,
 }: ImportOptions & { market: Market; target: WorkspaceOverview }) {
   const { data, t, locale } = usePage()
   const { run, problem, pending } = useCommand()
   const [market, setMarket] = useState(initialMarket)
-  const [list, setList] = useState('')
+  const [list, setList] = useState(initialList ?? '')
   const [tracked, setTracked] = useState(initialTracked)
   const [{ text, file }, input] = useState({ text: initial.join('\n'), file: false })
   const [confirmed, confirm] = useState(false)
@@ -248,6 +251,7 @@ function KeywordForm({
           {parsed.entries.some((entry) => !!entry.metrics) && (
             <div className="sub">{t('kwPresent')}</div>
           )}
+          {result.success && <ImportCheck target={target} input={result.data} />}
         </div>
       ) : (
         <>
@@ -440,5 +444,58 @@ export function Measure({
         </div>
       </form>
     </Dialog>
+  )
+}
+
+// Before an import: how many phrases are new and how many the database already
+// holds. Importing is free, figures are bought afterwards with a quoted price.
+function ImportCheck({ target, input }: { target: WorkspaceOverview; input: ImportKeywords }) {
+  const { data, t, locale, generation } = usePage()
+  const phrases = input.entries.map((entry) => entry.phrase)
+  const check = useQuery({
+    queryKey: [
+      'import-check',
+      generation,
+      target.workspaceId,
+      target.accessRevision,
+      input.market,
+      input.language,
+      input.device,
+      input.location,
+      phrases,
+    ],
+    queryFn: async ({ signal }) => {
+      const client = workspaceApi(data.identity.session, target)
+      const batches = []
+      for (let i = 0; i < phrases.length; i += 20) batches.push(phrases.slice(i, i + 20))
+      const found = await Promise.all(
+        batches.map((batch) =>
+          client.lookupKeywords(
+            {
+              market: input.market,
+              language: input.language,
+              device: input.device,
+              location: input.location,
+              engine: 'google',
+              phrases: batch,
+            },
+            signal,
+          ),
+        ),
+      )
+      return found.flatMap((r) => r.ids).filter((id) => id !== null).length
+    },
+    retry: false,
+  })
+  const n = (v: number) => v.toLocaleString(locale)
+  return (
+    <div className="feature-inset stack compact" role="status">
+      <strong>
+        {check.data === undefined
+          ? t('klCheckRunning')
+          : t('klCheckResult', { fresh: n(phrases.length - check.data), known: n(check.data) })}
+      </strong>
+      <span className="sub">{t('klImportFree')}</span>
+    </div>
   )
 }

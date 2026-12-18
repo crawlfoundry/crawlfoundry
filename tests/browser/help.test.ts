@@ -64,7 +64,7 @@ await test('contextual help highlights available controls, supports keyboard nav
     ['action', '.ac-center', 'Von der Aufgabe zur Wirkung'],
     ['audit', '.audit-screen .tabs', 'Prüfung erkunden'],
     ['keywords', '.kd-search', 'Mit einem Thema beginnen'],
-    ['datenbank', '.kl-table', 'Schnell finden'],
+    ['datenbank', '.kr', 'Liste wählen'],
     ['berichte', '.rp-index tbody button.link', 'Bericht erstellen'],
     ['wissen', '.kn-blank', 'Wissen hinzufügen'],
   ] as const

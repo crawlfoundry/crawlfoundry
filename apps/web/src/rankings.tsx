@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Loading, Notice, PageHeader, PeriodPicker, State } from '@crawlfoundry/ui'
+import { Button, Loading, Notice, PageHeader, PeriodPicker, State, usePageFit } from '@crawlfoundry/ui'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { RankingRow, RankingSummary } from '@crawlfoundry/contracts/rankings'
 import { errorLabel } from './api.ts'
@@ -9,18 +9,17 @@ import { LoadProblem } from './evidence.tsx'
 import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { rangeOptions } from './period-range.ts'
-import { CompetitorCard, MoversCard, StandCard, type Metric } from './rankings-cards.tsx'
+import { Overview } from './rankings-overview.tsx'
 import {
   exportQuery,
   narrowed,
   tableQuery,
-  useCompetitorTimeline,
   useMovers,
   useRankings,
   useSavedViews,
   useSummary,
   useTable,
-  useTimeline,
+  type Fit,
   type Rankings as Model,
 } from './rankings-data.ts'
 import { RankingDetail } from './rankings-detail.tsx'
@@ -57,11 +56,13 @@ export function Rankings() {
   const summary = useSummary(r)
   const total = summary.data?.keywords ?? 0
   const measure = useMeasure(r)
-  const query = tableQuery(r, search)
+  const tab: Tab = tabOf(search.ansicht)
+  // Every tab but the overview shows its table with the rows that fill the window.
+  const fit = usePageFit({ enabled: search.rkSize === undefined && tab !== 'overview' })
+  const query = tableQuery(r, search, tab === 'keywords' ? fit.rows : undefined)
   const table = useTable(r, query)
   const filtered = narrowed(search)
   const matches = filtered ? table.data?.total : total
-  const tab: Tab = tabOf(search.ansicht)
   const [adding, setAdding] = useState(false)
   const set = (patch: Partial<typeof search>) => go(path, { ...search, ...patch, page: undefined })
   const ready = !!summary.data
@@ -79,7 +80,12 @@ export function Rankings() {
           aria-pressed={r.device === d}
           aria-label={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
           title={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
-          onClick={() => set({ device: d === 'mobile' ? 'mobile' : undefined })}
+          // In a tight head only the chosen device shows and switches to the other.
+          onClick={() =>
+            set({
+              device: (r.device === d ? d !== 'mobile' : d === 'mobile') ? 'mobile' : undefined,
+            })
+          }
         />
       ))}
     </span>
@@ -120,8 +126,10 @@ export function Rankings() {
       title={filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : undefined}
       onClick={() => measure.start.query(exportQuery(query))}
     >
-      {filtered ? t('rkMeasureMatches', { count: matches ?? 0 }) : t('rkMeasure')}
-      {price !== undefined && <b>{priceText(price, locale, t)}</b>}
+      <span className="rk-head-label">
+        {filtered ? t('rkMeasureMatches', { count: matches ?? 0 }) : t('rkMeasure')}
+      </span>
+      {price !== undefined && <b className="rk-head-label">{priceText(price, locale, t)}</b>}
     </Button>
   )
   return (
@@ -149,6 +157,7 @@ export function Rankings() {
                     // Paging belongs to one tab.
                     page: undefined,
                     rkCPage: undefined,
+                    rkSize: undefined,
                   }),
               }
         }
@@ -160,6 +169,7 @@ export function Rankings() {
                 label={t('prLabel')}
                 value={r.range}
                 options={rangeOptions(t)}
+                shortFold
                 change={(range) => set({ range: range === '12w' ? undefined : range })}
                 compare={{
                   label: t('prCompare'),
@@ -178,7 +188,7 @@ export function Rankings() {
           site.canStart &&
           !empty && (
             <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
-              {t('rkKeywords')}
+              <span className="rk-head-label">{t('rkKeywords')}</span>
             </Button>
           )
         }
@@ -244,17 +254,17 @@ export function Rankings() {
             />
           )}
           {tab === 'keywords' ? (
-            <KeywordsTab r={r} summary={summary.data} measure={measure} table={table} />
+            <KeywordsTab r={r} summary={summary.data} measure={measure} table={table} fit={fit} />
           ) : tab === 'pages' ? (
-            <RankingPages r={r} />
+            <RankingPages r={r} fit={fit} />
           ) : tab === 'serp' ? (
-            <RankingSerp r={r} />
+            <RankingSerp r={r} fit={fit} />
           ) : tab === 'rivals' ? (
-            <RankingRivals r={r} />
+            <RankingRivals r={r} fit={fit} />
           ) : tab === 'runs' ? (
-            <RankingRuns measure={measure} />
+            <RankingRuns r={r} measure={measure} fit={fit} />
           ) : (
-            <Overview r={r} summary={summary.data} measure={measure} table={table} />
+            <OverviewTab r={r} summary={summary.data} measure={measure} table={table} />
           )}
         </>
       )}
@@ -328,6 +338,25 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
     URL.revokeObjectURL(link.href)
   }
   const open = (rows: RankingRow[], index: number) => setDetail({ rows, index })
+  // A keyword from a chart: its row comes from the table page or a search for it.
+  const openKeyword = (keyword: { id: string; phrase: string }) => {
+    const rows = table.data?.items ?? []
+    const index = rows.findIndex((row) => row.id === keyword.id)
+    if (index >= 0) return open(rows, index)
+    r.api
+      .keywords({
+        ...query,
+        filter: { ...r.filter, search: keyword.phrase },
+        page: 1,
+        pageSize: 25,
+        facets: false,
+      })
+      .then((found) => {
+        const at = found.items.findIndex((row) => row.id === keyword.id)
+        if (at >= 0) open(found.items, at)
+      })
+      .catch(setProblem)
+  }
   const tableProps = {
     lists: lists.data?.lists.map((l) => l.name) ?? [],
     selection,
@@ -394,7 +423,7 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
             summary.lastMeasuredAt,
           ),
         })
-  return { tableProps, open, notice, elements, stamp }
+  return { tableProps, open, openKeyword, notice, elements, stamp }
 }
 
 function useCounts(r: Model, summary: RankingSummary) {
@@ -428,7 +457,7 @@ function TableState({
   return <>{children(table.data)}</>
 }
 
-function Overview({
+function OverviewTab({
   r,
   summary,
   measure,
@@ -439,57 +468,11 @@ function Overview({
   measure: Measure
   table: ReturnType<typeof useTable>
 }) {
-  const { search, go, path } = usePage()
-  const [metric, setMetric] = useState<Metric>('visibility')
   const work = useKeywordWork(r, measure, table)
-  const timeline = useTimeline(r)
-  const previous = useTimeline(r, true)
-  const { movers, counts } = useCounts(r, summary)
-  const rivals = useCompetitorTimeline(r, 4)
-  const showKind = (kind: 'up' | 'down' | 'new' | 'lost') =>
-    go(path, { ...search, rkShow: search.rkShow === kind ? undefined : kind, page: undefined })
   return (
     <>
-      <div className="rk-cards">
-        <StandCard
-          r={r}
-          summary={summary}
-          timeline={timeline.data}
-          previous={previous.data}
-          metric={metric}
-          pick={setMetric}
-          showNear={() =>
-            go(path, {
-              ...search,
-              rkPos: '11-20',
-              rkShow: undefined,
-              rkSort: 'position',
-              direction: undefined,
-              page: undefined,
-            })
-          }
-        />
-        <MoversCard
-          r={r}
-          movers={movers.data}
-          active={search.rkShow}
-          filter={showKind}
-          open={work.open}
-        />
-        <CompetitorCard r={r} metric={metric} data={rivals.data} />
-      </div>
       {work.notice}
-      <TableState table={table}>
-        {(data) => (
-          <RankingsTable
-            {...work.tableProps}
-            table={data}
-            counts={counts}
-            open={(index) => work.open(data.items, index)}
-            stamp={work.stamp(summary)}
-          />
-        )}
-      </TableState>
+      <Overview r={r} summary={summary} open={work.open} openKeyword={work.openKeyword} />
       {work.elements}
     </>
   )
@@ -502,18 +485,20 @@ function KeywordsTab({
   summary,
   measure,
   table,
+  fit,
 }: {
   r: Model
   summary: RankingSummary
   measure: Measure
   table: ReturnType<typeof useTable>
+  fit: Fit
 }) {
   const { search, go, path } = usePage()
   const work = useKeywordWork(r, measure, table)
   const { counts } = useCounts(r, summary)
   const layout: Layout =
     search.rkLayout === 'heatmap' ? 'heatmap' : search.rkLayout === 'streuung' ? 'scatter' : 'table'
-  const query = tableQuery(r, search)
+  const query = tableQuery(r, search, fit.rows)
   const heat = useHeatmap(r, query, layout === 'heatmap')
   const scatter = useScatter(r, query, layout === 'scatter')
   return (
@@ -528,6 +513,7 @@ function KeywordsTab({
             counts={counts}
             open={(index) => work.open(data.items, index)}
             stamp={work.stamp(summary)}
+            fit={fit.ref}
             layout={{
               value: layout,
               change: (next) =>
@@ -558,7 +544,9 @@ function KeywordsTab({
                   }
                 : layout === 'scatter'
                   ? {
-                      content: <Scatter data={scatter.data} error={scatter.error} />,
+                      content: (
+                        <Scatter data={scatter.data} error={scatter.error} open={work.openKeyword} />
+                      ),
                       paged: false,
                     }
                   : undefined

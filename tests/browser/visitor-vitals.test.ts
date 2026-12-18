@@ -7,6 +7,7 @@ import { analyticsFixture } from '../tracking.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { periodPicker } from './period.ts'
 
 await test('stored visitor vitals switch metrics and device evidence without fetching new measurements', async () => {
   const { providers, calls } = analyticsFixture()
@@ -38,8 +39,7 @@ await test('stored visitor vitals switch metrics and device evidence without fet
   const metric = (name: string) => summary.getByRole('button', { name: new RegExp(name) })
   const change = (name: string) => detail.getByRole('button', { name, exact: true }).click()
   await summary.waitFor()
-  const period = page.getByRole('combobox', { name: 'Zeitraum für den Verlauf' })
-  assert.equal(await period.locator('option:checked').innerText(), '1 Monat')
+  assert.equal(await periodPicker(page).selected(), 30)
   assert.match(await metric('LCP').innerText(), /87/)
   assert.match(await metric('LCP').innerText(), /18 Messungen/)
   assert.match(await metric('INP').innerText(), /7 Messungen/)
@@ -62,13 +62,9 @@ await test('stored visitor vitals switch metrics and device evidence without fet
   await slider.press('ArrowRight')
   assert.match(await detail.getByRole('tooltip').innerText(), /Nicht messbar/)
   await slider.press('Escape')
-  await detail.locator('summary').click()
-  const daily = detail.locator('tbody tr')
-  assert.equal(await daily.count(), result.state.source.snapshot.current.days.length)
-  assert.equal(await daily.first().locator('td').nth(1).innerText(), '0')
-  assert.equal(await daily.nth(1).locator('td').nth(1).innerText(), '–')
-  assert.equal(await daily.last().locator('td').nth(1).innerText(), '0,02')
-  await detail.locator('summary').click()
+  // The chart carries the days: no folding table and no sentence below it.
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
+  assert.equal(await detail.locator('.data-summary').count(), 0)
   await screens('visitor-vitals-trend')
   await change('Geräte')
   const devices = detail.locator('tbody tr')
@@ -149,7 +145,6 @@ await test('older visitor reports remain usable and missing daily or device data
   )
   await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + site.fixture.a)
   await visible('1,32 s')
-  await page.getByText(/Für diesen gespeicherten Stand gibt es nur Website-Werte/).waitFor()
   assert.equal(await page.locator('.vv-detail').count(), 0)
   assert.equal(await page.locator('.vv-core meter').count(), 0)
   const unavailable = { count: null, daily: null, devices: null }

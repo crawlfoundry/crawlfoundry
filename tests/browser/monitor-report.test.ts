@@ -49,10 +49,13 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
     '250',
     '0',
   ])
+  // Origin, technology and region are cards of shares with the change beside each row.
+  const origin = page.locator('.mv-card').filter({ hasText: 'Google, organisch' })
+  assert.equal((await page.locator('.mv-grid .mv-card').count()) >= 3, true)
+  assert.equal((await origin.locator('.mv-stack i').count()) > 1, true)
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
   await page.setViewportSize({ width: 375, height: 900 })
-  await page.getByRole('button', { name: 'Google, organisch', exact: true }).click()
-  await p.dialog.getByText('Vorzeitraum', { exact: true }).waitFor()
-  await page.keyboard.press('Escape')
+  await verifyLayout(page, 'Visitor cards mobile')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   await visible('Google, organic')
@@ -130,25 +133,9 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   assert.match(await hover.innerText(), /29\. Jan\. 2026 · 0/)
   await cursor.press('ArrowRight')
   assert.match(await hover.innerText(), /30\. Jan\. 2026 · Nicht messbar/)
-  await page.locator('summary', { hasText: 'Tageswerte' }).click()
-  const daily = plot.getByRole('table')
-  assert.equal(await daily.locator('tbody tr').count(), 3)
-  assert.deepEqual(await daily.locator('tbody tr').nth(1).locator('td').allInnerTexts(), [
-    '30. Jan. 2026',
-    '–',
-    '–',
-    '–',
-    '–',
-  ])
+  // The days are the chart: nothing folds open below it.
+  assert.equal(await page.getByRole('main').locator('details').count(), 0)
   const first = table.locator('tbody tr').first().locator('td').first()
-  await plot.getByRole('button', { name: '26. Jan. 2026 bis 28. Jan. 2026', exact: true }).click()
-  assert.deepEqual(await daily.locator('tbody tr').first().locator('td').allInnerTexts(), [
-    '26. Jan. 2026',
-    '0',
-    '0',
-    '–',
-    '–',
-  ])
   assert.equal(await first.innerText(), 'phrase 11')
   await table.getByRole('button', { name: 'Klicks', exact: true }).click()
   assert.equal(await first.innerText(), 'phrase 0')

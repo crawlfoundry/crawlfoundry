@@ -1,552 +1,650 @@
-import { useState } from 'react'
-import { Badge, Button, PageHeader, Icon, Notice, Panel } from '@crawlfoundry/ui'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import {
+  Button,
+  Field,
+  PageHeader,
+  Pager,
+  Segments,
+  Select,
+  TableFilters,
+  usePageFit,
+  type FilterValues,
+} from '@crawlfoundry/ui'
 import {
   Intent as IntentSchema,
-  PositionBand,
-  bulkLimit,
-  pageSize,
   type Filter,
+  type KeywordList,
+  type KeywordRow,
+  type KeywordStatus,
   type Library,
-  type MatrixAxis,
-  type ModifyKeywords,
   type SavedView,
-  type SavedViewState,
-  type ViewMode,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { ResultPanel, useCommand } from './feature-state.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
-import { BulkActions } from './keyword-library-actions.tsx'
-import { KeywordOrderHistory, useKeywordOrders } from './keyword-orders.tsx'
+import { SelectionActions } from './keyword-library-actions.tsx'
+import { KeywordOrderButton, KeywordOrderHistory, useKeywordOrders } from './keyword-orders.tsx'
 import { ExportKeywords } from './keyword-library-export.tsx'
-import { aggregateDemand, libraryDefaults, toEntry, type Entry } from './keyword-library-data.ts'
+import { toEntry } from './keyword-library-data.ts'
+import { useKeywordViews } from './keyword-library-views.tsx'
 import {
-  exampleEntries,
-  exampleLists,
-  exampleSummary,
-  filterExamples,
-  type ExampleState,
-} from './keyword-library-examples.ts'
-import { FilterBar, focusFor } from './keyword-library-filters.tsx'
-import { LibrarySummary, LibraryTable } from './keyword-library-view.tsx'
-import { SavedViewsControl, useKeywordViews } from './keyword-library-views.tsx'
-import { ListManagerDialog, useKeywordLists, type ListChangeEvent } from './keyword-lists-dialogs.tsx'
-import { MatrixView, toBulkFilter } from './keyword-library-matrix.tsx'
+  ListDialog,
+  useKeywordLists,
+  type ListChangeEvent,
+  type ListStart,
+} from './keyword-lists-dialogs.tsx'
+import { MatrixView } from './keyword-library-matrix.tsx'
+import { ColumnsDialog } from './keyword-library-columns.tsx'
+import { KeywordBoard } from './keyword-library-board.tsx'
+import { ListRail } from './keyword-library-rail.tsx'
+import { KeywordTable, intentKey } from './keyword-library-table.tsx'
+import {
+  OpportunityMatrix,
+  quadrantRange,
+  useScatter,
+  type Quadrant,
+} from './keyword-library-scatter.tsx'
+import { TagsDialog, useKeywordTags } from './keyword-library-tags.tsx'
+import {
+  cleared,
+  filterKeys,
+  fromView,
+  libraryKeys,
+  pageSizes,
+  readRange,
+  readState,
+  selection as toSelection,
+  sortSearch,
+  toView,
+  writeColumns,
+  writeRange,
+} from './keyword-library-state.ts'
 
 export { Intent, MarketInfo, positionText } from './keyword-library-view.tsx'
 
+// The whole set without filters: its size, lists, topics, tags and status.
+const overview: Filter = { page: 1, order: 'volume', desc: true, size: 10 }
+
 export function KeywordLibrary() {
   const { site } = usePage()
-  const defaults = libraryDefaults
-  const base = useLibrary(defaults)
-  const [preview, showPreview] = useState<boolean>()
-  const [notice, inform] = useState('')
+  const base = useLibrary(overview)
   return (
     <ResultPanel query={base}>
-      {(data) => {
-        const empty = data.total === 0
-        // Keep an outstanding charge visible even after the last keyword was removed.
-        const sample = empty && (preview ?? !data.hasOrders)
-        return (
-          <Contents
-            key={String(site.accessRevision) + '/' + String(sample)}
-            data={data}
-            defaults={defaults}
-            example={sample}
-            toggle={empty ? () => showPreview(!sample) : undefined}
-            notice={notice}
-            inform={inform}
-          />
-        )
-      }}
+      {(data) => <Contents key={String(site.accessRevision)} base={data} />}
     </ResultPanel>
   )
 }
-type Props = {
-  data: Library
-  defaults: Filter
-  example: boolean
-  toggle: (() => void) | undefined
-  notice: string
-  inform: (message: string) => void
-}
-function Contents({ data, defaults, example, toggle, notice, inform }: Props) {
-  const orders = useKeywordOrders(!example && (data.total > 0 || data.hasOrders === true))
-  const { t, site, locale, search, openSite, path, go, filterText, setFilterText, client } = usePage()
-  const [filters, set] = useState<Filter>(() =>
-    example
-      ? defaults
-      : {
-          ...defaults,
-          ...(filterText && { text: filterText }),
-          market: search.kwMarket,
-          language: search.kwLanguage,
-          device: search.kwDevice,
-        },
-  )
-  const [status, state] = useState<ExampleState>()
-  const [adding, add] = useState(false)
-  const [manageLists, setManageLists] = useState(false)
-  const [mode, setMode] = useState<ViewMode>('table')
-  const [matrixAxis, setMatrixAxis] = useState<MatrixAxis>('intent')
-  const [activeViewId, setActiveViewId] = useState('')
-  const [picked, select] = useState<Entry[]>([])
-  const [allMatching, setAllMatching] = useState(false)
-  const inlineCmd = useCommand('kw-inline')
-  const preset = search.kwPreset ?? 'standard'
-  const focus = focusFor(search.kwFilter, false, example)
-  const sampleList =
-    example && filters.list ? exampleLists.find((label) => label === filters.list) : undefined
-  const q: Filter = {
-    ...filters,
-    since: defaults.since,
-    rankDepth: defaults.rankDepth,
-    list: sampleList ? t(sampleList) : filters.list,
-    page: example ? 1 : (search.page ?? 1),
-    focus,
-  }
-  const filtered = !!(
-    q.text ||
-    q.list ||
-    q.listId ||
-    q.topic ||
-    q.topicState ||
-    q.intent ||
-    q.priority ||
-    q.positionBand ||
-    q.market ||
-    q.device ||
-    q.language ||
-    q.origin ||
-    q.url ||
-    q.focus ||
-    status
-  )
-  const active = filtered || q.page > 1 || q.order !== defaults.order || q.desc !== defaults.desc
-  const result = useLibrary(q, !example && active)
-  const listsQuery = useKeywordLists(!example)
-  const viewsQuery = useKeywordViews(!example)
-  const listFilter = { ...libraryDefaults, list: q.list }
-  const listTotal = useLibrary(listFilter, !!q.list && !example)
-  const source = active ? result.data : data
-  const examples = example ? exampleEntries(t) : []
-  const sampleGroup = q.list ? examples.filter((r) => r.lists.includes(q.list ?? '')) : examples
-  const base = example ? exampleSummary(examples) : data
-  const allListNames = example
-    ? base.lists
-    : [...new Set([...base.lists, ...(listsQuery.data?.lists.map((l) => l.name) ?? [])])].sort()
-  const smartListNames = new Set(
-    (listsQuery.data?.lists ?? []).filter((l) => l.mode === 'smart').map((l) => l.name),
-  )
-  const manualLists = allListNames.filter((name) => !smartListNames.has(name))
-  const filterSummary = { ...base, lists: allListNames, topics: data.topics ?? [] }
-  const measured = q.list ? listTotal.data : data
-  const group = example ? exampleSummary(sampleGroup) : measured
-  const demand = group
-    ? aggregateDemand(example ? sampleGroup : (measured?.items.map(toEntry) ?? []), group.total)
-    : []
-  const rows = example
-    ? filterExamples(examples, q, status).filter((r) => {
-        if (q.topic && !r.lists.includes(q.topic)) return false
-        if (q.topicState === 'unassigned' && r.lists.length > 0) return false
-        if (q.intent === 'unknown' && r.metrics?.intent != null) return false
-        if (q.intent && q.intent !== 'unknown' && r.metrics?.intent !== q.intent) return false
-        if (q.positionBand === 'top3' && !(r.position !== null && r.position <= 3)) return false
-        if (
-          q.positionBand === 'pos4_10' &&
-          !(r.position !== null && r.position >= 4 && r.position <= 10)
-        )
-          return false
-        if (
-          q.positionBand === 'pos11_20' &&
-          !(r.position !== null && r.position >= 11 && r.position <= 20)
-        )
-          return false
-        if (q.positionBand === 'pos21_plus' && !(r.position !== null && r.position > 20)) return false
-        if (q.positionBand === 'unranked' && r.position !== null) return false
-        return true
-      })
-    : (source?.items.map(toEntry) ?? [])
-  const total = example ? rows.length : (source?.total ?? 0)
-  const pages = Math.max(1, Math.ceil(total / pageSize))
-  const byId = new Map(rows.map((r) => [r.id, r]))
-  const selected = picked.map((p) => byId.get(p.id) ?? p)
+
+type Selected = { scope: string; rows: KeywordRow[]; all: boolean }
+type Dialogs =
+  | { kind: 'add' }
+  | { kind: 'columns' }
+  | { kind: 'tags' }
+  | { kind: 'list'; list?: KeywordList; start?: ListStart }
+
+function Contents({ base }: { base: Library }) {
+  const { t, locale, site, search, path, go, openSite, filterText, setFilterText, client } = usePage()
+  const n = (value: number) => value.toLocaleString(locale)
+  const fit = usePageFit({
+    enabled: search.kbSize === undefined && (search.kbMode ?? 'table') === 'table',
+    min: 5,
+    max: 100,
+  })
+  const state = readState(search, filterText, fit.rows ?? 25)
+  const { filter, mode, columns } = state
   const canEdit = site.canStart
-  const ready = example || !active || (!result.isError && !!result.data)
-  const query: Search = {
-    page: q.page > 1 ? q.page : undefined,
-    kwPreset: preset !== 'standard' ? preset : undefined,
-    kwFilter: focus,
-  }
-  const currentViewState: SavedViewState = {
-    ...toBulkFilter(q),
-    order: q.order,
-    desc: q.desc,
-    columns: preset,
-    mode,
-    axis: matrixAxis,
-  }
-  function navigate(changes: Search) {
-    go(path, { site: site.workspaceId, ...query, ...changes }, true)
-  }
-  function clearSelection() {
-    select([])
-    setAllMatching(false)
-  }
-  function updateSelection(next: Entry[]) {
-    select(next)
-    if (allMatching) setAllMatching(false)
-  }
-  function update(patch: Partial<Filter>, next?: ExampleState) {
-    if (!example && 'text' in patch) setFilterText(patch.text ?? '')
-    const filterKeysChanged = Object.keys(patch).some(
-      (key) => key !== 'page' && key !== 'order' && key !== 'desc',
-    )
-    if (filterKeysChanged) setAllMatching(false)
-    set({
-      ...filters,
-      ...patch,
-      ...(example && patch.list ? { list: exampleLists.find((label) => t(label) === patch.list) } : {}),
-    })
-    state(next)
-    inform('')
-    const page = patch.page ?? 1
-    const nextFocus = 'focus' in patch ? patch.focus : q.focus
-    if (page !== q.page || nextFocus !== q.focus)
-      navigate({ page: page === 1 ? undefined : page, kwFilter: nextFocus })
-  }
+  const orders = useKeywordOrders(base.total > 0 || base.hasOrders === true)
+  const scope = toSelection(filter)
+  const tableFilter: Filter = mode === 'matrix' ? { ...filter, size: 10 } : filter
+  const result = useLibrary(tableFilter, mode === 'table' || mode === 'matrix')
+  const scatter = useScatter(scope, mode === 'matrix')
+  const listsQuery = useKeywordLists()
+  const tagsQuery = useKeywordTags()
+  const viewsQuery = useKeywordViews(true)
+  const inline = useCommand('kw-inline')
+  const views = useCommand('kw-views')
+  const [toast, inform] = useState('')
+  const [dialog, open] = useState<Dialogs>()
+  const [picked, select] = useState<Selected>({ scope: '', rows: [], all: false })
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => inform(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+  const navigate = useCallback(
+    (changes: Search) => {
+      const keepsView = Object.keys(changes).every(
+        (key) => key === 'page' || key === 'kbView' || key === 'kbSize',
+      )
+      go(
+        path,
+        { ...search, site: site.workspaceId, ...(keepsView ? {} : { kbView: undefined }), ...changes },
+        true,
+      )
+    },
+    [go, path, search, site.workspaceId],
+  )
+  const key = JSON.stringify(scope) + mode
+  const chosen = picked.scope === key ? picked : { scope: key, rows: [], all: false }
+  const lists = listsQuery.data?.lists ?? []
+  const tags = tagsQuery.data?.tags ?? []
+  const manualLists = lists.filter((l) => l.mode === 'manual').map((l) => l.name)
+  const savedViews = viewsQuery.data?.views ?? []
+  const data = result.data
+  const rows = data?.items ?? []
+  const total = data?.total ?? 0
+  const withoutData = data ? data.total - data.withMetrics : 0
+  const missingOnPage = rows.filter((r) => !r.metrics)
+  const filtered = !!(filterText.trim() || filterKeys.some((k) => search[k] !== undefined))
+
   function reset() {
     setFilterText('')
-    set(defaults)
-    state(undefined)
-    setActiveViewId('')
-    clearSelection()
-    inform('')
-    navigate({ page: undefined, kwFilter: undefined })
+    navigate({ ...cleared(filterKeys), page: undefined })
   }
-  function handleListChanged(event: ListChangeEvent) {
-    if (event.kind === 'updated') {
-      if (filters.list === event.previousName) {
-        set({ ...filters, list: event.list.name })
-        setAllMatching(false)
-      }
-      inform(t('klListSaved'))
-      return
-    }
-    if (event.kind === 'deleted') {
-      if (filters.list === event.name) {
-        set({ ...filters, list: undefined })
-        clearSelection()
-      }
-      inform(t('klListDeleted'))
-      return
-    }
-    inform(t('klListSaved'))
+  function setStage(row: KeywordRow, status: KeywordStatus) {
+    if (!canEdit || inline.pending) return
+    inline.run(
+      () =>
+        client.modifyKeywords({
+          targets: [{ id: row.id, version: row.version }],
+          change: { type: 'status', status },
+        }),
+      () => inform(t('kwUpdated', { count: 1 })),
+    )
   }
-  function applySavedView(view: SavedView | null) {
+  function applyView(view: SavedView | undefined) {
     if (!view) {
-      reset()
-      setMode('table')
-      setMatrixAxis('intent')
-      navigate({ kwPreset: undefined, page: undefined, kwFilter: undefined })
+      setFilterText('')
+      go(path, { ...search, site: site.workspaceId, ...cleared(libraryKeys) }, true)
       return
     }
-    setActiveViewId(view.id)
     setFilterText(view.state.text ?? '')
-    clearSelection()
-    setMode(view.state.mode ?? 'table')
-    setMatrixAxis(view.state.axis ?? 'intent')
-    set({
-      ...defaults,
-      ...(view.state.focus && { focus: view.state.focus }),
-      ...(view.state.url && { url: view.state.url }),
-      ...(view.state.text && { text: view.state.text }),
-      ...(view.state.origin && { origin: view.state.origin }),
-      ...(view.state.list && { list: view.state.list }),
-      ...(view.state.topic && { topic: view.state.topic }),
-      ...(view.state.topicState && { topicState: view.state.topicState }),
-      ...(view.state.intent && { intent: view.state.intent }),
-      ...(view.state.priority && { priority: view.state.priority }),
-      ...(view.state.positionBand && { positionBand: view.state.positionBand }),
-      ...(view.state.market && { market: view.state.market }),
-      ...(view.state.device && { device: view.state.device }),
-      ...(view.state.language && { language: view.state.language }),
-      ...(view.state.tracked !== undefined && { tracked: view.state.tracked }),
-      order: view.state.order,
-      desc: view.state.desc,
-      page: 1,
-    })
-    navigate({
-      page: undefined,
-      kwFilter: view.state.focus,
-      kwPreset: view.state.columns === 'standard' ? undefined : view.state.columns,
-    })
+    go(path, { ...search, site: site.workspaceId, ...fromView(view.name, view.state) }, true)
   }
-  function handleDrillDown(topic: string | null, axis: MatrixAxis, column?: string) {
-    const patch: Partial<Filter> = {
-      page: 1,
-      topic: topic ?? undefined,
-      topicState: topic ? undefined : 'unassigned',
-    }
-    if (axis === 'intent' && column) {
-      patch.intent = column === 'unknown' ? 'unknown' : IntentSchema.parse(column)
-      patch.positionBand = undefined
-    } else if (axis === 'position' && column) {
-      patch.positionBand = PositionBand.parse(column)
-      patch.intent = undefined
-    }
-    setMode('table')
-    update(patch, status)
+  function listChanged(event: ListChangeEvent) {
+    open(undefined)
+    if (event.kind === 'created') navigate({ kbList: event.list.name, page: undefined })
+    if (event.kind === 'updated' && filter.list === event.previousName)
+      navigate({ kbList: event.list.name })
+    if (event.kind === 'deleted' && filter.list === event.name) navigate({ kbList: undefined })
+    inform(t(event.kind === 'deleted' ? 'klListDeleted' : 'klListSaved'))
   }
-  function handleInlineChange(row: Entry, change: ModifyKeywords['change']): Promise<boolean> {
-    const saved = row.saved
-    if (!saved || !canEdit || inlineCmd.pending) return Promise.resolve(false)
-    return new Promise((resolve) => {
-      inlineCmd.run(
-        () =>
-          client
-            .modifyKeywords({ targets: [{ id: saved.id, version: saved.version }], change })
-            .catch((error: unknown) => {
-              resolve(false)
-              throw error
-            }),
-        () => {
-          inform(t('kwUpdated'))
-          resolve(true)
-        },
+  const browse = (row: KeywordRow) => openSite(site, '/keyword', { term: row.id, origin: 'database' })
+  const quadrant: Quadrant | undefined = (() => {
+    const median = scatter.data?.median
+    if (!median) return undefined
+    return (['quick', 'big', 'niche', 'hold'] as const).find((q) => {
+      const r = quadrantRange(q, median)
+      return (
+        search.kbVolume === writeRange(r.volume[0], r.volume[1]) &&
+        search.kbDifficulty === writeRange(r.difficulty[0], r.difficulty[1])
       )
     })
-  }
-  const browse = (r: Entry) => openSite(site, '/keyword', { ...query, term: r.id, origin: 'database' })
-  const emptyNotice = (
-    <div className="feature-pad">
-      <Notice
-        icon="bookmark"
-        title={t(filtered || q.page > 1 ? 'kwNoResults' : 'kwNoData')}
-        action={
-          filtered || q.page > 1 ? (
-            <Button onClick={reset}>{t('kwReset')}</Button>
-          ) : (
-            <div className="actions">
-              <Button onClick={() => openSite(site, '/keywords')}>{t('keywordResearch')}</Button>
-              {toggle && <Button onClick={toggle}>{t('klShowExamples')}</Button>}
-            </div>
-          )
-        }
-      />
+  })()
+  const empty = (
+    <div className="kl-empty state empty" role="status">
+      <strong>{t(filtered || filter.list ? 'kwNoResults' : 'klEmptyTitle')}</strong>
+      {!filtered && !filter.list && <span className="sub">{t('klEmptyHint')}</span>}
+      <div className="actions">
+        {filtered ? (
+          <Button onClick={reset}>{t('kwReset')}</Button>
+        ) : (
+          <>
+            <Button icon="search" onClick={() => openSite(site, '/keywords')}>
+              {t('keywordResearch')}
+            </Button>
+          </>
+        )}
+      </div>
     </div>
   )
-  const table = (
-    <>
-      <LibraryTable
-        rows={rows}
-        filter={q}
-        preset={preset}
-        selected={selected}
-        select={updateSelection}
-        open={browse}
-        sort={(order, desc) => update({ order, desc }, status)}
-        editable={canEdit && !example}
-        inlineBusy={inlineCmd.pending}
-        onInlineChange={handleInlineChange}
-        empty={emptyNotice}
-      />
-      {!!rows.length && (
-        <div className="kl-footer feature-row split">
-          <span className="sub">
-            {t('klTotal', { number: rows.length, total: total.toLocaleString(locale) })}
-          </span>
-          {pages > 1 && (
-            <div className="feature-row">
-              <span className="sub">{t('kwPageNumber', { page: q.page, pages })}</span>
-              <Button
-                icon="left"
-                aria-label={t('kwEarlier')}
-                disabled={q.page <= 1}
-                onClick={() => update({ page: q.page - 1 }, status)}
-              />
-              <Button
-                icon="right"
-                aria-label={t('kwMore')}
-                disabled={q.page >= pages}
-                onClick={() => update({ page: q.page + 1 }, status)}
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </>
-  )
-  const matrixNode = (
-    <MatrixView
-      axis={matrixAxis}
-      changeAxis={setMatrixAxis}
-      filter={q}
-      example={example}
-      exampleRows={examples}
-      onDrillDown={handleDrillDown}
-      empty={emptyNotice}
+  const volume = readRange(search.kbVolume)
+  const difficulty = readRange(search.kbDifficulty)
+  const values: FilterValues = {
+    ...(search.kbIntent && { intent: { kind: 'choice', values: [search.kbIntent] } }),
+    ...(search.kbTopic && { topic: { kind: 'choice', values: [search.kbTopic] } }),
+    ...(search.kbVolume && {
+      volume: { kind: 'range', from: volume.min ?? null, to: volume.max ?? null },
+    }),
+    ...(search.kbDifficulty && {
+      difficulty: { kind: 'range', from: difficulty.min ?? null, to: difficulty.max ?? null },
+    }),
+  }
+  const table = (rowsShown: KeywordRow[], lib: Library | undefined) => (
+    <KeywordTable
+      rows={rowsShown}
+      columns={columns}
+      library={lib}
+      tags={tags}
+      order={filter.order}
+      desc={filter.desc}
+      selected={chosen.rows}
+      select={(next) => select({ scope: key, rows: next, all: false })}
+      sort={(order, desc) => navigate(sortSearch(order, desc))}
+      open={browse}
+      setStage={setStage}
+      busy={inline.pending}
+      editable={canEdit}
+      empty={empty}
     />
   )
-  const pageAllChecked = rows.length > 0 && rows.every((r) => selected.some((s) => s.id === r.id))
-  const canSelectAllMatching =
-    !example && canEdit && pageAllChecked && total > selected.length && total <= bulkLimit
+  const pager = (size: number) => (
+    <Pager
+      page={filter.page}
+      pageSize={size}
+      total={total}
+      sizes={[...pageSizes]}
+      auto={mode === 'table' ? { label: t('klAutoSize'), on: search.kbSize === undefined } : undefined}
+      change={(next) =>
+        navigate({
+          page: next.page > 1 ? next.page : undefined,
+          ...(mode === 'table' && { kbSize: next.auto ? undefined : next.pageSize }),
+        })
+      }
+      text={{
+        label: t('klPages'),
+        range: (from, to, all) => t('klRange', { from: n(from), to: n(to), total: n(all) }),
+        perPage: t('klPerPage'),
+        previous: t('pagerPrevious'),
+        next: t('pagerNext'),
+        page: (number) => t('klPageNumber', { page: number }),
+        format: n,
+      }}
+    />
+  )
+  let content: ReactNode
+  if (base.total === 0) content = empty
+  else if (mode === 'board')
+    content = (
+      <KeywordBoard
+        filter={{ ...filter, page: 1 }}
+        tags={tags}
+        editable={canEdit}
+        busy={inline.pending}
+        open={browse}
+        move={setStage}
+      />
+    )
+  else if (mode === 'topics')
+    content = (
+      <MatrixView
+        axis="status"
+        changeAxis={() => undefined}
+        filter={scope}
+        example={false}
+        exampleRows={[]}
+        onDrillDown={(topic, _axis, column) =>
+          navigate({
+            kbMode: undefined,
+            page: undefined,
+            kbTopic: topic ?? '~',
+            kbStatus: (column as KeywordStatus | undefined) ?? undefined,
+          })
+        }
+        empty={empty}
+      />
+    )
+  else if (mode === 'matrix')
+    content = (
+      <ResultPanel query={scatter}>
+        {(plot) => (
+          <OpportunityMatrix
+            data={plot}
+            active={quadrant}
+            pick={(q) => {
+              if (!q || !plot.median)
+                return navigate({ kbVolume: undefined, kbDifficulty: undefined, page: undefined })
+              const r = quadrantRange(q, plot.median)
+              navigate({
+                kbVolume: writeRange(r.volume[0], r.volume[1]),
+                kbDifficulty: writeRange(r.difficulty[0], r.difficulty[1]),
+                page: undefined,
+              })
+            }}
+            table={
+              <div className="km-table">
+                <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
+                {total > 10 && <div className="kl-foot">{pager(10)}</div>}
+              </div>
+            }
+          />
+        )}
+      </ResultPanel>
+    )
+  else
+    content = (
+      <>
+        <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
+        {total > 0 && <div className="kl-foot">{pager(filter.size ?? fit.rows ?? 25)}</div>}
+      </>
+    )
+  // One primary action at a time: buying figures wins while the page lacks them.
+  const enrich = canEdit && missingOnPage.length > 0 && !chosen.rows.length && mode === 'table'
+  const activeList = lists.find((l) => l.name === filter.list)
+  const tabs = {
+    label: t('klModes'),
+    selected: mode === 'topics' ? 'matrix' : mode,
+    items: [
+      { id: 'table' as const, label: t('klModeTable'), icon: 'rows' as const },
+      { id: 'board' as const, label: t('klModeKanban'), icon: 'grid' as const },
+      { id: 'matrix' as const, label: t('klModeMatrix'), icon: 'chart' as const },
+    ],
+    change: (id: 'table' | 'board' | 'matrix') =>
+      navigate({ kbMode: id === 'table' ? undefined : id, page: undefined }),
+  }
   return (
-    <div className={'stack kl kl-db kl-' + preset}>
+    <div className="kl">
       <PageHeader
         title={t('keywordLibrary')}
+        tabs={tabs}
         actions={
           <>
-            {example && toggle && (
-              <Button
-                className="kl-sample"
-                variant="ghost"
-                aria-label={t('krExample') + ' · ' + t('klShowOwn')}
-                title={t('klShowOwn')}
-                onClick={() => {
-                  reset()
-                  toggle()
-                }}
-              >
-                <Badge tone="amber">{t('krExample')}</Badge>
-                <Icon name="close" />
-              </Button>
+            <KeywordOrderHistory status={orders} />
+            {enrich && (
+              <span className="kl-enrich" title={t('klEnrichHint', { count: n(missingOnPage.length) })}>
+                <KeywordOrderButton
+                  status={orders}
+                  rows={missingOnPage}
+                  tracking={false}
+                  disabled={inline.pending}
+                />
+              </span>
             )}
-            {!example && <KeywordOrderHistory status={orders} />}
-            {!example && ready && rows.length > 0 && !selected.length && mode === 'table' && (
+            <Button
+              variant="ghost"
+              icon="tag"
+              className="icon-only"
+              aria-label={t('klTagsManage')}
+              title={t('klTagsManage')}
+              onClick={() => open({ kind: 'tags' })}
+            />
+            {total > 0 && (
               <ExportKeywords
-                rows={rows}
+                rows={rows.map(toEntry)}
                 tracking={false}
-                scope={pages > 1 && source && !example ? { data: source, filter: q } : undefined}
+                scope={
+                  data && total > rows.length
+                    ? { data, filter: { ...scope, order: filter.order, desc: filter.desc, page: 1 } }
+                    : undefined
+                }
               />
-            )}
-            {canEdit && !example && base.total === 0 && (
-              <Button variant="ghost" icon="folder" onClick={() => setManageLists(true)}>
-                {t('klManageLists')}
-              </Button>
             )}
             {canEdit && (
               <Button
-                variant={adding || selected.length > 0 ? 'plain' : 'primary'}
+                {...(enrich || chosen.rows.length ? {} : { variant: 'primary' as const })}
                 icon="plus"
-                onClick={() => add(true)}
+                onClick={() => open({ kind: 'add' })}
               >
-                {t('kwAdd')}
+                {t('klAddKeywords')}
               </Button>
             )}
           </>
         }
       />
-      {notice && (
-        <Notice
-          tone="teal"
-          icon="done"
-          title={notice}
-          action={
-            <Button variant="ghost" icon="close" aria-label={t('close')} onClick={() => inform('')} />
+      {inline.problem}
+      {views.problem}
+      <div className="kl-layout">
+        <ListRail
+          total={base.total}
+          lists={lists}
+          tags={tags}
+          stages={base.stages}
+          figures={{ library: data ?? base, scope: data?.total ?? base.total }}
+          list={filter.list}
+          tag={filter.tag}
+          stage={filter.status}
+          canEdit={canEdit}
+          choose={(next) =>
+            navigate({ kbList: next.list, kbTag: next.tag, kbStatus: next.stage, page: undefined })
           }
+          create={(kind) => open({ kind: 'list', start: { mode: kind } })}
+          suggest={(s) =>
+            inline.run(
+              () =>
+                client.createKeywordList({
+                  mode: 'smart',
+                  name: t(s.name),
+                  rules: s.rules,
+                  color: s.color,
+                  icon: s.icon,
+                }),
+              (res) => {
+                navigate({ kbList: res.list.name, page: undefined })
+                inform(t('klListSaved'))
+              },
+            )
+          }
+          editTags={() => open({ kind: 'tags' })}
+          editList={(list) => open({ kind: 'list', list })}
         />
-      )}
-      {inlineCmd.problem}
-      <>
-        {!example && q.list ? (
-          <ResultPanel query={listTotal}>
-            {(value) => <LibrarySummary data={value} demand={demand} />}
-          </ResultPanel>
-        ) : (
-          group && <LibrarySummary data={group} demand={demand} />
-        )}
-        <Panel className="kl-table">
-          {base.total > 0 && (
-            <FilterBar
-              filter={q}
-              state={status}
-              preset={preset}
-              mode={mode}
-              changeMode={(nextMode) => {
-                setMode(nextMode)
-                clearSelection()
-              }}
-              data={filterSummary}
-              example={example}
-              canEdit={canEdit}
-              onManageLists={() => setManageLists(true)}
-              viewsControl={
-                viewsQuery.data ? (
-                  <SavedViewsControl
-                    views={viewsQuery.data.views}
-                    activeId={activeViewId}
-                    currentState={currentViewState}
-                    canEdit={canEdit}
-                    onApply={applySavedView}
-                    onSaved={(view) => {
-                      setActiveViewId(view.id)
-                      inform(t('klViewSaved'))
-                    }}
-                    onDeleted={(id) => {
-                      if (activeViewId === id) setActiveViewId('')
-                      inform(t('klViewDeleted'))
+        <section
+          className="panel kl-main"
+          aria-label={activeList?.name ?? t('klAllKeywords')}
+          ref={mode === 'table' ? fit.ref : undefined}
+        >
+          {base.total > 0 && (mode === 'table' || mode === 'matrix') ? (
+            <TableFilters
+              compact
+              lead={
+                <span className="kl-search">
+                  <Field
+                    type="search"
+                    label={t('klSearch')}
+                    placeholder={t('klSearchPlaceholder')}
+                    value={filterText}
+                    change={(text) => {
+                      setFilterText(text)
+                      if (filter.page > 1) navigate({ page: undefined })
                     }}
                   />
-                ) : undefined
+                </span>
               }
-              update={update}
-              reset={reset}
-              changePreset={(value) => {
-                if (value === 'ranking' && q.order === 'difficulty')
-                  set({ ...filters, order: defaults.order, desc: defaults.desc })
-                navigate({ kwPreset: value === 'standard' ? undefined : value })
+              quick={[
+                { id: 'all', label: t('klQuickAll') },
+                {
+                  id: 'missing',
+                  label: t('klQuickMissing'),
+                  count: search.kbData ? undefined : withoutData,
+                },
+              ]}
+              quickValue={search.kbData ? 'missing' : 'all'}
+              quickChange={(id) =>
+                navigate({ kbData: id === 'missing' ? 'missing' : undefined, page: undefined })
+              }
+              fields={[
+                {
+                  id: 'intent',
+                  label: t('klIntent'),
+                  kind: 'choice',
+                  options: [
+                    ...IntentSchema.options.map((i) => ({
+                      value: i,
+                      label: t(intentKey[i]),
+                      ...(data?.intents && { count: data.intents[i] }),
+                    })),
+                    {
+                      value: 'unknown',
+                      label: t('klIntentUnknown'),
+                      ...(data?.intents && { count: data.intents.unknown }),
+                    },
+                  ],
+                },
+                { id: 'volume', label: t('klVolume'), kind: 'range', min: 0 },
+                { id: 'difficulty', label: t('kwDifficulty'), kind: 'range', min: 0, max: 100 },
+                {
+                  id: 'topic',
+                  label: t('klTopic'),
+                  kind: 'choice',
+                  options: [
+                    { value: '~', label: t('klNoTopic') },
+                    ...(base.topics ?? []).map((topic) => ({ value: topic, label: topic })),
+                  ],
+                },
+              ]}
+              values={values}
+              change={(next) => {
+                const intent = next.intent?.kind === 'choice' ? next.intent.values.at(-1) : undefined
+                const topic = next.topic?.kind === 'choice' ? next.topic.values.at(-1) : undefined
+                const range = (v: FilterValues[string] | undefined) =>
+                  v?.kind === 'range' ? writeRange(v.from, v.to) : undefined
+                navigate({
+                  kbIntent: intent === 'unknown' ? 'unknown' : IntentSchema.safeParse(intent).data,
+                  kbTopic: topic,
+                  kbVolume: range(next.volume),
+                  kbDifficulty: range(next.difficulty),
+                  page: undefined,
+                })
+              }}
+              total={filtered ? total : undefined}
+              end={
+                <>
+                  <Select
+                    label={t('klView')}
+                    value={search.kbView ?? ''}
+                    options={[
+                      { value: '', label: t('klViewStandard') },
+                      ...savedViews.map((v) => ({ value: v.name, label: v.name })),
+                    ]}
+                    change={(name) => applyView(savedViews.find((v) => v.name === name))}
+                  />
+                  {mode === 'table' && (
+                    <Button icon="sliders" onClick={() => open({ kind: 'columns' })}>
+                      <span className="kl-label">{t('klColumns')}</span>{' '}
+                      <b className="kr-count">{columns.length + 1}</b>
+                    </Button>
+                  )}
+                </>
+              }
+              text={{
+                label: t('klToolbar'),
+                quick: t('klQuick'),
+                filter: t('klFilterButton'),
+                apply: t('klApply'),
+                reset: t('kwReset'),
+                removeAll: t('klRemoveAll'),
+                remove: (tag) => t('klRemoveTag', { tag }),
+                matches: (count) => t('klMatches', { count }),
+                contains: t('klContains'),
+                excludes: t('klExcludes'),
+                from: t('klFrom'),
+                to: t('klTo'),
+                views: t('klViews'),
+                viewName: t('klViewName'),
+                saveView: t('klSaveView'),
+                deleteView: (name) => t('klDeleteView', { name }),
+                noViews: t('klNoViews'),
+                close: t('close'),
+                cancel: t('cancel'),
+                format: n,
               }}
             />
+          ) : mode === 'topics' || mode === 'board' ? null : null}
+          {(mode === 'matrix' || mode === 'topics') && base.total > 0 && (
+            <div className="kl-matrix-switch">
+              <Segments
+                label={t('klMatrixKind')}
+                value={mode}
+                change={(next) => navigate({ kbMode: next, page: undefined })}
+                options={[
+                  { value: 'matrix', label: t('klMatrixChances'), icon: 'chart' },
+                  { value: 'topics', label: t('klMatrixByStage'), icon: 'grid' },
+                ]}
+              />
+            </div>
           )}
-          {mode === 'matrix' ? (
-            matrixNode
-          ) : example || !active ? (
-            table
-          ) : (
-            <ResultPanel query={result}>{() => table}</ResultPanel>
-          )}
-        </Panel>
-        {selected.length > 0 && ready && mode === 'table' && (
-          <BulkActions
-            orders={orders}
-            rows={selected}
-            list={q.list}
-            lists={allListNames}
-            manualLists={manualLists}
-            topics={data.topics ?? []}
-            allMatching={allMatching}
-            totalMatching={total}
-            canSelectAllMatching={canSelectAllMatching}
-            onSelectAllMatching={() => setAllMatching(true)}
-            filter={toBulkFilter(q)}
-            tracking={false}
-            clear={clearSelection}
-            done={(message) => {
-              clearSelection()
-              if (q.page > 1) navigate({ page: undefined })
-              inform(message)
-            }}
-          />
-        )}
-        {preset === 'potenzial' && <div className="sub">{t('klScenario')}</div>}
-      </>
-      {adding && (
-        <AddKeywords
-          close={() => add(false)}
-          done={(_, result) => {
-            add(false)
-            reset()
-            inform(t('kwSaved', { count: result.changed }))
+          {content}
+        </section>
+      </div>
+      {chosen.rows.length > 0 && (mode === 'table' || mode === 'matrix') && (
+        <SelectionActions
+          rows={chosen.rows}
+          all={chosen.all}
+          total={total}
+          filter={scope}
+          list={filter.list}
+          manualLists={manualLists}
+          tags={tags.map((g) => g.name)}
+          topics={base.topics ?? []}
+          orders={orders}
+          selectAll={() => select({ ...chosen, all: true })}
+          clear={() => select({ scope: key, rows: [], all: false })}
+          done={(message) => {
+            select({ scope: key, rows: [], all: false })
+            inform(message)
           }}
         />
       )}
-      {manageLists && !example && canEdit && (
-        <ListManagerDialog
-          close={() => setManageLists(false)}
-          onSelectList={(name) => update({ list: name, page: 1 }, status)}
-          onChanged={handleListChanged}
+      {toast && (
+        <div className="kl-toast" role="status">
+          {toast}
+        </div>
+      )}
+      {dialog?.kind === 'columns' && (
+        <ColumnsDialog
+          columns={columns}
+          views={savedViews}
+          active={search.kbView}
+          canEdit={canEdit}
+          close={() => open(undefined)}
+          apply={(next) => {
+            open(undefined)
+            navigate({ kbCols: writeColumns(next) })
+          }}
+          save={(target, next, keep) => {
+            const viewState = toView({ ...state, columns: next }, keep ? filterText : '')
+            const stored = keep
+              ? viewState
+              : {
+                  order: viewState.order,
+                  desc: viewState.desc,
+                  columns: viewState.columns,
+                  visible: next,
+                  ...(viewState.mode && { mode: viewState.mode }),
+                }
+            views.run(
+              () =>
+                typeof target === 'string'
+                  ? client.createKeywordView({ name: target, state: stored })
+                  : client.updateKeywordView(target.id, { name: target.name, state: stored }),
+              (saved) => {
+                open(undefined)
+                go(
+                  path,
+                  {
+                    ...search,
+                    site: site.workspaceId,
+                    kbCols: writeColumns(next),
+                    kbView: saved.view.name,
+                  },
+                  true,
+                )
+                inform(t('klViewSaved'))
+              },
+            )
+          }}
+        />
+      )}
+      {dialog?.kind === 'tags' && (
+        <TagsDialog tags={tags} canEdit={canEdit} close={() => open(undefined)} done={inform} />
+      )}
+      {dialog?.kind === 'list' && (
+        <ListDialog
+          list={dialog.list}
+          start={dialog.start}
+          tags={tags.map((g) => g.name)}
+          close={() => open(undefined)}
+          changed={listChanged}
+        />
+      )}
+      {dialog?.kind === 'add' && (
+        <AddKeywords
+          list={filter.list && manualLists.includes(filter.list) ? filter.list : undefined}
+          close={() => open(undefined)}
+          done={(_, done) => {
+            open(undefined)
+            inform(t('kwSaved', { count: done.changed }))
+          }}
         />
       )}
     </div>
