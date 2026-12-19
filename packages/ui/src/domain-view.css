@@ -987,3 +987,67 @@ dialog:has(.dv-list-dialog) {
   min-width: 0;
   padding-inline: 0.6rem;
 }
+/* Purchase dialog: only buyable sections are rows, nothing scrolls sideways. */
+.dv-buy table {
+  table-layout: fixed;
+}
+.dv-buy th:first-child {
+  width: auto;
+  white-space: normal;
+}
+.dv-buy th:not(:first-child),
+.dv-buy td {
+  width: 6.5rem;
+}
+.dv-buy .check-control {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dv-buy-reused {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  cursor: help;
+}
+.dv-buy-reused svg,
+.dv-buy-sum svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.dv-buy-reused svg {
+  color: var(--viz-good-text);
+}
+.dv-buy-sum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: help;
+}
+.dv-buy-sum svg {
+  color: var(--sub);
+}
+.dv-buy-actions {
+  display: inline-flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+@media (max-width: 560px) {
+  .dv-buy th:not(:first-child),
+  .dv-buy td {
+    width: 4.5rem;
+  }
+  .dv-buy-actions {
+    width: 100%;
+  }
+  .dv-buy-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+/* Wide enough for market, sum and both buttons in one row. */
+dialog:has(.dv-buy) {
+  width: min(52rem, calc(100vw - 2 * var(--gap)));
+  max-width: none;
+}

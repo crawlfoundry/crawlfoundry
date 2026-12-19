@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Check, Dialog, Notice, Table } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Icon, Notice, Table } from '@crawlfoundry/ui'
 import { isLinkModule, type OverviewModule } from '@crawlfoundry/contracts/domain-profile'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
@@ -138,6 +138,11 @@ export function BuyDialog({ shared }: { shared: Shared }) {
     const open = due(line)
     return { line, date, cents, open }
   })
+  // Only what can be bought is a row. Current parts are one line, named in its tooltip.
+  const buyable = rows.filter((r) => r.open && r.cents !== undefined)
+  const reused = rows.filter((r) => !r.open && r.date)
+  const reusedDays = [...new Set(reused.map((r) => r.date!))].sort()
+  const name = (line: Line) => t(moduleLabel[line.module]) + (line.rival ? ' · ' + line.rival : '')
   return (
     <Dialog
       title={t('dvBuyTitle', { domain: shared.domain })}
@@ -150,7 +155,6 @@ export function BuyDialog({ shared }: { shared: Shared }) {
           <thead>
             <tr>
               <th scope="col">{t('dvBuyModule')}</th>
-              <th scope="col">{t('dvBuyStand')}</th>
               <th scope="col" className="number">
                 {t('dvBuyRows')}
               </th>
@@ -160,43 +164,40 @@ export function BuyDialog({ shared }: { shared: Shared }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ line, date, cents, open }) => {
-              const item = shared.price(line)
-              return (
-                <tr key={keyOf(line)}>
-                  <th scope="row">
-                    {open && cents !== undefined ? (
-                      <Check
-                        label={t(moduleLabel[line.module]) + (line.rival ? ' · ' + line.rival : '')}
-                        checked={checked.has(keyOf(line))}
-                        disabled={pending}
-                        change={(on) =>
-                          setChecked((set) => {
-                            const next = new Set(set)
-                            if (on) next.add(keyOf(line))
-                            else next.delete(keyOf(line))
-                            return next
-                          })
-                        }
-                      />
-                    ) : (
-                      <span className="dv-buy-have">
-                        {t(moduleLabel[line.module])}
-                        {line.rival ? ' · ' + line.rival : ''}
-                      </span>
-                    )}
-                  </th>
-                  <td>{date ? formatDay(date, locale) : t('dvBuyNone')}</td>
-                  <td className="number">{item === undefined || !open ? '–' : rowsOf(shared, line)}</td>
-                  <td className="number">
-                    {!open ? t('dvBuyFree') : cents === undefined ? '–' : euro(cents, locale)}
-                  </td>
-                </tr>
-              )
-            })}
+            {buyable.map(({ line, cents }) => (
+              <tr key={keyOf(line)}>
+                <th scope="row">
+                  <Check
+                    label={name(line)}
+                    checked={checked.has(keyOf(line))}
+                    disabled={pending}
+                    change={(on) =>
+                      setChecked((set) => {
+                        const next = new Set(set)
+                        if (on) next.add(keyOf(line))
+                        else next.delete(keyOf(line))
+                        return next
+                      })
+                    }
+                  />
+                </th>
+                <td className="number">{rowsOf(shared, line)}</td>
+                <td className="number">{euro(cents ?? 0, locale)}</td>
+              </tr>
+            ))}
           </tbody>
         </Table>
-        <p className="sub">{t('dvBuyTerms')}</p>
+        {reused.length > 0 && (
+          <p
+            className="sub dv-buy-reused"
+            title={reused.map((r) => name(r.line) + ' · ' + formatDay(r.date!, locale)).join('\n')}
+          >
+            <Icon name="check" />
+            {reusedDays.length === 1
+              ? t('dvBuyReused', { count: reused.length, date: formatDay(reusedDays[0]!, locale) })
+              : t('dvBuyReusedSince', { count: reused.length, date: formatDay(reusedDays[0]!, locale) })}
+          </p>
+        )}
         {problem}
         {blocked && (
           <Notice
@@ -211,20 +212,23 @@ export function BuyDialog({ shared }: { shared: Shared }) {
             {formatDay(shared.today, locale)}
           </span>
           <span className="dv-grow" />
-          <span>
+          <span className="dv-buy-sum" title={t('dvBuyTerms')}>
             {t('dvBuyMax')} <strong>{euro(sum, locale)}</strong>
+            <Icon name="info" />
           </span>
-          <Button disabled={pending} onClick={shared.closeOrder}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            icon={pending ? 'loading' : 'wallet'}
-            disabled={pending || !chosen.length}
-            onClick={() => buy(chosen)}
-          >
-            {t('dvBuyConfirm', { price: euro(sum, locale) })}
-          </Button>
+          <span className="dv-buy-actions">
+            <Button disabled={pending} onClick={shared.closeOrder}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              icon={pending ? 'loading' : 'wallet'}
+              disabled={pending || !chosen.length}
+              onClick={() => buy(chosen)}
+            >
+              {t('dvBuyConfirm', { price: euro(sum, locale) })}
+            </Button>
+          </span>
         </div>
       </div>
     </Dialog>

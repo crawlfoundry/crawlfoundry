@@ -70,11 +70,16 @@ export const domainViewMessages = {
 
   dvBuyTitle: ['Daten für {domain} abrufen', 'Fetch data for {domain}'],
   dvBuyModule: ['Bereich', 'Section'],
-  dvBuyStand: ['Letzter Stand', 'Last stand'],
   dvBuyRows: ['Zeilen', 'Rows'],
-  dvBuyPrice: ['Höchstpreis', 'Maximum'],
-  dvBuyNone: ['nie', 'never'],
-  dvBuyFree: ['aktuell', 'current'],
+  dvBuyPrice: ['Preis', 'Price'],
+  dvBuyReused: [
+    '{count, plural, one {# Bereich} other {# Bereiche}} vom {date} {count, plural, one {wird} other {werden}} wiederverwendet',
+    '{count, plural, one {# section} other {# sections}} from {date} {count, plural, one {is} other {are}} reused',
+  ],
+  dvBuyReusedSince: [
+    '{count, plural, one {# Bereich} other {# Bereiche}} ab {date} {count, plural, one {wird} other {werden}} wiederverwendet',
+    '{count, plural, one {# section} other {# sections}} since {date} {count, plural, one {is} other {are}} reused',
+  ],
   dvBuyMax: ['Höchstens', 'At most'],
   dvBuyConfirm: ['Kostenpflichtig abrufen · {price}', 'Buy and fetch · {price}'],
   dvBuyTerms: [

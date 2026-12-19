@@ -8,7 +8,7 @@ import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedProfiles } from './domain-view-seed.ts'
 
-const shots = '.agent-work/staging/domain-overview-build/shots-r4/'
+const shots = '.agent-work/staging/domain-overview-build/shots-r5/'
 const rivals = [
   'gartenwelt.example',
   'rosenhof.example',
@@ -235,8 +235,34 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   // The confirmation lists each module with its price before anything is bought.
   await page.getByRole('button', { name: /^Aktualisieren · / }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByText('Höchstpreis').waitFor()
-  await page.screenshot({ path: shots + 'kauf-dialog-hell.png' })
+  await dialog.getByRole('columnheader', { name: 'Preis' }).waitFor()
+  // Only buyable sections are rows, current ones are one line, nothing scrolls sideways.
+  await dialog.getByText(/^\d+ Bereiche? (vom|ab) .+ wiederverwendet$/).waitFor()
+  const rows = await dialog.locator('tbody tr').count()
+  assert.equal(await dialog.locator('tbody input[type=checkbox]').count(), rows)
+  for (const [width, height] of [
+    [1440, 900],
+    [900, 900],
+    [375, 812],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(200)
+    const over = await page.evaluate(() =>
+      [...document.querySelectorAll('dialog *')]
+        // Screen reader text is clipped on purpose.
+        .filter((n) => !n.closest('.sr'))
+        .filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== 'visible')
+        .map((n) => n.className),
+    )
+    assert.deepEqual(over, [], 'the dialog never scrolls sideways at ' + width)
+    const foot = await dialog.locator('.dv-buy-foot').boundingBox()
+    const box = await dialog.boundingBox()
+    assert.ok(foot && box && foot.x + foot.width <= box.x + box.width + 1, 'the foot fits at ' + width)
+    // On wide screens market, sum and both buttons share one row.
+    if (width >= 900) assert.ok(foot && foot.height < 60, 'the foot keeps one row at ' + width)
+    await page.screenshot({ path: shots + 'kauf-dialog-' + width + '.png' })
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
 
   // Parts from other areas only: the empty state names them and the first
