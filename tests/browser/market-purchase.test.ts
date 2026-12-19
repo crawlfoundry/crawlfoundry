@@ -140,8 +140,10 @@ await test('review one market module, recover a dropped receipt and reuse the re
   await accept('Preis prüfen')
   await dialog.getByText(/Das Öffnen kostet 0 €/).waitFor()
   assert.equal(await buy.count(), 0)
+  // A refresh on the same day returns the copy bought today (ADR 0011).
   await accept('Preis für Aktualisierung prüfen')
-  await buy.waitFor()
+  await dialog.getByText(/Das Öffnen kostet 0 €/).waitFor()
+  assert.equal(await buy.count(), 0)
   assert.deepEqual(refreshes, [false, false, false, false, false, true])
   assert.equal(receipts.length, 1)
   await page.keyboard.press('Escape')

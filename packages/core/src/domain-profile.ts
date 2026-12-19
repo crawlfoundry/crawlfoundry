@@ -8,14 +8,20 @@ import {
   EntityQuery,
   ModulesQuery,
   ObservationQuery,
+  type OverviewModule,
   ProfileModule,
+  ProfilePriceQuery,
+  ProfilePrices,
   ProfileQuery,
   TimelineQuery,
   groupOf,
+  isLinkModule,
   marketKey,
 } from '@crawlfoundry/contracts/domain-profile'
-import { domainProfile, type Database, type Principal } from '@crawlfoundry/database'
+import { domainProfile, settings, type Database, type Principal } from '@crawlfoundry/database'
+import { previewMarket } from './market-orders.ts'
 import { moduleQuery } from './modules.ts'
+import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const linkKinds = new Set(['anchor', 'referrer', 'linkPage', 'linkGap', 'link'])
@@ -23,7 +29,7 @@ const linkKinds = new Set(['anchor', 'referrer', 'linkPage', 'linkGap', 'link'])
 // The enriching domain profile of the customer (docs/domain-profile.md). Every
 // website of the customer reads the same profile. Search figures need keyword
 // research on the website, link figures backlinks.
-export function domainProfileService(db: Database) {
+export function domainProfileService(db: Database, supplier?: SupplierSource) {
   return {
     // The newest known value of every figure with its day and origin.
     latest(actor: Principal, id: WorkspaceId, input: ProfileQuery) {
@@ -152,6 +158,73 @@ export function domainProfileService(db: Database) {
             .slice(0, 500),
         }),
       )
+    },
+    // Binding maximum of every module the domain overview buys, as a fresh
+    // quote would state it for today. Creates no offer.
+    prices(actor: Principal, id: WorkspaceId, input: ProfilePriceQuery) {
+      const query = ProfilePriceQuery.parse(input)
+      return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), ProfilePrices, async (tx, s) => {
+        const { canManage } = await settings.preferences(tx, s)
+        const day = today()
+        const config = supplierFor(supplier, s)
+        const preview = (module: OverviewModule, rival?: string) =>
+          previewMarket(
+            s,
+            {
+              selection: {
+                kind: isLinkModule(module) ? 'marketLinks' : 'domainSnapshot',
+                domain: query.domain,
+                market: query.market,
+                from: day,
+                to: day,
+                page: 1,
+              },
+              refresh: true,
+              ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
+            },
+            supplier,
+          )
+        const modules: OverviewModule[] =
+          query.group === 'backlinks'
+            ? [
+                'linkTotals',
+                'anchors',
+                'referrers',
+                'linkPages',
+                'linkHistory',
+                'linkDays',
+                'linkChanges',
+              ]
+            : ['ranked', 'totals', 'history', 'pages', 'rivals']
+        const items = !canManage
+          ? []
+          : [
+              ...modules.flatMap((module) => {
+                const price = preview(module)
+                return price ? [{ module, rows: price.rows, maximumCents: price.maximumCents }] : []
+              }),
+              ...(query.group === 'keywords' ? query.rivals : []).flatMap((rival) => {
+                if (rival === query.domain) return []
+                const price = preview('gap', rival)
+                return price
+                  ? [
+                      {
+                        module: 'gap' as const,
+                        rival,
+                        rows: price.rows,
+                        maximumCents: price.maximumCents,
+                      },
+                    ]
+                  : []
+              }),
+            ]
+        return {
+          workspaceId: s.site,
+          canBuy: canManage && items.length > 0,
+          eurPerUsd: config?.dataforseo?.eurPerUsd ?? config?.eurPerUsd ?? null,
+          items,
+        }
+      })
     },
     // The newest saved document per module of each domain in the market, link
     // modules from the worldwide index. Replaces reading one website's period.

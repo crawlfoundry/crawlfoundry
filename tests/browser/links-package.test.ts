@@ -55,16 +55,18 @@ await test('domain activity opens the matching inventory, exact anchor and refer
   ])
   const domain =
     site.origin +
-    '/#/domain?site=' +
+    '/#/backlinks?site=' +
     site.fixture.a +
-    '&term=shop.example&ansicht=links&kwMarket=DE&kwLanguage=de&kwDevice=mobile&kwLocation=Berlin&zeit=7&linkDoc=' +
+    '&term=shop.example&kwMarket=DE&kwLanguage=de&kwDevice=mobile&kwLocation=Berlin&zeit=7&linkDoc=' +
     id
   await page.goto(domain)
   await page.reload()
   const counts = page.locator('.bl-counts')
   await counts.getByRole('button', { name: /Zuerst gesehen.*1$/ }).click()
   await visible('1 von 3 Links')
-  for (const part of ['linkDoc=' + id, 'kwDevice=mobile', 'kwLocation=Berlin', 'status=new'])
+  // The saved link stand has its readable address (ADR 0010).
+  assert.match(page.url(), /\/backlinks\/analyses\/\d+\?/)
+  for (const part of ['kwDevice=mobile', 'kwLocation=Berlin', 'status=new'])
     assert.ok(page.url().includes(part))
   await click(source)
   await click('Nur dieser Linktext')
@@ -75,7 +77,8 @@ await test('domain activity opens the matching inventory, exact anchor and refer
   await page.locator('.bl-focus').getByText('magazin.example', { exact: true }).waitFor()
   await visible('https://magazin.example/alt')
   assert.doesNotMatch(page.url(), /magazin|Rosen/)
-  await click('Domain-Übersicht · shop.example')
+  // Back to the whole saved link stand.
+  await page.goto(domain)
   await counts.getByRole('button', { name: /Verloren.*1$/ }).click()
   await visible('1 von 3 Links')
   await visible(lost)
@@ -89,7 +92,7 @@ await test('domain activity opens the matching inventory, exact anchor and refer
   await verifyLayout(page, 'referring domain evidence')
   await click('Sprache wechseln · EN')
   await visible('Compare referring domains')
-  await click('Domain overview · shop.example')
+  await page.goto(domain)
   await page.getByRole('button', { name: /Links to 404 or 410.*1$/ }).click()
   await visible('1 of 3 links')
   await click(source)

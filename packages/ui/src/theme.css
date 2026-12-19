@@ -44,6 +44,7 @@
 @import './backlinks-entry.css';
 @import './automation.css';
 @import './competitors.css';
+@import './domain-view.css';
 @font-face {
   font-family: Geist;
   src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');

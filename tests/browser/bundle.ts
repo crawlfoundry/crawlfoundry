@@ -31,7 +31,9 @@ export async function serveBundle(context: BrowserContext, origin: string) {
       // The build probe fetches /index.html to detect a newer release. It must see
       // the same scratch bundle, or a differing shared dist reads as "new version".
       if (request.resourceType() === 'document' || pathname === '/index.html') {
-        const original = await route.fetch()
+        // A probe still in flight when the test closes the browser has nobody to answer.
+        const original = await route.fetch().catch(() => undefined)
+        if (!original) return undefined
         return route.fulfill({
           response: original,
           body: await readFile(join(root, 'index.html'), 'utf8'),

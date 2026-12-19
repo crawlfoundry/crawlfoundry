@@ -226,6 +226,9 @@ function Picker(props: Props) {
           }}
         />
       )}
+      {result.isSuccess && result.data?.body.delivery === 'library' && (
+        <p className="sub">{t('doLibrarySaved')}</p>
+      )}
       {result.isSuccess && result.data?.body.delivery === 'purchase' && (
         <p className="sub">
           {t('mkOrderSaved')}

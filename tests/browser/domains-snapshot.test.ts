@@ -78,7 +78,11 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
     '/#/domains?site=' +
     site.fixture.a +
     '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=7'
-  const context = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  // Readable addresses carry the query in the URL, hash routes after the hash (ADR 0010).
+  const context = () => {
+    const url = new URL(page.url())
+    return url.hash ? new URLSearchParams(url.hash.split('?')[1]) : url.searchParams
+  }
   const main = page.getByRole('main')
   await page.goto(start)
   await click('Domain-Daten importieren')
@@ -143,7 +147,8 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
   await main.getByRole('button', { name: 'Domain-Übersicht', exact: true }).click()
   await main.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
   assert.equal(context().get('marketDoc'), id)
-  await main.getByRole('button', { name: 'Wettbewerbsanalyse', exact: true }).click()
+  // The overview reads the domain profile. Back leads to the pinned snapshot.
+  await page.goBack()
   await visible('Marktdaten für shop.example')
   for (const [key, value] of Object.entries({
     term: 'shop.example',

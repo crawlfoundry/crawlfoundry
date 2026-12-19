@@ -89,6 +89,11 @@ const Point = z.strictObject({
   lostLinks: count.nullable(),
 })
 export type BacklinkPoint = z.infer<typeof Point>
+const Course = z.strictObject({
+  unit: z.enum(['day', 'month']),
+  points: z.array(Point).max(500),
+  previous: z.array(Point).max(500),
+})
 const Share = z.strictObject({ name: Description, count })
 
 export const BacklinkView = z.strictObject({
@@ -116,13 +121,9 @@ export const BacklinkView = z.strictObject({
   totals: Totals.nullable(),
   before: Totals.nullable(),
   changes: z.strictObject({ current: Changes, previous: Changes.nullable() }).nullable(),
-  course: z
-    .strictObject({
-      unit: z.enum(['day', 'month']),
-      points: z.array(Point).max(500),
-      previous: z.array(Point).max(500),
-    })
-    .nullable(),
+  course: Course.nullable(),
+  // The twelve months up to the day read from the monthly history, beside a daily course.
+  months: Course.nullable().optional(),
   score: z
     .strictObject({
       total: score,

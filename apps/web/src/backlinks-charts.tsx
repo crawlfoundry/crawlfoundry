@@ -285,7 +285,11 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
   const { t, locale } = usePage()
   const [metric, setMetric] = useState<Metric>('domains')
   const [hover, setHover] = useState<number>()
-  const { totals, before, changes, course, score } = view
+  // Daily course of the period or the twelve months of the link history. Without
+  // daily data the course already is the monthly one.
+  const [scale, setScale] = useState<'day' | 'month'>('day')
+  const { totals, before, changes, score } = view
+  const course = scale === 'month' && view.months ? view.months : view.course
   const delta = (now: number | null | undefined, then: number | null | undefined) =>
     now === null || now === undefined || then === null || then === undefined ? null : now - then
   // A change names what it compares with: the state before the period.
@@ -407,6 +411,23 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
         ))}
       </div>
       {fill}
+      {view.months && view.course?.unit === 'day' && (
+        <div className="bl2-scale" role="group" aria-label={t('b2CourseScale')}>
+          {(['day', 'month'] as const).map((unit) => (
+            <Button
+              key={unit}
+              variant="link"
+              aria-pressed={scale === unit}
+              onClick={() => {
+                setHover(undefined)
+                setScale(unit)
+              }}
+            >
+              {t(unit === 'day' ? 'b2CourseDays' : 'b2CourseMonths')}
+            </Button>
+          ))}
+        </div>
+      )}
       {course && course.points.length > 0 ? (
         <div className="bl2-chart">
           <TimeChart

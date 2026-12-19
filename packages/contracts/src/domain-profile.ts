@@ -230,3 +230,51 @@ export const DomainModules = z.strictObject({
   documents: z.array(ProfileDocument).max(400),
 })
 export type DomainModules = z.infer<typeof DomainModules>
+
+// Modules the domain overview buys. ranked is the list of ranking keywords,
+// gap compares the domain with one rival. Prices are previews without an offer.
+export const OverviewModule = z.enum([
+  'ranked',
+  'totals',
+  'history',
+  'pages',
+  'rivals',
+  'gap',
+  'linkTotals',
+  'anchors',
+  'referrers',
+  'linkPages',
+  'linkHistory',
+  'linkDays',
+  'linkChanges',
+])
+export type OverviewModule = z.infer<typeof OverviewModule>
+export const ProfilePriceQuery = z.strictObject({
+  domain: WebsiteDomain,
+  group: ProfileGroup,
+  market: Market,
+  // Keyword gaps against these rivals, at most three.
+  rivals: z.array(WebsiteDomain).max(3).default([]),
+})
+export type ProfilePriceQuery = z.input<typeof ProfilePriceQuery>
+export const ProfilePrices = z.strictObject({
+  workspaceId: WorkspaceId,
+  // The person may buy: editor of the website with an active supplier.
+  canBuy: z.boolean(),
+  // Operator rate for supplier values in US dollars, if the supplier states one.
+  eurPerUsd: z
+    .string()
+    .regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,18})?$/)
+    .nullable(),
+  items: z
+    .array(
+      z.strictObject({
+        module: OverviewModule,
+        rival: WebsiteDomain.optional(),
+        rows: z.int().nonnegative(),
+        maximumCents: z.int().nonnegative(),
+      }),
+    )
+    .max(20),
+})
+export type ProfilePrices = z.infer<typeof ProfilePrices>

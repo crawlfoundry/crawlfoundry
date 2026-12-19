@@ -659,10 +659,11 @@ await test('search improvements stay separate from verified technical fixes and 
     outcome: 'baseline',
     snapshot: baseline,
   }
+  // The seven-day report window ends yesterday, so the recheck lies inside it.
   const after = {
     ...before,
     evidenceId: randomUUID(),
-    checkedAt: readAt,
+    checkedAt: Date.parse('2026-03-07T23:00:00Z'),
     outcome: 'improved',
     snapshot: {
       ...baseline,

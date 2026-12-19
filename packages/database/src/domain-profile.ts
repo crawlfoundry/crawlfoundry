@@ -135,6 +135,27 @@ export async function documents(
   return z.array(Document).parse(result.rows)
 }
 
+// The first and last stored month (YYYY-MM) of a monthly history, or undefined.
+export async function months(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  module: 'history' | 'linkHistory',
+  market: string,
+  simulated: boolean,
+) {
+  const result = await tx.execute(
+    sql`SELECT first_month,last_month FROM data.domain_months(${s.site},${domain},${module},${market},${simulated})`,
+  )
+  const row = z
+    .object({ first_month: z.string().nullable(), last_month: z.string().nullable() })
+    .optional()
+    .parse(result.rows[0])
+  return row?.first_month && row.last_month
+    ? { first: row.first_month, last: row.last_month }
+    : undefined
+}
+
 const Stored = z.object({
   id: z.string(),
   kind: z.string(),

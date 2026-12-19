@@ -87,7 +87,8 @@ await test('only proven global links travel with the selected market, including 
     })
   })
   const picker = page.getByRole('combobox', { name: 'Link-Messstand' })
-  const query = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  // Real paths carry the view state in the query (ADR 0010).
+  const query = () => new URL(page.url()).searchParams
   async function austria() {
     await page.getByRole('button', { name: /^Markt auswählen/ }).click()
     await dialog.getByRole('combobox', { name: 'Suchmarkt' }).selectOption('AT')
@@ -114,16 +115,16 @@ await test('only proven global links travel with the selected market, including 
   assert.match(csv, /Weltweit/)
   assert.doesNotMatch(csv, /Berlin|mobile/)
 
+  // The domain overview opens for the linked domain in the chosen market and keeps the
+  // global list for the way back. Its own views are covered by the domain overview tests.
   await click('Domain-Übersicht · shop.example')
-  await visible('Backlinks öffnen')
-  const form = page.getByRole('main').getByRole('search')
-  for (const country of ['DE', 'AT']) {
-    await form.getByRole('combobox', { name: 'Markt', exact: true }).selectOption(country + '-de')
-    await form.getByRole('button', { name: 'Analysieren' }).click()
-    await page.waitForURL((url) => url.hash.includes('kwMarket=' + country))
-    await visible('Backlinks öffnen')
-    assert.equal(query().get('linkDoc'), saved.id)
-  }
+  await page.waitForURL((url) => url.pathname.endsWith('/domain'))
+  await visible('shop.example')
+  assert.equal(query().get('term'), 'shop.example')
+  assert.equal(query().get('kwMarket'), 'AT')
+  assert.equal(query().get('linkDoc'), saved.id)
+  await page.goBack()
+  await visible('1 von 1 Links')
   await click('Linktexte')
   await page.waitForURL(/report=anchor/)
   assert.equal(query().get('kwMarket'), 'AT')

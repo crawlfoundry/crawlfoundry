@@ -35,7 +35,8 @@ import {
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { Fault } from './fault.ts'
 import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
-import { previewMarket } from './market-orders.ts'
+import { previewMarket, storedMonths } from './market-orders.ts'
+import type { StoredMonths } from './market-plan.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
@@ -232,22 +233,34 @@ export function competitorAnalysisService(
       const q = PriceQuery.parse(input)
       return read(actor, id, AnalysisPrices, async (tx, s) => {
         const canBuy = (await settings.preferences(tx, s)).canManage
+        const selectionOf = (domain: string, report: MarketReport) => ({
+          kind: reportKind(report.type),
+          domain,
+          market: q.market,
+          from: q.from,
+          to: q.to,
+          page: 1,
+        })
+        // A monthly history only buys the months after the stored ones.
+        const months = new Map<string, StoredMonths | undefined>()
+        if (canBuy)
+          for (const domain of q.domains)
+            for (const type of ['history', 'linkHistory'] as const)
+              months.set(
+                type + ' ' + domain,
+                await storedMonths(
+                  tx,
+                  s,
+                  { selection: selectionOf(domain, { type }), report: { type } },
+                  supplier,
+                ),
+              )
         const preview = (domain: string, report: MarketReport) =>
           previewMarket(
             s,
-            {
-              selection: {
-                kind: reportKind(report.type),
-                domain,
-                market: q.market,
-                from: q.from,
-                to: q.to,
-                page: 1,
-              },
-              refresh: false,
-              report,
-            },
+            { selection: selectionOf(domain, report), refresh: false, report },
             supplier,
+            months.get(report.type + ' ' + domain),
           )
         const gaps = !canBuy
           ? []

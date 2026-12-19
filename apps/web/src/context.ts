@@ -79,6 +79,8 @@ export const searchSchema = z.object({
   // Competitor analysis: the view, the pair of a duel (path), the keyword comparison
   // and the metric of the history (ADR 0010).
   cpView: z.enum(['topics', 'keywords', 'duel']).optional().catch(undefined),
+  // The tab of the domain overview (path).
+  doTab: z.enum(['opportunities', 'rankings', 'market', 'history']).optional().catch(undefined),
   cpA: z.string().max(253).optional().catch(undefined),
   cpB: z.string().max(253).optional().catch(undefined),
   cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger']).optional().catch(undefined),

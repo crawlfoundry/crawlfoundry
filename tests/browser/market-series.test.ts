@@ -55,7 +55,7 @@ await test('domain schedules require separate consent, retain the cap and recove
   const firstAt = Math.floor((Date.now() + day) / 60000) * 60000
   await dialog.getByLabel('Erster Termin (UTC)').fill(new Date(firstAt).toISOString().slice(0, 16))
   await accept('Termine und Preis prüfen')
-  await dialog.getByText(/übersteigt den heute verfügbaren Betrag/).waitFor()
+  await dialog.getByText(/übersteigt das verbleibende Tages- oder Monatsbudget/).waitFor()
   const activate = dialog.getByRole('button', { name: 'Testzeitplan aktivieren' })
   assert.equal(await activate.count(), 0)
   await accept('Zurück')

@@ -56,7 +56,8 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   const created = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/work-packages'),
   )
-  await page.locator('.audit-receipt > summary').click()
+  // The overview leads to the most urgent finding and its affected pages.
+  await page.getByRole('button', { name: /Seitentitel fehlt.*Jetzt prüfen/ }).click()
   await page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ }).click()
   const task = WorkPackage.parse(await (await created).json())
   await visible('Manuell umgesetzt')
@@ -83,8 +84,11 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   await click('Wartet 1')
   await visible('Nachprüfung')
   assert.equal(await page.locator('.ac-runs tbody tr').count(), 1)
+  // The run opens by its number. Only the API still names it by its ID.
+  const openedSecond = page.waitForResponse((r) => r.url().includes(second) && r.ok())
   await click('Lauf öffnen')
-  await visible(second)
+  await openedSecond
+  assert.ok(!page.url().includes(second))
   await page.locator('main').getByRole('button', { name: 'Action Center', exact: true }).click()
   await visible('Wartet 1')
   assert.equal(await page.locator('.ac-runs tbody tr').count(), 1)
@@ -105,7 +109,7 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   await screens('action-impact')
   await page.locator('.ac-evidence').click()
   // The package appears by its number in the readable address.
-  await page.waitForURL(/\/actions\/packages\/\d+$/)
+  await page.waitForURL(/\/actions\/packages\/\d+(\?|$)/)
   assert.ok(!page.url().includes(task.packageId))
   await visible('Pflanzen im Sommer')
   await page.goBack()
@@ -116,21 +120,24 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   await log.getByRole('combobox', { name: 'Website filtern' }).selectOption(site.fixture.a)
   await log.getByRole('combobox', { name: 'Ereignisart' }).selectOption('audit')
   await log.getByText('2 von 2 Einträgen').waitFor()
-  await log.getByRole('button', { name: 'Nachprüfung angefordert · Erledigt' }).click()
-  await visible(second)
+  // Entries are links to their run or package.
+  const recheck = page.waitForResponse((r) => r.url().includes(second) && r.ok())
+  await log.getByRole('link', { name: 'Nachprüfung angefordert · Erledigt' }).click()
+  await recheck
   await click('Aktivität')
   await log.getByText('2 von 2 Einträgen').waitFor()
   assert.equal(await log.getByRole('combobox', { name: 'Website filtern' }).inputValue(), site.fixture.a)
   await log.getByRole('combobox', { name: 'Ereignisart' }).selectOption('work')
-  await log.getByRole('button', { name: 'Arbeitspaket angelegt' }).click()
+  await log.getByRole('link', { name: 'Arbeitspaket angelegt' }).click()
   await visible('Pflanzen im Sommer')
   await click('Aktivität')
   await log.getByText('2 von 2 Einträgen').waitFor()
   await log.getByRole('combobox', { name: 'Ereignisart' }).selectOption('all')
   await log.getByText('4 von 4 Einträgen').waitFor()
   await screens('organization-audits')
-  await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.locator('.audit-receipt > summary').click()
+  await page.goto(
+    site.origin + '/#/audit?site=' + site.fixture.a + '&ansicht=findings&rule=description_missing',
+  )
   await page.getByRole('button', { name: /Arbeitspaket anlegen · Meta-Beschreibung fehlt/ }).click()
   await click('Ablehnen')
   await accept('Abbrechen')
@@ -182,8 +189,11 @@ await test('Action Center separates the preview, decision, queued recheck and ac
   page.on('request', (req) => {
     if (req.url().includes('/workspaces/' + site.fixture.b + '/')) denied.push(req.url())
   })
+  // An old address of a website the reader cannot open falls back to the dashboard,
+  // like an unknown one, without asking that website for anything.
   await page.goto(secondSite)
-  await visible('This destination is unavailable')
+  await page.waitForURL((url) => url.pathname === '/')
+  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   assert.deepEqual(denied, [])
   assert.equal(await page.getByText('Example data · alpenrad.de', { exact: true }).count(), 0)
   assert.equal(await page.getByText('Pflanzen im Sommer').count(), 0)
@@ -192,7 +202,7 @@ await test('Action Center separates the preview, decision, queued recheck and ac
 
 await test('run history keeps the site, cursor and status across navigation', async () => {
   await using p = await product()
-  const { site, page, click, visible } = p
+  const { site, page, click } = p
   const { a, b, owner } = site.fixture
   const first = await startAudit(site.db, owner, a, crypto.randomUUID(), standard)
   for (let i = 0; i < 20; i++) await startAudit(site.db, owner, a, crypto.randomUUID(), standard)
@@ -210,8 +220,10 @@ await test('run history keeps the site, cursor and status across navigation', as
   const url = page.url()
   assert.match(url, /status=queued/)
   assert.match(url, /position=after/)
+  const opened = page.waitForResponse((r) => r.url().includes(first.operationId) && r.ok())
   await click('Lauf öffnen')
-  await visible(first.operationId)
+  await opened
+  assert.ok(!page.url().includes(first.operationId))
   await page.locator('main').getByRole('button', { name: 'Action Center', exact: true }).click()
   await rows.first().waitFor()
   assert.equal(await rows.count(), 1)

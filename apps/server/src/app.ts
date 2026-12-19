@@ -321,7 +321,7 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   app.route('/', backlinkRoutes(services, hub.supplier))
-  app.route('/', domainProfileRoutes(services))
+  app.route('/', domainProfileRoutes(services, hub.supplier))
   app.route(
     '/',
     documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),

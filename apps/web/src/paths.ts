@@ -83,6 +83,7 @@ export const pathTable = [
   '/o/$org/w/$ws/reports',
   '/o/$org/w/$ws/reports/$n',
   '/o/$org/w/$ws/domain',
+  '/o/$org/w/$ws/domain/$tab',
   '/o/$org/w/$ws/competitors',
   '/o/$org/w/$ws/competitors/$n',
   '/o/$org/w/$ws/competitors/duel/$a/$b',
@@ -173,6 +174,7 @@ const auditViews = words({
   vergleich: 'compare',
   history: 'history',
 })
+const domainTabs: readonly string[] = ['opportunities', 'rankings', 'market', 'history']
 const actionViews = words({ wirkung: 'impact', laeufe: 'runs', agenten: 'agents' })
 // Query names in English. Values keep their internal form.
 const queryNames = words({
@@ -453,9 +455,10 @@ function workspaceParts(
       return [...base, path]
     }
     case '/action': {
-      const view = actionViews.to(take('action'))
+      // A package keeps the view it was opened from in the query, so going back returns there.
       const work = object('task', 'package', [])
       if (work.length) return ['actions', 'packages', ...work]
+      const view = actionViews.to(take('action'))
       return view ? ['actions', view] : ['actions']
     }
     case '/keyword': {
@@ -521,8 +524,12 @@ function workspaceParts(
       const run = take('kwRun')
       return run && digits.test(run) ? ['keywords', 'r', run] : ['keywords']
     }
+    case '/domain': {
+      // A tab of the domain overview has its own address.
+      const tab = take('doTab')
+      return tab && domainTabs.includes(tab) ? ['domain', tab] : ['domain']
+    }
     case '/datenbank':
-    case '/domain':
     case '/ki/explorer':
     case '/ki/tracking':
       return workspaceAreas[route].split('/')
@@ -801,7 +808,10 @@ function workspaceRoute(
       search.url = d.slice(1)
       return '/content'
     case 'domain':
-      return a === undefined ? '/domain' : undefined
+      if (a === undefined) return '/domain'
+      if (b !== undefined || !domainTabs.includes(a)) return undefined
+      search.doTab = a
+      return '/domain'
     case 'competitors':
       if (a === 'duel') {
         if (!b || !c || d || !host.test(b) || !host.test(c)) return undefined

@@ -10,6 +10,8 @@ import {
   EntityQuery,
   ModulesQuery,
   ObservationQuery,
+  ProfilePriceQuery,
+  ProfilePrices,
   ProfileQuery,
   TimelineQuery,
 } from '@crawlfoundry/contracts/domain-profile'
@@ -42,6 +44,11 @@ export function domainProfileApi(session: string, { workspaceId, accessRevision 
       read(
         route.observations.$post({ param, json: ObservationQuery.parse(json) }, init(signal)),
         DomainObservations,
+      ),
+    prices: (json: ProfilePriceQuery, signal?: AbortSignal) =>
+      read(
+        route.prices.$post({ param, json: ProfilePriceQuery.parse(json) }, init(signal)),
+        ProfilePrices,
       ),
     modules: (json: ModulesQuery, signal?: AbortSignal) =>
       read(route.modules.$post({ param, json: ModulesQuery.parse(json) }, init(signal)), DomainModules),

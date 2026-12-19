@@ -10,7 +10,7 @@ Crawl Foundry is a self-hostable, multi-tenant SEO platform for agencies. Keep r
 - Search first. Load only relevant skills, references and MCP tools, when needed. Bound terminal output at the source with filters and line limits. Preserve exit codes and expand only around failures. Reuse current evidence.
 - Delegate substantial, isolated research to read-only subagents when available. Give each a distinct question and request concise findings with source locations. Avoid repeating their investigation.
 - Work in the current shared checkout. Preserve others' work, including overlapping edits. Parallel writes need disjoint ownership. No branches, worktrees, staging, commits, pushes, PRs or issue changes unless requested. Get approval for the actual diff before committing.
-- Require explicit approval for production changes, destructive operations, breaking public contracts and framework upgrades. Require approval for real purchases. Inspect the full deployment scope before pushing. Exclude unrelated work and report any push. Request maintainer review for permission, billing, protocol and migration changes.
+- Require explicit approval for production changes, destructive operations, breaking public contracts and framework upgrades. Require approval for real purchases of 0.10 EUR or more. Smaller single purchases need no question. Inspect the full deployment scope before pushing. Exclude unrelated work and report any push. Request maintainer review for permission, billing, protocol and migration changes.
 
 ## Resume after handoff or context compaction
 

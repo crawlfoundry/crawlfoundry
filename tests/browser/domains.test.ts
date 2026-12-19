@@ -24,28 +24,20 @@ await test('competitors stay separate from the example and compare actual readin
   const start = site.origin + '/#/domains?site=' + site.fixture.a
   const sample = 'Beispieldaten · alpenrad.de'
   const comparison = () => page.waitForRequest((request) => request.url().endsWith('/keywords/compare'))
-  const initial = comparison()
+  // The competitor analysis opens on the pool. A direct comparison opens with a domain.
   await page.goto(start)
-  await visible(sample)
+  await visible('Wettbewerber-Pool')
+  await screens('domains-start')
+  const initial = comparison()
+  await page.goto(start + '&term=unbekannt.example')
   assert.equal(
     ComparisonQuery.parse((await initial).postDataJSON()).since,
     // One month is 30 days up to yesterday.
     since(30),
   )
-  await screens('domains-start')
-  await page.getByRole('button', { name: /radhaus-lindner.de Händler/ }).click()
-  await dialog.getByText('e-bike leasing arbeitnehmer').waitFor()
-  await dialog.getByText('Position 6').waitFor()
-  await page.keyboard.press('Escape')
-  const input = page.getByRole('searchbox', { name: /Domain eingeben/ })
-  await input.fill('www.garten.example')
-  assert.ok(await page.getByRole('button', { name: 'Analysieren' }).isDisabled())
-  await input.fill('unbekannt.example')
-  await input.press('Enter')
   await visible('Keine passenden Suchergebnisse')
   assert.equal(await page.getByText(sample).count(), 0)
   assert.equal(requests.filter((v) => v.endsWith('/documents/save')).length, 0)
-  assert.ok(!page.url().includes('unbekannt.example'))
   const expanded = comparison()
   await click('Letzte 16 Monate prüfen')
   assert.equal(ComparisonQuery.parse((await expanded).postDataJSON()).since, since(480))
@@ -151,18 +143,18 @@ await test('competitors stay separate from the example and compare actual readin
     term: 'shop.example',
   }))
     assert.equal(context().get(key), value)
-  await main.getByRole('button', { name: 'Wettbewerbsanalyse', exact: true }).click()
+  // The way back to the comparison keeps the market. Links from the new domain overview
+  // belong to its own tests.
+  await page.goBack()
   await visible('garten.example im Vergleich mit shop.example')
   assert.equal(context().get('kwLocation'), 'Wien')
   assert.equal(context().get('period'), '7')
   await page.goto(start + '&term=shop.example&zeit=7')
   await click('Entwicklung')
   await visible('Noch keine vergleichbaren Messungen')
-  await page.goto(start)
+  await page.goto(start + '&term=shop.example')
   await page.reload()
-  await visible('Bei 2 Keywords gefunden')
   assert.equal(await page.getByText(sample).count(), 0)
-  await page.getByRole('button', { name: /shop.example Bei 2/ }).click()
   const rows = page.getByRole('table', { name: 'Positionen' })
   await rows.getByText('Rosen schneiden').waitFor()
   await rows.getByText('Nur Wettbewerber').waitFor()
@@ -320,16 +312,15 @@ await test('competitors stay separate from the example and compare actual readin
   await accept('Speichern')
   await dialog.waitFor({ state: 'hidden' })
   await visible('Gartencenter Süd')
-  await click('Zur Übersicht')
-  await input.fill('SHOP.EXAMPLE')
-  await click('Analysieren')
+  await page.goto(start + '&term=SHOP.EXAMPLE')
   await click('Wettbewerber speichern')
   await visible('Für diesen Markt hast du die Domain schon gespeichert.')
   assert.ok(await dialog.getByRole('button', { name: 'Speichern', exact: true }).isDisabled())
   await accept('Öffnen')
   await visible('Gartencenter Süd')
   await click('Zur Übersicht')
-  await click('shop.example · DE')
+  await page.waitForURL((url) => url.pathname.endsWith('/competitors'))
+  await page.goto(saved)
   await visible('Gartencenter Süd')
   const list = async (workspace: string) =>
     Index.parse(
@@ -392,7 +383,8 @@ await test('competitors stay separate from the example and compare actual readin
   assert.equal(requests.length, before)
   await click('Löschen')
   await accept('Löschen')
-  await visible('Noch keine Daten')
+  // Deleting returns to the competitor analysis.
+  await page.waitForURL((url) => url.pathname.endsWith('/competitors'))
   assert.equal((await list(site.fixture.a)).total, 0)
   p.clean()
 })

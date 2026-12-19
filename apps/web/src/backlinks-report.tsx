@@ -803,7 +803,8 @@ export function BacklinkReport({
                 linkDoc: search.linkDoc,
                 marketDoc: search.marketDoc,
               }
-            : { entry: search.entry }),
+            : // The website's own saved list keeps its view, not the entry.
+              { ansicht: path === '/backlinks' ? 'bestand' : undefined, entry: search.entry }),
         ...linkContext(search),
         linkScope: scope,
         url: search.url ? targetName(target) : undefined,

@@ -6,6 +6,7 @@ import { documentRemovalMessages } from './document-removal-messages.ts'
 import { marketReportMessages } from './market-report-messages.ts'
 import { marketLibraryMessages } from './market-library-messages.ts'
 import { domainOverviewMessages } from './domain-overview-messages.ts'
+import { domainViewMessages } from './domain-view-messages.ts'
 import { rankingMessages } from './ranking-messages.ts'
 import { rankingsMessages } from './rankings-messages.ts'
 import { areaMessages } from './area-messages.ts'
@@ -113,6 +114,7 @@ export const messages = {
   ...marketLibraryMessages,
   ...orderMessages,
   ...domainOverviewMessages,
+  ...domainViewMessages,
   ...marketSeriesMessages,
   ...rankingMessages,
   ...rankingsMessages,

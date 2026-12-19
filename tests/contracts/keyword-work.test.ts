@@ -308,16 +308,14 @@ await test('revocation after dispatch prevents delivery, accounting retains the 
   await using t = await orderFixture()
   const { site, db, add, offer, order, rates } = t
   const { org, owner } = site.fixture
+  // Purchases count against money budgets only (purchase_jobs.sql), a job limit never holds them.
   await db.query(
     `INSERT INTO billing.budget VALUES ($1,'organization',$2,'cents','daily',10),
     ($3,'organization',$2,'jobs','parallel',1),($4,'organization',$2,'jobs','lifetime',3)`,
     [randomUUID(), org, randomUUID(), randomUUID()],
   )
   const q = await offer(await add(['Pflanzenschnitt']))
-  const other = await offer(await add(['Flieder']))
   assert.equal((await order(q)).status, 202)
-  const declined = randomUUID()
-  await expectProblem(await order(other, declined), 429)
   const worker = await t.worker()
   const state = await processKeywordOrder(worker, message(q), {
     rates,
@@ -349,7 +347,7 @@ await test('revocation after dispatch prevents delivery, accounting retains the 
   )
   assert.deepEqual(totals.rows, [
     { period: 'daily', consumed: 0, reserved: 0 },
-    { period: 'lifetime', consumed: 1, reserved: 0 },
+    { period: 'lifetime', consumed: 0, reserved: 0 },
     { period: 'monthly', consumed: 0, reserved: 0 },
     { period: 'parallel', consumed: 0, reserved: 0 },
   ])

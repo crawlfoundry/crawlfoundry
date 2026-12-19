@@ -28,6 +28,8 @@ Ein Modul wird erst wieder gekauft, wenn seine gespeicherte Kopie zu alt ist:
 
 Eine frische Kopie von irgendeiner Website des Kunden beantwortet die Anfrage ohne neuen Kauf. Eine Aktualisierung am selben Tag liefert die an diesem Tag gekaufte Kopie. Beispiel: Wer die Backlinks einer Domain an einem Tag zweimal abruft, kauft einmal. Der zweite Abruf zeigt das erste Ergebnis und kostet nichts.
 
+Ein veralteter Monatsverlauf kauft nur die Monate nach dem neuesten gespeicherten Monat. Die Vorschau zeigt die kleinere Zahl an Monaten und den Preis vor der Zustimmung. Der Verlauf liest danach alle gespeicherten Monate zusammen, der neueste Abruf eines Monats gewinnt. Zwei Websites eines Kunden kaufen dasselbe Modul nie gleichzeitig: Solange ein Auftrag offen ist oder eine Kopie vom selben Tag besteht, wird ein zweiter Kauf abgelehnt oder übersprungen und kostet nichts.
+
 ## Organische Wettbewerber
 
 Organische Wettbewerber der eigenen Domain werden Vorschläge im Wettbewerber-Pool jeder Website des Kunden mit dieser Domain. Ein ausgeblendeter Host bleibt ausgeblendet. **Organische Wettbewerber** kann auch nur die Domains des Pools abfragen, höchstens zehn. Ein solcher gefilterter Abruf ist ein eigenes Modul und zählt nie als vollständige Liste.

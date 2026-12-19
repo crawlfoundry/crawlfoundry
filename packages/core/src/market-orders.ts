@@ -3,8 +3,10 @@ import { ownerOf } from '@crawlfoundry/contracts/documents'
 import { QuoteMarket, type MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { ConfirmMarket, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
+import { marketKey } from '@crawlfoundry/contracts/domain-profile'
 import {
   admissions,
+  domainProfile,
   modules,
   marketOrders as orders,
   settings,
@@ -15,7 +17,14 @@ import {
 } from '@crawlfoundry/database'
 import { digest, Fault, workspaceCommand, resolveScope } from './access.ts'
 import { moduleCommand } from './modules.ts'
-import { canVary, receiptKeys, terms, unavailable, validateMarketPlan } from './market-plan.ts'
+import {
+  canVary,
+  receiptKeys,
+  terms,
+  unavailable,
+  validateMarketPlan,
+  type StoredMonths,
+} from './market-plan.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 function current(s: Scope, selection: MarketSelection, source?: SupplierSource) {
@@ -53,9 +62,29 @@ export async function purchasing(
     ...(order && { order }),
   }
 }
+// The months a monthly history of the customer's profile already holds. A quote
+// then only buys the months after them (historyRows).
+export async function storedMonths(
+  tx: Tx,
+  s: Scope,
+  input: Pick<QuoteMarket, 'selection' | 'report'>,
+  supplier?: SupplierSource,
+): Promise<StoredMonths | undefined> {
+  const type = input.report?.type
+  if (type !== 'history' && type !== 'linkHistory') return undefined
+  const config = current(s, input.selection, supplier)
+  if (!config || !canVary(config)) return undefined
+  const market = type === 'linkHistory' ? 'global' : marketKey(input.selection.market)
+  return domainProfile.months(tx, s, input.selection.domain, type, market, config.simulated)
+}
 // The binding maximum and rows of one module as a fresh quote would state them,
 // without creating an offer. Undefined when nothing can be bought.
-export function previewMarket(s: Scope, input: QuoteMarket, supplier?: SupplierSource) {
+export function previewMarket(
+  s: Scope,
+  input: QuoteMarket,
+  supplier?: SupplierSource,
+  stored?: StoredMonths,
+) {
   const request = QuoteMarket.parse(input)
   const config = current(s, request.selection, supplier)
   const rate = config?.[request.selection.kind]
@@ -65,7 +94,7 @@ export function previewMarket(s: Scope, input: QuoteMarket, supplier?: SupplierS
   const limit = request.report ? reportRowLimit(request.report.type, rate.rows, day) : rate.rows
   const rows = request.rows === undefined || !canVary(config) ? undefined : Math.min(request.rows, limit)
   try {
-    const plan = terms({ ...request, rows }, config)
+    const plan = terms({ ...request, rows }, config, day, stored)
     return { rows: plan.rows, maximumCents: plan.maximumCents, direct: !!config.dataforseo }
   } catch {
     return undefined
@@ -83,7 +112,8 @@ export function quoteMarket(
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
     const config = current(s, request.selection, supplier)
     if (!config || unavailable(request.selection, config)) throw new Fault('unavailable')
-    const plan = terms(request, config)
+    const stored = await storedMonths(tx, s, request, supplier)
+    const plan = terms(request, config, undefined, stored)
     const offer = await orders.offer(tx, s, plan)
     if (offer === 'quotes_open') throw new Fault('quotes_open')
     if (!offer) throw new Fault('limit_reached')

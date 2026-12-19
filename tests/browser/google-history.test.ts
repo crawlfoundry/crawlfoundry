@@ -129,11 +129,9 @@ await test('a chosen period loads its Google report once, a query trend only on 
   // Navigation entries are links now.
   await page.getByRole('link', { name: 'Domain-Übersicht', exact: true }).first().click()
   await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
-  await visible('Alle Google-Daten')
-  await page
-    .getByRole('table', { name: 'Seiten mit den meisten Google-Klicks' })
-    .getByText(/garten.example/)
-    .waitFor()
+  // The overview draws the measured clicks beside the estimate and links to all Google data.
+  await visible('Gemessen und geschätzt')
+  await visible('Suchklicks')
   assert.equal(await periodPicker(page).selected(), 180)
   await screens('domain-overview')
   await click('Alle Google-Daten')

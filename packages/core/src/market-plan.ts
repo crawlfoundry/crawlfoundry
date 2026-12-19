@@ -70,11 +70,28 @@ export function standardRows(kind: MarketSelection['kind'], report?: MarketRepor
   return 100
 }
 
+// First and last month (YYYY-MM) a monthly history of the profile already holds.
+export type StoredMonths = { first: string; last: string }
+const monthIndex = (month: string) => {
+  const [year, number] = month.split('-').map(Number) as [number, number]
+  return year * 12 + number - 1
+}
+// A monthly history whose stored months reach back to the start of the wanted
+// window only buys the months after its newest one, at least the newest month
+// so a refresh renews it. Otherwise the whole window is bought.
+export function historyRows(rows: number, day: string, stored?: StoredMonths) {
+  if (!stored) return rows
+  const last = monthIndex(day.slice(0, 7)) - 1
+  if (monthIndex(stored.first) > last - rows + 1) return rows
+  return Math.max(1, Math.min(rows, last - monthIndex(stored.last)))
+}
+
 type Terms = Pick<QuoteMarket, 'selection' | 'refresh' | 'rows' | 'report'>
 export function terms(
   { selection, refresh, rows: requested, report }: Terms,
   c: MarketSupplier,
   day = new Date().toISOString().slice(0, 10),
+  stored?: StoredMonths,
 ) {
   const rate = c[selection.kind]
   if (!rate) throw new Fault('unavailable')
@@ -83,7 +100,10 @@ export function terms(
   const limit = report ? reportRowLimit(report.type, rate.rows, day) : rate.rows
   if (limit < 1) throw new Fault('unavailable')
   // A fixed gateway offer always orders its configured rows.
-  const rows = requested ?? (canVary(c) ? Math.min(limit, standardRows(selection.kind, report)) : limit)
+  const wanted =
+    requested ?? (canVary(c) ? Math.min(limit, standardRows(selection.kind, report)) : limit)
+  const monthly = report?.type === 'history' || report?.type === 'linkHistory'
+  const rows = monthly && canVary(c) ? historyRows(wanted, day, stored) : wanted
   if (rows > limit || (!canVary(c) && rows !== rate.rows)) throw new Fault('invalid_request')
   // The direct price follows the approved quantity. A simulation keeps its fixed ceiling.
   const price = c.dataforseo && marketPrice(selection.kind, rows, c.dataforseo.eurPerUsd, report?.type)

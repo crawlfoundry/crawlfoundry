@@ -313,6 +313,12 @@
 .bl2-down {
   color: var(--viz-down-text);
 }
+.bl2-scale {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 0 var(--pad);
+}
 .bl2-chart {
   display: flex;
   flex-direction: column;

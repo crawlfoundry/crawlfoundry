@@ -67,7 +67,9 @@ export function OverviewCards({ data }: { data: OverviewData }) {
   function show(area: Area) {
     const [, , route, tab] = areas[area]
     const report = area === 'audit' ? site.latest?.auditId : undefined
-    openSite(site, route, tab ? { tab } : report ? { report } : {})
+    // The backlinks tile shows the saved link list, so it opens that list.
+    const links: Search = area === 'backlinks' ? { ansicht: 'bestand' } : {}
+    openSite(site, route, tab ? { tab } : report ? { report } : links)
   }
   return (
     <div className="stack ov-board">

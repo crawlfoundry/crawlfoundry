@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
-import { periodPicker } from './period.ts'
 
 await test('keep link evidence independent of the domain date and scope comparison purchases to the chosen domain and market', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
@@ -60,32 +59,18 @@ await test('keep link evidence independent of the domain date and scope comparis
     [second, '3'],
   ])
   const query = () => new URL(page.url()).searchParams
+  // The saved snapshot and link stand open in the comparison of the competitor
+  // analysis. The domain overview reads the profile and pins no document.
   await page.goto(
     site.origin +
-      '/#/domain?site=' +
+      '/#/domains?site=' +
       site.fixture.a +
-      '&term=shop.example&ansicht=links&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=60&marketDoc=' +
+      '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=90&marketDoc=' +
       first +
       '&linkDoc=' +
       link,
   )
-  const range = periodPicker(page)
-  const tabs = page.getByRole('navigation', { name: 'Domain-Übersicht' })
-  await visible('Backlinks öffnen')
-  await range.choose(7)
-  await page.waitForURL(/(?:zeit|period)=7/)
-  await visible('Backlinks öffnen')
-  assert.equal(await page.getByRole('combobox', { name: 'Link-Messstand' }).inputValue(), link)
-  await tabs.getByRole('button', { name: 'Überblick' }).click()
-  await page
-    .getByRole('status')
-    .getByText(/Der Messstand ist für diese Domain/)
-    .waitFor()
-  await tabs.getByRole('button', { name: 'Backlinks' }).click()
-  await visible('Backlinks öffnen')
-  await range.choose(90)
   const main = page.getByRole('main')
-  await main.getByRole('button', { name: 'Wettbewerbsanalyse', exact: true }).click()
   await visible('Marktdaten für shop.example')
   assert.equal(query().get('linkDoc'), numbers.get(link))
   await main.getByRole('searchbox', { name: 'Weitere Domain vergleichen' }).fill('markt.example')

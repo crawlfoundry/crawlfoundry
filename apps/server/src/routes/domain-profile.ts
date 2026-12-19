@@ -11,19 +11,22 @@ import {
   EntityQuery,
   ModulesQuery,
   ObservationQuery,
+  ProfilePriceQuery,
+  ProfilePrices,
   ProfileQuery,
   TimelineQuery,
 } from '@crawlfoundry/contracts/domain-profile'
 import { Fault } from '@crawlfoundry/core'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
 // The enriching domain profile of the customer (docs/domain-profile.md): newest
 // figures, time series, merged lists, dated fetches and the newest module per
 // domain. Read-only, bodies only, for the signed-in app with its headers.
-export function domainProfileRoutes({ actor, db }: Services) {
-  const service = domainProfileService(db)
+export function domainProfileRoutes({ actor, db }: Services, supplier?: SupplierSource) {
+  const service = domainProfileService(db, supplier)
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/domain-profile')
@@ -86,6 +89,22 @@ export function domainProfileRoutes({ actor, db }: Services) {
           c,
           DomainObservations,
           await service.observations(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    // Binding maximum per module of the domain overview. Creates no offer.
+    .post(
+      '/prices',
+      validator('json', (raw) => input(ProfilePriceQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          ProfilePrices,
+          await service.prices(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             c.req.valid('json'),

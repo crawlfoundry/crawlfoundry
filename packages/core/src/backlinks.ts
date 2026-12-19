@@ -50,7 +50,8 @@ import {
   visitSource,
   type LinkEntry,
 } from './backlinks-merge.ts'
-import { previewMarket } from './market-orders.ts'
+import { previewMarket, storedMonths } from './market-orders.ts'
+import type { StoredMonths } from './market-plan.ts'
 import type { SupplierSource } from './providers/market-supplier.ts'
 
 // The backlink situation of a domain from its saved, dated link observations
@@ -360,51 +361,54 @@ function months(from: string, to: string) {
   return list
 }
 
+const emptyPoint = (date: string): BacklinkPoint => ({
+  date,
+  domains: null,
+  links: null,
+  authority: null,
+  newDomains: null,
+  lostDomains: null,
+  newLinks: null,
+  lostLinks: null,
+})
+
+// Adds the links and domains gained and lost per day or month to the points.
+function withChanges(data: Observations, points: BacklinkPoint[], byMonth: boolean) {
+  const changes = data.reports.linkChanges[0]
+  if (!changes) return points
+  const covered = coverage(changes)
+  const index = new Map(points.map((p, i) => [byMonth ? p.date.slice(0, 7) : p.date, i]))
+  for (const row of changes.report.rows) {
+    const i = index.get(byMonth ? row.date.slice(0, 7) : row.date)
+    const target = i === undefined ? undefined : points[i]
+    if (!target) continue
+    target.newLinks = (target.newLinks ?? 0) + row.newLinks
+    target.lostLinks = (target.lostLinks ?? 0) + row.lostLinks
+    if (row.newDomains !== undefined) target.newDomains = (target.newDomains ?? 0) + row.newDomains
+    if (row.lostDomains !== undefined) target.lostDomains = (target.lostDomains ?? 0) + row.lostDomains
+  }
+  // A covered day without a row had no change. A day or month the series does not
+  // cover completely stays unknown.
+  for (const p of points) {
+    if ((byMonth ? p.date.slice(0, 7) + '-01' : p.date) < covered) {
+      p.newLinks = p.lostLinks = p.newDomains = p.lostDomains = null
+    } else if (p.newLinks === null) {
+      p.newLinks = 0
+      p.lostLinks = 0
+    }
+  }
+  return points
+}
+
 function course({ data, window }: Read) {
   const daily = data.reports.linkDays[0]
-  const changes = data.reports.linkChanges[0]
-  const point = (date: string): BacklinkPoint => ({
-    date,
-    domains: null,
-    links: null,
-    authority: null,
-    newDomains: null,
-    lostDomains: null,
-    newLinks: null,
-    lostLinks: null,
-  })
-  const withChanges = (points: BacklinkPoint[], byMonth: boolean) => {
-    if (!changes) return points
-    const covered = coverage(changes)
-    const index = new Map(points.map((p, i) => [byMonth ? p.date.slice(0, 7) : p.date, i]))
-    for (const row of changes.report.rows) {
-      const i = index.get(byMonth ? row.date.slice(0, 7) : row.date)
-      const target = i === undefined ? undefined : points[i]
-      if (!target) continue
-      target.newLinks = (target.newLinks ?? 0) + row.newLinks
-      target.lostLinks = (target.lostLinks ?? 0) + row.lostLinks
-      if (row.newDomains !== undefined) target.newDomains = (target.newDomains ?? 0) + row.newDomains
-      if (row.lostDomains !== undefined) target.lostDomains = (target.lostDomains ?? 0) + row.lostDomains
-    }
-    // A covered day without a row had no change. A day or month the series does not
-    // cover completely stays unknown.
-    for (const p of points) {
-      if ((byMonth ? p.date.slice(0, 7) + '-01' : p.date) < covered) {
-        p.newLinks = p.lostLinks = p.newDomains = p.lostDomains = null
-      } else if (p.newLinks === null) {
-        p.newLinks = 0
-        p.lostLinks = 0
-      }
-    }
-    return points
-  }
   if (daily && coverage(daily) <= window.current.from) {
     const rows = new Map(daily.report.rows.map((row) => [row.date, row]))
     const fill = (from: string, to: string) =>
       days(from, to).map((date) => {
         const row = rows.get(date)
         return {
-          ...point(date),
+          ...emptyPoint(date),
           ...(row && {
             domains: row.domains ?? null,
             links: row.links,
@@ -415,10 +419,15 @@ function course({ data, window }: Read) {
     const previous = coverage(daily) <= window.previous.from
     return {
       unit: 'day' as const,
-      points: withChanges(fill(window.current.from, window.current.to), false),
-      previous: previous ? withChanges(fill(window.previous.from, window.previous.to), false) : [],
+      points: withChanges(data, fill(window.current.from, window.current.to), false),
+      previous: previous ? withChanges(data, fill(window.previous.from, window.previous.to), false) : [],
     }
   }
+  return monthly(data, window)
+}
+
+// The monthly course of a window from the link history, null without a known month.
+function monthly(data: Observations, window: Read['window']) {
   const history = data.reports.linkHistory[0]
   if (!history) return null
   const rows = new Map(history.report.rows.map((row) => [row.date, row]))
@@ -427,12 +436,12 @@ function course({ data, window }: Read) {
     months(shift(from, -31), to).map((date) => {
       const row = rows.get(date)
       return {
-        ...point(date),
+        ...emptyPoint(date),
         ...(row && { domains: row.domains ?? null, links: row.links, authority: authorityOf(row.rank) }),
       }
     })
-  const points = withChanges(fill(window.current.from, window.current.to), true)
-  const earlier = withChanges(fill(window.previous.from, window.previous.to), true)
+  const points = withChanges(data, fill(window.current.from, window.current.to), true)
+  const earlier = withChanges(data, fill(window.previous.from, window.previous.to), true)
   const known = (list: BacklinkPoint[]) => list.some((p) => p.links !== null)
   if (!known(points)) return null
   return {
@@ -440,6 +449,11 @@ function course({ data, window }: Read) {
     points,
     previous: known(earlier) && earlier.length === points.length ? earlier : [],
   }
+}
+
+// The twelve months up to the day read, offered beside a daily course.
+function twelveMonths({ data, at }: Read) {
+  return monthly(data, windowEnding(Date.parse(at) - dayMs, 365))
 }
 
 function insights(read: Read, upTo: string, growthFrom: BacklinkPoint[] | null): Insights {
@@ -711,6 +725,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
       previous: changesIn(changesDoc, window.previous.from, window.previous.to),
     },
     course: shape,
+    months: shape?.unit === 'day' ? twelveMonths(read) : null,
     score: score && {
       ...score,
       change: priorScore ? clamp(score.total - priorScore.total, -100, 100) : null,
@@ -1341,15 +1356,29 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           const { canManage } = await settings.preferences(tx, s)
           const day = today()
           let direct = false
+          const selectionOf = (target: string) => ({
+            kind: 'marketLinks' as const,
+            domain: target,
+            market,
+            from: day,
+            to: day,
+            page: 1,
+          })
+          // A link history only buys the months after the stored ones.
+          const rivals = domain === s.domain ? await rivalsOf(tx, s) : []
+          const months = new Map<string, StoredMonths | undefined>()
+          for (const target of [domain, ...rivals])
+            months.set(
+              target,
+              await storedMonths(
+                tx,
+                s,
+                { selection: selectionOf(target), report: { type: 'linkHistory' } },
+                supplier,
+              ),
+            )
           const part = (target: string, module: BacklinkModule, rows?: number): BacklinkPart[] => {
-            const selection = {
-              kind: 'marketLinks' as const,
-              domain: target,
-              market,
-              from: day,
-              to: day,
-              page: 1,
-            }
+            const selection = selectionOf(target)
             const price = previewMarket(
               s,
               {
@@ -1359,6 +1388,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
                 ...(rows !== undefined && { rows }),
               },
               supplier,
+              module === 'linkHistory' ? months.get(target) : undefined,
             )
             if (!price) return []
             direct ||= price.direct
@@ -1383,7 +1413,6 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           // Competitors by month, and on request daily with gained and lost.
           let detail: BacklinkPart[] = []
           if (domain === s.domain) {
-            const rivals = await rivalsOf(tx, s)
             groups.push(['rivals', rivals.flatMap((rival) => part(rival, 'linkHistory', historyMonths))])
             detail = rivals.flatMap((rival) => [
               ...part(rival, 'linkDays', seriesDays),

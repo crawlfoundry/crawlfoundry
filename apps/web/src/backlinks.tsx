@@ -245,7 +245,8 @@ function Sites({ target }: { target?: LinkTarget }) {
                 openSite(
                   selected,
                   '/backlinks',
-                  target ? { url: targetName(target), linkScope: target.scope } : {},
+                  // Saved data opens the website's own link list, not the entry.
+                  target ? { url: targetName(target), linkScope: target.scope } : { ansicht: 'bestand' },
                 )
             }}
           >
@@ -290,7 +291,12 @@ function Example({ target }: { target: LinkTarget }) {
             variant="ghost"
             icon="left"
             onClick={() =>
-              go(path, path === '/tools' || !site ? { tool: 'links' } : { site: site.workspaceId })
+              go(
+                path,
+                path === '/tools' || !site
+                  ? { tool: 'links' }
+                  : { site: site.workspaceId, ansicht: 'bestand' },
+              )
             }
           >
             {t('blBack')}
@@ -718,7 +724,11 @@ function WebsiteLinks() {
           <Notice
             icon="link"
             title={t('blAvailable', { domain: site.domain })}
-            action={<Button onClick={() => openSite(site, '/backlinks')}>{t('blOpen')}</Button>}
+            action={
+              <Button onClick={() => openSite(site, '/backlinks', { ansicht: 'bestand' })}>
+                {t('blOpen')}
+              </Button>
+            }
           />
         ) : (
           <ResultPanel<Stored | null> query={id === undefined ? latest : selected}>

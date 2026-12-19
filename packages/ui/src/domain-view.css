@@ -1,0 +1,870 @@
+/* Domain overview: a 12 column grid of equally tall cards per row, value
+   colours from the --viz rating tokens and charts that fill their card. */
+.dv-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+.dv-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: stretch;
+}
+.dv-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  overflow: clip;
+}
+.dv-card.c3 {
+  grid-column: span 3;
+}
+.dv-card.c4 {
+  grid-column: span 4;
+}
+.dv-card.c5 {
+  grid-column: span 5;
+}
+.dv-card.c6 {
+  grid-column: span 6;
+}
+.dv-card.c7 {
+  grid-column: span 7;
+}
+.dv-card.c8 {
+  grid-column: span 8;
+}
+.dv-card.c12 {
+  grid-column: span 12;
+}
+@media (max-width: 1100px) {
+  .dv-card.c3,
+  .dv-card.c4,
+  .dv-card.c5,
+  .dv-card.c6,
+  .dv-card.c7,
+  .dv-card.c8 {
+    grid-column: span 12;
+  }
+}
+.dv-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 3rem;
+  padding: 8px var(--pad) 0;
+}
+.dv-card-head h2 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.dv-card-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dv-card-tools .segment button {
+  font-size: 0.8rem;
+}
+.dv-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px var(--pad) var(--pad);
+}
+.dv-info {
+  display: inline-flex;
+  color: var(--sub);
+  cursor: help;
+}
+.dv-info svg {
+  width: 15px;
+  height: 15px;
+}
+.dv-renew {
+  font-size: 0.8rem;
+}
+.dv-quiet {
+  margin: auto 0;
+  color: var(--sub);
+  font-size: 0.88rem;
+}
+.dv-grow {
+  flex: 1;
+}
+
+/* Values: their colour is the rating, the change sits beside them. */
+.dv-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--fg);
+}
+.dv-num.big {
+  font-size: 1.6rem;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.dv-num.good {
+  color: var(--viz-good-text);
+}
+.dv-num.warn {
+  color: var(--viz-warn-text);
+}
+.dv-num.bad {
+  color: var(--viz-bad-text);
+}
+.dv-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dv-delta span {
+  font-size: 0.62rem;
+}
+.dv-delta.up {
+  color: var(--viz-up-text);
+}
+.dv-delta.down {
+  color: var(--viz-down-text);
+}
+.dv-delta.flat {
+  color: var(--viz-flat-text);
+}
+.dv-lead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dv-lead .sub {
+  font-size: 0.85rem;
+}
+.dv-legend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--sub);
+  font-size: 0.78rem;
+}
+.dv-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* Key figures of the hero card. */
+.dv-kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 1100px) {
+  .dv-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.dv-kpis .btn.dv-kpi {
+  display: grid;
+  justify-items: stretch;
+  align-content: start;
+  height: auto;
+  min-height: 0;
+  white-space: normal;
+  font-weight: inherit;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 4px);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.dv-kpis .btn.dv-kpi:hover {
+  border-color: var(--viz-outline);
+}
+.dv-kpis .btn.dv-kpi.on {
+  border-color: var(--viz-select);
+  box-shadow: inset 0 0 0 1px var(--viz-select);
+}
+.dv-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.8rem;
+  font-weight: 520;
+}
+.dv-kpi-value {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dv-spark {
+  display: block;
+  width: 100%;
+  height: 30px;
+}
+
+/* Charts. */
+.dv-fig {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.dv-fig svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+}
+.dv-grid {
+  stroke: var(--viz-grid);
+  stroke-width: 1;
+}
+.dv-cursor {
+  stroke: var(--viz-hover);
+  stroke-dasharray: 3 3;
+}
+.dv-tick,
+.dv-axis {
+  fill: var(--viz-axis-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.dv-axis {
+  font-weight: 560;
+}
+.dv-value {
+  fill: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dv-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dv-line.dashed {
+  stroke-dasharray: 5 4;
+}
+.dv-area {
+  opacity: 0.12;
+}
+circle.dv-dot {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.dv-zone {
+  opacity: 0.07;
+}
+.dv-zone-label {
+  fill: var(--sub);
+  font-size: 11px;
+  font-weight: 560;
+}
+.dv-bubble {
+  fill-opacity: 0.55;
+  stroke-width: 1.2;
+  cursor: pointer;
+  transition: fill-opacity 0.12s;
+}
+.dv-bubble.on,
+.dv-bubble:focus-visible {
+  fill-opacity: 0.9;
+  outline: none;
+}
+.dv-bubble.self {
+  fill-opacity: 0.9;
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.dv-bubble-label {
+  fill: var(--sub);
+  font-size: 11px;
+  pointer-events: none;
+}
+.dv-bubble-label.self {
+  fill: var(--fg);
+  font-weight: 650;
+}
+.dv-tip {
+  position: absolute;
+  margin-top: 4px;
+  z-index: 3;
+  display: grid;
+  gap: 3px;
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--viz-tip-bg);
+  color: var(--viz-tip-text);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 12%);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+.dv-tip.right {
+  margin-inline-start: 12px;
+}
+.dv-tip.left {
+  transform: translateX(calc(-100% - 12px));
+}
+.dv-tip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+}
+.dv-tip span b {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bars in lists and tables. */
+.dv-bars {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dv-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(40px, 1fr) auto minmax(3.2rem, auto);
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+}
+.dv-bars-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-bars-sub {
+  color: var(--sub);
+  font-size: 0.78rem;
+  text-align: end;
+  white-space: nowrap;
+}
+.dv-bars li .dv-num {
+  text-align: end;
+}
+.dv-meter {
+  display: block;
+  width: 100%;
+  height: 7px;
+}
+.dv-meter-track {
+  fill: var(--viz-neutral-soft);
+}
+.dv-stack {
+  display: block;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+}
+.dv-cellbar {
+  position: relative;
+  display: inline-flex;
+  justify-content: flex-end;
+  min-width: 5.5rem;
+  padding-inline-start: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.dv-diverge {
+  display: block;
+  width: 9rem;
+  height: 10px;
+}
+.dv-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-inline-end: 6px;
+  vertical-align: -1px;
+}
+.dv-swatch.line {
+  width: 14px;
+}
+.dv-legend .dv-swatch,
+.dv-kpi-label .dv-swatch,
+.dv-tip .dv-swatch {
+  margin: 0;
+}
+.dv-cellbar-fill {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  height: 4px;
+  max-width: calc(100% - 3.2rem);
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--viz-info);
+  opacity: 0.55;
+}
+.dv-ghost > span {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: var(--viz-neutral-soft);
+}
+.dv-stand-mark {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3px 0 0 -3px;
+}
+.dv-stand-mark span {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--viz-info);
+}
+.dv-axis-note {
+  display: flex;
+  justify-content: space-between;
+  color: var(--sub);
+  font-size: 0.76rem;
+}
+.dv-lead-bar {
+  display: block;
+  width: 9rem;
+}
+.dv-lead-bar .dv-stack {
+  height: 9px;
+}
+.dv-ring {
+  width: 76px;
+  height: 76px;
+  flex: none;
+}
+.dv-ring-track {
+  fill: none;
+  stroke: var(--viz-neutral-soft);
+  stroke-width: 6;
+}
+.dv-ring-value {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke: var(--viz-neutral);
+}
+.dv-ring.good .dv-ring-value {
+  stroke: var(--viz-good);
+}
+.dv-ring.warn .dv-ring-value {
+  stroke: var(--viz-warn);
+}
+.dv-ring.bad .dv-ring-value {
+  stroke: var(--viz-bad);
+}
+.dv-ring text {
+  font-size: 18px;
+  font-weight: 650;
+  fill: var(--fg);
+}
+.dv-ring.good text {
+  fill: var(--viz-good-text);
+}
+.dv-ring.warn text {
+  fill: var(--viz-warn-text);
+}
+.dv-ring.bad text {
+  fill: var(--viz-bad-text);
+}
+.dv-strip {
+  display: block;
+  width: 100%;
+  height: 18px;
+}
+.dv-strip-line {
+  stroke: var(--viz-grid);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.dv-strip-median {
+  stroke: var(--fg);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.dv-strip-dot {
+  fill: var(--viz-rival-1);
+  opacity: 0.7;
+}
+.dv-strip-self {
+  fill: var(--viz-self);
+  stroke: var(--surface);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Facts in two to four columns. */
+.dv-auth {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.dv-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+  margin: 0;
+}
+.dv-facts dt,
+.dv-grid-facts dt {
+  color: var(--sub);
+  font-size: 0.78rem;
+}
+.dv-facts dd,
+.dv-grid-facts dd {
+  margin: 2px 0 0;
+  font-size: 1.1rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.dv-grid-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 12px;
+  margin: auto 0;
+}
+.dv-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+@media (max-width: 1100px) {
+  .dv-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.dv-board-cell {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.dv-board-cell .sub {
+  overflow: hidden;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-rank {
+  color: var(--sub);
+  font-size: 0.82rem;
+  font-weight: 560;
+}
+
+/* Tables inside cards. */
+.dv-table {
+  margin: 0 calc(-1 * var(--pad));
+  overflow-x: auto;
+}
+.dv-table table {
+  width: 100%;
+  table-layout: auto;
+}
+.dv-table th,
+.dv-table th:first-child,
+.dv-table th:last-child {
+  width: auto;
+  white-space: nowrap;
+}
+.dv-table th:has(.check-control) {
+  width: 1%;
+}
+.dv-table td {
+  height: 42px;
+  padding-block: 6px;
+  overflow-wrap: normal;
+}
+.dv-table td.number {
+  white-space: nowrap;
+}
+.dv-table td:has(> .check-control),
+.dv-table th:has(.check-control) {
+  padding-inline-end: 0;
+}
+.dv-table th:first-child,
+.dv-table td:first-child {
+  padding-inline-start: var(--pad);
+}
+.dv-table th:last-child,
+.dv-table td:last-child {
+  padding-inline-end: var(--pad);
+}
+.dv-kw {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-mark {
+  color: var(--viz-domain-2);
+  font-size: 0.74rem;
+}
+.dv-pos {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.dv-url {
+  display: inline-block;
+  max-width: 20rem;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+a.dv-url:hover {
+  color: var(--teal);
+}
+.dv-intent {
+  white-space: nowrap;
+}
+.dv-serp {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.dv-row-tools {
+  display: inline-flex;
+  gap: 2px;
+}
+.dv-in-pool {
+  display: inline-flex;
+  color: var(--viz-good-text);
+}
+.dv-in-pool svg {
+  width: 16px;
+  height: 16px;
+}
+.dv-more {
+  display: flex;
+  justify-content: center;
+}
+
+/* A block without data keeps the height of its row. */
+.dv-missing .dv-card-body {
+  justify-content: space-between;
+  min-height: 12rem;
+}
+.dv-ghost {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  gap: 8%;
+  min-height: 5rem;
+  padding: 8px 4px 0;
+  opacity: 0.55;
+}
+.dv-ghost.wide {
+  gap: 3%;
+  height: 8rem;
+  flex: none;
+}
+.dv-missing-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dv-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 32px var(--pad);
+  text-align: center;
+}
+.dv-empty h2 {
+  margin: 0;
+}
+.dv-empty .dv-ghost {
+  width: min(42rem, 100%);
+}
+.dv-empty p {
+  max-width: 40rem;
+  margin: 0;
+}
+.dv-loading {
+  min-height: 60vh;
+}
+
+/* The data status at the end of the page. */
+.dv-stands {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 2px 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.dv-stands-title {
+  margin: 0;
+  color: var(--sub);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.dv-stands ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dv-stands li {
+  display: grid;
+  grid-template-columns: 10px 12rem minmax(0, 1fr) 7rem 10rem;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.84rem;
+}
+.dv-state {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--viz-unknown);
+}
+.dv-state.fresh {
+  background: var(--viz-good);
+}
+.dv-state.stale {
+  background: var(--viz-warn);
+}
+.dv-stand-line {
+  position: relative;
+  height: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.dv-stand-day {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.dv-stand-action {
+  text-align: end;
+}
+.dv-stand-action .dv-num {
+  font-weight: 520;
+  color: var(--sub);
+}
+.dv-stands > p {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+/* Dialogs. */
+.dv-buy,
+.dv-domain-form {
+  display: grid;
+  gap: 14px;
+}
+.dv-buy table {
+  width: 100%;
+}
+.dv-buy-have {
+  color: var(--sub);
+}
+.dv-buy-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.dv-switch {
+  display: flex;
+  justify-content: flex-start;
+}
+.dv-switch .segment button {
+  font-size: 0.8rem;
+}
+.dv-sub-title {
+  margin: 4px 0 0;
+  color: var(--sub);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.dv-buy table {
+  table-layout: auto;
+}
+.dv-buy th,
+.dv-buy td {
+  height: 40px;
+  padding-block: 6px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.dv-buy th:first-child,
+.dv-buy th:last-child {
+  width: auto;
+}
+.dv-switch .segment {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.dv-switch .segment button {
+  white-space: nowrap;
+}
+.dv-domain bdi {
+  display: inline-block;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.dv-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+.dv-stands ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 700px) {
+  /* Narrow screens drop the timeline and keep name, day and action. */
+  .dv-stands li {
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .dv-stand-line {
+    display: none;
+  }
+  .dv-stand-action {
+    grid-column: 2 / -1;
+    text-align: start;
+  }
+}
+.dv-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 2px 8px;
+  border-top: 1px solid var(--line);
+}

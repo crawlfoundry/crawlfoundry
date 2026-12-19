@@ -28,6 +28,8 @@ A module is bought again only when its saved copy is too old:
 
 A fresh copy from any website of the customer answers the request without a new purchase. A refresh on the same day returns the copy bought that day. Example: fetching the backlinks of a domain twice on one day buys once. The second fetch shows the first result and costs nothing.
 
+A stale monthly history buys only the months after the newest stored month. The preview shows the smaller number of months and the price before you agree. The history then reads all stored months together, the newest fetch of a month wins. Two websites of one customer never buy the same module at the same time: while one order is open or a copy from the same day exists, a second purchase is refused or skipped and charges nothing.
+
 ## Organic competitors
 
 Organic competitors of the own domain become suggestions in the competitor pool of every website of the customer with that domain. A dismissed host stays hidden. **Organic competitors** can also ask only for the domains of the pool, at most ten. Such a filtered fetch is a separate module and never counts as the full list.
