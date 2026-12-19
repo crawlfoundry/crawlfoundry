@@ -34,10 +34,23 @@ export const MarketReportType = z.enum([
 ])
 export type MarketReportType = z.infer<typeof MarketReportType>
 
+// A pool filter asks only for up to ten named domains, sorted and lowercase,
+// so the same filter always buys and reuses the same module.
+export const RivalFilter = z
+  .array(WebsiteDomain)
+  .min(1)
+  .max(10)
+  .refine((list) => list.every((domain, i) => i === 0 || domain > (list[i - 1] ?? '')))
 export const MarketReport = z
-  .strictObject({ type: MarketReportType, rival: WebsiteDomain.optional() })
+  .strictObject({
+    type: MarketReportType,
+    rival: WebsiteDomain.optional(),
+    domains: RivalFilter.optional(),
+  })
   .refine(
-    (report) => (report.type === 'gap' || report.type === 'linkGap') === (report.rival !== undefined),
+    (report) =>
+      (report.type === 'gap' || report.type === 'linkGap') === (report.rival !== undefined) &&
+      (report.domains === undefined || report.type === 'rivals'),
   )
 export type MarketReport = z.infer<typeof MarketReport>
 
@@ -105,7 +118,9 @@ export function domainReportScope(report: DomainReport, domain: string, day: str
     case 'pages':
       return report.rows.every((row) => belongsTo(new URL(row.url).hostname, domain))
     case 'rivals':
-      return report.rows.every((row) => row.domain !== domain)
+      return report.rows.every(
+        (row) => row.domain !== domain && (!report.domains || report.domains.includes(row.domain)),
+      )
     case 'gap':
       return (
         !belongsTo(report.rival, domain) &&

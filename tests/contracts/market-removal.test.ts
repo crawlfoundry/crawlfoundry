@@ -46,6 +46,12 @@ await test('deleting a purchased domain snapshot keeps the receipt, ends free re
   const editor = await featureClient(site, 'editor')
   const reader = await featureClient(site, 'reader')
   const other = await featureClient(site, 'other')
+  // A refresh on the same day returns that day's copy. This moves the stored copies to yesterday.
+  const yesterday = () =>
+    db.query(
+      "UPDATE data.domain_observation SET observed_day=to_char(observed_day::date-1,'YYYY-MM-DD') WHERE workspace_id=$1",
+      [a],
+    )
   const offer = async (refresh = false) =>
     MarketQuote.parse(await ok(await owner.call(quotePath, { selection, refresh })))
   const order = async (q: MarketQuote) => MarketOrder.parse(await ok(await owner.call(buy, consent(q))))
@@ -150,6 +156,8 @@ await test('deleting a purchased domain snapshot keeps the receipt, ends free re
   assert.deepEqual(await held(), reserved)
 
   // A refresh confirmed before the next deletion never brings that publication back on late delivery.
+  assert.equal((await offer(true)).maximumCents, 0)
+  await yesterday()
   const late = await offer(true)
   assert.equal(late.maximumCents, q.maximumCents)
   await order(late)
@@ -175,6 +183,7 @@ await test('deleting a purchased domain snapshot keeps the receipt, ends free re
   assert.equal(await listed(), 1)
 
   // Without a deletion, a paid refresh with identical data keeps reusing the existing publication.
+  await yesterday()
   const refresh = await offer(true)
   await order(refresh)
   await tick()

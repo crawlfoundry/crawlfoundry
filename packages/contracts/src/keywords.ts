@@ -354,6 +354,12 @@ export const Statistics = z
     trend: z
       .array(z.strictObject({ month: date.refine((d) => d.endsWith('-01')), volume: count }))
       .max(24),
+    // Result page types from the domain profile. Keyword research never measures them.
+    serpTypes: z
+      .array(SerpType)
+      .max(SerpType.options.length)
+      .refine((types) => new Set(types).size === types.length)
+      .optional(),
   })
   .refine((v) => Object.values(v).some((x) => (Array.isArray(x) ? x.length > 0 : x !== null)))
   .refine((v) => v.trend.every((p, i) => i === 0 || p.month > (v.trend[i - 1]?.month ?? '')))

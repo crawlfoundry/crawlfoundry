@@ -289,12 +289,15 @@ function sampleReport(
     case 'rivals':
       return {
         type: 'rivals',
-        rows: ['garden.example', 'plants.example', 'roses.example'].slice(0, rows).map((rival, i) => ({
-          domain: rival,
-          intersections: 9 - i * 3,
-          averagePosition: 4 + i * 3,
-          full: { organic: { keywords: 900 - i * 250, traffic: 3100 - i * 800, pos1: 20 - i * 5 } },
-        })),
+        ...(report.domains && { domains: report.domains }),
+        rows: (report.domains ?? ['garden.example', 'plants.example', 'roses.example'])
+          .slice(0, rows)
+          .map((rival, i) => ({
+            domain: rival,
+            intersections: 9 - i * 3,
+            averagePosition: 4 + i * 3,
+            full: { organic: { keywords: 900 - i * 250, traffic: 3100 - i * 800, pos1: 20 - i * 5 } },
+          })),
       }
     case 'gap':
       return {

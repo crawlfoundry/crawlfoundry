@@ -90,7 +90,7 @@ For purchased SEO data use [DataForSEO](docs/market-supplier.md) with a workspac
 Optional server configuration lives in the private `CrawlFoundry/developer` directory. Keep the files out of the repository. Restart the app after changes.
 
 - `google.json` takes the OAuth web client fields `clientId`, `clientSecret` and a boolean `testing`. The local callback is `http://127.0.0.1:3101/api/v1/google/callback`. In organization settings, authorize the account. Select the corresponding property on the website. Search Console and Analytics have separate permissions.
-- Use [domain overview](docs/domain-overview.md), the [operator catalogue](docs/market-library.md) and [backlinks](docs/backlinks.md) to inspect sources, changes and links.
+- Use [domain overview](docs/domain-overview.md), the [operator catalogue](docs/market-library.md) and [backlinks](docs/backlinks.md) to inspect sources, changes and links. The [domain profile](docs/domain-profile.md) merges every fetch of a domain per customer.
 - [Transfer a website](docs/site-transfer.md) and review access to approved HTML audits.
 - [Welcome credit tests](docs/welcome-gifts.md) document the inactive sample rule.
 - [Import market data](docs/market-import.md) for a domain or link comparison without starting a purchase.

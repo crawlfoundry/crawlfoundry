@@ -17,7 +17,7 @@ import { siteHostLimit } from './site-hosts.ts'
 import { SearchValue, Window } from './analytics.ts'
 import { DashboardSpan, PeriodBinding, SearchResult } from './monitoring.ts'
 import { PeriodSelection } from './sources.ts'
-import { Phrase, PublicPage } from './keywords.ts'
+import { Phrase, PublicPage, SerpType } from './keywords.ts'
 import { WebsiteDomain } from './settings.ts'
 
 export const Rule = z.enum([
@@ -1059,7 +1059,7 @@ export type ActionList = z.infer<typeof ActionList>
 // purchases anything. A follow-up reads a newer stored observation of the
 // same subject. A null position or URL records that the subject was no
 // longer found in that observation.
-export const DataSource = z.enum(['ranking', 'gap', 'link'])
+export const DataSource = z.enum(['ranking', 'gap', 'link', 'market', 'spam'])
 export type DataSource = z.infer<typeof DataSource>
 const rank = z.int().min(1).max(100)
 export const DataSnapshot = z.discriminatedUnion('source', [
@@ -1081,6 +1081,28 @@ export const DataSnapshot = z.discriminatedUnion('source', [
     source: z.literal('link'),
     url: PublicPage,
     status: z.int().min(100).max(599),
+    links: z.int().nonnegative(),
+  }),
+  // A keyword of the own domain profile: positions 4 to 10 (striking), page two,
+  // result page elements that push the top-ten result down (feature) or a
+  // linking strength below the result page average (authority, Page rank 0-1000).
+  z.strictObject({
+    source: z.literal('market'),
+    signal: z.enum(['striking', 'pageTwo', 'feature', 'authority']),
+    keyword: Phrase,
+    url: PublicPage.nullable(),
+    position: rank.nullable(),
+    volume: z.int().nonnegative().optional(),
+    traffic: z.int().nonnegative().optional(),
+    features: z.array(SerpType).max(12).optional(),
+    own: z.number().min(0).max(1000).optional(),
+    average: z.number().min(0).max(1000).optional(),
+  }),
+  // A referring domain with a supplier spam score of 60 or more (0-100).
+  z.strictObject({
+    source: z.literal('spam'),
+    domain: WebsiteDomain,
+    spam: z.int().min(0).max(100).nullable(),
     links: z.int().nonnegative(),
   }),
 ])

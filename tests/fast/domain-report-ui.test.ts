@@ -131,7 +131,12 @@ await test('a saved module opens only for the exact workspace, target, market, p
     }),
     null,
   )
-  assert.equal(reportBody(doc, workspaceId, doc.id, 'rivals', { ...scope, from: '2026-12-02' }), null)
+  // A module of the domain profile may predate the period while it is fresh.
+  assert.ok(reportBody(doc, workspaceId, doc.id, 'rivals', { ...scope, from: '2026-12-02' }))
+  assert.equal(
+    reportBody(doc, workspaceId, doc.id, 'rivals', { ...scope, from: '2027-01-02', to: '2027-01-05' }),
+    null,
+  )
   assert.equal(reportBody(doc, workspaceId, doc.id, 'rivals', { ...scope, to: '2026-11-30' }), null)
   const links = stored({ kind: 'linkReport', report: { type: 'linkTotals', rows: [{ links: 4 }] } })
   assert.ok(reportBody(links, workspaceId, links.id, 'linkTotals', scope))

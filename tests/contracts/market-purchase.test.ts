@@ -112,6 +112,12 @@ await test('market consent, reservations, recovery and settlement are scoped and
   const cached = await offer()
   assert.equal(cached.documentId, done.documentId)
   assert.equal(cached.maximumCents, 0)
+  // A refresh on the same day returns that day's copy. The stored copy is from yesterday here.
+  assert.equal((await offer(selection, true)).maximumCents, 0)
+  await db.query(
+    "UPDATE data.domain_observation SET observed_day=to_char(observed_day::date-1,'YYYY-MM-DD') WHERE workspace_id=$1",
+    [site.fixture.a],
+  )
   const refresh = await offer(selection, true)
   assert.equal(refresh.maximumCents, 17)
   assert.equal(refresh.availableCents, 988)

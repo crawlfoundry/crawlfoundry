@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import { documents, observations } from './domain-profile.ts'
 
 const Row = z.object({
   id: z.string(),
@@ -12,7 +13,8 @@ const Row = z.object({
 export type LinkDocument = z.infer<typeof Row>
 
 // The latest saved link observations of the given domains up to a day: per domain,
-// kind and module at most `per` of them, newest first. Each is one dated purchase.
+// module and rival at most `per` of them, newest first, from every website of the
+// customer through the domain profile. Each is one dated purchase.
 export async function linkDocuments(
   tx: Tx,
   s: Scope,
@@ -20,63 +22,62 @@ export async function linkDocuments(
   to: string,
   per: number,
 ) {
-  if (!domains.length) return []
-  const list = sql.join(
-    domains.map((domain) => sql`${domain}`),
-    sql`,`,
-  )
-  const result = await tx.execute(sql`SELECT id,kind,body,updated_at FROM (
-      SELECT id,kind,body,updated_at,row_number() OVER (
-        PARTITION BY body->>'domain',kind,coalesce(body#>>'{report,type}','')
-        ORDER BY body->>'date' DESC,updated_at DESC,id) AS rn
-      FROM data.document
-      WHERE workspace_id=${s.site} AND kind IN ('linkReport','marketLinks')
-        AND body->>'domain' IN (${list}) AND body->>'date'<=${to}) ranked
-    WHERE rn<=${per} ORDER BY body->>'date' DESC,updated_at DESC,id`)
-  return z.array(Row).parse(result.rows)
+  const rows = await documents(tx, s, domains, ['linkReport', 'marketLinks'], to, per)
+  return z.array(Row).parse(rows)
 }
+
+const linkModule = (module: string) =>
+  module === 'links' || module.startsWith('link') || module === 'anchors' || module === 'referrers'
 
 // Days with a saved link observation of one domain and the modules of each day.
 export async function linkDays(tx: Tx, s: Scope, domain: string) {
-  const result = await tx.execute(sql`SELECT body->>'date' AS date,
-      array_agg(DISTINCT coalesce(body#>>'{report,type}','links') ORDER BY coalesce(body#>>'{report,type}','links')) AS modules
-    FROM data.document
-    WHERE workspace_id=${s.site} AND kind IN ('linkReport','marketLinks') AND body->>'domain'=${domain}
-    GROUP BY body->>'date' ORDER BY body->>'date' DESC LIMIT 60`)
-  return z.array(z.object({ date: z.string(), modules: z.array(z.string()) })).parse(result.rows)
+  const days = new Map<string, Set<string>>()
+  for (const o of await observations(tx, s, domain, 2000)) {
+    if (o.erased || !linkModule(o.module)) continue
+    const set = days.get(o.observed_day) ?? new Set<string>()
+    set.add(o.module)
+    days.set(o.observed_day, set)
+  }
+  return [...days]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 60)
+    .map(([date, modules]) => ({ date, modules: [...modules].sort() }))
 }
 
-// Every saved fetch of the website: one per domain and day with its modules and
-// documents, newest first.
+// Every saved fetch of the customer's profiles: one state per domain and day with
+// its modules, documents and charged cents (null without the right to see amounts),
+// newest first. A repeated fetch of the same day is the same state.
 export async function linkStates(tx: Tx, s: Scope, limit: number) {
-  const result = await tx.execute(sql`SELECT body->>'domain' AS domain,body->>'date' AS date,
-      array_agg(DISTINCT coalesce(body#>>'{report,type}','links')) AS modules,
-      array_agg(id::text) AS ids,max(updated_at) AS at
-    FROM data.document
-    WHERE workspace_id=${s.site} AND kind IN ('linkReport','marketLinks') AND body->>'domain' IS NOT NULL
-    GROUP BY body->>'domain',body->>'date' ORDER BY body->>'date' DESC,max(updated_at) DESC LIMIT ${limit}`)
-  return z
-    .array(
-      z.object({
-        domain: z.string(),
-        date: z.string(),
-        modules: z.array(z.string()),
-        ids: z.array(z.string()),
-        at: z.coerce.number(),
-      }),
-    )
-    .parse(result.rows)
-}
-
-// Charged cents per delivered link document. Empty without the right to see amounts.
-export async function linkCharges(tx: Tx, s: Scope) {
-  const result = await tx.execute(
-    sql`SELECT document_id::text AS id,charged FROM data.link_charges(${s.site})`,
-  )
-  const rows = z.array(z.object({ id: z.string(), charged: z.coerce.number() })).parse(result.rows)
-  const sums = new Map<string, number>()
-  for (const row of rows) sums.set(row.id, (sums.get(row.id) ?? 0) + row.charged)
-  return sums
+  type State = {
+    domain: string
+    date: string
+    modules: Set<string>
+    ids: string[]
+    at: number
+    cents: number | null
+  }
+  const states = new Map<string, State>()
+  for (const o of await observations(tx, s, null, 2000)) {
+    if (o.erased || !linkModule(o.module)) continue
+    const key = o.domain + '\n' + o.observed_day
+    const state = states.get(key) ?? {
+      domain: o.domain,
+      date: o.observed_day,
+      modules: new Set<string>(),
+      ids: [],
+      at: 0,
+      cents: o.charged_cents === null ? null : 0,
+    }
+    state.modules.add(o.module)
+    if (o.document_id && o.own) state.ids.push(o.document_id)
+    state.at = Math.max(state.at, o.fetched_at)
+    if (state.cents !== null && o.charged_cents !== null) state.cents += o.charged_cents
+    states.set(key, state)
+  }
+  return [...states.values()]
+    .sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at)
+    .slice(0, limit)
+    .map((state) => ({ ...state, modules: [...state.modules] }))
 }
 
 // Deletes the saved documents of one fetch. Each needs the right to manage the website.

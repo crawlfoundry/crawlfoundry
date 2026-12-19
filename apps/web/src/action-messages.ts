@@ -166,6 +166,29 @@ export const actionMessages = {
   acSourceRanking: ['Ranking-Chance', 'Ranking opportunity'],
   acSourceGap: ['Keyword-Lücke', 'Keyword gap'],
   acSourceLink: ['Defektes Linkziel', 'Broken link target'],
+  acSourceMarket: ['Domain-Profil', 'Domain profile'],
+  acSourceSpam: ['Spam-Verdacht', 'Suspected spam'],
+  acSignalStriking: [
+    'Position {position}, knapp vor den Top 3. Seite stärken',
+    'Position {position}, close to the top three. Strengthen the page',
+  ],
+  acSignalPageTwo: [
+    'Position {position} auf Seite 2. Inhalt und interne Links ausbauen',
+    'Position {position} on page two. Expand content and internal links',
+  ],
+  acSignalFeature: [
+    'Gefährdeter Traffic: {traffic} Besuche, {count} Elemente stehen über dem Treffer',
+    'Traffic at risk: {traffic} visits, {count} elements sit above the result',
+  ],
+  acSignalAuthority: [
+    'Linkstärke {own} von 1.000, Ergebnisseite im Schnitt {average}. Links aufbauen',
+    'Link strength {own} of 1,000, result page average {average}. Build links',
+  ],
+  acDataSpam: [
+    'Spam-Wert {spam} von 100 · {links} Links. Prüfen und bei Bedarf entwerten',
+    'Spam score {spam} of 100 · {links} links. Review and disavow if needed',
+  ],
+  acDataSpamGone: ['Keine Links mehr von dieser Domain', 'No links left from this domain'],
   acDataPosition: ['Position {position}', 'Position {position}'],
   acDataRival: ['{rival} auf Position {position}', '{rival} at position {position}'],
   acDataStatus: ['HTTP {status} · {links} Links', 'HTTP {status} · {links} links'],

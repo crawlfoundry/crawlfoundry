@@ -41,7 +41,15 @@ function RunCard({ run }: { run: Operation }) {
 
 type Groups = ReturnType<typeof workPlan>
 type Source = 'audit' | 'search' | DataSource
-const sources = ['audit', 'search', 'ranking', 'gap', 'link'] as const satisfies Source[]
+const sources = [
+  'audit',
+  'search',
+  'ranking',
+  'market',
+  'gap',
+  'link',
+  'spam',
+] as const satisfies Source[]
 const filterLabel = { audit: 'acSourceAudit', search: 'acSearch', ...sourceLabel } as const
 
 function dataLane(task: DataWorkPackage): Lane {

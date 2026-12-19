@@ -1,0 +1,45 @@
+# Domain profile
+
+[Deutsch](de/domain-profil.md)
+
+Every purchased or imported market fetch of a domain enriches one profile. The profile belongs to the organization and the customer. All websites of the customer read and feed it. Other customers and other organizations never see it.
+
+## What a fetch keeps
+
+Each saved fetch stays a dated observation: module, market, day, source, number of rows, total, partial flag and, for people who manage the website, the charged amount. Nothing is overwritten. Search modules count per market, link modules come from the worldwide index.
+
+From the observations the profile derives three views:
+
+- **Newest figures.** Every figure shows its newest value with the day it was measured and the website that fetched it.
+- **Time series.** One value per day and figure. Monthly histories add one value per month, daily link series one per day.
+- **Merged lists.** Keywords, pages, organic competitors, keyword gaps, anchors, referring domains, linked pages and links each appear once with their first and last sighting. An entry is **lost** only when a complete list no longer contains it or the provider names a loss date. An entry missing from a partial list is **outside the latest sample**.
+
+## Freshness and reuse
+
+A module is bought again only when its saved copy is too old:
+
+| Module                           | Fresh for      |
+| -------------------------------- | -------------- |
+| Market modules of the own domain | 14 days        |
+| Market modules of other domains  | 30 days        |
+| Link modules                     | 7 days         |
+| Daily link series                | the same day   |
+| Monthly histories                | the same month |
+
+A fresh copy from any website of the customer answers the request without a new purchase. A refresh on the same day returns the copy bought that day. Example: fetching the backlinks of a domain twice on one day buys once. The second fetch shows the first result and costs nothing.
+
+## Organic competitors
+
+Organic competitors of the own domain become suggestions in the competitor pool of every website of the customer with that domain. A dismissed host stays hidden. **Organic competitors** can also ask only for the domains of the pool, at most ten. Such a filtered fetch is a separate module and never counts as the full list.
+
+## Where the profile shows up
+
+- **Backlinks** reads the link modules of the profile. **Earlier checks** are states of the profile, one per domain and day.
+- **Competitor analysis** reads the newest module per domain from the profile.
+- **Keyword database** fills empty volume, difficulty, intent and search page types from the profile with their day. Measured values always win.
+- **Dashboard** shows a **Domain profile** tile with the newest figures of the own domain and their day.
+- **Action center** suggests work from the profile: keywords on positions 4 to 10 and on page two, top-ten results pushed down by search page elements (traffic at risk), results whose link strength lies below the search page average, broken link targets and referring domains with a spam score of 60 or more.
+
+## Retention
+
+Figures and observations stay 36 months. Raw documents keep the ten newest per module and everything younger than six months. Older raw documents are removed. Their observation, figures and list entries stay. A document that still evidences work in the action center stays as well.

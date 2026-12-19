@@ -260,6 +260,11 @@ await test('direct market invoice, lost Live data and a late receipt never debit
   })
   assert.equal((await quote({ ...otherMarket, domain: 'another.example' })).documentId, null)
   assert.equal((await quote({ ...target, market: { ...target.market, market: 'AT' } })).documentId, null)
+  // A refresh on the same day returns that day's copy. This moves the stored copies to yesterday.
+  assert.equal((await quote(otherMarket, true)).documentId, complete.documentId)
+  await db.query(
+    "UPDATE data.domain_observation SET observed_day=to_char(observed_day::date-1,'YYYY-MM-DD')",
+  )
   assert.equal((await quote(otherMarket, true)).pricing?.externalUsd, '0.0258')
   assert.equal(purchases.length, 2)
   assert.equal(purchases[1]?.url, 'https://api.dataforseo.com/v3/backlinks/backlinks/live')

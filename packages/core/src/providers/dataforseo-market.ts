@@ -76,7 +76,7 @@ function moduleRequest(plan: MarketPlan, tag: string, day: string) {
     return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
   }
   if (kind !== 'domainSnapshot' || !isDomainReport(report.type)) throw new Error('Invalid module')
-  const params = domainReportParams(report.type, domain, plan.rows, day, report.rival)
+  const params = domainReportParams(report.type, domain, plan.rows, day, report.rival, report.domains)
   const scope = { location_code: locationCodes[market.market], language_code: market.language }
   const sent = { ...params.body, ...scope, tag }
   return { path, body: sent, matches: compare(metadata, sent, params.defaults, params.optional) }
@@ -158,7 +158,7 @@ function read(
     })
   }
   if (!isDomainReport(report.type)) throw new Error('Invalid module')
-  const value = readDomainReport(report.type, selection, result, day, rows, report.rival)
+  const value = readDomainReport(report.type, selection, result, day, rows, report.rival, report.domains)
   return DomainReportDelivery.parse({
     kind: 'domainReport',
     ...info,

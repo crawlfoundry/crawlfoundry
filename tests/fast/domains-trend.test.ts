@@ -178,5 +178,9 @@ await test('foreign workspaces, domains, markets and documents are rejected', ()
   assert.equal(historyRows(history([], { id, workspace: foreign }), workspaceId, id, scope), null)
   assert.equal(historyRows(doc, workspaceId, randomUUID(), scope), null)
   assert.equal(historyRows(history([], { id, domain: 'other.example' }), workspaceId, id, scope), null)
-  assert.equal(historyRows(doc, workspaceId, id, { ...scope, from: '2026-12-02' }), null)
+  // A monthly history stays fresh until the month changes.
+  assert.equal(
+    historyRows(doc, workspaceId, id, { ...scope, from: '2027-01-02', to: '2027-01-05' }),
+    null,
+  )
 })

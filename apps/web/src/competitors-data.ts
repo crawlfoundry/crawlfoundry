@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
-import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { sameMarket } from '@crawlfoundry/contracts/documents'
+import { AnyLinkReportDocument, DomainReportDocument } from '@crawlfoundry/contracts/market-reports'
 import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
 import type { AnyLinkReport, LinkReport } from '@crawlfoundry/contracts/link-report'
 import type { Market } from '@crawlfoundry/contracts/keywords'
@@ -13,7 +14,8 @@ import type { RankingFilter } from '@crawlfoundry/contracts/rankings'
 import { RequestError } from './api.ts'
 import { usePage, type Search } from './context.ts'
 import { competitorPoolApi } from './competitor-pool-api.ts'
-import { documentKind, reportBody, type ReportBody } from './market-report-data.ts'
+import { useProfileApi } from './domain-profile-api.ts'
+import { documentKind, type ReportBody } from './market-report-data.ts'
 import { periodOf, previousOf, type Range } from './period-range.ts'
 import { periodStep } from './period.ts'
 import { rankingsApi } from './rankings-api.ts'
@@ -156,30 +158,28 @@ const emptyFigures = (): Figures => ({
 export function marketWindow(period: { from: string }) {
   return { from: period.from, to: new Date().toISOString().slice(0, 10) }
 }
-// Newest saved module of a kind inside the window, or null.
-async function newestModule(
-  client: ReturnType<typeof usePage>['client'],
-  workspaceId: string,
-  type: AnalysisModule,
-  scope: { domain: string; market: Market; from: string; to: string },
-  signal: AbortSignal,
+// Saved modules of one domain from the domain profile of the customer: the
+// newest per module, from any website of the customer, keyword modules in the
+// selected market and link modules from the worldwide index.
+function profileBodies(
+  documents: { id: string; kind: string; body: unknown }[],
+  domain: string,
+  market: Market,
 ) {
-  const kind = documentKind(type)
-  if (kind === 'domainSnapshot') return null
-  const index = await client.browse({ kind, ...scope, page: 1, reportType: type }, signal)
-  if (index.workspaceId !== workspaceId) throw new RequestError('proxy')
-  const newest = index.items
-    .filter((item) => item.kind === kind && item.reportType === type)
-    .toSorted(
-      (x, y) =>
-        (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') || y.updatedAt - x.updatedAt,
-    )[0]
-  if (!newest) return null
-  const id = DocumentId.parse(newest.id)
-  const doc = await client.document(kind, id, signal)
-  const body = reportBody(doc, workspaceId, id, type, scope)
-  if (!body) throw new RequestError('proxy')
-  return body
+  const bodies: ReportBody[] = []
+  for (const doc of documents) {
+    const parsed =
+      doc.kind === 'domainReport'
+        ? DomainReportDocument.safeParse(doc.body)
+        : doc.kind === 'linkReport'
+          ? AnyLinkReportDocument.safeParse(doc.body)
+          : undefined
+    const body = parsed?.data
+    if (!body || body.domain !== domain) continue
+    if (body.kind === 'domainReport' && !sameMarket(body.market, market)) continue
+    bodies.push(body)
+  }
+  return bodies
 }
 
 export function useFigures(
@@ -189,24 +189,13 @@ export function useFigures(
   enabled = true,
   own?: string,
 ) {
-  const { client, site, generation } = usePage()
-  const { from, to } = marketWindow(period)
-  const owner = {
-    totals: 'keywords',
-    linkTotals: 'backlinks',
-    pages: 'keywords',
-    rivals: 'keywords',
-    history: 'keywords',
-    linkHistory: 'backlinks',
-  } as const
-  const jobs = domains.flatMap((domain) =>
-    [...reportModules, ...(domain === own ? (['rivals'] as const) : [])].map((type) => ({
-      domain,
-      type,
-    })),
-  )
+  const { site, generation } = usePage()
+  const api = useProfileApi()
+  const { to } = marketWindow(period)
+  const groups = ['keywords', 'backlinks'] as const
+  const jobs = domains.flatMap((domain) => groups.map((group) => ({ domain, group })))
   const results = useQueries({
-    queries: jobs.map(({ domain, type }) => ({
+    queries: jobs.map(({ domain, group }) => ({
       queryKey: [
         'competitor-figures',
         generation,
@@ -214,26 +203,39 @@ export function useFigures(
         site.accessRevision,
         domain,
         market,
-        type,
-        from,
+        group,
         to,
       ],
-      enabled: enabled && !!site.modules?.includes(owner[type]),
+      enabled: enabled && !!site.modules?.includes(group),
       retry: false,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        newestModule(client, site.workspaceId, type, { domain, market, from, to }, signal),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const answer = await api.modules({ domains: [domain], group, market }, signal)
+        if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+        return profileBodies(answer.documents, domain, market)
+      },
     })),
   })
   const figures = new Map<string, Figures>()
-  jobs.forEach(({ domain, type }, i) => {
+  jobs.forEach(({ domain }, i) => {
     const entry = figures.get(domain) ?? emptyFigures()
-    const body = results[i]?.data ?? null
-    if (type === 'totals' && body?.kind === 'domainReport') entry.totals = body
-    if (type === 'linkTotals' && body?.kind === 'linkReport') entry.links = body
-    if (type === 'pages' && body?.kind === 'domainReport') entry.pages = body
-    if (type === 'rivals' && body?.kind === 'domainReport') entry.rivals = body
-    if (type === 'history' && body?.kind === 'domainReport') entry.history = body
-    if (type === 'linkHistory' && body?.kind === 'linkReport') entry.linkHistory = body
+    for (const body of results[i]?.data ?? []) {
+      const type = body.report.type
+      if (body.kind === 'domainReport') {
+        if (type === 'totals') entry.totals ??= body
+        if (type === 'pages') entry.pages ??= body
+        if (type === 'history') entry.history ??= body
+        // The full list of organic competitors wins over a pool filter.
+        if (type === 'rivals' && domain === own) {
+          const filtered = 'domains' in body.report && body.report.domains !== undefined
+          const held = entry.rivals?.report
+          const heldFiltered = held && 'domains' in held && held.domains !== undefined
+          if (!entry.rivals || (heldFiltered && !filtered)) entry.rivals = body
+        }
+      } else {
+        if (type === 'linkTotals') entry.links ??= body
+        if (type === 'linkHistory') entry.linkHistory ??= body
+      }
+    }
     figures.set(domain, entry)
   })
   return {
@@ -341,7 +343,8 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
   period: { from: string },
   enabled = true,
 ) {
-  const { client, site, generation } = usePage()
+  const { site, generation } = usePage()
+  const api = useProfileApi()
   const { from, to } = marketWindow(period)
   const kind = documentKind(type)
   const query = useQuery({
@@ -359,25 +362,14 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
     enabled: enabled && !!domain && !!site.modules?.includes(type === 'gap' ? 'keywords' : 'backlinks'),
     retry: false,
     queryFn: async ({ signal }) => {
-      if (kind === 'domainSnapshot') return new Map<string, { date: string; report: GapReport<T> }>()
-      const index = await client.browse(
-        { kind, domain, market, from, to, page: 1, reportType: type },
+      const gaps = new Map<string, { date: string; report: GapReport<T> }>()
+      if (kind === 'domainSnapshot' || !domain) return gaps
+      const answer = await api.modules(
+        { domains: [domain], group: type === 'gap' ? 'keywords' : 'backlinks', market },
         signal,
       )
-      if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      const newest = index.items
-        .filter((item) => item.kind === kind && item.reportType === type)
-        .toSorted(
-          (x, y) =>
-            (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') || y.updatedAt - x.updatedAt,
-        )
-        .slice(0, 20)
-      const gaps = new Map<string, { date: string; report: GapReport<T> }>()
-      for (const item of newest) {
-        const id = DocumentId.parse(item.id)
-        const doc = await client.document(kind, id, signal)
-        const body = reportBody(doc, site.workspaceId, id, type, { domain: domain!, market, from, to })
-        if (!body) throw new RequestError('proxy')
+      if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+      for (const body of profileBodies(answer.documents, domain, market)) {
         const report = body.report
         if (report.type === type && 'rival' in report && !gaps.has(report.rival))
           gaps.set(report.rival, { date: body.date, report: report as GapReport<T> })

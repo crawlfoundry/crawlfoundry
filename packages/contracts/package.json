@@ -12,6 +12,7 @@
     "./market-reports": "./src/market-reports.ts",
     "./market-series": "./src/market-series.ts",
     "./domain-report": "./src/domain-report.ts",
+    "./domain-profile": "./src/domain-profile.ts",
     "./link-report": "./src/link-report.ts",
     "./audit-preferences": "./src/audit-preferences.ts",
     "./shared-reports": "./src/shared-reports.ts",

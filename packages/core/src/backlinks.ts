@@ -1166,7 +1166,6 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             (st) => st.date <= today(),
           )
           const { canManage } = await settings.preferences(tx, s)
-          const charges = canManage ? await backlinks.linkCharges(tx, s) : new Map<string, number>()
           const market = await marketOf(tx, s)
           const byDomain = group(states, (st) => st.domain)
           const figures = new Map<string, { domains: number | null; score: number | null }>()
@@ -1201,7 +1200,6 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             checks: states.map((st) => {
               const latest = !seen.has(st.domain)
               seen.add(st.domain)
-              const paid = st.ids.filter((doc) => charges.has(doc))
               const figure = figures.get(st.domain + '\n' + st.date)
               return {
                 domain: st.domain,
@@ -1211,10 +1209,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
                 sources: sourceOrder.filter((src) => st.modules.some((m) => sourceOf[m] === src)),
                 domains: figure?.domains ?? null,
                 score: figure?.score ?? null,
-                costCents:
-                  canManage && paid.length
-                    ? paid.reduce((n, doc) => n + (charges.get(doc) ?? 0), 0)
-                    : null,
+                costCents: canManage && st.cents ? st.cents : null,
               }
             }),
           }

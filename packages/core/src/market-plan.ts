@@ -16,7 +16,16 @@ function purchaseKey({ kind, domain, market }: MarketSelection, global: boolean,
   const scope = kind === 'marketLinks' && global ? 'global' : market
   return digest(
     JSON.stringify(
-      report ? [kind, domain, scope, report.type, report.rival ?? null] : [kind, domain, scope],
+      report
+        ? [
+            kind,
+            domain,
+            scope,
+            report.type,
+            report.rival ?? null,
+            ...(report.domains ? [report.domains] : []),
+          ]
+        : [kind, domain, scope],
     ),
   )
 }
@@ -57,6 +66,7 @@ export function standardRows(kind: MarketSelection['kind'], report?: MarketRepor
   if (!type) return kind === 'domainSnapshot' ? 500 : 100
   if (type === 'history' || type === 'linkHistory') return 12
   if (type === 'linkDays' || type === 'linkChanges') return 960
+  if (type === 'rivals' && report.domains) return report.domains.length
   return 100
 }
 

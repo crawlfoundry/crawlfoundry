@@ -32,6 +32,10 @@ export async function cleanup(db: Database) {
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT data.rank_maintain()`)
   })
+  // Domain profile retention: 36 months of figures, raw documents compacted (domain_profile.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT data.domain_maintain()`)
+  })
   // Release workspace locks before taking a payer and its beneficiary locks.
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT billing.expire_due_gifts()`)

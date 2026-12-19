@@ -69,13 +69,17 @@ export const DomainReport = z.discriminatedUnion('type', [
     type: z.literal('pages'),
     rows: z.array(DomainMetrics.safeExtend({ url })).max(1000),
   }),
-  z.strictObject({
-    type: z.literal('rivals'),
-    rows: z
-      .array(rival)
-      .max(1000)
-      .refine((rows) => new Set(rows.map((row) => row.domain)).size === rows.length),
-  }),
+  z
+    .strictObject({
+      type: z.literal('rivals'),
+      // Present when the purchase asked only for named domains of the pool.
+      domains: z.array(WebsiteDomain).min(1).max(10).optional(),
+      rows: z
+        .array(rival)
+        .max(1000)
+        .refine((rows) => new Set(rows.map((row) => row.domain)).size === rows.length),
+    })
+    .refine(({ domains, rows }) => !domains || rows.every((row) => domains.includes(row.domain))),
   z
     .strictObject({
       type: z.literal('gap'),

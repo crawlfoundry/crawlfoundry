@@ -18,6 +18,7 @@
     "./automation-schedule": "./src/automation-schedule.ts",
     "./rankings": "./src/rankings.ts",
     "./competitors": "./src/competitors.ts",
+    "./domain-profile": "./src/domain-profile.ts",
     "./backlinks": "./src/backlinks.ts"
   },
   "dependencies": {

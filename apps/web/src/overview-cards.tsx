@@ -5,6 +5,7 @@ import { usePage, type Route, type Search } from './context.ts'
 import type { Label, Locale } from './messages.ts'
 import { overviewTiles, type Area, type OverviewData } from './overview-data.ts'
 import { overviewMetrics, type Metric } from './overview-metrics.ts'
+import { ProfileTile } from './overview-profile.tsx'
 
 const areas = {
   monitoring: ['monitoring', 'ovAllVisitors', '/uebersicht', 'besucher'],
@@ -116,6 +117,7 @@ export function OverviewCards({ data }: { data: OverviewData }) {
             </section>
           )
         })}
+        {!data.sample && <ProfileTile />}
       </div>
     </div>
   )

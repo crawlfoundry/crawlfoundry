@@ -90,7 +90,7 @@ Für eingekaufte SEO-Daten verwenden wir [DataForSEO](../market-supplier.md#deut
 Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlFoundry/developer`. Halte die Dateien aus dem Repository heraus. Starte die Anwendung nach Änderungen neu.
 
 - `google.json` enthält `clientId`, `clientSecret` des OAuth-Webclients und `testing` als Wahrheitswert. Die lokale Rücksprungadresse lautet `http://127.0.0.1:3101/api/v1/google/callback`. Verbinde das Konto in den Organisationseinstellungen und wähle für die Website die passende Property. Search Console und Analytics verwenden getrennte Berechtigungen.
-- [Domain-Übersicht](domain-uebersicht.md), [freigegebene Marktdaten](marktkatalog.md) und [Backlinks](backlinks.md) zeigen Herkunft, Vergleichsstände und Einzelbelege.
+- [Domain-Übersicht](domain-uebersicht.md), [freigegebene Marktdaten](marktkatalog.md) und [Backlinks](backlinks.md) zeigen Herkunft, Vergleichsstände und Einzelbelege. Das [Domain-Profil](domain-profil.md) führt jeden Abruf einer Domain je Kunde zusammen.
 - [Website übertragen](../site-transfer.md) beschreibt den Zugriff auf ausdrücklich übernommene HTML-Prüfungen.
 - [Startguthaben im Test](welcome-gifts.md) dokumentiert die inaktive Testregel.
 - [Marktdaten importieren](marktimport.md) erklärt den Domain- und Linkvergleich ohne Einkauf.

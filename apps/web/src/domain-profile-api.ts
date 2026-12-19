@@ -1,0 +1,55 @@
+import { useMemo } from 'react'
+import { hc } from 'hono/client'
+import type { Site } from '@crawlfoundry/contracts/access'
+import {
+  DomainEntities,
+  DomainModules,
+  DomainObservations,
+  DomainProfileLatest,
+  DomainTimeline,
+  EntityQuery,
+  ModulesQuery,
+  ObservationQuery,
+  ProfileQuery,
+  TimelineQuery,
+} from '@crawlfoundry/contracts/domain-profile'
+import type { DomainProfileApi } from '@crawlfoundry/server/domain-profile'
+import { read } from './api.ts'
+import { usePage } from './context.ts'
+
+// Typed client of the enriching domain profile (docs/domain-profile.md).
+export function domainProfileApi(session: string, { workspaceId, accessRevision }: Site) {
+  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const route = hc<DomainProfileApi>('/', { headers }).api.v1.workspaces[':workspaceId'][
+    'domain-profile'
+  ]
+  const param = { workspaceId }
+  const init = (signal?: AbortSignal) => ({ init: { signal: signal ?? null } })
+  return {
+    latest: (json: ProfileQuery, signal?: AbortSignal) =>
+      read(
+        route.latest.$post({ param, json: ProfileQuery.parse(json) }, init(signal)),
+        DomainProfileLatest,
+      ),
+    timeline: (json: TimelineQuery, signal?: AbortSignal) =>
+      read(
+        route.timeline.$post({ param, json: TimelineQuery.parse(json) }, init(signal)),
+        DomainTimeline,
+      ),
+    entities: (json: EntityQuery, signal?: AbortSignal) =>
+      read(route.entities.$post({ param, json: EntityQuery.parse(json) }, init(signal)), DomainEntities),
+    observations: (json: ObservationQuery, signal?: AbortSignal) =>
+      read(
+        route.observations.$post({ param, json: ObservationQuery.parse(json) }, init(signal)),
+        DomainObservations,
+      ),
+    modules: (json: ModulesQuery, signal?: AbortSignal) =>
+      read(route.modules.$post({ param, json: ModulesQuery.parse(json) }, init(signal)), DomainModules),
+  }
+}
+
+export function useProfileApi() {
+  const { data, site } = usePage()
+  const session = data.identity.session
+  return useMemo(() => domainProfileApi(session, site), [session, site.workspaceId, site.accessRevision])
+}

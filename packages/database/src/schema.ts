@@ -2095,7 +2095,7 @@ export const dataEvidence = data
       }).onDelete('cascade'),
       check(
         'data_proof_bound',
-        sql`${t.source} in ('ranking','gap','link') and (${t.source}='ranking')=(${t.keywordId} is not null) and (${t.source}='ranking')=(${t.documentId} is null) and ${t.baseline}=(${t.outcome}='baseline') and ${t.outcome} in ('baseline','improved','unchanged','worse') and ${t.checkedAt} < ${t.expiresAt} and jsonb_typeof(${t.snapshot})='object' and ${t.snapshot}->>'source'=${t.source} and octet_length(${t.snapshot}::text)<=4096`,
+        sql`${t.source} in ('ranking','gap','link','market','spam') and (${t.source}='ranking')=(${t.keywordId} is not null) and (${t.source} in ('ranking','market','spam'))=(${t.documentId} is null) and ${t.baseline}=(${t.outcome}='baseline') and ${t.outcome} in ('baseline','improved','unchanged','worse') and ${t.checkedAt} < ${t.expiresAt} and jsonb_typeof(${t.snapshot})='object' and ${t.snapshot}->>'source'=${t.source} and octet_length(${t.snapshot}::text)<=4096`,
       ),
     ],
   )

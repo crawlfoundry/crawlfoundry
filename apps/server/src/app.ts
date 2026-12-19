@@ -34,6 +34,7 @@ import { keywordRoutes } from './routes/keywords.ts'
 import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
 import { rankingRoutes } from './routes/rankings.ts'
 import { competitorRoutes } from './routes/competitors.ts'
+import { domainProfileRoutes } from './routes/domain-profile.ts'
 import { backlinkRoutes } from './routes/backlinks.ts'
 import { keywordDiscoveryService, type DiscoveryDeps } from '@crawlfoundry/core'
 import { connectTestRoutes } from './routes/connect-test.ts'
@@ -320,6 +321,7 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   app.route('/', backlinkRoutes(services, hub.supplier))
+  app.route('/', domainProfileRoutes(services))
   app.route(
     '/',
     documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),

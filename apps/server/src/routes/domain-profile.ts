@@ -1,0 +1,113 @@
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { ApplyGlobalResponse } from 'hono/client'
+import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import {
+  DomainEntities,
+  DomainModules,
+  DomainObservations,
+  DomainProfileLatest,
+  DomainTimeline,
+  EntityQuery,
+  ModulesQuery,
+  ObservationQuery,
+  ProfileQuery,
+  TimelineQuery,
+} from '@crawlfoundry/contracts/domain-profile'
+import { Fault } from '@crawlfoundry/core'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import type { Services } from '../services.ts'
+import { input, respond, type FailureStatus } from '../transport.ts'
+
+// The enriching domain profile of the customer (docs/domain-profile.md): newest
+// figures, time series, merged lists, dated fetches and the newest module per
+// domain. Read-only, bodies only, for the signed-in app with its headers.
+export function domainProfileRoutes({ actor, db }: Services) {
+  const service = domainProfileService(db)
+  const site = (raw: string | undefined) => input(WorkspaceId, raw)
+  return new Hono()
+    .basePath('/api/v1/workspaces/:workspaceId/domain-profile')
+    .use('*', async (c, next) => {
+      if (new URL(c.req.url).search) throw new Fault('invalid_request')
+      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+        throw new Fault('forbidden')
+      await next()
+    })
+    .post(
+      '/latest',
+      validator('json', (raw) => input(ProfileQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DomainProfileLatest,
+          await service.latest(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/timeline',
+      validator('json', (raw) => input(TimelineQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DomainTimeline,
+          await service.timeline(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/entities',
+      validator('json', (raw) => input(EntityQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DomainEntities,
+          await service.entities(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/observations',
+      validator('json', (raw) => input(ObservationQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DomainObservations,
+          await service.observations(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/modules',
+      validator('json', (raw) => input(ModulesQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          DomainModules,
+          await service.modules(
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+}
+type Routes = ReturnType<typeof domainProfileRoutes>
+export type DomainProfileApi = ApplyGlobalResponse<Routes, { [S in FailureStatus]: { json: Problem } }>

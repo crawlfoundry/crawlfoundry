@@ -290,6 +290,9 @@ export const files = [
   'purchase_slots.sql',
   'purchase_jobs.sql',
   'market_failure.sql',
+  '0056_domain_evidence.sql',
+  'domain_profile.sql',
+  'domain_work.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

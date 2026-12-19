@@ -1,5 +1,6 @@
 import { ownerOf, sameMarket, type DocumentInfo, type Stored } from '@crawlfoundry/contracts/documents'
 import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
+import { isFresh } from '@crawlfoundry/contracts/domain-profile'
 import { rivalLimit, type Market } from '@crawlfoundry/contracts/keywords'
 import {
   isAnyLinkReport,
@@ -279,8 +280,9 @@ export function reportBody(
     body.kind !== documentKind(type) ||
     body.report.type !== type ||
     body.domain !== scope.domain ||
-    !sameMarket(body.market, scope.market) ||
-    body.date < scope.from ||
+    (body.kind === 'domainReport' && !sameMarket(body.market, scope.market)) ||
+    // A reused module of the domain profile may predate the period while it is fresh.
+    (body.date < scope.from && !isFresh(type, false, body.date, scope.to)) ||
     body.date > scope.to
   )
     return null

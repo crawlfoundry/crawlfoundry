@@ -272,8 +272,27 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
 }
 // The newest metrics per keyword: own readings first, gaps filled from keyword
 // research of the website in the same market and language (free, already paid
-// for there). Matches research by the folded phrase like rankings do.
+// for there), remaining gaps from the domain profile of the customer: volume,
+// difficulty, intent and result page types of a ranked or gap keyword. Matches
+// by the folded phrase like rankings do. Measured values are never replaced.
 function knownMetrics(s: Scope, ids: SQL) {
+  return sql`SELECT coalesce(x.keyword_id,mk.keyword_id) AS keyword_id,'metrics'::text AS kind,
+   coalesce(x.observed_at,mk.observed_at) AS observed_at,coalesce(x.source,'provider') AS source,
+   CASE WHEN mk.keyword_id IS NULL THEN x.value WHEN x.keyword_id IS NULL THEN mk.value
+     ELSE mk.value || jsonb_strip_nulls(x.value - 'trend') || jsonb_build_object('trend',
+       CASE WHEN jsonb_array_length(coalesce(x.value->'trend','[]'::jsonb))>0 THEN x.value->'trend'
+         ELSE coalesce(mk.value->'trend','[]'::jsonb) END)
+   END AS value
+  FROM (${measuredMetrics(s, ids)}) x
+  FULL JOIN (
+   SELECT keyword_id::uuid AS keyword_id,observed_at,
+     jsonb_build_object('volume',value->'volume','difficulty',value->'difficulty','competition',value->'competition',
+       'cpc',value->'cpc','intent',value->'intent','trend',coalesce(value->'trend','[]'::jsonb))
+     || CASE WHEN jsonb_typeof(value->'serpTypes')='array' THEN jsonb_build_object('serpTypes',value->'serpTypes') ELSE '{}'::jsonb END AS value
+   FROM data.domain_keyword_stats(${s.site},${ids})
+  ) mk ON mk.keyword_id=x.keyword_id`
+}
+function measuredMetrics(s: Scope, ids: SQL) {
   return sql`SELECT coalesce(o.keyword_id,r.keyword_id) AS keyword_id,'metrics'::text AS kind,
    CASE WHEN r.keyword_id IS NULL THEN o.observed_at WHEN o.keyword_id IS NULL THEN r.observed_at
      ELSE greatest(o.observed_at,r.observed_at) END AS observed_at,

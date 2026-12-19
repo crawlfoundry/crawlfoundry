@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DomainReport } from '@crawlfoundry/contracts/domain-report'
+import { MarketReport } from '@crawlfoundry/contracts/market-reports'
+import { standardRows } from '../../packages/core/src/market-plan.ts'
 import {
   domainReportParams,
   readDomainReport,
@@ -128,4 +130,30 @@ await test('organic gaps require a hit for the rival alone in the approved marke
   assert.throws(() => read({ second_domain_serp_element: hit }))
   assert.throws(() => read({ keyword_data: { ...keyword, language_code: 'fr' } }))
   assert.throws(() => read({ first_domain_serp_element: { ...hit, domain } }))
+})
+
+await test('a pool filter asks only for named rivals and binds the delivery to them', () => {
+  const pool = ['a-rival.example', rival] as const
+  const { body } = domainReportParams('rivals', domain, 2, day, undefined, pool)
+  assert.deepEqual(body.filters, ['domain', 'in', [...pool]])
+  assert.equal(body.limit, 2)
+  assert.ok(!('filters' in domainReportParams('rivals', domain, 2, day).body))
+  assert.throws(() => domainReportParams('pages', domain, 2, day, undefined, pool))
+  assert.throws(() => domainReportParams('rivals', domain, 2, day, undefined, [rival, 'a.example']))
+  const row = (name: string) => ({ ...scope, domain: name, intersections: 1 })
+  const read = (names: string[]) =>
+    readDomainReport('rivals', selection, result(names.map(row)), day, 2, undefined, pool)
+  assert.deepEqual(read([rival]).report, {
+    type: 'rivals',
+    domains: [...pool],
+    rows: [{ domain: rival, intersections: 1 }],
+  })
+  assert.throws(() => read(['stranger.example']))
+  assert.equal(standardRows('domainSnapshot', { type: 'rivals', domains: [...pool] }), 2)
+  assert.ok(MarketReport.safeParse({ type: 'rivals', domains: [...pool] }).success)
+  assert.ok(!MarketReport.safeParse({ type: 'rivals', domains: [rival, 'a.example'] }).success)
+  assert.ok(!MarketReport.safeParse({ type: 'pages', domains: [rival] }).success)
+  assert.deepEqual(MarketReport.parse({ type: 'rivals', domains: ['Other.example'] }).domains, [
+    'other.example',
+  ])
 })

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { DomainReport } from '@crawlfoundry/contracts/domain-report'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import { RivalFilter } from '@crawlfoundry/contracts/market-reports'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
 import { metrics, publicUrl } from './keyword-data-values.ts'
@@ -26,6 +27,7 @@ export function domainReportParams(
   rows: number,
   day: string,
   rival?: string,
+  domains?: readonly string[],
 ): { body: Fields; defaults: Fields; optional: Fields } {
   z.iso.date().parse(day)
   z.int()
@@ -34,6 +36,8 @@ export function domainReportParams(
     .parse(rows)
   if (WebsiteDomain.parse(domain) !== domain || (type !== 'gap' && rival !== undefined))
     throw new Error('Invalid domain report target')
+  if (domains !== undefined && (type !== 'rivals' || !RivalFilter.safeParse(domains).success))
+    throw new Error('Invalid rival filter')
 
   const target = { target: domain }
   const page = { limit: rows, offset: 0 }
@@ -78,8 +82,10 @@ export function domainReportParams(
       ? { historical_serp_mode: 'live' }
       : { max_rank_group: 100, exclude_top_domains: false }),
   }
+  // A pool filter asks only for the named domains of the competitor pool.
+  const filter = domains ? { filters: ['domain', 'in', [...domains]] } : {}
   return {
-    body: { ...target, limit: rows, ...defaults },
+    body: { ...target, limit: rows, ...defaults, ...filter },
     defaults,
     optional: { ...optional, filters: null, order_by: ['metrics.organic.count,desc'] },
   }
@@ -179,9 +185,10 @@ export function readDomainReport(
   day: string,
   limit: number,
   rival?: string,
+  domains?: readonly string[],
 ): { report: DomainReport; total?: number; partial: boolean } {
   const { domain, market, page: number, from, to, kind } = MarketSelection.parse(selection)
-  const { body } = domainReportParams(type, domain, limit, day, rival)
+  const { body } = domainReportParams(type, domain, limit, day, rival, domains)
   const data = result.parse(value)
   const items = data.items ?? []
   const total = data.total_count
@@ -228,7 +235,12 @@ export function readDomainReport(
   }
 
   function output(rows: unknown[], count = total) {
-    const report = DomainReport.parse({ type, rows, ...(rival && { rival }) })
+    const report = DomainReport.parse({
+      type,
+      rows,
+      ...(rival && { rival }),
+      ...(domains && { domains: [...domains] }),
+    })
     return { report, total: count, partial }
   }
 

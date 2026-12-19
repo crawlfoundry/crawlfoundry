@@ -11,6 +11,8 @@ export const sourceLabel = {
   ranking: 'acSourceRanking',
   gap: 'acSourceGap',
   link: 'acSourceLink',
+  market: 'acSourceMarket',
+  spam: 'acSourceSpam',
 } as const satisfies Record<DataSource, Label>
 const outcomeLabel = {
   open: 'open',
@@ -83,11 +85,40 @@ function Observation({ task }: { task: DataWorkPackage }) {
   const reading =
     value.source === 'link'
       ? t('acDataStatus', { status: value.status, links: value.links.toLocaleString(locale) })
-      : value.position === null
-        ? t('acDataGone')
-        : value.source === 'gap'
-          ? t('acDataRival', { rival: value.rival, position: value.position })
-          : t('acDataPosition', { position: value.position })
+      : value.source === 'spam'
+        ? value.spam === null || value.links === 0
+          ? t('acDataSpamGone')
+          : t('acDataSpam', { spam: value.spam, links: value.links.toLocaleString(locale) })
+        : value.position === null
+          ? t('acDataGone')
+          : value.source === 'gap'
+            ? t('acDataRival', { rival: value.rival, position: value.position })
+            : value.source === 'market'
+              ? marketReading(value, value.position)
+              : t('acDataPosition', { position: value.position })
+  function marketReading(
+    signal: Extract<DataWorkPackage['before'], { state: 'retained' }>['snapshot'] & {
+      source: 'market'
+    },
+    position: number,
+  ) {
+    switch (signal.signal) {
+      case 'striking':
+        return t('acSignalStriking', { position })
+      case 'pageTwo':
+        return t('acSignalPageTwo', { position })
+      case 'feature':
+        return t('acSignalFeature', {
+          traffic: (signal.traffic ?? 0).toLocaleString(locale),
+          count: signal.features?.length ?? 0,
+        })
+      case 'authority':
+        return t('acSignalAuthority', {
+          own: (signal.own ?? 0).toLocaleString(locale),
+          average: (signal.average ?? 0).toLocaleString(locale),
+        })
+    }
+  }
   return (
     <span className="sub">
       {reading} · {displayDate(item.checkedAt, locale)}
@@ -118,9 +149,17 @@ export function DataCard({ task }: { task: DataWorkPackage }) {
       {original && (
         <>
           <strong>
-            <bdi>{original.source === 'link' ? original.url : original.keyword}</bdi>
+            <bdi>
+              {original.source === 'link'
+                ? original.url
+                : original.source === 'spam'
+                  ? original.domain
+                  : original.keyword}
+            </bdi>
           </strong>
-          {original.source !== 'link' && original.url && <bdi className="url-path">{original.url}</bdi>}
+          {original.source !== 'link' && original.source !== 'spam' && original.url && (
+            <bdi className="url-path">{original.url}</bdi>
+          )}
         </>
       )}
       <Observation task={task} />

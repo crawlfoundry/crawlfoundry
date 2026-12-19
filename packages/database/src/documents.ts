@@ -25,6 +25,7 @@ import { areaProjection } from './area-measurements.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { supported as visibilityRuns } from './visibility-runs.ts'
+import { document as profileFind } from './domain-profile.ts'
 export { duplicateArea } from './area-measurements.ts'
 
 const info = {
@@ -155,8 +156,9 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
     .from(d)
     .where(and(eq(d.workspaceId, s.site), eq(d.kind, kind), eq(d.id, id)))
     .limit(1)
-  if (!row) return undefined
-  const stored = Stored.parse(row)
+  const shared = row ? undefined : await profileDocument(tx, s, kind, id)
+  if (!row && !shared) return undefined
+  const stored = Stored.parse(row ?? shared)
   if (stored.body.kind === 'domainSnapshot' || stored.body.kind === 'marketLinks')
     stored.snapshot = snapshotFields.parse(stored.body)
   if (stored.body.kind === 'domainReport' || stored.body.kind === 'linkReport') {
@@ -175,6 +177,29 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
     stored.note = { origin, reviewed, tags, category, chamber, validFrom, validUntil }
   }
   return stored
+}
+// Market documents are shared by every website of the customer through the
+// domain profile. A reused purchase of another website opens here as part of
+// this website's profile. It stays read-only, changes need its own website.
+const marketKinds: readonly Kind[] = ['domainSnapshot', 'domainReport', 'linkReport', 'marketLinks']
+async function profileDocument(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
+  if (!marketKinds.includes(kind)) return undefined
+  try {
+    const row = await tx.transaction((sp) => profileFind(sp, s, id, kind))
+    if (!row) return undefined
+    return {
+      id: row.id,
+      workspaceId: s.site,
+      kind: row.kind,
+      title: row.title,
+      version: row.version,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      body: row.body,
+    }
+  } catch {
+    return undefined
+  }
 }
 export async function save(tx: Tx, s: Scope, input: SaveDocument, hash: string) {
   const { id, version, body, title } = input

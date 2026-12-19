@@ -1,0 +1,432 @@
+// The enriching domain profile (domain_profile.sql, domain_work.sql,
+// docs/domain-profile.md): every saved market document becomes a dated
+// observation, figures and merged lists derive from them, every website of a
+// customer shares the profile and nobody else sees it, reuse follows the
+// freshness of the module, retention compacts raw documents only.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { createDataWork, library } from '@crawlfoundry/core'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { setup, type TestSystem } from '../setup.ts'
+
+const day = 86400000
+const date = (ago: number) => new Date(Date.now() - ago * day).toISOString().slice(0, 10)
+const market = { market: 'DE', language: 'de', device: 'desktop', location: null, engine: 'google' }
+// Foreign websites answer like missing ones.
+const denied = /^(forbidden|not_found)$/
+const code = async (run: () => Promise<unknown>) => {
+  try {
+    await run()
+    return 'ok'
+  } catch (error) {
+    return (error as { code?: string }).code ?? String(error)
+  }
+}
+
+async function save(
+  t: TestSystem,
+  workspace: string,
+  kind: string,
+  ago: number,
+  body: object,
+  fetched = Date.now() - ago * day,
+) {
+  const id = randomUUID()
+  await t.admin.query(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+     VALUES ($1,$2,$3,'Fixture',$4,$5,$6,$6)`,
+    [
+      workspace,
+      id,
+      kind,
+      JSON.stringify({ kind, date: date(ago), market, partial: false, source: 'Fixture', ...body }),
+      randomUUID().replaceAll('-', '').repeat(2),
+      fetched,
+    ],
+  )
+  return id
+}
+const hit = (position: number, url: string, extra: object = {}) => ({ position, url, ...extra })
+const stats = (volume: number) => ({
+  volume,
+  difficulty: 30,
+  competition: null,
+  cpc: null,
+  intent: 'informational',
+  trend: [],
+})
+const snapshot = (rows: object[], extra: object = {}) => ({
+  domain: 'garten.example',
+  origin: 'snapshot',
+  depth: 100,
+  total: rows.length,
+  rows,
+  ...extra,
+})
+const totals = (domain: string, keywords: number) => ({
+  domain,
+  delivery: 'purchase',
+  report: { type: 'totals', rows: [{ organic: { keywords, traffic: keywords * 3 } }] },
+})
+const referrers = (domain: string, rows: object[], extra: object = {}) => ({
+  domain,
+  delivery: 'purchase',
+  total: rows.length,
+  report: { type: 'referrers', rows },
+  ...extra,
+})
+const count = async (t: TestSystem, sql: string, values: unknown[] = []) =>
+  Number((await t.admin.query<{ n: unknown }>(sql, values)).rows[0]?.n)
+const metricsOf = (t: TestSystem, document: string) =>
+  count(
+    t,
+    `SELECT count(*) AS n FROM data.domain_metric m
+     JOIN data.domain_observation o ON o.id=m.observation_id WHERE o.document_id=$1`,
+    [document],
+  )
+
+await test('the domain profile enriches, shares within a customer and stays inside it', async (suite) => {
+  await using t = await setup()
+  const { a, b, c, org, customerA, owner, editor, reader, other } = t.fixture
+  const profile = domainProfileService(t.app)
+  const keywordsOf = (domain: string) => ({ domain, group: 'keywords' as const })
+  // Only the worker stores purchased reports. Simulate stored deliveries directly.
+  await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
+  // A second website of the same customer.
+  const a2 = randomUUID() as WorkspaceId
+  await t.admin.query(
+    `INSERT INTO app.workspace(id,organization_id,customer_id,domain) VALUES ($1,$2,$3,'garten-shop.example')`,
+    [a2, org, customerA],
+  )
+
+  await suite.test('each fetch is a dated observation with figures and merged lists', async () => {
+    await save(
+      t,
+      a,
+      'domainSnapshot',
+      3,
+      snapshot(
+        [
+          {
+            phrase: 'Rosen schneiden',
+            organic: [
+              hit(6, 'https://garten.example/rosen', {
+                absolute: 9,
+                authority: { name: 'Page rank', value: 100, max: 1000 },
+              }),
+            ],
+            stats: stats(1000),
+            traffic: 40,
+            serpTypes: ['featured_snippet', 'video'],
+            serpLinks: { links: 900, domains: 120, rank: 400 },
+          },
+          {
+            phrase: 'Rasen düngen',
+            organic: [hit(15, 'https://garten.example/rasen')],
+            stats: stats(500),
+          },
+        ],
+        { traffic: 40 },
+      ),
+    )
+    await save(t, a, 'domainReport', 3, totals('garten.example', 120))
+    assert.equal(await count(t, 'SELECT count(*) AS n FROM data.domain_profile'), 1)
+    assert.equal(await count(t, 'SELECT count(*) AS n FROM data.domain_observation'), 2)
+    const latest = await profile.latest(owner, a, keywordsOf('garten.example'))
+    const figure = latest.figures.find((f) => f.metric === 'organic.keywords')
+    assert.equal(figure?.value, 120)
+    assert.equal(figure?.day, date(3))
+    assert.equal(figure?.own, true)
+    assert.equal(latest.figures.find((f) => f.metric === 'ranked.traffic')?.value, 40)
+    const words = await profile.entities(owner, a, { domain: 'garten.example', kind: 'keyword' })
+    assert.equal(words.total, 2)
+    assert.ok(words.rows.every((row) => row.state === 'current' && row.firstSeen === date(3)))
+  })
+
+  await suite.test('every website of the customer feeds and reads the same profile', async () => {
+    await save(t, a2, 'domainReport', 1, totals('garten.example', 150))
+    await save(t, b, 'domainReport', 0, totals('garten.example', 999))
+    await save(t, c, 'domainReport', 0, totals('garten.example', 777))
+    // One profile per organization, customer and domain.
+    assert.equal(
+      await count(t, `SELECT count(*) AS n FROM data.domain_profile WHERE domain='garten.example'`),
+      3,
+    )
+    const own = await profile.latest(owner, a, keywordsOf('garten.example'))
+    const figure = own.figures.find((f) => f.metric === 'organic.keywords')
+    assert.equal(figure?.value, 150)
+    assert.equal(figure?.own, false)
+    const series = await profile.timeline(owner, a, {
+      ...keywordsOf('garten.example'),
+      metrics: ['organic.keywords'],
+    })
+    assert.deepEqual(
+      series.points.map((p) => p.value),
+      [120, 150],
+    )
+    // Customer B and the foreign organization keep their own profiles.
+    const valuesOf = async (actor: typeof owner, site: WorkspaceId) =>
+      (await profile.latest(actor, site, keywordsOf('garten.example'))).figures
+        .filter((f) => f.metric === 'organic.keywords')
+        .map((f) => f.value)
+    assert.deepEqual(await valuesOf(owner, b), [999])
+    assert.deepEqual(await valuesOf(other, c), [777])
+    assert.match(await code(() => valuesOf(other, a)), denied)
+    // Members limited to website a or customer A never read website b.
+    assert.match(await code(() => valuesOf(reader, b)), denied)
+    assert.match(await code(() => valuesOf(editor, b)), denied)
+    assert.deepEqual(await valuesOf(reader, a), [150])
+  })
+
+  await suite.test('lost needs a complete list, a partial one only leaves the sample', async () => {
+    const rows = [
+      { domain: 'one.example', links: 3 },
+      { domain: 'two.example', links: 1 },
+    ]
+    await save(t, a, 'linkReport', 5, referrers('rival.example', rows))
+    await save(
+      t,
+      a,
+      'linkReport',
+      4,
+      referrers('rival.example', rows.slice(0, 1), { partial: true, total: 2 }),
+    )
+    const listed = async () =>
+      (await profile.entities(owner, a2, { domain: 'rival.example', kind: 'referrer' })).rows
+    assert.deepEqual(
+      (await listed()).map((row) => [row.key, row.state]),
+      [
+        ['one.example', 'current'],
+        ['two.example', 'outside_latest_sample'],
+      ],
+    )
+    await save(t, a, 'linkReport', 2, referrers('rival.example', rows.slice(0, 1)))
+    const lost = (await listed()).find((row) => row.key === 'two.example')
+    assert.equal(lost?.state, 'lost')
+    assert.equal(lost?.lostDay, date(2))
+    assert.equal(lost?.firstSeen, date(5))
+    assert.equal(lost?.lastSeen, date(5))
+  })
+
+  await suite.test('erasing a document keeps the dated observation without its figures', async () => {
+    const id = await save(t, a, 'domainReport', 0, totals('erase.example', 5))
+    assert.equal(await metricsOf(t, id), 2)
+    await t.admin.query('DELETE FROM data.document WHERE workspace_id=$1 AND id=$2', [a, id])
+    assert.equal(
+      await count(
+        t,
+        'SELECT count(*) AS n FROM data.domain_observation WHERE document_id=$1 AND erased_at IS NOT NULL',
+        [id],
+      ),
+      1,
+    )
+    assert.equal(await metricsOf(t, id), 0)
+  })
+
+  await suite.test('the takeover is idempotent', async () => {
+    const before = await count(t, 'SELECT count(*) AS n FROM data.domain_entity')
+    assert.equal(await count(t, 'SELECT data.domain_backfill() AS n'), 0)
+    await t.admin.query('DELETE FROM data.domain_observation WHERE erased_at IS NULL')
+    await t.admin.query('DELETE FROM data.domain_entity')
+    assert.ok((await count(t, 'SELECT data.domain_backfill() AS n')) > 0)
+    assert.equal(await count(t, 'SELECT count(*) AS n FROM data.domain_entity'), before)
+    assert.equal(await count(t, 'SELECT data.domain_backfill() AS n'), 0)
+  })
+
+  await suite.test('reuse follows the freshness of the module across the customer', async () => {
+    const terms = (domain: string, extra: object = {}) =>
+      JSON.stringify({
+        selection: { kind: 'marketLinks', domain, market, from: date(0), to: date(0), page: 1 },
+        rows: 1,
+        ...extra,
+      })
+    const links = (domain: string) => ({
+      domain,
+      origin: 'snapshot',
+      links: [
+        {
+          from: 'https://one.example/',
+          to: 'https://' + domain + '/',
+          follow: null,
+          anchor: null,
+          first: null,
+          lost: null,
+        },
+      ],
+    })
+    const reuse = async (w: string, body: string) =>
+      (
+        await t.admin.query<{ id: string | null }>('SELECT jobs.reusable_market($1,$2::jsonb) AS id', [
+          w,
+          body,
+        ])
+      ).rows[0]?.id
+    const fresh = await save(t, a2, 'marketLinks', 3, links('links.example'))
+    // Another website of the customer reuses a fetch three days old.
+    assert.equal(await reuse(a, terms('links.example')), fresh)
+    // Another customer never does.
+    assert.equal(await reuse(b, terms('links.example')), null)
+    // A refresh on the same day returns that day's fetch instead of buying again.
+    assert.equal(await reuse(a, terms('links.example', { sameDay: true })), null)
+    const today = await save(t, a, 'marketLinks', 0, links('links.example'))
+    assert.equal(await reuse(a, terms('links.example', { sameDay: true })), today)
+    // Link modules stay fresh for seven days.
+    await save(t, a, 'marketLinks', 9, links('old.example'))
+    assert.equal(await reuse(a, terms('old.example')), null)
+  })
+
+  await suite.test('organic competitors become suggestions, rejected ones stay hidden', async () => {
+    const rivals = (domains: string[]) => ({
+      domain: 'garten.example',
+      delivery: 'purchase',
+      report: {
+        type: 'rivals',
+        rows: domains.map((domain, i) => ({ domain, intersections: 10 - i })),
+      },
+    })
+    const pool = async () =>
+      (
+        await t.admin.query<{ host: string; state: string }>(
+          'SELECT host,state FROM data.competitor WHERE workspace_id=$1 ORDER BY host',
+          [a],
+        )
+      ).rows
+    await save(t, a, 'domainReport', 1, rivals(['flora.example', 'beet.example']))
+    assert.deepEqual(await pool(), [
+      { host: 'beet.example', state: 'suggested' },
+      { host: 'flora.example', state: 'suggested' },
+    ])
+    await t.admin.query(
+      `UPDATE data.competitor SET state='hidden' WHERE workspace_id=$1 AND host='beet.example'`,
+      [a],
+    )
+    await save(t, a, 'domainReport', 0, rivals(['beet.example']))
+    assert.deepEqual(
+      (await pool()).find((row) => row.host === 'beet.example'),
+      { host: 'beet.example', state: 'hidden' },
+    )
+    // Never into another customer's pool.
+    assert.equal(
+      await count(t, 'SELECT count(*) AS n FROM data.competitor WHERE workspace_id=$1', [b]),
+      0,
+    )
+  })
+
+  await suite.test('keyword library fills gaps from the profile, measured values win', async () => {
+    const id = randomUUID()
+    await t.admin.query(
+      `INSERT INTO data.keyword(workspace_id,id,phrase,normalized,market,language,device,engine,location,source,tracked,lists,created_at,updated_at)
+       VALUES ($1,$2,'Rosen schneiden','rosen schneiden','DE','de','desktop','google','','manual',false,'{}',$3,$3)`,
+      [a, id, Date.now()],
+    )
+    const read = async () =>
+      (await library(t.app, owner, a, { page: 1, order: 'changed', desc: true })).items.find(
+        (row) => row.id === id,
+      )
+    let row = await read()
+    assert.equal(row?.metrics?.value.volume, 1000)
+    assert.deepEqual(row?.metrics?.value.serpTypes, ['featured_snippet', 'video'])
+    await t.admin.query(
+      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value)
+       VALUES ($1,$2,'metrics',$3,'manual',$4)`,
+      [
+        a,
+        id,
+        Date.now(),
+        JSON.stringify({
+          volume: 70,
+          difficulty: null,
+          competition: null,
+          cpc: null,
+          intent: null,
+          trend: [],
+        }),
+      ],
+    )
+    row = await read()
+    assert.equal(row?.metrics?.value.volume, 70)
+    assert.equal(row?.metrics?.value.difficulty, 30)
+  })
+
+  await suite.test('the action center reads market signals and spam from the profile', async () => {
+    await save(
+      t,
+      a,
+      'linkReport',
+      1,
+      referrers('garten.example', [
+        { domain: 'spam.example', links: 40, spam: 80 },
+        { domain: 'fine.example', links: 2, spam: 5 },
+      ]),
+    )
+    const run = await createDataWork(t.app, owner, a, {})
+    const snapshots = run.packages.flatMap((task) =>
+      task.before.state === 'retained' ? [task.before.snapshot] : [],
+    )
+    const signals = snapshots.flatMap((s) => (s.source === 'market' ? [[s.signal, s.position]] : []))
+    assert.deepEqual(
+      signals.toSorted((x, y) => String(x[0]).localeCompare(String(y[0]))),
+      [
+        ['authority', 6],
+        ['feature', 6],
+        ['pageTwo', 15],
+        ['striking', 6],
+      ],
+    )
+    assert.deepEqual(
+      snapshots.flatMap((s) => (s.source === 'spam' ? [s.domain] : [])),
+      ['spam.example'],
+    )
+    // A second run adds nothing.
+    assert.equal((await createDataWork(t.app, owner, a, {})).created, 0)
+  })
+
+  await suite.test('a website moving to another customer takes its fetches along', async () => {
+    const { customerB } = t.fixture
+    // The transfer itself is covered by site-transfer tests. Only the move matters here.
+    await t.admin.query('ALTER TABLE app.workspace DISABLE TRIGGER bound_history')
+    await t.admin.query('UPDATE app.workspace SET customer_id=$1 WHERE id=$2', [customerB, a2])
+    await t.admin.query('ALTER TABLE app.workspace ENABLE TRIGGER bound_history')
+    const valuesOf = async (site: WorkspaceId) =>
+      (await profile.latest(owner, site, keywordsOf('garten.example'))).figures
+        .filter((f) => f.metric === 'organic.keywords')
+        .map((f) => f.value)
+    assert.deepEqual(await valuesOf(a), [120])
+    assert.deepEqual(await valuesOf(b), [999])
+    const series = await profile.timeline(owner, b, {
+      ...keywordsOf('garten.example'),
+      metrics: ['organic.keywords'],
+    })
+    assert.deepEqual(series.points.map((p) => p.value).toSorted(), [150, 999])
+  })
+
+  await suite.test('retention compacts old raw documents and keeps their figures', async () => {
+    const old = Date.now() - 200 * day
+    for (let i = 0; i < 12; i++)
+      await save(t, a, 'domainReport', 200 + i, totals('archive.example', 10 + i), old - i * day)
+    assert.equal(await count(t, 'SELECT data.domain_maintain() AS n'), 2)
+    assert.equal(
+      await count(
+        t,
+        `SELECT count(*) AS n FROM data.document WHERE workspace_id=$1 AND body->>'domain'='archive.example'`,
+        [a],
+      ),
+      10,
+    )
+    assert.equal(
+      await count(
+        t,
+        `SELECT count(*) AS n FROM data.domain_metric m JOIN data.domain_profile p ON p.id=m.profile_id
+         WHERE p.domain='archive.example' AND m.metric='organic.keywords'`,
+      ),
+      12,
+    )
+    const seen = await profile.observations(owner, a, {
+      domain: 'archive.example',
+      group: 'keywords',
+    })
+    assert.equal(seen.observations.filter((o) => o.compacted && o.documentId === null).length, 2)
+  })
+})
