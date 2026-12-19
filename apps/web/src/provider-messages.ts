@@ -79,7 +79,7 @@ export const providerMessages = {
   prvDomains: ['Domainanalyse und Wettbewerb', 'Domain analysis and competition'],
   prvLinks: ['Backlinks', 'Backlinks'],
   prvAiSearch: ['Google AI Overview und AI Mode', 'Google AI Overview and AI Mode'],
-  prvRows: ['Zeilen je Abruf (1 bis 100)', 'Rows per request (1 to 100)'],
+  prvRows: ['Höchstzahl der Zeilen je Abruf (1 bis 1000)', 'Maximum rows per request (1 to 1,000)'],
   prvDayLimit: ['Tageslimit in Euro', 'Daily limit in euros'],
   prvMonthLimit: ['Monatslimit in Euro', 'Monthly limit in euros'],
   prvLimitHint: [

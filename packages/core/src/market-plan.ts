@@ -48,6 +48,18 @@ export function canVary(c: MarketSupplier) {
   return !!c.dataforseo || c.simulated
 }
 
+// Default quantity of an order below the operator cap. Organic ranked keywords
+// feed the domain overview and competition, so they default to 500 keywords.
+// History covers twelve months. Daily series cover the longest period and the
+// one before it. Other lists keep their earlier standard of 100 rows.
+export function standardRows(kind: MarketSelection['kind'], report?: MarketReport) {
+  const type = report?.type
+  if (!type) return kind === 'domainSnapshot' ? 500 : 100
+  if (type === 'history' || type === 'linkHistory') return 12
+  if (type === 'linkDays' || type === 'linkChanges') return 960
+  return 100
+}
+
 type Terms = Pick<QuoteMarket, 'selection' | 'refresh' | 'rows' | 'report'>
 export function terms(
   { selection, refresh, rows: requested, report }: Terms,
@@ -60,10 +72,8 @@ export function terms(
   if (report && !canVary(c)) throw new Fault('unavailable')
   const limit = report ? reportRowLimit(report.type, rate.rows, day) : rate.rows
   if (limit < 1) throw new Fault('unavailable')
-  const history = report?.type === 'history' || report?.type === 'linkHistory'
-  // Daily series cover the longest period and the one before it by default.
-  const daily = report?.type === 'linkDays' || report?.type === 'linkChanges'
-  const rows = requested ?? (history ? Math.min(limit, 12) : daily ? Math.min(limit, 960) : limit)
+  // A fixed gateway offer always orders its configured rows.
+  const rows = requested ?? (canVary(c) ? Math.min(limit, standardRows(selection.kind, report)) : limit)
   if (rows > limit || (!canVary(c) && rows !== rate.rows)) throw new Fault('invalid_request')
   // The direct price follows the approved quantity. A simulation keeps its fixed ceiling.
   const price = c.dataforseo && marketPrice(selection.kind, rows, c.dataforseo.eurPerUsd, report?.type)

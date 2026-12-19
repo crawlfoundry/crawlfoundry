@@ -23,7 +23,7 @@ const belongs = (column: SQL, host: SQL) =>
   sql`(${column}=${host} OR right(${column},length(${host})+1)='.'||${host})`
 // The newest stored result list of every selected keyword.
 const newest = (s: Scope) => sql`cur AS MATERIALIZED (SELECT r.id,r.phrase,r.day,r.profile,r.pos,r.topic,
-    r.volume,p.serp
+    r.lists,r.volume,p.serp
   FROM sel r JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=r.id AND p.day=r.day
     AND p.profile=r.profile
   WHERE r.observed_at IS NOT NULL AND p.results>0)`
@@ -115,7 +115,11 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
           'gap',t.gap,'hosts',(SELECT coalesce(jsonb_object_agg(b.host,b.cnt),'{}') FROM (
             SELECT nb.host,count(*) AS cnt FROM cur c JOIN now_best nb ON nb.id=c.id AND nb.pos<=10
             WHERE c.topic IS NOT DISTINCT FROM t.topic GROUP BY nb.host) b))
-        ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]') FROM topics t) AS topics`)
+        ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]') FROM topics t) AS topics,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',w.phrase,'lists',w.lists,'volume',w.volume,
+          'own',coalesce(w.pos,999)<=10,'hosts',(SELECT coalesce(jsonb_agg(nb.host),'[]') FROM now_best nb
+            WHERE nb.id=w.id AND nb.pos<=10))),'[]')
+        FROM (SELECT * FROM cur ORDER BY volume DESC NULLS LAST,phrase LIMIT ${wordLimit}) w) AS words`)
   return z
     .object({
       day: int.nullable(),
@@ -132,8 +136,118 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
           hosts: z.record(z.string(), n),
         }),
       ),
+      words: z.array(Word),
     })
     .parse(result.rows[0])
+}
+
+// Keywords of the newest measurement for the list and term groups, the largest first.
+const wordLimit = 5000
+const Word = z.object({
+  phrase: z.string(),
+  lists: z.array(z.string()).nullable().catch([]),
+  volume: n.nullable(),
+  own: z.boolean(),
+  hosts: z.array(z.string()),
+})
+type Word = z.infer<typeof Word>
+export type Group = {
+  topic: string | null
+  keywords: number
+  own: number
+  gap: number
+  hosts: Record<string, number>
+}
+
+function groupOf(name: string | null, words: Word[]): Group {
+  const hosts: Record<string, number> = {}
+  for (const w of words) for (const h of new Set(w.hosts)) hosts[h] = (hosts[h] ?? 0) + 1
+  return {
+    topic: name,
+    keywords: words.length,
+    own: words.filter((w) => w.own).length,
+    gap: words.reduce((sum, w) => sum + (!w.own && w.hosts.length ? (w.volume ?? 0) : 0), 0),
+    hosts,
+  }
+}
+const byName = (a: Group, b: Group) =>
+  b.keywords - a.keywords ||
+  (a.topic === null ? 1 : b.topic === null ? -1 : a.topic.localeCompare(b.topic))
+
+// Rankings lists as groups. A keyword in several lists counts in each.
+export function listGroups(words: Word[], limit = 50): Group[] {
+  const lists = new Map<string | null, Word[]>()
+  for (const w of words)
+    for (const name of w.lists?.length ? w.lists : [null])
+      lists.set(name, [...(lists.get(name) ?? []), w])
+  return [...lists]
+    .map(([name, ws]) => groupOf(name, ws))
+    .sort(byName)
+    .slice(0, limit)
+}
+
+// Function words that never name a group.
+const stop = new Set(
+  (
+    'der die das den dem des ein eine einen einem einer und oder für mit von zu zum zur im in am an auf aus bei ' +
+    'ist sind was wie wo wer kann ohne nach über unter vs the a an and or for of to in on at by with what how ' +
+    'is are best top free online kostenlos beste besten'
+  ).split(' '),
+)
+const tokens = (phrase: string) =>
+  phrase
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((x) => x.length >= 2 && !stop.has(x))
+
+// Groups by a shared main term, deterministic and free: the term (one word or
+// two neighbouring words) shared by the most keywords not yet grouped wins. A
+// term in more than half of all keywords is too broad to tell topics apart.
+// Keywords without a shared term stay in the rest group.
+export function termGroups(words: Word[], limit = 50): Group[] {
+  const terms = words.map((w) => {
+    const t = tokens(w.phrase)
+    return new Set([...t, ...t.slice(1).map((x, i) => t[i] + ' ' + x)])
+  })
+  const broad = words.length >= 8 ? words.length / 2 : Infinity
+  const left = new Set(words.keys())
+  const all = new Map<string, number>()
+  for (const set of terms) for (const term of set) all.set(term, (all.get(term) ?? 0) + 1)
+  const groups: Group[] = []
+  while (groups.length < limit - 1) {
+    const count = new Map<string, number>()
+    for (const i of left) for (const term of terms[i]!) count.set(term, (count.get(term) ?? 0) + 1)
+    let best: string | undefined
+    let score = 0
+    for (const [term, c] of count) {
+      if (c < 2 || (all.get(term) ?? 0) > broad) continue
+      // On a tie the single word wins, it names the group more plainly.
+      const words = term.split(' ').length
+      const better =
+        c > score ||
+        (c === score &&
+          best !== undefined &&
+          (words < best.split(' ').length || (words === best.split(' ').length && term < best)))
+      if (better) [best, score] = [term, c]
+    }
+    if (!best) break
+    const members = [...left].filter((i) => terms[i]!.has(best))
+    for (const i of members) left.delete(i)
+    groups.push(
+      groupOf(
+        best,
+        members.map((i) => words[i]!),
+      ),
+    )
+  }
+  if (left.size)
+    groups.push(
+      groupOf(
+        null,
+        [...left].map((i) => words[i]!),
+      ),
+    )
+  return groups.sort(byName)
 }
 
 // AI answers of the period, per model, and how many cite each host as a source.

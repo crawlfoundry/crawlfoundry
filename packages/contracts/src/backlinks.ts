@@ -22,6 +22,17 @@ export const BacklinkQuery = z.strictObject({
 })
 export type BacklinkQuery = z.infer<typeof BacklinkQuery>
 
+// Why a purchased part failed (jobs.market_order.failure). Never a supplier answer.
+export const MarketFailure = z.enum([
+  'unfunded',
+  'rejected',
+  'unreadable',
+  'oversized',
+  'late',
+  'tariff',
+])
+export type MarketFailure = z.infer<typeof MarketFailure>
+
 // The modules a page reads. Single links are their own purchase kind.
 export const BacklinkModule = z.enum([...LinkReportType.options, 'links'])
 export type BacklinkModule = z.infer<typeof BacklinkModule>
@@ -89,6 +100,17 @@ export const BacklinkView = z.strictObject({
   previous: z.strictObject({ from: Day, to: Day }),
   // The newest saved day of each module up to the day read.
   modules: z.partialRecord(BacklinkModule, Day),
+  // Parts whose newest order failed after the last saved day, with a short reason.
+  failed: z
+    .array(
+      z.strictObject({
+        domain: WebsiteDomain,
+        module: BacklinkModule,
+        reason: MarketFailure.nullable(),
+        at: z.int().nonnegative(),
+      }),
+    )
+    .max(60),
   // Earlier days with saved observations and their modules.
   states: z.array(z.strictObject({ date: Day, modules: z.array(BacklinkModule) })).max(60),
   totals: Totals.nullable(),
@@ -170,7 +192,8 @@ export const BacklinkView = z.strictObject({
     domains: count.nullable(),
   }),
   authority: z
-    .strictObject({ buckets: z.array(count).length(10), median: score, domains: count })
+    // unrated: listed domains without an authority value from the supplier, never counted as 0.
+    .strictObject({ buckets: z.array(count).length(10), median: score, domains: count, unrated: count })
     .nullable(),
   origin: z
     .strictObject({
@@ -329,6 +352,8 @@ export const BacklinkPrices = z.strictObject({
       maximumCents: z.int().nonnegative(),
       // The fewest rows of a list module, for the label.
       rows: z.int().min(0).max(2000).nullable(),
+      // Optional finer parts on top: daily trend with gained and lost per competitor.
+      detail: z.array(BacklinkPart).max(12),
     }),
   ),
 })
@@ -474,6 +499,8 @@ export const BacklinkMerged = z.strictObject({
   sources: z.strictObject({
     links: z.strictObject({ date: Day.nullable(), domains: count }),
     search: z.strictObject({
+      // Search Console is connected for search data. Its link report has no API, only a file export.
+      connected: z.boolean(),
       date: Day.nullable(),
       first: Day.nullable(),
       imports: count,

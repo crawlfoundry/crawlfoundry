@@ -246,7 +246,9 @@ export async function processKeywordOrder(
       account.prepare(q.kind, maximum, authorize, () =>
         Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
       ),
-    ).catch(() => null)
+    )
+      .then((value) => (value === 'retry' ? null : value))
+      .catch(() => null)
     if (signal.aborted || !purchaseWindow(Date.now())) return save(null)
   }
   if (!submit) return save(null)

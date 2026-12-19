@@ -310,12 +310,13 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       const maximumEur = eurOfUsd(maximumUsd(request), plan.eurPerUsd)
       let allowed = false
       const alive = async () => (await lease.inLease(() => Promise.resolve(true))) === true
-      const transport = await account.prepare(
+      const prepared = await account.prepare(
         request.product,
         maximumUsd(request),
         async () => (allowed = await lease.intent(index, 0, maximumEur)),
         alive,
       )
+      const transport = prepared === 'retry' ? null : prepared
       if (!transport) continue
       let raw: string
       try {

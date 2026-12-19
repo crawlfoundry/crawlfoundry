@@ -27,6 +27,7 @@ import {
 import { RequestError } from './api.ts'
 import { displayDate, usePage, type Search } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { isLimit, LimitNotice } from './backlinks-limit.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { reportNames } from './market-report-data.ts'
@@ -63,6 +64,7 @@ const tableTitles = {
   anchors: 'b2Table_anchors',
   pages: 'b2Table_pages',
 } as const
+const courseModules = new Set<BacklinkModule>(['linkTotals', 'linkDays', 'linkChanges', 'linkHistory'])
 const sum = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.maximumCents, 0)
 
 // ---------------------------------------------------------------- purchase
@@ -70,9 +72,29 @@ const sum = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.
 // A started fetch survives the step from the entry to the situation of its domain.
 const waitKey = (domain: string) => 'cf-backlinks-wait:' + domain
 const waitMs = 180000
-function storedWait(domain: string) {
-  const since = Number(sessionStorage.getItem(waitKey(domain)) ?? 0)
-  return since && Date.now() - since < waitMs ? since : undefined
+type Waiting = { since: number; modules: BacklinkModule[] }
+function storedWait(domain: string): Waiting | undefined {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(waitKey(domain)) ?? 'null') as Waiting | null
+    return value && Date.now() - value.since < waitMs ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+type Saved = Pick<BacklinkView, 'modules' | 'failed'>
+// A fetch has ended once every awaited module carries a day from its start on or failed since.
+const arrived = (wait: Waiting, have: Saved | undefined) => {
+  if (!have) return false
+  const day = new Date(wait.since).toISOString().slice(0, 10)
+  const list = wait.modules.length ? wait.modules : (Object.keys(have.modules) as BacklinkModule[])
+  return (
+    list.length > 0 &&
+    list.every(
+      (m) =>
+        (have.modules[m] ?? '') >= day ||
+        have.failed.some((f) => f.module === m && f.at >= wait.since - 60000),
+    )
+  )
 }
 
 export type Fetch = ReturnType<typeof useFetch>
@@ -81,20 +103,28 @@ export function useFetch(
   prices: BacklinkPrices | undefined,
   refresh: () => void,
   after?: () => void,
+  // The saved and failed modules of the domain. The wait ends once the fetched ones ended.
+  have?: Saved,
 ) {
   const { client, t } = usePage()
   const command = useCommand('backlinks-fetch')
-  const [off, setOff] = useState<BacklinkSource[]>([])
+  // Competitors cost a history each and are only fetched when someone ticks them.
+  const [off, setOff] = useState<BacklinkSource[]>(['rivals'])
   const [review, setReview] = useState<{ parts: BacklinkPart[]; quotes: MarketQuote[] }>()
-  const [waiting, setWaiting] = useState<{ since: number; modules: BacklinkModule[] } | undefined>(
-    () => {
-      const since = storedWait(target.domain)
-      return since ? { since, modules: [] } : undefined
-    },
-  )
+  const [waiting, setWaiting] = useState<Waiting | undefined>(() => storedWait(target.domain))
+  const done = !!waiting && arrived(waiting, have)
+  useEffect(() => {
+    if (!done) return
+    sessionStorage.removeItem(waitKey(target.domain))
+    setWaiting(undefined)
+  }, [done, target.domain])
+  // Competitors by month, or daily with gained and lost (dearer, finer).
+  const [daily, setDaily] = useState(false)
   const sources = prices?.sources ?? []
   const chosen = sources.filter((s) => !off.includes(s.id))
-  const parts = chosen.flatMap((s) => s.parts)
+  const partsOf = (s: BacklinkPrices['sources'][number]) =>
+    s.id === 'rivals' && daily ? [...s.parts, ...s.detail] : s.parts
+  const parts = chosen.flatMap(partsOf)
   const total = sum(parts)
   useEffect(() => {
     if (!waiting) return
@@ -130,8 +160,11 @@ export function useFetch(
       throw new RequestError('forbidden')
     return value
   }
-  async function buy(quotes: MarketQuote[]) {
-    for (const q of quotes) {
+  // Buys one part after the other. When a later part is refused, the bought ones
+  // still start and show as running, then the refusal shows.
+  async function buy(quotes: MarketQuote[], list: BacklinkPart[]) {
+    const bought: BacklinkPart[] = []
+    for (const [i, q] of quotes.entries()) {
       if (!q.maximumCents || q.pending || q.documentId) continue
       try {
         await client.buyMarket({
@@ -146,20 +179,30 @@ export function useFetch(
         if (!(
           error instanceof RequestError &&
           ['network', 'unavailable', 'proxy', 'internal_error'].includes(error.code)
-        ))
+        )) {
+          if (bought.length) started(bought)
           throw error
+        }
       }
+      const part = list[i]
+      if (part) bought.push(part)
     }
   }
   const started = (list: BacklinkPart[]) => {
-    const since = Date.now()
-    sessionStorage.setItem(waitKey(target.domain), String(since))
-    setWaiting({ since, modules: list.filter((p) => p.domain === target.domain).map((p) => p.module) })
+    const wait = {
+      since: Date.now(),
+      modules: list.filter((p) => p.domain === target.domain).map((p) => p.module),
+    }
+    sessionStorage.setItem(waitKey(target.domain), JSON.stringify(wait))
+    setWaiting(wait)
     after?.()
   }
-  function start() {
-    if (!parts.length || command.pending || !prices?.canBuy) return
-    const list = parts
+  // Where a purchase started: its refusal shows there and nowhere else.
+  const [origin, setOrigin] = useState<'page' | 'fill'>('page')
+  function start(only?: BacklinkPart[], from: 'page' | 'fill' = 'page') {
+    const list = only ?? parts
+    if (!list.length || command.pending || !prices?.canBuy) return
+    setOrigin(from)
     command.run(
       async () => {
         const quotes = await Promise.all(list.map(quote))
@@ -167,7 +210,7 @@ export function useFetch(
         const short = quotes.some((q) => q.availableCents < price)
         // Under the threshold a purchase starts at once (decision of the product owner).
         if (price < directStartCents && !short) {
-          await buy(quotes)
+          await buy(quotes, list)
           return { quotes, bought: true }
         }
         return { quotes, bought: false }
@@ -183,7 +226,7 @@ export function useFetch(
     const current = review
     if (current.quotes.some((q) => q.expiresAt <= Date.now())) return
     command.run(
-      () => buy(current.quotes),
+      () => buy(current.quotes, current.parts),
       () => {
         setReview(undefined)
         started(current.parts)
@@ -197,13 +240,17 @@ export function useFetch(
     total,
     off,
     toggle: (id: BacklinkSource, on: boolean) => setOff(on ? off.filter((x) => x !== id) : [...off, id]),
+    daily,
+    setDaily,
+    partsOf,
     start,
     confirm,
     review,
     cancel: () => setReview(undefined),
-    waiting: !!waiting,
+    waiting: !!waiting && !done,
     pending: command.pending,
-    problem: command.problem,
+    problem: isLimit(command.error) ? <LimitNotice close={command.clear} /> : command.problem,
+    origin,
     canBuy: !!prices?.canBuy,
     label: t('b2Fetch'),
   }
@@ -217,13 +264,27 @@ function FetchButton({ fetch }: { fetch: Fetch }) {
       icon={fetch.waiting || fetch.pending ? 'loading' : 'refresh'}
       disabled={!fetch.canBuy || !fetch.parts.length || fetch.pending || fetch.waiting}
       title={fetch.canBuy ? undefined : t('b2NoBuyRight')}
-      onClick={fetch.start}
+      onClick={() => fetch.start()}
     >
       {fetch.waiting ? t('b2Fetching') : t('b2FetchPrice', { price: euro(fetch.total, locale) })}
     </Button>
   )
 }
 
+// The domains of a part as a short list: two names and the count of the rest.
+export function shortList(domains: string[], t: ReturnType<typeof usePage>['t']) {
+  const shown = domains.slice(0, 2).join(', ')
+  return domains.length > 2 ? t('b3MoreNames', { names: shown, count: domains.length - 2 }) : shown
+}
+const partHints = {
+  profile: 'b3TileProfile',
+  domains: 'b3TileDomains',
+  links: 'b3TileLinks',
+  anchors: 'b3TileAnchors',
+  rivals: 'b2SrcRivalsHint',
+} as const
+
+// One line per chosen part (Baustein) with its domains, request count and summed price.
 export function ReviewDialog({ fetch }: { fetch: Fetch }) {
   const { t, locale, site } = usePage()
   const review = fetch.review
@@ -233,65 +294,143 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
   const expires = Math.min(...review.quotes.map((q) => q.expiresAt))
   const short = available < total
   const simulated = review.quotes.some((q) => q.simulated)
-  const module = (part: BacklinkPart) =>
-    part.module === 'links' ? t('b2SrcLinks') : t(reportNames[part.module])
+  const sourceOf = (part: BacklinkPart) =>
+    fetch.sources.find((s) => s.parts.some((p) => p.domain === part.domain && p.module === part.module))
+      ?.id ?? 'profile'
+  const groups = (Object.keys(sourceNames) as BacklinkSource[])
+    .map((id) => {
+      const lines = review.parts.flatMap((part, i) => (sourceOf(part) === id ? [i] : []))
+      const domains = [...new Set(lines.map((i) => review.parts[i]?.domain ?? ''))]
+      const cents = lines.reduce(
+        (n, i) => n + (review.quotes[i]?.maximumCents ?? review.parts[i]?.maximumCents ?? 0),
+        0,
+      )
+      return { id, lines, domains, cents }
+    })
+    .filter((g) => g.lines.length > 0)
   return (
     <Dialog title={t('b2ReviewTitle')} close={fetch.cancel} closeLabel={t('close')}>
       <div className="bl2-review">
-        <div className="bl2-lines">
+        <p className="sub">{t(simulated ? 'b2ReviewText_simulated' : 'b2ReviewText')}</p>
+        <div className="bl2-review-grid">
           <Table caption={t('b2ReviewTitle')}>
             <thead>
               <tr>
-                <th>{t('b2Item')}</th>
-                <th>{t('b2Domain')}</th>
-                <th className="num">{t('b2Rows')}</th>
-                <th className="num">{t('b2Price')}</th>
+                <th scope="col">{t('b2ReviewPart')}</th>
+                <th scope="col">{t('b2Domain')}</th>
+                <th scope="col" className="num">
+                  {t('b2Price')}
+                </th>
               </tr>
             </thead>
             <tbody>
-              {review.parts.map((part, i) => (
-                <tr key={part.domain + part.module}>
-                  <td>{module(part)}</td>
+              {groups.map((g) => (
+                <tr key={g.id} className={g.id === 'rivals' ? undefined : 'own'}>
+                  <th scope="row">
+                    <span className="bl2-part">
+                      <strong>{t(sourceNames[g.id][0])}</strong>
+                      <span className="sub">
+                        {t(partHints[g.id], { count: g.domains.length })} ·{' '}
+                        {t('b2ReviewCalls', { count: g.lines.length })}
+                      </span>
+                    </span>
+                  </th>
                   <td>
-                    <bdi>{part.domain}</bdi>
+                    <bdi title={g.domains.join(', ')}>{shortList(g.domains, t)}</bdi>
                   </td>
-                  <td className="num">{number(review.quotes[i]?.rows ?? part.rows, locale)}</td>
-                  <td className="num">{euro(review.quotes[i]?.maximumCents ?? 0, locale)}</td>
+                  <td className="num">{euro(g.cents, locale)}</td>
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={3}>{t('b2MaxTotal')}</td>
-                <td className="num">
-                  <strong>{euro(total, locale)}</strong>
-                </td>
-              </tr>
-            </tfoot>
           </Table>
         </div>
-        <dl className="confirmation">
-          <dt>{t('b2Payer')}</dt>
-          <dd>
-            <bdi>{site.organization}</bdi> · {euro(available, locale)}
-          </dd>
-          <dt>{t('koValid')}</dt>
-          <dd>{displayDate(expires, locale)}</dd>
-        </dl>
-        <p className="sub">{t(simulated ? 'b2SimulatedNote' : 'b2BillingNote')}</p>
-        {short ? (
-          <Notice tone="amber" title={t('mlOverBudget')} />
-        ) : (
-          <div className="bl2-detail-actions">
-            <Button onClick={fetch.cancel}>{t('cancel')}</Button>
-            <Button variant="primary" icon="check" disabled={fetch.pending} onClick={fetch.confirm}>
-              {t('b2BuyFor', { price: euro(total, locale) })}
-            </Button>
-          </div>
-        )}
+        {short && <Notice tone="amber" title={t('mlOverBudget')} />}
         {fetch.problem}
+        <div className="bl2-review-foot">
+          <span className="sub">
+            {t('b2ReviewFoot', {
+              time: displayDate(expires, locale),
+              payer: site.organization,
+              available: euro(available, locale),
+            })}
+          </span>
+          <span className="bl2-grow" />
+          <Button onClick={fetch.cancel}>{t('cancel')}</Button>
+          <Button
+            variant="primary"
+            icon={fetch.pending ? 'loading' : 'wallet'}
+            disabled={fetch.pending || short}
+            onClick={fetch.confirm}
+          >
+            {t('b2BuyFor', { price: euro(total, locale) })}
+          </Button>
+        </div>
       </div>
     </Dialog>
+  )
+}
+
+// Parts the saved state lacks: failed ones, also of competitors, and parts of a source
+// older than its newest part after a partial or refused fetch.
+export function missingParts(view: BacklinkView | undefined, prices: BacklinkPrices | undefined) {
+  if (!view || !prices || prices.domain !== view.domain) return []
+  const failed = (p: BacklinkPart) =>
+    view.failed.some((f) => f.domain === p.domain && f.module === p.module)
+  return prices.sources.flatMap((source) => {
+    if (source.id === 'rivals') return [...source.parts, ...source.detail].filter(failed)
+    const own = source.parts.filter((p) => p.domain === view.domain)
+    const days = own.map((p) => view.modules[p.module]).filter((d): d is string => !!d)
+    const newest = days.toSorted().at(-1)
+    return own.filter((p) => failed(p) || (!!newest && (view.modules[p.module] ?? '') < newest))
+  })
+}
+// A compact line in the trend card: what is missing, and one button with the price.
+export function FillLine({
+  view,
+  fetch,
+  parts,
+  daily,
+}: {
+  view: BacklinkView
+  fetch: Fetch
+  parts: BacklinkPart[]
+  daily: boolean
+}) {
+  const { t, locale } = usePage()
+  if (!parts.length || !fetch.canBuy) return null
+  const busy = fetch.pending || fetch.waiting
+  const failed = !daily && parts.some((p) => view.failed.some((f) => f.module === p.module))
+  return (
+    <div className="bl2-fill">
+      <Mark kind="spam" />
+      <span className="sub">
+        {t(daily ? 'b2OnlyMonths' : failed ? 'b2PartsFailed' : 'b2PartsMissing', {
+          names: [...new Set(parts.map((p) => moduleName(p.module, t)))].join(', '),
+        })}
+      </span>
+      <Button
+        icon={busy ? 'loading' : 'refresh'}
+        disabled={busy}
+        onClick={() => fetch.start(parts, 'fill')}
+      >
+        {t(daily ? 'b2FetchDaily' : failed ? 'b2Retry' : 'b2FetchMissing', {
+          price: euro(sum(parts), locale),
+        })}
+      </Button>
+      {!fetch.review && fetch.origin === 'fill' && fetch.problem && (
+        <div className="bl2-fill-problem">{fetch.problem}</div>
+      )}
+    </div>
+  )
+}
+const moduleName = (m: BacklinkModule, t: ReturnType<typeof usePage>['t']) =>
+  m === 'links' ? t('b2SrcLinks') : t(reportNames[m])
+
+// Parts the trend needs for days with gained and lost, when it only has months.
+export function dailyParts(view: BacklinkView, prices: BacklinkPrices | undefined) {
+  if (view.course?.unit !== 'month' || !prices || prices.domain !== view.domain) return []
+  return (prices.sources.find((s) => s.id === 'profile')?.parts ?? []).filter(
+    (p) => p.domain === view.domain && (p.module === 'linkDays' || p.module === 'linkChanges'),
   )
 }
 
@@ -389,7 +528,7 @@ function SourcesCard({
           </div>
         </>
       )}
-      {!fetch.review && fetch.problem}
+      {!fetch.review && fetch.origin === 'page' && fetch.problem}
     </Card>
   )
 }
@@ -402,6 +541,8 @@ type Step = {
   title: string
   detail: string
   count: number
+  // Shown instead of the count, such as the price of missing parts.
+  value?: string
   go: () => void
 }
 function NextSteps({ steps }: { steps: Step[] }) {
@@ -420,7 +561,7 @@ function NextSteps({ steps }: { steps: Step[] }) {
                   <strong>{step.title}</strong>
                   <span className="sub">{step.detail}</span>
                 </span>
-                <b className="bl2-num">{number(step.count, locale)}</b>
+                <b className="bl2-num">{step.value ?? number(step.count, locale)}</b>
                 <Icon name="next" />
               </Button>
             </li>
@@ -519,7 +660,7 @@ function AnchorsCard({
   return (
     <Card
       title={t('b2Anchors')}
-      note={t('b2AnchorsNote', { count: number(anchors.distinct, locale) })}
+      note={t('b2AnchorsNote', { count: anchors.distinct })}
       className="bl2-anchors"
     >
       <div className="bl2-stack" role="img" aria-label={t('b2AnchorsShare')}>
@@ -848,6 +989,9 @@ function AuthorityCard({
         ))}
         <span className="sub">
           {t('b2MedianOf', { value: authority.median, count: number(authority.domains, locale) })}
+          {authority.unrated > 0 &&
+            ' · ' +
+              t('b2Unrated', { count: authority.unrated, value: number(authority.unrated, locale) })}
         </span>
       </div>
     </Card>
@@ -1166,9 +1310,8 @@ export function BacklinkSituation() {
     },
     [refetch],
   )
-  const fetch = useFetch(target, prices.data, refresh)
+  const fetch = useFetch(target, prices.data, refresh, undefined, view.data)
   const data = view.data
-  const pages = useSearchPages(target.span, target.own && !!data?.pages.length)
   const [dialog, setDialog] = useState<'other' | 'history'>()
   const [domain, setDomain] = useState<string>()
   const [link, setLink] = useState<BacklinkLinkRow>()
@@ -1303,6 +1446,36 @@ export function BacklinkSituation() {
         {overlays}
       </div>
     )
+  return (
+    <div className="stack bl2">
+      {header}
+      <SituationSections target={target} data={data} fetch={fetch} prices={prices.data} side={sources} />
+      {overlays}
+    </div>
+  )
+}
+
+// The situation of one domain below a header: trend, strength, link map, next steps,
+// competitors, target pages, anchors, signals, authority and origin. The own website's
+// entry shows the same sections below its merged list (docs/backlinks.md).
+export function SituationSections({
+  target,
+  data,
+  fetch,
+  prices,
+  side,
+}: {
+  target: BacklinkTarget
+  data: BacklinkView
+  fetch: Fetch
+  prices: BacklinkPrices | undefined
+  side?: ReactNode
+}) {
+  const { t, locale, search, go } = usePage()
+  const pages = useSearchPages(target.span, target.own && !!data.pages.length)
+  const [domain, setDomain] = useState<string>()
+  const open = (name: BacklinkTableName, patch: Partial<Search> = {}) =>
+    go('/backlinks', tableSearch(search, name, patch))
   const unlinked =
     pages instanceof Map && data.linked.length
       ? [...pages.entries()].filter(([key, page]) => page.clicks > 0 && !data.linked.includes(key))
@@ -1366,23 +1539,48 @@ export function BacklinkSituation() {
     if (action === 'buildAuthority') return open('domains', { filter: 'strong' })
     return go('/backlinks', { ansicht: 'seiten', zeit: search.zeit })
   }
+  const missing = missingParts(data, prices)
+  const daily = dailyParts(data, prices)
+  const fill = daily.length ? (
+    <FillLine view={data} fetch={fetch} parts={daily} daily />
+  ) : (
+    <FillLine
+      view={data}
+      fetch={fetch}
+      parts={missing.filter((p) => p.domain === data.domain && courseModules.has(p.module))}
+      daily={false}
+    />
+  )
+  if (missing.length && fetch.canBuy)
+    steps.unshift({
+      id: 'missing',
+      mark: 'warn',
+      title: t('b2StepMissing'),
+      detail: [...new Set(missing.map((p) => moduleName(p.module, t)))].join(', '),
+      count: missing.length,
+      value: euro(sum(missing), locale),
+      go: () => fetch.start(missing, 'fill'),
+    })
   const hasDomains = !!data.modules.referrers
   const hasLinks = !!data.modules.links
   return (
-    <div className="stack bl2">
-      {header}
+    <>
       <Row wide>
         {[
-          data.course || data.totals ? <CourseCard key="course" view={data} /> : null,
+          data.course || data.totals ? <CourseCard key="course" view={data} fill={fill} /> : null,
           data.score ? <ScoreCard key="score" score={data.score} act={act} /> : null,
         ]}
       </Row>
-      <div className={'bl2-row' + (data.map.length ? ' wide n2' : ' n2')}>
+      <div className={'bl2-row' + (data.map.length ? ' wide n2' : side ? ' n2' : ' n1')}>
         {data.map.length > 0 ? <LinkMap view={data} open={setDomain} /> : <NextSteps steps={steps} />}
-        <div className="bl2-column">
-          {sources}
-          {data.map.length > 0 && <NextSteps steps={steps} />}
-        </div>
+        {side ? (
+          <div className="bl2-column">
+            {side}
+            {data.map.length > 0 && <NextSteps steps={steps} />}
+          </div>
+        ) : (
+          data.map.length > 0 && <NextSteps steps={steps} />
+        )}
       </div>
       <Row>
         {[
@@ -1457,7 +1655,21 @@ export function BacklinkSituation() {
           data.origin ? <OriginCard key="origin" origin={data.origin} /> : null,
         ]}
       </Row>
-      {overlays}
-    </div>
+      {domain && (
+        <DomainDetail
+          target={target}
+          domain={domain}
+          close={() => setDomain(undefined)}
+          links={(d) => {
+            setDomain(undefined)
+            open('links', { blText: d, filter: undefined, page: undefined })
+          }}
+          check={(d) => {
+            setDomain(undefined)
+            go('/backlinks', backlinkSearch(search, { blDomain: d, blAt: undefined }))
+          }}
+        />
+      )}
+    </>
   )
 }

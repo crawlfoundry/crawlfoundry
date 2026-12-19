@@ -87,6 +87,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   cpScale: z.enum(['log']).optional().catch(undefined),
+  cpGroup: z.enum(['topic', 'list', 'term']).optional().catch(undefined),
   // Every page reads the value as one of the six fixed-day steps (period.ts), or the
   // calendar months of the stored reports.
   zeit: z.preprocess(

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 export type ChartEvents = { label: string; byDay: ReadonlyMap<string, string> }
 // `note` says why a day has no value, such as a day the source has not delivered yet.
@@ -34,6 +34,7 @@ export function TimeChart({
   hover: shared,
   legend = true,
   source,
+  rows,
 }: {
   title: string
   series: Series
@@ -56,6 +57,9 @@ export function TimeChart({
   // The row naming the lines below the chart.
   legend?: boolean
   source?: ChartSource | undefined
+  // Further lines of the one tooltip, such as bars below the chart sharing the hover.
+  // With them the tooltip names the day once as its title and each line by its series.
+  rows?: ((index: number) => ReactNode) | undefined
 }) {
   const fill = useId()
   const frame = useRef<HTMLDivElement>(null)
@@ -106,6 +110,15 @@ export function TimeChart({
           ' · ' +
           (point.value === null ? (point.note ?? unavailable) : display(point.value))
       : ''
+  })
+  // Under a title each line shows its series and value, the earlier period also its own day.
+  const titled = [...lines, ...extra].map((s, k) => {
+    const point = s.points[index]
+    if (!point) return ''
+    const value = point.value === null ? (point.note ?? unavailable) : display(point.value)
+    return k === 1 && lines.length === 2
+      ? s.label + ' · ' + date(point.date) + ' · ' + value
+      : s.label + ' · ' + value
   })
   const note = events?.byDay.get(series.points[index]?.date ?? '')
   // The soft area belongs to the main line alone and never to a comparison of websites.
@@ -246,7 +259,8 @@ export function TimeChart({
             role="tooltip"
             style={{ left: 'clamp(0px, ' + x(index) + 'px - 110px, 100% - 220px)' }}
           >
-            {descriptions.map((label, k) => (
+            {rows && <strong>{date(series.points[index]?.date ?? '')}</strong>}
+            {(rows ? titled : descriptions).map((label, k) => (
               <span
                 key={k}
                 className={
@@ -257,10 +271,11 @@ export function TimeChart({
                     : 'other other-' + (k - lines.length + 1)
                 }
               >
-                {k >= lines.length && extra[k - lines.length]?.label + ' · '}
+                {!rows && k >= lines.length && extra[k - lines.length]?.label + ' · '}
                 {label}
               </span>
             ))}
+            {rows?.(index)}
             {note && <span className="monitor-event">{note}</span>}
           </div>
         )}

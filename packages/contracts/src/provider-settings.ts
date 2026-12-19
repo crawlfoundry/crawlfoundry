@@ -29,7 +29,8 @@ const limit = z.int().min(0).max(100_000_000)
 // Euro per US dollar, as the supplier invoices in USD.
 export const ExchangeRate = DecimalAmount.refine((value) => /[1-9]/.test(value) && !/^\d{3}/.test(value))
 export const ModelName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_./:-]{0,99}$/)
-const rows = z.int().min(1).max(100).nullable()
+// Row cap per order. The supplier returns at most 1000 rows per request.
+const rows = z.int().min(1).max(1000).nullable()
 
 // Public part of the DataForSEO profile. The API login is stored in clear like
 // an SMTP user name. The API password is the sealed secret.

@@ -1,4 +1,4 @@
-import { nativeMarket } from '@crawlfoundry/core/dataforseo'
+import { nativeMarket, type MarketFailure } from '@crawlfoundry/core/dataforseo'
 import { marketEntry, validateMarketPlan, unavailableMarket } from '@crawlfoundry/core/market-library'
 import { MarketSupplier, purchaseMarket, supplierScope } from '@crawlfoundry/core/market-supplier'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -11,6 +11,12 @@ export type MarketAccount = {
   scope: () => string | undefined
   resolve: (grantId: string) => Promise<MarketSupplier | undefined>
 }
+const failures = ['unfunded', 'rejected', 'unreadable', 'oversized', 'late', 'tariff'] as const
+// A gateway without its own reason counts as a refusal of the supplier.
+const reasonOf = (result: object): MarketFailure =>
+  'reason' in result && failures.includes(result.reason as MarketFailure)
+    ? (result.reason as MarketFailure)
+    : 'rejected'
 type Identity = { workspaceId: string; organizationId: string }
 
 export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSource | MarketAccount) {
@@ -28,11 +34,16 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
       : await marketOrders.claim(db, id, scope)
     if (!claim) return
     const { plan, sentAt, generation, lookup } = claim
+    const fail = async (reason: MarketFailure) => {
+      if (generation === null) return
+      if (await marketOrders.finish(db, id, generation, 'failed'))
+        await marketOrders.failure(db, id, reason)
+    }
     const resolved = fixed ?? (await (input as MarketAccount).resolve(plan.grantId))
     if (!resolved) {
       // The workspace grant no longer exists. Like a changed tariff, it
       // cannot fund the order.
-      if (!lookup && generation !== null) await marketOrders.finish(db, id, generation, 'failed')
+      if (!lookup && generation !== null) await fail('tariff')
       return
     }
     const config = fixed ?? MarketSupplier.parse(resolved)
@@ -45,7 +56,7 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
     // A changed tariff cannot fund an old quote. It must not prevent a
     // read-only lookup against the same account and grant.
     if (!lookup && (!validateMarketPlan(plan, config) || unavailableMarket(plan.selection, config))) {
-      if (generation !== null) await marketOrders.finish(db, id, generation, 'failed')
+      if (generation !== null) await fail('tariff')
       return
     }
     const authorize = async () =>
@@ -59,7 +70,7 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
       return
     }
     if (config.dataforseo && !('chargedCents' in result)) {
-      if (generation !== null) await marketOrders.finish(db, id, generation, 'failed')
+      if (generation !== null) await fail(reasonOf(result))
       return
     }
     const cost =
@@ -75,6 +86,7 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
     const proof = item ? { ...cost, documentId: item.id, token: item.token, body: item.body } : cost
     if (generation === null) await marketOrders.reconcile(db, id, scope, proof)
     else await marketOrders.finish(db, id, generation, result.state, proof)
+    if (result.state === 'failed') await marketOrders.failure(db, id, reasonOf(result))
   }
 
   const processOrder = (id: string, expected?: Identity) => deliver(id, false, expected)

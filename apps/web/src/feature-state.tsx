@@ -82,5 +82,5 @@ export function useCommand(scope?: string) {
         action={<Button onClick={dismiss}>{t('close')}</Button>}
       />
     ) : null
-  return { run, pending: busy, retryable, clear: dismiss, problem }
+  return { run, pending: busy, retryable, clear: dismiss, problem, error }
 }

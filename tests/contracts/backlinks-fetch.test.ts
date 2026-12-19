@@ -74,11 +74,11 @@ await test('a backlink fetch buys every part while another job of the website ho
     const order = MarketOrder.parse(await ok(await call('documents/buy-market', consent(q))))
     assert.equal(order.state, 'queued')
   }
-  // Purchases take no slot and leave the held one untouched.
+  // Purchases take no slot and no daily job count, and leave the held slot untouched.
   assert.equal(await slot(), 1)
   const holds = await db.query(
     `SELECT FROM billing.market_hold h JOIN billing.budget b ON b.id=h.budget
-     WHERE b.period='parallel' AND h.order_id=ANY($1::uuid[])`,
+     WHERE b.unit<>'cents' AND h.order_id=ANY($1::uuid[])`,
     [quotes.map((q) => q.id)],
   )
   assert.equal(holds.rowCount, 0)
@@ -100,5 +100,33 @@ await test('a backlink fetch buys every part while another job of the website ho
     }),
     429,
     'quotes_open',
+  )
+
+  // A failed part keeps its short reason, costs nothing and shows on the situation.
+  const failedId = quotes[2]?.id
+  await db.query(
+    `UPDATE jobs.market_order SET state='failed',settled_at=created_at,charged=0,failure='unreadable'
+     WHERE id=$1`,
+    [failedId],
+  )
+  await expectProblem(
+    await call('documents/quote-market', {
+      selection: selection('neu.example'),
+      refresh: true,
+      report: { type: 'linkTotals' },
+    }),
+    429,
+    'quotes_open',
+  )
+  await db.query(`DELETE FROM jobs.market_order WHERE state='quoted'`)
+  const view = (await ok(await call('backlinks/view', { domain, span: 30 }))) as {
+    failed: { domain: string; module: string; reason: string | null; at: number }[]
+  }
+  assert.deepEqual(view.failed, [
+    { domain, module: 'linkHistory', reason: 'unreadable', at: view.failed[0]?.at },
+  ])
+  // The reason is a short code of the list, never free text.
+  await assert.rejects(
+    db.query(`UPDATE jobs.market_order SET failure='timeout: {"raw": 1}' WHERE id=$1`, [failedId]),
   )
 })

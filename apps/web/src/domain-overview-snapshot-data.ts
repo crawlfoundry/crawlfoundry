@@ -75,6 +75,11 @@ export function snapshotRows(
         traffic: channel === 'organic' && hit ? (entry.traffic ?? null) : null,
         previousTraffic: channel === 'organic' && hit && previousHit ? (earlier?.traffic ?? null) : null,
         clicks: null,
+        // Supplier facts of the ranked keywords import. Older documents have none.
+        change: hit?.change ?? null,
+        links: hit?.links ?? null,
+        serpTypes: entry.serpTypes ?? null,
+        serpLinks: entry.serpLinks ?? null,
       } as const,
     ]
   })
@@ -101,6 +106,15 @@ export function authorityGap(row: SnapshotReading, domain: string) {
   )
   if (!competitor?.authority) return null
   return { own, competitor, value: competitor.authority.value - own.value }
+}
+
+// The ranking page's page rank against the average of the result page, both on
+// the supplier's 0 to 1000 scale. Positive values mean the page is weaker.
+export function serpAuthorityGap(row: SnapshotReading) {
+  const own = row.hit?.authority
+  const average = row.serpLinks?.rank
+  if (!own || average === undefined || own.max !== 1000 || own.name !== 'Page rank') return null
+  return { own: own.value, average, value: Math.round((average - own.value) * 10) / 10 }
 }
 
 export function scaleText(authority: Authority, locale: string) {

@@ -645,3 +645,9 @@ dialog:has(.bl3-import) {
   width: 1%;
   white-space: nowrap;
 }
+/* Monthly or daily competitor trend, inside the competitors tile. */
+.bl3-tile .bl3-depth {
+  margin-top: 4px;
+  width: 100%;
+  font-size: 0.8rem;
+}

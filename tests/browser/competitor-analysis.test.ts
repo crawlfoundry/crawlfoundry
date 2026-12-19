@@ -260,6 +260,8 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   )) as {
     hosts: { host: string; own: boolean; top10: number }[]
     topics: unknown[]
+    lists: { topic: string | null }[]
+    terms: { topic: string | null; keywords: number }[]
     answers: { total: number }
   }
   assert.deepEqual(
@@ -268,6 +270,16 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   )
   assert.equal(analysis.hosts[0]!.own, true)
   assert.equal(analysis.topics.length, 4)
+  // Without lists one rest group; the shared term finds the four topics again,
+  // "tipp" stands in every keyword and is too broad.
+  assert.deepEqual(analysis.lists, [analysis.lists[0]])
+  assert.equal(analysis.lists[0]!.topic, null)
+  assert.deepEqual(analysis.terms.map((g) => [g.topic, g.keywords]).sort(), [
+    ['gemüse', 6],
+    ['rasen', 6],
+    ['rosen', 6],
+    ['werkzeug', 6],
+  ])
   assert.equal(analysis.answers.total, 8)
   const period = { from: iso(now - 29 * dayMs), to: today }
   await ok(await owner.call('competitors/duel', { period, a: rivals[0], b: rivals[1] }))
@@ -287,7 +299,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.goto(base + '&zeit=30')
   const table = page.locator('.ca-compare')
   await table.waitFor()
-  await page.locator('.ca-multiples .ca-multiple').first().waitFor()
+  await page.locator('.ca-history svg.ca-plot').waitFor()
   const rows = table.locator('tbody tr')
   assert.equal(await rows.count(), 5)
   assert.match((await rows.first().textContent()) ?? '', /garten\.example.*du/)
@@ -295,8 +307,20 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await shot('ueberblick-1M-light')
   await page.goto(base + '&zeit=90')
   await table.waitFor()
-  await page.locator('.ca-multiples .ca-multiple').first().waitFor()
+  await page.locator('.ca-history svg.ca-plot').waitFor()
   await shot('ueberblick-3M-light')
+  // One chart for the whole pool: the reading lists every domain at the hovered day.
+  const plot = page.locator('.ca-history svg.ca-plot')
+  const box = (await plot.boundingBox())!
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.4)
+  const tip = page.locator('.ca-history .ca-tip')
+  await tip.waitFor()
+  assert.equal(await tip.locator('span').count(), 5)
+  // The marks of the reading keep their size (no full-width circle).
+  const mark = (await tip.locator('svg.ca-mark').first().boundingBox())!
+  assert.ok(mark.width <= 12, String(mark.width))
+  if (shots) await page.screenshot({ path: `${shots}/verlauf-tooltip-light.png` })
+  await page.mouse.move(0, 0)
   // Euro values, authority on 0 to 100 and the link gap of both fetched rivals.
   await table.getByText(/€/).first().waitFor()
   await table.getByText('mittel', { exact: true }).first().waitFor()
@@ -333,13 +357,36 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
     .first()
     .click()
   await page.locator('.ca-topics table').waitFor()
-  await page.locator('.ca-keywords').waitFor()
+  // The comparison below only belongs to a chosen topic.
+  assert.equal(await page.locator('.ca-keywords').count(), 0)
   await page.getByRole('button', { name: 'Rosen', exact: true }).click()
   await page.waitForURL(/theme=Rosen/)
   await page.locator('.ca-keywords table tbody tr').first().waitFor()
+  await page.locator('.ca-keywords h2', { hasText: 'Keywords: Rosen' }).waitFor()
+  for (const cell of await page.locator('.ca-keywords tbody th').allTextContents())
+    assert.match(cell, /^rosen /)
   await shot('themen-light')
   await page.getByRole('button', { name: 'Rosen', exact: true }).click()
   await page.waitForURL((url) => !url.href.includes('theme=Rosen'))
+  // Grouped by shared term: the same four groups, a click filters by the term.
+  await page
+    .getByRole('group', { name: 'Gruppieren nach' })
+    .getByRole('button', { name: 'Begriff' })
+    .click()
+  await page.getByRole('button', { name: 'rosen', exact: true }).click()
+  await page.locator('.ca-keywords h2', { hasText: 'Keywords: rosen' }).waitFor()
+  await page.locator('.ca-keywords tbody tr').first().waitFor()
+  for (const cell of await page.locator('.ca-keywords tbody th').allTextContents())
+    assert.match(cell, /^rosen /)
+  // A missing position reads as a dash, never as a depth like ">96".
+  assert.equal(
+    await page
+      .locator('.ca-keywords')
+      .getByText(/^>\d+$/)
+      .count(),
+    0,
+  )
+  await shot('themen-begriffe-light')
   await page
     .getByRole('tab', { name: 'Keywords' })
     .or(page.getByRole('link', { name: 'Keywords' }))
@@ -364,7 +411,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.reload()
   await page.locator('html[data-theme=dark]').waitFor()
   await table.waitFor()
-  await page.locator('.ca-multiples .ca-multiple').first().waitFor()
+  await page.locator('.ca-history svg.ca-plot').waitFor()
   await shot('ueberblick-3M-dark')
   await page.goto(
     site.origin +
@@ -441,7 +488,9 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await table.getByText('Noch keine Rankings-Messung').waitFor()
     await table.getByRole('button', { name: 'Rankings öffnen' }).waitFor()
     assert.equal(await page.getByText('Für diesen Zeitraum liegt noch keine Messung').count(), 0)
-    assert.equal(await page.locator('.ca-history').count(), 0)
+    // Without market history the chart shrinks to one line with the price.
+    await page.locator('.ca-history.compact button', { hasText: /^Verlauf abrufen · / }).waitFor()
+    assert.equal(await page.locator('.ca-history svg.ca-plot').count(), 0)
     // Cards without data give way to one line with the prices instead of empty columns.
     await page.locator('.ca-missing').getByText('Noch ohne Daten:').waitFor()
     await table.getByText('Traffic, Keywords und 12 Monate Verlauf je Domain').waitFor()
@@ -532,6 +581,51 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await shot('nach-sammelkauf-dark')
     await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
     await page.reload()
+
+    // History from the monthly market data: one chart, metric tabs and a log axis.
+    await page.goto(base + '&zeit=30')
+    await table.waitFor()
+    await page.locator('.ca-history svg.ca-plot').waitFor()
+    await page.getByRole('group', { name: 'Achse' }).getByRole('button', { name: 'Log' }).click()
+    await page.waitForURL(/scale=log/)
+    const plot = page.locator('.ca-history svg.ca-plot')
+    const box = (await plot.boundingBox())!
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5)
+    await page.locator('.ca-history .ca-tip').waitFor()
+    await shot('nach-kauf-verlauf-light')
+    await page.mouse.move(0, 0)
+
+    // Ten competitors: the purchase matrix fits 1440 × 900 without scrolling.
+    for (const [i, host] of Array.from({ length: 8 }, (_, n) => `wettbewerb${n + 1}.example`).entries())
+      await admin.query(
+        `INSERT INTO data.competitor(workspace_id,host,state,sources,label,created_at,updated_at,confirmed_at)
+         VALUES($1,$2,'confirmed',ARRAY['manual'],NULL,$3,$3,$3)
+         ON CONFLICT (workspace_id,host) DO UPDATE SET state='confirmed',confirmed_at=$3`,
+        [site.fixture.a, host, Date.now() + i],
+      )
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(base + '&zeit=30')
+    await table.waitFor()
+    assert.equal(await table.locator('tbody tr').count(), 11)
+    await page
+      .getByRole('button', { name: /^Marktdaten abrufen · / })
+      .first()
+      .click()
+    const matrix = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
+    await matrix.waitFor()
+    assert.equal(await matrix.locator('tbody tr').count(), 11)
+    const fits = await matrix.evaluate((d) => {
+      const grid = d.querySelector('.ca-buy-grid')!
+      return d.scrollHeight <= d.clientHeight + 1 && grid.scrollHeight <= grid.clientHeight + 1
+    })
+    assert.ok(fits, 'the matrix scrolls')
+    await matrix.getByText('vorhanden', { exact: false }).first().waitFor()
+    if (shots) await page.screenshot({ path: `${shots}/kauf-matrix-10-light.png` })
+    await page.getByRole('button', { name: 'Abbrechen' }).click()
+    await page.setViewportSize({ width: 1440, height: 940 })
+    await admin.query(`DELETE FROM data.competitor WHERE workspace_id=$1 AND host LIKE 'wettbewerb%'`, [
+      site.fixture.a,
+    ])
 
     // Empty pool: organic competitors from the market data go straight into the pool.
     await admin.query(

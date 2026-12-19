@@ -5,12 +5,12 @@ import { LoadProblem } from './evidence.tsx'
 import { formatDay } from './analytics-labels.ts'
 import {
   authorityOf,
+  bandsOf,
   linkRow,
-  marketBands,
   missing,
+  monthSeries,
   pageRows,
   shortHost,
-  totalsRow,
   useDuel,
   type Line,
   type Side,
@@ -21,14 +21,18 @@ import {
   Card,
   DomainName,
   FetchButton,
-  dayList,
   latestOf,
-  seriesOf,
   usePriceText,
   useSpan,
-  type Metric,
   type Shared,
 } from './competitors.tsx'
+import {
+  drawable,
+  historyData,
+  historyLines,
+  useHistoryText,
+  type HistoryMetric,
+} from './competitors-history.tsx'
 import { DuelKeywordGap } from './competitors-gap.tsx'
 
 // Two domains of the pool against each other. The pair lives in the address and
@@ -45,8 +49,11 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
   const B = valid ? shared.sides[ib]! : undefined
   const lines: Line[] = valid
     ? [
+        ...shared.marketLines.filter(
+          (l) => l.module === 'history' && (l.domain === a || l.domain === b),
+        ),
         ...[a, b].flatMap((domain) =>
-          missing(shared.figures.get(domain), ['totals', 'linkTotals', 'pages']).map((module) => ({
+          missing(shared.figures.get(domain), ['linkTotals', 'pages']).map((module) => ({
             domain,
             module,
           })),
@@ -148,8 +155,8 @@ function DuelBody({
   const hb = shared.data.hosts[ib]!
   const la = latestOf(shared.timeline, A)
   const lb = latestOf(shared.timeline, B)
-  const ta = totalsRow(shared.figures.get(A.host))
-  const tb = totalsRow(shared.figures.get(B.host))
+  const ma = shared.markets.get(A.host)
+  const mb = shared.markets.get(B.host)
   const ka = linkRow(shared.figures.get(A.host))
   const kb = linkRow(shared.figures.get(B.host))
   const cited = (i: number) =>
@@ -160,6 +167,7 @@ function DuelBody({
   const now = t('caNow')
   const inSpan = t('caIn', { span })
   const sumSpan = t('caSumIn', { span })
+  const compared = shared.data.compared > 0
   const rows: Row[] = [
     {
       label: t('caVisibility'),
@@ -171,23 +179,27 @@ function DuelBody({
     },
     { label: t('caTop10'), note: now, a: ha.top10, b: hb.top10, text: fmt.int, own: true },
     { label: t('caTop3'), note: now, a: ha.top3, b: hb.top3, text: fmt.int, own: true },
-    {
-      label: t('caNewTop10'),
-      note: inSpan,
-      a: ha.entered,
-      b: hb.entered,
-      text: fmt.int,
-      own: true,
-    },
-    {
-      label: t('caLostTop10'),
-      note: inSpan,
-      a: ha.left,
-      b: hb.left,
-      text: fmt.int,
-      low: true,
-      own: true,
-    },
+    ...(compared
+      ? [
+          {
+            label: t('caNewTop10'),
+            note: inSpan,
+            a: ha.entered,
+            b: hb.entered,
+            text: fmt.int,
+            own: true,
+          },
+          {
+            label: t('caLostTop10'),
+            note: inSpan,
+            a: ha.left,
+            b: hb.left,
+            text: fmt.int,
+            low: true,
+            own: true,
+          },
+        ]
+      : []),
     {
       label: t('caAvg'),
       note: now,
@@ -201,22 +213,29 @@ function DuelBody({
     {
       label: t('caTraffic'),
       note: sumSpan,
-      a: sum(ta?.organic?.traffic),
-      b: sum(tb?.organic?.traffic),
+      a: sum(ma?.organic?.traffic),
+      b: sum(mb?.organic?.traffic),
+      text: fmt.big,
+    },
+    {
+      label: t('caPaidTraffic'),
+      note: sumSpan,
+      a: sum(ma?.paid?.traffic),
+      b: sum(mb?.paid?.traffic),
       text: fmt.big,
     },
     {
       label: t('caValue'),
       note: sumSpan,
-      a: sum(ta?.organic?.trafficValueUsd),
-      b: sum(tb?.organic?.trafficValueUsd),
+      a: sum(ma?.organic?.trafficValueUsd),
+      b: sum(mb?.organic?.trafficValueUsd),
       text: fmt.money,
     },
     {
       label: t('caKeywordsMarket'),
       note: now,
-      a: ta?.organic?.keywords,
-      b: tb?.organic?.keywords,
+      a: ma?.organic?.keywords,
+      b: mb?.organic?.keywords,
       text: fmt.big,
     },
     { label: t('caDomainsShort'), note: now, a: ka?.domains, b: kb?.domains, text: fmt.big },
@@ -228,17 +247,37 @@ function DuelBody({
       text: fmt.int,
     },
   ]
-  // Without the own measurement only market rows have values: show those.
-  const shown = shared.measured
-    ? rows
-    : rows.filter((row) => !row.own && (row.a != null || row.b != null))
-  const winsA = data.points.filter((p) => (p.a ?? 999) < (p.b ?? 999)).length
-  const winsB = data.points.filter((p) => (p.b ?? 999) < (p.a ?? 999)).length
-  const both = data.points.filter((p) => p.a !== null && p.b !== null)
-  const beats = data.points.filter((p) => p.b !== null && (p.a ?? 999) > p.b).slice(0, 5)
-  const beatsTotal = data.points.filter((p) => p.b !== null && (p.a ?? 999) > p.b).length
+  // Rows with a value on at least one side. Without the own measurement only market rows.
+  const shown = rows.filter((row) => (shared.measured || !row.own) && (row.a != null || row.b != null))
+  // Keywords of both: the own measurement and the keyword gap of the market,
+  // where B ranks and A does not. Each keyword once, the measurement first.
+  const gap = A.host === shared.gapDomain ? shared.keywordGaps.get(B.host) : undefined
+  const seen = new Set(data.points.map((p) => p.phrase.toLowerCase()))
+  const points = [
+    ...data.points,
+    ...(gap?.report.rows ?? [])
+      .filter((row) => !seen.has(row.phrase.toLowerCase()))
+      .map((row) => ({
+        phrase: row.phrase,
+        volume: row.stats?.volume ?? null,
+        a: null,
+        b: row.position,
+      })),
+  ]
+  const winsA = points.filter((p) => (p.a ?? 999) < (p.b ?? 999)).length
+  const winsB = points.filter((p) => (p.b ?? 999) < (p.a ?? 999)).length
+  const both = points.filter((p) => p.a !== null && p.b !== null)
+  const beating = points
+    .filter((p) => p.b !== null && (p.a ?? 999) > p.b)
+    .toSorted((x, y) => (y.volume ?? 0) - (x.volume ?? 0))
+  const beats = beating.slice(0, 5)
   const nameA = A.own ? t('caYou') : shortHost(A.host)
   const nameB = shortHost(B.host)
+  const leads = marketLeads(shared, A, B)
+  const date = [shared.data.day, gap?.date]
+    .filter((d): d is string => !!d)
+    .sort()
+    .at(-1)
   return (
     <>
       <div className="ca-duel-top">
@@ -246,7 +285,7 @@ function DuelBody({
           title={t('caPair')}
           note={t('caPairNote')}
           tools={
-            shared.measured && (
+            points.length > 0 && (
               <span className="ca-pair-score">
                 <span className={'ca-score ' + A.tone}>
                   <Mark side={A} />
@@ -270,12 +309,17 @@ function DuelBody({
             </Table>
           </div>
         </Card>
-        {!shared.measured ? (
-          <DuelKeywordGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
-        ) : (
+        {points.length ? (
           <Card
             title={t('caField')}
-            note={t('caShared', { count: fmt.int(both.length) })}
+            note={
+              gap
+                ? t('caFieldGapNote', {
+                    shared: fmt.int(both.length),
+                    gap: fmt.int(points.length - data.points.length),
+                  })
+                : t('caShared', { count: fmt.int(both.length) })
+            }
             foot={
               <span className="ca-legend">
                 <span>
@@ -289,149 +333,238 @@ function DuelBody({
               </span>
             }
           >
-            <Field A={A} B={B} points={data.points} />
+            <Field A={A} B={B} points={points} />
+          </Card>
+        ) : (
+          <DuelKeywordGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
+        )}
+      </div>
+      <div className="ca-cards">
+        <DuelHistory shared={shared} A={A} B={B} />
+        {shared.measured ? (
+          <Card
+            title={t('caDistribution')}
+            note={t('caShareAsOf', {
+              date: shared.data.day ? formatDay(shared.data.day, locale, false) : '–',
+            })}
+            foot={
+              <span className="ca-legend">
+                <span>
+                  <Mark side={A} /> {nameA} · {t('caKeywordCount', { count: fmt.int(ha.keywords) })}
+                </span>
+                <span>
+                  <Mark side={B} /> {nameB} · {t('caKeywordCount', { count: fmt.int(hb.keywords) })}
+                </span>
+              </span>
+            }
+          >
+            <MirrorBands A={A} B={B} a={ha.bands} b={hb.bands} fmt={fmt} />
+          </Card>
+        ) : (
+          <MarketMirror shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
+        )}
+        {data.recent.length ? (
+          <Card
+            title={t('caLeads')}
+            note={`${nameA} · ${nameB} · ${t('caIn', { span })}`}
+            foot={
+              <span className="ca-legend">
+                <span>
+                  {t('caLeadsFoot', { count: fmt.int(data.changes), shown: data.recent.length })}
+                </span>
+              </span>
+            }
+          >
+            <div className="ca-mini ca-list-table">
+              <Table caption={t('caLeads')}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caKeyword')}</th>
+                    <th scope="col">{nameA}</th>
+                    <th scope="col">{nameB}</th>
+                    <th scope="col">{t('caAhead')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.recent.map((r) => {
+                    const side = r.leader === 'a' ? A : B
+                    return (
+                      <tr key={r.phrase + r.day}>
+                        <th scope="row">
+                          <bdi className="ca-truncate">{r.phrase}</bdi>
+                          <small>{formatDay(r.day, locale, false)}</small>
+                        </th>
+                        <td>
+                          <Rank value={r.a} />
+                        </td>
+                        <td>
+                          <Rank value={r.b} />
+                        </td>
+                        <td>
+                          <Leader side={side} own={side === A} name={side === A ? nameA : nameB} />
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </Table>
+            </div>
+          </Card>
+        ) : leads.length ? (
+          <Card
+            title={t('caTrafficLead')}
+            note={t('caTrafficLeadNote')}
+            foot={
+              <span className="ca-legend">
+                <span>
+                  {t('caTrafficLeadFoot', {
+                    count: fmt.int(leads.filter((l) => l.changed).length),
+                    months: fmt.int(leads.length),
+                  })}
+                </span>
+              </span>
+            }
+          >
+            <div className="ca-mini ca-list-table">
+              <Table caption={t('caTrafficLead')}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caMonth')}</th>
+                    <th scope="col" className="number">
+                      {nameA}
+                    </th>
+                    <th scope="col" className="number">
+                      {nameB}
+                    </th>
+                    <th scope="col">{t('caAhead')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leads
+                    .slice(-5)
+                    .toReversed()
+                    .map((l) => (
+                      <tr key={l.month}>
+                        <th scope="row">
+                          {new Date(l.month + '-01T00:00:00Z').toLocaleDateString(locale, {
+                            month: 'long',
+                            year: 'numeric',
+                            timeZone: 'UTC',
+                          })}
+                          {l.changed && <small>{t('caLeadChanged')}</small>}
+                        </th>
+                        <td className="number">{fmt.big(l.a)}</td>
+                        <td className="number">{fmt.big(l.b)}</td>
+                        <td>
+                          <Leader
+                            side={l.leader === 'a' ? A : B}
+                            own={l.leader === 'a'}
+                            name={l.leader === 'a' ? nameA : nameB}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </Table>
+            </div>
+          </Card>
+        ) : points.length ? (
+          <DuelKeywordGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
+        ) : (
+          <Card title={t('caLeads')} note={`${nameA} · ${nameB}`}>
+            <Notice icon="info" title={t('caLeadsNone')} description={t('caLeadsHint')} />
           </Card>
         )}
       </div>
-      {!shared.measured ? (
-        <div className="ca-cards">
-          <MarketMirror shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
-          <TopPages shared={shared} B={B} data={data} nameA={nameA} nameB={nameB} />
-          <DuelGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
-        </div>
-      ) : (
-        <>
-          <div className="ca-cards">
-            <DuelHistory shared={shared} A={A} B={B} />
-            <Card
-              title={t('caDistribution')}
-              note={t('caShareAsOf', {
-                date: shared.data.day ? formatDay(shared.data.day, locale, false) : '–',
-              })}
-              foot={
-                <span className="ca-legend">
-                  <span>
-                    <Mark side={A} /> {nameA} · {t('caKeywordCount', { count: fmt.int(ha.keywords) })}
-                  </span>
-                  <span>
-                    <Mark side={B} /> {nameB} · {t('caKeywordCount', { count: fmt.int(hb.keywords) })}
-                  </span>
-                </span>
-              }
-            >
-              <MirrorBands A={A} B={B} a={ha.bands} b={hb.bands} fmt={fmt} />
-            </Card>
-            <Card
-              title={t('caLeads')}
-              note={`${nameA} · ${nameB} · ${t('caIn', { span })}`}
-              foot={
-                <span className="ca-legend">
-                  <span>
-                    {t('caLeadsFoot', { count: fmt.int(data.changes), shown: data.recent.length })}
-                  </span>
-                </span>
-              }
-            >
-              {data.recent.length ? (
-                <div className="ca-mini ca-list-table">
-                  <Table caption={t('caLeads')}>
-                    <thead>
-                      <tr>
-                        <th scope="col">{t('caKeyword')}</th>
-                        <th scope="col">{nameA}</th>
-                        <th scope="col">{nameB}</th>
-                        <th scope="col">{t('caAhead')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.recent.map((r) => {
-                        const side = r.leader === 'a' ? A : B
-                        return (
-                          <tr key={r.phrase + r.day}>
-                            <th scope="row">
-                              <bdi className="ca-truncate">{r.phrase}</bdi>
-                              <small>{formatDay(r.day, locale, false)}</small>
-                            </th>
-                            <td>
-                              <Rank value={r.a} />
-                            </td>
-                            <td>
-                              <Rank value={r.b} />
-                            </td>
-                            <td>
-                              <span className={'ca-leader ' + (side === A ? 'up' : 'down')}>
-                                <span aria-hidden="true">{side === A ? '▲' : '▼'}</span>
-                                {side === A ? nameA : nameB}
-                              </span>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </Table>
-                </div>
-              ) : (
-                <Notice icon="info" title={t('caLeadsNone')} />
+      <div className="ca-cards">
+        <Card
+          title={A.own ? t('caBeats', { domain: nameB }) : t('caBeatsOther', { a: nameB, b: nameA })}
+          note={t('caBeatsNote')}
+          foot={
+            <span className="ca-legend">
+              <span>
+                {t('caBeatsFoot', {
+                  count: fmt.int(beating.length),
+                  date: date ? formatDay(date, locale, false) : '–',
+                })}
+              </span>
+              <span className="ca-grow" />
+              {!gap && A.host === shared.gapDomain && (
+                <FetchButton
+                  shared={shared}
+                  lines={[{ domain: A.host, module: 'gap', rival: B.host }]}
+                  domain={B.host}
+                  label={t('caKeywordGap')}
+                />
               )}
-            </Card>
-          </div>
-          <div className="ca-cards">
-            <Card
-              title={A.own ? t('caBeats', { domain: nameB }) : t('caBeatsOther', { a: nameB, b: nameA })}
-              note={t('caBeatsNote')}
-              foot={
-                <span className="ca-legend">
-                  <span>
-                    {t('caBeatsFoot', {
-                      count: fmt.int(beatsTotal),
-                      date: shared.data.day ? formatDay(shared.data.day, locale, false) : '–',
-                    })}
-                  </span>
-                </span>
-              }
-            >
-              {beats.length ? (
-                <div className="ca-mini ca-list-table">
-                  <Table caption={t('caBeats', { domain: nameB })}>
-                    <thead>
-                      <tr>
-                        <th scope="col">{t('caKeyword')}</th>
-                        <th scope="col" className="number">
-                          {t('caVolume')}
-                        </th>
-                        <th scope="col">{nameA}</th>
-                        <th scope="col">{nameB}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {beats.map((p) => (
-                        <tr key={p.phrase}>
-                          <th scope="row">
-                            <bdi className="ca-truncate">{p.phrase}</bdi>
-                          </th>
-                          <td className="number">{fmt.int(p.volume)}</td>
-                          <td>
-                            <Rank value={p.a} />
-                          </td>
-                          <td>
-                            <Rank value={p.b} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                </div>
-              ) : (
-                <Notice icon="info" title={t('caBeatsNone', { domain: nameB })} />
-              )}
-            </Card>
-            <TopPages shared={shared} B={B} data={data} nameA={nameA} nameB={nameB} />
-            <DuelGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
-          </div>
-        </>
-      )}
+            </span>
+          }
+        >
+          {beats.length ? (
+            <div className="ca-mini ca-list-table">
+              <Table caption={t('caBeats', { domain: nameB })}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t('caKeyword')}</th>
+                    <th scope="col" className="number">
+                      {t('caVolume')}
+                    </th>
+                    <th scope="col">{nameA}</th>
+                    <th scope="col">{nameB}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {beats.map((p) => (
+                    <tr key={p.phrase}>
+                      <th scope="row">
+                        <bdi className="ca-truncate">{p.phrase}</bdi>
+                      </th>
+                      <td className="number">{fmt.int(p.volume)}</td>
+                      <td>
+                        <Rank value={p.a} />
+                      </td>
+                      <td>
+                        <Rank value={p.b} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+          ) : (
+            <Notice icon="info" title={t('caBeatsNone', { domain: nameB })} />
+          )}
+        </Card>
+        <TopPages shared={shared} B={B} data={data} nameA={nameA} nameB={nameB} />
+        <DuelGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
+      </div>
     </>
   )
+}
+
+function Leader({ side, own, name }: { side: Side; own: boolean; name: string }) {
+  return (
+    <span className={'ca-leader ' + (own ? 'up' : 'down')} title={side.host}>
+      <span aria-hidden="true">{own ? '▲' : '▼'}</span>
+      {name}
+    </span>
+  )
+}
+
+// Who had more organic traffic per month of the market history, and whether the lead changed.
+function marketLeads(shared: Shared, A: Side, B: Side) {
+  const a = monthSeries(shared.figures.get(A.host), 'traffic')
+  const b = monthSeries(shared.figures.get(B.host), 'traffic')
+  const months = [...a.keys()].filter((m) => b.has(m)).sort()
+  let before: 'a' | 'b' | undefined
+  return months.map((month) => {
+    const va = a.get(month)!
+    const vb = b.get(month)!
+    const leader: 'a' | 'b' = va >= vb ? 'a' : 'b'
+    const changed = before !== undefined && before !== leader
+    before = leader
+    return { month, a: va, b: vb, leader, changed }
+  })
 }
 
 // Rank bands of the organic market keywords of both sides.
@@ -450,18 +583,17 @@ function MarketMirror({
 }) {
   const { t, locale } = usePage()
   const { fmt } = shared
-  const fa = shared.figures.get(A.host)
-  const fb = shared.figures.get(B.host)
-  const a = marketBands(fa)
-  const b = marketBands(fb)
-  const date = [fa?.totals?.date, fb?.totals?.date]
+  const ma = shared.markets.get(A.host)
+  const mb = shared.markets.get(B.host)
+  const a = bandsOf(ma)
+  const b = bandsOf(mb)
+  const date = [ma?.date, mb?.date]
     .filter((d): d is string => !!d)
     .sort()
     .at(-1)
-  const lines: Line[] = [
-    ...missing(fa, ['totals']).map((module) => ({ domain: A.host, module })),
-    ...missing(fb, ['totals']).map((module) => ({ domain: B.host, module })),
-  ]
+  const lines: Line[] = [...(a ? [] : [A.host]), ...(b ? [] : [B.host])].flatMap((domain) =>
+    missing(shared.figures.get(domain), ['history']).map((module) => ({ domain, module })),
+  )
   return (
     <Card
       title={t('caDistribution')}
@@ -469,10 +601,10 @@ function MarketMirror({
       foot={
         <span className="ca-legend">
           <span>
-            <Mark side={A} /> {nameA} · {fmt.big(totalsRow(fa)?.organic?.keywords)}
+            <Mark side={A} /> {nameA} · {fmt.big(ma?.organic?.keywords)}
           </span>
           <span>
-            <Mark side={B} /> {nameB} · {fmt.big(totalsRow(fb)?.organic?.keywords)}
+            <Mark side={B} /> {nameB} · {fmt.big(mb?.organic?.keywords)}
           </span>
           <span className="ca-grow" />
           {lines.length > 0 && <FetchButton shared={shared} lines={lines} domain={B.host} />}
@@ -553,12 +685,18 @@ function Rank({ value }: { value: number | null }) {
 }
 
 function DuelHistory({ shared, A, B }: { shared: Shared; A: Side; B: Side }) {
-  const { t, locale } = usePage()
-  const [metric, setMetric] = useState<Metric>('visibility')
-  const { fmt } = shared
-  const days = dayList(shared.timeline)
-  const format = (v: number) =>
-    metric === 'visibility' ? fmt.pct(v) : metric === 'top10' ? fmt.int(v) : fmt.dec(v)
+  const { t } = usePage()
+  const pair = [A, B]
+  const options = (['visibility', 'traffic', 'keywords', 'paid'] as HistoryMetric[]).filter(
+    (m) => m !== 'visibility' || shared.measured,
+  )
+  const ready = options.filter((m) => drawable(historyData(shared, pair, m).lines))
+  const [chosen, choose] = useState<HistoryMetric>()
+  const metric = chosen ?? (ready.includes('traffic') ? 'traffic' : (ready[0] ?? options[0]!))
+  const { label, format, pointText } = useHistoryText(shared, metric)
+  const { points, lines } = historyData(shared, pair, metric)
+  const ok = drawable(lines)
+  const buy = historyLines(shared, metric, [A.host, B.host])
   return (
     <Card
       title={t('caHistory')}
@@ -566,12 +704,8 @@ function DuelHistory({ shared, A, B }: { shared: Shared; A: Side; B: Side }) {
         <Segments
           label={t('caMetric')}
           value={metric}
-          options={[
-            { value: 'visibility', label: t('caVisibility') },
-            { value: 'top10', label: t('caTop10') },
-            { value: 'position', label: t('caAvgShort') },
-          ]}
-          change={(next) => setMetric(next)}
+          options={options.map((m) => ({ value: m, label: label[m] }))}
+          change={(next) => choose(next)}
         />
       }
       foot={
@@ -583,26 +717,36 @@ function DuelHistory({ shared, A, B }: { shared: Shared; A: Side; B: Side }) {
             <Mark side={B} /> {shortHost(B.host)}
           </span>
           <span className="ca-grow" />
-          <span>{t('caHistoryFoot')}</span>
+          {ok ? (
+            <span>{metric === 'visibility' ? t('caHistoryFoot') : t('caMonthly')}</span>
+          ) : (
+            buy.length > 0 && (
+              <FetchButton
+                shared={shared}
+                lines={buy}
+                domain={t('caHistory')}
+                label={t('caFetchHistory')}
+              />
+            )
+          )}
         </span>
       }
     >
-      {shared.timeline ? (
+      {ok ? (
         <LineChart
-          days={days}
-          lines={[
-            { key: A.host, side: A, values: seriesOf(shared.timeline, A, days, metric) },
-            { key: B.host, side: B, values: seriesOf(shared.timeline, B, days, metric) },
-          ]}
+          days={points}
+          lines={lines}
           format={format}
-          dayText={(d) => formatDay(d, locale, false)}
-          invert={metric === 'position'}
+          dayText={pointText}
           height={230}
           width={330}
-          label={t('caHistory')}
+          label={t('caHistory') + ' · ' + label[metric]}
         />
       ) : (
-        <Loading label={t('loading')} />
+        <Notice
+          icon="chart"
+          title={t(metric === 'visibility' ? 'caHistoryFewShort' : 'caHistoryMarketNone')}
+        />
       )}
     </Card>
   )

@@ -418,10 +418,21 @@ function sample(request: z.infer<typeof order>): Body {
     rows: pages.map(({ phrase, url }, i) => ({
       phrase,
       organic: [
-        { position: i + 1, url },
+        {
+          position: i + 1,
+          url,
+          authority: { name: 'Page rank', value: 120 - i * 30, max: 1000 },
+          change: (
+            [{ state: 'up', previous: i + 3 }, { state: 'new' }, { state: 'down', previous: 1 }] as const
+          )[i % 3],
+          links: { links: 40 - i * 10, domains: 12 - i * 3, follow: 30 - i * 10 },
+        },
         { position: i + 4, url: 'https://garden.example/guide' },
       ],
       traffic: 90 - i * 20,
+      features: { ...(i === 0 && { ai: 'present' }), snippet: 'absent', local: 'absent' },
+      serpTypes: i === 0 ? ['ai_overview', 'people_also_ask'] : ['people_also_ask', 'images'],
+      serpLinks: { links: 260.5, domains: 48.2, follow: 190, rank: 210, domainRank: 340 },
     })),
   }
 }

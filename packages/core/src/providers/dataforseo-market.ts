@@ -43,9 +43,12 @@ const envelope = z.object({
 })
 
 type Evidence = { externalUsd: string; chargedCents: number; taskId: string }
+// Why an order failed, a short code stored with it (jobs.market_order.failure).
+export type MarketFailure = 'unfunded' | 'rejected' | 'unreadable' | 'oversized' | 'late' | 'tariff'
 type Outcome =
-  | { state: 'pending' | 'failed' }
-  | ({ state: 'failed' } & Evidence)
+  | { state: 'pending' }
+  | { state: 'failed'; reason: MarketFailure }
+  | ({ state: 'failed'; reason: MarketFailure } & Evidence)
   | ({ state: 'complete'; body: DomainSnapshot | MarketLinks | MarketReportDelivery } & Evidence)
 const pending = { state: 'pending' } as const
 
@@ -195,14 +198,15 @@ export async function nativeMarket(
       if (!row || !['20000', '40102', '40106'].includes(row.status) || !matches(row.metadata))
         return pending
       const proof = evidence(plan, row.id, row.costUsd)
-      return proof ? { state: 'failed', ...proof } : pending
+      return proof ? { state: 'failed', reason: 'late', ...proof } : pending
     }
     const current = () => Date.now() < config.validUntil && new Date().toISOString().slice(0, 10) === day
     const allowed = async () => current() && (await authorize())
     const submit =
       plan.pricing &&
       (await client.prepare(kind, plan.pricing.externalUsd, allowed, () => Promise.resolve(current())))
-    if (!submit) return { state: 'failed' }
+    if (submit === 'retry') return pending
+    if (!submit) return { state: 'failed', reason: 'unfunded' }
     const raw = await submit({ url: apiRoot + path, method: 'POST', ...asJson([body]) })
     const data = envelope.parse(invoiceJson(raw))
     const [item] = data.tasks
@@ -222,14 +226,14 @@ export async function nativeMarket(
       !Array.isArray(item.result) ||
       item.result.length !== 1
     )
-      return { state: 'failed', ...proof }
+      return { state: 'failed', reason: 'rejected', ...proof }
     try {
       const result = read(plan, item.result[0], day)
       if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
-        return { state: 'failed', ...proof }
+        return { state: 'failed', reason: 'oversized', ...proof }
       return { state: 'complete', body: result, ...proof }
     } catch {
-      return { state: 'failed', ...proof }
+      return { state: 'failed', reason: 'unreadable', ...proof }
     }
   } catch {
     return pending

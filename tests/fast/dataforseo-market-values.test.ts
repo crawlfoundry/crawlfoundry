@@ -87,6 +87,82 @@ await test('ranked keywords preserve observed sparse organic ranks, traffic and 
   assert.ok(readMarketValues(selection, { ...result, total_count: 60 }, day, 1).partial)
 })
 
+await test('ranked keywords keep result page types, rank changes and link strength', () => {
+  const rich = {
+    ...item,
+    keyword_data: {
+      ...keyword,
+      avg_backlinks_info: {
+        backlinks: 1534.66,
+        dofollow: 980.04,
+        referring_domains: 120.25,
+        rank: 211.3,
+        main_domain_rank: 402.9,
+      },
+    },
+    ranked_serp_element: {
+      ...ranking,
+      serp_item_types: ['organic', 'featured_snippet', 'people_also_ask', 'organic', 'future_box'],
+      serp_item: {
+        ...hit,
+        rank_changes: { previous_rank_absolute: 9, is_new: false, is_up: true, is_down: false },
+        rank_info: { page_rank: 87, main_domain_rank: 310 },
+        backlinks_info: { backlinks: 14, referring_domains: 5, dofollow: 9 },
+      },
+    },
+  }
+  const out = readMarketValues(selection, { ...result, items: [rich] }, day, 1)
+  assert.ok(out.kind === 'domainSnapshot')
+  const [row] = out.rows
+  assert.deepEqual(row?.organic, [
+    {
+      position: 3,
+      absolute: 7,
+      url: hit.url,
+      authority: { name: 'Page rank', value: 87, max: 1000 },
+      change: { state: 'up', previous: 9 },
+      links: { links: 14, domains: 5, follow: 9, domainRank: 310 },
+    },
+  ])
+  // Unknown types are dropped. A missing AI answer stays unknown.
+  assert.deepEqual(row?.serpTypes, ['featured_snippet', 'people_also_ask'])
+  assert.deepEqual(row?.features, { snippet: 'present', local: 'absent' })
+  assert.deepEqual(row?.serpLinks, {
+    links: 1534.7,
+    domains: 120.3,
+    follow: 980,
+    rank: 211.3,
+    domainRank: 402.9,
+  })
+  const fresh = {
+    ...rich,
+    ranked_serp_element: {
+      ...rich.ranked_serp_element,
+      serp_item: {
+        ...rich.ranked_serp_element.serp_item,
+        rank_changes: { previous_rank_absolute: null, is_new: true, is_up: false, is_down: false },
+      },
+    },
+  }
+  const [newRow] = (readMarketValues(selection, { ...result, items: [fresh] }, day, 1) as typeof out)
+    .rows
+  assert.deepEqual(newRow?.organic?.[0]?.change, { state: 'new' })
+  // Unreadable optional facts are absent and never reject the delivery.
+  const odd = {
+    ...rich,
+    keyword_data: { ...keyword, avg_backlinks_info: { backlinks: 'many' } },
+    ranked_serp_element: {
+      ...ranking,
+      serp_item_types: 'organic',
+      serp_item: { ...hit, rank_changes: { previous_rank_absolute: 0 }, rank_info: { page_rank: 2000 } },
+    },
+  }
+  const [plain] = (readMarketValues(selection, { ...result, items: [odd] }, day, 1) as typeof out).rows
+  assert.deepEqual(plain?.organic, [{ position: 3, absolute: 7, url: hit.url }])
+  assert.equal(plain?.serpTypes, undefined)
+  assert.equal(plain?.serpLinks, undefined)
+})
+
 await test('rankings require matching desktop, national and organic scope at each level', () => {
   for (const change of [{ location: 'Hamburg' }, { device: 'mobile' as const }])
     assert.throws(() =>
@@ -157,10 +233,21 @@ await test('backlinks keep global coverage partial and distinguish referring ran
         lost: null,
         authority: { name: 'Page rank', value: 560, max: 1000 },
         status: 301,
+        domainRank: 930,
+        seen: '2025-01-30',
       },
     ],
   })
   assert.throws(() => readMarketValues(links, { ...backlinks, mode: 'one_per_domain' }, day, 10))
+  // One unpublishable source page leaves out that link, never the paid page.
+  const odd = { ...backlink, url_from: 'https://user:pass@ref.example/' }
+  const mixed = readMarketValues(
+    links,
+    { ...backlinks, total_count: 2, items_count: 2, items: [odd, backlink] },
+    day,
+    10,
+  )
+  assert.equal(mixed.kind === 'marketLinks' && mixed.links.length, 1)
   for (const change of [
     { url_to: 'https://othershop.example', domain_to: 'othershop.example' },
     { domain_from: domain, url_from: 'https://shop.example/' },

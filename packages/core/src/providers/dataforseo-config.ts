@@ -19,7 +19,10 @@ const password = z
   .regex(/^[!-~]+$/)
 const exchange = RateCard.shape.eurPerUsd.refine((value) => /[1-9]/.test(value) && !/^\d{5}/.test(value))
 const maximum = z.int().positive().max(100_000_000)
-const slice = z.strictObject({ rows: z.int().min(1).max(100) })
+// The operator caps the rows of one order. Ranked keywords default to 500 rows,
+// other lists keep 100 (see `standardRows`). The supplier returns at most 1000.
+export const rowCap = 1000
+const slice = z.strictObject({ rows: z.int().min(1).max(rowCap) })
 
 export function marketPrice(
   kind: 'domainSnapshot' | 'marketLinks',
@@ -120,7 +123,7 @@ export function validNative(config: MarketSupplier) {
     const offer = config[kind]
     return (
       !offer ||
-      (offer.rows <= 100 &&
+      (offer.rows <= rowCap &&
         marketPrice(kind, offer.rows, direct.eurPerUsd).maximumCents === offer.maximumCents)
     )
   })

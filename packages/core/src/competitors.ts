@@ -162,6 +162,12 @@ export function competitorAnalysisService(
           snippet: data.features ? h.snippet : null,
           local: data.features ? h.local : null,
         }))
+        const standingOf = (t: analysis.Group) => ({
+          topic: t.topic?.slice(0, 120) ?? null,
+          keywords: t.keywords,
+          top10: hosts.map((h) => (h.own ? t.own : (t.hosts[h.host] ?? 0))),
+          gapVolume: t.gap,
+        })
         const models = await analysis.citations(
           tx,
           s,
@@ -175,12 +181,9 @@ export function competitorAnalysisService(
           sample: data.sample,
           compared: data.compared,
           hosts,
-          topics: data.topics.map((t) => ({
-            topic: t.topic,
-            keywords: t.keywords,
-            top10: hosts.map((h) => (h.own ? t.own : (t.hosts[h.host] ?? 0))),
-            gapVolume: t.gap,
-          })),
+          topics: data.topics.map(standingOf),
+          lists: analysis.listGroups(data.words).map(standingOf),
+          terms: analysis.termGroups(data.words).map(standingOf),
           answers: {
             total: models.reduce((sum, m) => sum + m.answers, 0),
             models: models.map((m) => ({

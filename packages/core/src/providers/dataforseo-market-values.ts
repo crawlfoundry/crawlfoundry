@@ -6,6 +6,7 @@ import {
   MarketLink,
   MarketLinks,
 } from '@crawlfoundry/contracts/documents'
+import { SerpType, type SerpFeatures } from '@crawlfoundry/contracts/keywords'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { reportSource } from '@crawlfoundry/contracts/market-reports'
 import { locationCodes } from './dataforseo-products.ts'
@@ -29,6 +30,19 @@ const national = z.object({
 })
 // The keyword parser expects decimal tokens preserved by the JSON reader.
 const decimal = z.union([z.string(), z.number().transform(String)]).nullish()
+// Optional facts never reject a delivery. An unreadable value counts as absent.
+const optional = <T extends z.ZodType>(schema: T) => schema.nullish().catch(null)
+const count = optional(z.number().min(0).max(1e12))
+const rankScale = optional(z.number().min(0).max(1000))
+const strength = optional(
+  z.object({
+    backlinks: count,
+    referring_domains: count,
+    dofollow: count,
+    rank: rankScale,
+    main_domain_rank: rankScale,
+  }),
+)
 const ranked = z.object({
   se_type: google,
   keyword_data: national.extend({
@@ -36,11 +50,13 @@ const ranked = z.object({
     keyword_info: z.looseObject({ cpc: decimal, competition: decimal }).nullish(),
     keyword_properties: z.unknown().optional(),
     search_intent_info: z.unknown().optional(),
+    avg_backlinks_info: strength,
   }),
   ranked_serp_element: z.object({
     se_type: google,
     is_lost: z.literal(false),
     last_updated_time: date.optional(),
+    serp_item_types: optional(z.array(z.string()).max(250)),
     serp_item: z.object({
       se_type: google,
       type: z.enum(['organic', 'paid']),
@@ -50,9 +66,57 @@ const ranked = z.object({
       rank_group: z.int(),
       rank_absolute: z.int().nullish(),
       etv: z.number().nullish(),
+      rank_changes: optional(
+        z.object({
+          previous_rank_absolute: z.int().min(1).max(250).nullish(),
+          is_new: z.boolean().nullish(),
+          is_up: z.boolean().nullish(),
+          is_down: z.boolean().nullish(),
+        }),
+      ),
+      rank_info: optional(z.object({ page_rank: rankScale, main_domain_rank: rankScale })),
+      backlinks_info: strength,
     }),
   }),
 })
+
+// One decimal keeps supplier averages readable and the stored document small.
+const tenth = (value: number) => Math.round(value * 10) / 10
+function linkStrength(raw: z.infer<typeof strength>, rank?: number | null, domainRank?: number | null) {
+  if (raw?.backlinks == null || raw.referring_domains == null) return undefined
+  const page = rank ?? raw.rank
+  const site = domainRank ?? raw.main_domain_rank
+  return {
+    links: tenth(raw.backlinks),
+    domains: tenth(raw.referring_domains),
+    ...(raw.dofollow != null && { follow: tenth(raw.dofollow) }),
+    ...(page != null && { rank: tenth(page) }),
+    ...(site != null && { domainRank: tenth(site) }),
+  }
+}
+
+function rankChange(raw: z.infer<typeof ranked>['ranked_serp_element']['serp_item']['rank_changes']) {
+  if (!raw) return undefined
+  if (raw.is_new) return { state: 'new' as const }
+  const state = raw.is_up ? 'up' : raw.is_down ? 'down' : 'same'
+  return {
+    state,
+    ...(raw.previous_rank_absolute != null && { previous: raw.previous_rank_absolute }),
+  } as const
+}
+
+// Same reading as the rank feature parser. A missing AI answer is not proof of absence.
+const featureTypes = { ai: 'ai_overview', snippet: 'featured_snippet', local: 'local_pack' } as const
+function serpLayout(raw: string[] | null | undefined) {
+  if (!raw) return undefined
+  const serpTypes = [...new Set(raw)].filter((type) => SerpType.safeParse(type).success) as SerpType[]
+  const features: SerpFeatures = {}
+  for (const [key, type] of Object.entries(featureTypes) as [keyof SerpFeatures, SerpType][]) {
+    if (raw.includes(type)) features[key] = 'present'
+    else if (key !== 'ai') features[key] = 'absent'
+  }
+  return { features, ...(serpTypes.length > 0 && { serpTypes }) }
+}
 
 const globalLinks = z.object({ mode: z.literal('as_is'), custom_mode: z.null().optional() })
 const backlink = z.object({
@@ -191,6 +255,16 @@ export function readMarketValues(
   if (channel === 'paid' && kind !== 'domainSnapshot') throw new Error('Invalid paid scope')
   if (kind === 'marketLinks') {
     globalLinks.parse(result)
+    // One unpublishable source address, such as a spam page with an odd path, leaves out
+    // that link and never the paid page. A page without a single readable link fails.
+    const links = items.flatMap((item) => {
+      try {
+        return [readLink(item, domain, day)]
+      } catch {
+        return []
+      }
+    })
+    if (items.length > 0 && links.length === 0) throw new Error('Invalid backlinks')
     // Only the highest-ranked link per referring page is returned, even in as_is mode.
     // The selected market binds the order. The link index itself is global.
     return MarketLinks.parse({
@@ -199,7 +273,7 @@ export function readMarketValues(
       source: 'Backlinks · global',
       globalLinks: true,
       partial: true,
-      links: items.map((item) => readLink(item, domain, day)),
+      links,
     })
   }
   const scope = national.parse(result)
@@ -225,19 +299,29 @@ export function readMarketValues(
     const address = page(hit.url, hit.domain)
     partial ||= address.reduced
     const { metrics: stats } = metrics(keyword)
+    const change = rankChange(hit.rank_changes)
+    const pageRank = hit.rank_info?.page_rank
+    const links = linkStrength(hit.backlinks_info, null, hit.rank_info?.main_domain_rank)
     const placement = {
       position: hit.rank_group,
       url: address.url,
       ...(hit.rank_absolute != null && { absolute: hit.rank_absolute }),
+      ...(pageRank != null && { authority: { name: 'Page rank', value: tenth(pageRank), max: 1000 } }),
+      ...(change && { change }),
+      ...(links && { links }),
     }
+    const layout = serpLayout(ranking.serp_item_types)
+    const serpLinks = linkStrength(keyword.avg_backlinks_info)
+    const context = { ...layout, ...(serpLinks && { serpLinks }) }
     // Paid rows never carry an organic traffic estimate.
     if (channel === 'paid')
-      return { phrase: keyword.keyword, paid: [placement], ...(stats && { stats }) }
+      return { phrase: keyword.keyword, paid: [placement], ...(stats && { stats }), ...context }
     return {
       phrase: keyword.keyword,
       organic: [placement],
       ...(stats && { stats }),
       ...(hit.etv != null && { traffic: hit.etv }),
+      ...context,
     }
   })
   return DomainSnapshot.parse({

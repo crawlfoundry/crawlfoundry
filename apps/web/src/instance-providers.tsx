@@ -88,7 +88,7 @@ function initial(kind: ProviderKind, item?: ProviderSetting): Draft {
     rate: text(s.eurPerUsd, '0.92'),
     keywords: s.keywords !== false,
     domains: domainRows !== null,
-    domainRows: String(domainRows ?? 100),
+    domainRows: String(domainRows ?? 1000),
     links: linkRows !== null,
     linkRows: String(linkRows ?? 100),
     aiSearch: s.aiSearch === true,
@@ -395,7 +395,7 @@ function ProviderDialog({
                   label={t('prvRows')}
                   type="text"
                   autoComplete="off"
-                  maxLength={3}
+                  maxLength={4}
                   value={draft.domainRows}
                   change={(value) => edit({ domainRows: value.replace(/\D/g, '') })}
                 />
@@ -406,7 +406,7 @@ function ProviderDialog({
                   label={t('prvRows')}
                   type="text"
                   autoComplete="off"
-                  maxLength={3}
+                  maxLength={4}
                   value={draft.linkRows}
                   change={(value) => edit({ linkRows: value.replace(/\D/g, '') })}
                 />

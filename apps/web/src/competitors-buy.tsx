@@ -76,7 +76,7 @@ export function useBuy({
   // The domain whose gaps against the others are bought.
   gapDomain: string | undefined
   stored: Stored
-  done: () => void
+  done: (lines: Line[]) => void
 }) {
   const { t, locale, client } = usePage()
   const { run, pending, problem, clear } = useCommand('competitor-market')
@@ -112,7 +112,7 @@ export function useBuy({
     setBlocked(undefined)
     run(
       async () => {
-        let ordered = 0
+        const ordered: Line[] = []
         let checkedBudget = false
         for (const [i, line] of lines.entries()) {
           const selection = {
@@ -139,7 +139,7 @@ export function useBuy({
           if (quote.domain !== line.domain || quote.kind !== selection.kind)
             throw new RequestError('forbidden')
           if (quote.documentId || quote.pending || !quote.maximumCents) {
-            ordered += quote.pending ? 1 : 0
+            if (quote.pending) ordered.push(line)
             continue
           }
           // Everything still to buy must fit before the first module is bought.
@@ -160,7 +160,7 @@ export function useBuy({
               return { ordered, blocked: 'budget' as const }
             throw error
           }
-          ordered++
+          ordered.push(line)
         }
         return { ordered, blocked: undefined }
       },
@@ -168,7 +168,7 @@ export function useBuy({
         setOpen(undefined)
         setBlocked(result.blocked)
         // Whatever was ordered arrives without a reload.
-        if (result.ordered) done()
+        if (result.ordered.length) done(result.ordered)
       },
     )
   }

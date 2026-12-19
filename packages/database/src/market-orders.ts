@@ -128,6 +128,14 @@ export async function finish(
   )
 }
 
+// The short reason of a failed order, set once after it closed.
+export async function failure(db: Database, id: string, reason: string) {
+  return db.process(
+    async (tx) =>
+      (await tx.execute(sql`SELECT jobs.market_failure(${id},${reason}) AS ok`)).rows[0]?.ok === true,
+  )
+}
+
 export async function reviews(db: Database, scope: string) {
   return db.process(async (tx) =>
     z

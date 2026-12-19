@@ -147,12 +147,21 @@ const list = z.object({
   items: z.array(z.unknown()).max(1000).nullable(),
 })
 
-function values(row: z.infer<typeof live>, nofollow = row.referring_links_attributes?.nofollow) {
+// The supplier counts nofollow links and domains apart from the totals. On small
+// domains a nofollow count can exceed its total. Such a count is unknown, never a reason
+// to drop the whole paid report.
+function values(row: z.infer<typeof live>, given = row.referring_links_attributes?.nofollow) {
+  const nofollow = given != null && given <= row.backlinks ? given : null
+  const nofollowDomains =
+    row.referring_domains_nofollow != null &&
+    (row.referring_domains == null || row.referring_domains_nofollow <= row.referring_domains)
+      ? row.referring_domains_nofollow
+      : null
   return {
     links: row.backlinks,
     ...(row.rank != null && { rank: row.rank }),
     ...(row.referring_domains != null && { domains: row.referring_domains }),
-    ...(row.referring_domains_nofollow != null && { nofollowDomains: row.referring_domains_nofollow }),
+    ...(nofollowDomains != null && { nofollowDomains }),
     ...(row.referring_pages != null && { pages: row.referring_pages }),
     ...(row.first_seen != null && { first: row.first_seen }),
     ...(row.broken_backlinks != null && { broken: row.broken_backlinks }),

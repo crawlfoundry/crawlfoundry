@@ -43,7 +43,7 @@ await test('one preflight allows a single purchase of the selected product, incl
   }
   assert.equal(await account.prepare('marketLinks', '0.02418', permit), null)
   const submit = await account.prepare('metrics', '0.01212', permit)
-  assert.ok(submit)
+  assert.ok(submit && submit !== 'retry')
   await assert.rejects(
     submit({ ...request, url: base + 'serp/google/organic/task_post' }),
     /Invalid purchase/,

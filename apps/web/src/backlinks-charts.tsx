@@ -189,14 +189,21 @@ const pick = (metric: Metric, p: BacklinkPoint) =>
         ? p.authority
         : p.newDomains
 
+// Gained and lost per day or month. The chart above carries their tooltip.
+export const barCounts = (points: BacklinkPoint[]) => {
+  const domains = points.some((p) => p.newDomains !== null)
+  return {
+    domains,
+    gained: (p: BacklinkPoint) => (domains ? p.newDomains : p.newLinks),
+    lost: (p: BacklinkPoint) => (domains ? p.lostDomains : p.lostLinks),
+  }
+}
 function Bars({
   points,
-  unit,
   hover,
   setHover,
 }: {
   points: BacklinkPoint[]
-  unit: 'day' | 'month'
   hover: number | undefined
   setHover: (index: number | undefined) => void
 }) {
@@ -204,15 +211,11 @@ function Bars({
   const { ref, width } = useWidth<HTMLDivElement>()
   const height = 64
   const middle = height / 2
-  const domains = points.some((p) => p.newDomains !== null)
-  const gained = (p: BacklinkPoint) => (domains ? p.newDomains : p.newLinks)
-  const lost = (p: BacklinkPoint) => (domains ? p.lostDomains : p.lostLinks)
+  const { domains, gained, lost } = barCounts(points)
   const peak = Math.max(1, ...points.map((p) => Math.max(gained(p) ?? 0, lost(p) ?? 0)))
   const length = points.length
   const x = (i: number) => (length === 1 ? width / 2 : (i * width) / (length - 1))
   const bar = Math.max(2, Math.min(14, (width / Math.max(1, length)) * 0.6))
-  const shown = hover === undefined ? undefined : points[hover]
-  const label = (day: string) => (unit === 'day' ? longDay(day, locale) : monthName(day, locale))
   return (
     <div className="daily-plot monitor-chart bl2-bars" data-viz="backlinks">
       <div className="daily-scale bl2-bar-scale" aria-hidden="true">
@@ -272,56 +275,52 @@ function Bars({
             )
           })}
         </svg>
-        {shown && hover !== undefined && (
-          <Tip
-            x={x(hover)}
-            y={0}
-            frame={width}
-            height={height}
-            width={190}
-            className="bl2-bar-tip"
-            title={label(shown.date)}
-            lines={[
-              {
-                mark: 'new',
-                text:
-                  t('b2New') +
-                  ' · ' +
-                  (gained(shown) === null ? '–' : number(gained(shown) ?? 0, locale)),
-              },
-              {
-                mark: 'lost',
-                text:
-                  t('b2Lost') + ' · ' + (lost(shown) === null ? '–' : number(lost(shown) ?? 0, locale)),
-              },
-            ]}
-          />
-        )}
       </div>
     </div>
   )
 }
 
-export function CourseCard({ view }: { view: BacklinkView }) {
+// `fill` offers the parts the trend lacks, such as days with gained and lost.
+export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNode }) {
   const { t, locale } = usePage()
   const [metric, setMetric] = useState<Metric>('domains')
   const [hover, setHover] = useState<number>()
   const { totals, before, changes, course, score } = view
   const delta = (now: number | null | undefined, then: number | null | undefined) =>
     now === null || now === undefined || then === null || then === undefined ? null : now - then
+  // A change names what it compares with: the state before the period.
+  const sinceDay =
+    before &&
+    (course?.unit === 'month' || before.date.endsWith('-01')
+      ? monthName(before.date, locale)
+      : shortDay(before.date, locale))
+  const since = (chip: ReactNode, value: number | null) =>
+    value === null || !sinceDay ? (
+      chip
+    ) : (
+      <>
+        {chip} <span className="sub">{t('b2Since', { date: sinceDay })}</span>
+      </>
+    )
   const cells: { id: Metric; label: string; value: ReactNode; foot: ReactNode; ready: boolean }[] = [
     {
       id: 'domains',
       label: t('b2Domains'),
       value: totals?.domains == null ? '–' : number(totals.domains, locale),
-      foot: <Delta value={delta(totals?.domains, before?.domains)} />,
+      foot: since(
+        <Delta value={delta(totals?.domains, before?.domains)} />,
+        delta(totals?.domains, before?.domains),
+      ),
       ready: !!course?.points.some((p) => p.domains !== null),
     },
     {
       id: 'links',
       label: t('b2Backlinks'),
       value: totals ? number(totals.links, locale) : '–',
-      foot: <Delta value={delta(totals?.links, before?.links)} />,
+      foot: since(
+        <Delta value={delta(totals?.links, before?.links)} />,
+        delta(totals?.links, before?.links),
+      ),
       ready: !!course?.points.some((p) => p.links !== null),
     },
     {
@@ -373,6 +372,22 @@ export function CourseCard({ view }: { view: BacklinkView }) {
     label,
     points: points.map((p) => ({ date: p.date, value: pick(shown, p) })),
   })
+  const bars = !!course?.points.some((p) => p.newLinks !== null)
+  const counts = barCounts(course?.points ?? [])
+  const barRows = (p: BacklinkPoint | undefined) => {
+    if (!p) return null
+    const value = (v: number | null) => (v === null ? '–' : number(v, locale))
+    return (
+      <>
+        <span className="bl2-tip-row">
+          <Mark kind="new" /> {t('b2New')} · {value(counts.gained(p))}
+        </span>
+        <span className="bl2-tip-row">
+          <Mark kind="lost" /> {t('b2Lost')} · {value(counts.lost(p))}
+        </span>
+      </>
+    )
+  }
   return (
     <section className="panel bl2-card bl2-course">
       <div className="bl2-cells" role="group" aria-label={t('b2Course')}>
@@ -391,6 +406,7 @@ export function CourseCard({ view }: { view: BacklinkView }) {
           </Button>
         ))}
       </div>
+      {fill}
       {course && course.points.length > 0 ? (
         <div className="bl2-chart">
           <TimeChart
@@ -408,12 +424,11 @@ export function CourseCard({ view }: { view: BacklinkView }) {
             floor={floor}
             height={236}
             hover={{ index: hover, change: setHover }}
+            rows={bars ? (i) => barRows(course.points[i]) : undefined}
           />
-          {course.points.some((p) => p.newLinks !== null) && (
-            <Bars points={course.points} unit={course.unit} hover={hover} setHover={setHover} />
-          )}
+          {bars && <Bars points={course.points} hover={hover} setHover={setHover} />}
         </div>
-      ) : (
+      ) : fill ? null : (
         <p className="bl2-empty sub">{t('b2NoCourse')}</p>
       )}
     </section>
@@ -634,7 +649,14 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
   return (
     <Card
       title={t('b2Map')}
-      note={t('b2MapNote', { count: view.map.length })}
+      note={
+        view.map.length > dots.length
+          ? t('b2MapUnrated', {
+              count: view.map.length - dots.length,
+              value: number(view.map.length - dots.length, locale),
+            })
+          : t('b2MapNote', { count: view.map.length })
+      }
       className="bl2-map"
       foot={
         <div className="bl2-legend">
@@ -810,6 +832,7 @@ export function RivalsCard({ view, gap }: { view: BacklinkView; gap: ReactNode }
           floor={scaleFloor(view.rivals.flatMap((r) => r.points.map((p) => p.domains)))}
           height={150}
           legend={false}
+          rows={() => null}
         />
       )}
       <ul className="bl2-rival-list">
@@ -833,7 +856,13 @@ export function RivalsCard({ view, gap }: { view: BacklinkView; gap: ReactNode }
                   )}
                 </>
               ) : (
-                <span className="sub bl2-span2">{t('b2NotFetched')}</span>
+                <span className="sub bl2-span2">
+                  {t(
+                    view.failed.some((f) => f.domain === rival.domain)
+                      ? 'b2FailedShort'
+                      : 'b2NotFetched',
+                  )}
+                </span>
               )}
             </li>
           )

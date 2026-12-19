@@ -59,6 +59,8 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string) {
   )
 }
 
+const busy = z.object({ status_code: z.union([z.literal(40202), z.literal(50000), z.literal(50301)]) })
+
 type Authorize = () => Promise<boolean>
 const isDiscovery = (kind: ProductKey): kind is DiscoveryProduct =>
   (discoveryProducts as readonly string[]).includes(kind)
@@ -86,11 +88,20 @@ export function dataAccount(config: MarketSupplier, override?: Transport) {
     maximumUsd: string,
     authorize: Authorize,
     canPreview = authorize,
-  ): Promise<Transport | null> {
+  ): Promise<Transport | null | 'retry'> {
     const product = products[kind]
     if (!product || !entitled(kind)) return null
+    // An account check that gets no answer, such as a rate limit during a burst of
+    // parts, is retried later. An ambiguous tariff or a short balance ends the order.
+    let raw: string
     try {
-      const raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+      raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+    } catch {
+      return 'retry'
+    }
+    // The supplier answers a rate limit or an outage with its own status code in the body.
+    try {
+      if (busy.safeParse(JSON.parse(raw) as unknown).success) return 'retry'
       if (!covers(raw, kind, maximumUsd)) return null
     } catch {
       return null

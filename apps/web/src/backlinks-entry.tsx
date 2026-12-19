@@ -4,6 +4,7 @@ import {
   mergedSorts,
   type BacklinkCheck,
   type BacklinkMerged,
+  type BacklinkPart,
   type BacklinkSource,
   type MergedRow,
 } from '@crawlfoundry/contracts/backlinks'
@@ -29,7 +30,14 @@ import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks, Status } from './backlinks-charts.tsx'
-import { Ghost, ReviewDialog, useFetch, type Fetch } from './backlinks-situation.tsx'
+import {
+  Ghost,
+  ReviewDialog,
+  shortList,
+  SituationSections,
+  useFetch,
+  type Fetch,
+} from './backlinks-situation.tsx'
 import { SearchImport } from './backlinks-import.tsx'
 import {
   authorityTone,
@@ -40,6 +48,8 @@ import {
   useBacklinkChecks,
   useBacklinkMerged,
   useBacklinkPrices,
+  useBacklinkTarget,
+  useBacklinkView,
   useBacklinks,
 } from './backlinks-state.ts'
 
@@ -56,6 +66,7 @@ const tiles = {
   rivals: ['b2SrcRivals', 'b3TileRivals'],
 } as const
 const sourceCount = Object.keys(tiles).length
+const sumCents = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.maximumCents, 0)
 const filterNames = {
   all: 'b2All',
   multi: 'b3FilterMulti',
@@ -99,6 +110,19 @@ function QueryCard({
   const { t, locale, site } = usePage()
   const own = domain === site.domain
   const busy = fetch.pending || fetch.waiting
+  // The competitors part names the domains it fetches: the most visible of the pool.
+  const tileHint = (
+    id: BacklinkSource,
+    hint: (typeof tiles)[BacklinkSource][1],
+    parts: BacklinkPart[],
+  ) => {
+    if (id !== 'rivals') return t(hint)
+    if (!own) return t('b3TileRivalsOwn')
+    const names = [...new Set(parts.map((p) => p.domain))]
+    return names.length
+      ? t('b3TileRivals', { count: names.length, names: shortList(names, t) })
+      : t('b3TileRivalsEmpty')
+  }
   return (
     <section className="panel bl3-query" aria-label={t('b3QueryLabel')}>
       <form
@@ -166,19 +190,41 @@ function QueryCard({
                   disabled={!source || busy}
                   change={(value) => fetch.toggle(id, value)}
                 />
-                <b className="bl3-price">{source ? euro(source.maximumCents, locale) : '–'}</b>
+                <b className="bl3-price">
+                  {source ? euro(sumCents(fetch.partsOf(source)), locale) : '–'}
+                </b>
               </span>
               <strong>{t(name)}</strong>
-              <span className="sub">
-                {id === 'rivals' && !own
-                  ? t('b3TileRivalsOwn')
-                  : t(hint, { count: number(rivals.length, locale) })}
-              </span>
+              <span className="sub">{tileHint(id, hint, source?.parts ?? [])}</span>
+              {id === 'rivals' && source && source.detail.length > 0 && (
+                <Select
+                  label={t('b3RivalDepth')}
+                  className="select bl3-depth"
+                  value={fetch.daily ? 'daily' : 'monthly'}
+                  disabled={busy}
+                  options={[
+                    {
+                      value: 'monthly',
+                      label: t('b3RivalMonthly', { price: euro(source.maximumCents, locale) }),
+                    },
+                    {
+                      value: 'daily',
+                      label: t('b3RivalDaily', {
+                        price: euro(sumCents([...source.parts, ...source.detail]), locale),
+                      }),
+                    },
+                  ]}
+                  change={(value) => {
+                    fetch.setDaily(value === 'daily')
+                    fetch.toggle('rivals', true)
+                  }}
+                />
+              )}
             </div>
           )
         })}
       </div>
-      {!fetch.review && fetch.problem}
+      {!fetch.review && fetch.origin === 'page' && fetch.problem}
     </section>
   )
 }
@@ -274,7 +320,7 @@ function ChecksCard({
       <header className="panel-title">
         <h2>{t('b3Checks')}</h2>
         <span className="sub bl2-note">
-          {t('b3ChecksNote', { count: number(list.length, locale) })}
+          {t('b3ChecksNote', { count: list.length })}
           {checks.canManage && ' · ' + euro(cost, locale)}
         </span>
       </header>
@@ -477,7 +523,7 @@ function SourcesCard({
               <Button
                 icon={busy ? 'loading' : 'refresh'}
                 disabled={!ownFetch.canBuy || !ownFetch.parts.length || busy}
-                onClick={ownFetch.start}
+                onClick={() => ownFetch.start()}
               >
                 {t(sources.links.date ? 'b3Refresh' : 'b3Check', {
                   price: euro(ownFetch.total, locale),
@@ -496,7 +542,7 @@ function SourcesCard({
                   {stale && <span className="bl3-stale"> · {t('b3Stale')}</span>}
                 </>
               ) : (
-                t('b3SearchNone')
+                t(sources.search.connected ? 'b3SearchConnected' : 'b3SearchNone')
               )
             }
             value={sources.search.date ? sources.search.domains : null}
@@ -848,20 +894,28 @@ export function BacklinkEntry() {
   const own = domain === site.domain
   const prices = useBacklinkPrices(domain, true)
   const ownPrices = useBacklinkPrices(site.domain, true)
+  // The own website's situation stays on this page below the merged list.
+  const base = useBacklinkTarget()
+  const ownTarget = { ...base, domain: site.domain, own: true, at: undefined }
+  const ownView = useBacklinkView(ownTarget)
+  const sections = () =>
+    document.getElementById('bl-situation')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const situation = (target: string, at?: string) =>
-    go('/backlinks', { blDomain: target, ...(at && { blAt: at }) })
+    target === site.domain && !at
+      ? sections()
+      : go('/backlinks', { blDomain: target, ...(at && { blAt: at }) })
   const other = useFetch(
     { domain },
     prices.data,
     () => undefined,
     () => situation(domain),
   )
-  const ownFetch = useFetch(
-    { domain: site.domain },
-    ownPrices.data,
-    () => undefined,
-    () => situation(site.domain),
-  )
+  // While an own fetch runs the trend, the earlier fetches and the merged list follow it.
+  const refreshOwn = () => {
+    ownView.refetch().catch(() => undefined)
+    refetch()
+  }
+  const ownFetch = useFetch({ domain: site.domain }, ownPrices.data, refreshOwn, undefined, ownView.data)
   const filter = (mergedFilters as readonly string[]).includes(search.filter ?? '')
     ? (search.filter as (typeof mergedFilters)[number])
     : 'all'
@@ -944,6 +998,16 @@ export function BacklinkEntry() {
         </div>
       )}
       {hasList && <MergedList merged={merged} refetch={refetch} />}
+      {ownView.data && Object.keys(ownView.data.modules).length > 0 && (
+        <div id="bl-situation" className="stack bl3-situation">
+          <SituationSections
+            target={ownTarget}
+            data={ownView.data}
+            fetch={ownFetch}
+            prices={ownPrices.data}
+          />
+        </div>
+      )}
       <ReviewDialog fetch={other} />
       <ReviewDialog fetch={ownFetch} />
       {importing && (

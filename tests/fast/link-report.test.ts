@@ -158,3 +158,29 @@ await test('monthly data covers complete UTC months only, even in a leap year', 
   ])
     assert.throws(() => readLinkReport('linkHistory', selection, { ...data, ...change }, day, 3))
 })
+
+await test('a nofollow count above its total on a small domain stays unknown and keeps the paid report', () => {
+  const range = { date_from: '2023-12-01', date_to: '2024-02-29', group_range: 'month' }
+  const entry = {
+    type: 'backlinks_timeseries_summary',
+    date: '2024-02-29 00:00:00 +00:00',
+    backlinks: 10,
+    backlinks_nofollow: 12,
+    referring_domains: 3,
+    referring_domains_nofollow: 5,
+    rank: 40,
+  }
+  const out = readLinkReport('linkHistory', selection, { ...list(entry), ...range }, day, 3)
+  assert.deepEqual(out.report.rows, [{ date: '2024-02-29', links: 10, domains: 3, rank: 40 }])
+  const daily = { date_from: '2024-03-03', date_to: '2024-03-04', group_range: 'day' }
+  const { body } = linkReportParams('linkDays', target, 2, '2024-03-05')
+  assert.equal(body.date_from, daily.date_from)
+  const rows = readLinkReport(
+    'linkDays',
+    { ...selection, from: '2024-03-05', to: '2024-03-05' },
+    { ...list({ ...entry, date: '2024-03-04 00:00:00 +00:00' }), ...daily },
+    '2024-03-05',
+    2,
+  )
+  assert.deepEqual(rows.report.rows, [{ date: '2024-03-04', links: 10, domains: 3, rank: 40 }])
+})

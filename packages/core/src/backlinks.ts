@@ -6,6 +6,7 @@ import {
   BacklinkMerged,
   BacklinkMergedQuery,
   BacklinkModule,
+  MarketFailure,
   BacklinkPrices,
   SearchLinkImport,
   SearchLinkReceipt,
@@ -61,8 +62,10 @@ const today = () => new Date().toISOString().slice(0, 10)
 const shift = (day: string, days: number) =>
   new Date(Date.parse(day) + days * dayMs).toISOString().slice(0, 10)
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+// The supplier ranks 0 to 1000. Rank 0 means it holds no rank for the domain, which is
+// unknown and not the weakest authority (docs/backlinks.md).
 const authorityOf = (rank: number | undefined) =>
-  rank === undefined ? null : Math.round(clamp(rank / 10, 0, 100))
+  rank === undefined || rank <= 0 ? null : Math.round(clamp(rank / 10, 0, 100))
 
 // Thresholds of the link strength (0 to 100) and its signals, as in the previous product.
 export const thresholds = {
@@ -75,7 +78,8 @@ export const thresholds = {
   dominantAnchor: 0.5,
 } as const
 const weights = { strength: 0.4, quality: 0.25, diversity: 0.15, momentum: 0.2 } as const
-// Rivals compared besides the own website.
+// Rivals compared besides the own website: the most visible confirmed ones of the pool.
+// More lines make the comparison unreadable and each one costs a history.
 const rivalLimit = 4
 // Months of a rival's or the own history bought at once.
 export const historyMonths = 24
@@ -441,7 +445,7 @@ function course({ data, window }: Read) {
 function insights(read: Read, upTo: string, growthFrom: BacklinkPoint[] | null): Insights {
   const referrers = newest(read.data.reports.referrers, upTo)
   const anchors = newest(read.data.reports.anchors, upTo)
-  const rated = referrers?.report.rows.filter((row) => row.rank !== undefined) ?? []
+  const rated = referrers?.report.rows.filter((row) => authorityOf(row.rank) !== null) ?? []
   const strongShare = rated.length
     ? rated.filter((row) => (authorityOf(row.rank) ?? 0) >= thresholds.strongDomain).length /
       rated.length
@@ -631,7 +635,8 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
         }
       : null
   const redirects = summary?.types?.find((row) => row.name === 'redirect')?.count ?? null
-  const rated = referrersDoc?.report.rows.filter((row) => row.rank !== undefined) ?? []
+  const listed = referrersDoc?.report.rows ?? []
+  const rated = listed.filter((row) => authorityOf(row.rank) !== null)
   const values = rated.map((row) => authorityOf(row.rank) ?? 0).toSorted((a, b) => a - b)
   const authority = values.length
     ? {
@@ -641,6 +646,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
         ),
         median: values[Math.floor((values.length - 1) / 2)] ?? 0,
         domains: values.length,
+        unrated: listed.length - values.length,
       }
     : null
   const origin =
@@ -689,6 +695,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
   }
   if (linksDoc) modules.links = linksDoc.date
   return {
+    failed: [],
     workspaceId,
     domain: read.domain,
     own: read.own,
@@ -996,6 +1003,9 @@ async function load(tx: Tx, s: Scope, query: BacklinkQuery, extra: readonly stri
 async function rivalsOf(tx: Tx, s: Scope) {
   const pool = await competitors.confirmed(tx, s)
   return pool
+    .toSorted(
+      (a, b) => b.visibility - a.visibility || b.overlap - a.overlap || a.host.localeCompare(b.host),
+    )
     .map((row) => row.host.replace(/^www\./u, ''))
     .filter(
       (host) =>
@@ -1066,7 +1076,9 @@ async function ownSources(tx: Tx, s: Scope) {
     return body.success ? [{ day: row.day, at: row.created_at, ...body.data }] : []
   })
   const visitor = await backlinks.visitorReferrers(tx, s)
+  const searchConnected = await backlinks.sourceConnected(tx, s, 'googleSearch')
   return {
+    searchConnected,
     linkDate: current?.date ?? null,
     links: linkSource(entries),
     imports: saved,
@@ -1105,8 +1117,32 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           }
         }
         const states = await backlinks.linkDays(tx, s, query.domain)
+        // A failed part counts while nothing newer of it was saved.
+        const failed = []
+        for (const domain of [query.domain, ...rivals]) {
+          const saved = sort(rows, domain).reports
+          for (const row of await backlinks.linkFailures(tx, s, domain)) {
+            const module = BacklinkModule.safeParse(row.module).data
+            if (!module) continue
+            const day = new Date(row.at).toISOString().slice(0, 10)
+            const last =
+              domain === query.domain
+                ? view.modules[module]
+                : module === 'links'
+                  ? undefined
+                  : saved[module][0]?.date
+            if (last && last >= day) continue
+            failed.push({
+              domain,
+              module,
+              reason: MarketFailure.safeParse(row.failure).data ?? null,
+              at: row.at,
+            })
+          }
+        }
         return {
           ...view,
+          failed: failed.slice(0, 60),
           states: states.flatMap(({ date, modules }) =>
             date <= today()
               ? [{ date, modules: modules.flatMap((m) => BacklinkModule.safeParse(m).data ?? []) }]
@@ -1214,6 +1250,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             sources: {
               links: { date: own.linkDate, domains: own.links.size },
               search: {
+                connected: own.searchConnected,
                 date: newestImport?.day ?? null,
                 first: own.imports.at(-1)?.day ?? null,
                 imports: own.imports.length,
@@ -1348,9 +1385,15 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             ['links', list('links')],
             ['anchors', [...list('anchors'), ...list('linkPages')]],
           ]
+          // Competitors by month, and on request daily with gained and lost.
+          let detail: BacklinkPart[] = []
           if (domain === s.domain) {
             const rivals = await rivalsOf(tx, s)
             groups.push(['rivals', rivals.flatMap((rival) => part(rival, 'linkHistory', historyMonths))])
+            detail = rivals.flatMap((rival) => [
+              ...part(rival, 'linkDays', seriesDays),
+              ...part(rival, 'linkChanges', seriesDays),
+            ])
           }
           return {
             workspaceId: s.site,
@@ -1369,6 +1412,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
                   parts,
                   maximumCents: parts.reduce((sum, p) => sum + p.maximumCents, 0),
                   rows: listed.length ? Math.min(...listed.map((p) => p.rows)) : null,
+                  detail: id === 'rivals' ? detail : [],
                 }
               }),
           }

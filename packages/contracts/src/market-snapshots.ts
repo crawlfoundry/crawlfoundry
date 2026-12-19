@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { Day } from './analytics.ts'
 import { Description, Market, normalize, Phrase, PublicPage, Statistics } from './keywords.ts'
 import { WebsiteDomain } from './settings.ts'
-import { SerpFeatures } from './rank-features-schema.ts'
+import { SerpFeatures, SerpType } from './rank-features-schema.ts'
 export { FeatureState } from './rank-features-schema.ts'
 
 // These are user-supplied observations. They grant no supplier or tracking entitlement.
@@ -53,12 +53,35 @@ export const Authority = z
   .strictObject({ name: Description, value: z.number().nonnegative(), max: z.number().positive() })
   .refine(({ value, max }) => value <= max)
 export type Authority = z.infer<typeof Authority>
+// Movement the supplier saw since its previous check of the same result page.
+// `previous` is the earlier absolute rank and is absent for a new result.
+export const RankChange = z
+  .strictObject({
+    state: z.enum(['new', 'up', 'down', 'same']),
+    previous: z.int().min(1).max(250).optional(),
+  })
+  .refine(({ state, previous }) => state !== 'new' || previous === undefined)
+export type RankChange = z.infer<typeof RankChange>
+// Link counts of a ranking page, or their average over the pages on a result
+// page. Ranks use the supplier's 0 to 1000 scale. Averages may be fractional.
+const amount = z.number().min(0).max(1e12)
+const scale = z.number().min(0).max(1000)
+export const LinkStrength = z.strictObject({
+  links: amount,
+  domains: amount,
+  follow: amount.optional(),
+  rank: scale.optional(),
+  domainRank: scale.optional(),
+})
+export type LinkStrength = z.infer<typeof LinkStrength>
 export const MarketHit = z
   .strictObject({
     position: depth,
     absolute: z.int().min(1).max(250).optional(),
     url: PublicPage.transform((value) => new URL(value).href).pipe(PublicPage),
     authority: Authority.optional(),
+    change: RankChange.optional(),
+    links: LinkStrength.optional(),
   })
   .refine(({ position, absolute }) => absolute === undefined || absolute >= position)
 export type MarketHit = z.infer<typeof MarketHit>
@@ -88,6 +111,15 @@ export const DomainKeyword = z
     traffic: traffic.optional(),
     branded: z.boolean().optional(),
     features: SerpFeatures.optional(),
+    // Every element type seen on the result page, in supplier order. Unknown
+    // types are dropped, so a missing type is not proof of absence.
+    serpTypes: z
+      .array(SerpType)
+      .max(SerpType.options.length)
+      .refine((types) => new Set(types).size === types.length)
+      .optional(),
+    // Average link strength of the pages that rank for the phrase.
+    serpLinks: LinkStrength.optional(),
   })
   .refine((row) => row.organic !== undefined || row.paid !== undefined)
 export type DomainKeyword = z.infer<typeof DomainKeyword>

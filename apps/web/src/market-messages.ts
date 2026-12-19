@@ -79,7 +79,7 @@ export const marketMessages = {
   mrAnchors: ['Ankertexte', 'Anchor texts'],
   mrReferrers: ['Verweisende Domains', 'Referring domains'],
   mrLinkPages: ['Linkziele', 'Link targets'],
-  mrLinkDays: ['Tagesverlauf der Links', 'Daily link course'],
+  mrLinkDays: ['Tagesverlauf der Links', 'Daily link trend'],
   mrLinkChanges: ['Neue und verlorene Links', 'New and lost links'],
   mrLinkGap: ['Link-Lücke', 'Link gap'],
   mrTotalsHint: [

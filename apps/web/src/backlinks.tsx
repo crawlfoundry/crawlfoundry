@@ -951,10 +951,11 @@ function ImportedLinks() {
   )
 }
 
-// The entry (E1) leads to the situation (B2) of a domain. Saved imports, the website's own link list and
-// pages without links keep their addresses.
+// The own website always opens the entry (E1) with its situation below. Another domain,
+// an earlier day or a full list opens the situation (B2) with a way back. Saved imports,
+// the website's own link list and pages without links keep their addresses.
 export function Backlinks() {
-  const { search } = usePage()
+  const { search, site } = usePage()
   const legacy =
     search.ansicht === 'seiten' ||
     search.ansicht === 'links' ||
@@ -965,8 +966,8 @@ export function Backlinks() {
     search.linkSample !== undefined ||
     search.url !== undefined
   if (legacy) return <Inventories />
-  // Without a chosen domain, list or day the entry opens (E1).
-  return search.blDomain || search.blTable || search.blAt ? <BacklinkSituation /> : <BacklinkEntry />
+  const own = !search.blDomain || search.blDomain.trim().toLowerCase() === site.domain
+  return !own || search.blTable || search.blAt ? <BacklinkSituation /> : <BacklinkEntry />
 }
 
 function Inventories() {

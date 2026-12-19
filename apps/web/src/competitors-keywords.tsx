@@ -23,29 +23,80 @@ const relationLabels = {
   stronger: 'caRelStronger',
 } as const
 
-// The topics of the tracked keywords against every domain: top 10 share per cell,
-// the search volume the pool wins and the own website misses. A row filters the table.
+type Source = NonNullable<Search['cpGroup']>
+const sourceLabels = { topic: 'caGroupTopic', list: 'caGroupList', term: 'caGroupTerm' } as const
+// The filter of the keyword comparison for one group: topic, rankings list or term.
+const filterKeys = { topic: 'rkTopic', list: 'rkTag', term: 'kwText' } as const
+function groupsOf(data: Shared['data'], source: Source) {
+  return source === 'topic' ? data.topics : source === 'list' ? data.lists : data.terms
+}
+// Topics when the keywords have some, otherwise the rankings lists, otherwise the shared terms.
+export function defaultSource(data: Shared['data']): Source {
+  const named = (groups: Shared['data']['topics']) => groups.some((g) => g.topic !== null)
+  return named(data.topics) ? 'topic' : named(data.lists) ? 'list' : 'term'
+}
+function chosenOf(search: Search, source: Source) {
+  if (source === 'term') return search.kwText?.trim() || undefined
+  const values = readMany(source === 'topic' ? search.rkTopic : search.rkTag)
+  return values.length === 1 ? (values[0] ?? undefined) : undefined
+}
+
+// The tracked keywords in groups against every domain: top 10 share per cell,
+// the search volume the pool wins and the own website misses. A group filters
+// the keyword comparison below, which only appears for a chosen group.
 export function TopicView({ shared }: { shared: Shared }) {
   const { t, locale, search, go, path } = usePage()
   const { data, sides } = shared
-  const chosen = readMany(search.rkTopic)
-  const maxGap = Math.max(1, ...data.topics.map((x) => x.gapVolume))
+  const source = search.cpGroup ?? defaultSource(data)
+  const groups = groupsOf(data, source)
+  const chosen = chosenOf(search, source)
+  const maxGap = Math.max(1, ...groups.map((x) => x.gapVolume))
   const n = (v: number) => v.toLocaleString(locale)
+  const clear = { rkTopic: undefined, rkTag: undefined, kwText: undefined, page: undefined }
+  const pick = (name: string | null) => {
+    const active = name !== null && chosen === name
+    const value = active || name === null ? undefined : name
+    go(
+      path,
+      {
+        ...search,
+        ...clear,
+        [filterKeys[source]]:
+          value === undefined ? undefined : source === 'term' ? value : manyAddress([value]),
+      },
+      true,
+    )
+  }
+  const restName = {
+    topic: t('caNoTopic'),
+    list: t('caNoList'),
+    term: t('caNoTerm'),
+  }[source]
   return (
     <>
       <section className="panel ca-table-card ca-topics">
         <header className="panel-title ca-toolbar">
           <h2>{t('caTopicMatrix')}</h2>
-          <span className="ca-note">{t('caTop10')}</span>
+          <Segments
+            label={t('caGroupBy')}
+            value={source}
+            options={(['topic', 'list', 'term'] as const).map((value) => ({
+              value,
+              label: t(sourceLabels[value]),
+            }))}
+            change={(next) => go(path, { ...search, ...clear, cpGroup: next }, true)}
+          />
+          <span className="ca-grow" />
+          <span className="ca-note">{t('caTopicNote')}</span>
         </header>
-        {!data.topics.length ? (
+        {!groups.length ? (
           <p className="sub ca-pad">{t('caNoRows')}</p>
         ) : (
           <div className="ca-scroll">
             <Table caption={t('caTopicMatrix')}>
               <thead>
                 <tr>
-                  <th scope="col">{t('caTopic')}</th>
+                  <th scope="col">{t(sourceLabels[source])}</th>
                   <th scope="col" className="number">
                     {t('caKeywordsCol')}
                   </th>
@@ -64,31 +115,25 @@ export function TopicView({ shared }: { shared: Shared }) {
                 </tr>
               </thead>
               <tbody>
-                {data.topics.map((topic) => {
-                  const active = chosen.length === 1 && chosen[0] === topic.topic
-                  const name = topic.topic ?? t('caNoTopic')
+                {groups.map((topic) => {
+                  const active = topic.topic !== null && chosen === topic.topic
+                  const name = topic.topic ?? restName
                   const best = Math.max(...topic.top10)
                   return (
                     <tr key={topic.topic ?? '~'} className={active ? 'ca-active' : undefined}>
                       <th scope="row">
-                        <Button
-                          variant="link"
-                          aria-pressed={active}
-                          title={t('caTopicFilter', { topic: name })}
-                          onClick={() =>
-                            go(
-                              path,
-                              {
-                                ...search,
-                                rkTopic: active ? undefined : manyAddress([topic.topic]),
-                                page: undefined,
-                              },
-                              true,
-                            )
-                          }
-                        >
-                          {name}
-                        </Button>
+                        {topic.topic === null ? (
+                          <span className="sub">{name}</span>
+                        ) : (
+                          <Button
+                            variant="link"
+                            aria-pressed={active}
+                            title={t('caTopicFilter', { topic: name })}
+                            onClick={() => pick(topic.topic)}
+                          >
+                            {name}
+                          </Button>
+                        )}
                       </th>
                       <td className="number">{n(topic.keywords)}</td>
                       {topic.top10.map((value, i) => {
@@ -104,7 +149,9 @@ export function TopicView({ shared }: { shared: Shared }) {
                             }
                             title={t('caTopicCell', { count: n(value), total: n(topic.keywords) })}
                           >
-                            <span className={side.tone + ' s' + Math.round(share * 5)}>{n(value)}</span>
+                            <span className={side.tone + ' s' + Math.round(share * 5)}>
+                              {Math.round(share * 100)} %
+                            </span>
                           </td>
                         )
                       })}
@@ -122,12 +169,16 @@ export function TopicView({ shared }: { shared: Shared }) {
           </div>
         )}
       </section>
-      <KeywordView shared={shared} />
+      {chosen !== undefined ? (
+        <KeywordView shared={shared} title={t('caKeywordsOf', { topic: chosen })} />
+      ) : (
+        <p className="sub ca-pad ca-topic-hint">{t('caTopicPick')}</p>
+      )}
     </>
   )
 }
 
-export function KeywordView({ shared }: { shared: Shared }) {
+export function KeywordView({ shared, title }: { shared: Shared; title?: string }) {
   const { t, locale, search, go, path } = usePage()
   const { r, sides, data } = shared
   const rel = search.cpRel ?? 'gap'
@@ -172,7 +223,7 @@ export function KeywordView({ shared }: { shared: Shared }) {
   return (
     <section className="panel ca-table-card ca-keywords">
       <header className="panel-title ca-toolbar">
-        <h2>{t('caKeywordTable')}</h2>
+        <h2>{title ?? t('caKeywordTable')}</h2>
         <Segments
           label={t('caRelation')}
           value={rel}
@@ -253,21 +304,15 @@ export function KeywordView({ shared }: { shared: Shared }) {
                   </th>
                   <td className="number">{row.volume === null ? '–' : n(row.volume)}</td>
                   <td className="ca-pos own">
-                    <PosChip cell={row.own} title={t('caPositionOf', { domain: sides[0]!.host })} />
+                    <Pos cell={row.own} host={sides[0]!.host} />
                   </td>
                   {row.cells.map((cell, i) => (
                     <td key={rows.hosts[i]} className="ca-pos">
-                      <PosChip cell={cell} title={t('caPositionOf', { domain: rows.hosts[i]! })} />
+                      <Pos cell={cell} host={rows.hosts[i]!} />
                     </td>
                   ))}
                   <td className="number">
-                    {row.gap === null ? (
-                      '–'
-                    ) : (
-                      <span className={row.gap > 0 ? 'ca-down' : row.gap < 0 ? 'ca-up' : ''}>
-                        {row.gap > 0 ? '−' + row.gap : row.gap < 0 ? '+' + -row.gap : '0'}
-                      </span>
-                    )}
+                    <Diff own={row.own} cells={row.cells} volume={row.volume} />
                   </td>
                 </tr>
               ))}
@@ -290,5 +335,40 @@ export function KeywordView({ shared }: { shared: Shared }) {
         />
       )}
     </section>
+  )
+}
+
+type HeatCell = Parameters<typeof PosChip>[0]['cell']
+const positionOf = (cell: HeatCell) => cell?.position ?? null
+// A cell without a hit reads the same everywhere: a dash with the checked depth.
+function Pos({ cell, host }: { cell: HeatCell; host: string }) {
+  const { t } = usePage()
+  if (cell && cell.position === null)
+    return (
+      <span className="rk-nil" title={t('caNotInTop', { depth: cell.depth, domain: host })}>
+        –
+      </span>
+    )
+  return <PosChip cell={cell} title={t('caPositionOf', { domain: host })} />
+}
+// The difference only between two real positions: own against the best of the
+// pool. Without an own position the pool keyword is a gap with its volume.
+function Diff({ own, cells, volume }: { own: HeatCell; cells: HeatCell[]; volume: number | null }) {
+  const { t, locale } = usePage()
+  const best = Math.min(...cells.map(positionOf).filter((p): p is number => p !== null))
+  const mine = positionOf(own)
+  if (!Number.isFinite(best)) return <>–</>
+  if (mine === null)
+    return (
+      <span className="ca-down" title={t('caGapTitle')}>
+        {t('caGapShort')}
+        {volume ? ' · ' + volume.toLocaleString(locale) : ''}
+      </span>
+    )
+  const gap = mine - best
+  return (
+    <span className={gap > 0 ? 'ca-down' : gap < 0 ? 'ca-up' : ''}>
+      {gap > 0 ? '−' + gap : gap < 0 ? '+' + -gap : '0'}
+    </span>
   )
 }

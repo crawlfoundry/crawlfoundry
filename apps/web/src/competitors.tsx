@@ -7,7 +7,6 @@ import {
   Loading,
   Notice,
   PageHeader,
-  Segments,
   SelectionBar,
   Table,
 } from '@crawlfoundry/ui'
@@ -56,11 +55,12 @@ import {
   type MarketRow,
   type Side,
 } from './competitors-data.ts'
-import { Delta, LineChart, Mark, Meter, Sparkline, ValueBar } from './competitors-chart.tsx'
+import { Delta, Mark, Meter, Sparkline, ValueBar } from './competitors-chart.tsx'
 import { KeywordView, TopicView } from './competitors-keywords.tsx'
 import { Duel } from './competitors-duel.tsx'
 import { EmptyPool, KeywordGapCard, KeywordGapTable, RankingsHint } from './competitors-gap.tsx'
 import { useBuy, type Stored } from './competitors-buy.tsx'
+import { History } from './competitors-history.tsx'
 
 export type Shared = {
   r: Rankings
@@ -89,6 +89,8 @@ export type Shared = {
   months: number
   detail: (host: string) => void
 }
+
+const pendingLimit = 10 * 60000
 
 // The analysis of the pool (W4): overview, topics, keywords and the duel of two domains.
 export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
@@ -125,7 +127,10 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     { ...p, module: 'linkGap' as const },
   ])
   const timeline = useCompetitorTimeline(r, 0)
-  const [waiting, wait] = useState(0)
+  // Ordered modules until they are stored. A fetch that hangs gives the button
+  // back after ten minutes; the server keeps the order, buying again joins it.
+  const [pending, setPending] = useState<{ at: number; lines: Line[] }>()
+  const [now, setNow] = useState(() => Date.now())
   const [detail, setDetail] = useState<string>()
   const figures = useFigures(domains, market, r.period, !!data, own)
   const gaps = useGaps('linkGap', gapDomain, market, r.period, !!data)
@@ -155,20 +160,25 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     sides: sides.filter((s) => domains.includes(s.host)),
     gapDomain,
     stored,
-    done: () => {
-      wait(Date.now())
+    done: (lines) => {
+      setPending({ at: Date.now(), lines })
       refetch()
     },
   })
-  // A bought module arrives within about a minute: look again for two minutes.
+  const open = pending?.lines.filter((l) => !stored(l)) ?? []
+  const waiting = pending && open.length > 0 && now - pending.at < pendingLimit ? pending.at : 0
+  // Look again every six seconds while something is on its way.
   useEffect(() => {
-    if (!waiting) return
+    if (!pending) return
     const timer = window.setInterval(() => {
-      if (Date.now() - waiting > 120000) return wait(0)
+      setNow(Date.now())
       refetch()
     }, 6000)
     return () => window.clearInterval(timer)
-  }, [waiting])
+  }, [pending])
+  useEffect(() => {
+    if (pending && !waiting) setPending(undefined)
+  }, [pending, waiting])
   const queries = useQueryClient()
   const tab = view === 'topics' || view === 'keywords' ? view : 'overview'
   const shown = sides.filter((s) => domains.includes(s.host))
@@ -244,7 +254,9 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
                   }
                   onClick={() => buyer.start(marketLines)}
                 >
-                  {waiting ? t('caRunning') : `${t('caFetchAll')} · ${euro(marketPrice ?? 0, locale)}`}
+                  {waiting
+                    ? t('caRunningFor', { minutes: Math.max(1, Math.ceil((now - waiting) / 60000)) })
+                    : `${t('caFetchAll')} · ${euro(marketPrice ?? 0, locale)}`}
                 </Button>
               )}
           </>
@@ -277,10 +289,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
         shared.measured ? (
           <TopicView shared={shared} />
         ) : (
-          <>
-            <RankingsHint />
-            <KeywordGapTable shared={shared} />
-          </>
+          <RankingsHint />
         )
       ) : tab === 'keywords' ? (
         <>
@@ -689,7 +698,7 @@ function Overview({ shared }: { shared: Shared }) {
           />
         )}
       </section>
-      {shared.measured && <History shared={shared} />}
+      <History shared={shared} />
       <OverviewCards shared={shared} span={span} />
     </>
   )
@@ -1045,86 +1054,6 @@ export function Card({
       </header>
       <div className="ca-card-body">{children}</div>
       {foot && <footer className="ca-card-foot">{foot}</footer>}
-    </section>
-  )
-}
-
-function History({ shared }: { shared: Shared }) {
-  const { t, locale, search, go, path } = usePage()
-  const metric: Metric =
-    search.cpMetric === 'top10' || search.cpMetric === 'position' ? search.cpMetric : 'visibility'
-  const span = useSpan()
-  const timeline = shared.timeline
-  const days = dayList(timeline)
-  const count = shared.sides.length
-  const columns = count <= 5 ? count : Math.ceil(count / Math.ceil(count / 5))
-  const { fmt } = shared
-  const format = (v: number) =>
-    metric === 'visibility' ? fmt.pct(v) : metric === 'top10' ? fmt.int(v) : fmt.dec(v)
-  return (
-    <section className="panel ca-history">
-      <header className="panel-title ca-toolbar">
-        <h2>{t('caHistory')}</h2>
-        <Segments
-          label={t('caMetric')}
-          value={metric}
-          options={[
-            { value: 'visibility', label: t('caVisibility') },
-            { value: 'top10', label: t('caTop10') },
-            { value: 'position', label: t('caAvg') },
-          ]}
-          change={(next) =>
-            go(path, { ...search, cpMetric: next === 'visibility' ? undefined : next }, true)
-          }
-        />
-        <span className="ca-grow" />
-        <span className="ca-note">{t('caHistoryNote', { span })}</span>
-      </header>
-      {!timeline ? (
-        <Loading label={t('loading')} />
-      ) : (
-        <div className={'ca-multiples cols-' + columns}>
-          {shared.sides.map((side, i) => {
-            const values = seriesOf(timeline, side, days, metric)
-            const { last, change } = changeOf(values)
-            return (
-              <div
-                key={side.host}
-                // The last chart takes the rest of an incomplete row, so no row keeps a hole.
-                className={
-                  'ca-multiple' +
-                  (side.own ? ' own' : '') +
-                  (i === count - 1 && count % columns
-                    ? ' span-' + (columns - (count % columns) + 1)
-                    : '')
-                }
-              >
-                <div className="ca-multiple-head">
-                  <DomainName side={side} short />
-                </div>
-                <div className="ca-multiple-value">
-                  <b>{last === undefined ? '–' : format(last)}</b>
-                  <Delta
-                    value={change}
-                    invert={metric === 'position'}
-                    text={change == null ? '–' : fmt.signed(change, metric === 'top10' ? 0 : 1)}
-                  />
-                </div>
-                <LineChart
-                  days={days}
-                  lines={[{ key: side.host, side, values }]}
-                  format={format}
-                  dayText={(d) => formatDay(d, locale, false)}
-                  invert={metric === 'position'}
-                  height={104}
-                  width={columns >= 5 ? 190 : columns >= 3 ? 300 : 460}
-                  label={side.host}
-                />
-              </div>
-            )
-          })}
-        </div>
-      )}
     </section>
   )
 }

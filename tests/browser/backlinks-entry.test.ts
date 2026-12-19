@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { BacklinkChecks, BacklinkMerged, SearchLinkReceipt } from '@crawlfoundry/contracts/backlinks'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedBacklinks } from './backlinks-seed.ts'
 
-const shots = '.agent-work/staging/backlinks-entry-build/shots/'
+const shots = '.agent-work/staging/backlinks-default-build/shots/'
 const today = new Date().toISOString().slice(0, 10)
 
 await test('backlink entry: empty start, earlier checks, merged sources, Search Console import, purchase and the way back', async () => {
@@ -146,9 +147,10 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   // Entry with data: list filters live in the address, light and dark.
   await page.reload()
   await visible('Nur Search Console')
-  await page.getByRole('button', { name: /^Mehrere Quellen/ }).click()
+  const mergedList = page.locator('.bl3-merged')
+  await mergedList.getByRole('button', { name: /^Mehrere Quellen/ }).click()
   await page.waitForURL(/filter=multi/)
-  await page.getByRole('button', { name: /^Alle/ }).first().click()
+  await mergedList.getByRole('button', { name: /^Alle/ }).first().click()
   for (const width of [1440, 1024, 375]) {
     await page.setViewportSize({ width, height: 900 })
     await verifyLayout(page, 'backlink entry ' + width)
@@ -157,30 +159,58 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   await page.screenshot({ path: shots + 'einstieg-hell.png', fullPage: true })
   await pageDark('einstieg-dunkel.png')
 
-  // A purchase from 0,10 € shows the itemized confirmation first.
+  // The own situation stays below the merged list, also when the address names the domain.
+  await visible('Linkkarte')
+  await visible('Ankertexte')
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
+  await visible('Domains nach dem Zusammenführen')
+  await visible('Linkkarte')
+  assert.equal(await page.getByText('Quellen für den Abruf').count(), 0)
+  await page.screenshot({ path: shots + 'eigene-website-hell.png', fullPage: true })
+  await pageDark('eigene-website-dunkel.png')
+
+  // Competitors are only fetched when ticked, and their tile names the domains.
+  const rivalTile = page.locator('.bl3-tile').filter({ hasText: 'Wettbewerber' })
+  assert.equal(await rivalTile.getByRole('checkbox').isChecked(), false)
+  await rivalTile.getByText(/gartenwelt\.example|rosenhof\.example/).waitFor()
+
+  // A purchase from 0,10 € shows one line per part first.
   await page
     .getByRole('button', { name: /^Prüfen · / })
     .first()
     .click()
-  await dialog.getByText('Höchstbetrag').waitFor()
+  await dialog.getByRole('columnheader', { name: 'Baustein' }).waitFor()
+  assert.equal(await dialog.getByText('Wettbewerber').count(), 0)
   await page.screenshot({ path: shots + 'kauf-hell.png' })
   await page.keyboard.press('Escape')
 
-  // An earlier check opens the situation with the way back.
-  await page.locator('.bl3-check.btn').first().click()
-  await page.waitForURL(/backlinks/)
-  await visible('Linkkarte')
+  // An earlier check of another domain opens its situation with the way back.
+  await page.locator('.bl3-check.btn').filter({ hasText: rivals[0]! }).first().click()
+  await page.waitForURL(/[?&]of=/)
   await page.getByRole('button', { name: 'Backlinks' }).first().waitFor()
-  await page.screenshot({ path: shots + 'lagebild-hell.png', fullPage: true })
   await page.goto(
     site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain + '&blTable=domains',
   )
   await page.locator('.bl3-origins').first().waitFor()
-  // Back from a list leads to the situation, from there to the entry.
-  await page.getByRole('button', { name: 'Backlinks' }).first().click()
-  await visible('Linkkarte')
+  // Back from a list leads to the entry with the own situation.
   await page.getByRole('button', { name: 'Backlinks' }).first().click()
   await visible('Domains nach dem Zusammenführen')
+
+  // A partial fetch: the daily trend is missing. The trend and the next steps name it with a price.
+  const db = new Client({ connectionString: site.urls.migrate })
+  await db.connect()
+  await db.query(
+    `DELETE FROM data.document WHERE workspace_id=$1 AND body->>'domain'=$2
+       AND body#>>'{report,type}' IN ('linkDays','linkChanges')`,
+    [ws, own.domain],
+  )
+  await db.end()
+  await page.reload()
+  await visible('Nur Monatswerte · Tagesverlauf und Neu/Verloren fehlen')
+  await page.getByRole('button', { name: /^Tagesverlauf abrufen · \d/ }).waitFor()
+  await visible('Fehlende Bausteine nachholen')
+  await page.locator('.bl2-fill').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: shots + 'teilabruf-hell.png', fullPage: true })
 
   // Deleting a fetch asks first and removes its documents.
   const count = checks.checks.length

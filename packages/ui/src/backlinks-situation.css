@@ -456,9 +456,24 @@
 .bl2-map-tip {
   width: 210px;
 }
-.bl2-map-tip span,
-.bl2-bar-tip span {
+.bl2-map-tip span {
   display: block;
+}
+/* One tooltip for the trend and the bars below: lines keep their line marks,
+   gained and lost their triangle and cross. It sits above the bars. */
+.bl2-course .monitor-tooltip {
+  z-index: 3;
+}
+.bl2-course .monitor-tooltip strong {
+  font-weight: 600;
+}
+.bl2-course .monitor-tooltip .bl2-tip-row::before,
+.bl2-course .monitor-tooltip .bl2-mark::before {
+  content: none;
+}
+.bl2-course .monitor-tooltip .bl2-tip-row .bl2-mark {
+  display: inline-block;
+  margin-inline: 2.5px;
 }
 .bl2-legend {
   display: flex;
@@ -1047,8 +1062,7 @@
 }
 
 /* Details */
-dialog:has(.bl2-detail),
-dialog:has(.bl2-review) {
+dialog:has(.bl2-detail) {
   width: min(860px, calc(100vw - 28px));
 }
 .bl2-detail,
@@ -1174,29 +1188,6 @@ dialog:has(.bl2-review) {
   padding: 7px 0;
   border-top: 1px solid var(--line);
 }
-.bl2-lines table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.bl2-lines th {
-  text-align: left;
-  font-weight: 500;
-  color: var(--sub);
-  font-size: 0.82rem;
-  padding: 0 0 6px;
-}
-.bl2-lines td {
-  padding: 7px 0;
-  border-top: 1px solid var(--line);
-}
-.bl2-lines tfoot td {
-  border-top: 2px solid var(--strong);
-}
-.bl2-lines .num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  padding-left: 12px;
-}
 .bl2-history {
   display: grid;
   gap: 6px;
@@ -1265,17 +1256,86 @@ dialog:has(.bl2-review) {
 .bl2-table td {
   vertical-align: middle;
 }
-.bl2-review .bl2-lines td {
-  padding: 5px 0;
+/* The purchase review: one line per part, the own website marked like the competitor matrix. */
+dialog:has(.bl2-review) {
+  width: min(720px, calc(100vw - 28px));
 }
-.bl2-review .bl2-lines .num {
-  padding-left: 12px;
+.bl2-review {
+  gap: 12px;
+}
+.bl2-review > .sub {
+  margin: 0;
+}
+.bl2-review-grid {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+}
+.bl2-review-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.bl2-review .bl2-review-grid :is(th, td) {
+  height: auto;
+  padding: 8px 12px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: middle;
+}
+.bl2-review-grid tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.bl2-review-grid thead th {
+  color: var(--sub);
+  font-weight: 550;
+  font-size: 0.78rem;
+}
+.bl2-review .bl2-review-grid th:first-child {
+  width: 58%;
+  font-weight: 400;
+}
+.bl2-review .bl2-review-grid :is(th, td) {
+  width: auto;
+}
+.bl2-part {
+  display: grid;
+  gap: 2px;
+}
+.bl2-part strong {
+  font-weight: 600;
+}
+.bl2-part .sub {
+  font-size: 0.78rem;
+}
+.bl2-review-grid tr.own > * {
+  background: color-mix(in srgb, var(--viz-self) 6%, var(--surface));
+}
+.bl2-review-grid tr.own > th {
+  box-shadow: inset 3px 0 0 var(--viz-self);
+}
+.bl2-review .bl2-review-grid .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bl2-review-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.bl2-review-foot .sub {
+  font-size: 0.8rem;
+}
+.bl2-grow {
+  flex: 1;
 }
 .bl2-tip .bl2-mark {
   margin-right: 2px;
-}
-.bl2-tip.bl2-bar-tip {
-  transform: translateY(calc(-100% - 6px));
 }
 .bl2-tip.bl2-map-tip.above {
   transform: translateY(-100%);
@@ -1318,4 +1378,25 @@ dialog:has(.bl2-review) {
 
 .bl2-features .bl2-body {
   justify-content: space-evenly;
+}
+/* What the trend lacks, with one button and its price, in one compact line. */
+.bl2-fill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--viz-warn-soft);
+}
+.bl2-fill .bl2-mark {
+  background: var(--viz-warn);
+  transform: rotate(45deg);
+}
+.bl2-fill .sub {
+  flex: 1;
+  min-width: 12rem;
+}
+.bl2-fill-problem {
+  flex-basis: 100%;
 }

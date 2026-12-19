@@ -288,6 +288,8 @@ export const files = [
   'https_completion_once.sql',
   'backlink_entry.sql',
   'purchase_slots.sql',
+  'purchase_jobs.sql',
+  'market_failure.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

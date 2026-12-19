@@ -154,6 +154,10 @@ export const CompetitorAnalysis = z.strictObject({
     .min(1)
     .max(poolLimit + 1),
   topics: z.array(TopicStanding).max(50),
+  // The same keywords grouped by rankings list and by a shared main term
+  // (null: without list, without shared term). Topics without any fall back to these.
+  lists: z.array(TopicStanding).max(50),
+  terms: z.array(TopicStanding).max(50),
   // AI answers of the period that cite a host as a source, per model.
   answers: z.strictObject({
     total: count,

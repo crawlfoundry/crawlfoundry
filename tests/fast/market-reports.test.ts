@@ -82,6 +82,33 @@ await test('module requests are bound to their kind and the rival only belongs t
   assert.equal(Browse.safeParse({ kind: 'note', reportType: 'pages', page: 1 }).success, false)
 })
 
+await test('ranked keywords default to 500 rows and other lists keep 100 below a cap of 1000', () => {
+  const wide = productionSupplier.parse({
+    ...directInput,
+    domainSnapshot: { rows: 1000 },
+    marketLinks: { rows: 1000 },
+  })
+  assert.equal(wide.domainSnapshot?.maximumCents, 13)
+  const ranked = terms({ selection: keywords, refresh: false }, wide)
+  assert.deepEqual([ranked.rows, ranked.maximumCents, ranked.pricing?.externalUsd], [500, 7, '0.072'])
+  assert.ok(validateMarketPlan(ranked, wide))
+  const full = terms({ selection: keywords, refresh: false, rows: 1000 }, wide)
+  assert.deepEqual([full.rows, full.maximumCents, full.pricing?.externalUsd], [1000, 13, '0.132'])
+  assert.throws(
+    () => terms({ selection: keywords, refresh: false, rows: 1001 }, wide),
+    fault('invalid_request'),
+  )
+  const report = (selection: MarketSelection, type: MarketReport['type']) =>
+    terms({ selection, refresh: false, report: { type } }, wide).rows
+  assert.equal(report(keywords, 'pages'), 100)
+  assert.equal(report(keywords, 'paid'), 100)
+  assert.equal(report(keywords, 'history'), 12)
+  assert.equal(report(links, 'anchors'), 100)
+  assert.equal(terms({ selection: links, refresh: false }, wide).rows, 100)
+  assert.equal(terms({ selection: keywords, refresh: false }, direct).rows, 50)
+  assert.throws(() => productionSupplier.parse({ ...directInput, domainSnapshot: { rows: 1001 } }))
+})
+
 await test('direct modules use their own tariff, quantity limit and purchase key', () => {
   const standard = terms({ selection: keywords, refresh: false }, direct)
   assert.equal(standard.rows, 50)

@@ -6,9 +6,9 @@ import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedBacklinks } from './backlinks-seed.ts'
 
-const shots = '.agent-work/staging/backlinks-build/shots/'
+const shots = '.agent-work/staging/backlinks-default-build/shots/situation/'
 
-await test('backlink situation: empty start with prices, saved fetches, lists, details and a purchase', async () => {
+await test('backlink situation: empty start with prices, own sections, lists, details and a grouped purchase', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
   await mkdir(shots, { recursive: true })
@@ -42,8 +42,10 @@ await test('backlink situation: empty start with prices, saved fetches, lists, d
   )
   assert.notEqual(foreign.status(), 200)
 
-  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
-  await visible('Noch keine Backlinks für ' + own.domain + ' gespeichert')
+  // Another domain opens its own situation, the own website always the entry.
+  const other = 'blumenhaus.example'
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + other)
+  await visible('Backlinks von ' + other + ' abrufen')
   const fetch = page.getByRole('button', { name: /^Abrufen · / }).first()
   await fetch.waitFor()
   assert.match((await fetch.textContent()) ?? '', /\d,\d\d\s€/)
@@ -51,9 +53,10 @@ await test('backlink situation: empty start with prices, saved fetches, lists, d
   await page.screenshot({ path: shots + 'leer-hell.png', fullPage: true })
 
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals)
-  await page.reload()
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
+  await visible('Frühere Prüfungen')
   await visible('Linkkarte')
-  await visible('Quellen für den Abruf')
+  assert.equal(await page.getByText('Quellen für den Abruf').count(), 0)
   await visible('Linkwachstum im Wettbewerb')
   await visible('Ankertexte')
   await page.screenshot({ path: shots + 'start-hell.png', fullPage: true })
@@ -109,16 +112,40 @@ await test('backlink situation: empty start with prices, saved fetches, lists, d
   await page.screenshot({ path: shots + 'modal-domain-hell.png' })
   await page.keyboard.press('Escape')
 
-  // Purchase: from 0,10 € a person confirms the itemized fetch first.
-  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
+  // Purchase: from 0,10 € a person confirms the fetch, one line per part.
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + other)
   await visible('Quellen für den Abruf')
   await page
     .getByRole('button', { name: /^Abrufen · / })
     .first()
     .click()
-  await dialog.getByText('Höchstbetrag').waitFor()
+  await dialog.getByRole('columnheader', { name: 'Baustein' }).waitFor()
+  await dialog.getByText('Linkprofil').waitFor()
+  assert.equal(await dialog.getByText('Wettbewerber').count(), 0)
+  assert.equal(await dialog.locator('tbody tr').count(), 4)
   await page.screenshot({ path: shots + 'kauf-modal-hell.png' })
   await dialog.getByRole('button', { name: /^Für .* abrufen$/ }).click()
   await page.getByRole('button', { name: 'Wird abgerufen …' }).first().waitFor()
+
+  // A refused purchase names what blocks it: here no running order, so the spent budget.
+  // The answer keeps the release headers of a real one, only its result is the refusal.
+  await page.route('**/buy-market', async (route) => {
+    const real = await page.request.get(site.origin + '/api/v1/dashboard')
+    await route.fulfill({
+      status: 429,
+      headers: { ...real.headers(), 'content-type': 'application/json' },
+      body: JSON.stringify({ error: 'limit_reached', requestId: crypto.randomUUID() }),
+    })
+  })
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=zweite.example')
+  await page
+    .getByRole('button', { name: /^Abrufen · / })
+    .first()
+    .click()
+  await dialog.getByRole('button', { name: /^Für .* abrufen$/ }).click()
+  await dialog.getByText(/Das Tages- oder Monatsbudget reicht/).waitFor()
+  await dialog.getByRole('button', { name: 'Grenzen unter Guthaben' }).waitFor()
+  await page.screenshot({ path: shots + 'limit-hell.png' })
+  await page.unroute('**/buy-market')
   p.clean()
 })

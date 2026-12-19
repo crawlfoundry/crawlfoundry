@@ -121,6 +121,29 @@ const Referrers = z.object({
     referrer: z.array(z.object({ name: z.string(), value: z.number().int().nonnegative() })).optional(),
   }),
 })
+// Link parts of one domain whose newest order failed in the last 30 days.
+export async function linkFailures(tx: Tx, s: Scope, domain: string) {
+  const result = await tx.execute(
+    sql`SELECT module,failure,at FROM jobs.market_link_failures(${s.site},${domain})`,
+  )
+  return z
+    .array(z.object({ module: z.string(), failure: z.string().nullable(), at: z.coerce.number() }))
+    .parse(result.rows)
+}
+
+// Whether the website has a connected source for a module, such as Search Console.
+export async function sourceConnected(tx: Tx, s: Scope, feature: 'googleSearch' | 'monitoring') {
+  try {
+    return await tx.transaction(async (sp) => {
+      const status = await sp.execute(
+        sql`SELECT data.source_status(${s.site},${feature}) IS NOT NULL AS connected`,
+      )
+      return status.rows[0]?.connected === true
+    })
+  } catch {
+    return false
+  }
+}
 // Referring hosts of the stored visitor report and its period. null: the module is
 // off, nothing is connected or the person has no access. Runs in a savepoint.
 export async function visitorReferrers(tx: Tx, s: Scope) {

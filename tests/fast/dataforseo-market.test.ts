@@ -149,12 +149,14 @@ async function lookup(
 await test('a terminal receipt proves only the actual expense, even for empty or partial Live data', async () => {
   assert.deepEqual(await lookup('domainSnapshot', '40102', 0.012), {
     state: 'failed',
+    reason: 'late',
     taskId,
     externalUsd: '0.012',
     chargedCents: 2,
   })
   assert.deepEqual(await lookup('marketLinks', '40106', 0.024036), {
     state: 'failed',
+    reason: 'late',
     taskId,
     externalUsd: '0.024036',
     chargedCents: 3,

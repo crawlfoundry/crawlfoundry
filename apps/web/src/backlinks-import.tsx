@@ -194,10 +194,8 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
           </div>
           <div>
             <span className="sub">{t('b3Found')}</span>
-            <strong>
-              {t('b3FoundDomains', { count: number(result?.domains ?? counts.domains, locale) })}
-            </strong>
-            <span className="sub">{t('b3FoundLinks', { count: number(counts.links, locale) })}</span>
+            <strong>{t('b3FoundDomains', { count: result?.domains ?? counts.domains })}</strong>
+            <span className="sub">{t('b3FoundLinks', { count: counts.links })}</span>
           </div>
           <div>
             <span className="sub">{t('b3AfterMerge')}</span>
@@ -206,7 +204,7 @@ export function SearchImport({ close, done }: { close: () => void; done: () => v
             ) : result ? (
               <>
                 <strong className="bl3-up">
-                  <Mark kind="new" /> {t('b3NewDomains', { count: number(result.added, locale) })}
+                  <Mark kind="new" /> {t('b3NewDomains', { count: result.added })}
                 </strong>
                 <span className="sub">
                   {t('b3KnownDomains', { count: number(result.known, locale) })}
