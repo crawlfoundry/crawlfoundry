@@ -383,7 +383,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
   await page.reload()
 
-  // Without competitors in the pool the empty state names the price of market data.
+  // Without competitors in the pool the page offers organic competitors and the pool.
   const reset = new Client({ connectionString: site.urls.migrate })
   await reset.connect()
   try {
@@ -395,9 +395,133 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
     await reset.end()
   }
   await page.goto(base + '&zeit=30')
-  await page
-    .locator('.ca-empty')
-    .getByText(/Marktdaten kosten .* je Domain/)
-    .waitFor()
+  await page.locator('.ca-empty').getByRole('heading', { name: 'Organische Wettbewerber' }).waitFor()
   await shot('leer-light')
+})
+
+// The analysis is its own product: without any rankings measurement market data
+// fills the page, one purchase completes it, the duel and an empty pool work too.
+await test('competitor analysis without rankings: market data, full analysis, duel and empty pool', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page } = p
+  const owner = await featureClient(site, 'owner')
+  const pool = ['rosenhof.example', 'pflanzwelt.example']
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  const confirm = async () => {
+    for (const [i, host] of pool.entries())
+      await admin.query(
+        `INSERT INTO data.competitor(workspace_id,host,state,sources,label,created_at,updated_at,confirmed_at)
+         VALUES($1,$2,'confirmed',ARRAY['manual'],NULL,$3,$3,$3)
+         ON CONFLICT (workspace_id,host) DO UPDATE SET state='confirmed',confirmed_at=$3`,
+        [site.fixture.a, host, Date.now() - (10 - i) * 1000],
+      )
+  }
+  try {
+    await confirm()
+    const today = new Date().toISOString().slice(0, 10)
+    const from = new Date(Date.now() - 29 * 86400000).toISOString().slice(0, 10)
+    const analysis = (await ok(
+      await owner.call('competitors/analysis', { period: { from, to: today } }),
+    )) as { sample: number; hosts: unknown[] }
+    assert.equal(analysis.sample, 0)
+    assert.equal(analysis.hosts.length, 3)
+
+    const base = site.origin + '/#/domains?site=' + site.fixture.a
+    const shot = async (name: string) => {
+      if (!shots) return
+      await mkdir(shots, { recursive: true })
+      await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
+    }
+    // No measurement: the page is not blocked, the own columns point to rankings.
+    await page.goto(base + '&zeit=30')
+    const table = page.locator('.ca-compare')
+    await table.waitFor()
+    assert.equal(await table.locator('tbody tr').count(), 3)
+    await table.getByText('Noch keine Rankings-Messung').waitFor()
+    await table.getByRole('button', { name: 'Rankings öffnen' }).waitFor()
+    assert.equal(await page.getByText('Für diesen Zeitraum liegt noch keine Messung').count(), 0)
+    assert.equal(await page.locator('.ca-history').count(), 0)
+    await page.locator('.ca-cards').getByRole('heading', { name: 'Keyword-Lücke' }).waitFor()
+    const complete = page.getByRole('button', { name: /^Komplette Analyse · / })
+    await complete.waitFor()
+    await shot('ohne-messung-light')
+
+    // Without room in the budget the page says why instead of doing nothing.
+    const wallet = await admin.query<{ balance: number }>(
+      'SELECT balance FROM billing.wallet WHERE organization_id=$1',
+      [site.fixture.org],
+    )
+    await admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [site.fixture.org])
+    await complete.click()
+    await page
+      .getByRole('dialog', { name: 'Marktdaten kaufen' })
+      .getByRole('button', { name: /^Für .* kaufen$/ })
+      .click()
+    await page.getByText('Gerade nicht bestellbar', { exact: false }).waitFor()
+    await admin.query('UPDATE billing.wallet SET balance=$2 WHERE organization_id=$1', [
+      site.fixture.org,
+      wallet.rows[0]!.balance,
+    ])
+    // One purchase for every missing module, confirmed from ten cents.
+    await complete.click()
+    const dialog = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
+    await dialog.waitFor()
+    await dialog.getByText('Organische Wettbewerber').waitFor()
+    await dialog.getByText('Keyword-Lücke').first().waitFor()
+    await dialog.getByRole('button', { name: /^Für .* kaufen$/ }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    // The values arrive without a reload.
+    await page.getByRole('button', { name: /Abruf läuft/ }).waitFor()
+    await table.getByText(/€/).first().waitFor({ timeout: 90000 })
+    await complete.waitFor({ state: 'hidden', timeout: 90000 })
+    await page.locator('.ca-cards .ca-bands').first().waitFor()
+    await shot('nach-sammelkauf-light')
+
+    // Keywords without measurement: the keyword gap of the market.
+    await page
+      .getByRole('tab', { name: 'Keywords' })
+      .or(page.getByRole('link', { name: 'Keywords' }))
+      .first()
+      .click()
+    await page.locator('.ca-keyword-gap').waitFor()
+
+    // The duel with market data only.
+    await page.goto(
+      site.origin +
+        `/#/domains?site=${site.fixture.a}&zeit=30&cpView=duel&cpA=garten.example&cpB=${pool[0]}`,
+    )
+    await page.locator('.ca-pairs').waitFor()
+    await page.getByRole('heading', { name: 'Keyword-Lücke' }).waitFor()
+    assert.equal(await page.getByRole('img', { name: 'Positionsfeld' }).count(), 0)
+    await shot('duell-markt-light')
+    await page.evaluate(() => localStorage.setItem('cf.theme', 'dark'))
+    await page.reload()
+    await page.locator('html[data-theme=dark]').waitFor()
+    await page.locator('.ca-pairs').waitFor()
+    await shot('duell-markt-dark')
+    await page.goto(base + '&zeit=30')
+    await table.waitFor()
+    await shot('nach-sammelkauf-dark')
+    await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
+    await page.reload()
+
+    // Empty pool: organic competitors from the market data go straight into the pool.
+    await admin.query(
+      "UPDATE data.competitor SET state='suggested',confirmed_at=NULL WHERE workspace_id=$1",
+      [site.fixture.a],
+    )
+    await page.goto(base + '&zeit=30')
+    const empty = page.locator('.ca-empty')
+    await empty.getByRole('heading', { name: 'Organische Wettbewerber' }).waitFor()
+    await shot('leerer-pool-light')
+    const add = empty.getByRole('button', { name: /in den Pool aufnehmen$/ }).first()
+    if (await add.count()) {
+      await add.click()
+      await table.waitFor()
+      assert.equal(await table.locator('tbody tr').count(), 2)
+    }
+  } finally {
+    await admin.end()
+  }
 })

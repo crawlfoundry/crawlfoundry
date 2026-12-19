@@ -1,0 +1,647 @@
+/* Backlinks entry (E1): query row with parts, earlier checks, own sources and the
+   merged list. Data colours only from the --viz-* tokens. */
+.bl2-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.bl3-own {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.bl3-free {
+  color: var(--sub);
+  font-weight: 450;
+}
+
+/* Query row */
+.bl3-query.panel {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+}
+.bl3-query-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12rem, 17rem) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+.bl3-domain {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--sub);
+}
+.bl3-domain:focus-within {
+  border-color: var(--teal);
+  outline: 2px solid color-mix(in srgb, var(--teal) 30%, transparent);
+}
+.bl3-domain .field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.bl3-domain .field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.bl3-domain input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 520;
+}
+.bl3-pool.select {
+  min-width: 0;
+}
+.bl3-pool.select select {
+  height: 100%;
+}
+.bl3-tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.bl3-tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.bl3-tile.on {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 5%, transparent);
+}
+.bl3-tile.off {
+  opacity: 0.55;
+}
+.bl3-tile.own.on {
+  border-color: var(--line);
+  background: none;
+}
+.bl3-tile strong {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.bl3-tile .sub {
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.bl3-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.bl3-tile-head .check-control {
+  min-height: 0;
+  padding: 0;
+}
+.bl3-tile-head input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+.bl3-price {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+.bl3-price.free {
+  color: var(--viz-good-text);
+}
+
+/* Two cards of one row stay equally high. */
+.bl3-pair > .panel {
+  min-height: 100%;
+}
+
+/* Earlier checks */
+.bl3-table {
+  overflow-x: auto;
+  flex: 1;
+}
+.bl3-table table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.bl3-table th {
+  padding: 0 var(--pad) 8px 0;
+  color: var(--sub);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+.bl3-table th:first-child,
+.bl3-table td:first-child {
+  padding-left: var(--pad);
+}
+.bl3-table td {
+  padding: 8px var(--pad) 8px 0;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+.bl3-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bl3-checks .bl3-table {
+  padding-top: 12px;
+}
+.bl3-row-end {
+  width: 1%;
+  text-align: right;
+}
+.bl3-row-end .btn {
+  color: var(--sub);
+}
+.bl3-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.bl3-check.btn {
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+  color: var(--fg);
+}
+.bl3-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--viz-neutral-soft);
+  color: var(--viz-neutral-text);
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+.bl3-two {
+  display: grid;
+  min-width: 0;
+}
+.bl3-two > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bl3-two strong,
+.bl3-check bdi {
+  font-weight: 560;
+}
+.bl3-two .sub {
+  font-size: 0.8rem;
+}
+.bl3-parts {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--viz-neutral-soft);
+  color: var(--viz-neutral-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.bl3-checks .bl2-foot .pager {
+  padding: 8px var(--pad);
+}
+.bl3-confirm {
+  display: grid;
+  gap: 14px;
+  max-width: 34rem;
+}
+
+/* Source marks L, S, B */
+.bl3-origins {
+  display: inline-flex;
+  gap: 3px;
+  vertical-align: middle;
+}
+.bl3-origin {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--viz-unknown);
+  border-radius: 4px;
+  color: var(--viz-unknown);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.bl3-origin.on.links {
+  border-color: var(--viz-source-backlinks-3);
+  background: var(--viz-source-backlinks-4);
+  color: var(--viz-source-backlinks);
+}
+.bl3-origin.on.search {
+  border-color: var(--viz-source-search-clicks-3);
+  background: var(--viz-source-search-clicks-4);
+  color: var(--viz-source-search-clicks);
+}
+.bl3-origin.on.visits {
+  border-color: var(--viz-source-visitors-3);
+  background: var(--viz-source-visitors-4);
+  color: var(--viz-source-visitors);
+}
+.bl3-origin.big {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+}
+
+/* Own sources */
+.bl3-source-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bl3-source {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) minmax(3rem, 6rem) 3rem minmax(9rem, auto);
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+}
+.bl3-source + .bl3-source {
+  border-top: 1px solid var(--line);
+}
+.bl3-source > b {
+  text-align: right;
+}
+.bl3-source .btn {
+  justify-self: end;
+}
+.bl3-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--viz-neutral-soft);
+  overflow: hidden;
+}
+.bl3-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.bl3-bar.links > span {
+  background: var(--viz-source-backlinks);
+}
+.bl3-bar.search > span {
+  background: var(--viz-source-search-clicks);
+}
+.bl3-bar.visits > span {
+  background: var(--viz-source-visitors);
+}
+.bl3-stale {
+  color: var(--viz-warn-text);
+  font-weight: 600;
+}
+.bl3-total {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.bl3-big {
+  display: grid;
+}
+.bl3-big b {
+  font-size: 2.1rem;
+  font-weight: 650;
+  line-height: 1.05;
+}
+.bl3-total-note {
+  font-size: 0.84rem;
+  text-align: right;
+}
+.bl3-total-note strong {
+  color: var(--fg);
+  font-weight: 560;
+}
+.bl3-stack {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.bl3-stack > span {
+  display: block;
+  min-width: 3px;
+}
+.bl3-seg.none {
+  flex: 1;
+  background: var(--viz-neutral-soft);
+}
+.bl3-seg.all {
+  background: var(--viz-source-audit);
+}
+.bl3-seg.two {
+  background: var(--viz-source-backlinks);
+}
+.bl3-seg.links {
+  background: var(--viz-source-backlinks-2);
+}
+.bl3-seg.search {
+  background: var(--viz-source-search-clicks);
+}
+.bl3-seg.visits {
+  background: var(--viz-source-visitors);
+}
+.bl3-split-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 3.4rem;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 0;
+}
+.bl3-split-row .sub {
+  text-align: right;
+}
+
+/* Merged list */
+.bl3-seen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.bl3-seen.end {
+  justify-content: flex-end;
+}
+.bl2-state.warn {
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
+}
+.bl2-state.info {
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
+}
+.bl3-merged .table-filter-end {
+  margin-left: auto;
+}
+
+/* Import */
+dialog:has(.bl3-import) {
+  width: min(900px, calc(100vw - 28px));
+}
+.bl3-import {
+  display: grid;
+  gap: 14px;
+  border-radius: 10px;
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+}
+.bl3-import.over {
+  outline-color: var(--teal);
+}
+.bl3-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.86rem;
+}
+.bl3-steps li,
+.bl3-steps a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.bl3-steps li {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.bl3-steps a {
+  color: var(--fg);
+  text-decoration: none;
+}
+.bl3-steps a:hover {
+  text-decoration: underline;
+}
+.bl3-steps b {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--viz-source-search-clicks-4);
+  color: var(--viz-source-search-clicks);
+  font-size: 0.74rem;
+}
+.bl3-steps svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.bl3-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.bl3-slot {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.bl3-slot-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+.bl3-columns {
+  color: var(--sub);
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+.bl3-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.86rem;
+}
+.bl3-file svg {
+  flex: none;
+  color: var(--sub);
+}
+.bl3-file .bl2-clip {
+  flex: 1;
+}
+.bl3-drop {
+  display: grid;
+}
+.bl3-drop .file-trigger {
+  min-height: 38px;
+  padding: 8px 10px;
+  border-color: var(--teal);
+  font-size: 0.86rem;
+}
+.bl3-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--viz-down-text);
+  font-size: 0.86rem;
+}
+.bl3-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.bl3-facts > div {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.bl3-facts .field {
+  width: 100%;
+  margin: 0;
+}
+.bl3-facts .sub {
+  font-size: 0.8rem;
+}
+.bl3-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--viz-up-text);
+}
+.bl3-import .bl3-table th:first-child,
+.bl3-import .bl3-table td:first-child {
+  padding-left: 0;
+}
+.bl3-import-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.bl3-import-foot .sub {
+  flex: 1;
+  font-size: 0.82rem;
+}
+
+@media (max-width: 1180px) {
+  .bl3-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .bl3-query-row,
+  .bl3-slots,
+  .bl3-steps,
+  .bl3-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bl3-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bl3-source {
+    grid-template-columns: 30px minmax(0, 1fr) 3rem;
+  }
+  .bl3-source .bl3-bar {
+    display: none;
+  }
+  .bl3-source .btn {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+  .bl3-import-foot {
+    flex-wrap: wrap;
+  }
+}
+.bl3-merged.bl2-table table {
+  table-layout: auto;
+}
+.bl3-merged.bl2-table th:first-child,
+.bl3-merged.bl2-table td:first-child {
+  width: 30%;
+}
+.bl3-merged .bl2-authority-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.bl3-merged .bl2-authority-line > b {
+  min-width: 2ch;
+  text-align: right;
+}
+.bl3-checks .bl3-check.btn {
+  justify-content: flex-start;
+}
+.bl3-checks .bl3-two {
+  max-width: 19rem;
+}
+@media (min-width: 1181px) {
+  .bl3-merged th {
+    white-space: nowrap;
+  }
+}
+.bl3-checks .bl3-table th:not(:first-child),
+.bl3-checks .bl3-table td:not(:first-child) {
+  width: 1%;
+  white-space: nowrap;
+}

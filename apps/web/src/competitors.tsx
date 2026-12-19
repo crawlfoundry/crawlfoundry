@@ -35,22 +35,23 @@ import {
   authorityOf,
   formats,
   linkRow,
+  marketBands,
   marketWindow,
   missing,
   monthsOf,
   pageRows,
   priceOf,
-  reportModules,
   shortHost,
   sidesOf,
   totalsRow,
   useAnalysis,
   useAnalysisScope,
   useFigures,
-  useLinkGaps,
+  useGaps,
   usePrices,
   type Figures,
   type Gap,
+  type KeywordGap,
   type Line,
   type LinkGap,
   type Side,
@@ -58,6 +59,7 @@ import {
 import { Delta, LineChart, Mark, Meter, Sparkline, ValueBar } from './competitors-chart.tsx'
 import { KeywordView, TopicView } from './competitors-keywords.tsx'
 import { Duel } from './competitors-duel.tsx'
+import { EmptyPool, KeywordGapCard, KeywordGapTable, RankingsHint } from './competitors-gap.tsx'
 
 export type Shared = {
   r: Rankings
@@ -65,9 +67,12 @@ export type Shared = {
   sides: Side[]
   market: Market
   figures: Map<string, Figures>
-  // Saved link gaps of gapDomain, newest per rival.
+  // Saved link and keyword gaps of gapDomain, newest per rival.
   gaps: Map<string, { date: string; report: LinkGap }>
+  keywordGaps: Map<string, { date: string; report: KeywordGap }>
   gapDomain: string | undefined
+  // The own rankings measurement has at least one keyword. Without it market data stands alone.
+  measured: boolean
   prices: AnalysisPrices | undefined
   buy: (lines: Line[]) => void
   busy: boolean
@@ -80,7 +85,7 @@ export type Shared = {
 
 // The analysis of the pool (W4): overview, topics, keywords and the duel of two domains.
 export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
-  const { t, locale, search, go, path, href, site, openSite } = usePage()
+  const { t, locale, search, go, path, href } = usePage()
   const r = useAnalysisScope()
   const analysis = useAnalysis(r)
   const data = analysis.data
@@ -100,7 +105,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
   const pair = view === 'duel' ? leftOwn(search.cpA, search.cpB, own) : []
   const domains = view === 'duel' ? pair.filter((x): x is string => !!x) : sides.map((s) => s.host)
   const gapDomain = view === 'duel' ? pair[0] : own
-  const gapList: Gap[] =
+  const pairs =
     view === 'duel'
       ? pair[0] && pair[1]
         ? [{ domain: pair[0], rival: pair[1] }]
@@ -108,15 +113,21 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
       : own
         ? sides.slice(1).map((s) => ({ domain: own, rival: s.host }))
         : []
+  const gapList: Gap[] = pairs.flatMap((p) => [
+    { ...p, module: 'gap' as const },
+    { ...p, module: 'linkGap' as const },
+  ])
   const timeline = useCompetitorTimeline(r, 0)
   const [waiting, wait] = useState(0)
   const [detail, setDetail] = useState<string>()
-  const figures = useFigures(domains, market, r.period, !!data)
-  const gaps = useLinkGaps(gapDomain, market, r.period, !!data)
+  const figures = useFigures(domains, market, r.period, !!data, own)
+  const gaps = useGaps('linkGap', gapDomain, market, r.period, !!data)
+  const keywordGaps = useGaps('gap', gapDomain, market, r.period, !!data)
   const prices = usePrices(domains, gapList, market, r.period, !!data)
   const refetch = () => {
     figures.refetch().catch(() => undefined)
     gaps.query.refetch().catch(() => undefined)
+    keywordGaps.query.refetch().catch(() => undefined)
   }
   const buyer = useBuy(market, r.period, prices.data, () => {
     wait(Date.now())
@@ -140,7 +151,9 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     market,
     figures: figures.figures,
     gaps: gaps.gaps,
+    keywordGaps: keywordGaps.gaps,
     gapDomain,
+    measured: (data?.sample ?? 0) > 0,
     prices: prices.data,
     buy: buyer.start,
     busy: buyer.busy,
@@ -150,6 +163,33 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     detail: setDetail,
   }
   const poolCount = Math.max(0, sides.length - 1)
+  // Every market module the analysis still lacks: figures and pages of every
+  // domain, organic competitors of the own website, keyword and link gaps.
+  const complete: Line[] = !shared
+    ? []
+    : [
+        ...sides.flatMap((s) =>
+          missing(figures.figures.get(s.host), [
+            'totals',
+            'linkTotals',
+            'pages',
+            ...(s.own ? (['rivals'] as const) : []),
+          ]).map((module) => ({ domain: s.host, module })),
+        ),
+        ...(own
+          ? sides
+              .slice(1)
+              .flatMap((s) => [
+                ...(keywordGaps.gaps.has(s.host)
+                  ? []
+                  : [{ domain: own, module: 'gap' as const, rival: s.host }]),
+                ...(gaps.gaps.has(s.host)
+                  ? []
+                  : [{ domain: own, module: 'linkGap' as const, rival: s.host }]),
+              ])
+          : []),
+      ].filter((line) => priceOf(prices.data, [line]) !== undefined)
+  const completePrice = priceOf(prices.data, complete)
   const header =
     view === 'duel' ? null : (
       <PageHeader
@@ -173,6 +213,19 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
             <Button icon="plus" onClick={() => showPool(true)}>
               {t('caPool', { count: poolCount, limit: poolLimit })}
             </Button>
+            {prices.data?.canBuy && complete.length > 0 && completePrice !== undefined && (
+              <Button
+                variant="primary"
+                icon={buyer.busy || waiting ? 'loading' : 'wallet'}
+                disabled={buyer.busy || !!waiting}
+                title={
+                  waiting ? t('caRunningHint') : buyer.blocked ? t('mlOverBudget') : t('caCompleteHint')
+                }
+                onClick={() => buyer.start(complete)}
+              >
+                {waiting ? t('caRunning') : `${t('caComplete')} · ${euro(completePrice, locale)}`}
+              </Button>
+            )}
           </>
         }
       />
@@ -180,6 +233,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
   return (
     <div className="stack ca">
       {header}
+      {buyer.notice}
       {analysis.isError ? (
         <LoadProblem
           error={analysis.error}
@@ -192,29 +246,29 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
       ) : view === 'duel' ? (
         <Duel shared={shared} a={pair[0] ?? ''} b={pair[1] ?? ''} />
       ) : sides.length < 2 ? (
-        <Empty
+        <EmptyPool
           shared={shared}
-          add={() => showPool(true)}
           changed={() => {
             queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
           }}
         />
-      ) : !shared.data.sample ? (
-        <section className="panel ca-empty-head">
-          <Notice
-            icon="chart"
-            title={t('caNoMeasure')}
-            action={<Button onClick={() => openSite(site, '/rankings')}>{t('caOpenRankings')}</Button>}
-          />
-        </section>
       ) : tab === 'topics' ? (
-        <TopicView shared={shared} />
+        shared.measured ? (
+          <TopicView shared={shared} />
+        ) : (
+          <>
+            <RankingsHint />
+            <KeywordGapTable shared={shared} />
+          </>
+        )
       ) : tab === 'keywords' ? (
-        <KeywordView shared={shared} />
+        <>
+          {shared.measured && <KeywordView shared={shared} />}
+          <KeywordGapTable shared={shared} />
+        </>
       ) : (
         <Overview shared={shared} />
       )}
-      {buyer.notice}
       {buyer.dialog}
       {shared && detail && (
         <DomainDetail shared={shared} host={detail} close={() => setDetail(undefined)} />
@@ -273,12 +327,16 @@ function useBuy(
   const { t, locale, client } = usePage()
   const { run, pending, problem, clear } = useCommand('competitor-market')
   const [confirm, setConfirm] = useState<{ lines: Line[]; cents: number }>()
-  const [started, setStarted] = useState(false)
+  // Another request of the website (such as a rankings measurement) or the budget
+  // holds the purchase back. The quote says so before anything is ordered.
+  const [blocked, setBlocked] = useState(false)
   const { from, to } = marketWindow(period)
   function buy(lines: Line[]) {
     clear()
+    setBlocked(false)
     run(
       async () => {
+        let ordered = 0
         for (const line of lines) {
           const selection = {
             kind: reportKind(line.module),
@@ -295,20 +353,33 @@ function useBuy(
           })
           if (quote.domain !== line.domain || quote.kind !== selection.kind)
             throw new RequestError('forbidden')
-          if (quote.documentId || quote.pending || !quote.maximumCents) continue
-          await client.buyMarket({
-            id: quote.id,
-            priceVersion: quote.priceVersion,
-            maximumCents: quote.maximumCents,
-            confirmed: true,
-            ...(quote.pricing && { externalUsd: quote.pricing.externalUsd }),
-          })
+          if (quote.documentId || quote.pending || !quote.maximumCents) {
+            ordered += quote.pending ? 1 : 0
+            continue
+          }
+          if (quote.availableCents < quote.maximumCents) return { ordered, blocked: true }
+          try {
+            await client.buyMarket({
+              id: quote.id,
+              priceVersion: quote.priceVersion,
+              maximumCents: quote.maximumCents,
+              confirmed: true,
+              ...(quote.pricing && { externalUsd: quote.pricing.externalUsd }),
+            })
+          } catch (error) {
+            if (error instanceof RequestError && error.code === 'limit_reached')
+              return { ordered, blocked: true }
+            throw error
+          }
+          ordered++
         }
+        return { ordered, blocked: false }
       },
-      () => {
+      (result) => {
         setConfirm(undefined)
-        setStarted(true)
-        done()
+        setBlocked(result.blocked)
+        // Whatever was ordered arrives without a reload.
+        if (result.ordered) done()
       },
     )
   }
@@ -322,6 +393,8 @@ function useBuy(
     totals: 'caModuleTotals',
     linkTotals: 'caModuleLinkTotals',
     pages: 'caModulePages',
+    rivals: 'caModuleRivals',
+    gap: 'caModuleGap',
     linkGap: 'caModuleLinkGap',
   } as const
   const dialog = confirm && (
@@ -391,45 +464,27 @@ function useBuy(
       </div>
     </Dialog>
   )
+  // A running fetch shows on the button of the full analysis, a failure here.
   const notice = (
     <>
       {!confirm && problem}
-      {started && !pending && <Notice tone="teal" icon="clock" title={t('caStarted')} />}
+      {blocked && (
+        <Notice
+          tone="amber"
+          icon="clock"
+          title={t('mlOverBudget')}
+          action={<Button onClick={() => setBlocked(false)}>{t('close')}</Button>}
+        />
+      )}
     </>
   )
-  return { start, busy: pending, dialog, notice }
+  return { start, busy: pending, blocked, dialog, notice }
 }
 
 export function usePriceText(shared: Shared, lines: Line[]) {
   const { locale } = usePage()
   const cents = priceOf(shared.prices, lines)
   return cents === undefined ? undefined : euro(cents, locale)
-}
-
-// The pool is empty: what the analysis shows and what market data costs.
-function Empty({ shared, add, changed }: { shared: Shared; add: () => void; changed: () => void }) {
-  const { t } = usePage()
-  const price = usePriceText(
-    shared,
-    reportModules.map((module) => ({ domain: shared.data.hosts[0]!.host, module })),
-  )
-  return (
-    <div className="stack ca-empty">
-      <section className="panel ca-empty-head">
-        <Notice
-          icon="compare"
-          title={t('caEmptyTitle')}
-          description={price ? t('caEmptyText', { price }) : t('caEmptyTextFree')}
-          action={
-            <Button variant="primary" icon="plus" onClick={add}>
-              {t('caPool', { count: 0, limit: poolLimit })}
-            </Button>
-          }
-        />
-      </section>
-      <CompetitorPool source="analysis" changed={changed} />
-    </div>
-  )
 }
 
 export function useSpan() {
@@ -553,7 +608,7 @@ function Overview({ shared }: { shared: Shared }) {
                   <th colSpan={2} />
                   <th colSpan={4} scope="colgroup" className="ca-group own">
                     {t('caOwnGroup')} ·{' '}
-                    {t('caAsOf', { date: data.day ? formatDay(data.day, locale) : '–' })}
+                    {data.day ? t('caAsOf', { date: formatDay(data.day, locale) }) : t('caOwnEmpty')}
                   </th>
                   <th colSpan={5} scope="colgroup" className="ca-group market">
                     {marketDate
@@ -622,26 +677,40 @@ function Overview({ shared }: { shared: Shared }) {
                       <th scope="row">
                         <DomainButton shared={shared} side={side} />
                       </th>
-                      <td>
-                        <span className="ca-vis">
-                          <b>{latest ? fmt.pct(latest.visibility) : '–'}</b>
-                          <Sparkline
-                            values={visibility}
-                            side={side}
-                            label={t('caSparkline', { domain: side.host })}
-                          />
-                          <Delta value={change} text={change == null ? '–' : fmt.signed(change, 1)} />
-                        </span>
-                      </td>
-                      <td className="number">
-                        <b className="ca-num">{fmt.int(host.top10)}</b>
-                      </td>
-                      <td>
-                        <Moves entered={host.entered} left={host.left} fmt={fmt} />
-                      </td>
-                      <td className="number">
-                        <b className="ca-num">{fmt.dec(latest?.averagePosition)}</b>
-                      </td>
+                      {!shared.measured ? (
+                        // Without an own measurement one cell over every row points to rankings.
+                        i === 0 && (
+                          <td colSpan={4} rowSpan={sides.length} className="ca-own-cell">
+                            <RankingsHint compact />
+                          </td>
+                        )
+                      ) : (
+                        <>
+                          <td>
+                            <span className="ca-vis">
+                              <b>{latest ? fmt.pct(latest.visibility) : '–'}</b>
+                              <Sparkline
+                                values={visibility}
+                                side={side}
+                                label={t('caSparkline', { domain: side.host })}
+                              />
+                              <Delta
+                                value={change}
+                                text={change == null ? '–' : fmt.signed(change, 1)}
+                              />
+                            </span>
+                          </td>
+                          <td className="number">
+                            <b className="ca-num">{fmt.int(host.top10)}</b>
+                          </td>
+                          <td>
+                            <Moves entered={host.entered} left={host.left} fmt={fmt} />
+                          </td>
+                          <td className="number">
+                            <b className="ca-num">{fmt.dec(latest?.averagePosition)}</b>
+                          </td>
+                        </>
+                      )}
                       {has ? (
                         <>
                           <td className="ca-first-market">
@@ -728,11 +797,11 @@ function Overview({ shared }: { shared: Shared }) {
           />
         )}
       </section>
-      <History shared={shared} />
+      {shared.measured && <History shared={shared} />}
       <div className="ca-cards">
         <Distribution shared={shared} />
         <MovesCard shared={shared} span={span} />
-        <Features shared={shared} />
+        {shared.measured ? <Features shared={shared} /> : <KeywordGapCard shared={shared} />}
         <PaidCard shared={shared} span={span} />
         <LinkCard shared={shared} />
         <AiCard shared={shared} span={span} />
@@ -847,7 +916,11 @@ export function FetchButton({
   if (!shared.prices?.canBuy || !price)
     return (
       <span className="sub ca-muted">
-        {shared.prices && !shared.prices.canBuy ? t('caCannotBuy') : t('caNoMarket')}
+        {!shared.prices
+          ? t('caNoMarket')
+          : !shared.prices.canManage
+            ? t('caCannotBuy')
+            : t('caNoSupplier')}
       </span>
     )
   return (
@@ -1030,6 +1103,7 @@ function SideRows({
 function Distribution({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
   const { fmt } = shared
+  if (!shared.measured) return <MarketDistribution shared={shared} />
   return (
     <Card
       title={t('caDistribution')}
@@ -1080,6 +1154,69 @@ function Distribution({ shared }: { shared: Shared }) {
   )
 }
 
+// Without the own measurement: rank bands of the organic market keywords per domain.
+function MarketDistribution({ shared }: { shared: Shared }) {
+  const { t, locale } = usePage()
+  const { fmt } = shared
+  const date = newest(shared, 'totals')
+  return (
+    <Card
+      title={t('caDistribution')}
+      note={date ? t('caMarketAsOf', { date: formatDay(date, locale, false) }) : t('caMarket')}
+      foot={<BandLegend />}
+    >
+      <SideRows
+        shared={shared}
+        caption={t('caDistribution')}
+        head={
+          <>
+            <th scope="col">{t('caShare')}</th>
+            <th scope="col" className="number">
+              {t('caKeywordsCol')}
+            </th>
+          </>
+        }
+        row={(side) => {
+          const bands = marketBands(shared.figures.get(side.host))
+          if (!bands)
+            return (
+              <td colSpan={2} className="ca-row-fetch">
+                <RowFetch shared={shared} side={side} module="totals" />
+              </td>
+            )
+          const total = bands.reduce((a, b) => a + b, 0)
+          return (
+            <>
+              <td className="ca-bar-cell">
+                <span
+                  className="ca-bands"
+                  role="img"
+                  aria-label={bands
+                    .map((b, k) => `${t('caBands', { band: bandNames[k]! })}: ${b}`)
+                    .join(', ')}
+                  title={bands.map((b, k) => `${bandNames[k]}: ${fmt.int(b)}`).join(' · ')}
+                >
+                  <Meter
+                    parts={bands.map((b, k) => ({
+                      share: total ? b / total : 0,
+                      className: 'ca-rank r' + (k + 1),
+                    }))}
+                  />
+                </span>
+              </td>
+              <td className="number">
+                <b className="ca-num">
+                  {fmt.big(totalsRow(shared.figures.get(side.host))?.organic?.keywords)}
+                </b>
+              </td>
+            </>
+          )
+        }}
+      />
+    </Card>
+  )
+}
+
 // Gained and lost top-ten keywords around a middle axis: gained to the right,
 // lost hatched to the left, with the balance as a chip.
 export function Diverge({ left, entered, max }: { left: number; entered: number; max: number }) {
@@ -1111,13 +1248,30 @@ export function Diverge({ left, entered, max }: { left: number; entered: number;
 }
 
 function MovesCard({ shared, span }: { shared: Shared; span: string }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
   const { fmt } = shared
-  const max = Math.max(1, ...shared.data.hosts.flatMap((h) => [h.entered, h.left]))
+  // Without the own measurement the market counts new and lost organic keywords.
+  const market = !shared.measured
+  const moves = shared.sides.map((side, i) => {
+    if (!market) {
+      const h = shared.data.hosts[i]!
+      return { entered: h.entered, left: h.left }
+    }
+    const o = totalsRow(shared.figures.get(side.host))?.organic
+    return o ? { entered: o.new ?? 0, left: o.lost ?? 0 } : undefined
+  })
+  const max = Math.max(1, ...moves.flatMap((m) => (m ? [m.entered, m.left] : [])))
+  const date = newest(shared, 'totals')
   return (
     <Card
       title={t('caMoves')}
-      note={t('caTop10In', { span })}
+      note={
+        !market
+          ? t('caTop10In', { span })
+          : date
+            ? t('caMarketAsOf', { date: formatDay(date, locale, false) })
+            : t('caMarket')
+      }
       foot={
         <span className="ca-legend">
           <span>
@@ -1127,7 +1281,7 @@ function MovesCard({ shared, span }: { shared: Shared; span: string }) {
             <i className="ca-key won" />▲ {t('caWon')}
           </span>
           <span className="ca-grow" />
-          <span>{t('caMovesNote')}</span>
+          <span>{t(market ? 'caMovesMarketNote' : 'caMovesNote')}</span>
         </span>
       }
     >
@@ -1149,8 +1303,14 @@ function MovesCard({ shared, span }: { shared: Shared; span: string }) {
             </th>
           </>
         }
-        row={(_, i) => {
-          const h = shared.data.hosts[i]!
+        row={(side, i) => {
+          const h = moves[i]
+          if (!h)
+            return (
+              <td colSpan={4} className="ca-row-fetch">
+                <RowFetch shared={shared} side={side} module="totals" />
+              </td>
+            )
           const balance = h.entered - h.left
           return (
             <>
@@ -1595,7 +1755,12 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
   const totals = totalsRow(f)
   const links = linkRow(f)
   const pages = pageRows(f).slice(0, 5)
-  const lines = missing(f, ['totals', 'linkTotals', 'pages']).map((module) => ({
+  const lines = missing(f, [
+    'totals',
+    'linkTotals',
+    'pages',
+    ...(side.own ? (['rivals'] as const) : []),
+  ]).map((module) => ({
     domain: host,
     module,
   }))
@@ -1604,15 +1769,17 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
   return (
     <Dialog title={host} close={close} closeLabel={t('close')} dismissible>
       <div className="stack ca-detail">
-        <section>
-          <h3>{t('caOwnGroup')}</h3>
-          <dl className="ca-facts">
-            <Fact label={t('caKeywordsCol')} value={fmt.int(standing.keywords)} />
-            <Fact label={t('caTop10')} value={fmt.int(standing.top10)} />
-            <Fact label={t('caVisibility')} value={latest ? fmt.pct(latest.visibility) : '–'} />
-            <Fact label={t('caAvg')} value={fmt.dec(latest?.averagePosition)} />
-          </dl>
-        </section>
+        {shared.measured && (
+          <section>
+            <h3>{t('caOwnGroup')}</h3>
+            <dl className="ca-facts">
+              <Fact label={t('caKeywordsCol')} value={fmt.int(standing.keywords)} />
+              <Fact label={t('caTop10')} value={fmt.int(standing.top10)} />
+              <Fact label={t('caVisibility')} value={latest ? fmt.pct(latest.visibility) : '–'} />
+              <Fact label={t('caAvg')} value={fmt.dec(latest?.averagePosition)} />
+            </dl>
+          </section>
+        )}
         <section>
           <h3>
             {t('caModuleTotals')}

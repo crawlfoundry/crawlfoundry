@@ -1,4 +1,9 @@
-import type { BacklinkQuery, BacklinkTableName } from '@crawlfoundry/contracts/backlinks'
+import type {
+  BacklinkMergedQuery,
+  BacklinkQuery,
+  BacklinkTableName,
+} from '@crawlfoundry/contracts/backlinks'
+import { useMemo } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
@@ -23,7 +28,12 @@ export type BacklinkTarget = ReturnType<typeof useBacklinkTarget>
 
 export function useBacklinks() {
   const { data, site } = usePage()
-  return backlinkApi(data.identity.session, site)
+  const session = data.identity.session
+  const { workspaceId, accessRevision } = site
+  return useMemo(
+    () => backlinkApi(session, { workspaceId, accessRevision }),
+    [session, workspaceId, accessRevision],
+  )
 }
 
 export function useBacklinkView(target: BacklinkTarget) {
@@ -37,6 +47,16 @@ export function useBacklinkView(target: BacklinkTarget) {
 export function useBacklinkPrices(domain: string, enabled: boolean) {
   const api = useBacklinks()
   return useSiteQuery(['backlinks-prices', domain], (signal) => api.prices(domain, signal), enabled)
+}
+
+// Earlier fetches across every checked domain and the merged own sources (entry).
+export function useBacklinkChecks() {
+  const api = useBacklinks()
+  return useSiteQuery(['backlinks-checks'], (signal) => api.checks(signal))
+}
+export function useBacklinkMerged(query: Required<BacklinkMergedQuery>) {
+  const api = useBacklinks()
+  return useSiteQuery(['backlinks-merged', query], (signal) => api.merged(query, signal))
 }
 
 // Address of the page, one of its lists or an earlier day, keeping domain and period.

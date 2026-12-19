@@ -1028,6 +1028,52 @@ tr.ca-active > * {
   padding: var(--pad);
 }
 
+/* Without an own rankings measurement: one cell over the own columns and a
+   panel where only rankings can answer. Market data fills the rest. */
+.ca .panel.ca-hint,
+.ca .panel.ca-keyword-gap {
+  padding: 0;
+  overflow: clip;
+}
+.ca-hint .notice {
+  padding: var(--pad);
+}
+.ca-compare td.ca-own-cell {
+  vertical-align: middle;
+  text-align: center;
+  background: color-mix(in srgb, var(--viz-self) 4%, var(--surface));
+}
+.ca-own-none {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.ca-keyword-gap tbody th {
+  max-width: 22rem;
+}
+.ca-keyword-gap .ca-card-foot {
+  border-top: 1px solid var(--line);
+}
+
+/* Empty pool: market suggestions beside the pool, both as tall as the taller one. */
+.ca-empty-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--gap);
+  align-items: stretch;
+}
+.ca-empty-grid > * {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .ca-empty-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Domain detail. */
 .ca-detail h3 {
   margin: 0 0 8px;

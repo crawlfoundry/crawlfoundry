@@ -39,6 +39,39 @@ export function Mark({ kind }: { kind: 'new' | 'lost' | 'spam' | 'active' | 'up'
   return <span className={'bl2-mark ' + kind} aria-hidden="true" />
 }
 
+// The source marks of a referring domain: L for the link database, S for the
+// Search Console export, B for the visitor sources. Missing sources stay outlined.
+export const originLetters = { links: 'L', search: 'S', visits: 'B' } as const
+export function OriginMarks({
+  origins,
+  only,
+}: {
+  origins: readonly ('links' | 'search' | 'visits')[]
+  only?: boolean
+}) {
+  const { t } = usePage()
+  const all = ['links', 'search', 'visits'] as const
+  const names = { links: 'b3SrcLinks', search: 'b3SrcSearch', visits: 'b3SrcVisits' } as const
+  const shown = only ? all.filter((o) => origins.includes(o)) : all
+  return (
+    <span
+      className="bl3-origins"
+      role="img"
+      aria-label={origins.map((o) => t(names[o])).join(', ') || t('b3NoSource')}
+    >
+      {shown.map((o) => (
+        <span
+          key={o}
+          className={'bl3-origin ' + o + (origins.includes(o) ? ' on' : '')}
+          aria-hidden="true"
+        >
+          {originLetters[o]}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 // A tooltip over a chart with marked gained and lost lines. The left edge is
 // kept inside the frame.
 type TipLine = { text: string; mark?: 'new' | 'lost' }

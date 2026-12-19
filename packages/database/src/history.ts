@@ -286,6 +286,7 @@ export const files = [
   'report_delivery.sql',
   'report_plan.sql',
   'https_completion_once.sql',
+  'backlink_entry.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

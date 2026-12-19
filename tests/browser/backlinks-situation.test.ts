@@ -42,7 +42,7 @@ await test('backlink situation: empty start with prices, saved fetches, lists, d
   )
   assert.notEqual(foreign.status(), 200)
 
-  await page.goto(site.origin + '/#/backlinks?site=' + ws)
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
   await visible('Noch keine Backlinks für ' + own.domain + ' gespeichert')
   const fetch = page.getByRole('button', { name: /^Abrufen · / }).first()
   await fetch.waitFor()
@@ -110,7 +110,7 @@ await test('backlink situation: empty start with prices, saved fetches, lists, d
   await page.keyboard.press('Escape')
 
   // Purchase: from 0,10 € a person confirms the itemized fetch first.
-  await page.goto(site.origin + '/#/backlinks?site=' + ws)
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + own.domain)
   await visible('Quellen für den Abruf')
   await page
     .getByRole('button', { name: /^Abrufen · / })

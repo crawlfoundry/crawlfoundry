@@ -1,7 +1,16 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
+  BacklinkCheckRemoval,
+  BacklinkCheckRemoved,
+  BacklinkChecks,
+  BacklinkMerged,
+  BacklinkMergedQuery,
   BacklinkModule,
   BacklinkPrices,
+  SearchLinkImport,
+  SearchLinkReceipt,
+  domainKey,
+  type BacklinkOrigin,
   BacklinkQuery,
   BacklinkTable,
   BacklinkTableQuery,
@@ -28,8 +37,18 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { type z } from 'zod'
-import { moduleQuery } from './modules.ts'
+import { z } from 'zod'
+import { Fault } from './access.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
+import {
+  linkSource,
+  mergeSources,
+  mergedPage,
+  overlapOf,
+  searchSource,
+  visitSource,
+  type LinkEntry,
+} from './backlinks-merge.ts'
 import { previewMarket } from './market-orders.ts'
 import type { SupplierSource } from './providers/market-supplier.ts'
 
@@ -988,6 +1007,81 @@ async function rivalsOf(tx: Tx, s: Scope) {
     .slice(0, rivalLimit)
 }
 
+// ---------------------------------------------------------------- entry
+
+const sourceOf: Record<string, BacklinkSource> = {
+  linkTotals: 'profile',
+  linkDays: 'profile',
+  linkChanges: 'profile',
+  linkHistory: 'profile',
+  referrers: 'domains',
+  links: 'links',
+  anchors: 'anchors',
+  linkPages: 'anchors',
+}
+const sourceOrder: BacklinkSource[] = ['profile', 'domains', 'links', 'anchors', 'rivals']
+const checkLimit = 100
+const importLimit = 24
+
+const SavedImport = z.object({
+  sites: z.array(z.object({ domain: z.string(), pages: z.number().nullable() })),
+  links: z.array(z.object({ from: z.string(), seen: z.string().nullable() })),
+  pages: z.array(z.object({ url: z.string(), links: z.number(), domains: z.number().nullable() })),
+})
+
+// The own website's three sources, each keyed by registrable domain.
+async function ownSources(tx: Tx, s: Scope) {
+  const { read } = await load(tx, s, { domain: s.domain, span: 30 })
+  const current = newest(read.data.reports.referrers, read.at)
+  const previous = current && before(read.data.reports.referrers, current.date)
+  const entries: LinkEntry[] = []
+  if (current) {
+    const live = new Set(current.report.rows.map((row) => row.domain))
+    for (const row of current.report.rows)
+      entries.push({
+        domain: row.domain,
+        authority: authorityOf(row.rank),
+        links: row.links,
+        first: row.first ?? null,
+        seen: current.date,
+        state: row.first && row.first >= read.window.current.from ? 'new' : 'active',
+        lostAt: null,
+      })
+    // Lists cut by the supplier's row limit cannot prove a loss.
+    if (previous && !previous.partial && !current.partial)
+      for (const row of previous.report.rows)
+        if (!live.has(row.domain))
+          entries.push({
+            domain: row.domain,
+            authority: authorityOf(row.rank),
+            links: row.links,
+            first: row.first ?? null,
+            seen: previous.date,
+            state: 'lost',
+            lostAt: current.date,
+          })
+  }
+  const saved = (await backlinks.searchImports(tx, s, importLimit)).flatMap((row) => {
+    const body = SavedImport.safeParse(row.body)
+    return body.success ? [{ day: row.day, at: row.created_at, ...body.data }] : []
+  })
+  const visitor = await backlinks.visitorReferrers(tx, s)
+  return {
+    linkDate: current?.date ?? null,
+    links: linkSource(entries),
+    imports: saved,
+    search: searchSource(saved),
+    visitor,
+    visits: visitSource(visitor?.rows ?? [], s.domain, visitor?.period.to ?? null),
+  }
+}
+type OwnSources = Awaited<ReturnType<typeof ownSources>>
+const originsOf = (own: OwnSources, key: string): BacklinkOrigin[] => [
+  ...(own.links.has(key) ? (['links'] as const) : []),
+  ...(own.search.has(key) ? (['search'] as const) : []),
+  ...(own.visits.has(key) ? (['visits'] as const) : []),
+]
+
 export function backlinkService(db: Database, supplier?: SupplierSource) {
   return {
     view(actor: Principal, id: WorkspaceId, input: BacklinkQuery) {
@@ -1022,11 +1116,184 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         }
       })
     },
+    // Every saved fetch of the website across all checked domains, newest first,
+    // with the modules, the domain count, the link strength and the charged amount.
+    checks(actor: Principal, id: WorkspaceId) {
+      return moduleQuery(
+        'backlinks',
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        BacklinkChecks,
+        async (tx, s) => {
+          const states = (await backlinks.linkStates(tx, s, checkLimit)).filter(
+            (st) => st.date <= today(),
+          )
+          const { canManage } = await settings.preferences(tx, s)
+          const charges = canManage ? await backlinks.linkCharges(tx, s) : new Map<string, number>()
+          const market = await marketOf(tx, s)
+          const byDomain = group(states, (st) => st.domain)
+          const figures = new Map<string, { domains: number | null; score: number | null }>()
+          for (const [domain, list] of byDomain) {
+            const rows = await backlinks.linkDocuments(tx, s, [domain], today(), list.length + 1)
+            const data = sort(rows, domain)
+            for (const st of list) {
+              const view = readView(
+                {
+                  domain,
+                  own: domain === s.domain,
+                  at: st.date,
+                  window: windowEnding(Date.parse(st.date) - dayMs, 30),
+                  data,
+                },
+                market,
+                s.site,
+              )
+              const listed = view.map.filter((row) => row.state !== 'lost').length
+              figures.set(domain + '\n' + st.date, {
+                domains: view.totals?.domains ?? (view.modules.referrers ? listed : null),
+                score: view.score?.total ?? null,
+              })
+            }
+          }
+          const seen = new Set<string>()
+          return {
+            workspaceId: s.site,
+            domain: s.domain,
+            rivals: await rivalsOf(tx, s),
+            canManage,
+            checks: states.map((st) => {
+              const latest = !seen.has(st.domain)
+              seen.add(st.domain)
+              const paid = st.ids.filter((doc) => charges.has(doc))
+              const figure = figures.get(st.domain + '\n' + st.date)
+              return {
+                domain: st.domain,
+                date: st.date,
+                own: st.domain === s.domain,
+                latest,
+                sources: sourceOrder.filter((src) => st.modules.some((m) => sourceOf[m] === src)),
+                domains: figure?.domains ?? null,
+                score: figure?.score ?? null,
+                costCents:
+                  canManage && paid.length
+                    ? paid.reduce((n, doc) => n + (charges.get(doc) ?? 0), 0)
+                    : null,
+              }
+            }),
+          }
+        },
+      )
+    },
+    // Deletes one saved fetch. Only people who manage the website can.
+    removeCheck(actor: Principal, id: WorkspaceId, input: BacklinkCheckRemoval) {
+      const { domain, date } = BacklinkCheckRemoval.parse(input)
+      return moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), async (tx, s) => {
+        if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+        const removed = await backlinks.removeLinkState(tx, s, domain, date)
+        if (!removed) throw new Fault('not_found')
+        return BacklinkCheckRemoved.parse({ workspaceId: s.site, domain, date, removed })
+      })
+    },
+    // The own website's referring domains across its sources, each exactly once.
+    merged(actor: Principal, id: WorkspaceId, input: BacklinkMergedQuery) {
+      const query = BacklinkMergedQuery.parse(input)
+      return moduleQuery(
+        'backlinks',
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        BacklinkMerged,
+        async (tx, s) => {
+          const own = await ownSources(tx, s)
+          const rows = mergeSources(own.links, own.search, own.visits)
+          const newestImport = own.imports[0]
+          return {
+            workspaceId: s.site,
+            domain: s.domain,
+            sources: {
+              links: { date: own.linkDate, domains: own.links.size },
+              search: {
+                date: newestImport?.day ?? null,
+                first: own.imports.at(-1)?.day ?? null,
+                imports: own.imports.length,
+                domains: own.search.size,
+              },
+              visits: {
+                connected: !!own.visitor,
+                metric: own.visitor?.metric ?? null,
+                from: own.visitor?.period.from ?? null,
+                to: own.visitor?.period.to ?? null,
+                domains: own.visits.size,
+                visits: [...own.visits.values()].reduce((n, v) => n + v.visits, 0),
+              },
+            },
+            overlap: overlapOf(rows, own.links.size, own.search.size, own.visits.size),
+            ...mergedPage(rows, query),
+          }
+        },
+      )
+    },
+    // Reads or saves one Search Console link export of the own website. Free, no supplier.
+    importSearch(actor: Principal, id: WorkspaceId, input: SearchLinkImport) {
+      const value = SearchLinkImport.parse(input)
+      if (value.date > today()) throw new Fault('invalid_request')
+      const run = async (tx: Tx, s: Scope) => {
+        const own = domainKey(s.domain)
+        if (
+          value.pages.some((p) => !belongsTo(new URL(p.url).hostname, s.domain)) ||
+          value.links.some((l) => domainKey(l.from) === own)
+        )
+          throw new Fault('invalid_request')
+        const sites = value.sites.filter((row) => domainKey(row.domain) !== own)
+        const body = { sites, links: value.links, pages: value.pages }
+        const fresh = searchSource([{ day: value.date, ...body }])
+        const known = await ownSources(tx, s)
+        const origins = (key: string) => originsOf(known, key)
+        const keys = [...fresh.keys()]
+        const added = keys.filter((key) => !origins(key).length).length
+        if (!value.preview) {
+          if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+          await backlinks.saveSearchImport(tx, s, value.date, body, keys.length)
+        }
+        return SearchLinkReceipt.parse({
+          workspaceId: s.site,
+          domain: s.domain,
+          date: value.date,
+          saved: !value.preview,
+          domains: keys.length,
+          added,
+          known: keys.length - added,
+          sample: [...fresh.entries()]
+            .toSorted((a, b) => (b[1].pages ?? 0) - (a[1].pages ?? 0))
+            .slice(0, 8)
+            .map(([domain, row]) => ({
+              domain,
+              pages: row.pages,
+              targets: sites.find((x) => domainKey(x.domain) === domain)?.targets ?? null,
+              known: origins(domain),
+            })),
+        })
+      }
+      return value.preview
+        ? moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), SearchLinkReceipt, run)
+        : moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), run)
+    },
     table(actor: Principal, id: WorkspaceId, input: BacklinkTableQuery) {
       const query = BacklinkTableQuery.parse(input)
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkTable, async (tx, s) => {
         const { read } = await load(tx, s, query)
-        return readTable({ ...read, query, workspaceId: s.site })
+        const table = readTable({ ...read, query, workspaceId: s.site })
+        if (table.table !== 'domains' || query.domain !== s.domain) return table
+        // Source marks of the own website: which other sources know the domain too.
+        const own = await ownSources(tx, s)
+        return {
+          ...table,
+          rows: table.rows.map((row) => {
+            const key = domainKey(row.domain)
+            return key ? { ...row, origins: originsOf(own, key) } : row
+          }),
+        }
       })
     },
     prices(actor: Principal, id: WorkspaceId, input: { domain: string }) {

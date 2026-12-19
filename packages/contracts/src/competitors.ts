@@ -222,27 +222,37 @@ export const CompetitorDuel = z.strictObject({
 export type CompetitorDuel = z.infer<typeof CompetitorDuel>
 
 // Binding maximum per module as a fresh quote would state it, without an offer.
-export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages', 'linkGap'])
+// rivals (organic competitors) is offered for the own website only. gap and
+// linkGap compare a domain with one rival.
+export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages', 'rivals', 'gap', 'linkGap'])
 export type AnalysisModule = z.infer<typeof AnalysisModule>
 export const PriceQuery = z.strictObject({
   domains: z
     .array(WebsiteDomain)
     .min(1)
     .max(poolLimit + 1),
-  // Link gaps: links of the rival the domain lacks, one module per pair.
+  // Keyword and link gaps: what the rival has and the domain lacks, one module per pair.
   gaps: z
-    .array(z.strictObject({ domain: WebsiteDomain, rival: WebsiteDomain }))
-    .max(poolLimit * 2)
+    .array(
+      z.strictObject({
+        domain: WebsiteDomain,
+        rival: WebsiteDomain,
+        module: z.enum(['gap', 'linkGap']).default('linkGap'),
+      }),
+    )
+    .max(poolLimit * 4)
     .default([]),
   market: Market,
   from: Day,
   to: Day,
 })
-export type PriceQuery = z.infer<typeof PriceQuery>
+export type PriceQuery = z.input<typeof PriceQuery>
 export const AnalysisPrices = z.strictObject({
   workspaceId: WorkspaceId,
   // The person may buy: editor of the website with an active supplier.
   canBuy: z.boolean(),
+  // The person may edit the website. False canBuy with true canManage means no active supplier.
+  canManage: z.boolean(),
   items: z
     .array(
       z.strictObject({
@@ -252,7 +262,7 @@ export const AnalysisPrices = z.strictObject({
         maximumCents: count,
       }),
     )
-    .max((poolLimit + 1) * AnalysisModule.options.length + poolLimit * 2),
+    .max((poolLimit + 1) * AnalysisModule.options.length + poolLimit * 4),
 })
 export type AnalysisPrices = z.infer<typeof AnalysisPrices>
 // Below this binding maximum a module starts at once. From it, a confirmation shows first.

@@ -26,6 +26,11 @@ export type BacklinkQuery = z.infer<typeof BacklinkQuery>
 export const BacklinkModule = z.enum([...LinkReportType.options, 'links'])
 export type BacklinkModule = z.infer<typeof BacklinkModule>
 
+// The three sources of the merged list: the paid link database (L), the Search
+// Console link export (S) and the visitor sources (B). Customer labels only.
+export const BacklinkOrigin = z.enum(['links', 'search', 'visits'])
+export type BacklinkOrigin = z.infer<typeof BacklinkOrigin>
+
 export const LinkState = z.enum(['active', 'new', 'lost'])
 export type LinkState = z.infer<typeof LinkState>
 export const AnchorKind = z.enum(['brand', 'topic', 'url', 'generic', 'empty'])
@@ -234,6 +239,8 @@ const DomainRow = z.strictObject({
   state: LinkState,
   spam: score.nullable(),
   broken: count.nullable(),
+  // The own website's other sources that know the domain too.
+  origins: z.array(BacklinkOrigin).max(3).optional(),
 })
 const LinkRow = z.strictObject({
   from: PublicPage,
@@ -328,3 +335,206 @@ export const BacklinkPrices = z.strictObject({
 export type BacklinkPrices = z.infer<typeof BacklinkPrices>
 // A purchase under this amount in cents starts at once. From it on a person confirms it first.
 export const directStartCents = 10
+
+// ---------------------------------------------------------------- entry (docs/backlinks.md)
+
+const secondLevel = new Set([
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'gov.uk',
+  'me.uk',
+  'ltd.uk',
+  'plc.uk',
+  'co.at',
+  'or.at',
+  'ac.at',
+  'gv.at',
+  'com.au',
+  'net.au',
+  'org.au',
+  'co.nz',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'com.br',
+  'com.mx',
+  'com.tr',
+  'co.za',
+  'co.in',
+  'com.cn',
+  'com.tw',
+  'com.hk',
+  'com.sg',
+  'co.kr',
+  'com.ar',
+  'com.es',
+  'com.pl',
+  'co.il',
+  'com.ua',
+])
+// The key of one referring domain across all sources: the registrable domain in
+// lower case and punycode, without www and a trailing dot. Accepts a host or an address.
+export function domainKey(value: string): string | undefined {
+  const raw = value.trim().toLowerCase()
+  if (!raw) return undefined
+  const parsed = URL.parse(/^[a-z][a-z0-9+.-]*:\/\//u.test(raw) ? raw : 'http://' + raw)
+  if (!parsed) return undefined
+  const labels = parsed.hostname
+    .replace(/\.+$/u, '')
+    .replace(/^www\./u, '')
+    .split('.')
+  if (labels.length < 2) return undefined
+  const keep = secondLevel.has(labels.slice(-2).join('.')) ? 3 : 2
+  const key = WebsiteDomain.safeParse(labels.slice(-keep).join('.'))
+  return key.success && key.data ? key.data : undefined
+}
+
+// Earlier fetches of the website across every checked domain, newest first.
+export const BacklinkCheck = z.strictObject({
+  domain: WebsiteDomain,
+  date: Day,
+  own: z.boolean(),
+  // The newest fetch of this domain opens without a fixed day.
+  latest: z.boolean(),
+  sources: z.array(BacklinkSource).max(5),
+  domains: count.nullable(),
+  score: score.nullable(),
+  // Charged amount in cents from the billing, absent without the right to see it.
+  costCents: count.nullable(),
+})
+export type BacklinkCheck = z.infer<typeof BacklinkCheck>
+export const BacklinkChecks = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  rivals: z.array(WebsiteDomain).max(10),
+  canManage: z.boolean(),
+  checks: z.array(BacklinkCheck).max(100),
+})
+export type BacklinkChecks = z.infer<typeof BacklinkChecks>
+export const BacklinkCheckRemoval = z.strictObject({ domain: WebsiteDomain, date: Day })
+export type BacklinkCheckRemoval = z.infer<typeof BacklinkCheckRemoval>
+export const BacklinkCheckRemoved = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  date: Day,
+  removed: count,
+})
+
+export const mergedFilters = ['all', 'multi', 'single', 'visits', 'conflict'] as const
+export const mergedSorts = [
+  'domain',
+  'sources',
+  'authority',
+  'links',
+  'visits',
+  'first',
+  'last',
+] as const
+export const MergedState = z.enum(['active', 'new', 'lost', 'conflict'])
+export type MergedState = z.infer<typeof MergedState>
+export const BacklinkMergedQuery = z.strictObject({
+  filter: z.enum(mergedFilters).default('all'),
+  sort: z.enum(mergedSorts).default('links'),
+  descending: z.boolean().default(true),
+  text: z.string().trim().max(200).default(''),
+  page: z.int().min(1).max(10000).default(1),
+  size: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(25),
+})
+export type BacklinkMergedQuery = z.input<typeof BacklinkMergedQuery>
+export const MergedRow = z.strictObject({
+  domain: WebsiteDomain,
+  origins: z.array(BacklinkOrigin).min(1).max(3),
+  // Only the link database measures authority. Without it the value stays empty.
+  authority: score.nullable(),
+  links: count.nullable(),
+  linksFrom: BacklinkOrigin.nullable(),
+  visits: count.nullable(),
+  first: Day.nullable(),
+  firstFrom: BacklinkOrigin.nullable(),
+  last: Day.nullable(),
+  lastFrom: BacklinkOrigin.nullable(),
+  state: MergedState,
+})
+export type MergedRow = z.infer<typeof MergedRow>
+const Overlap = z.strictObject({
+  entries: count,
+  merged: count,
+  all: count,
+  two: count,
+  links: count,
+  search: count,
+  visits: count,
+  active: count,
+  conflict: count,
+})
+export const BacklinkMerged = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  sources: z.strictObject({
+    links: z.strictObject({ date: Day.nullable(), domains: count }),
+    search: z.strictObject({
+      date: Day.nullable(),
+      first: Day.nullable(),
+      imports: count,
+      domains: count,
+    }),
+    visits: z.strictObject({
+      connected: z.boolean(),
+      // What the visitor source counts per referrer.
+      metric: z.enum(['visitors', 'visits', 'views']).nullable(),
+      from: Day.nullable(),
+      to: Day.nullable(),
+      domains: count,
+      visits: count,
+    }),
+  }),
+  overlap: Overlap,
+  page: z.int().min(1),
+  size: z.int().min(1).max(100),
+  total: count,
+  counts: z.record(z.string(), count),
+  rows: z.array(MergedRow).max(100),
+})
+export type BacklinkMerged = z.infer<typeof BacklinkMerged>
+
+// One Search Console link export: the three files of the report, read in the browser.
+export const searchImportRows = 5000
+export const SearchLinkImport = z
+  .strictObject({
+    date: Day,
+    preview: z.boolean(),
+    sites: z
+      .array(
+        z.strictObject({ domain: WebsiteDomain, pages: count.nullable(), targets: count.nullable() }),
+      )
+      .max(searchImportRows),
+    links: z.array(z.strictObject({ from: PublicPage, seen: Day.nullable() })).max(searchImportRows),
+    pages: z
+      .array(z.strictObject({ url: PublicPage, links: count, domains: count.nullable() }))
+      .max(searchImportRows),
+  })
+  .refine((v) => v.sites.length + v.links.length + v.pages.length > 0)
+  .refine((v) => v.links.every((row) => !row.seen || row.seen <= v.date))
+export type SearchLinkImport = z.input<typeof SearchLinkImport>
+export const SearchLinkReceipt = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  date: Day,
+  saved: z.boolean(),
+  domains: count,
+  added: count,
+  known: count,
+  // A few domains of the file and where they were already known.
+  sample: z
+    .array(
+      z.strictObject({
+        domain: WebsiteDomain,
+        pages: count.nullable(),
+        targets: count.nullable(),
+        known: z.array(BacklinkOrigin).max(3),
+      }),
+    )
+    .max(8),
+})
+export type SearchLinkReceipt = z.infer<typeof SearchLinkReceipt>

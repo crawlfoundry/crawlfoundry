@@ -230,7 +230,7 @@ export async function createApp(options: ServerOptions) {
   const limitBody: MiddlewareHandler = async (c, next) => {
     if (
       c.req.method === 'POST' &&
-      /^\/api\/v1\/workspaces\/[a-f0-9-]{36}\/(?:imports|documents\/save|keywords\/(?:readings|import))$/.test(
+      /^\/api\/v1\/workspaces\/[a-f0-9-]{36}\/(?:imports|documents\/save|keywords\/(?:readings|import)|backlinks\/search-import)$/.test(
         c.req.path,
       )
     ) {
@@ -308,7 +308,17 @@ export async function createApp(options: ServerOptions) {
         : { profile: () => hub.keywordProfile(), rates: hub.rates },
     ),
   )
-  app.route('/', competitorRoutes(services, hub.supplier))
+  // The analysis reads the rankings measurement of the same keyword profile as rankings.
+  app.route(
+    '/',
+    competitorRoutes(
+      services,
+      hub.supplier,
+      connect?.side === 'local'
+        ? connect.rates
+        : { profile: () => hub.keywordProfile(), rates: hub.rates },
+    ),
+  )
   app.route('/', backlinkRoutes(services, hub.supplier))
   app.route(
     '/',

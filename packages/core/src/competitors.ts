@@ -32,7 +32,9 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { Fault } from './fault.ts'
+import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { previewMarket } from './market-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
@@ -127,7 +129,14 @@ function rateOf(c: ReturnType<typeof supplierFor>) {
   return c?.dataforseo?.eurPerUsd ?? c?.eurPerUsd ?? null
 }
 
-export function competitorAnalysisService(db: Database, supplier?: SupplierSource) {
+export function competitorAnalysisService(
+  base: Database,
+  supplier?: SupplierSource,
+  policy?: RateCard | KeywordPolicy,
+) {
+  // Rankings store provider measurements under the keyword profile of the
+  // installation. Without it row security shows manual results only.
+  const db = keywordOrderService(base, policy).db
   const read = <S extends z.ZodType>(
     actor: Principal,
     id: WorkspaceId,
@@ -239,18 +248,19 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
           )
         const gaps = !canBuy
           ? []
-          : q.gaps.flatMap(({ domain, rival }) => {
+          : q.gaps.flatMap(({ domain, rival, module }) => {
               if (poolHost(domain) === poolHost(rival)) return []
-              const price = preview(domain, { type: 'linkGap', rival })
-              return price
-                ? [{ domain, rival, module: 'linkGap' as const, maximumCents: price.maximumCents }]
-                : []
+              const price = preview(domain, { type: module, rival })
+              return price ? [{ domain, rival, module, maximumCents: price.maximumCents }] : []
             })
+        // Organic competitors are suggestions for the pool: only for the own website.
+        const own = rankings.ownHost(s.domain)
         const items = !canBuy
           ? []
           : q.domains.flatMap((domain) =>
               AnalysisModule.options.flatMap((module) => {
-                if (module === 'linkGap') return []
+                if (module === 'linkGap' || module === 'gap') return []
+                if (module === 'rivals' && poolHost(domain) !== own) return []
                 const price = preview(domain, { type: module })
                 return price ? [{ domain, module, maximumCents: price.maximumCents }] : []
               }),
@@ -258,6 +268,7 @@ export function competitorAnalysisService(db: Database, supplier?: SupplierSourc
         return {
           workspaceId: s.site,
           canBuy: canBuy && items.length + gaps.length > 0,
+          canManage: canBuy,
           items: [...items, ...gaps],
         }
       })

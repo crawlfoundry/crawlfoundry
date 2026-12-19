@@ -15,7 +15,8 @@ import {
   PoolRemoval,
   PoolResult,
 } from '@crawlfoundry/contracts/competitors'
-import { Fault } from '@crawlfoundry/core'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { Fault, type KeywordPolicy } from '@crawlfoundry/core'
 import { competitorAnalysisService, competitorPoolService } from '@crawlfoundry/core/competitors'
 import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Services } from '../services.ts'
@@ -24,9 +25,13 @@ import { input, respond, type FailureStatus } from '../transport.ts'
 // The competitor pool of one website (docs/competitors.md), shared by rankings,
 // the competitor analysis and keyword research. Bodies only, never query
 // strings, and only for the signed-in app with its headers.
-export function competitorRoutes({ actor, db }: Services, supplier?: SupplierSource) {
+export function competitorRoutes(
+  { actor, db }: Services,
+  supplier?: SupplierSource,
+  policy?: RateCard | KeywordPolicy,
+) {
   const service = competitorPoolService(db)
-  const analysis = competitorAnalysisService(db, supplier)
+  const analysis = competitorAnalysisService(db, supplier, policy)
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   return (
     new Hono()

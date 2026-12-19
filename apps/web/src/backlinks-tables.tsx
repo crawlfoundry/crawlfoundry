@@ -24,7 +24,7 @@ import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { pagerText } from './overview-pager.ts'
-import { Mark, Meter, Status } from './backlinks-charts.tsx'
+import { Mark, Meter, OriginMarks, Status } from './backlinks-charts.tsx'
 import {
   authorityTone,
   backlinkSearch,
@@ -294,6 +294,13 @@ export function BacklinkList({
           <bdi>{row.domain}</bdi>
         </Button>
       )),
+      ...(rows.some((row) => (row as BacklinkDomainRow).origins)
+        ? [
+            col<BacklinkDomainRow>('origins', t('b3Sources'), (row) =>
+              row.origins ? <OriginMarks origins={row.origins} /> : null,
+            ),
+          ]
+        : []),
       col<BacklinkDomainRow>('authority', t('b2Authority'), (row) => (
         <Authority value={row.authority} />
       )),

@@ -56,6 +56,7 @@ import { useObservedPages } from './content-source.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import { BacklinksSearchGap } from './backlinks-search-gap.tsx'
 import { BacklinkSituation } from './backlinks-situation.tsx'
+import { BacklinkEntry } from './backlinks-entry.tsx'
 
 const examples = [
   [example, 'blMain'],
@@ -950,7 +951,7 @@ function ImportedLinks() {
   )
 }
 
-// The situation (B2) is the page. Saved imports, the website's own link list and
+// The entry (E1) leads to the situation (B2) of a domain. Saved imports, the website's own link list and
 // pages without links keep their addresses.
 export function Backlinks() {
   const { search } = usePage()
@@ -963,7 +964,9 @@ export function Backlinks() {
     search.entry !== undefined ||
     search.linkSample !== undefined ||
     search.url !== undefined
-  return legacy ? <Inventories /> : <BacklinkSituation />
+  if (legacy) return <Inventories />
+  // Without a chosen domain, list or day the entry opens (E1).
+  return search.blDomain || search.blTable || search.blAt ? <BacklinkSituation /> : <BacklinkEntry />
 }
 
 function Inventories() {

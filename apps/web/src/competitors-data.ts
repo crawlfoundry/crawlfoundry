@@ -131,17 +131,61 @@ export type Figures = {
   totals: Extract<ReportBody, { kind: 'domainReport' }> | null
   links: Extract<ReportBody, { kind: 'linkReport' }> | null
   pages: Extract<ReportBody, { kind: 'domainReport' }> | null
+  // Organic competitors, read for the own website only.
+  rivals: Extract<ReportBody, { kind: 'domainReport' }> | null
 }
-export const reportModules = ['totals', 'linkTotals', 'pages'] as const satisfies AnalysisModule[]
+export type DomainModule = 'totals' | 'linkTotals' | 'pages' | 'rivals'
+export const reportModules = ['totals', 'linkTotals', 'pages'] as const satisfies DomainModule[]
 export function marketWindow(period: { from: string }) {
   return { from: period.from, to: new Date().toISOString().slice(0, 10) }
 }
+// Newest saved module of a kind inside the window, or null.
+async function newestModule(
+  client: ReturnType<typeof usePage>['client'],
+  workspaceId: string,
+  type: AnalysisModule,
+  scope: { domain: string; market: Market; from: string; to: string },
+  signal: AbortSignal,
+) {
+  const kind = documentKind(type)
+  if (kind === 'domainSnapshot') return null
+  const index = await client.browse({ kind, ...scope, page: 1, reportType: type }, signal)
+  if (index.workspaceId !== workspaceId) throw new RequestError('proxy')
+  const newest = index.items
+    .filter((item) => item.kind === kind && item.reportType === type)
+    .toSorted(
+      (x, y) =>
+        (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') || y.updatedAt - x.updatedAt,
+    )[0]
+  if (!newest) return null
+  const id = DocumentId.parse(newest.id)
+  const doc = await client.document(kind, id, signal)
+  const body = reportBody(doc, workspaceId, id, type, scope)
+  if (!body) throw new RequestError('proxy')
+  return body
+}
 
-export function useFigures(domains: string[], market: Market, period: { from: string }, enabled = true) {
+export function useFigures(
+  domains: string[],
+  market: Market,
+  period: { from: string },
+  enabled = true,
+  own?: string,
+) {
   const { client, site, generation } = usePage()
   const { from, to } = marketWindow(period)
-  const owner = { totals: 'keywords', linkTotals: 'backlinks', pages: 'keywords' } as const
-  const jobs = domains.flatMap((domain) => reportModules.map((type) => ({ domain, type })))
+  const owner = {
+    totals: 'keywords',
+    linkTotals: 'backlinks',
+    pages: 'keywords',
+    rivals: 'keywords',
+  } as const
+  const jobs = domains.flatMap((domain) =>
+    [...reportModules, ...(domain === own ? (['rivals'] as const) : [])].map((type) => ({
+      domain,
+      type,
+    })),
+  )
   const results = useQueries({
     queries: jobs.map(({ domain, type }) => ({
       queryKey: [
@@ -157,37 +201,18 @@ export function useFigures(domains: string[], market: Market, period: { from: st
       ],
       enabled: enabled && !!site.modules?.includes(owner[type]),
       retry: false,
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const kind = documentKind(type)
-        if (kind === 'domainSnapshot') return null
-        const index = await client.browse(
-          { kind, domain, market, from, to, page: 1, reportType: type },
-          signal,
-        )
-        if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-        const newest = index.items
-          .filter((item) => item.kind === kind && item.reportType === type)
-          .toSorted(
-            (x, y) =>
-              (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') ||
-              y.updatedAt - x.updatedAt,
-          )[0]
-        if (!newest) return null
-        const id = DocumentId.parse(newest.id)
-        const doc = await client.document(kind, id, signal)
-        const body = reportBody(doc, site.workspaceId, id, type, { domain, market, from, to })
-        if (!body) throw new RequestError('proxy')
-        return body
-      },
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        newestModule(client, site.workspaceId, type, { domain, market, from, to }, signal),
     })),
   })
   const figures = new Map<string, Figures>()
   jobs.forEach(({ domain, type }, i) => {
-    const entry = figures.get(domain) ?? { totals: null, links: null, pages: null }
+    const entry = figures.get(domain) ?? { totals: null, links: null, pages: null, rivals: null }
     const body = results[i]?.data ?? null
     if (type === 'totals' && body?.kind === 'domainReport') entry.totals = body
     if (type === 'linkTotals' && body?.kind === 'linkReport') entry.links = body
     if (type === 'pages' && body?.kind === 'domainReport') entry.pages = body
+    if (type === 'rivals' && body?.kind === 'domainReport') entry.rivals = body
     figures.set(domain, entry)
   })
   return {
@@ -210,10 +235,27 @@ export function pageRows(figures: Figures | undefined) {
   const report = figures?.pages?.report as Only<DomainReport, 'pages'> | undefined
   return report?.rows ?? []
 }
+export function rivalRows(figures: Figures | undefined) {
+  const report = figures?.rivals?.report as Only<DomainReport, 'rivals'> | undefined
+  return report?.rows ?? []
+}
+// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of the organic market keywords.
+export function marketBands(figures: Figures | undefined) {
+  const o = totalsRow(figures)?.organic
+  if (!o) return undefined
+  const v = (x: number | undefined) => x ?? 0
+  return [
+    v(o.pos1) + v(o.pos2_3),
+    v(o.pos4_10),
+    v(o.pos11_20),
+    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
+    v(o.pos51_100),
+  ]
+}
 
 // One market module to buy. A link gap also names the rival whose links the domain lacks.
 export type Line = { domain: string; module: AnalysisModule; rival?: string | undefined }
-export type Gap = { domain: string; rival: string }
+export type Gap = { domain: string; rival: string; module: 'gap' | 'linkGap' }
 
 // Binding maximum per module, previewed without an offer.
 export function usePrices(
@@ -267,9 +309,12 @@ export function priceOf(
   return sum
 }
 
-// Saved link gaps of a domain: the newest module per rival inside the period window.
+// Saved keyword or link gaps of a domain: the newest module per rival inside the period window.
 export type LinkGap = Extract<AnyLinkReport, { type: 'linkGap' }>
-export function useLinkGaps(
+export type KeywordGap = Extract<DomainReport, { type: 'gap' }>
+type GapReport<T> = T extends 'gap' ? KeywordGap : LinkGap
+export function useGaps<T extends 'gap' | 'linkGap'>(
+  type: T,
   domain: string | undefined,
   market: Market,
   period: { from: string },
@@ -277,9 +322,11 @@ export function useLinkGaps(
 ) {
   const { client, site, generation } = usePage()
   const { from, to } = marketWindow(period)
+  const kind = documentKind(type)
   const query = useQuery({
     queryKey: [
       'competitor-gaps',
+      type,
       generation,
       site.workspaceId,
       site.accessRevision,
@@ -288,50 +335,48 @@ export function useLinkGaps(
       from,
       to,
     ],
-    enabled: enabled && !!domain && !!site.modules?.includes('backlinks'),
+    enabled: enabled && !!domain && !!site.modules?.includes(type === 'gap' ? 'keywords' : 'backlinks'),
     retry: false,
     queryFn: async ({ signal }) => {
-      const kind = 'linkReport' as const
+      if (kind === 'domainSnapshot') return new Map<string, { date: string; report: GapReport<T> }>()
       const index = await client.browse(
-        { kind, domain, market, from, to, page: 1, reportType: 'linkGap' },
+        { kind, domain, market, from, to, page: 1, reportType: type },
         signal,
       )
       if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
       const newest = index.items
-        .filter((item) => item.kind === kind && item.reportType === 'linkGap')
+        .filter((item) => item.kind === kind && item.reportType === type)
         .toSorted(
           (x, y) =>
             (y.snapshot?.date ?? '').localeCompare(x.snapshot?.date ?? '') || y.updatedAt - x.updatedAt,
         )
         .slice(0, 20)
-      const gaps = new Map<string, { date: string; report: LinkGap }>()
+      const gaps = new Map<string, { date: string; report: GapReport<T> }>()
       for (const item of newest) {
         const id = DocumentId.parse(item.id)
         const doc = await client.document(kind, id, signal)
-        const body = reportBody(doc, site.workspaceId, id, 'linkGap', {
-          domain: domain!,
-          market,
-          from,
-          to,
-        })
+        const body = reportBody(doc, site.workspaceId, id, type, { domain: domain!, market, from, to })
         if (!body) throw new RequestError('proxy')
         const report = body.report
-        if (report.type === 'linkGap' && !gaps.has(report.rival))
-          gaps.set(report.rival, { date: body.date, report })
+        if (report.type === type && 'rival' in report && !gaps.has(report.rival))
+          gaps.set(report.rival, { date: body.date, report: report as GapReport<T> })
       }
       return gaps
     },
   })
-  return { gaps: query.data ?? new Map<string, { date: string; report: LinkGap }>(), query }
+  return { gaps: query.data ?? new Map<string, { date: string; report: GapReport<T> }>(), query }
 }
 
 // The modules a domain lacks in the period window.
-export function missing(
-  figures: Figures | undefined,
-  modules: readonly Exclude<AnalysisModule, 'linkGap'>[],
-) {
+export function missing(figures: Figures | undefined, modules: readonly DomainModule[]) {
   return modules.filter((m) =>
-    m === 'totals' ? !figures?.totals : m === 'linkTotals' ? !figures?.links : !figures?.pages,
+    m === 'totals'
+      ? !figures?.totals
+      : m === 'linkTotals'
+        ? !figures?.links
+        : m === 'rivals'
+          ? !figures?.rivals
+          : !figures?.pages,
   )
 }
 

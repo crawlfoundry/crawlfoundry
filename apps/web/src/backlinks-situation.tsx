@@ -67,13 +67,31 @@ const sum = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.
 
 // ---------------------------------------------------------------- purchase
 
-type Fetch = ReturnType<typeof useFetch>
-function useFetch(target: BacklinkTarget, prices: BacklinkPrices | undefined, refresh: () => void) {
+// A started fetch survives the step from the entry to the situation of its domain.
+const waitKey = (domain: string) => 'cf-backlinks-wait:' + domain
+const waitMs = 180000
+function storedWait(domain: string) {
+  const since = Number(sessionStorage.getItem(waitKey(domain)) ?? 0)
+  return since && Date.now() - since < waitMs ? since : undefined
+}
+
+export type Fetch = ReturnType<typeof useFetch>
+export function useFetch(
+  target: Pick<BacklinkTarget, 'domain'>,
+  prices: BacklinkPrices | undefined,
+  refresh: () => void,
+  after?: () => void,
+) {
   const { client, t } = usePage()
   const command = useCommand('backlinks-fetch')
   const [off, setOff] = useState<BacklinkSource[]>([])
   const [review, setReview] = useState<{ parts: BacklinkPart[]; quotes: MarketQuote[] }>()
-  const [waiting, setWaiting] = useState<{ since: number; modules: BacklinkModule[] }>()
+  const [waiting, setWaiting] = useState<{ since: number; modules: BacklinkModule[] } | undefined>(
+    () => {
+      const since = storedWait(target.domain)
+      return since ? { since, modules: [] } : undefined
+    },
+  )
   const sources = prices?.sources ?? []
   const chosen = sources.filter((s) => !off.includes(s.id))
   const parts = chosen.flatMap((s) => s.parts)
@@ -81,11 +99,13 @@ function useFetch(target: BacklinkTarget, prices: BacklinkPrices | undefined, re
   useEffect(() => {
     if (!waiting) return
     const timer = window.setInterval(() => {
-      if (Date.now() - waiting.since > 180000) setWaiting(undefined)
-      else refresh()
+      if (Date.now() - waiting.since > waitMs) {
+        sessionStorage.removeItem(waitKey(target.domain))
+        setWaiting(undefined)
+      } else refresh()
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [waiting, refresh])
+  }, [waiting, refresh, target.domain])
   async function quote(part: BacklinkPart) {
     if (!prices) throw new RequestError('proxy')
     const day = today()
@@ -131,11 +151,12 @@ function useFetch(target: BacklinkTarget, prices: BacklinkPrices | undefined, re
       }
     }
   }
-  const started = (list: BacklinkPart[]) =>
-    setWaiting({
-      since: Date.now(),
-      modules: list.filter((p) => p.domain === target.domain).map((p) => p.module),
-    })
+  const started = (list: BacklinkPart[]) => {
+    const since = Date.now()
+    sessionStorage.setItem(waitKey(target.domain), String(since))
+    setWaiting({ since, modules: list.filter((p) => p.domain === target.domain).map((p) => p.module) })
+    after?.()
+  }
   function start() {
     if (!parts.length || command.pending || !prices?.canBuy) return
     const list = parts
@@ -203,7 +224,7 @@ function FetchButton({ fetch }: { fetch: Fetch }) {
   )
 }
 
-function ReviewDialog({ fetch }: { fetch: Fetch }) {
+export function ReviewDialog({ fetch }: { fetch: Fetch }) {
   const { t, locale, site } = usePage()
   const review = fetch.review
   if (!review) return null
@@ -930,7 +951,7 @@ function Row({ children, wide }: { children: ReactNode[]; wide?: boolean }) {
 // ---------------------------------------------------------------- page
 
 // A silhouette of one card of the situation: shapes only, never numbers.
-function Ghost({ kind }: { kind: 'line' | 'gauge' | 'dots' | 'bars' | 'list' | 'stack' }) {
+export function Ghost({ kind }: { kind: 'line' | 'gauge' | 'dots' | 'bars' | 'list' | 'stack' }) {
   const stroke = {
     stroke: 'var(--viz-grid)',
     strokeWidth: 3,
@@ -980,7 +1001,7 @@ function Ghost({ kind }: { kind: 'line' | 'gauge' | 'dots' | 'bars' | 'list' | '
 function EmptyStart({ fetch, own, domain }: { fetch: Fetch; own: boolean; domain: string }) {
   const { t, locale } = usePage()
   const cards = [
-    ['b2Course', 'line'],
+    ['b3Course', 'line'],
     ['b2Strength', 'gauge'],
     ['b2Map', 'dots'],
     ['b2Rivals', 'line'],
@@ -1042,7 +1063,7 @@ function DomainChoice({
         go(
           '/backlinks',
           backlinkSearch(search, {
-            blDomain: value === site.domain ? undefined : value,
+            blDomain: value,
             blAt: undefined,
             blTable: search.blTable,
           }),
@@ -1053,7 +1074,7 @@ function DomainChoice({
 }
 
 function OtherDomain({ close }: { close: () => void }) {
-  const { t, search, go, site } = usePage()
+  const { t, search, go } = usePage()
   const [value, setValue] = useState('')
   const parsed = WebsiteDomain.safeParse(
     value
@@ -1073,7 +1094,7 @@ function OtherDomain({ close }: { close: () => void }) {
           go(
             '/backlinks',
             backlinkSearch(search, {
-              blDomain: parsed.data === site.domain ? undefined : parsed.data,
+              blDomain: parsed.data,
               blAt: undefined,
             }),
           )
@@ -1134,7 +1155,7 @@ function HistoryDialog({ view, close }: { view: BacklinkView; close: () => void 
 }
 
 export function BacklinkSituation() {
-  const { t, locale, search, go, site } = usePage()
+  const { t, locale, search, go } = usePage()
   const target = useBacklinkTarget()
   const view = useBacklinkView(target)
   const prices = useBacklinkPrices(target.domain, true)
@@ -1160,16 +1181,28 @@ export function BacklinkSituation() {
   const header = (
     <PageHeader
       lead={
-        table && (
-          <Button variant="ghost" icon="left" className="bl2-back" onClick={home}>
-            {t('blTitle')}
-          </Button>
+        <Button
+          variant="ghost"
+          icon="left"
+          className="bl2-back"
+          onClick={table ? home : () => go('/backlinks', {})}
+        >
+          {t('blTitle')}
+        </Button>
+      }
+      title={
+        table ? (
+          t(tableTitles[table])
+        ) : (
+          <span className="bl2-title">
+            <bdi>{target.domain}</bdi>
+            {target.own && <span className="bl3-own">{t('b3OwnSite')}</span>}
+          </span>
         )
       }
-      title={table ? t(tableTitles[table]) : t('blTitle')}
       context={
         <>
-          <DomainChoice target={target} rivals={rivals} other={() => setDialog('other')} />
+          {table && <DomainChoice target={target} rivals={rivals} other={() => setDialog('other')} />}
           {target.at && (
             <Button
               icon="close"
@@ -1201,10 +1234,7 @@ export function BacklinkSituation() {
           }}
           check={(d) => {
             setDomain(undefined)
-            go(
-              '/backlinks',
-              backlinkSearch(search, { blDomain: d === site.domain ? undefined : d, blAt: undefined }),
-            )
+            go('/backlinks', backlinkSearch(search, { blDomain: d, blAt: undefined }))
           }}
         />
       )}
