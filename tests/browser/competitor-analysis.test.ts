@@ -442,8 +442,10 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await table.getByRole('button', { name: 'Rankings öffnen' }).waitFor()
     assert.equal(await page.getByText('Für diesen Zeitraum liegt noch keine Messung').count(), 0)
     assert.equal(await page.locator('.ca-history').count(), 0)
-    await page.locator('.ca-cards').getByRole('heading', { name: 'Keyword-Lücke' }).waitFor()
-    const complete = page.getByRole('button', { name: /^Komplette Analyse · / })
+    // Cards without data give way to one line with the prices instead of empty columns.
+    await page.locator('.ca-missing').getByText('Noch ohne Daten:').waitFor()
+    await table.getByText('Traffic, Keywords und 12 Monate Verlauf je Domain').waitFor()
+    const complete = page.getByRole('button', { name: /^Marktdaten abrufen · / }).first()
     await complete.waitFor()
     await shot('ohne-messung-light')
 
@@ -463,12 +465,37 @@ await test('competitor analysis without rankings: market data, full analysis, du
       site.fixture.org,
       wallet.rows[0]!.balance,
     ])
-    // One purchase for every missing module, confirmed from ten cents.
-    await complete.click()
+    // The matrix: one row per domain, one column per module. Opening it twice
+    // makes no price quote, quotes only arise while buying the checked cells.
+    const quoted = async () =>
+      Number(
+        (
+          await admin.query<{ n: string }>(
+            "SELECT count(*) AS n FROM jobs.market_order WHERE workspace_id=$1 AND state='quoted'",
+            [site.fixture.a],
+          )
+        ).rows[0]!.n,
+      )
+    const before = await quoted()
     const dialog = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
+    for (let round = 0; round < 2; round++) {
+      await complete.click()
+      await dialog.waitFor()
+      await page.getByRole('button', { name: 'Abbrechen' }).click()
+      await dialog.waitFor({ state: 'hidden' })
+    }
+    assert.equal(await quoted(), before)
+    await complete.click()
     await dialog.waitFor()
-    await dialog.getByText('Organische Wettbewerber').waitFor()
-    await dialog.getByText('Keyword-Lücke').first().waitFor()
+    assert.equal(await dialog.locator('tbody tr').count(), 3)
+    await dialog.getByRole('columnheader', { name: /Verlauf 12 M/ }).waitFor()
+    await dialog.getByRole('columnheader', { name: /Wettbewerber/ }).waitFor()
+    // Link figures stay unticked until chosen, the whole column with one box.
+    const links = dialog.getByRole('checkbox', { name: 'Alle Links an- oder abwählen' })
+    assert.equal(await links.isChecked(), false)
+    await links.check()
+    await dialog.getByRole('checkbox', { name: 'Link-Kennzahlen für rosenhof.example' }).isChecked()
+    if (shots) await page.screenshot({ path: `${shots}/kauf-matrix-light.png` })
     await dialog.getByRole('button', { name: /^Für .* kaufen$/ }).click()
     await dialog.waitFor({ state: 'hidden' })
     // The values arrive without a reload.

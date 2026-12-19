@@ -431,6 +431,10 @@ export const messages = {
     'The request changed. Reopen this website.',
   ],
   limit: ['Die Grenze für neue Aufträge ist erreicht.', 'The limit for new jobs has been reached.'],
+  quotesOpen: [
+    'Zu viele Preisangebote sind noch offen. Sie verfallen nach spätestens 5 Minuten, danach geht es weiter.',
+    'Too many price quotes are still open. They expire within 5 minutes at the latest, then you can continue.',
+  ],
   proxy: ['Der Server hat keine gültige Antwort gesendet.', 'The server returned an invalid response.'],
   update: [
     'Eine neue Version ist verfügbar. Lade die Seite neu.',

@@ -251,20 +251,50 @@ function sampleReport(
         type: 'totals',
         rows: [{ organic: { keywords: 3, traffic: 180 }, paid: { keywords: 1 } }],
       }
-    case 'history':
+    case 'history': {
+      // Up to twelve completed months with a gentle drift per domain, so a
+      // simulated series has a shape: keywords, traffic, bands and paid search.
+      const seed = [...domain].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 7)
+      const [year, month] = date.split('-').map(Number) as [number, number]
+      const count = Math.min(rows, 12)
       return {
         type: 'history',
-        rows: sampleMonths(date, rows, false).map((month, i) => ({
-          month,
-          organic: { keywords: i + 1 },
-        })),
+        rows: Array.from({ length: count }, (_, i) => {
+          const keywords = Math.round((60 + seed) * (1 + 0.03 * i + 0.08 * Math.sin(i + seed)))
+          const band = (share: number) => Math.round(keywords * share)
+          return {
+            month: new Date(Date.UTC(year, month - 1 - (count - i), 1)).toISOString().slice(0, 10),
+            organic: {
+              keywords,
+              traffic: keywords * (2 + (seed % 7)),
+              trafficValueUsd: keywords * (1 + (seed % 5)),
+              pos1: band(0.03),
+              pos2_3: band(0.07),
+              pos4_10: band(0.15),
+              pos11_20: band(0.2),
+              pos21_30: band(0.15),
+              pos31_40: band(0.12),
+              pos41_50: band(0.1),
+              pos51_100: band(0.18),
+              new: 3 + ((seed + i) % 9),
+              lost: 2 + ((seed * 3 + i) % 8),
+            },
+            paid: { keywords: seed % 6, traffic: (seed % 6) * 14 * (i + 1) },
+          }
+        }),
       }
+    }
     case 'pages':
       return { type: 'pages', rows: list.map((_, i) => ({ url: url(i), organic: { keywords: 3 - i } })) }
     case 'rivals':
       return {
         type: 'rivals',
-        rows: [{ domain: 'garden.example', intersections: 2, averagePosition: 4 }],
+        rows: ['garden.example', 'plants.example', 'roses.example'].slice(0, rows).map((rival, i) => ({
+          domain: rival,
+          intersections: 9 - i * 3,
+          averagePosition: 4 + i * 3,
+          full: { organic: { keywords: 900 - i * 250, traffic: 3100 - i * 800, pos1: 20 - i * 5 } },
+        })),
       }
     case 'gap':
       return {

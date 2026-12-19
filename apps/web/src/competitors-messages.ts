@@ -281,4 +281,53 @@ export const competitorsMessages = {
   caValueSplit: ['Traffic-Wert', 'Traffic value'],
   caValueSum: ['≈ Summe {span} in {currency}', '≈ total {span} in {currency}'],
   caVersus: ['gegen', 'vs.'],
+  caBuyText: [
+    'Hake an, was du kaufen willst. Vorhandene Daten bleiben gratis, die Summe gilt höchstens.',
+    'Tick what to buy. Stored data stays free, the total is a maximum.',
+  ],
+  caBuyColumn: ['Alle {module} an- oder abwählen', 'Select or clear all {module}'],
+  caBuyCell: ['{module} für {domain}', '{module} for {domain}'],
+  caBuyHave: ['vorhanden · {date}', 'stored · {date}'],
+  caBuyHaveHint: [
+    'Im Zeitraum schon abgerufen, wird kostenlos wiederverwendet.',
+    'Already fetched in this period, reused for free.',
+  ],
+  caColHistory: ['Verlauf 12 M', 'History 12 m'],
+  caColRivals: ['Wettbewerber', 'Competitors'],
+  caColTotals: ['Kennzahlen', 'Key figures'],
+  caColPages: ['Top-Seiten', 'Top pages'],
+  caColLinks: ['Links', 'Links'],
+  caColLinkHistory: ['Linkverlauf', 'Link history'],
+  caColGap: ['Keyword-Lücke', 'Keyword gap'],
+  caColLinkGap: ['Link-Lücke', 'Link gap'],
+  caModuleHistory: ['Monatsverlauf', 'Monthly history'],
+  caModuleLinkHistory: ['Linkverlauf', 'Link history'],
+  caTooManyOffers: [
+    'Zu viele offene Preisangebote, in höchstens 5 Minuten wieder frei.',
+    'Too many open price quotes, free again within 5 minutes.',
+  ],
+  caMarketHint: [
+    'Organische Wettbewerber und zwölf Monate Verlauf je Domain. Vor dem Kauf wählst du die Bausteine.',
+    'Organic competitors and twelve months of history per domain. You choose the modules before buying.',
+  ],
+  caMovesWait: [
+    'Gewonnen und verloren zeigt die eigene Messung ab dem zweiten Messtag.',
+    'Own measurement shows gains and losses from the second measured day.',
+  ],
+  caMarketOffer: [
+    'Traffic, Keywords und 12 Monate Verlauf je Domain',
+    'Traffic, keywords and 12 months of history per domain',
+  ],
+  caLinkOffer: ['Verweisende Domains und Autorität', 'Referring domains and authority'],
+  caOverlap: ['Keyword-Überschneidung', 'Keyword overlap'],
+  caOverlapFoot: [
+    '{count} von {total} Wettbewerbern unter den organischen Wettbewerbern',
+    '{count} of {total} competitors among the organic competitors',
+  ],
+  caOverlapMarket: [
+    'Stärkste organische Wettbewerber im Markt',
+    'Strongest organic competitors in the market',
+  ],
+  caMissingTitle: ['Noch ohne Daten:', 'No data yet:'],
+  caLinkFetch: ['Link-Daten abrufen', 'Fetch link data'],
 } as const

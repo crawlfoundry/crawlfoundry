@@ -82,7 +82,11 @@ export const searchSchema = z.object({
   cpA: z.string().max(253).optional().catch(undefined),
   cpB: z.string().max(253).optional().catch(undefined),
   cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger']).optional().catch(undefined),
-  cpMetric: z.enum(['visibility', 'top10', 'position']).optional().catch(undefined),
+  cpMetric: z
+    .enum(['visibility', 'top10', 'position', 'traffic', 'keywords', 'paid', 'domains'])
+    .optional()
+    .catch(undefined),
+  cpScale: z.enum(['log']).optional().catch(undefined),
   // Every page reads the value as one of the six fixed-day steps (period.ts), or the
   // calendar months of the stored reports.
   zeit: z.preprocess(

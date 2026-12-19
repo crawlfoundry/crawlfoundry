@@ -223,8 +223,18 @@ export type CompetitorDuel = z.infer<typeof CompetitorDuel>
 
 // Binding maximum per module as a fresh quote would state it, without an offer.
 // rivals (organic competitors) is offered for the own website only. gap and
-// linkGap compare a domain with one rival.
-export const AnalysisModule = z.enum(['totals', 'linkTotals', 'pages', 'rivals', 'gap', 'linkGap'])
+// linkGap compare a domain with one rival. history and linkHistory are the
+// monthly series of the market and of the link index (twelve months).
+export const AnalysisModule = z.enum([
+  'totals',
+  'linkTotals',
+  'pages',
+  'rivals',
+  'gap',
+  'linkGap',
+  'history',
+  'linkHistory',
+])
 export type AnalysisModule = z.infer<typeof AnalysisModule>
 export const PriceQuery = z.strictObject({
   domains: z

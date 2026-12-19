@@ -14,6 +14,7 @@ const codes = {
   not_found: 404,
   conflict: 409,
   limit_reached: 429,
+  quotes_open: 429,
   detail_expired: 410,
   recovery_required: 503,
   unavailable: 503,

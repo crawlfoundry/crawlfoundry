@@ -270,6 +270,8 @@ export function errorLabel(e: unknown): Label {
       return 'forbidden'
     case 'limit_reached':
       return 'limit'
+    case 'quotes_open':
+      return 'quotesOpen'
     case 'too_large':
     case 'invalid_request':
       return 'invalid'

@@ -9,11 +9,13 @@ export const readHeaders = (grant: ReadGrant) => ({
   Authorization: 'Bearer ' + grant.token,
   'X-Crawl-Client': grant.identity.client,
 })
-export async function expectProblem(response: Response, status: number) {
+export async function expectProblem(response: Response, status: number, code?: string) {
   const raw = await response.text()
   assert.equal(response.status, status, raw.slice(0, 200))
   assert.doesNotMatch(raw, /internalTrace|internal_trace|password|stack|secret/)
-  assert.ok(Problem.safeParse(JSON.parse(raw)).success)
+  const problem = Problem.safeParse(JSON.parse(raw))
+  assert.ok(problem.success)
+  if (code) assert.equal(problem.data.error, code)
 }
 
 export async function login(t: Local, profile: string) {

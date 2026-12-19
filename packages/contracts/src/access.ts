@@ -55,6 +55,8 @@ export const ErrorCode = z.enum([
   'not_found',
   'conflict',
   'limit_reached',
+  // Too many unconfirmed price quotes are open. They expire on their own within minutes.
+  'quotes_open',
   'detail_expired',
   'recovery_required',
   'unavailable',

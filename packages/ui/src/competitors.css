@@ -329,11 +329,20 @@
   position: relative;
   margin: 0;
 }
-.ca-chart svg {
+/* Only the plot follows the width. The marks in the reading keep their size. */
+.ca-chart > svg.ca-plot {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
+}
+.ca-tip .ca-mark {
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+.ca-tip span.own bdi {
+  font-weight: 650;
 }
 .ca-grid {
   stroke: var(--viz-grid);
@@ -1234,4 +1243,136 @@ tr.ca-active > * {
 }
 .ca-multiple.span-5 {
   grid-column: span 5;
+}
+
+/* Purchase matrix: a row per domain, a column per module, a box and the price per cell. */
+dialog:has(.ca-buy) {
+  width: min(1180px, calc(100vw - 28px));
+}
+.ca-buy {
+  display: grid;
+  gap: 12px;
+}
+.ca-buy > .sub {
+  margin: 0;
+}
+.ca-buy-grid {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) - 2px);
+}
+.ca-buy-grid table {
+  width: 100%;
+  table-layout: auto;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.ca-buy .ca-buy-grid th,
+.ca-buy .ca-buy-grid td {
+  height: auto;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ca-buy .ca-buy-grid thead th {
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: bottom;
+}
+.ca-buy .ca-buy-grid th:first-child,
+.ca-buy .ca-buy-grid th:last-child {
+  width: auto;
+}
+.ca-buy .ca-buy-grid tbody th {
+  width: 1%;
+  border-top: 0;
+}
+.ca-buy .ca-buy-grid th,
+.ca-buy .ca-buy-grid td {
+  border-top: 0;
+}
+.ca-buy-grid tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.ca-buy-grid thead th {
+  color: var(--sub);
+  font-weight: 550;
+  font-size: 0.78rem;
+}
+.ca-buy-grid tr.ca-own > * {
+  background: color-mix(in srgb, var(--viz-self) 6%, var(--surface));
+}
+.ca-buy-grid tr.ca-own > th {
+  box-shadow: inset 3px 0 0 var(--viz-self);
+}
+.ca-buy-grid tbody th {
+  max-width: 14rem;
+}
+.ca-buy-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 5.5rem;
+}
+.ca-buy-head .check-control {
+  margin: 0;
+}
+.ca-buy-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.ca-buy-have {
+  color: var(--viz-good-text, var(--sub));
+  font-size: 0.78rem;
+}
+.ca-buy-none {
+  color: var(--sub);
+}
+.ca-buy-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.ca-buy-sum strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* What is still missing: one line with its prices instead of empty cards. */
+.ca .panel.ca-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px var(--pad);
+}
+.ca-missing-text {
+  font-size: 0.88rem;
+}
+.ca-compare td.ca-market-cell {
+  vertical-align: middle;
+  text-align: center;
+  background: color-mix(in srgb, var(--viz-domain-1) 4%, var(--surface));
+}
+.ca-offer {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+@media (min-width: 1101px) {
+  /* An incomplete last row: the last card takes the rest, so no row keeps a hole. */
+  .ca-cards > .ca-card:last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+  .ca-cards > .ca-card:last-child:nth-child(3n + 2) {
+    grid-column: span 2;
+  }
 }

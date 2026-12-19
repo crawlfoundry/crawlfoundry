@@ -85,6 +85,7 @@ export function quoteMarket(
     if (!config || unavailable(request.selection, config)) throw new Fault('unavailable')
     const plan = terms(request, config)
     const offer = await orders.offer(tx, s, plan)
+    if (offer === 'quotes_open') throw new Fault('quotes_open')
     if (!offer) throw new Fault('limit_reached')
     return plan.pricing && offer.maximumCents
       ? MarketQuote.parse({ ...offer, pricing: plan.pricing })

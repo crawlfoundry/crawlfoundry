@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import type { DomainReport } from '@crawlfoundry/contracts/domain-report'
+import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
 import type { AnyLinkReport, LinkReport } from '@crawlfoundry/contracts/link-report'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type {
@@ -133,9 +133,26 @@ export type Figures = {
   pages: Extract<ReportBody, { kind: 'domainReport' }> | null
   // Organic competitors, read for the own website only.
   rivals: Extract<ReportBody, { kind: 'domainReport' }> | null
+  // Monthly series of the market and of the link index.
+  history: Extract<ReportBody, { kind: 'domainReport' }> | null
+  linkHistory: Extract<ReportBody, { kind: 'linkReport' }> | null
 }
-export type DomainModule = 'totals' | 'linkTotals' | 'pages' | 'rivals'
-export const reportModules = ['totals', 'linkTotals', 'pages'] as const satisfies DomainModule[]
+export type DomainModule = 'totals' | 'linkTotals' | 'pages' | 'rivals' | 'history' | 'linkHistory'
+export const reportModules = [
+  'totals',
+  'linkTotals',
+  'pages',
+  'history',
+  'linkHistory',
+] as const satisfies DomainModule[]
+const emptyFigures = (): Figures => ({
+  totals: null,
+  links: null,
+  pages: null,
+  rivals: null,
+  history: null,
+  linkHistory: null,
+})
 export function marketWindow(period: { from: string }) {
   return { from: period.from, to: new Date().toISOString().slice(0, 10) }
 }
@@ -179,6 +196,8 @@ export function useFigures(
     linkTotals: 'backlinks',
     pages: 'keywords',
     rivals: 'keywords',
+    history: 'keywords',
+    linkHistory: 'backlinks',
   } as const
   const jobs = domains.flatMap((domain) =>
     [...reportModules, ...(domain === own ? (['rivals'] as const) : [])].map((type) => ({
@@ -207,12 +226,14 @@ export function useFigures(
   })
   const figures = new Map<string, Figures>()
   jobs.forEach(({ domain, type }, i) => {
-    const entry = figures.get(domain) ?? { totals: null, links: null, pages: null, rivals: null }
+    const entry = figures.get(domain) ?? emptyFigures()
     const body = results[i]?.data ?? null
     if (type === 'totals' && body?.kind === 'domainReport') entry.totals = body
     if (type === 'linkTotals' && body?.kind === 'linkReport') entry.links = body
     if (type === 'pages' && body?.kind === 'domainReport') entry.pages = body
     if (type === 'rivals' && body?.kind === 'domainReport') entry.rivals = body
+    if (type === 'history' && body?.kind === 'domainReport') entry.history = body
+    if (type === 'linkHistory' && body?.kind === 'linkReport') entry.linkHistory = body
     figures.set(domain, entry)
   })
   return {
@@ -367,17 +388,84 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
   return { gaps: query.data ?? new Map<string, { date: string; report: GapReport<T> }>(), query }
 }
 
+// The stored module of a kind, or null.
+export function moduleOf(figures: Figures | undefined, m: DomainModule) {
+  if (!figures) return null
+  return m === 'linkTotals' ? figures.links : figures[m]
+}
 // The modules a domain lacks in the period window.
 export function missing(figures: Figures | undefined, modules: readonly DomainModule[]) {
-  return modules.filter((m) =>
-    m === 'totals'
-      ? !figures?.totals
-      : m === 'linkTotals'
-        ? !figures?.links
-        : m === 'rivals'
-          ? !figures?.rivals
-          : !figures?.pages,
-  )
+  return modules.filter((m) => !moduleOf(figures, m))
+}
+
+// Market figures of one domain: the key figures module, else the full metrics
+// of the organic competitors of the own website, else the newest history month.
+export type MarketRow = {
+  organic?: DomainSegment | undefined
+  paid?: DomainSegment | undefined
+  date: string
+  source: 'totals' | 'rivals' | 'history'
+}
+export function marketRow(
+  figures: Map<string, Figures>,
+  host: string,
+  own: string | undefined,
+): MarketRow | undefined {
+  const f = figures.get(host)
+  const totals = totalsRow(f)
+  if (totals && f?.totals) return { ...totals, date: f.totals.date, source: 'totals' }
+  const history = historyRows(f)
+  const last = history.at(-1)
+  const rival =
+    own && own !== host ? rivalRows(figures.get(own)).find((r) => r.domain === host) : undefined
+  const rivalsDate = own ? figures.get(own)?.rivals?.date : undefined
+  if (rival?.full && rivalsDate && (!last || !f?.history || rivalsDate >= f.history.date))
+    return { ...rival.full, date: rivalsDate, source: 'rivals' }
+  if (last && f?.history)
+    return { organic: last.organic, paid: last.paid, date: f.history.date, source: 'history' }
+  if (rival?.full && rivalsDate) return { ...rival.full, date: rivalsDate, source: 'rivals' }
+  return undefined
+}
+export function historyRows(figures: Figures | undefined) {
+  const report = figures?.history?.report as Only<DomainReport, 'history'> | undefined
+  return report?.rows ?? []
+}
+export function linkHistoryRows(figures: Figures | undefined) {
+  const report = figures?.linkHistory?.report as Only<LinkReport, 'linkHistory'> | undefined
+  return report?.rows ?? []
+}
+// Monthly market series: one value per month of a metric, keyed by the month.
+export type MonthMetric = 'traffic' | 'keywords' | 'paid' | 'domains'
+export function monthSeries(figures: Figures | undefined, metric: MonthMetric) {
+  const values = new Map<string, number>()
+  if (metric === 'domains') {
+    for (const row of linkHistoryRows(figures))
+      if (row.domains != null) values.set(row.date.slice(0, 7), row.domains)
+    return values
+  }
+  for (const row of historyRows(figures)) {
+    const v =
+      metric === 'traffic'
+        ? row.organic?.traffic
+        : metric === 'keywords'
+          ? row.organic?.keywords
+          : row.paid?.traffic
+    if (v != null) values.set(row.month.slice(0, 7), v)
+  }
+  return values
+}
+// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of a market row.
+export function bandsOf(row: MarketRow | undefined) {
+  const o = row?.organic
+  if (!o || o.keywords === undefined || o.pos1 === undefined) return undefined
+  const v = (x: number | undefined) => x ?? 0
+  return [
+    v(o.pos1) + v(o.pos2_3),
+    v(o.pos4_10),
+    v(o.pos11_20),
+    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
+    v(o.pos51_100),
+  ]
 }
 
 // Numbers in the language of the interface.

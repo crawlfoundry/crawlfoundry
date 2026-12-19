@@ -36,9 +36,10 @@ await test('keyword previews respect billing permissions, hold no funds and rech
   assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 0)
   assert.equal((await db.query('SELECT FROM billing.counter')).rowCount, 0)
   assert.equal((await order(first)).status, 202)
-  assert.equal((await offer(b)).availability?.reason, 'limit')
-  await expectProblem(await order(second), 429)
-  assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 1)
+  // A ranking check in flight holds no parallel job slot, so the next purchase is admitted.
+  assert.equal((await offer(b)).availability?.reason, null)
+  assert.equal((await order(second)).status, 202)
+  assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 2)
 })
 
 await test('own-account requests check local daily costs and rolling exposure even at zero platform price', async () => {

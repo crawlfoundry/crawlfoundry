@@ -260,6 +260,7 @@ const queryNames = words({
   blAt: 'asof',
   cpRel: 'versus',
   cpMetric: 'metric',
+  cpScale: 'scale',
 })
 // Internal search keys that carry an object of a workspace. In the query the object
 // appears by its number. A number that cannot be found keeps the identifier, so the

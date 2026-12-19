@@ -1,5 +1,5 @@
-import { useId, useState } from 'react'
-import type { Shape, Side } from './competitors-data.ts'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { shortHost, type Shape, type Side } from './competitors-data.ts'
 
 // The shape of a domain as second channel beside its colour.
 export function Mark({
@@ -103,15 +103,36 @@ export function niceRange(values: number[], invert = false): [number, number] {
 
 export type Line = { key: string; side: Side; values: (number | null)[] }
 
-// Lines over days with an axis scaled to the values and a hover reading.
+// The drawn width of an element, so the chart keeps its text at its real size.
+function useWidth(initial: number) {
+  const [width, setWidth] = useState(initial)
+  const ref = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const update = () => {
+      const w = Math.round(node.getBoundingClientRect().width)
+      if (w > 0) setWidth(w)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, width] as const
+}
+
+// Lines over days or months with an axis scaled to the values and a hover
+// reading of every line. Text keeps its size: the view box follows the drawn width.
 export function LineChart({
   days,
   lines,
   format,
   dayText,
   invert = false,
+  log = false,
   height = 120,
-  width = 280,
+  width: initial = 280,
   label,
 }: {
   days: string[]
@@ -120,25 +141,35 @@ export function LineChart({
   dayText: (day: string) => string
   // Positions: smaller is better and sits on top.
   invert?: boolean
+  // Logarithmic axis for values of very different size, above zero only.
+  log?: boolean
   height?: number
-  // Close to the drawn width, so ticks keep their size.
+  // First guess of the drawn width before it is measured.
   width?: number
   label: string
 }) {
   const id = useId()
   const [at, setAt] = useState<number>()
-  const left = 38
-  const top = 8
-  const bottom = 18
+  const [ref, width] = useWidth(initial)
   const all = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
-  const [low, high] = niceRange(all, invert)
+  const useLog = log && all.length > 0 && all.every((v) => v > 0)
+  const [low, high] = useLog
+    ? [10 ** Math.floor(Math.log10(Math.min(...all))), 10 ** Math.ceil(Math.log10(Math.max(...all)))]
+    : niceRange(all, invert)
+  const left = Math.min(64, 12 + Math.max(...[low, high].map((v) => format(v).length)) * 6.4)
+  const top = 10
+  const bottom = 22
+  const right = 10
   const n = Math.max(1, days.length - 1)
-  const x = (i: number) => left + ((width - left - 4) * i) / n
-  const y = (v: number) => {
-    const share = (v - low) / (high - low || 1)
-    return top + (height - top - bottom) * (invert ? share : 1 - share)
-  }
-  const ticks = [low, (low + high) / 2, high]
+  const x = (i: number) => left + ((width - left - right) * (days.length > 1 ? i : 0.5)) / n
+  const scale = (v: number) =>
+    useLog
+      ? (Math.log10(v) - Math.log10(low)) / (Math.log10(high) - Math.log10(low) || 1)
+      : (v - low) / (high - low || 1)
+  const y = (v: number) => top + (height - top - bottom) * (invert ? scale(v) : 1 - scale(v))
+  const ticks = useLog
+    ? Array.from({ length: Math.round(Math.log10(high) - Math.log10(low)) + 1 }, (_, i) => low * 10 ** i)
+    : [low, low + (high - low) / 4, (low + high) / 2, low + ((high - low) * 3) / 4, high]
   const path = (values: (number | null)[]) => {
     let d = ''
     let pen = false
@@ -154,16 +185,33 @@ export function LineChart({
   }
   const pick = (clientX: number, box: DOMRect) => {
     const rel = ((clientX - box.left) / box.width) * width
-    setAt(Math.max(0, Math.min(days.length - 1, Math.round(((rel - left) / (width - left - 4)) * n))))
+    setAt(
+      Math.max(0, Math.min(days.length - 1, Math.round(((rel - left) / (width - left - right)) * n))),
+    )
   }
+  // Labels below: first, last and up to four between, never overlapping.
+  const room = Math.max(1, Math.floor((width - left - right) / 90))
+  const step = Math.max(1, Math.ceil(n / room))
+  const marks = days.map((_, i) => i).filter((i) => i % step === 0 && n - i >= step / 2)
+  if (days.length > 1) marks.push(days.length - 1)
   const ordered = [...lines].sort((a, b) => Number(a.side.own) - Number(b.side.own))
+  const reading =
+    at === undefined
+      ? []
+      : [...lines].sort(
+          (a, b) =>
+            (b.values[at] ?? -Infinity) - (a.values[at] ?? -Infinity) || a.key.localeCompare(b.key),
+        )
   return (
-    <figure className="ca-chart" aria-labelledby={id}>
+    <figure className="ca-chart" aria-labelledby={id} ref={ref}>
       <figcaption id={id} className="ca-hidden">
         {label}
       </figcaption>
       <svg
+        className="ca-plot"
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
         role="img"
         aria-label={label}
         onPointerMove={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
@@ -171,22 +219,23 @@ export function LineChart({
       >
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={left} x2={width} y1={y(v)} y2={y(v)} className="ca-grid" />
-            <text x={left - 4} y={y(v) + 3} className="ca-tick" textAnchor="end">
+            <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} className="ca-grid" />
+            <text x={left - 6} y={y(v) + 3.5} className="ca-tick" textAnchor="end">
               {format(v)}
             </text>
           </g>
         ))}
-        {days.length > 1 && (
-          <>
-            <text x={left} y={height - 4} className="ca-tick">
-              {dayText(days[0]!)}
-            </text>
-            <text x={width - 4} y={height - 4} className="ca-tick" textAnchor="end">
-              {dayText(days.at(-1)!)}
-            </text>
-          </>
-        )}
+        {marks.map((i) => (
+          <text
+            key={i}
+            x={x(i)}
+            y={height - 5}
+            className="ca-tick"
+            textAnchor={i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle'}
+          >
+            {dayText(days[i]!)}
+          </text>
+        ))}
         {ordered.map((l) => (
           <path
             key={l.key}
@@ -195,6 +244,20 @@ export function LineChart({
             stroke={l.side.color}
           />
         ))}
+        {ordered.map((l) => {
+          // A single value has no line: its mark stands alone.
+          const known = l.values.flatMap((v, i) => (v === null ? [] : [i]))
+          return known.length === 1 ? (
+            <Glyph
+              key={'one' + l.key}
+              shape={l.side.shape}
+              color={l.side.color}
+              x={x(known[0]!)}
+              y={y(l.values[known[0]!]!)}
+              r={3.4}
+            />
+          ) : null
+        })}
         {at !== undefined && (
           <line x1={x(at)} x2={x(at)} y1={top} y2={height - bottom} className="ca-cursor" />
         )}
@@ -208,7 +271,7 @@ export function LineChart({
                 color={l.side.color}
                 x={x(at)}
                 y={y(v)}
-                r={l.side.own ? 4 : 3.2}
+                r={l.side.own ? 4.2 : 3.4}
               />
             )
           })}
@@ -216,10 +279,10 @@ export function LineChart({
       {at !== undefined && days[at] && (
         <div className={'ca-tip ' + (x(at) > width / 2 ? 'start' : 'end')} role="status">
           <b>{dayText(days[at])}</b>
-          {lines.map((l) => (
-            <span key={l.key}>
+          {reading.map((l) => (
+            <span key={l.key} className={l.side.own ? 'own' : undefined}>
               <Mark side={l.side} />
-              <bdi>{l.side.host}</bdi>
+              <bdi>{shortHost(l.side.host)}</bdi>
               <b>{l.values[at] == null ? '–' : format(l.values[at])}</b>
             </span>
           ))}

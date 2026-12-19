@@ -23,11 +23,15 @@ export async function latest(
   )
   return MarketOrder.nullable().parse(result.rows[0]?.result ?? null)
 }
+// Null when nothing can be offered, 'quotes_open' when the person holds too many open offers.
 export async function offer(tx: Tx, s: Scope, plan: Plan) {
   const result = await tx.execute(
     sql`SELECT jobs.offer_market(${s.site},${JSON.stringify(plan)}::jsonb) AS result`,
   )
-  return MarketQuote.nullable().parse(result.rows[0]?.result)
+  const value = result.rows[0]?.result
+  if (z.strictObject({ error: z.literal('quotes_open') }).safeParse(value).success)
+    return 'quotes_open' as const
+  return MarketQuote.nullable().parse(value)
 }
 export async function request(tx: Tx, s: Scope, id: string, hash: string) {
   const result = await tx.execute(
