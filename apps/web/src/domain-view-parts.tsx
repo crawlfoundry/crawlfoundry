@@ -1,25 +1,37 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import {
   Button,
   Check,
   DataTable,
+  Dialog,
+  Field,
   Icon,
+  Pager,
   SelectionBar,
   type Column,
   type SelectionAction,
 } from '@crawlfoundry/ui'
 import type { Market } from '@crawlfoundry/contracts/keywords'
-import { usePage } from './context.ts'
+import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { AddKeywords } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
-import type { Block, Tone } from './domain-view-data.ts'
+import { pagerText } from './overview-pager.ts'
+import {
+  coarse,
+  listPage,
+  pageSize,
+  type Block,
+  type CardStatus,
+  type Tone,
+} from './domain-view-data.ts'
 import type { Shared } from './domain-view-model.ts'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
 
 // Building parts of the domain overview: cards, numbers with their rating and
-// change, the fetch card of a missing block and keyword tables with actions.
+// change, the state card of a block without data, tables that fit their row
+// and full lists with pages.
 
 export type Span = 3 | 4 | 5 | 6 | 7 | 8 | 12
 export function Row({ children }: { children: ReactNode }) {
@@ -32,6 +44,7 @@ export function Card({
   switcher,
   span,
   children,
+  foot,
   className = '',
 }: {
   title: string
@@ -41,6 +54,8 @@ export function Card({
   switcher?: ReactNode
   span: Span
   children: ReactNode
+  // A link at the bottom edge, such as "All 120".
+  foot?: ReactNode
   className?: string
 }) {
   return (
@@ -53,6 +68,7 @@ export function Card({
       <div className="dv-card-body">
         {switcher && <div className="dv-switch">{switcher}</div>}
         {children}
+        {foot && <div className="dv-card-foot">{foot}</div>}
       </div>
     </section>
   )
@@ -116,7 +132,80 @@ export function Legend({ items }: { items: { label: string; color: string; dashe
   )
 }
 
-// The card of a block without data: as tall as its neighbours, with the price.
+// Monthly points in a period shorter than two months: said in the tooltip only.
+export function useMonthNote(shared: Shared) {
+  const { t } = usePage()
+  return coarse(shared.span) ? t('dvMonthlyNote') : undefined
+}
+
+// ---------------------------------------------------------------------------
+// States of a card without data: running with its time limit, failed with the
+// reason and a retry, missing with the price of a fetch.
+export function useStateText() {
+  const { t, locale } = usePage()
+  return (status: CardStatus) => {
+    if (status.state === 'running')
+      return t('dvRunningSince', {
+        time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(status.since ?? Date.now()),
+      })
+    if (status.state === 'failed')
+      return t(status.reason === 'order' ? 'dvFailedOrder' : 'dvFailedTimeout')
+    return ''
+  }
+}
+export function StateCard({
+  shared,
+  title,
+  span,
+  status,
+  price,
+  buy,
+  what,
+}: {
+  shared: Shared
+  title: string
+  span: Span
+  status: CardStatus
+  price: number | undefined
+  buy: () => void
+  // What a fetch brings, such as the block name.
+  what: string
+}) {
+  const { t, locale } = usePage()
+  const text = useStateText()
+  const can = shared.canBuy && price !== undefined
+  return (
+    <Card title={title} span={span} className={'dv-missing ' + status.state}>
+      <Ghost heights={[38, 62, 48, 80, 56, 70, 44]} />
+      <div className="dv-missing-foot">
+        {status.state === 'running' ? (
+          <span className="dv-state-text" title={t('dvRunningInfo')}>
+            <Icon name="loading" />
+            {text(status)}
+          </span>
+        ) : status.state === 'failed' ? (
+          <span className="dv-state-text bad" title={text(status)}>
+            <Icon name="warning" />
+            {t('dvFailed')}
+          </span>
+        ) : (
+          <span className="dv-state-text">{can ? t('dvMissing') + ' · ' + what : t('dvNoData')}</span>
+        )}
+        {status.state !== 'running' && can && (
+          <Button
+            variant="ghost"
+            icon={status.state === 'failed' ? 'refresh' : 'download'}
+            title={status.state === 'failed' ? text(status) : undefined}
+            onClick={buy}
+          >
+            {t(status.state === 'failed' ? 'dvRetry' : 'dvFetch')} · {euro(price, locale)}
+          </Button>
+        )}
+      </div>
+    </Card>
+  )
+}
+// The card of a block without data: as tall as its neighbours, in its state.
 export function Missing({
   shared,
   block,
@@ -128,27 +217,18 @@ export function Missing({
   title: string
   span: Span
 }) {
-  const { t, locale } = usePage()
-  const price = shared.priceOf(shared.states[block].due)
+  const { t } = usePage()
+  const status = shared.status(block)
   return (
-    <Card title={title} span={span} className="dv-missing">
-      <Ghost heights={[38, 62, 48, 80, 56, 70, 44]} />
-      <div className="dv-missing-foot">
-        <span className="sub">{t(blockLabel[block])}</span>
-        {shared.canBuy && price !== undefined ? (
-          <Button
-            variant="ghost"
-            icon={shared.busy ? 'loading' : 'download'}
-            disabled={shared.busy}
-            onClick={() => shared.buy(shared.states[block].due)}
-          >
-            {t('dvFetch')} · {euro(price, locale)}
-          </Button>
-        ) : (
-          <span className="sub">{t('dvNoData')}</span>
-        )}
-      </div>
-    </Card>
+    <StateCard
+      shared={shared}
+      title={title}
+      span={span}
+      status={status}
+      price={shared.priceOf(status.due)}
+      buy={() => shared.buy(status.due)}
+      what={t(blockLabel[block])}
+    />
   )
 }
 export const blockLabel = {
@@ -160,23 +240,221 @@ export const blockLabel = {
   links: 'dvBlockLinks',
 } as const satisfies Record<Block, Label>
 
-// A small fetch button at a card whose block is no longer current.
+// The state of a block with data at its card: a fetch while it is outdated, a
+// note while it runs and a retry after a failure.
 export function Renew({ shared, block }: { shared: Shared; block: Block }) {
   const { t, locale } = usePage()
-  const state = shared.states[block]
-  const price = shared.priceOf(state.due)
-  if (state.state !== 'stale' || !shared.canBuy || price === undefined) return null
+  const text = useStateText()
+  const status = shared.status(block)
+  const price = shared.priceOf(status.due)
+  if (status.state === 'running')
+    return (
+      <span className="dv-state-text dv-renew" title={t('dvRunningInfo')}>
+        <Icon name="loading" />
+        {t('dvRunningShort')}
+      </span>
+    )
+  if ((status.state !== 'stale' && status.state !== 'failed') || !shared.canBuy || price === undefined)
+    return null
+  const failed = status.state === 'failed'
   return (
     <Button
       variant="ghost"
-      className="dv-renew"
-      icon={shared.busy ? 'loading' : 'refresh'}
-      disabled={shared.busy}
-      title={t('dvRenewHint')}
-      onClick={() => shared.buy(state.due)}
+      className={'dv-renew' + (failed ? ' bad' : '')}
+      icon={failed ? 'warning' : 'refresh'}
+      title={failed ? text(status) + ' · ' + t('dvRetry') : t('dvRenewHint')}
+      onClick={() => shared.buy(status.due)}
     >
       {euro(price, locale)}
     </Button>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// A table in a card shows as many rows as fit beside its neighbour in the row.
+// Its box adds no height of its own, the neighbour sets it. On narrow screens
+// the cards stack and the table shows `max` rows.
+export function useFit(max: number) {
+  const [node, ref] = useState<HTMLDivElement | null>(null)
+  const [rows, setRows] = useState(max)
+  useLayoutEffect(() => {
+    if (!node) return
+    const measure = () => {
+      if (getComputedStyle(node).contain === 'none') return setRows(max)
+      const head = node.querySelector('thead')?.getBoundingClientRect().height ?? 0
+      const row = node.querySelector('tbody tr')?.getBoundingClientRect().height || 42
+      setRows(Math.max(3, Math.min(max, Math.floor((node.clientHeight - head) / row))))
+    }
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(node)
+    return () => watch.disconnect()
+  }, [node, max])
+  return { ref, rows }
+}
+export function Fit({ fit, children }: { fit: ReturnType<typeof useFit>; children: ReactNode }) {
+  return (
+    <div className="dv-fit" ref={fit.ref}>
+      {children}
+    </div>
+  )
+}
+// "All 120 ›" below a card: the matching tab or the full list.
+export function AllLink({ count, open }: { count: number; open: () => void }) {
+  const { t, locale } = usePage()
+  return (
+    <Button variant="link" className="dv-all" onClick={open}>
+      {t('dvAllCount', { count: count.toLocaleString(locale) })}
+      <Icon name="next" />
+    </Button>
+  )
+}
+export type ListId = NonNullable<Search['doList']>
+// Opens a full list: in its tab when the tab holds it, else as a dialog.
+export function useOpenList() {
+  const { go, path, search } = usePage()
+  return (list: ListId, tab?: Search['doTab']) =>
+    go(path, {
+      ...search,
+      ...(tab !== undefined && { doTab: tab }),
+      doList: list,
+      page: undefined,
+      doSort: undefined,
+      doShow: undefined,
+      filter: undefined,
+    })
+}
+
+// The address of a full list: its page, sort column and text filter. They
+// belong to the list named in the address only.
+export function useListQuery(list: ListId) {
+  const { search, go, path } = usePage()
+  const mine = search.doList === list
+  const query = {
+    page: mine ? search.page : undefined,
+    sort: mine ? search.doSort : undefined,
+    filter: mine ? search.filter : undefined,
+    show: mine ? search.doShow : undefined,
+  }
+  const set = (next: Partial<Search>, replace = false) =>
+    go(
+      path,
+      {
+        ...search,
+        doList: list,
+        ...(mine ? {} : { page: undefined, doSort: undefined, filter: undefined, doShow: undefined }),
+        ...next,
+      },
+      replace,
+    )
+  return { query, set }
+}
+
+// A full list: 20 rows a page, sort in the head, text filter, everything kept
+// in the address. Inline in a tab or, for lists without a tab, in a dialog.
+export function FullList<T>({
+  list,
+  title,
+  rows,
+  columns,
+  sorts,
+  text,
+  fallback,
+  identify,
+  dialog = false,
+  tools,
+  filter = true,
+  after,
+}: {
+  list: ListId
+  title: string
+  rows: readonly T[]
+  // Columns of one page, such as a selection column for its rows.
+  columns: Column<T>[] | ((rows: T[]) => Column<T>[])
+  sorts: Record<string, (row: T) => number | string>
+  text: (row: T) => string
+  // Sort column when the address names none, minus for descending.
+  fallback: string
+  identify: (row: T) => string
+  dialog?: boolean
+  tools?: ReactNode
+  filter?: boolean
+  // Below the table, such as a selection bar.
+  after?: ReactNode
+}) {
+  const { t, locale, search, go, path } = usePage()
+  const { query, set } = useListQuery(list)
+  const [draft, setDraft] = useState(query.filter ?? '')
+  const page = listPage(rows, query, sorts, text, fallback)
+  const table = (
+    <div className="dv-table">
+      <DataTable
+        caption={title}
+        rows={page.rows}
+        columns={typeof columns === 'function' ? columns(page.rows) : columns}
+        identify={identify}
+        serverSort={{
+          column: page.column,
+          descending: page.descending,
+          change: (column, descending) =>
+            set({ doSort: (descending ? '-' : '') + column, page: undefined }),
+        }}
+        empty={<p className="sub dv-quiet">{t('dvEmpty')}</p>}
+      />
+    </div>
+  )
+  const body = (
+    <div className="dv-list">
+      {(filter || tools) && (
+        <div className="dv-list-tools">
+          {filter && (
+            <Field
+              label={t('dvFilterText')}
+              value={draft}
+              maxLength={64}
+              change={(value) => {
+                setDraft(value)
+                set({ filter: value.trim() || undefined, page: undefined }, true)
+              }}
+            />
+          )}
+          {tools}
+        </div>
+      )}
+      {table}
+      {after}
+      {page.total > pageSize && (
+        <Pager
+          page={page.page}
+          pageSize={pageSize}
+          total={page.total}
+          sizes={[pageSize]}
+          change={(next) => set({ page: next.page > 1 ? next.page : undefined })}
+          text={pagerText(t, locale)}
+        />
+      )}
+    </div>
+  )
+  if (!dialog) return body
+  if (search.doList !== list) return null
+  return (
+    <Dialog
+      title={title + ' · ' + page.total.toLocaleString(locale)}
+      closeLabel={t('close')}
+      dismissible
+      close={() =>
+        go(path, {
+          ...search,
+          doList: undefined,
+          page: undefined,
+          doSort: undefined,
+          filter: undefined,
+          doShow: undefined,
+        })
+      }
+    >
+      <div className="dv-list-dialog">{body}</div>
+    </Dialog>
   )
 }
 
@@ -205,6 +483,15 @@ export function usePickColumn<T>(
   label: (row: T) => string,
 ): Column<T> {
   const { t } = usePage()
+  return pickColumn(t, chosen, keys, key, label)
+}
+export function pickColumn<T>(
+  t: ReturnType<typeof usePage>['t'],
+  chosen: Chosen,
+  keys: string[],
+  key: (row: T) => string,
+  label: (row: T) => string,
+): Column<T> {
   const all = keys.length > 0 && keys.every((k) => chosen.has(k))
   return {
     id: 'pick',

@@ -23,6 +23,10 @@ export const BacklinkQuery = z.strictObject({
 export type BacklinkQuery = z.infer<typeof BacklinkQuery>
 
 // Why a purchased part failed (jobs.market_order.failure). Never a supplier answer.
+// Before dispatch: balance (prepaid supplier balance below the maximum), rates
+// (supplier rate card differs from the catalogue), tariff (area not enabled by the
+// operator), account (login refused or account suspended), busy (account check
+// throttled or unanswered, try again). unfunded marks older orders without reason.
 export const MarketFailure = z.enum([
   'unfunded',
   'rejected',
@@ -30,6 +34,10 @@ export const MarketFailure = z.enum([
   'oversized',
   'late',
   'tariff',
+  'balance',
+  'rates',
+  'account',
+  'busy',
 ])
 export type MarketFailure = z.infer<typeof MarketFailure>
 
@@ -105,6 +113,10 @@ export const BacklinkView = z.strictObject({
   previous: z.strictObject({ from: Day, to: Day }),
   // The newest saved day of each module up to the day read.
   modules: z.partialRecord(BacklinkModule, Day),
+  // First own fetch of the backlinks page for the domain by any website of the
+  // customer (UTC ms). Null shows the entry state: saved modules then came from
+  // other areas and only make the first fetch cheaper.
+  opened: z.int().positive().nullable(),
   // Parts whose newest order failed after the last saved day, with a short reason.
   failed: z
     .array(
@@ -120,7 +132,11 @@ export const BacklinkView = z.strictObject({
   states: z.array(z.strictObject({ date: Day, modules: z.array(BacklinkModule) })).max(60),
   totals: Totals.nullable(),
   before: Totals.nullable(),
-  changes: z.strictObject({ current: Changes, previous: Changes.nullable() }).nullable(),
+  // since: first day the current counts include when the daily series starts inside
+  // the period (the supplier row limit of the operator caps its days), else null.
+  changes: z
+    .strictObject({ current: Changes, previous: Changes.nullable(), since: Day.nullable() })
+    .nullable(),
   course: Course.nullable(),
   // The twelve months up to the day read from the monthly history, beside a daily course.
   months: Course.nullable().optional(),

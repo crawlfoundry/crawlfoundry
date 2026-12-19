@@ -125,11 +125,6 @@ export function Delta({ value, unit = '' }: { value: number | null; unit?: strin
   )
 }
 
-export function Status({ tone, label }: { tone: Tone; label?: string }) {
-  const { t } = usePage()
-  return <span className={'bl2-status ' + tone}>{label ?? t(toneWord[tone])}</span>
-}
-
 export function Meter({ value, tone }: { value: number; tone: Tone }) {
   return (
     <span className={'bl2-meter ' + tone} aria-hidden="true">
@@ -330,8 +325,8 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
     {
       id: 'authority',
       label: t('b2Strength'),
-      value: score ? score.total : '–',
-      foot: score && <Status tone={scoreTone(score.total)} />,
+      value: score ? <span className={'bl2-num ' + scoreTone(score.total)}>{score.total}</span> : '–',
+      foot: score && <span className="sub">{t('b2OfHundred')}</span>,
       ready: !!course?.points.some((p) => p.authority !== null),
     },
     {
@@ -351,7 +346,13 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
       ) : (
         '–'
       ),
-      foot: <span className="sub">{t('b2DomainsIn', { days: spanDays(view) })}</span>,
+      foot: (
+        <span className="sub">
+          {changes?.since
+            ? t('b2Since', { date: shortDay(changes.since, locale) })
+            : t('b2DomainsIn', { days: spanDays(view) })}
+        </span>
+      ),
       ready: !!course?.points.some((p) => p.newDomains !== null),
     },
   ]
@@ -410,24 +411,28 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
           </Button>
         ))}
       </div>
-      {fill}
-      {view.months && view.course?.unit === 'day' && (
-        <div className="bl2-scale" role="group" aria-label={t('b2CourseScale')}>
-          {(['day', 'month'] as const).map((unit) => (
-            <Button
-              key={unit}
-              variant="link"
-              aria-pressed={scale === unit}
-              onClick={() => {
-                setHover(undefined)
-                setScale(unit)
-              }}
-            >
-              {t(unit === 'day' ? 'b2CourseDays' : 'b2CourseMonths')}
-            </Button>
-          ))}
-        </div>
-      )}
+      <div className="bl2-fill-slot">{fill}</div>
+      {/* The scale stays in place, hidden while only months exist. */}
+      <div
+        className={'bl2-scale' + (view.months && view.course?.unit === 'day' ? '' : ' off')}
+        role="group"
+        aria-label={t('b2CourseScale')}
+        aria-hidden={!(view.months && view.course?.unit === 'day')}
+      >
+        {(['day', 'month'] as const).map((unit) => (
+          <Button
+            key={unit}
+            variant="link"
+            aria-pressed={scale === unit}
+            onClick={() => {
+              setHover(undefined)
+              setScale(unit)
+            }}
+          >
+            {t(unit === 'day' ? 'b2CourseDays' : 'b2CourseMonths')}
+          </Button>
+        ))}
+      </div>
       {course && course.points.length > 0 ? (
         <div className="bl2-chart">
           <TimeChart
@@ -447,10 +452,15 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
             hover={{ index: hover, change: setHover }}
             rows={bars ? (i) => barRows(course.points[i]) : undefined}
           />
-          {bars && <Bars points={course.points} hover={hover} setHover={setHover} />}
+          {/* Gained and lost keep their row while they are missing. */}
+          <div className={'bl2-bars-slot' + (bars ? '' : ' off')} aria-hidden={!bars}>
+            <Bars points={course.points} hover={hover} setHover={setHover} />
+          </div>
         </div>
-      ) : fill ? null : (
-        <p className="bl2-empty sub">{t('b2NoCourse')}</p>
+      ) : (
+        <div className="bl2-chart bl2-chart-empty">
+          {!fill && <p className="bl2-empty sub">{t('b2NoCourse')}</p>}
+        </div>
       )}
     </section>
   )
@@ -475,11 +485,12 @@ export function ScoreCard({
   score,
   act,
 }: {
-  score: NonNullable<BacklinkView['score']>
+  // Null keeps the card and its height while the parts arrive.
+  score: BacklinkView['score']
   act: (action: keyof typeof actionLabels) => void
 }) {
   const { t } = usePage()
-  const tone = scoreTone(score.total)
+  const tone = score ? scoreTone(score.total) : 'warn'
   const radius = 52
   const length = Math.PI * radius
   const parts = [
@@ -488,11 +499,15 @@ export function ScoreCard({
     ['diversity', 'b2PartDiversity', 15, 'b2PartDiversityHint'],
     ['momentum', 'b2PartMomentum', 20, 'b2PartMomentumHint'],
   ] as const
-  const [title, hint] = actionLabels[score.action]
+  const [title, hint] = score ? actionLabels[score.action] : (['b2Strength', 'b2NotMeasured'] as const)
   return (
     <Card title={t('b2Strength')} className="bl2-score">
       <div className="bl2-gauge">
-        <svg viewBox="0 0 132 76" role="img" aria-label={t('b2ScoreOf', { value: score.total })}>
+        <svg
+          viewBox="0 0 132 76"
+          role="img"
+          aria-label={score ? t('b2ScoreOf', { value: score.total }) : t('b2NotMeasured')}
+        >
           <path
             d="M 14 70 A 52 52 0 0 1 118 70"
             fill="none"
@@ -506,19 +521,18 @@ export function ScoreCard({
             className={'bl2-arc ' + tone}
             strokeWidth={11}
             strokeLinecap="round"
-            strokeDasharray={`${(length * score.total) / 100} ${length}`}
+            strokeDasharray={`${(length * (score?.total ?? 0)) / 100} ${length}`}
           />
         </svg>
-        <b className="bl2-gauge-value">{score.total}</b>
+        <b className={'bl2-gauge-value' + (score ? ' ' + tone : '')}>{score?.total ?? '–'}</b>
         <div className="bl2-gauge-side">
-          <Status tone={tone} />
           <span className="sub">{t('b2OfHundred')}</span>
-          <Delta value={score.change} />
+          <Delta value={score?.change ?? null} />
         </div>
       </div>
       <dl className="bl2-parts">
         {parts.map(([id, label, weight, hint]) => {
-          const value = score.parts[id]
+          const value = score?.parts[id] ?? null
           return (
             <div key={id}>
               <dt>
@@ -533,13 +547,8 @@ export function ScoreCard({
                   <Meter value={value} tone={scoreTone(value)} />
                 )}
               </dd>
-              <dd className="bl2-num">{value ?? '–'}</dd>
-              <dd>
-                {value === null ? (
-                  <span className="sub">{t('b2NotMeasured')}</span>
-                ) : (
-                  <Status tone={scoreTone(value)} />
-                )}
+              <dd className={'bl2-num' + (value === null ? '' : ' ' + scoreTone(value))}>
+                {value ?? <span className="sub">{t('b2NotMeasured')}</span>}
               </dd>
             </div>
           )
@@ -550,7 +559,7 @@ export function ScoreCard({
           <strong>{t(title)}</strong>
           <span className="sub">{t(hint)}</span>
         </span>
-        <Button variant="link" onClick={() => act(score.action)}>
+        <Button variant="link" disabled={!score} onClick={() => score && act(score.action)}>
           {t('b2Open')}
         </Button>
       </div>
@@ -842,20 +851,23 @@ export function RivalsCard({ view, gap }: { view: BacklinkView; gap: ReactNode }
   const months = days.length
   return (
     <Card title={t('b2Rivals')} note={t('b2RivalsNote', { months })} className="bl2-rivals" foot={gap}>
-      {own && days.length > 1 && (
-        <TimeChart
-          title={t('b2Rivals')}
-          series={line(own)}
-          others={others.map(line)}
-          display={(v) => Math.round(v).toLocaleString(locale)}
-          tick={(day) => monthName(day, locale)}
-          source="backlinks"
-          floor={scaleFloor(view.rivals.flatMap((r) => r.points.map((p) => p.domains)))}
-          height={150}
-          legend={false}
-          rows={() => null}
-        />
-      )}
+      {/* The chart keeps its place while competitor histories arrive. */}
+      <div className="bl2-rival-chart">
+        {own && days.length > 1 && (
+          <TimeChart
+            title={t('b2Rivals')}
+            series={line(own)}
+            others={others.map(line)}
+            display={(v) => Math.round(v).toLocaleString(locale)}
+            tick={(day) => monthName(day, locale)}
+            source="backlinks"
+            floor={scaleFloor(view.rivals.flatMap((r) => r.points.map((p) => p.domains)))}
+            height={150}
+            legend={false}
+            rows={() => null}
+          />
+        )}
+      </div>
       <ul className="bl2-rival-list">
         {view.rivals.map((rival) => {
           const last = rival.points.filter((p) => p.domains !== null).at(-1)?.domains

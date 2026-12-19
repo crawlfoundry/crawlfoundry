@@ -221,6 +221,15 @@
 .bl2-num.bad {
   color: var(--viz-bad-text);
 }
+.bl2-gauge-value.good {
+  color: var(--viz-good-text);
+}
+.bl2-gauge-value.warn {
+  color: var(--viz-warn-text);
+}
+.bl2-gauge-value.bad {
+  color: var(--viz-bad-text);
+}
 .bl2-swatch {
   display: inline-block;
   flex: none;
@@ -285,13 +294,20 @@
   color: var(--sub);
 }
 .bl2-cell-value {
+  display: flex;
+  align-items: center;
+  height: 1.15em;
   font-size: 1.55rem;
   font-weight: 650;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 .bl2-cell-foot {
-  min-height: 1.4em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 1.9em;
+  overflow: hidden;
   font-size: 0.82rem;
 }
 .bl2-pair-values {
@@ -394,7 +410,7 @@
 }
 .bl2-parts > div {
   display: grid;
-  grid-template-columns: minmax(7.5rem, 1.5fr) 2.6rem minmax(48px, 1fr) 2rem 4.6rem;
+  grid-template-columns: minmax(7.5rem, 1.5fr) 2.6rem minmax(48px, 1fr) 4.6rem;
   align-items: center;
   gap: 8px;
 }
@@ -1405,4 +1421,30 @@ dialog:has(.bl2-review) {
 }
 .bl2-fill-problem {
   flex-basis: 100%;
+}
+/* Fixed slots of the course card: the notice line, the scale and the gained and
+   lost bars keep their height whether their content is there or not. */
+.bl2-fill-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 4rem;
+  padding: 0 var(--pad);
+}
+.bl2-fill-slot > * {
+  margin-block: 0;
+}
+.bl2-fill-slot:empty {
+  visibility: hidden;
+}
+.bl2-scale.off,
+.bl2-bars-slot.off {
+  visibility: hidden;
+}
+.bl2-rival-chart {
+  min-height: 221px;
+}
+.bl2-chart-empty {
+  min-height: 368px;
+  justify-content: center;
 }

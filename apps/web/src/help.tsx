@@ -1,52 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { Button, Icon, Segments } from '@crawlfoundry/ui'
+import { Button, Icon } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { reportKinds, reportPreview, type ReportKind } from './help-preview.ts'
 import { hints, type Hint } from './help-steps.ts'
 import { position, sameTargets, targets } from './help-targets.ts'
-
-export function Report() {
-  const { path, t } = usePage()
-  const [kind, pick] = useState<ReportKind>('hpBug')
-  const [notice, setNotice] = useState<'copied' | 'copyFailed'>()
-  const release = document.querySelector<HTMLMetaElement>('meta[name="cf-release"]')?.content ?? ''
-  const text = reportPreview(path, kind, release, t)
-  function copy() {
-    if (!navigator.clipboard) return setNotice('copyFailed')
-    navigator.clipboard.writeText(text).then(
-      () => setNotice('copied'),
-      () => setNotice('copyFailed'),
-    )
-  }
-  return (
-    <div className="hp-report stack">
-      <Segments<ReportKind>
-        label={t('hpIssueType')}
-        value={kind}
-        options={reportKinds.map((value) => ({ value, label: t(value) }))}
-        change={(value) => {
-          setNotice(undefined)
-          pick(value)
-        }}
-      />
-      <div className="stack compact">
-        <strong>{t('hpPreview')}</strong>
-        <pre>{text}</pre>
-        <p className="sub">{t('hpLocal')}</p>
-      </div>
-      <div className="actions">
-        {notice && (
-          <span className="sub" role="status">
-            {t(notice)}
-          </span>
-        )}
-        <Button icon="copy" className="hp-next" onClick={copy}>
-          {t('copy')}
-        </Button>
-      </div>
-    </div>
-  )
-}
 
 function useTargets() {
   const { path, search } = usePage()

@@ -108,6 +108,8 @@ type LocalOptions = {
   web?: boolean
   events?: ServerOptions['events']
   mail?: SmtpOptions
+  // The operator's address for problem reports.
+  supportAddress?: string
   // Keyword discovery suggestion source and recorded transports for tests.
   discovery?: ServerOptions['discovery']
 }
@@ -290,6 +292,7 @@ export async function developer(home: string, port: number) {
       },
       ...(marketLibrary ? { marketLibrary } : {}),
       ...(autocomplete ? { autocomplete } : {}),
+      ...(process.env.CF_SUPPORT_ADDRESS ? { supportAddress: process.env.CF_SUPPORT_ADDRESS } : {}),
     },
     false,
     () => Promise.resolve(null),
@@ -370,6 +373,7 @@ async function start<T>(
           }
         : {}),
       connectionKey: key,
+      ...(options.supportAddress ? { supportAddress: options.supportAddress } : {}),
       ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
       ...(options.providers || config || options.marketLibrary || marketSupplier || rates
         ? {

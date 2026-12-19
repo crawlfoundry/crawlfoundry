@@ -316,7 +316,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         async () => (allowed = await lease.intent(index, 0, maximumEur)),
         alive,
       )
-      const transport = prepared === 'retry' ? null : prepared
+      const transport = typeof prepared === 'function' ? prepared : null
       if (!transport) continue
       let raw: string
       try {

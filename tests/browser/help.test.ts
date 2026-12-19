@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { product } from './product.ts'
 
-await test('contextual help highlights available controls, supports keyboard navigation and keeps diagnostics local', async () => {
-  await using p = await product()
+await test('contextual help highlights available controls, supports keyboard navigation and opens the problem report', async () => {
+  await using p = await product(undefined, undefined, undefined, {
+    supportAddress: 'support@operator.example',
+  })
   const { site, page, dialog, click, screens } = p
   const help = page.getByRole('button', { name: 'Hilfe', exact: true })
   const card = dialog.locator('.hp-card')
@@ -107,35 +109,25 @@ await test('contextual help highlights available controls, supports keyboard nav
 
   await page.goto(url('wissen?site=' + site.fixture.a + '&term=private-topic&filter=private-filter'))
   await page.locator('.kn-blank').waitFor()
-  await page.evaluate(() => {
-    document
-      .querySelector<HTMLMetaElement>('meta[name="cf-release"]')
-      ?.setAttribute('content', '1.2.3?private-release')
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: (text: string) => {
-          document.documentElement.dataset.copy = text
-          return Promise.resolve()
-        },
-      },
-    })
-  })
+  // The report goes to the operator. The dialog only collects the type and the description.
   await click('Problem melden')
-  const preview = dialog.locator('pre')
-  assert.equal(await preview.innerText(), 'Crawl Foundry\nBereich · Wissen\nArt der Meldung · Fehler')
-  await click('Wunsch')
-  const report = await preview.innerText()
-  assert.equal(report, 'Crawl Foundry\nBereich · Wissen\nArt der Meldung · Wunsch')
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.copy), undefined)
-  await click('Vorschau kopieren')
-  await dialog.getByText('Kopiert', { exact: true }).waitFor()
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.copy), report)
-  await page.keyboard.press('Escape')
+  await dialog.getByRole('heading', { name: 'Problem melden' }).waitFor()
+  assert.ok(await dialog.getByRole('radio', { name: /Bug melden/ }).isChecked())
+  await dialog.getByRole('radio', { name: /Hilfe anfordern/ }).check()
+  await dialog.getByText('0/4000', { exact: true }).waitFor()
+  await dialog
+    .getByText(
+      'Dein angemeldetes Konto, der Workspace und die aktuelle Seite werden automatisch angehängt.',
+    )
+    .waitFor()
+  assert.equal(await dialog.locator('pre').count(), 0)
+  await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+  await dialog.waitFor({ state: 'detached' })
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   await click('Report a problem')
-  await screens('help-preview')
-  assert.match(await preview.innerText(), /Section · Knowledge/)
+  await dialog.getByText('What can we help with?', { exact: true }).waitFor()
+  await screens('help-report')
   await page.keyboard.press('Escape')
   await click('Help')
   await dialog.getByText('Add knowledge', { exact: true }).waitFor()

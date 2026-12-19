@@ -32,6 +32,7 @@ import { platformHosts } from '@crawlfoundry/contracts/competitors'
 import {
   backlinks,
   competitors,
+  domainProfile,
   settings,
   type Database,
   type Principal,
@@ -242,7 +243,9 @@ function weighted(parts: readonly (readonly [number | null, number])[]) {
 
 // Link strength 0 to 100 from strength 40 %, quality 25 %, diversity 15 % and
 // momentum 20 %. A part that cannot be measured drops out of the weighting.
-export function linkScore(profile: Profile, insights: Insights) {
+// wasted: links that point to error pages by the target page list, when one is
+// saved. It decides the redirect advice so the advice and the next step agree.
+export function linkScore(profile: Profile, insights: Insights, wasted: number | null = null) {
   const domains = profile.domains ?? 0
   const links = profile.links
   if (domains === 0 && links === 0)
@@ -280,7 +283,10 @@ export function linkScore(profile: Profile, insights: Insights) {
       (Object.keys(weights) as (keyof typeof weights)[]).map((key) => [parts[key], weights[key]]),
     ) ?? 0
   let action: ScoreAction = 'keepMomentum'
-  if (brokenShare !== null && profile.broken !== null && profile.broken >= 2) action = 'fixBrokenTargets'
+  if (
+    wasted === null ? brokenShare !== null && profile.broken !== null && profile.broken >= 2 : wasted > 0
+  )
+    action = 'fixBrokenTargets'
   else if ((profile.spam ?? 0) >= thresholds.spamProfile) action = 'reviewSpam'
   else if (momentum !== null && momentum < 35) action = 'stopLosses'
   else if (anchor !== null && anchor > thresholds.dominantAnchor) action = 'diversifyAnchors'
@@ -319,8 +325,10 @@ function totalsOf(saved: Saved<'linkTotals'> | undefined) {
 const coverage = (saved: { date: string; total: number | undefined; report: { rows: unknown[] } }) =>
   shift(saved.date, -(saved.total ?? saved.report.rows.length))
 
-function changesIn(saved: Saved<'linkChanges'> | undefined, from: string, to: string) {
-  if (!saved || coverage(saved) > from) return null
+// Gained and lost links in a window. partial counts from the first covered day when
+// the series starts inside the window, otherwise such a window has no answer.
+function changesIn(saved: Saved<'linkChanges'> | undefined, from: string, to: string, partial = false) {
+  if (!saved || coverage(saved) > to || (!partial && coverage(saved) > from)) return null
   let newLinks = 0
   let lostLinks = 0
   let newDomains: number | null = 0
@@ -401,8 +409,10 @@ function withChanges(data: Observations, points: BacklinkPoint[], byMonth: boole
 }
 
 function course({ data, window }: Read) {
+  // A daily series that starts inside the period still draws its days. Days
+  // before it stay empty, the monthly view sits beside it.
   const daily = data.reports.linkDays[0]
-  if (daily && coverage(daily) <= window.current.from) {
+  if (daily && coverage(daily) <= shift(window.current.to, -13)) {
     const rows = new Map(daily.report.rows.map((row) => [row.date, row]))
     const fill = (from: string, to: string) =>
       days(from, to).map((date) => {
@@ -561,7 +571,9 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
         }
       : null)
   const changesDoc = reports.linkChanges[0]
-  const currentChanges = changesIn(changesDoc, window.current.from, window.current.to)
+  const currentChanges = changesIn(changesDoc, window.current.from, window.current.to, true)
+  const changesSince =
+    changesDoc && coverage(changesDoc) > window.current.from ? coverage(changesDoc) : null
   const linksDoc = newest(data.links, at)
   const pagesDoc = newest(reports.linkPages, at)
   const anchorsDoc = newest(reports.anchors, at)
@@ -576,14 +588,22 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     broken: t.broken,
     ips: t.ips,
   })
-  const score = totals && linkScore(profile(totals), insights(read, at, shape?.points ?? null))
+  // An error page counts only while links still point to it: count and links agree.
+  const brokenPages =
+    pagesDoc?.report.rows.filter((row) => (row.status ?? 0) >= 400 && row.links > 0) ?? []
+  const brokenLinks = linksDoc?.links.filter((link) => (link.status ?? 0) >= 400) ?? []
+  const wasted =
+    pagesDoc || linksDoc
+      ? pagesDoc
+        ? brokenPages.reduce((sum, row) => sum + row.links, 0)
+        : brokenLinks.length
+      : null
+  const score = totals && linkScore(profile(totals), insights(read, at, shape?.points ?? null), wasted)
   const priorScore =
     earlierTotals && linkScore(profile(earlierTotals), insights(read, earlierTotals.date, null))
   const domains = map(read)
   const spamRows = referrersDoc?.report.rows.filter((row) => row.spam !== undefined) ?? []
   const spammy = spamRows.filter((row) => (row.spam ?? 0) >= thresholds.spam)
-  const brokenPages = pagesDoc?.report.rows.filter((row) => (row.status ?? 0) >= 400) ?? []
-  const brokenLinks = linksDoc?.links.filter((link) => (link.status ?? 0) >= 400) ?? []
   const steps: BacklinkView['steps'] = []
   if (domains.lost?.length)
     steps.push({
@@ -593,8 +613,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     })
   if (pagesDoc || linksDoc) {
     const count = pagesDoc ? brokenPages.length : new Set(brokenLinks.map((link) => link.to)).size
-    const detail = pagesDoc ? brokenPages.reduce((sum, row) => sum + row.links, 0) : brokenLinks.length
-    steps.push({ id: 'broken', count, detail })
+    steps.push({ id: 'broken', count, detail: wasted ?? 0 })
   }
   if (spamRows.length)
     steps.push({
@@ -710,6 +729,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
   if (linksDoc) modules.links = linksDoc.date
   return {
     failed: [],
+    opened: null,
     workspaceId,
     domain: read.domain,
     own: read.own,
@@ -723,6 +743,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     changes: currentChanges && {
       current: currentChanges,
       previous: changesIn(changesDoc, window.previous.from, window.previous.to),
+      since: changesSince,
     },
     course: shape,
     months: shape?.unit === 'day' ? twelveMonths(read) : null,
@@ -1157,6 +1178,9 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         }
         return {
           ...view,
+          opened:
+            (await domainProfile.opened(tx, s, query.domain)).find((o) => o.surface === 'backlinks')
+              ?.first_at ?? null,
           failed: failed.slice(0, 60),
           states: states.flatMap(({ date, modules }) =>
             date <= today()

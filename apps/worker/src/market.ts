@@ -11,7 +11,18 @@ export type MarketAccount = {
   scope: () => string | undefined
   resolve: (grantId: string) => Promise<MarketSupplier | undefined>
 }
-const failures = ['unfunded', 'rejected', 'unreadable', 'oversized', 'late', 'tariff'] as const
+const failures = [
+  'unfunded',
+  'rejected',
+  'unreadable',
+  'oversized',
+  'late',
+  'tariff',
+  'balance',
+  'rates',
+  'account',
+  'busy',
+] as const
 // A gateway without its own reason counts as a refusal of the supplier.
 const reasonOf = (result: object): MarketFailure =>
   'reason' in result && failures.includes(result.reason as MarketFailure)

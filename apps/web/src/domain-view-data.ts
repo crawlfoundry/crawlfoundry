@@ -9,11 +9,7 @@ import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain
 import type { LinkReport } from '@crawlfoundry/contracts/link-report'
 import type { Intent, Market } from '@crawlfoundry/contracts/keywords'
 import type { SerpType } from '@crawlfoundry/contracts/rankings'
-import {
-  isFresh,
-  type OverviewModule,
-  type ProfileObservation,
-} from '@crawlfoundry/contracts/domain-profile'
+import { isFresh, type OverviewModule } from '@crawlfoundry/contracts/domain-profile'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 
 // Everything the domain overview shows, derived from the saved modules of the
@@ -142,6 +138,32 @@ export const blockNames = Object.keys(blocks) as Block[]
 export const blockOf = (module: string): Block | undefined =>
   blockNames.find((block) => (blocks[block] as readonly string[]).includes(module))
 
+// Whether the domain overview fetched this domain itself. Parts that came from
+// Backlinks, the competitor analysis or keyword research alone keep the empty
+// state. Until the profile names the origin of an observation, the ranked
+// keywords stand for it: only the domain overview orders them.
+export function overviewFetched(d: Docs) {
+  return d.ranked !== undefined
+}
+
+// Where a block present before the first own fetch came from.
+export const partSource = {
+  figures: 'competitors',
+  rankings: 'overview',
+  rivals: 'competitors',
+  pages: 'competitors',
+  links: 'backlinks',
+  daily: 'backlinks',
+} as const satisfies Record<Block, 'competitors' | 'backlinks' | 'overview'>
+
+// Blocks already saved from other areas, with their stand.
+export function presentParts(states: Record<Block, BlockState>) {
+  return blockNames.flatMap((block) => {
+    const s = states[block]
+    return s.state !== 'missing' && s.date ? [{ block, date: s.date, fresh: s.state === 'fresh' }] : []
+  })
+}
+
 export function moduleDate(d: Docs, module: OverviewModule): string | undefined {
   if (module === 'gap') return undefined
   const doc = d[module]
@@ -153,6 +175,41 @@ export type BlockState = {
   date: string | undefined
   // Modules to buy for a current block: missing or no longer fresh.
   due: OverviewModule[]
+}
+
+// ---------------------------------------------------------------------------
+// The state a card shows. Today it is derived here from the saved modules and
+// the orders of this page view. Once the profile reports ready, running, failed
+// and missing per module, only `cardStatus` reads that answer instead.
+export type Run = {
+  module: OverviewModule
+  rival?: string | undefined
+  at: number
+  // Set once the order failed or did not arrive in time.
+  reason?: 'timeout' | 'order' | undefined
+}
+// An order counts as running for ten minutes at most.
+export const runLimit = 600000
+export type CardStatus = {
+  state: 'ready' | 'stale' | 'running' | 'failed' | 'missing'
+  date: string | undefined
+  due: OverviewModule[]
+  since?: number | undefined
+  reason?: Run['reason']
+}
+export const runKey = (run: { module: string; rival?: string | undefined }) =>
+  run.module + (run.rival ? ':' + run.rival : '')
+export function cardStatus(
+  state: Pick<BlockState, 'state' | 'date' | 'due'>,
+  runs: readonly Run[],
+  now: number,
+): CardStatus {
+  const mine = runs.filter((r) => state.due.includes(r.module))
+  const open = mine.filter((r) => !r.reason && now - r.at < runLimit)
+  if (open.length) return { ...state, state: 'running', since: Math.min(...open.map((r) => r.at)) }
+  const failed = mine.find((r) => r.reason || now - r.at >= runLimit)
+  if (failed) return { ...state, state: 'failed', reason: failed.reason ?? 'timeout' }
+  return { ...state, state: state.state === 'fresh' ? 'ready' : state.state }
 }
 export function blockState(d: Docs, block: Block, own: boolean, today: string): BlockState {
   let date: string | undefined
@@ -171,9 +228,14 @@ export function blockState(d: Docs, block: Block, own: boolean, today: string): 
 
 // ---------------------------------------------------------------------------
 // Time: the period of the head as calendar months of the monthly histories.
+// Shorter periods than two months keep the last two monthly points, a monthly
+// series cannot be cut finer. `coarse` tells the tooltip to say so.
 export function monthsBack(span: number) {
-  return Math.max(3, Math.ceil(span / 30.44) + 1)
+  return Math.max(2, Math.ceil(span / 30.44) + 1)
 }
+export const coarse = (span: number) => span < 60
+// Daily rows replace monthly ones up to this period.
+export const dailyUpTo = 90
 export function withinMonths<T>(rows: readonly T[], day: (row: T) => string, months: number) {
   return rows.slice(-months).filter((row) => !!day(row))
 }
@@ -187,21 +249,29 @@ export type Kpi = {
   series: Series
   delta: number | null
   block: Block
+  // Days or months: the finest series the profile holds for the period.
+  grain: 'day' | 'month'
 }
 const changeOf = (series: Series) => {
   const known = series.filter((p): p is { day: string; value: number } => p.value !== null)
   if (known.length < 2) return null
   return known.at(-1)!.value - known[0]!.value
 }
-export function kpis(d: Docs, months: number): Kpi[] {
+export function kpis(d: Docs, span: number): Kpi[] {
+  const months = monthsBack(span)
   const totals = totalsRow(d)?.organic
   const history = withinMonths(historyRows(d), (r) => r.month, months)
   const links = linkSummary(d)
+  const days = span <= dailyUpTo ? withinDays(linkDayRows(d), span) : []
+  const daily = days.length > 1
   const linkHistory = withinMonths(linkHistoryRows(d), (r) => r.date, months)
   const hist = (pick: (s: DomainSegment | undefined) => number | undefined): Series =>
     history.map((row) => ({ day: row.month, value: pick(row.organic) ?? null }))
-  const linkSeries = (pick: (r: (typeof linkHistory)[number]) => number | undefined): Series =>
-    linkHistory.map((row) => ({ day: row.date.slice(0, 8) + '01', value: pick(row) ?? null }))
+  type LinkRow = { date: string; rank?: number | undefined; domains?: number | undefined; links: number }
+  const linkSeries = (pick: (r: LinkRow) => number | undefined): Series =>
+    daily
+      ? days.map((row) => ({ day: row.date, value: pick(row) ?? null }))
+      : linkHistory.map((row) => ({ day: row.date.slice(0, 8) + '01', value: pick(row) ?? null }))
   const make = (
     key: Kpi['key'],
     block: Block,
@@ -213,6 +283,7 @@ export function kpis(d: Docs, months: number): Kpi[] {
     value: value ?? series.at(-1)?.value ?? null,
     series,
     delta: changeOf(series),
+    grain: block === 'links' && daily ? 'day' : 'month',
   })
   return [
     make(
@@ -490,23 +561,63 @@ export const pushing: readonly SerpType[] = [
   'answer_box',
   'discussions_and_forums',
 ]
+// Typical share of clicks an element above the organic results takes away. Coarse
+// averages from public click studies, used to weigh the elements against each
+// other, never as a measurement of this domain.
+export const clickLoss: Partial<Record<SerpType, number>> = {
+  ai_overview: 0.3,
+  answer_box: 0.3,
+  featured_snippet: 0.2,
+  local_pack: 0.2,
+  shopping: 0.15,
+  popular_products: 0.1,
+  top_stories: 0.08,
+  people_also_ask: 0.05,
+  video: 0.05,
+  short_videos: 0.05,
+  images: 0.04,
+  discussions_and_forums: 0.04,
+}
+// Visits of the top 10 keywords whose result page carries such elements, and the
+// visits they probably take away. Several elements on one page add up the way
+// independent losses do: 1 − (1 − a)(1 − b).
 export function trafficAtRisk(rows: Ranked[]) {
   const top = rows.filter((r) => r.position <= 10)
   const total = top.reduce((s, r) => s + (r.traffic ?? 0), 0)
-  const affected = top.filter((r) => r.serpTypes.some((t) => pushing.includes(t)))
-  const risk = affected.reduce((s, r) => s + (r.traffic ?? 0), 0)
+  const loss = (r: Ranked) => 1 - r.serpTypes.reduce((keep, t) => keep * (1 - (clickLoss[t] ?? 0)), 1)
+  const affected = top
+    .filter((r) => r.serpTypes.some((t) => pushing.includes(t)))
+    .map((r) => ({ ...r, loss: loss(r), lost: (r.traffic ?? 0) * loss(r) }))
+  const exposed = affected.reduce((s, r) => s + (r.traffic ?? 0), 0)
+  const lost = affected.reduce((s, r) => s + r.lost, 0)
   const byType = pushing
     .map((type) => {
       const hit = affected.filter((r) => r.serpTypes.includes(type))
-      return { type, keywords: hit.length, traffic: hit.reduce((s, r) => s + (r.traffic ?? 0), 0) }
+      // Each page's loss is split across its elements by their weight.
+      const share = (r: (typeof affected)[number]) => {
+        const sum = r.serpTypes.reduce((s, t) => s + (clickLoss[t] ?? 0), 0)
+        return sum ? (clickLoss[type] ?? 0) / sum : 0
+      }
+      return {
+        type,
+        keywords: hit.length,
+        traffic: hit.reduce((s, r) => s + (r.traffic ?? 0), 0),
+        lost: hit.reduce((s, r) => s + r.lost * share(r), 0),
+        weight: clickLoss[type] ?? 0,
+      }
     })
     .filter((t) => t.keywords > 0)
-    .sort((a, b) => b.traffic - a.traffic || b.keywords - a.keywords)
+    .sort((a, b) => b.lost - a.lost || b.keywords - a.keywords)
   return {
-    share: total ? risk / total : null,
-    traffic: risk,
+    total,
+    exposed,
+    lost,
+    // Share of the top 10 visits the elements probably take away.
+    share: total ? lost / total : null,
+    exposedShare: total ? exposed / total : null,
+    keywords: affected.length,
     byType,
-    keywords: [...affected].sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0)),
+    rows: [...affected].sort((a, b) => b.lost - a.lost),
   }
 }
 
@@ -697,17 +808,64 @@ export function sharedTop10(s: DomainSegment | undefined) {
 // Hosts of competitors: platforms never count.
 export const sameSite = (a: string, b: string) => belongsTo(a, b) || belongsTo(b, a)
 
-// Days in the observation history of each block over the shown months.
-export function standDays(observations: ProfileObservation[], domain: string) {
-  const out = new Map<Block, { day: string; at: number; cost: number | null; own: boolean }[]>()
-  for (const o of observations) {
-    if (o.domain !== domain) continue
-    const block = blockOf(o.module === 'ranked' ? 'ranked' : o.module)
-    if (!block) continue
-    out.set(block, [
-      ...(out.get(block) ?? []),
-      { day: o.day, at: o.fetchedAt, cost: o.costCents, own: o.own },
-    ])
+// The compared domains. The pool of the competitor analysis is the one source:
+// for the own website its confirmed hosts, otherwise the strongest organic
+// competitors the pool does not hide. Once the profile names the comparison
+// itself, only this function reads it.
+export const fieldSize = 7
+export function comparedHosts(
+  rivals: readonly string[],
+  stateOf: (host: string) => 'confirmed' | 'suggested' | 'hidden' | undefined,
+  confirmed: readonly string[],
+  own: boolean,
+) {
+  const shown = rivals.filter((r) => stateOf(r) !== 'hidden')
+  if (own && confirmed.length) {
+    const first = shown.filter((r) => stateOf(r) === 'confirmed')
+    const rest = confirmed.filter((h) => !first.some((r) => sameSite(r, h)))
+    return [...first, ...rest].slice(0, fieldSize)
   }
-  return out
+  return shown.slice(0, fieldSize)
+}
+
+// ---------------------------------------------------------------------------
+// Full lists: 20 rows a page, sorted by one column and filtered by text. The
+// profile delivers whole modules today, so the page is cut here. Paged answers
+// of the profile replace the body of `listPage` alone.
+export const pageSize = 20
+export type ListQuery = {
+  page?: number | undefined
+  sort?: string | undefined
+  filter?: string | undefined
+}
+export function listPage<T>(
+  rows: readonly T[],
+  query: ListQuery,
+  sorts: Record<string, (row: T) => number | string>,
+  text: (row: T) => string,
+  fallback: string,
+) {
+  const wanted = query.sort?.replace(/^-/, '')
+  const column = wanted && sorts[wanted] ? wanted : fallback.replace(/^-/, '')
+  const descending = wanted && sorts[wanted] ? query.sort!.startsWith('-') : fallback.startsWith('-')
+  const needle = query.filter?.trim().toLowerCase()
+  const kept = needle ? rows.filter((r) => text(r).toLowerCase().includes(needle)) : [...rows]
+  const pick = sorts[column]
+  if (pick)
+    kept.sort((a, b) => {
+      const x = pick(a)
+      const y = pick(b)
+      const order =
+        typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+      return descending ? -order : order
+    })
+  const pages = Math.max(1, Math.ceil(kept.length / pageSize))
+  const page = Math.min(pages, Math.max(1, query.page ?? 1))
+  return {
+    rows: kept.slice((page - 1) * pageSize, page * pageSize),
+    total: kept.length,
+    page,
+    column,
+    descending,
+  }
 }

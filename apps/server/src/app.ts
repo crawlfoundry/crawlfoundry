@@ -41,8 +41,10 @@ import { connectTestRoutes } from './routes/connect-test.ts'
 import type { ConnectTest } from '@crawlfoundry/core'
 import { settingsRoutes } from './routes/settings.ts'
 import { mailRoutes } from './routes/mail.ts'
+import { supportRoutes } from './routes/support.ts'
 import { automationRoutes } from './routes/automation.ts'
 import { mailKey } from '@crawlfoundry/core/mail'
+import { supportRecipient } from '@crawlfoundry/core/support'
 import {
   installationMeter,
   installationVisibility,
@@ -71,6 +73,8 @@ export type ServerOptions = {
   connectTest?: ConnectTest
   providers?: ProviderOptions
   connectionKey?: Buffer
+  // The operator's address for problem reports. Without it reporting is off.
+  supportAddress?: string
   events?: { interval?: number; listen?: boolean }
   // The crawler's fetch service for audit image previews. Without it previews are unavailable.
   imagePreview?: FetchPage
@@ -331,6 +335,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', sourceRoutes(services, sources))
   app.route('/', googleRoutes(services, google))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
+  app.route('/', supportRoutes(services, origin, supportRecipient(options.supportAddress)))
   app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub)))
   app.route(
     '/',

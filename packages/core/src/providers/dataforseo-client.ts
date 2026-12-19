@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { MarketSupplier } from './market-supplier.ts'
 import { transportFor, type Transport } from './provider-http.ts'
@@ -35,11 +36,16 @@ const account = z.object({
 })
 const reply = z.object({ ...free, tasks: z.tuple([z.object({ ...free, result: z.tuple([account]) })]) })
 
+// Why the account check refuses a purchase. balance: the prepaid supplier balance
+// is below the maximum. rates: the supplier rate card differs from the catalogue.
+// tariff: the operator did not enable the area. account: the supplier refuses the
+// login or suspended the account. busy: the check stayed throttled or unanswered.
+export type Refusal = 'balance' | 'rates' | 'tariff' | 'account' | 'busy'
+
 // Inspect only the subscribed product. Optional paid modifiers are never requested.
 // No account details or balance are returned, logged or cached.
-function covers(raw: string, kind: ProductKey, maximumUsd: string) {
+function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | null {
   const { money, price } = reply.parse(invoiceJson(raw)).tasks[0].result[0]
-  if (units(money.balance) < units(DecimalAmount.parse(maximumUsd))) return false
   const { metadata, baseUsd, rowUsd } = products[kind]
   const api = z.record(z.string(), z.unknown()).parse(price[metadata.api])
   const live = z.object({ live: rateList })
@@ -48,18 +54,65 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string) {
   ).priority_normal
   const matches = (name: string, value: string) =>
     rates.some((r) => r.cost_type === name && units(r.cost) === units(value))
-  if (!matches('per_request', baseUsd)) return false
-  if (rowUsd !== null) return rates.length === 2 && matches('per_result', rowUsd)
-  const read = z.object({ advanced: rateList }).parse(api.task_get).advanced.priority_normal
-  return (
-    rates.length === 1 &&
-    read.length === 1 &&
-    read[0]?.cost_type === 'per_request' &&
-    units(read[0].cost) === 0n
-  )
+  if (!matches('per_request', baseUsd)) return 'rates'
+  if (rowUsd !== null) {
+    if (rates.length !== 2 || !matches('per_result', rowUsd)) return 'rates'
+  } else {
+    const read = z.object({ advanced: rateList }).parse(api.task_get).advanced.priority_normal
+    if (
+      rates.length !== 1 ||
+      read.length !== 1 ||
+      read[0]?.cost_type !== 'per_request' ||
+      units(read[0].cost) !== 0n
+    )
+      return 'rates'
+  }
+  return units(money.balance) < units(DecimalAmount.parse(maximumUsd)) ? 'balance' : null
 }
 
-const busy = z.object({ status_code: z.union([z.literal(40202), z.literal(50000), z.literal(50301)]) })
+// Status codes of the supplier, at the top or on the task. 20000 is success.
+// Payment codes end the order as a short balance, login and suspension codes as
+// a refused account. Every other code, such as the rate limit 40202, a parallel
+// limit or an outage, counts as a busy check that is tried again.
+const statuses = z
+  .object({
+    status_code: z.int(),
+    tasks: z.array(z.object({ status_code: z.int() }).loose()).nullish(),
+  })
+  .loose()
+function statusOf(raw: string): 'ok' | 'throttled' | Refusal {
+  const value = statuses.safeParse(JSON.parse(raw) as unknown).data
+  // An answer without a status is unreadable, asking again would not help.
+  if (!value) return 'busy'
+  const codes = [value.status_code, ...(value.tasks ?? []).map((t) => t.status_code)]
+  const failed = codes.find((code) => code !== 20000)
+  if (failed === undefined) return 'ok'
+  if (failed === 40200 || failed === 40210) return 'balance'
+  if (failed === 40201 || (failed >= 40100 && failed < 40200)) return 'account'
+  return 'throttled'
+}
+
+// The supplier allows six account checks per minute and login. A burst of
+// parts shares this budget per process: real checks wait for a free slot,
+// a throttled answer waits and asks again. Only call times are kept.
+export const accountPace = {
+  perMinute: 5,
+  retries: [10000, 20000],
+  sleep: (ms: number) => new Promise<void>((done) => setTimeout(done, ms)),
+}
+const recent = new Map<string, number[]>()
+async function slot(key: string) {
+  for (;;) {
+    const now = Date.now()
+    const times = (recent.get(key) ?? []).filter((t) => t > now - 60000)
+    if (times.length < accountPace.perMinute) {
+      times.push(now)
+      recent.set(key, times)
+      return
+    }
+    await accountPace.sleep(Math.max(50, (times[0] ?? now) + 60000 - now + 50))
+  }
+}
 
 type Authorize = () => Promise<boolean>
 const isDiscovery = (kind: ProductKey): kind is DiscoveryProduct =>
@@ -70,6 +123,7 @@ const isDiscovery = (kind: ProductKey): kind is DiscoveryProduct =>
 export function dataAccount(config: MarketSupplier, override?: Transport) {
   const settings = config.dataforseo
   if (!settings || !validNative(config)) throw new Error('Invalid direct account')
+  const pace = createHash('sha256').update(settings.login).digest('hex')
   const authorization =
     'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
   const connect = (authorize: Authorize): Transport => {
@@ -88,24 +142,34 @@ export function dataAccount(config: MarketSupplier, override?: Transport) {
     maximumUsd: string,
     authorize: Authorize,
     canPreview = authorize,
-  ): Promise<Transport | null | 'retry'> {
+  ): Promise<Transport | Refusal> {
     const product = products[kind]
-    if (!product || !entitled(kind)) return null
-    // An account check that gets no answer, such as a rate limit during a burst of
-    // parts, is retried later. An ambiguous tariff or a short balance ends the order.
-    let raw: string
-    try {
-      raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
-    } catch {
-      return 'retry'
+    if (!product || !entitled(kind)) return 'tariff'
+    // A check without an answer, such as a rate limit during a burst of parts,
+    // waits and asks again. An ambiguous tariff or a short balance ends the order.
+    let refusal: Refusal | null = 'busy'
+    for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
+      if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
+      if (!override) await slot(pace)
+      let raw: string
+      try {
+        raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+      } catch {
+        // Without the permission to look, such as after the day changed, stop.
+        if (!(await canPreview())) return 'busy'
+        continue
+      }
+      try {
+        const status = statusOf(raw)
+        if (status === 'throttled') continue
+        if (status !== 'ok') return status
+        refusal = covers(raw, kind, maximumUsd)
+      } catch {
+        refusal = 'rates'
+      }
+      break
     }
-    // The supplier answers a rate limit or an outage with its own status code in the body.
-    try {
-      if (busy.safeParse(JSON.parse(raw) as unknown).success) return 'retry'
-      if (!covers(raw, kind, maximumUsd)) return null
-    } catch {
-      return null
-    }
+    if (refusal) return refusal
     const submit = connect(authorize)
     let used = false
     return async (request) => {

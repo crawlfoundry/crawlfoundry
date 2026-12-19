@@ -66,7 +66,11 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
           }
         },
         retry: false,
-        gcTime: 0,
+        // The key names the stored report (its fetch time and the website revisions),
+        // so its figures never change. Switching periods back and forth reads them
+        // from memory for an hour. Signing out clears the whole cache.
+        staleTime: Infinity,
+        gcTime: 60 * 60_000,
         // Any change on the website reads its stored report again. The figures of the
         // same report stay in place meanwhile, without a blink or a loading mark.
         placeholderData: (previous: PeriodResult | undefined) =>

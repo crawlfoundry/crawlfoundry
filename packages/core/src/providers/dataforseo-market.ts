@@ -16,7 +16,7 @@ import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
 import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
 import { usdCostCents } from '../pricing.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
-import { dataAccount } from './dataforseo-client.ts'
+import { dataAccount, type Refusal } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import { readMarketValues } from './dataforseo-market-values.ts'
 import { units } from '../amount.ts'
@@ -44,7 +44,9 @@ const envelope = z.object({
 
 type Evidence = { externalUsd: string; chargedCents: number; taskId: string }
 // Why an order failed, a short code stored with it (jobs.market_order.failure).
-export type MarketFailure = 'unfunded' | 'rejected' | 'unreadable' | 'oversized' | 'late' | 'tariff'
+// unfunded only remains on orders closed before the account check named its reason.
+export type MarketFailure =
+  'unfunded' | 'rejected' | 'unreadable' | 'oversized' | 'late' | 'tariff' | Refusal
 type Outcome =
   | { state: 'pending' }
   | { state: 'failed'; reason: MarketFailure }
@@ -202,11 +204,12 @@ export async function nativeMarket(
     }
     const current = () => Date.now() < config.validUntil && new Date().toISOString().slice(0, 10) === day
     const allowed = async () => current() && (await authorize())
-    const submit =
-      plan.pricing &&
-      (await client.prepare(kind, plan.pricing.externalUsd, allowed, () => Promise.resolve(current())))
-    if (submit === 'retry') return pending
-    if (!submit) return { state: 'failed', reason: 'unfunded' }
+    if (!plan.pricing) return { state: 'failed', reason: 'tariff' }
+    const submit = await client.prepare(kind, plan.pricing.externalUsd, allowed, () =>
+      Promise.resolve(current()),
+    )
+    // Nothing was sent. The order closes with the reason of the account check.
+    if (typeof submit !== 'function') return { state: 'failed', reason: submit }
     const raw = await submit({ url: apiRoot + path, method: 'POST', ...asJson([body]) })
     const data = envelope.parse(invoiceJson(raw))
     const [item] = data.tasks

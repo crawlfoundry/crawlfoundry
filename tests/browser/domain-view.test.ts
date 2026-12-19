@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedProfiles } from './domain-view-seed.ts'
 
-const shots = '.agent-work/staging/domain-overview-build/shots/'
+const shots = '.agent-work/staging/domain-overview-build/shots-r3/'
 const rivals = [
   'gartenwelt.example',
   'rosenhof.example',
@@ -30,7 +31,7 @@ const all = {
   linkHistory: 1,
 }
 
-await test('domain overview: tabs as addresses, own and foreign domains, stale and missing blocks with prices', async () => {
+await test('domain overview: tabs as addresses, full lists, steady switchers, own fetch before the full view, card states', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, visible } = p
   await mkdir(shots, { recursive: true })
@@ -73,6 +74,9 @@ await test('domain overview: tabs as addresses, own and foreign domains, stale a
     const box = await title.boundingBox()
     assert.ok(box && box.width > 40, 'the head shows its title')
   }
+  const card = (title: string) =>
+    page.locator('.dv-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+  const height = async (title: string) => Math.round((await card(title).boundingBox())?.height ?? 0)
   const theme = (dark: boolean) =>
     page.evaluate((d) => (document.documentElement.dataset.theme = d ? 'dark' : 'light'), dark)
 
@@ -87,7 +91,7 @@ await test('domain overview: tabs as addresses, own and foreign domains, stale a
   let head: number | undefined
   for (const [name, query] of tabs) {
     await open(query)
-    await visible('Datenstand')
+    await page.locator('.dv-body .dv-card').first().waitFor()
     const box = await page.locator('.page-head').boundingBox()
     assert.ok(box)
     head ??= box.height
@@ -120,8 +124,72 @@ await test('domain overview: tabs as addresses, own and foreign domains, stale a
   await page.screenshot({ path: shots + 'overview-dunkel.png', fullPage: true })
   await theme(false)
 
-  // No data status under cards, no rating capsules.
+  // No data status, no snapshot pickers, no rating capsules.
   assert.equal(await page.locator('.dv-card .badge').count(), 0)
+  assert.equal(await page.getByText('Datenstand', { exact: true }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Domain-Daten abrufen' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Backlinks öffnen' }).count(), 0)
+  // The age of the data sits in the head, schedules are an icon there.
+  await page.locator('.page-head').getByRole('button', { name: 'Domain-Zeitpläne' }).waitFor()
+
+  // Seven days: the axis keeps to the period.
+  await page.goto(site.origin + '/#/domain?site=' + ws + '&kwMarket=DE&kwLanguage=de&zeit=7')
+  await page.waitForLoadState('networkidle')
+  await page.locator('.dv-body .dv-card').first().waitFor()
+  await page.screenshot({ path: shots + 'overview-7t-hell.png', fullPage: true })
+
+  // Lists: the card shows what fits, "All" opens the full list with a pager.
+  await open('')
+  await card('Top-Keywords')
+    .getByRole('button', { name: /^Alle / })
+    .click()
+  await page.waitForURL(/rankings/)
+  const full = page.getByRole('table', { name: 'Alle rankenden Keywords' })
+  await full.waitFor()
+  assert.equal(await full.locator('tbody tr').count(), 20)
+  const pager = page.locator('nav.pager')
+  await pager.getByText(/^1 bis 20 von /).waitFor()
+  await pager.getByRole('button', { name: 'Nächste Seite' }).click()
+  await pager.getByText(/^21 bis 40 von /).waitFor()
+  assert.match(page.url(), /[?&]page=2/)
+  await page.screenshot({ path: shots + 'liste-seiten-hell.png', fullPage: true })
+  // A list without its own tab opens as a dialog, also with a pager.
+  await open('&doTab=market')
+  await card('Stärkste verweisende Domains')
+    .getByRole('button', { name: /^Alle / })
+    .click()
+  const listDialog = page.getByRole('dialog')
+  await listDialog.locator('nav.pager').waitFor()
+  assert.equal(await listDialog.locator('tbody tr').count(), 20)
+  await page.screenshot({ path: shots + 'liste-dialog-hell.png' })
+  await page.keyboard.press('Escape')
+  await listDialog.waitFor({ state: 'hidden' })
+
+  // Switchers never move the row.
+  const before = [await height('Wettbewerber'), await height('Positionierung im Feld')]
+  await page.screenshot({ path: shots + 'umschalter-vorher-hell.png', fullPage: true })
+  for (const view of ['Gewinnt gerade', 'Steht vorne', 'Gemeinsam']) {
+    await card('Wettbewerber')
+      .getByRole('radio', { name: view })
+      .or(card('Wettbewerber').getByRole('button', { name: view, exact: true }))
+      .first()
+      .click()
+    assert.deepEqual(
+      [await height('Wettbewerber'), await height('Positionierung im Feld')],
+      before,
+      view + ' keeps the height',
+    )
+    if (view === 'Gewinnt gerade')
+      await page.screenshot({ path: shots + 'umschalter-nachher-hell.png', fullPage: true })
+  }
+  // No card scrolls sideways.
+  const wide = await page.evaluate(() =>
+    [...document.querySelectorAll('.dv-card .dv-table')]
+      .filter((n) => n.scrollWidth > n.clientWidth + 1)
+      .map((n) => n.closest('.dv-card')?.querySelector('h2')?.textContent),
+  )
+  assert.deepEqual(wide, [], 'no table in a card scrolls sideways')
+  await open('')
 
   // Keywords can be chosen and handed on.
   await page
@@ -135,12 +203,12 @@ await test('domain overview: tabs as addresses, own and foreign domains, stale a
 
   // A foreign domain with complete data.
   await open('&term=' + rivals[0])
-  await visible('Datenstand')
+  await page.locator('.dv-body .dv-card').first().waitFor()
   await page.screenshot({ path: shots + 'fremd-hell.png', fullPage: true })
 
   // Partly stale: older blocks offer a fetch with price, missing ones keep their place.
-  await open('&term=blumenwiese.example')
-  await visible('Datenstand')
+  await open('&term=blumenwiese.example&doTab=market')
+  await page.locator('.dv-body .dv-card').first().waitFor()
   const fetch = page.getByRole('button', { name: /^Abrufen · / }).first()
   await fetch.waitFor()
   assert.match((await fetch.textContent()) ?? '', /\d,\d\d\s€/)
@@ -154,6 +222,53 @@ await test('domain overview: tabs as addresses, own and foreign domains, stale a
   await dialog.getByText('Höchstpreis').waitFor()
   await page.screenshot({ path: shots + 'kauf-dialog-hell.png' })
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+
+  // Parts from other areas only: the empty state names them and the first
+  // fetch costs less. An own fetch opens the full view.
+  await page.clock.install()
+  await open('&term=' + rivals[3])
+  await visible('Noch keine Marktdaten für ' + rivals[3])
+  assert.ok((await page.locator('.dv-present li').count()) >= 2)
+  await page
+    .locator('.dv-present')
+    .getByText(/^Linkprofil vom .+ aus Backlinks$/)
+    .waitFor()
+  await page.getByText(/^statt .+, weil vorhandene Teile wiederverwendet werden$/).waitFor()
+  assert.equal(await page.locator('.dv-body').count(), 0)
+  await page.screenshot({ path: shots + 'leer-teile-hell.png', fullPage: true })
+  // The supplier accepts and still works on it: nothing is charged yet.
+  const quotes = site.origin + '/api/v1/workspaces/' + ws + '/documents/quote-market'
+  await page.route(quotes, async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 })
+    const quote = MarketQuote.parse(await response.json())
+    await route.fulfill({
+      response,
+      json: { ...quote, pending: true, maximumCents: 0, documentId: null },
+    })
+  })
+  await page.getByRole('button', { name: /^Alles abrufen · / }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Kostenpflichtig abrufen · / })
+    .click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.locator('.dv-body .dv-card').first().waitFor()
+  await page.locator('.page-head').getByRole('button', { name: 'Abruf läuft' }).waitFor()
+  await page
+    .getByText(/^Läuft seit /)
+    .first()
+    .waitFor()
+  await page.unroute(quotes)
+  // Nothing arrives within ten minutes: the cards turn to failed with a retry.
+  // Only the time moves on: pending requests keep their own timers.
+  await page.clock.setSystemTime(Date.now() + 11 * 60000)
+  await page.getByText('Fehlgeschlagen', { exact: true }).first().waitFor()
+  await page
+    .getByRole('button', { name: /^Erneut versuchen · / })
+    .first()
+    .waitFor()
+  assert.equal(await page.locator('.page-head').getByRole('button', { name: 'Abruf läuft' }).count(), 0)
+  await page.screenshot({ path: shots + 'fehlgeschlagen-hell.png', fullPage: true })
 
   // Nothing saved: one card with what a fetch brings and costs.
   await open('&term=blumenhaus.example')

@@ -60,7 +60,7 @@ await test('confirm each licensed module separately and open the stored result w
     '?site=' +
     site.fixture.a +
     '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=60'
-  await page.goto(site.origin + '/#/domain' + region)
+  await page.goto(site.origin + '/#/domains' + region)
   await click('Domain-Daten abrufen')
   await dialog.getByText(/licensed\.example/).waitFor()
   await p.screens('market-consent')
@@ -71,7 +71,7 @@ await test('confirm each licensed module separately and open the stored result w
   await visible('Vom Betreiber bereitgestellt und ohne Zusatzkosten für diese Website gespeichert.')
   assert.equal(reads, 1)
   const receipt = page.url()
-  await page.goto(site.origin + '/#/domain' + region)
+  await page.goto(site.origin + '/#/domains' + region)
   await click('Domain-Daten abrufen')
   const reuse = dialog.getByRole('combobox', {
     name: 'Gespeicherte Messstände ohne erneuten Abruf öffnen',

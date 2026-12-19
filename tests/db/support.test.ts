@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { test } from 'node:test'
+import type { Principal } from '@crawlfoundry/database'
+import { mailKey, saveMailSettings } from '@crawlfoundry/core/mail'
+import { reportProblem, supportLimit } from '@crawlfoundry/core/support'
+import { setup } from '../setup.ts'
+
+const recipient = 'support@operator.example'
+const origin = 'https://app.example'
+const report = { kind: 'bug', message: 'Der Export bricht nach 10 Zeilen ab.', page: '/dashboard' }
+
+await test('a problem report reaches the operator outbox, scoped and limited per person', async () => {
+  await using t = await setup()
+  const { a, c, owner, reader, other } = t.fixture
+  const options = { recipient, origin, now: () => Date.UTC(2026, 11, 19, 9, 30) }
+  const outbox = async () =>
+    (
+      await t.admin.query<{
+        recipient: string
+        subject: string
+        text_body: string
+        reply_to: string | null
+      }>(
+        "SELECT recipient,subject,text_body,reply_to FROM app.mail_outbox WHERE purpose='message' ORDER BY created_at,id",
+      )
+    ).rows
+
+  // No recipient configured: nothing is accepted or stored.
+  assert.deepEqual(await reportProblem(t.app, owner, report, { origin }), {
+    ok: false,
+    issue: 'not_configured',
+  })
+  // A recipient without a mail server: nothing is stored either.
+  assert.deepEqual(await reportProblem(t.app, owner, report, options), {
+    ok: false,
+    issue: 'not_configured',
+  })
+  assert.equal((await outbox()).length, 0)
+
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const saved = await saveMailSettings(t.app, owner, mailKey(randomBytes(32)), {
+    version: 0,
+    host: 'smtp.operator.example',
+    port: 587,
+    security: 'starttls',
+    username: null,
+    sender: 'noreply@operator.example',
+  })
+  assert.ok(saved.ok)
+
+  // Machine credentials, foreign workspaces and forged fields are refused.
+  const api = { kind: 'api', digest: 'x', client: 'x', resource: 'x' } satisfies Principal
+  await assert.rejects(reportProblem(t.app, api, report, options), { code: 'forbidden' })
+  await assert.rejects(reportProblem(t.app, other, { ...report, workspaceId: a }, options))
+  await assert.rejects(reportProblem(t.app, owner, { ...report, workspaceId: c }, options))
+  await assert.rejects(
+    reportProblem(t.app, owner, { ...report, organizationId: 'x' }, options),
+    /invalid|unrecognized/i,
+  )
+
+  // A reader may report. Organization and workspace follow from the server scope.
+  assert.deepEqual(await reportProblem(t.app, reader, { ...report, workspaceId: a }, options), {
+    ok: true,
+  })
+  const [first] = await outbox()
+  assert.ok(first)
+  assert.equal(first.recipient, recipient)
+  assert.match(first.subject, /^Crawl Foundry · Bug · Der Export/)
+  const scope = (
+    await t.admin.query<{ domain: string; name: string }>(
+      'SELECT w.domain,o.name FROM app.workspace w JOIN app.organization o ON o.id=w.organization_id WHERE w.id=$1',
+      [a],
+    )
+  ).rows[0]
+  assert.ok(scope)
+  assert.ok(first.text_body.includes('Workspace: ' + scope.domain))
+  assert.ok(first.text_body.includes('Organisation / Organization: ' + scope.name))
+  assert.ok(first.text_body.includes('Seite / Page: /dashboard'))
+  assert.ok(first.text_body.includes('2026-12-19T09:30:00.000Z'))
+  assert.ok(first.reply_to?.includes('@'))
+  assert.doesNotMatch(first.text_body, new RegExp(reader.sessionId))
+
+  // Ten reports per person and hour, then the limit. Another person is unaffected.
+  for (let i = 1; i < supportLimit; i++)
+    assert.deepEqual(await reportProblem(t.app, reader, report, options), { ok: true })
+  await assert.rejects(reportProblem(t.app, reader, report, options), { code: 'limit_reached' })
+  assert.deepEqual(await reportProblem(t.app, owner, report, options), { ok: true })
+  const later = { ...options, now: () => Date.UTC(2026, 11, 19, 10, 1) }
+  assert.deepEqual(await reportProblem(t.app, reader, report, later), { ok: true })
+  assert.equal((await outbox()).length, supportLimit + 2)
+})

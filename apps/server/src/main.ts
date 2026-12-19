@@ -29,6 +29,7 @@ async function start() {
     auth,
     providers,
     connectionKey: connectionKey(signing, credentials.epoch),
+    ...(process.env.CF_SUPPORT_ADDRESS ? { supportAddress: process.env.CF_SUPPORT_ADDRESS } : {}),
     webRoot: resolve('web'),
     assetRoot: resolve('published'),
   })

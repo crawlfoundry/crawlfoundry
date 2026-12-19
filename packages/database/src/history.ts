@@ -294,6 +294,7 @@ export const files = [
   'domain_profile.sql',
   'domain_work.sql',
   'domain_months.sql',
+  'domain_states.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -247,7 +247,7 @@ export async function processKeywordOrder(
         Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
       ),
     )
-      .then((value) => (value === 'retry' ? null : value))
+      .then((value) => (typeof value === 'function' ? value : null))
       .catch(() => null)
     if (signal.aborted || !purchaseWindow(Date.now())) return save(null)
   }

@@ -24,6 +24,7 @@ import {
   Share,
   Table,
 } from '@crawlfoundry/ui'
+import { useProfileApi } from './domain-profile-api.ts'
 import { RequestError } from './api.ts'
 import { displayDate, usePage, type Search } from './context.ts'
 import { useCommand } from './feature-state.tsx'
@@ -31,7 +32,7 @@ import { isLimit, LimitNotice } from './backlinks-limit.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { reportNames } from './market-report-data.ts'
-import { Card, CourseCard, LinkMap, Mark, RivalsCard, ScoreCard, Status } from './backlinks-charts.tsx'
+import { Card, CourseCard, LinkMap, Mark, RivalsCard, ScoreCard } from './backlinks-charts.tsx'
 import { BacklinkList, DomainDetail, LinkDetail } from './backlinks-tables.tsx'
 import {
   authorityTone,
@@ -107,6 +108,7 @@ export function useFetch(
   have?: Saved,
 ) {
   const { client, t } = usePage()
+  const profile = useProfileApi()
   const command = useCommand('backlinks-fetch')
   // Competitors cost a history each and are only fetched when someone ticks them.
   const [off, setOff] = useState<BacklinkSource[]>(['rivals'])
@@ -205,6 +207,8 @@ export function useFetch(
     setOrigin(from)
     command.run(
       async () => {
+        // This page fetched the domain on purpose: its full view opens from now on.
+        await profile.opened({ domain: target.domain, surface: 'backlinks' })
         const quotes = await Promise.all(list.map(quote))
         const price = sum(quotes)
         const short = quotes.some((q) => q.availableCents < price)
@@ -430,8 +434,16 @@ const moduleName = (m: BacklinkModule, t: ReturnType<typeof usePage>['t']) =>
 export function dailyParts(view: BacklinkView, prices: BacklinkPrices | undefined) {
   if (view.course?.unit !== 'month' || !prices || prices.domain !== view.domain) return []
   return (prices.sources.find((s) => s.id === 'profile')?.parts ?? []).filter(
-    (p) => p.domain === view.domain && (p.module === 'linkDays' || p.module === 'linkChanges'),
+    (p) =>
+      p.domain === view.domain &&
+      (p.module === 'linkDays' || p.module === 'linkChanges') &&
+      !freshCopy(view, p.module),
   )
+}
+// A link part saved in the last seven days is reused, never offered for sale again.
+function freshCopy(view: BacklinkView, module: BacklinkModule) {
+  const saved = view.modules[module]
+  return !!saved && Date.parse(view.period.to) - Date.parse(saved) < 7 * 86400000
 }
 
 function SourcesCard({
@@ -833,17 +845,7 @@ function SignalsCard({ view }: { view: BacklinkView }) {
       <div key="spam" className="bl2-tile">
         <span className="bl2-fact-label">{t('b2SpamSignals')}</span>
         <span className="bl2-tile-value">
-          <b>{s.spam}</b>
-          <Status
-            tone={spamTone(s.spam) === 'good' ? 'good' : spamTone(s.spam)}
-            label={t(
-              spamTone(s.spam) === 'bad'
-                ? 'b2Suspicious'
-                : spamTone(s.spam) === 'warn'
-                  ? 'b2Watch'
-                  : 'b2Unremarkable',
-            )}
-          />
+          <b className={'bl2-num ' + spamTone(s.spam)}>{s.spam}</b>
         </span>
         <span className="sub">
           {s.spamLinks !== null && s.spamDomains !== null
@@ -860,10 +862,14 @@ function SignalsCard({ view }: { view: BacklinkView }) {
       <div key="follow" className="bl2-tile">
         <span className="bl2-fact-label">{t('b2FollowShare')}</span>
         <span className="bl2-tile-value">
-          <b>{percent(s.follow, s.links, locale)}</b>
-          <Status
-            tone={s.follow / s.links >= 0.6 ? 'good' : s.follow / s.links >= 0.4 ? 'warn' : 'bad'}
-          />
+          <b
+            className={
+              'bl2-num ' +
+              (s.follow / s.links >= 0.6 ? 'good' : s.follow / s.links >= 0.4 ? 'warn' : 'bad')
+            }
+          >
+            {percent(s.follow, s.links, locale)}
+          </b>
         </span>
         <span className="sub">{t('b2FollowHint', { count: number(s.follow, locale) })}</span>
       </div>,
@@ -899,12 +905,16 @@ function SignalsCard({ view }: { view: BacklinkView }) {
       <div key="ips" className="bl2-tile">
         <span className="bl2-fact-label">{t('b2Ips')}</span>
         <span className="bl2-tile-value">
-          <b>{number(s.ips, locale)}</b>
-          {s.domains ? (
-            <Status
-              tone={s.ips / s.domains >= 0.7 ? 'good' : s.ips / s.domains >= 0.4 ? 'warn' : 'bad'}
-            />
-          ) : null}
+          <b
+            className={
+              s.domains
+                ? 'bl2-num ' +
+                  (s.ips / s.domains >= 0.7 ? 'good' : s.ips / s.domains >= 0.4 ? 'warn' : 'bad')
+                : undefined
+            }
+          >
+            {number(s.ips, locale)}
+          </b>
         </span>
         <span className="sub">
           {s.subnets === null ? '' : t('b2NetsShort', { count: number(s.subnets, locale) })}
@@ -916,10 +926,14 @@ function SignalsCard({ view }: { view: BacklinkView }) {
       <div key="density" className="bl2-tile">
         <span className="bl2-fact-label">{t('b2LinksPerDomain')}</span>
         <span className="bl2-tile-value">
-          <b>{(s.links / s.domains).toLocaleString(locale, { maximumFractionDigits: 1 })}</b>
-          <Status
-            tone={s.links / s.domains <= 5 ? 'good' : s.links / s.domains <= 15 ? 'warn' : 'bad'}
-          />
+          <b
+            className={
+              'bl2-num ' +
+              (s.links / s.domains <= 5 ? 'good' : s.links / s.domains <= 15 ? 'warn' : 'bad')
+            }
+          >
+            {(s.links / s.domains).toLocaleString(locale, { maximumFractionDigits: 1 })}
+          </b>
         </span>
         <span className="sub">{t('b2DensityShort')}</span>
       </div>,
@@ -948,10 +962,9 @@ function AuthorityCard({
     <Card
       title={t('b2AuthorityTitle')}
       note={
-        <Status
-          tone={authorityTone(authority.median)}
-          label={t('b2Median', { value: authority.median })}
-        />
+        <span className={'bl2-num ' + authorityTone(authority.median)}>
+          {t('b2Median', { value: authority.median })}
+        </span>
       }
       className="bl2-authority-card"
       foot={more}
@@ -1142,8 +1155,20 @@ export function Ghost({ kind }: { kind: 'line' | 'gauge' | 'dots' | 'bars' | 'li
   )
 }
 
-function EmptyStart({ fetch, own, domain }: { fetch: Fetch; own: boolean; domain: string }) {
+function EmptyStart({
+  fetch,
+  own,
+  domain,
+  have,
+}: {
+  fetch: Fetch
+  own: boolean
+  domain: string
+  have: BacklinkView['modules']
+}) {
   const { t, locale } = usePage()
+  const days = Object.values(have).toSorted()
+  const newest = days.at(-1)
   const cards = [
     ['b3Course', 'line'],
     ['b2Strength', 'gauge'],
@@ -1174,6 +1199,11 @@ function EmptyStart({ fetch, own, domain }: { fetch: Fetch; own: boolean; domain
       <footer className="bl2-foot bl2-empty-action">
         <Icon name="wallet" />
         <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+        {newest && (
+          <span className="sub">
+            {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
+          </span>
+        )}
       </footer>
     </section>
   )
@@ -1320,7 +1350,8 @@ export function BacklinkSituation() {
     go('/backlinks', tableSearch(search, name, patch))
   const home = () => go('/backlinks', backlinkSearch(search, {}))
   const rivals = data?.rivals.filter((r) => !r.own).map((r) => r.domain) ?? []
-  const empty = data && Object.keys(data.modules).length === 0
+  // Parts other areas brought in stay a hint until this page fetched on its own.
+  const empty = data && (Object.keys(data.modules).length === 0 || data.opened === null)
   const header = (
     <PageHeader
       lead={
@@ -1441,7 +1472,16 @@ export function BacklinkSituation() {
       <div className="stack bl2">
         {header}
         <Row wide>
-          {[<EmptyStart key="start" fetch={fetch} own={target.own} domain={target.domain} />, sources]}
+          {[
+            <EmptyStart
+              key="start"
+              fetch={fetch}
+              own={target.own}
+              domain={target.domain}
+              have={data.modules}
+            />,
+            sources,
+          ]}
         </Row>
         {overlays}
       </div>
@@ -1567,19 +1607,21 @@ export function SituationSections({
     <>
       <Row wide>
         {[
-          data.course || data.totals ? <CourseCard key="course" view={data} fill={fill} /> : null,
-          data.score ? <ScoreCard key="score" score={data.score} act={act} /> : null,
+          // Both cards keep their place while the parts of a fetch arrive.
+          <CourseCard key="course" view={data} fill={fill} />,
+          <ScoreCard key="score" score={data.score} act={act} />,
         ]}
       </Row>
-      <div className={'bl2-row' + (data.map.length ? ' wide n2' : side ? ' n2' : ' n1')}>
-        {data.map.length > 0 ? <LinkMap view={data} open={setDomain} /> : <NextSteps steps={steps} />}
+      {/* The map keeps its place while referring domains arrive, the steps stay beside it. */}
+      <div className="bl2-row wide n2">
+        <LinkMap view={data} open={setDomain} />
         {side ? (
           <div className="bl2-column">
             {side}
-            {data.map.length > 0 && <NextSteps steps={steps} />}
+            <NextSteps steps={steps} />
           </div>
         ) : (
-          data.map.length > 0 && <NextSteps steps={steps} />
+          <NextSteps steps={steps} />
         )}
       </div>
       <Row>

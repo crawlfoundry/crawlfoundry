@@ -42,6 +42,14 @@ Organische Wettbewerber der eigenen Domain werden Vorschläge im Wettbewerber-Po
 - **Dashboard** zeigt eine Kachel **Domain-Profil** mit den neuesten Werten der eigenen Domain und ihrem Stand.
 - **Action Center** schlägt Arbeit aus dem Profil vor: Keywords auf Position 4 bis 10 und auf Seite 2, Top-10-Treffer, die Elemente der Suchseite nach unten drücken (gefährdeter Traffic), Treffer mit schwächerer Linkstärke als die Suchseite im Schnitt, defekte Linkziele und verweisende Domains mit einem Spam-Wert ab 60.
 
+## Modulzustände und eigene Abrufe
+
+Jedes Modul einer Domain hat genau einen Zustand: **bereit** (eine gespeicherte Kopie, auch eine Teilkopie), **läuft** (ein angenommener Auftrag innerhalb seiner Frist plus einer Worker-Lease), **fehlgeschlagen** mit Grund oder **fehlt** mit Preis. Ein offener Auftrag nach seiner Frist endet als **stalled**, ein unbestätigter Beleg als **unconfirmed**, nichts wartet endlos. Ablehnungen der Kontoprüfung des Anbieters heißen **balance**, **rates**, **tariff**, **account** und **busy**. Kontoprüfungen laufen höchstens fünfmal je Minute und werden nach einer Ratenbegrenzung wiederholt.
+
+Eine Fläche (**Domain-Übersicht**, **Backlinks**, **Wettbewerbsanalyse**, **Keyword-Recherche**) zeigt ihre volle Ansicht erst nach ihrem eigenen Abruf der Domain. Teile, die andere Flächen ins Profil gebracht haben, bleiben ein Hinweis in der Startansicht und machen den ersten Abruf günstiger. Die Keyword-Lücke vergleicht mit dem bestätigten Wettbewerber-Pool, sonst mit den selbst gewählten Domains, sonst sagt sie, dass keine gewählt ist.
+
+Listen blättern auf dem Server, standardmäßig 20 Zeilen, sortierbar nach den Zahlen ihrer Art und durchsuchbar im Schlüssel. Verläufe liefern die feinste Reihe im Zeitraum (Tag, Monat oder Abruf). Ein Zeitraum kürzer als jede Reihe liefert die letzten zwei Werte und sagt das.
+
 ## Aufbewahrung
 
 Kennzahlen und Beobachtungen bleiben 36 Monate. Rohdokumente bleiben die zehn neuesten je Modul und alles, was jünger als sechs Monate ist. Ältere Rohdokumente entfallen. Ihre Beobachtung, Kennzahlen und Listeneinträge bleiben. Ein Dokument, das noch Arbeit im Action Center belegt, bleibt ebenfalls.

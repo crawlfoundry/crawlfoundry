@@ -29,6 +29,7 @@
     "./app": "./src/app.ts",
     "./auth": "./src/auth.ts",
     "./mail": "./src/routes/mail.ts",
+    "./support": "./src/routes/support.ts",
     "./providers": "./src/routes/providers.ts",
     "./oauth": "./src/routes/oauth.ts",
     "./automation": "./src/routes/automation.ts"

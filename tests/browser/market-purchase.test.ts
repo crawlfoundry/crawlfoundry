@@ -55,7 +55,7 @@ await test('review one market module, recover a dropped receipt and reuse the re
     return route.fallback()
   })
 
-  await page.goto(site.origin + '/#/domain' + region)
+  await page.goto(site.origin + '/#/domains' + region)
   await click('Domain-Daten abrufen')
   const buy = dialog.getByRole('button', { name: /Testabruf für maximal 0,17\s*€ bestätigen/ })
   await accept('Preis prüfen')

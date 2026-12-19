@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Button, Icon, Segments, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { serpLabel } from './rankings-serp-types.ts'
@@ -22,15 +22,9 @@ import {
   type Ranked,
 } from './domain-view-data.ts'
 import { BarList, Columns, Diverge, Swatch, TimeChart } from './domain-view-charts.tsx'
-import { Card, Missing, Num, Renew, Row, Table } from './domain-view-parts.tsx'
+import { Card, Missing, Num, Renew, Row, Table, useListQuery } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
-import {
-  Distribution,
-  KeywordTable,
-  TopPages,
-  intentStyle,
-  keywordColumns,
-} from './domain-view-overview.tsx'
+import { Distribution, KeywordList, TopPages, keywordColumns } from './domain-view-overview.tsx'
 
 type Show = 'all' | 'top3' | 'top10' | 'new' | 'up' | 'down'
 const shows: Record<Show, (r: Ranked) => boolean> = {
@@ -62,7 +56,7 @@ export function RankingsTab({ shared }: { shared: Shared }) {
         <AllKeywords shared={shared} />
       </Row>
       <Row>
-        <TopPages shared={shared} span={12} limit={15} />
+        <TopPages shared={shared} span={12} full />
       </Row>
       <Row>
         <PageMoves shared={shared} span={4} />
@@ -216,6 +210,7 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
           rows={top.map((r) => ({
             key: r.phrase,
             label: <bdi>{r.phrase}</bdi>,
+            title: r.phrase,
             value: r.volume ?? 0,
             text: shared.fmt.big(r.volume),
             sub: r.cpc
@@ -251,63 +246,47 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
 }
 
 function AllKeywords({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const [show, setShow] = useState<Show>('all')
-  const [limit, setLimit] = useState(50)
+  const { t, search } = usePage()
+  const { query, set } = useListQuery('keywords')
+  const ref = useRef<HTMLDivElement>(null)
+  // Opened from the overview: the list comes into view.
+  useEffect(() => {
+    if (search.doList === 'keywords') ref.current?.scrollIntoView({ block: 'start' })
+  }, [])
   if (!shared.ranked.length)
     return <Missing shared={shared} block="rankings" title={t('dvAllKeywords')} span={12} />
-  const filtered = shared.ranked.filter(shows[show]).sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))
-  const columns = keywordColumns(shared, t, { serp: true })
-  const intentCol: Column<Ranked> = {
-    id: 'intent',
-    title: t('dvIntent'),
-    sort: (r) => r.intent ?? '',
-    display: (r) =>
-      r.intent ? (
-        <span className="dv-intent">
-          <Swatch color={intentStyle[r.intent].color} />
-          {t(intentStyle[r.intent].label)}
-        </span>
-      ) : (
-        '–'
-      ),
-  }
+  const show: Show = query.show ?? 'all'
+  const filtered = shared.ranked.filter(shows[show])
   return (
-    <Card
-      title={t('dvAllKeywords')}
-      span={12}
-      tools={
-        <>
-          <Renew shared={shared} block="rankings" />
-          <Segments
-            label={t('dvFilter')}
-            value={show}
-            change={(v) => {
-              setShow(v)
-              setLimit(50)
-            }}
-            options={(['all', 'top3', 'top10', 'new', 'up', 'down'] as const).map((s) => ({
-              value: s,
-              label: t(showLabel[s]) + ' ' + shared.fmt.int(shared.ranked.filter(shows[s]).length),
-            }))}
-          />
-        </>
-      }
-    >
-      <KeywordTable
-        shared={shared}
-        rows={filtered.slice(0, limit)}
-        caption={t('dvAllKeywords')}
-        columns={[...columns.slice(0, 5), intentCol, ...columns.slice(5)]}
-      />
-      {filtered.length > limit && (
-        <div className="dv-more">
-          <Button variant="ghost" onClick={() => setLimit((l) => l + 100)}>
-            {t('dvShowMore', { shown: shared.fmt.int(limit), total: shared.fmt.int(filtered.length) })}
-          </Button>
-        </div>
-      )}
-    </Card>
+    <div className="dv-card-anchor" ref={ref}>
+      <Card
+        title={t('dvAllKeywords')}
+        span={12}
+        tools={
+          <>
+            <Renew shared={shared} block="rankings" />
+            <Segments
+              label={t('dvFilter')}
+              value={show}
+              change={(v) => set({ doShow: v === 'all' ? undefined : v, page: undefined })}
+              options={(['all', 'top3', 'top10', 'new', 'up', 'down'] as const).map((s) => ({
+                value: s,
+                label: t(showLabel[s]) + ' ' + shared.fmt.int(shared.ranked.filter(shows[s]).length),
+              }))}
+            />
+          </>
+        }
+      >
+        <KeywordList
+          shared={shared}
+          list="keywords"
+          title={t('dvAllKeywords')}
+          rows={filtered}
+          columns={keywordColumns(shared, t, { serp: true, full: true })}
+          fallback="-traffic"
+        />
+      </Card>
+    </div>
   )
 }
 const showLabel = {
@@ -373,7 +352,11 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
       id: 'page',
       title: t('dvPage'),
       mobile: true,
-      display: (p) => <bdi className="dv-url">{p.path === '/' ? t('dvHome') : p.path}</bdi>,
+      display: (p) => (
+        <bdi className="dv-url" title={p.url}>
+          {p.path === '/' ? t('dvHome') : p.path}
+        </bdi>
+      ),
     },
     {
       id: 'swing',

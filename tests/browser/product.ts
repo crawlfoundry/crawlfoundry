@@ -13,7 +13,12 @@ export async function product(
   autocomplete?: AutocompleteConfig,
   demo: Pick<
     NonNullable<Parameters<typeof local>[0]>,
-    'simulatePayments' | 'marketLibrary' | 'marketGateway' | 'marketPurchases' | 'simulateKeywords'
+    | 'simulatePayments'
+    | 'marketLibrary'
+    | 'marketGateway'
+    | 'marketPurchases'
+    | 'simulateKeywords'
+    | 'supportAddress'
   > = {},
 ) {
   const handles = new AsyncDisposableStack()

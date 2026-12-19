@@ -351,6 +351,7 @@ circle.dv-dot {
   list-style: none;
 }
 .dv-bars li {
+  min-height: 1.6rem;
   display: grid;
   grid-template-columns: minmax(0, 11rem) minmax(40px, 1fr) auto minmax(3.2rem, auto);
   align-items: center;
@@ -428,19 +429,6 @@ circle.dv-dot {
   flex: 1;
   border-radius: 4px 4px 0 0;
   background: var(--viz-neutral-soft);
-}
-.dv-stand-mark {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  margin: -3px 0 0 -3px;
-}
-.dv-stand-mark span {
-  display: block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--viz-info);
 }
 .dv-axis-note {
   display: flex;
@@ -578,10 +566,16 @@ circle.dv-dot {
   font-weight: 560;
 }
 
-/* Tables inside cards. */
+/* Tables inside cards never scroll sideways: long keywords and addresses end
+   in an ellipsis and show in full in their tooltip. */
 .dv-table {
   margin: 0 calc(-1 * var(--pad));
-  overflow-x: auto;
+  overflow: hidden;
+}
+.dv-table td:has(> .dv-kw),
+.dv-table td:has(> .dv-url) {
+  width: 100%;
+  max-width: 0;
 }
 .dv-table table {
   width: 100%;
@@ -595,6 +589,10 @@ circle.dv-dot {
 }
 .dv-table th:has(.check-control) {
   width: 1%;
+}
+.dv-table th,
+.dv-table th .btn {
+  vertical-align: middle;
 }
 .dv-table td {
   height: 42px;
@@ -617,13 +615,24 @@ circle.dv-dot {
   padding-inline-end: var(--pad);
 }
 .dv-kw {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 22rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dv-kw > bdi,
+.dv-kw > .btn {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dv-kw > .btn {
+  display: block;
+  max-width: 100%;
 }
 .dv-mark {
   color: var(--viz-domain-2);
@@ -637,7 +646,7 @@ circle.dv-dot {
 }
 .dv-url {
   display: inline-block;
-  max-width: 20rem;
+  max-width: 100%;
   overflow: hidden;
   color: inherit;
   text-overflow: ellipsis;
@@ -666,11 +675,6 @@ a.dv-url:hover {
   width: 16px;
   height: 16px;
 }
-.dv-more {
-  display: flex;
-  justify-content: center;
-}
-
 /* A block without data keeps the height of its row. */
 .dv-missing .dv-card-body {
   justify-content: space-between;
@@ -715,68 +719,6 @@ a.dv-url:hover {
 }
 .dv-loading {
   min-height: 60vh;
-}
-
-/* The data status at the end of the page. */
-.dv-stands {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 4px 2px 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
-}
-.dv-stands-title {
-  margin: 0;
-  color: var(--sub);
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-.dv-stands ul {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.dv-stands li {
-  display: grid;
-  grid-template-columns: 10px 12rem minmax(0, 1fr) 7rem 10rem;
-  align-items: center;
-  gap: 12px;
-  font-size: 0.84rem;
-}
-.dv-state {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--viz-unknown);
-}
-.dv-state.fresh {
-  background: var(--viz-good);
-}
-.dv-state.stale {
-  background: var(--viz-warn);
-}
-.dv-stand-line {
-  position: relative;
-  height: 12px;
-  border-bottom: 1px solid var(--line);
-}
-.dv-stand-day {
-  color: var(--sub);
-  font-variant-numeric: tabular-nums;
-}
-.dv-stand-action {
-  text-align: end;
-}
-.dv-stand-action .dv-num {
-  font-weight: 520;
-  color: var(--sub);
-}
-.dv-stands > p {
-  margin: 0;
-  font-size: 0.8rem;
 }
 
 /* Dialogs. */
@@ -844,27 +786,192 @@ a.dv-url:hover {
   justify-content: flex-end;
   margin-top: auto;
 }
-.dv-stands ul {
-  grid-template-columns: minmax(0, 1fr);
+.dv-bars-empty {
+  visibility: hidden;
 }
-@media (max-width: 700px) {
-  /* Narrow screens drop the timeline and keep name, day and action. */
-  .dv-stands li {
-    grid-template-columns: 10px minmax(0, 1fr) auto;
-    row-gap: 2px;
-  }
-  .dv-stand-line {
-    display: none;
-  }
-  .dv-stand-action {
-    grid-column: 2 / -1;
-    text-align: start;
-  }
-}
-.dv-sources {
+.dv-bars-note {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 12px 2px 8px;
-  border-top: 1px solid var(--line);
+  place-items: center;
+  min-height: calc(6 * 1.6rem + 5 * 7px);
+  margin: 0;
+}
+
+/* A table that shows as many rows as fit beside its neighbour. */
+.dv-fit {
+  flex: 1 1 0;
+  min-height: 14rem;
+  overflow: hidden;
+  contain: size;
+}
+@media (max-width: 1100px) {
+  .dv-fit {
+    contain: none;
+    min-height: 0;
+  }
+}
+.dv-card-anchor {
+  display: grid;
+  grid-column: 1 / -1;
+  scroll-margin-top: var(--gap);
+}
+.dv-chart-room {
+  display: grid;
+  place-items: center;
+  min-height: 190px;
+}
+.dv-cell-spark {
+  display: inline-block;
+  width: 4.5rem;
+}
+
+/* States of a card: running, failed, missing. */
+.dv-state-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+.dv-state-text svg {
+  width: 15px;
+  height: 15px;
+}
+.dv-state-text.bad,
+.dv-renew.bad {
+  color: var(--viz-bad-text);
+}
+.dv-stand {
+  align-self: center;
+  color: var(--sub);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+/* "All 120 ›" below a card and the full lists. */
+.dv-card-foot .dv-all {
+  font-size: 0.84rem;
+}
+.dv-all svg {
+  width: 14px;
+  height: 14px;
+}
+.dv-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.dv-list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.dv-list-tools > .field {
+  width: min(22rem, 100%);
+}
+.dv-list-dialog {
+  min-width: 0;
+}
+.dv-list-dialog .dv-table {
+  margin: 0;
+}
+dialog:has(.dv-list-dialog) {
+  width: min(72rem, calc(100vw - 2 * var(--gap)));
+  max-width: none;
+}
+
+/* The comparison: a check per competitor and the dialog to edit it. */
+.dv-compare.on {
+  color: var(--viz-good-text);
+}
+.dv-edit-compare {
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+.dv-compare-dialog {
+  display: grid;
+  gap: 10px;
+  min-width: min(34rem, 80vw);
+}
+.dv-compare-dialog > p {
+  margin: 0;
+}
+.dv-compare-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dv-compare-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+.dv-compare-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-compare-name.on svg {
+  width: 15px;
+  height: 15px;
+  color: var(--viz-good-text);
+}
+.dv-axis-note.off {
+  visibility: hidden;
+}
+.dv-swing {
+  display: inline-block;
+}
+.dv-risk-exposed {
+  margin: 0;
+}
+
+/* The empty state before the first own fetch. */
+.dv-present {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.88rem;
+}
+.dv-present li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dv-present svg {
+  width: 15px;
+  height: 15px;
+  color: var(--viz-good-text);
+}
+.dv-empty-buy {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+.dv-tip small {
+  display: block;
+  max-width: 16rem;
+  color: var(--sub);
+  font-size: 0.74rem;
+  white-space: normal;
+}
+/* Two lines at most and always their height, so switching views keeps the head. */
+.dv-th-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 2.4em;
+  overflow: hidden;
+  max-width: 9rem;
+  line-height: 1.2;
+  white-space: normal;
+  vertical-align: middle;
 }

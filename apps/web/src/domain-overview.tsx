@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Dialog, Field, Notice, PageHeader, Select } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Icon, Notice, PageHeader, Select } from '@crawlfoundry/ui'
 import { LoadProblem } from './evidence.tsx'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import type { Settings } from '@crawlfoundry/contracts/settings'
@@ -10,13 +10,15 @@ import { useSiteOptions } from './site-options.ts'
 import { regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
 import { useShared, type Shared } from './domain-view-model.ts'
+import { partSource } from './domain-view-data.ts'
 import { BuyDialog } from './domain-view-buy.tsx'
 import { Measured, OpportunitiesTab, OverviewTab } from './domain-view-overview.tsx'
-import { Row } from './domain-view-parts.tsx'
-import { Sources } from './domain-view-sources.tsx'
+import { Row, blockLabel } from './domain-view-parts.tsx'
+import { MarketSeriesPanel } from './market-series.tsx'
+import { formatDay } from './analytics-labels.ts'
 import { RankingsTab } from './domain-view-rankings.tsx'
 import { MarketTab } from './domain-view-market.tsx'
-import { HistoryTab, Stands } from './domain-view-history.tsx'
+import { HistoryTab } from './domain-view-history.tsx'
 import { Ghost } from './domain-view-charts.tsx'
 
 // The domain overview: one domain in one market from the domain profile, own
@@ -141,8 +143,15 @@ function View({ settings }: { settings: Settings }) {
       doTab: search.doTab,
     })
   }
-  const empty =
-    !shared.loading && !shared.failed && Object.values(shared.states).every((s) => s.state === 'missing')
+  // Until the domain overview fetched this domain itself, parts from other
+  // areas never open a half view.
+  const empty = !shared.loading && !shared.failed && !shared.fetched
+  // Day and month only, so the head keeps every tab in its row.
+  const stand =
+    shared.stand &&
+    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
+      Date.parse(shared.stand),
+    )
   return (
     <div className="stack dv">
       <PageHeader
@@ -172,13 +181,19 @@ function View({ settings }: { settings: Settings }) {
             >
               <bdi>{target}</bdi>
             </Button>
-            {/* The empty state carries its own fetch button. */}
-            {!empty && shared.canBuy && (shared.busy || shared.due.length > 0) && (
+            <MarketSeriesPanel domain={target} market={market} compact />
+            {/* The empty state carries its own fetch button. The age of the
+                data lives in the tooltip of this one button. */}
+            {!empty && (shared.busy || (shared.canBuy && shared.due.length > 0)) && (
               <Button
                 variant="primary"
                 icon={shared.busy ? 'loading' : 'refresh'}
                 disabled={shared.busy}
-                title={t('dvRefreshInfo')}
+                title={
+                  shared.busy
+                    ? t('dvRunningInfo')
+                    : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
+                }
                 aria-label={
                   shared.busy ? t('dvRunning') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
                 }
@@ -187,6 +202,11 @@ function View({ settings }: { settings: Settings }) {
                 {/* The price alone keeps every tab and the title in the row. */}
                 {shared.busy ? t('dvRunning') : euro(shared.dueCents, locale)}
               </Button>
+            )}
+            {!empty && !shared.busy && !(shared.canBuy && shared.due.length > 0) && stand && (
+              <span className="dv-stand" title={t('dvStandCurrent')}>
+                {t('dvStand', { date: stand })}
+              </span>
             )}
           </>
         }
@@ -204,10 +224,8 @@ function View({ settings }: { settings: Settings }) {
           {tab === 'rankings' && <RankingsTab shared={shared} />}
           {tab === 'market' && <MarketTab shared={shared} />}
           {tab === 'history' && <HistoryTab shared={shared} />}
-          <Stands shared={shared} />
         </div>
       )}
-      {!shared.loading && !shared.failed && <Sources domain={target} market={market} />}
       {asking && <DomainDialog domain={target} market={market} apply={apply} close={() => ask(false)} />}
       {shared.order && (
         <BuyDialog key={shared.order.map((l) => l.module + (l.rival ?? '')).join()} shared={shared} />
@@ -216,7 +234,14 @@ function View({ settings }: { settings: Settings }) {
   )
 }
 
-// Nothing saved for this domain and market: what a first fetch brings and costs.
+const sourceLabel = {
+  competitors: 'dvFromCompetitors',
+  backlinks: 'dvFromBacklinks',
+  overview: 'dvFromOverview',
+} as const
+
+// No own fetch for this domain and market yet: what a first fetch brings, what
+// other areas already saved and what the fetch costs without those parts.
 function Empty({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
   return (
@@ -230,10 +255,29 @@ function Empty({ shared }: { shared: Shared }) {
         <Ghost heights={[30, 48, 40, 62, 55, 74, 66, 82, 70, 90, 78, 96]} wide />
         <h2>{t('dvEmptyTitle', { domain: shared.domain })}</h2>
         <p className="sub">{t('dvEmptyLead')}</p>
+        {shared.parts.length > 0 && (
+          <ul className="dv-present" aria-label={t('dvPresent')}>
+            {shared.parts.map((p) => (
+              <li key={p.block}>
+                <Icon name="check" />
+                {t('dvPresentPart', {
+                  part: t(blockLabel[p.block]),
+                  date: formatDay(p.date, locale),
+                  source: t(sourceLabel[partSource[p.block]]),
+                })}
+              </li>
+            ))}
+          </ul>
+        )}
         {shared.canBuy && shared.due.length > 0 ? (
-          <Button variant="primary" icon="download" disabled={shared.busy} onClick={shared.buyAll}>
-            {shared.busy ? t('dvRunning') : t('dvFetchAll') + ' · ' + euro(shared.dueCents, locale)}
-          </Button>
+          <div className="dv-empty-buy">
+            <Button variant="primary" icon="download" onClick={shared.buyAll}>
+              {t('dvFetchAll') + ' · ' + euro(shared.dueCents, locale)}
+            </Button>
+            {shared.fullCents > shared.dueCents && (
+              <span className="sub">{t('dvReused', { full: euro(shared.fullCents, locale) })}</span>
+            )}
+          </div>
         ) : (
           <p className="sub">{t('dvNoBuy')}</p>
         )}

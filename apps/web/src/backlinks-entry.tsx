@@ -29,7 +29,7 @@ import { useCommand } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import { Mark, Meter, OriginMarks, Status } from './backlinks-charts.tsx'
+import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import {
   Ghost,
   ReviewDialog,
@@ -394,8 +394,19 @@ function ChecksCard({
   )
 }
 
-function FirstCheck({ fetch }: { fetch: Fetch }) {
+// have: newest day of each part other areas already brought in for the website.
+function FirstCheck({
+  fetch,
+  have,
+}: {
+  fetch: Fetch
+  have?: Partial<Record<string, string>> | undefined
+}) {
   const { t, locale } = usePage()
+  const days = Object.values(have ?? {})
+    .flatMap((d) => (d ? [d] : []))
+    .toSorted()
+  const newest = days.at(-1)
   const cards = [
     ['b3Course', 'line', 'b2SrcProfile'],
     ['b2Strength', 'gauge', 'b2SrcProfile'],
@@ -427,6 +438,11 @@ function FirstCheck({ fetch }: { fetch: Fetch }) {
       <footer className="bl2-foot bl2-empty-action">
         <Icon name="wallet" />
         <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+        {newest && (
+          <span className="sub">
+            {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
+          </span>
+        )}
       </footer>
     </section>
   )
@@ -742,7 +758,6 @@ function MergedList({
         <span className="bl2-authority-line">
           <b className={'bl2-num ' + authorityTone(row.authority)}>{row.authority}</b>
           <Meter value={row.authority} tone={authorityTone(row.authority)} />
-          <Status tone={authorityTone(row.authority)} />
         </span>
       ),
     ),
@@ -969,6 +984,8 @@ export function BacklinkEntry() {
   const rivals = list?.rivals ?? []
   const hasList = !!merged.data && merged.data.overlap.merged > 0
   const pricesReady = !!(own ? ownPrices.data : prices.data) && domain === (parsed ?? domain)
+  // The own website opens its full view only after a fetch from this page.
+  const ownOpened = !!ownView.data && ownView.data.opened !== null
   return (
     <div className="stack bl2 bl3">
       {header}
@@ -985,20 +1002,19 @@ export function BacklinkEntry() {
         <Loading label={t('loading')} />
       ) : (
         <div className="bl2-row n2 bl3-pair">
-          {list.checks.length ? (
+          {list.checks.length && (ownOpened || !own) ? (
             <ChecksCard
               checks={list}
               open={(c) => situation(c.domain, c.latest ? undefined : c.date)}
               removed={refetch}
             />
           ) : (
-            <FirstCheck fetch={fetch} />
+            <FirstCheck fetch={fetch} have={own ? ownView.data?.modules : undefined} />
           )}
           <SourcesCard merged={merged.data} ownFetch={ownFetch} importFile={() => setImporting(true)} />
         </div>
       )}
-      {hasList && <MergedList merged={merged} refetch={refetch} />}
-      {ownView.data && Object.keys(ownView.data.modules).length > 0 && (
+      {ownView.data && ownOpened && Object.keys(ownView.data.modules).length > 0 && (
         <div id="bl-situation" className="stack bl3-situation">
           <SituationSections
             target={ownTarget}
@@ -1008,6 +1024,9 @@ export function BacklinkEntry() {
           />
         </div>
       )}
+      {/* The full list follows the situation: when its rows arrive during a check,
+          nothing above moves. */}
+      {hasList && <MergedList merged={merged} refetch={refetch} />}
       <ReviewDialog fetch={other} />
       <ReviewDialog fetch={ownFetch} />
       {importing && (

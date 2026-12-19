@@ -81,6 +81,18 @@ export const searchSchema = z.object({
   cpView: z.enum(['topics', 'keywords', 'duel']).optional().catch(undefined),
   // The tab of the domain overview (path).
   doTab: z.enum(['opportunities', 'rankings', 'market', 'history']).optional().catch(undefined),
+  // A full list of the domain overview, its sort column (minus: descending) and
+  // quick filter. Page and text filter use page and filter.
+  doList: z
+    .enum(['keywords', 'chances', 'pages', 'rivals', 'referrers', 'anchors', 'linkPages', 'gap'])
+    .optional()
+    .catch(undefined),
+  doSort: z
+    .string()
+    .regex(/^-?[a-z]{1,16}$/i)
+    .optional()
+    .catch(undefined),
+  doShow: z.enum(['top3', 'top10', 'new', 'up', 'down']).optional().catch(undefined),
   cpA: z.string().max(253).optional().catch(undefined),
   cpB: z.string().max(253).optional().catch(undefined),
   cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger']).optional().catch(undefined),

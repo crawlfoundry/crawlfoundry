@@ -1,24 +1,21 @@
 import { useState } from 'react'
-import { Button, Placed, Segments } from '@crawlfoundry/ui'
+import { Segments } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
-import { euro } from './order-money.tsx'
 import {
-  blockNames,
   historySeries,
   linkChangeRows,
   linkDayRows,
   linkHistoryRows,
   monthsBack,
   withinDays,
-  standDays,
   steps,
   withinMonths,
   yearOverYear,
   type HistoryPoint,
 } from './domain-view-data.ts'
 import { TimeChart, type Plot } from './domain-view-charts.tsx'
-import { Card, Legend, Missing, Num, Renew, Row, blockLabel } from './domain-view-parts.tsx'
+import { Card, Legend, Missing, Num, Renew, Row, useMonthNote } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
 import { BandsOverTime } from './domain-view-overview.tsx'
 
@@ -159,6 +156,7 @@ export function HistoryTab({ shared }: { shared: Shared }) {
 function Trend({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
   const { t } = usePage()
   const dayText = useDayText()
+  const note = useMonthNote(shared)
   const [metric, setMetric] = useState<Metric>('traffic')
   const pick: Record<
     Metric,
@@ -210,6 +208,7 @@ function Trend({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
         plots={plots}
         format={(v) => format(v)}
         dayText={dayText}
+        note={note}
         height={230}
       />
     </Card>
@@ -219,6 +218,7 @@ function Trend({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
 function Rhythm({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
   const { t } = usePage()
   const dayText = useDayText()
+  const note = useMonthNote(shared)
   const change = steps(points, (p) => p.traffic).slice(1)
   return (
     <Card title={t('dvRhythm')} info={t('dvRhythmInfo')} span={4}>
@@ -238,6 +238,7 @@ function Rhythm({ shared, points }: { shared: Shared; points: HistoryPoint[] }) 
         ]}
         format={(v) => shared.fmt.signed(v)}
         dayText={dayText}
+        note={note}
         height={230}
       />
     </Card>
@@ -262,6 +263,7 @@ function Line({
   legend?: boolean
 }) {
   const dayText = useDayText()
+  const note = useMonthNote(shared)
   const known = bars.some((b) => b.values.filter((v) => v !== null).length > 1)
   if (!known) return <Missing shared={shared} block="figures" title={title} span={4} />
   return (
@@ -282,6 +284,7 @@ function Line({
         plots={bars}
         format={format}
         dayText={dayText}
+        note={note}
         height={170}
       />
     </Card>
@@ -338,6 +341,7 @@ function YearOverYear({ shared }: { shared: Shared }) {
 function LinkRow({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const dayText = useDayText()
+  const note = useMonthNote(shared)
   const rows = withinMonths(linkHistoryRows(shared.docs), (r) => r.date, monthsBack(shared.span))
   const series = [
     {
@@ -375,6 +379,7 @@ function LinkRow({ shared }: { shared: Shared }) {
               plots={[{ key: s.key, label: s.title, color: s.color, values: s.values, area: true }]}
               format={(v) => s.format(v)}
               dayText={dayText}
+              note={note}
               height={150}
             />
           </Card>
@@ -503,86 +508,3 @@ function DailyRow({ shared }: { shared: Shared }) {
     </Row>
   )
 }
-
-// ---------------------------------------------------------------------------
-// The data status, once at the end of every tab: each block with its last
-// stand, the days it was fetched on and the price of renewing it.
-export function Stands({ shared }: { shared: Shared }) {
-  const { t, locale, site } = usePage()
-  const days = standDays(shared.observations, shared.domain)
-  const from = new Date(Date.parse(shared.today) - 480 * 86400000).toISOString().slice(0, 10)
-  const at = (day: string) =>
-    Math.max(
-      0,
-      Math.min(
-        100,
-        ((Date.parse(day) - Date.parse(from)) / (Date.parse(shared.today) - Date.parse(from))) * 100,
-      ),
-    )
-  const own = shared.own
-    ? [
-        site.indicators?.search?.current?.days.at(-1)?.date && [
-          t('dvSourceSearch'),
-          site.indicators.search.current.days.at(-1)!.date,
-        ],
-        site.indicators?.traffic?.current?.days.at(-1)?.date && [
-          t('dvSourceVisitors'),
-          site.indicators.traffic.current.days.at(-1)!.date,
-        ],
-        site.latest &&
-          site.latest.domain === site.domain &&
-          site.latest.source !== 'sample' && [
-            t('dvSourceAudit'),
-            new Date(site.latest.checkedAt).toISOString().slice(0, 10),
-          ],
-      ].filter((x): x is [string, string] => !!x)
-    : []
-  return (
-    <section className="dv-stands" aria-label={t('dvStands')}>
-      <h2 className="dv-stands-title">{t('dvStands')}</h2>
-      <ul>
-        {blockNames
-          .filter((block) => block !== 'links' || shared.groups.includes('backlinks'))
-          .map((block) => {
-            const state = shared.states[block]
-            const price = shared.priceOf(state.due)
-            return (
-              <li key={block}>
-                <span className={'dv-state ' + state.state} title={t(stateLabel[state.state])} />
-                <span className="dv-stand-name">{t(blockLabel[block])}</span>
-                <span className="dv-stand-line" aria-hidden="true">
-                  {(days.get(block) ?? []).map((d) => (
-                    <Placed key={d.at} x={at(d.day) / 100} y={1} className="dv-stand-mark">
-                      <span title={formatDay(d.day, locale)} />
-                    </Placed>
-                  ))}
-                </span>
-                <span className="dv-stand-day">
-                  {state.date ? formatDay(state.date, locale) : t('dvBuyNone')}
-                </span>
-                <span className="dv-stand-action">
-                  {state.due.length > 0 && shared.canBuy && price !== undefined ? (
-                    <Button variant="link" disabled={shared.busy} onClick={() => shared.buy(state.due)}>
-                      {t('dvFetch')} · {euro(price, locale)}
-                    </Button>
-                  ) : (
-                    <Num
-                      text={t(stateLabel[state.state])}
-                      tone={state.state === 'fresh' ? 'good' : 'neutral'}
-                    />
-                  )}
-                </span>
-              </li>
-            )
-          })}
-      </ul>
-      {own.length > 0 && (
-        <p className="sub">
-          {t('dvFreeSources')}{' '}
-          {own.map(([name, day]) => name + ' ' + formatDay(day, locale)).join(' · ')}
-        </p>
-      )}
-    </section>
-  )
-}
-const stateLabel = { fresh: 'dvStateFresh', stale: 'dvStateStale', missing: 'dvStateMissing' } as const

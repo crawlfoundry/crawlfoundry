@@ -171,10 +171,11 @@ await test('domain link imports stay separate, preserve provenance and return to
   await visible('2 von 2 Links')
   await picker.selectOption(id)
   await visible('3 von 3 Links')
+  // The domain overview reads the newest stand. Back in Backlinks the chosen
+  // link stand is still open.
   await click('Domain-Übersicht · shop.example')
-  await visible('Backlinks öffnen')
-  assert.equal(await picker.inputValue(), id)
-  await click('Backlinks öffnen')
+  await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
+  await page.goBack()
   await visible('2 von 3 aktiven Links mit Autoritätswert')
   assert.equal(await picker.inputValue(), id)
   await page.goto(opened.replace('kwLocation=Berlin', 'kwLocation=Hamburg'))

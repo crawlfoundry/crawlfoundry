@@ -42,6 +42,14 @@ Organic competitors of the own domain become suggestions in the competitor pool 
 - **Dashboard** shows a **Domain profile** tile with the newest figures of the own domain and their day.
 - **Action center** suggests work from the profile: keywords on positions 4 to 10 and on page two, top-ten results pushed down by search page elements (traffic at risk), results whose link strength lies below the search page average, broken link targets and referring domains with a spam score of 60 or more.
 
+## Module states and own fetches
+
+Every module of a domain has one state: **ready** (a saved copy, possibly partial), **running** (an accepted order within its claim deadline plus one worker lease), **failed** with a reason, or **missing** with a price. An open order past its deadline ends as failed **stalled**, an unconfirmed receipt as **unconfirmed**, so nothing waits forever. Refusals of the supplier's account check are **balance**, **rates**, **tariff**, **account** and **busy**. Account checks are paced to five per minute and retried after a rate limit.
+
+A surface (**Domain overview**, **Backlinks**, **Competitor analysis**, **Keyword research**) shows its full view only after its own fetch of the domain. Parts other surfaces brought into the profile stay a hint on its start view and make the first fetch cheaper. The keyword gap compares with the confirmed competitor pool, else with the domains the person chose, else it says that none is chosen.
+
+Lists page on the server, 20 rows by default, sortable by the figures of their kind and searchable in the key. Trends answer the finest series in the period (day, month or fetch). A period shorter than every series answers the last two values and says so.
+
 ## Retention
 
 Figures and observations stay 36 months. Raw documents keep the ten newest per module and everything younger than six months. Older raw documents are removed. Their observation, figures and list entries stay. A document that still evidences work in the action center stays as well.

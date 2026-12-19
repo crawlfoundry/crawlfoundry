@@ -24,7 +24,7 @@ import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { pagerText } from './overview-pager.ts'
-import { Mark, Meter, OriginMarks, Status } from './backlinks-charts.tsx'
+import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import {
   authorityTone,
   backlinkSearch,
@@ -611,9 +611,8 @@ export function LinkDetail({
               '–'
             ) : (
               <>
-                <b>{row.authority}</b>{' '}
-                <Meter value={row.authority} tone={authorityTone(row.authority)} />{' '}
-                <Status tone={authorityTone(row.authority)} />
+                <b className={'bl2-num ' + authorityTone(row.authority)}>{row.authority}</b>{' '}
+                <Meter value={row.authority} tone={authorityTone(row.authority)} />
               </>
             )}
           </Fact>
@@ -622,9 +621,8 @@ export function LinkDetail({
               '–'
             ) : (
               <>
-                <b>{row.domainAuthority}</b>{' '}
-                <Meter value={row.domainAuthority} tone={authorityTone(row.domainAuthority)} />{' '}
-                <Status tone={authorityTone(row.domainAuthority)} />
+                <b className={'bl2-num ' + authorityTone(row.domainAuthority)}>{row.domainAuthority}</b>{' '}
+                <Meter value={row.domainAuthority} tone={authorityTone(row.domainAuthority)} />
               </>
             )}
           </Fact>
@@ -777,7 +775,7 @@ export function DomainDetail({
                   '–'
                 ) : (
                   <>
-                    <b>{row.authority}</b> <Status tone={authorityTone(row.authority)} />
+                    <b className={'bl2-num ' + authorityTone(row.authority)}>{row.authority}</b>
                   </>
                 )}
               </Fact>

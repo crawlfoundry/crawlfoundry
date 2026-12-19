@@ -137,7 +137,11 @@
   color: var(--viz-good-text);
 }
 
-/* Two cards of one row stay equally high. */
+/* Two cards of one row stay equally high. The row keeps one height while a check
+   fills the earlier checks and the sources, so the situation below never moves. */
+.bl3-pair {
+  min-height: 41rem;
+}
 .bl3-pair > .panel {
   min-height: 100%;
 }

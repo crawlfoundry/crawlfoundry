@@ -64,6 +64,7 @@
     "./oauth": "./src/oauth.ts",
     "./session": "./src/session.ts",
     "./mail": "./src/mail.ts",
+    "./support": "./src/support.ts",
     "./provider-settings": "./src/provider-settings.ts",
     "./automation": "./src/automation.ts"
   },

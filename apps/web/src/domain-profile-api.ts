@@ -2,6 +2,14 @@ import { useMemo } from 'react'
 import { hc } from 'hono/client'
 import type { Site } from '@crawlfoundry/contracts/access'
 import {
+  ComparisonQuery,
+  DomainComparison,
+  DomainStatus,
+  DomainTrends,
+  OpenSurface,
+  StatusQuery,
+  SurfaceOpened,
+  TrendQuery,
   DomainEntities,
   DomainModules,
   DomainObservations,
@@ -50,6 +58,17 @@ export function domainProfileApi(session: string, { workspaceId, accessRevision 
         route.prices.$post({ param, json: ProfilePriceQuery.parse(json) }, init(signal)),
         ProfilePrices,
       ),
+    status: (json: StatusQuery, signal?: AbortSignal) =>
+      read(route.status.$post({ param, json: StatusQuery.parse(json) }, init(signal)), DomainStatus),
+    comparison: (json: ComparisonQuery, signal?: AbortSignal) =>
+      read(
+        route.comparison.$post({ param, json: ComparisonQuery.parse(json) }, init(signal)),
+        DomainComparison,
+      ),
+    trends: (json: TrendQuery, signal?: AbortSignal) =>
+      read(route.trends.$post({ param, json: TrendQuery.parse(json) }, init(signal)), DomainTrends),
+    opened: (json: OpenSurface, signal?: AbortSignal) =>
+      read(route.opened.$post({ param, json: OpenSurface.parse(json) }, init(signal)), SurfaceOpened),
     modules: (json: ModulesQuery, signal?: AbortSignal) =>
       read(route.modules.$post({ param, json: ModulesQuery.parse(json) }, init(signal)), DomainModules),
   }

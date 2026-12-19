@@ -188,3 +188,64 @@ export async function keywordStats(tx: Tx, s: Scope, ids: readonly string[] | nu
     .array(z.object({ id: z.string(), observed_at: number, value: z.unknown() }))
     .parse(result.rows)
 }
+
+const Order = z.object({
+  module: z.string(),
+  market_key: z.string().nullable(),
+  rival: z.string().nullable(),
+  state: z.string(),
+  failure: z.string().nullable(),
+  created_at: number,
+  accepted_at: number,
+  expires_at: number,
+  sent_at: number.nullable(),
+  settled_at: number.nullable(),
+  own: z.boolean(),
+})
+export type Order = z.infer<typeof Order>
+// The newest accepted order per module, market and rival of a domain from every
+// website of the customer in the last 30 days (domain_states.sql).
+export async function orders(tx: Tx, s: Scope, domain: string) {
+  const result = await tx.execute(sql`SELECT * FROM data.domain_orders(${s.site},${domain})`)
+  return z.array(Order).parse(result.rows)
+}
+
+const EntityRow = Entity.omit({ total: true })
+// One sorted and filtered page of a merged list with the count of all matches.
+export async function entityPage(
+  tx: Tx,
+  s: Scope,
+  query: {
+    domain: string
+    kind: string
+    market: string | null
+    scope: string | null
+    search: string | null
+    state: string | null
+    field: 'key' | 'first' | 'last' | null
+    path: readonly string[] | null
+    descending: boolean
+    size: number
+    skip: number
+  },
+) {
+  const path = query.path ? list(query.path) : sql`NULL::text[]`
+  const result = await tx.execute(
+    sql`SELECT data.domain_entity_page(${s.site},${query.domain},${query.kind},${query.market},${query.scope},
+      ${query.search},${query.state},${query.field},${path},${query.descending},${query.size}::integer,
+      ${query.skip}::integer) AS page`,
+  )
+  return z
+    .object({ total: number, rows: z.array(EntityRow) })
+    .parse(result.rows[0]?.page ?? { total: 0, rows: [] })
+}
+
+// Records that a surface of the website started its own fetch of a domain.
+export async function open(tx: Tx, s: Scope, domain: string, surface: string) {
+  await tx.execute(sql`SELECT data.domain_open(${s.site},${domain},${surface})`)
+}
+// First and last own fetch per surface of a domain, from every website of the customer.
+export async function opened(tx: Tx, s: Scope, domain: string) {
+  const result = await tx.execute(sql`SELECT * FROM data.domain_opened(${s.site},${domain})`)
+  return z.array(z.object({ surface: z.string(), first_at: number, last_at: number })).parse(result.rows)
+}

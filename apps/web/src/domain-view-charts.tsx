@@ -31,7 +31,19 @@ function marksOf(n: number, width: number) {
   return marks
 }
 
-function Tip({ x, width, title, rows }: { x: number; width: number; title: string; rows: TipRow[] }) {
+function Tip({
+  x,
+  width,
+  title,
+  rows,
+  note,
+}: {
+  x: number
+  width: number
+  title: string
+  rows: TipRow[]
+  note?: string | undefined
+}) {
   return (
     <Placed
       x={width ? x / width : 0}
@@ -47,6 +59,7 @@ function Tip({ x, width, title, rows }: { x: number; width: number; title: strin
           <b>{row.text}</b>
         </span>
       ))}
+      {note && <small>{note}</small>}
     </Placed>
   )
 }
@@ -62,7 +75,10 @@ export function TimeChart({
   height = 180,
   zero = false,
   stacked = false,
+  note,
 }: {
+  // A remark for the tooltip, such as monthly points in a short period.
+  note?: string | undefined
   days: string[]
   plots: Plot[]
   format: (value: number) => string
@@ -209,6 +225,7 @@ export function TimeChart({
           x={x(at)}
           width={width}
           title={dayText(days[at], true)}
+          note={note}
           rows={[...plots].reverse().map((p) => ({
             label: p.label,
             color: p.color,
@@ -466,7 +483,8 @@ export type ListRow = {
   tone?: string | undefined
   title?: string | undefined
 }
-export function BarList({ rows, max }: { rows: ListRow[]; max?: number }) {
+// `slots` keeps room for that many rows, so a switch never moves the card.
+export function BarList({ rows, max, slots = 0 }: { rows: ListRow[]; max?: number; slots?: number }) {
   const top = max ?? Math.max(1, ...rows.map((r) => r.value))
   return (
     <ul className="dv-bars">
@@ -485,6 +503,9 @@ export function BarList({ rows, max }: { rows: ListRow[]; max?: number }) {
           <b className={'dv-num ' + (row.tone ?? '')}>{row.text}</b>
           {row.sub !== undefined && <span className="dv-bars-sub">{row.sub}</span>}
         </li>
+      ))}
+      {Array.from({ length: Math.max(0, slots - rows.length) }, (_, i) => (
+        <li key={'empty' + i} className="dv-bars-empty" aria-hidden="true" />
       ))}
     </ul>
   )

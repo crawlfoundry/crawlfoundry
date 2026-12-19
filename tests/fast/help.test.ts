@@ -4,36 +4,6 @@ import { routes } from '../../apps/web/src/context.ts'
 import { translator } from '../../apps/web/src/messages.ts'
 import { hints, sharedHints } from '../../apps/web/src/help-steps.ts'
 import { placement } from '../../apps/web/src/help-layout.ts'
-import { reportKinds, reportPreview } from '../../apps/web/src/help-preview.ts'
-
-await test('local diagnostics allow only a localized section, a selected type and a numeric release', () => {
-  const t = translator('de')
-  assert.equal(
-    reportPreview('/dashboard', 'hpBug', '0.0.2', t),
-    'Crawl Foundry 0.0.2\nBereich · Dashboard\nArt der Meldung · Fehler',
-  )
-  for (const release of [
-    '',
-    '1.2.3?token=abc',
-    'Branch /website/ID',
-    '1.2.3+somehash',
-    '1.2.3\nprivate',
-    '<input>',
-    '8a61da40-b474-4ed8-b321-3a4b8018c07a',
-  ]) {
-    assert.equal(
-      reportPreview('/dashboard', 'hpBug', release, t),
-      'Crawl Foundry\nBereich · Dashboard\nArt der Meldung · Fehler',
-    )
-  }
-  for (const locale of ['de', 'en'] as const)
-    for (const path of routes)
-      for (const kind of reportKinds) {
-        const text = reportPreview(path, kind, '1.2.3', translator(locale))
-        assert.doesNotMatch(text, /[?&#/]|https?:|@|\b[\da-f]{8}-/i)
-        assert.equal(text.split('\n').length, 3)
-      }
-})
 
 await test('guide topics and descriptions exist in both languages and never reuse a page-specific first step', () => {
   const all = [

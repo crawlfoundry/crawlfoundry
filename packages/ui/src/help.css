@@ -105,42 +105,80 @@ dialog:has(.hp-tour) .dialog-heading h2 {
   background: var(--primary);
 }
 .hp-card .actions,
-.hp-report .actions {
+.sp-form .actions {
   justify-content: flex-end;
 }
 .hp-card .btn.hp-next {
   flex-direction: row-reverse;
 }
-.hp-card .btn.hp-next,
-.hp-report .btn.hp-next {
+.hp-card .btn.hp-next {
   background: var(--primary);
   color: var(--primary-text);
   border-color: transparent;
   font-weight: 600;
 }
-.hp-card .btn.hp-next:hover:not(:disabled),
-.hp-report .btn.hp-next:hover:not(:disabled) {
+.hp-card .btn.hp-next:hover:not(:disabled) {
   color: var(--primary-text);
   background: var(--primary);
   filter: brightness(0.92);
 }
-.hp-report .segment {
-  align-self: flex-start;
+/* Problem report: two choice cards, the description and its count. */
+.sp-form {
+  width: min(560px, 100%);
 }
-.hp-report pre {
+.sp-form > .sub,
+.sp-form .sp-meta .sub {
   margin: 0;
-  padding: 14px;
-  background: var(--inset);
-  border: 1px solid var(--line);
-  border-radius: var(--control);
+}
+.sp-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.sp-kinds legend {
+  padding: 0;
+  margin-bottom: 8px;
   font-size: 0.94rem;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
+  font-weight: 520;
 }
-.hp-report .sub {
+.sp-message {
+  display: grid;
+  gap: 6px;
+}
+.sp-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 400;
+}
+.sp-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.sp-problem {
   margin: 0;
+  color: var(--viz-bad-text);
+}
+.utilities .btn.sp-off {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.sp-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  background: var(--fg);
+  color: var(--surface);
+  padding: 8px 14px;
+  border-radius: var(--control);
+  font-size: 0.88rem;
+  z-index: 60;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
 }
 @media (max-height: 430px), (max-width: 340px) {
   .hp-card {

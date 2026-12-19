@@ -32,7 +32,8 @@ const reasons = {
 type Screen = { kind: 'new' } | { kind: 'resume' | 'end' | 'edit'; plan: MarketSeries }
 type Action = MarketSeriesCommand['action']
 
-export function MarketSeriesPanel(target: Target) {
+// compact: an icon in the page head, named by its tooltip.
+export function MarketSeriesPanel({ compact, ...target }: Target & { compact?: boolean }) {
   const { site, t, generation } = usePage()
   const [open, show] = useState(false)
   const options = useSiteOptions()
@@ -46,9 +47,18 @@ export function MarketSeriesPanel(target: Target) {
     return null
   return (
     <>
-      <Button icon="history" onClick={() => show(true)}>
-        {t('dsTitle')}
-      </Button>
+      {compact ? (
+        <Button
+          icon="history"
+          title={t('dsTitle')}
+          aria-label={t('dsTitle')}
+          onClick={() => show(true)}
+        />
+      ) : (
+        <Button icon="history" onClick={() => show(true)}>
+          {t('dsTitle')}
+        </Button>
+      )}
       {open && (
         <Schedules
           key={JSON.stringify([generation, site.workspaceId, site.accessRevision, target])}

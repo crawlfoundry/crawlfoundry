@@ -27,6 +27,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   BookOpen,
+  Bug,
   Building2,
   Check as CheckIcon,
   ChevronDown,
@@ -180,6 +181,7 @@ const icons = {
   place: MapPin,
   more: Ellipsis,
   bell: Bell,
+  bug: Bug,
 }
 export type SymbolName = keyof typeof icons
 export type Tone = 'neutral' | 'teal' | 'blue' | 'amber' | 'red' | 'purple'
@@ -952,6 +954,35 @@ export function Radio({
     </label>
   )
 }
+// One choice of a named group as a card: icon, title and one sentence.
+export function ChoiceCard({
+  name,
+  title,
+  description,
+  icon,
+  checked,
+  change,
+}: {
+  name: string
+  title: string
+  description: string
+  icon?: SymbolName
+  checked: boolean
+  change: () => void
+}) {
+  return (
+    <label className="choice-card">
+      <input type="radio" name={name} checked={checked} onChange={change} />
+      <span className="choice-card-text">
+        <strong>
+          {icon && <Icon name={icon} />}
+          {title}
+        </strong>
+        <span className="sub">{description}</span>
+      </span>
+    </label>
+  )
+}
 export function TextArea({
   label,
   value,
@@ -961,6 +992,8 @@ export function TextArea({
   maxLength = 65536,
   required = false,
   disabled = false,
+  describedBy,
+  invalid = false,
 }: {
   label: string
   value: string
@@ -970,6 +1003,9 @@ export function TextArea({
   maxLength?: number
   required?: boolean
   disabled?: boolean
+  // The id of a hint or count below the field.
+  describedBy?: string
+  invalid?: boolean
 }) {
   return (
     <label className="field">
@@ -981,6 +1017,8 @@ export function TextArea({
         disabled={disabled}
         placeholder={placeholder}
         required={required}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
         onChange={(event) => change(event.currentTarget.value)}
       />
     </label>

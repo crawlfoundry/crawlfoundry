@@ -137,10 +137,12 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           assert.ok(!page.url().includes('garten'))
           await nav('Dashboard')
         }
-        await click('Problem melden')
-        const text = await page.getByRole('dialog').locator('pre').innerText()
-        assert.doesNotMatch(text, /garten|example|\?|#/i)
-        await page.keyboard.press('Escape')
+        // Without an operator address the report button explains why it does nothing.
+        const report = page.locator('.top [data-help="report"]')
+        assert.equal(await report.getAttribute('aria-disabled'), 'true')
+        assert.match((await report.getAttribute('title')) ?? '', /keine Empfängeradresse/)
+        await report.click({ force: true })
+        assert.equal(await page.getByRole('dialog').count(), 0)
         if (engine === chromium) await accessibility(page)
         await click('Dunkle Darstellung')
         await click('Sprache wechseln · EN')

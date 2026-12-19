@@ -13,6 +13,7 @@
     "./providers": "./src/providers/providers.ts",
     "./worker": "./src/worker.ts",
     "./mail": "./src/mail.ts",
+    "./support": "./src/support.ts",
     "./provider-settings": "./src/provider-settings.ts",
     "./audit-image": "./src/audit-image.ts",
     "./automation-schedule": "./src/automation-schedule.ts",

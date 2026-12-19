@@ -6,7 +6,7 @@ import { keywordSource, recoverKeywords } from '@crawlfoundry/core/dataforseo'
 import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { prepareKeywordData, type ProviderRequest } from '@crawlfoundry/core/providers'
-import { dataAccount } from '../../packages/core/src/providers/dataforseo-client.ts'
+import { accountPace, dataAccount } from '../../packages/core/src/providers/dataforseo-client.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { checkedSource } from '@crawlfoundry/core/worker'
 
@@ -41,9 +41,9 @@ await test('one preflight allows a single purchase of the selected product, incl
     url: base + 'dataforseo_labs/google/keyword_overview/live',
     body: '[{}]',
   }
-  assert.equal(await account.prepare('marketLinks', '0.02418', permit), null)
+  assert.equal(await account.prepare('marketLinks', '0.02418', permit), 'tariff')
   const submit = await account.prepare('metrics', '0.01212', permit)
-  assert.ok(submit && submit !== 'retry')
+  assert.ok(typeof submit === 'function')
   await assert.rejects(
     submit({ ...request, url: base + 'serp/google/organic/task_post' }),
     /Invalid purchase/,
@@ -68,11 +68,69 @@ await test('ambiguous invoices and changed tariffs fail closed before dispatch',
       '"advanced":{"priority_normal":[{"cost":0,',
       '"advanced":{"priority_normal":[{"cost":0.001,',
     ),
-    priceReply(0.00059),
   ]) {
     assert.notEqual(raw, normal)
     const account = dataAccount(productionSupplier.parse(profile), () => Promise.resolve(raw))
-    assert.equal(await account.prepare('serp', '0.0006', permit), null)
+    assert.equal(await account.prepare('serp', '0.0006', permit), 'rates')
+  }
+  {
+    const account = dataAccount(productionSupplier.parse(profile), () =>
+      Promise.resolve(priceReply(0.00059)),
+    )
+    assert.equal(await account.prepare('serp', '0.0006', permit), 'balance')
+  }
+})
+
+await test('the account check names its refusal and waits out a rate limit', async () => {
+  const permit = () => Promise.resolve(true)
+  const waits: number[] = []
+  const sleep = accountPace.sleep
+  accountPace.sleep = (ms) => {
+    waits.push(ms)
+    return Promise.resolve()
+  }
+  try {
+    const reply = (status: number, task = 20000) =>
+      JSON.stringify({
+        status_code: status,
+        cost: 0,
+        tasks: [{ status_code: task, cost: 0, result: null }],
+      })
+    const check = (answers: string[]) => {
+      const calls: string[] = []
+      const account = dataAccount(productionSupplier.parse(profile), (request) => {
+        calls.push(request.url)
+        return Promise.resolve(answers.shift() ?? priceReply())
+      })
+      return { account, calls }
+    }
+    // A throttled check (top or task level) asks again after a pause.
+    for (const throttled of [reply(40202), reply(20000, 40202), reply(40209)]) {
+      waits.length = 0
+      const { account, calls } = check([throttled])
+      assert.equal(typeof (await account.prepare('metrics', '0.01212', permit)), 'function')
+      assert.equal(calls.length, 2)
+      assert.deepEqual(waits, [accountPace.retries[0]])
+    }
+    // Still throttled after every retry: busy, never a purchase.
+    const busy = check(Array.from({ length: 5 }, () => reply(40202)))
+    assert.equal(await busy.account.prepare('metrics', '0.01212', permit), 'busy')
+    assert.equal(busy.calls.length, accountPace.retries.length + 1)
+    // Payment and account codes end at once with their own reason.
+    assert.equal(await check([reply(40200)]).account.prepare('metrics', '0.01212', permit), 'balance')
+    assert.equal(await check([reply(40201)]).account.prepare('metrics', '0.01212', permit), 'account')
+    assert.equal(await check([reply(40100)]).account.prepare('metrics', '0.01212', permit), 'account')
+    // A balance below the maximum is a short balance, not a tariff problem.
+    assert.equal(
+      await check([priceReply(0.01)]).account.prepare('metrics', '0.01212', permit),
+      'balance',
+    )
+    // An unreadable answer is not retried.
+    const unreadable = check(['{}'])
+    assert.equal(await unreadable.account.prepare('metrics', '0.01212', permit), 'busy')
+    assert.equal(unreadable.calls.length, 1)
+  } finally {
+    accountPace.sleep = sleep
   }
 })
 

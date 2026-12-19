@@ -2,16 +2,48 @@ export const helpMessages = {
   hpStep: ['Schritt {step} von {count}', 'Step {step} of {count}'],
   hpBack: ['Zurück', 'Back'],
   hpDone: ['Fertig', 'Done'],
-  hpIssueType: ['Art der Meldung', 'Report type'],
-  hpQuestion: ['Frage', 'Question'],
-  hpBug: ['Fehler', 'Bug'],
-  hpWish: ['Wunsch', 'Feature request'],
-  hpSection: ['Bereich', 'Section'],
-  hpLocal: [
-    'Die Vorschau enthält nur den Bereich, die Art der Meldung und die Programmversion. Es wird nichts gesendet.',
-    'The preview contains only the section, report type and app version. Nothing is sent.',
+  spIntro: [
+    'Beschreibe, was nicht funktioniert oder wobei du Hilfe brauchst.',
+    'Tell us what went wrong or where you need help.',
   ],
-  hpPreview: ['Vorschau', 'Preview'],
+  spType: ['Wobei können wir helfen?', 'What can we help with?'],
+  spBug: ['Bug melden', 'Report a bug'],
+  spBugText: [
+    'Etwas funktioniert nicht oder verhält sich unerwartet.',
+    'Something is broken or behaves unexpectedly.',
+  ],
+  spHelp: ['Hilfe anfordern', 'Request help'],
+  spHelpText: [
+    'Du brauchst Hilfe beim Verständnis oder bei der Nutzung dieses Bereichs.',
+    'You need help understanding or using this area.',
+  ],
+  spMessage: ['Beschreibung', 'Description'],
+  spPlaceholder: [
+    'Beschreibe, was passiert ist, was du erwartet hast und mit welchen Schritten sich das Problem nachvollziehen lässt …',
+    'Describe what happened, what you expected and any steps that help reproduce the problem …',
+  ],
+  spCount: ['{count}/{max}', '{count}/{max}'],
+  spAttached: [
+    'Dein angemeldetes Konto, der Workspace und die aktuelle Seite werden automatisch angehängt.',
+    'Your signed-in account, workspace and current page are attached automatically.',
+  ],
+  spSend: ['Meldung senden', 'Send report'],
+  spSending: ['Wird gesendet …', 'Sending …'],
+  spSent: ['Deine Meldung wurde gesendet.', 'Your report was sent.'],
+  spTooShort: ['Bitte gib mindestens {min} Zeichen ein.', 'Please enter at least {min} characters.'],
+  spLimit: [
+    'Du hast das Sendelimit erreicht. Bitte versuche es in einer Stunde erneut.',
+    'You have reached the sending limit. Please try again in an hour.',
+  ],
+  spNoMail: [
+    'Diese Installation kann gerade keine E-Mails senden. Bitte wende dich direkt an den Betreiber.',
+    'This installation cannot send email right now. Please contact the operator directly.',
+  ],
+  spTooltip: ['Bug melden oder Hilfe anfordern', 'Report a bug or request help'],
+  spUnavailable: [
+    'Problem melden ist nicht verfügbar, weil der Betreiber keine Empfängeradresse eingerichtet hat.',
+    'Reporting is unavailable because the operator has not set a recipient address.',
+  ],
   hpScope: ['Über alle Organisationen', 'Across your organizations'],
   hpScopeText: [
     'Wähle eine Organisation oder sieh alle Websites, auf die du Zugriff hast.',
@@ -274,8 +306,8 @@ export const helpMessages = {
   ],
   hpReport: ['Problem melden', 'Report a problem'],
   hpReportText: [
-    'Hier kannst du eine lokale Meldevorschau prüfen und kopieren. Es wird nichts gesendet.',
-    'Review and copy a local report preview here. Nothing is sent.',
+    'Melde einen Bug oder bitte um Hilfe. Die Meldung geht per E-Mail an den Betreiber dieser Installation.',
+    'Report a bug or ask for help. The report is emailed to the operator of this installation.',
   ],
   hpPage: ['Dein Arbeitsbereich', 'Your current view'],
   hpPageText: [

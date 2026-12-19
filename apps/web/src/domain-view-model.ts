@@ -1,11 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQueries } from '@tanstack/react-query'
 import type { Market } from '@crawlfoundry/contracts/keywords'
-import type {
-  OverviewModule,
-  ProfileObservation,
-  ProfilePrices,
-} from '@crawlfoundry/contracts/domain-profile'
+import type { OverviewModule, ProfilePrices } from '@crawlfoundry/contracts/domain-profile'
 import type { PoolState } from '@crawlfoundry/contracts/competitors'
 import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
@@ -21,26 +17,34 @@ import {
 } from './competitors-data.ts'
 import {
   blockNames,
+  blocks,
+  overviewFetched,
+  presentParts,
   blockOf,
   blockState,
+  cardStatus,
+  comparedHosts,
   emptyDocs,
   rankedRows,
   readDocs,
   rivalRows,
+  runKey,
   totalsRow,
   linkSummary,
   type Block,
   type BlockState,
+  type CardStatus,
   type Docs,
   type FieldEntry,
+  type Run,
 } from './domain-view-data.ts'
 
 // Everything a tab of the domain overview reads: the saved modules of the
-// domain profile, the stands of each block, prices, the field of competitors
-// and the purchase state. One place, so the tabs only draw.
+// domain profile, the state of each block, prices, the compared competitors and
+// the orders of this view. One place, so the tabs only draw.
 
 export type Line = { module: OverviewModule; rival?: string | undefined }
-const keyOf = (line: Line) => line.module + (line.rival ? ':' + line.rival : '')
+const keyOf = runKey
 
 export function useShared(domain: string, market: Market, span: number) {
   const { site, locale, generation } = usePage()
@@ -61,17 +65,6 @@ export function useShared(domain: string, market: Market, span: number) {
       },
     })),
   })
-  const observations = useQueries({
-    queries: groups.map((group) => ({
-      queryKey: ['dv-observations', ...scope, group],
-      retry: false,
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const answer = await api.observations({ domain, group }, signal)
-        if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-        return answer.observations
-      },
-    })),
-  })
   const documents = modules.flatMap((q) => q.data ?? [])
   const docs: Docs = useMemo(
     () => (documents.length ? readDocs(documents, domain, market) : emptyDocs()),
@@ -79,11 +72,34 @@ export function useShared(domain: string, market: Market, span: number) {
     [modules.map((q) => q.dataUpdatedAt).join(), domain],
   )
   const ranked = useMemo(() => rankedRows(docs.ranked), [docs])
-  // Organic competitors without platforms, strongest overlap first.
+
+  // Pool of the competitor analysis: confirmed, suggested and hidden hosts.
+  const poolStates = useQueries({
+    queries: (['confirmed', 'suggested', 'hidden'] as const).map((state) => ({
+      queryKey: ['dv-pool', generation, site.workspaceId, site.accessRevision, state],
+      retry: false,
+      enabled: !!site.modules?.includes('keywords'),
+      queryFn: ({ signal }: { signal: AbortSignal }) => pool.list({ state, page: 1 }, signal),
+    })),
+  })
+  const poolMap = new Map<string, PoolState>()
+  for (const q of poolStates) for (const item of q.data?.items ?? []) poolMap.set(item.host, item.state)
+  const poolOf = (host: string) => poolMap.get(poolHost(host))
+  const confirmed = poolStates[0]?.data?.items.map((i) => i.host) ?? []
+  const canManagePool = poolStates.some((q) => q.data?.canManage)
+
+  // Organic competitors without platforms, strongest overlap first, and the
+  // compared ones among them.
   const rivals = rivalRows(docs)
     .filter((r) => !platformHosts.some((p) => belongsTo(r.domain, p)) && !belongsTo(r.domain, domain))
     .sort((a, b) => (b.intersections ?? 0) - (a.intersections ?? 0))
-  const gapRivals = rivals.slice(0, 3).map((r) => r.domain)
+  const compared = comparedHosts(
+    rivals.map((r) => r.domain),
+    poolOf,
+    own ? confirmed.filter((h) => !belongsTo(h, domain)) : [],
+    own,
+  )
+  const gapRivals = compared.slice(0, 3)
   const prices = useQueries({
     queries: groups.map((group) => ({
       queryKey: ['dv-prices', ...scope, group, group === 'keywords' ? gapRivals : []],
@@ -104,9 +120,8 @@ export function useShared(domain: string, market: Market, span: number) {
     blockNames.map((block) => [block, blockState(docs, block, own, today)]),
   ) as Record<Block, BlockState>
 
-  // Field: the domain and its strongest competitors, with their own saved figures.
-  const fieldHosts = rivals.slice(0, 7).map((r) => r.domain)
-  const figures = useFigures(fieldHosts, market, { from: today }, fieldHosts.length > 0, undefined)
+  // Field: the domain and the compared competitors, with their own saved figures.
+  const figures = useFigures(compared, market, { from: today }, compared.length > 0, undefined)
   const self = totalsRow(docs)?.organic
   const links = linkSummary(docs)
   const field: FieldEntry[] = [
@@ -118,55 +133,45 @@ export function useShared(domain: string, market: Market, span: number) {
       authority: links?.rank === undefined ? null : Math.round(links.rank / 10),
       domains: links?.domains ?? null,
     },
-    ...rivals.slice(0, 7).map((r) => {
-      const f = figures.figures.get(r.domain)
+    ...compared.map((host) => {
+      const r = rivals.find((x) => x.domain === host)
+      const f = figures.figures.get(host)
       const own = figureTotals(f)?.organic
       const l = linkRow(f)
       return {
-        domain: r.domain,
+        domain: host,
         self: false,
-        keywords: own?.keywords ?? r.full?.organic?.keywords ?? null,
-        traffic: own?.traffic ?? r.full?.organic?.traffic ?? null,
+        keywords: own?.keywords ?? r?.full?.organic?.keywords ?? null,
+        traffic: own?.traffic ?? r?.full?.organic?.traffic ?? null,
         authority: l?.rank === undefined ? null : Math.round(l.rank / 10),
         domains: l?.domains ?? null,
       }
     }),
   ]
 
-  // Pool of the competitor analysis: confirmed and suggested hosts.
-  const poolStates = useQueries({
-    queries: (['confirmed', 'suggested'] as const).map((state) => ({
-      queryKey: ['dv-pool', generation, site.workspaceId, site.accessRevision, state],
-      retry: false,
-      enabled: !!site.modules?.includes('keywords'),
-      queryFn: ({ signal }: { signal: AbortSignal }) => pool.list({ state, page: 1 }, signal),
-    })),
-  })
-  const poolOf = new Map<string, PoolState>()
-  for (const q of poolStates) for (const item of q.data?.items ?? []) poolOf.set(item.host, item.state)
-  const canManagePool = poolStates.some((q) => q.data?.canManage)
-
-  // Ordered modules until they are stored. Look again every six seconds.
-  const [pending, setPending] = useState<{ at: number; lines: Line[] }>()
+  // Orders of this view until their modules are stored. A run that takes longer
+  // than the limit turns into a failure the card offers to repeat.
+  const [runs, setRuns] = useState<Run[]>([])
   const [order, setOrder] = useState<Line[]>()
   const stored = (line: Line) =>
     line.module === 'gap'
       ? docs.gaps.has(line.rival ?? '')
       : !states[blockOf(line.module) ?? 'figures'].due.includes(line.module)
-  const open = pending?.lines.filter((l) => !stored(l)) ?? []
-  const waiting = !!pending && open.length > 0 && Date.now() - pending.at < 600000
+  const now = Date.now()
+  const open = runs.filter((r) => !r.reason && now - r.at < 600000 && !stored(r))
   const refetch = () => {
-    for (const q of [...modules, ...observations]) q.refetch().catch(() => undefined)
+    for (const q of modules) q.refetch().catch(() => undefined)
     figures.refetch().catch(() => undefined)
   }
   useEffect(() => {
-    if (!pending) return
+    if (!open.length) return
     const timer = window.setInterval(refetch, 6000)
     return () => window.clearInterval(timer)
-  }, [pending])
+  }, [open.length > 0])
+  // Stored modules leave the list of runs.
   useEffect(() => {
-    if (pending && !waiting) setPending(undefined)
-  }, [pending, waiting])
+    if (runs.some(stored)) setRuns((list) => list.filter((r) => !stored(r)))
+  }, [docs])
 
   const priceOf = (modules: readonly OverviewModule[], rival?: string) => {
     let sum = 0
@@ -185,8 +190,24 @@ export function useShared(domain: string, market: Market, span: number) {
       .filter((rival) => !docs.gaps.has(rival) && priceMap.has('gap:' + rival))
       .map((rival) => ({ module: 'gap' as const, rival })),
   ]
+  // Everything the domain overview buys, before fresh parts are reused.
+  const fullCents = [
+    ...blockNames.filter((b) => b !== 'daily').flatMap((b) => blocks[b]),
+    ...gapRivals.map((rival) => 'gap:' + rival),
+  ].reduce((sum, key) => sum + (priceMap.get(key) ?? 0), 0)
+  const parts = presentParts(states)
+  const status = (block: Block): CardStatus => cardStatus(states[block], runs, now)
+  const gapStatus = (rival: string): CardStatus =>
+    cardStatus(
+      docs.gaps.has(rival)
+        ? { state: 'fresh', date: docs.gaps.get(rival)?.date, due: [] }
+        : { state: 'missing', date: undefined, due: ['gap'] },
+      runs.filter((r) => r.module !== 'gap' || r.rival === rival),
+      now,
+    )
   return {
     domain,
+    locale,
     own,
     market,
     span,
@@ -194,13 +215,22 @@ export function useShared(domain: string, market: Market, span: number) {
     docs,
     ranked,
     rivals,
+    compared,
     states,
-    observations: observations.flatMap((q): ProfileObservation[] => q.data ?? []),
+    // The full view starts with the first own fetch or an order in this view.
+    fetched: overviewFetched(docs) || runs.length > 0,
+    parts,
+    // The oldest saved part: what a refresh renews first.
+    stand: parts.map((p) => p.date).sort()[0],
+    fullCents,
+    status,
+    gapStatus,
     loading: modules.some((q) => q.isPending && q.fetchStatus !== 'idle'),
     failed: modules.find((q) => q.isError)?.error,
     groups,
     canBuy,
-    busy: waiting,
+    // Something ordered in this view is still on its way.
+    busy: open.length > 0,
     due: allLines,
     dueCents: allLines.reduce((sum, line) => sum + (priceMap.get(keyOf(line)) ?? 0), 0),
     buyAll: () => setOrder(allLines),
@@ -215,7 +245,12 @@ export function useShared(domain: string, market: Market, span: number) {
     closeOrder: () => setOrder(undefined),
     ordered: (lines: Line[]) => {
       setOrder(undefined)
-      if (lines.length) setPending({ at: Date.now(), lines })
+      const at = Date.now()
+      if (lines.length)
+        setRuns((list) => [
+          ...list.filter((r) => !lines.some((l) => keyOf(l) === keyOf(r))),
+          ...lines.map((l) => ({ ...l, at })),
+        ])
       refetch()
     },
     stored,
@@ -231,7 +266,7 @@ export function useShared(domain: string, market: Market, span: number) {
             maximumFractionDigits: 2,
           }).format(usd * (eurPerUsd === null ? 1 : Number(eurPerUsd))),
     field,
-    poolOf: (host: string) => poolOf.get(poolHost(host)),
+    poolOf,
     canManagePool,
     refreshPool: () => {
       for (const q of poolStates) q.refetch().catch(() => undefined)

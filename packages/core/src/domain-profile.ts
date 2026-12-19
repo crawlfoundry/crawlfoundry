@@ -1,6 +1,23 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
+import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
+  ComparisonQuery,
+  DomainComparison,
   DomainEntities,
+  DomainStatus,
+  DomainTrends,
+  OpenSurface,
+  SurfaceOpened,
+  StatusQuery,
+  Surface,
+  TrendQuery,
+  entitySorts,
+  surfaceGroup,
+  type ComparisonDomain,
+  type ModuleStatus,
+  type SurfacesOpened,
   DomainModules,
   DomainObservations,
   DomainProfileLatest,
@@ -18,9 +35,24 @@ import {
   isLinkModule,
   marketKey,
 } from '@crawlfoundry/contracts/domain-profile'
-import { domainProfile, settings, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  competitors,
+  domainProfile,
+  settings,
+  type Database,
+  type Principal,
+  type Tx,
+  type Scope,
+} from '@crawlfoundry/database'
+import {
+  linkFigures,
+  moduleState,
+  pickTrend,
+  trendMetrics,
+  type MetricDays,
+} from './domain-profile-states.ts'
 import { previewMarket } from './market-orders.ts'
-import { moduleQuery } from './modules.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 const today = () => new Date().toISOString().slice(0, 10)
@@ -87,16 +119,26 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         }),
       )
     },
-    // One page of a merged list with first and last sighting and its state.
+    // One page of a merged list with first and last sighting and its state,
+    // sorted and filtered on the server.
     entities(actor: Principal, id: WorkspaceId, input: EntityQuery) {
       const query = EntityQuery.parse(input)
       const group = linkKinds.has(query.kind) ? 'backlinks' : 'keywords'
+      const sorts: Record<string, readonly string[] | null> = entitySorts[query.kind]
+      const path = query.sort ? sorts[query.sort] : null
+      const direction =
+        query.direction ?? (query.sort === 'position' || query.sort === 'key' ? 'asc' : 'desc')
       return moduleQuery(group, db, actor, WorkspaceId.parse(id), DomainEntities, async (tx, s) => {
-        const rows = await domainProfile.entities(tx, s, {
+        const page = await domainProfile.entityPage(tx, s, {
           domain: query.domain,
           kind: query.kind,
           market: query.market ?? null,
           scope: query.scope ?? null,
+          search: query.search ?? null,
+          state: query.state ?? null,
+          field: query.sort && path === null ? (query.sort as 'key' | 'first' | 'last') : null,
+          path: path ?? null,
+          descending: direction === 'desc',
           size: query.pageSize,
           skip: (query.page - 1) * query.pageSize,
         })
@@ -104,8 +146,12 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           workspaceId: s.site,
           domain: query.domain,
           kind: query.kind,
-          total: rows[0]?.total ?? 0,
-          rows: rows.map((row) => ({
+          total: page.total,
+          page: query.page,
+          pageSize: query.pageSize,
+          sort: query.sort ?? null,
+          direction,
+          rows: page.rows.map((row) => ({
             market: row.market_key,
             scope: row.scope,
             key: row.key,
@@ -203,7 +249,10 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                 const price = preview(module)
                 return price ? [{ module, rows: price.rows, maximumCents: price.maximumCents }] : []
               }),
-              ...(query.group === 'keywords' ? query.rivals : []).flatMap((rival) => {
+              ...(query.group === 'keywords'
+                ? (await comparisonOf(tx, s, query.domain, query.rivals)).domains
+                : []
+              ).flatMap((rival) => {
                 if (rival === query.domain) return []
                 const price = preview('gap', rival)
                 return price
@@ -250,5 +299,328 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         }
       })
     },
+    // One clear state per module of the overview: ready, running, failed with its
+    // reason or missing with its price. Gaps compare with the confirmed pool, else
+    // with the chosen rivals, else they report no_competitors.
+    status(actor: Principal, id: WorkspaceId, input: StatusQuery) {
+      const query = StatusQuery.parse(input)
+      return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), DomainStatus, async (tx, s) => {
+        const { canManage } = await settings.preferences(tx, s)
+        const day = today()
+        const now = Date.now()
+        const own = poolHost(query.domain) === poolHost(s.domain)
+        const key = marketKey(query.market)
+        const comparison =
+          query.group === 'keywords'
+            ? await comparisonOf(tx, s, query.domain, query.rivals)
+            : { source: 'none' as const, domains: [] }
+        const marketOf = (module: string) => (isLinkModule(module as OverviewModule) ? 'global' : key)
+        const copies = new Map<string, domainProfile.Observation>()
+        for (const o of await domainProfile.observations(tx, s, query.domain, 2000)) {
+          const module = ProfileModule.safeParse(o.module).data
+          if (
+            !module ||
+            o.erased ||
+            groupOf(module) !== query.group ||
+            o.market_key !== marketOf(module)
+          )
+            continue
+          const name = module + ':' + (o.rival ?? '')
+          if (!copies.has(name)) copies.set(name, o)
+        }
+        const orders = new Map<string, domainProfile.Order>()
+        for (const o of await domainProfile.orders(tx, s, query.domain))
+          if (o.market_key === marketOf(o.module)) orders.set(o.module + ':' + (o.rival ?? ''), o)
+        const preview = (module: OverviewModule, rival?: string) =>
+          canManage
+            ? previewMarket(
+                s,
+                {
+                  selection: {
+                    kind: isLinkModule(module) ? 'marketLinks' : 'domainSnapshot',
+                    domain: query.domain,
+                    market: query.market,
+                    from: day,
+                    to: day,
+                    page: 1,
+                  },
+                  refresh: true,
+                  ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
+                },
+                supplier,
+              )
+            : undefined
+        const lines: { module: OverviewModule; rival: string | null }[] = [
+          ...(query.group === 'backlinks' ? backlinkModules : keywordModules).map((module) => ({
+            module,
+            rival: null,
+          })),
+          ...comparison.domains.map((rival) => ({ module: 'gap' as const, rival })),
+        ]
+        let reused = 0
+        let saved = 0
+        let due = 0
+        const modules: ModuleStatus[] = lines.map(({ module, rival }) => {
+          const copy = copies.get(module + ':' + (rival ?? ''))
+          const order = orders.get(module + ':' + (rival ?? ''))
+          const decided = moduleState(
+            module,
+            own,
+            copy && {
+              day: copy.observed_day,
+              fetchedAt: copy.fetched_at,
+              partial: copy.partial,
+              rows: copy.rows,
+              total: copy.total,
+            },
+            order && {
+              state: order.state,
+              failure: order.failure,
+              createdAt: order.created_at,
+              acceptedAt: order.accepted_at,
+              expiresAt: order.expires_at,
+              sentAt: order.sent_at,
+              settledAt: order.settled_at,
+            },
+            day,
+            now,
+          )
+          const quote = decided.state === 'running' ? undefined : preview(module, rival ?? undefined)
+          const isDue = decided.state !== 'running' && !(decided.state === 'ready' && decided.fresh)
+          if (decided.state === 'ready' && decided.fresh) {
+            reused++
+            saved += quote?.maximumCents ?? 0
+          }
+          if (isDue && quote) due += quote.maximumCents
+          return {
+            module,
+            rival,
+            state: decided.state,
+            day: copy?.observed_day ?? null,
+            origin: copy ? (copy.source as 'purchase' | 'library') : null,
+            own: copy ? copy.own : null,
+            fresh: decided.fresh,
+            partial: copy?.partial ?? null,
+            rows: copy?.rows ?? null,
+            total: copy?.total ?? null,
+            since: decided.since,
+            reason: decided.reason,
+            price: isDue && quote ? { rows: quote.rows, maximumCents: quote.maximumCents } : null,
+          }
+        })
+        if (query.group === 'keywords' && !comparison.domains.length)
+          modules.push({
+            module: 'gap',
+            rival: null,
+            state: 'missing',
+            day: null,
+            origin: null,
+            own: null,
+            fresh: false,
+            partial: null,
+            rows: null,
+            total: null,
+            since: null,
+            reason: 'no_competitors',
+            price: null,
+          })
+        return {
+          workspaceId: s.site,
+          domain: query.domain,
+          group: query.group,
+          canBuy: canManage && modules.some((m) => m.price !== null),
+          opened: await openedOf(tx, s, query.domain),
+          reuse: { modules: reused, savedCents: canManage ? saved : null },
+          dueCents: canManage ? due : null,
+          running: modules.some((m) => m.state === 'running'),
+          comparison,
+          modules,
+        }
+      })
+    },
+    // Records that a surface started its own fetch of the domain.
+    open(actor: Principal, id: WorkspaceId, input: OpenSurface) {
+      const query = OpenSurface.parse(input)
+      return moduleCommand(
+        surfaceGroup[query.surface],
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        async (tx, s) => {
+          await domainProfile.open(tx, s, query.domain, query.surface)
+          return SurfaceOpened.parse({
+            workspaceId: s.site,
+            domain: query.domain,
+            opened: await openedOf(tx, s, query.domain),
+          })
+        },
+      )
+    },
+    // The compared domains: confirmed pool, else the strongest organic competitors
+    // without hidden hosts, platforms and the own domain.
+    comparison(actor: Principal, id: WorkspaceId, input: ComparisonQuery) {
+      const query = ComparisonQuery.parse(input)
+      return moduleQuery(
+        'keywords',
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        DomainComparison,
+        async (tx, s) => {
+          const key = marketKey(query.market)
+          const pool = await poolOf(tx, s)
+          const page = await domainProfile.entityPage(tx, s, {
+            domain: query.domain,
+            kind: 'rival',
+            market: key,
+            scope: null,
+            search: null,
+            state: null,
+            field: null,
+            path: ['intersections'],
+            descending: true,
+            size: 100,
+            skip: 0,
+          })
+          const metrics = new Map(page.rows.map((row) => [poolHost(row.key), row.value]))
+          const entry = (domain: string): ComparisonDomain => {
+            const value = metrics.get(poolHost(domain)) as RivalValue | undefined
+            const organic = value?.full?.organic
+            return {
+              domain,
+              pool: pool.state.get(poolHost(domain)) ?? null,
+              shared: whole(value?.intersections),
+              keywords: whole(organic?.keywords),
+              traffic: positive(organic?.traffic),
+              averagePosition: positive(value?.averagePosition),
+            }
+          }
+          const foreign = (domain: string) =>
+            !belongsTo(domain, query.domain) &&
+            !belongsTo(query.domain, domain) &&
+            !platformHosts.some((p) => belongsTo(domain, p))
+          const confirmed = pool.confirmed.filter(foreign)
+          const suggested = page.rows
+            .map((row) => row.key)
+            .filter((domain) => foreign(domain) && pool.state.get(poolHost(domain)) !== 'hidden')
+          const chosen = (confirmed.length ? confirmed : suggested).slice(0, query.size)
+          return {
+            workspaceId: s.site,
+            domain: query.domain,
+            source: confirmed.length
+              ? ('pool' as const)
+              : suggested.length
+                ? ('suggested' as const)
+                : ('none' as const),
+            canManage: s.writable,
+            domains: chosen.flatMap((domain) => {
+              const parsed = WebsiteDomain.safeParse(domain).data
+              return parsed ? [entry(parsed)] : []
+            }),
+          }
+        },
+      )
+    },
+    // Courses of figures over a period from the finest series the profile holds.
+    trends(actor: Principal, id: WorkspaceId, input: TrendQuery) {
+      const query = TrendQuery.parse(input)
+      const links = query.figures.filter((f) => linkFigures.has(f))
+      const words = query.figures.filter((f) => !linkFigures.has(f))
+      const groups = [
+        ...(words.length ? (['keywords'] as const) : []),
+        ...(links.length ? (['backlinks'] as const) : []),
+      ]
+      return moduleQuery(
+        groups as ['keywords' | 'backlinks', ...('keywords' | 'backlinks')[]],
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        DomainTrends,
+        async (tx, s) => {
+          const values: MetricDays = new Map()
+          const market = query.market ? marketKey(query.market) : null
+          for (const row of await domainProfile.series(
+            tx,
+            s,
+            query.domain,
+            trendMetrics(query.figures),
+            null,
+          )) {
+            if (row.market_key !== 'global' && market !== null && row.market_key !== market) continue
+            const days = values.get(row.metric) ?? new Map<string, number>()
+            if (!days.has(row.day)) days.set(row.day, row.value)
+            values.set(row.metric, days)
+          }
+          return {
+            workspaceId: s.site,
+            domain: query.domain,
+            from: query.from,
+            to: query.to,
+            trends: query.figures.map((figure) => pickTrend(figure, values, query.from, query.to)),
+          }
+        },
+      )
+    },
   }
+}
+
+const keywordModules = ['ranked', 'totals', 'history', 'pages', 'rivals'] as const
+const backlinkModules = [
+  'linkTotals',
+  'anchors',
+  'referrers',
+  'linkPages',
+  'linkHistory',
+  'linkDays',
+  'linkChanges',
+] as const
+type RivalValue = {
+  intersections?: unknown
+  averagePosition?: unknown
+  full?: { organic?: { keywords?: unknown; traffic?: unknown } }
+}
+const whole = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
+const positive = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+
+// Confirmed and hidden hosts of the website's competitor pool. Websites without
+// keyword research read an empty pool.
+async function poolOf(tx: Tx, s: Scope) {
+  const state = new Map<string, 'confirmed' | 'suggested' | 'hidden'>()
+  const confirmed: string[] = []
+  for (const which of ['confirmed', 'hidden', 'suggested'] as const) {
+    const { items } = await competitors.list(tx, s, which, 1, 500, platformHosts)
+    for (const row of items) {
+      state.set(poolHost(row.host), row.state)
+      if (row.state === 'confirmed') confirmed.push(row.host)
+    }
+  }
+  return { state, confirmed }
+}
+// The domains of a keyword gap: confirmed pool (most shared keywords first),
+// else the rivals the person chose, else none.
+async function comparisonOf(tx: Tx, s: Scope, domain: string, chosen: readonly string[]) {
+  const foreign = (host: string) => poolHost(host) !== poolHost(domain)
+  const pool = (await competitors.confirmed(tx, s))
+    .sort((a, b) => b.shared - a.shared || b.keywords - a.keywords || a.host.localeCompare(b.host))
+    .flatMap((row) => WebsiteDomain.safeParse(row.host).data ?? [])
+    .filter(foreign)
+    .slice(0, 3)
+  if (pool.length) return { source: 'pool' as const, domains: pool }
+  const own = chosen.filter(foreign).slice(0, 3)
+  return own.length
+    ? { source: 'selected' as const, domains: own }
+    : { source: 'none' as const, domains: [] as string[] }
+}
+async function openedOf(tx: Tx, s: Scope, domain: string): Promise<SurfacesOpened> {
+  const opened: SurfacesOpened = {
+    domainOverview: null,
+    backlinks: null,
+    competitors: null,
+    keywordResearch: null,
+  }
+  for (const row of await domainProfile.opened(tx, s, domain)) {
+    const surface = Surface.safeParse(row.surface).data
+    if (surface) opened[surface] = { first: row.first_at, last: row.last_at }
+  }
+  return opened
 }

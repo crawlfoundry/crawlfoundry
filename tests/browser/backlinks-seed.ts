@@ -57,7 +57,15 @@ const paths = [
   '/alt/aktion-2023/',
 ]
 
-export async function seedBacklinks(url: string, workspaceId: string, domain: string, rivals: string[]) {
+// only keeps the documents whose title it accepts. opened marks the backlinks page
+// as fetched on purpose, otherwise it shows the parts as a hint on its entry.
+export async function seedBacklinks(
+  url: string,
+  workspaceId: string,
+  domain: string,
+  rivals: string[],
+  { only = () => true, opened = true }: { only?: (title: string) => boolean; opened?: boolean } = {},
+) {
   const rnd = random(7)
   const pick = <T>(list: readonly T[]) => list[Math.floor(rnd() * list.length)]!
   const now = Date.now()
@@ -374,7 +382,7 @@ export async function seedBacklinks(url: string, workspaceId: string, domain: st
     await client.query('BEGIN')
     await client.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
     await client.query('ALTER TABLE data.document DISABLE TRIGGER library_guard')
-    for (const doc of docs) {
+    for (const doc of docs.filter((d) => only(d.title))) {
       const body =
         doc.kind === 'marketLinks' ? MarketLinks.parse(doc.body) : LinkReportDocument.parse(doc.body)
       const time = now
@@ -391,6 +399,13 @@ export async function seedBacklinks(url: string, workspaceId: string, domain: st
         ],
       )
     }
+    if (opened)
+      await client.query(
+        `INSERT INTO data.domain_surface(organization_id,customer_id,domain,surface,first_at,last_at)
+         SELECT organization_id,customer_id,lower($2),'backlinks',$3,$3 FROM app.workspace WHERE id=$1
+         ON CONFLICT ON CONSTRAINT domain_surface_pk DO NOTHING`,
+        [workspaceId, domain, now],
+      )
     await client.query('ALTER TABLE data.document ENABLE TRIGGER market_report_guard')
     await client.query('ALTER TABLE data.document ENABLE TRIGGER library_guard')
     await client.query('COMMIT')

@@ -793,6 +793,10 @@ export const backlinksMessages = {
   ],
   b2PartsMissing: ['Fehlt nach dem letzten Abruf: {names}', 'Missing after the last fetch: {names}'],
   b2FetchDaily: ['Tagesverlauf abrufen · {price}', 'Fetch daily trend · {price}'],
+  b2HaveParts: [
+    '{count, plural, one {# Baustein liegt} other {# Bausteine liegen}} schon aus anderen Bereichen vor, Stand {date}. Der erste Abruf nutzt sie kostenlos.',
+    '{count, plural, one {# part is} other {# parts are}} already here from other areas, as of {date}. The first fetch reuses them free of charge.',
+  ],
   b2FetchMissing: ['Fehlendes nachholen · {price}', 'Fetch what is missing · {price}'],
   b2StepMissing: ['Fehlende Bausteine nachholen', 'Fetch the missing parts'],
   b2PartsFailed: [
@@ -806,8 +810,8 @@ export const backlinksMessages = {
     '{count, plural, one {{value} domain} other {{value} domains}} without an authority value',
   ],
   b2MapUnrated: [
-    '{count, plural, one {{value} Domain} other {{value} Domains}} ohne Autoritätswert nicht eingezeichnet',
-    '{count, plural, one {{value} domain} other {{value} domains}} without an authority value not drawn',
+    '{count, plural, one {{value} Domain hat} other {{value} Domains haben}} beim Anbieter noch keinen Rang (sehr kleine oder neue Seiten) und {count, plural, one {fehlt} other {fehlen}} in der Karte',
+    '{count, plural, one {{value} domain has} other {{value} domains have}} no rank at the supplier yet (very small or new sites) and {count, plural, one {is} other {are}} left off the map',
   ],
   b2MedianOf: ['Median {value} aus {count} Domains', 'Median {value} of {count} domains'],
   b2Middle: ['Mittel', 'Medium'],
@@ -974,7 +978,7 @@ export const backlinksMessages = {
   b2Unremarkable: ['Unauffällig', 'Unremarkable'],
   b2Watch: ['Beobachten', 'Watch'],
   b2Weak: ['Schwach', 'Weak'],
-  b2PeriodFrom: ['Zeitraum ab {date}', 'Period from {date}'],
+  b2PeriodFrom: ['Neu seit {date}', 'New since {date}'],
   b2OlderThan: ['vor {date}', 'before {date}'],
   b2PartStrengthHint: ['Autorität und Zahl der Domains', 'Authority and number of domains'],
   b2PartQualityHint: ['Follow, Spam, starke Domains, Ziele', 'Follow, spam, strong domains, targets'],

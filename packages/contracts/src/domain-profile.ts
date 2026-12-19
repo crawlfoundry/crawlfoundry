@@ -3,6 +3,8 @@ import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
 import { Market } from './keywords.ts'
 import { WebsiteDomain } from './settings.ts'
+import { MarketFailure } from './backlinks.ts'
+import { PoolState } from './competitors.ts'
 
 // The enriching domain profile of a customer (docs/domain-profile.md). Every
 // fetch stays a dated observation. The profile derives the newest value of
@@ -149,14 +151,96 @@ export const DomainTimeline = z.strictObject({
 })
 export type DomainTimeline = z.infer<typeof DomainTimeline>
 
-export const EntityQuery = z.strictObject({
-  domain: WebsiteDomain,
-  kind: EntityKind,
-  market: MarketKey.optional(),
-  scope: WebsiteDomain.optional(),
-  page: z.int().min(1).max(1000).default(1),
-  pageSize: z.int().min(1).max(500).default(100),
-})
+// Sort keys of merged lists. last, first and key sort by the newest sighting, the
+// first sighting and the key, the others by a number of the stored row. Each kind
+// allows the keys below, null marks a sort by sighting or key.
+export const EntitySort = z.enum([
+  'last',
+  'first',
+  'key',
+  'position',
+  'volume',
+  'traffic',
+  'cpc',
+  'difficulty',
+  'keywords',
+  'value',
+  'shared',
+  'links',
+  'domains',
+  'rank',
+  'spam',
+])
+export type EntitySort = z.infer<typeof EntitySort>
+const bySighting = { last: null, first: null, key: null } as const
+const keywordSorts = {
+  ...bySighting,
+  position: ['position'],
+  volume: ['stats', 'volume'],
+  traffic: ['traffic'],
+  cpc: ['stats', 'cpc'],
+  difficulty: ['stats', 'difficulty'],
+} as const
+const linkSorts = { ...bySighting, links: ['links'], domains: ['domains'], rank: ['rank'] } as const
+export const entitySorts = {
+  keyword: keywordSorts,
+  paidKeyword: keywordSorts,
+  gapKeyword: keywordSorts,
+  page: {
+    ...bySighting,
+    traffic: ['organic', 'traffic'],
+    keywords: ['organic', 'keywords'],
+    value: ['organic', 'trafficValueUsd'],
+  },
+  // shared: keywords both domains rank for (intersections of the supplier).
+  rival: {
+    ...bySighting,
+    shared: ['intersections'],
+    keywords: ['full', 'organic', 'keywords'],
+    traffic: ['full', 'organic', 'traffic'],
+    position: ['averagePosition'],
+  },
+  anchor: linkSorts,
+  referrer: { ...linkSorts, spam: ['spam'] },
+  linkPage: linkSorts,
+  linkGap: { ...bySighting, links: ['links'], rank: ['rank'], spam: ['spam'] },
+  link: { ...bySighting, rank: ['domainRank'], spam: ['spam'] },
+} as const satisfies Record<EntityKind, Partial<Record<EntitySort, readonly string[] | null>>>
+// The default sort of each kind: strongest entries first.
+export const entityDefaultSort = {
+  keyword: 'traffic',
+  paidKeyword: 'traffic',
+  gapKeyword: 'volume',
+  page: 'traffic',
+  rival: 'shared',
+  anchor: 'domains',
+  referrer: 'rank',
+  linkPage: 'links',
+  linkGap: 'rank',
+  link: 'rank',
+} as const satisfies Record<EntityKind, EntitySort>
+export const entityPageSize = 20
+
+export const EntityQuery = z
+  .strictObject({
+    domain: WebsiteDomain,
+    kind: EntityKind,
+    market: MarketKey.optional(),
+    scope: WebsiteDomain.optional(),
+    page: z.int().min(1).max(1000).default(1),
+    pageSize: z.int().min(1).max(500).default(entityPageSize),
+    // Absent keeps the order current first, newest sighting first.
+    sort: EntitySort.optional(),
+    // Default: descending, except for position and key.
+    direction: z.enum(['asc', 'desc']).optional(),
+    // Part of the key (keyword, address or domain), case does not matter.
+    search: z.string().trim().min(1).max(200).optional(),
+    state: EntityState.optional(),
+  })
+  .refine((q) => !q.sort || q.sort in entitySorts[q.kind], {
+    message: 'Sort not available for this list',
+    path: ['sort'],
+  })
 export type EntityQuery = z.input<typeof EntityQuery>
 export const ProfileEntity = z.strictObject({
   market: MarketKey,
@@ -175,7 +259,13 @@ export const DomainEntities = z.strictObject({
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   kind: EntityKind,
+  // Entries matching market, scope, state and search, on every page.
   total: z.int().nonnegative(),
+  page: z.int().min(1),
+  pageSize: z.int().min(1).max(500),
+  // The sort the rows follow, null for the default order.
+  sort: EntitySort.nullable(),
+  direction: z.enum(['asc', 'desc']),
   rows: z.array(ProfileEntity).max(500),
 })
 export type DomainEntities = z.infer<typeof DomainEntities>
@@ -278,3 +368,204 @@ export const ProfilePrices = z.strictObject({
     .max(20),
 })
 export type ProfilePrices = z.infer<typeof ProfilePrices>
+
+// ---------------------------------------------------------------- states
+// The state of each module the domain overview buys, so no part waits forever.
+// ready: a saved copy exists (fresh tells whether it is still within its
+// freshness). running: an accepted order is open. failed: the newest order failed
+// after the newest copy, with its reason. missing: nothing saved, with the price.
+export const ModuleState = z.enum(['ready', 'running', 'failed', 'missing'])
+export type ModuleState = z.infer<typeof ModuleState>
+// Reasons of a failed module: the order's failure code, or stalled (an open order
+// passed its deadline), unconfirmed (sent, the supplier receipt is still checked,
+// the data may still arrive) and unknown (failed before reasons were recorded).
+// no_competitors marks a missing comparison module without comparison domains.
+export const ModuleReason = z.enum([
+  ...MarketFailure.options,
+  'stalled',
+  'unconfirmed',
+  'unknown',
+  'no_competitors',
+])
+export type ModuleReason = z.infer<typeof ModuleReason>
+export const StatusQuery = z.strictObject({
+  domain: WebsiteDomain,
+  group: ProfileGroup,
+  market: Market,
+  // Domains the person chose for comparison. Used when the pool has none confirmed.
+  rivals: z.array(WebsiteDomain).max(3).default([]),
+})
+export type StatusQuery = z.input<typeof StatusQuery>
+export const ModuleStatus = z.strictObject({
+  module: OverviewModule,
+  // The compared domain of a keyword gap, otherwise null.
+  rival: WebsiteDomain.nullable(),
+  state: ModuleState,
+  // Day of the newest saved copy, also while running or failed.
+  day: Day.nullable(),
+  // Origin of the newest copy: bought or imported, and by this website or another
+  // website of the customer. Null without a copy.
+  origin: z.enum(['purchase', 'library']).nullable(),
+  own: z.boolean().nullable(),
+  fresh: z.boolean(),
+  partial: z.boolean().nullable(),
+  rows: z.int().nonnegative().nullable(),
+  total: z.int().nonnegative().nullable(),
+  // running: accepted at. failed: closed at. UTC milliseconds.
+  since: z.int().positive().nullable(),
+  reason: ModuleReason.nullable(),
+  // Binding maximum of a new purchase for missing, failed or stale modules,
+  // null without the right to buy or for fresh and running modules.
+  price: z.strictObject({ rows: z.int().nonnegative(), maximumCents: z.int().nonnegative() }).nullable(),
+})
+export type ModuleStatus = z.infer<typeof ModuleStatus>
+// Surfaces that read the domain profile. A surface shows its full view only after
+// its own fetch. Parts other surfaces brought in stay a hint in its entry state.
+export const Surface = z.enum(['domainOverview', 'backlinks', 'competitors', 'keywordResearch'])
+export type Surface = z.infer<typeof Surface>
+export const surfaceGroup = {
+  domainOverview: 'keywords',
+  backlinks: 'backlinks',
+  competitors: 'keywords',
+  keywordResearch: 'keywords',
+} as const satisfies Record<Surface, ProfileGroup>
+const time = z.int().positive()
+// First and last own fetch per surface, null when the surface never fetched.
+export const SurfacesOpened = z.strictObject({
+  domainOverview: z.strictObject({ first: time, last: time }).nullable(),
+  backlinks: z.strictObject({ first: time, last: time }).nullable(),
+  competitors: z.strictObject({ first: time, last: time }).nullable(),
+  keywordResearch: z.strictObject({ first: time, last: time }).nullable(),
+})
+export type SurfacesOpened = z.infer<typeof SurfacesOpened>
+// Records the start of a surface's own fetch. Call it when the person starts the
+// fetch in that surface, before the quotes.
+export const OpenSurface = z.strictObject({ domain: WebsiteDomain, surface: Surface })
+export type OpenSurface = z.infer<typeof OpenSurface>
+export const SurfaceOpened = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  opened: SurfacesOpened,
+})
+export type SurfaceOpened = z.infer<typeof SurfaceOpened>
+
+export const DomainStatus = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  group: ProfileGroup,
+  canBuy: z.boolean(),
+  opened: SurfacesOpened,
+  // Saved copies another fetch already brought in: fresh modules count with the
+  // price a purchase would have cost now. Null cents without the right to buy.
+  reuse: z.strictObject({
+    modules: z.int().nonnegative(),
+    savedCents: z.int().nonnegative().nullable(),
+  }),
+  // Sum of the binding maxima of every due module, null without the right to buy.
+  dueCents: z.int().nonnegative().nullable(),
+  // True while any module runs. Poll again only then.
+  running: z.boolean(),
+  // Domains of the keyword gap: confirmed pool, else the chosen rivals, else none.
+  comparison: z.strictObject({
+    source: z.enum(['pool', 'selected', 'none']),
+    domains: z.array(WebsiteDomain).max(3),
+  }),
+  modules: z.array(ModuleStatus).max(40),
+})
+export type DomainStatus = z.infer<typeof DomainStatus>
+
+// ---------------------------------------------------------------- comparison
+// The domains the overview compares with: the confirmed pool, else the strongest
+// organic competitors without hidden hosts, platforms and the own domain.
+export const ComparisonQuery = z.strictObject({
+  domain: WebsiteDomain,
+  market: Market,
+  size: z.int().min(1).max(10).default(7),
+})
+export type ComparisonQuery = z.input<typeof ComparisonQuery>
+export const ComparisonDomain = z.strictObject({
+  domain: WebsiteDomain,
+  // State in the competitor pool of the website, null when it is not in the pool.
+  pool: PoolState.nullable(),
+  // Keywords both domains rank for in the market (intersections), null if unknown.
+  shared: z.int().nonnegative().nullable(),
+  // Organic keywords and estimated monthly visits of the domain in the market.
+  keywords: z.int().nonnegative().nullable(),
+  traffic: z.number().nonnegative().nullable(),
+  // Average position of the domain on the shared keywords.
+  averagePosition: z.number().nonnegative().nullable(),
+})
+export type ComparisonDomain = z.infer<typeof ComparisonDomain>
+export const DomainComparison = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  source: z.enum(['pool', 'suggested', 'none']),
+  // The person may confirm or hide hosts (PUT /competitors/pool).
+  canManage: z.boolean(),
+  domains: z.array(ComparisonDomain).max(10),
+})
+export type DomainComparison = z.infer<typeof DomainComparison>
+
+// ---------------------------------------------------------------- trends
+// Course of one figure over a period from the finest series the profile holds:
+// daily link series, then monthly histories, then single fetches.
+export const TrendFigure = z.enum([
+  'authority',
+  'domains',
+  'backlinks',
+  'newLinks',
+  'lostLinks',
+  'newDomains',
+  'lostDomains',
+  'keywords',
+  'traffic',
+  'trafficValue',
+  'top3',
+  'top10',
+  'paidKeywords',
+  'paidTraffic',
+])
+export type TrendFigure = z.infer<typeof TrendFigure>
+export const TrendGranularity = z.enum(['day', 'month', 'fetch'])
+export type TrendGranularity = z.infer<typeof TrendGranularity>
+export const TrendQuery = z
+  .strictObject({
+    domain: WebsiteDomain,
+    figures: z.array(TrendFigure).min(1).max(14),
+    // Search figures per market. Link figures are worldwide.
+    market: Market.optional(),
+    from: Day,
+    to: Day,
+  })
+  .refine((q) => q.from <= q.to, { message: 'from after to', path: ['from'] })
+export type TrendQuery = z.infer<typeof TrendQuery>
+const TrendPoint = z.strictObject({ day: Day, value: z.number().finite() })
+export const FigureTrend = z.strictObject({
+  figure: TrendFigure,
+  // day: one value per day, month: per month (day = first of the month), fetch:
+  // one value per saved fetch. Null without any value.
+  granularity: TrendGranularity.nullable(),
+  // True when the period is shorter than the granularity: points are then the
+  // last two values up to the end of the period, never a stretched axis.
+  coarse: z.boolean(),
+  points: z.array(TrendPoint).max(1100),
+  // First and last point of the answer and their difference. Null below two points.
+  change: z
+    .strictObject({
+      from: TrendPoint,
+      to: TrendPoint,
+      delta: z.number().finite(),
+      // delta divided by the first value, null when the first value is 0.
+      ratio: z.number().finite().nullable(),
+    })
+    .nullable(),
+})
+export type FigureTrend = z.infer<typeof FigureTrend>
+export const DomainTrends = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  from: Day,
+  to: Day,
+  trends: z.array(FigureTrend).max(14),
+})
+export type DomainTrends = z.infer<typeof DomainTrends>

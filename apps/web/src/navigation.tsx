@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { orgApi } from './organization-api.ts'
@@ -29,7 +29,8 @@ import { Appearance } from './login.tsx'
 import { api } from './api.ts'
 import { useSitePeriod } from './period-header.tsx'
 import { NotificationBell } from './notifications.tsx'
-import { Guide, Report } from './help.tsx'
+import { Guide } from './help.tsx'
+import { Report, ReportButton } from './support.tsx'
 
 type Overlay = 'report' | 'guide' | 'switcher' | 'account' | 'menu'
 function Switcher({ close }: { close: () => void }) {
@@ -350,10 +351,12 @@ function OverlayContent({
   name,
   show,
   close,
+  sent,
 }: {
   name: Overlay
   show: (name: Overlay) => void
   close: () => void
+  sent: () => void
 }) {
   const page = usePage()
   const { t, data, feed } = page
@@ -365,7 +368,7 @@ function OverlayContent({
     case 'guide':
       return <Guide close={close} />
     case 'report':
-      return <Report />
+      return <Report close={close} sent={sent} />
     case 'account':
       return (
         <div className="stack">
@@ -595,6 +598,13 @@ export function Layout({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   const period = useSitePeriod()
   const close = () => setOverlay(undefined)
+  // A short confirmation after a problem report left the closed dialog.
+  const [reported, setReported] = useState(false)
+  useEffect(() => {
+    if (!reported) return
+    const timer = setTimeout(() => setReported(false), 5000)
+    return () => clearTimeout(timer)
+  }, [reported])
   const dash = path === '/dashboard'
   const current = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const showNav = () => {
@@ -700,15 +710,7 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <span className="large">{t('help')}</span>
             </Button>
-            <Button
-              data-help="report"
-              variant="ghost"
-              icon="report"
-              aria-label={t('report')}
-              onClick={() => setOverlay('report')}
-            >
-              <span className="large">{t('report')}</span>
-            </Button>
+            <ReportButton open={() => setOverlay('report')} />
             <Appearance {...page} />
             <Button
               className="avatar"
@@ -779,9 +781,17 @@ export function Layout({ children }: { children: ReactNode }) {
       </nav>
       {overlay && (
         <Dialog key={overlay} title={t(overlay)} close={close} closeLabel={t('close')} dismissible>
-          <OverlayContent name={overlay} close={close} show={setOverlay} />
+          <OverlayContent
+            name={overlay}
+            close={close}
+            show={setOverlay}
+            sent={() => setReported(true)}
+          />
         </Dialog>
       )}
+      <div className={reported ? 'sp-toast' : 'sr'} role="status">
+        {reported ? t('spSent') : ''}
+      </div>
     </div>
   )
 }

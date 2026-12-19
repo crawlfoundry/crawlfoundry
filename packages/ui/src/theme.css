@@ -2449,3 +2449,43 @@ dialog .nav-section {
   align-items: center;
   margin-left: auto;
 }
+/* A radio choice as a card with icon, title and one sentence (ChoiceCard). */
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  cursor: pointer;
+}
+.choice-card:hover {
+  background: var(--hover);
+}
+.choice-card:has(input:checked) {
+  border-color: var(--primary);
+  background: var(--inset);
+}
+.choice-card:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.choice-card input {
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+.choice-card-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.choice-card-text strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.choice-card-text .sub {
+  font-size: 0.86rem;
+}
