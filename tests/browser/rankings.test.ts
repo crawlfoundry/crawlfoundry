@@ -1551,7 +1551,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
     'Sichtbarkeit',
     'Top 10',
     'Kurz vor Top 10',
-    'Ohne Ranking',
+    'Nicht in der Messtiefe',
   ])
   // The name says what the figure counts: tracked keywords outside the measured depth.
   assert.match(
@@ -1980,13 +1980,15 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
     )
   assert.equal(depthBoxes.length, 2)
   assert.deepEqual(depthBoxes[0], depthBoxes[1], 'depth choices on one row with one width')
-  await dialog.getByRole('button', { name: 'Für 0,06 € beobachten und messen' }).waitFor()
+  await dialog
+    .getByRole('button', { name: '3 neue Keywords für 0,06 € beobachten und messen' })
+    .waitFor()
   await shot(page, 'add-light', false)
   await theme(page, true)
   await shot(page, 'add-dark', false)
   await theme(page, false)
   await noOverflow(page, 'add dialog')
-  await dialog.getByRole('button', { name: 'Nur beobachten' }).click()
+  await dialog.getByRole('button', { name: '3 neue Keywords nur beobachten' }).click()
   await dialog.waitFor({ state: 'detached' })
   assert.equal(terms.fake.imported.length, 2)
   assert.deepEqual(
@@ -2011,13 +2013,19 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await listPick.selectOption({ label: 'Kern · 7 Keywords' })
   const members = dialog.locator('.rk-add-list li')
   await members.nth(6).waitFor()
+  // Tracked keywords carry a check mark instead of a checkbox, the head counts them.
   assert.equal(await members.filter({ hasText: 'wird bereits getrackt' }).count(), 2)
-  assert.equal(await members.locator('input:disabled').count(), 2)
+  assert.equal(await members.locator('.rk-add-done').count(), 2)
+  assert.equal(await members.getByRole('checkbox').count(), 5)
+  await dialog.getByText('7 Keywords · 2 bereits getrackt · 5 neu').waitFor()
   await dialog.getByText('5 Keywords beobachten').waitFor()
   await dialog.getByRole('button', { name: /^Top 10\s*0,05\s€$/ }).waitFor()
   await members.nth(2).getByRole('checkbox').uncheck()
   await dialog.getByText('4 Keywords beobachten').waitFor()
-  await dialog.getByRole('button', { name: 'Für 0,04 € beobachten und messen' }).waitFor()
+  await dialog.getByText('7 Keywords · 2 bereits getrackt · 4 neu').waitFor()
+  await dialog
+    .getByRole('button', { name: '4 neue Keywords für 0,04 € beobachten und messen' })
+    .waitFor()
   // Both halves of the dialog end on one line: no hole beside the list.
   const halves = await dialog
     .locator('.rk-add-columns > *')
@@ -2025,7 +2033,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   assert.equal(halves[0], halves[1], 'list and settings end together')
   await shot(page, 'add-list-light', false)
   await noOverflow(page, 'add dialog list')
-  await dialog.getByRole('button', { name: 'Nur beobachten' }).click()
+  await dialog.getByRole('button', { name: '4 neue Keywords nur beobachten' }).click()
   await dialog.waitFor({ state: 'detached' })
   const tracked = terms.fake.bulk.at(-1) as { selection: { ids?: string[] }; change: unknown }
   assert.deepEqual(tracked.change, { type: 'track', enabled: true })

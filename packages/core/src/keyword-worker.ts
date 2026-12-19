@@ -91,12 +91,20 @@ async function lookup(
   }
 }
 
+// Status reads per check: five at a time, at most ten rounds within a time
+// budget well inside the 45 s request signal. A batch of 50 keywords is read
+// completely in one check instead of one fifth per minute.
+const pollSlots = 5
+const pollRounds = 10
+const pollBudgetMs = 25000
+
 async function poll(
   db: Database,
   job: KeywordDelivery,
   claim: work.Claim,
   send: Transport,
   reply: KeywordDataBatch,
+  signal: AbortSignal,
 ) {
   const request = batch(claim.plan, claim.targets)
   if (!isDeepStrictEqual(request.tags, claim.tags)) throw new Error('Inconsistent keyword dispatch')
@@ -107,28 +115,30 @@ async function poll(
   // available slots. A GET never adds a second copy of the purchase cost.
   if (!pending.length) return
   let changed = false
-  const offset = ((claim.checks - 1) * 5) % pending.length
-  const next = [...pending.slice(offset), ...pending.slice(0, offset)].slice(0, 5)
+  const perCheck = pollSlots * pollRounds
+  const offset = ((claim.checks - 1) * perCheck) % pending.length
+  const next = [...pending.slice(offset), ...pending.slice(0, offset)].slice(0, perCheck)
   if (!(await work.canPoll(db, job, claim.generation))) return
-  await Promise.all(
-    next.map(async ({ i, ticket }) => {
-      const fetched = await request.poll(send, ticket, claim.domain)
-      const result = fetched.items[0]
-      if (!result || fetched.costUsd === null) return
-      // Zero is also the cost of a free GET and an equal amount echoes the POST.
-      // A lower amount is the settled cost of the pages actually crawled
-      // (DataForSEO refunds unused pages of a deep search): it becomes the
-      // actual cost of the ticket. A higher receipt stays open for review.
-      const paid = units(ticket.costUsd)
-      const settled = units(fetched.costUsd)
-      if (settled > paid) return
-      const refunded = settled > 0n && settled < paid
-      reply.items[i] = refunded
-        ? { ...result, ticket: { ...ticket, costUsd: fetched.costUsd } }
-        : unproven(result)
-      if (refunded) changed = true
-    }),
-  )
+  const until = Date.now() + pollBudgetMs
+  for (let at = 0; at < next.length && Date.now() < until && !signal.aborted; at += pollSlots)
+    await Promise.all(next.slice(at, at + pollSlots).map(read))
+  async function read({ i, ticket }: (typeof next)[number]) {
+    const fetched = await request.poll(send, ticket, claim.domain)
+    const result = fetched.items[0]
+    if (!result || fetched.costUsd === null) return
+    // Zero is also the cost of a free GET and an equal amount echoes the POST.
+    // A lower amount is the settled cost of the pages actually crawled
+    // (DataForSEO refunds unused pages of a deep search): it becomes the
+    // actual cost of the ticket. A higher receipt stays open for review.
+    const paid = units(ticket.costUsd)
+    const settled = units(fetched.costUsd)
+    if (settled > paid) return
+    const refunded = settled > 0n && settled < paid
+    reply.items[i] = refunded
+      ? { ...result, ticket: { ...ticket, costUsd: fetched.costUsd } }
+      : unproven(result)
+    if (refunded) changed = true
+  }
   // The actual cost of the order: one amount per provider task.
   if (changed && reply.costUsd !== null) {
     const tasks = new Map(
@@ -208,7 +218,7 @@ export async function processKeywordOrder(
       reply = await lookup(claim, provider, send, signal, reply)
     }
     if (reply && !signal.aborted && now < claim.sentAt + 86400000)
-      await poll(db, job, claim, send, reply)
+      await poll(db, job, claim, send, reply, signal)
     return save(reply)
   }
   if (signal.aborted || now >= q.expiresAt || !isDeepStrictEqual(plan.rates, provider.rates))

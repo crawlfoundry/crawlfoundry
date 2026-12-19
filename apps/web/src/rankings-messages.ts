@@ -123,7 +123,7 @@ export const rankingsMessages = {
   rkFeatureLocal: ['Lokale Ergebnisse', 'Local pack'],
   rkFeatureOwn: ['du bist darin', 'you appear in it'],
   rkNotFound: ['Nicht in den gemessenen Top {depth}', 'Not in the measured top {depth}'],
-  rkNotFoundShort: ['ohne Ranking', 'not ranking'],
+  rkNotFoundShort: ['nicht in der Messtiefe', 'not within the measured depth'],
   rkCaption: ['Beobachtete Keywords von {domain}', 'Tracked keywords of {domain}'],
   rkNoRows: ['Kein Keyword passt zu diesen Filtern', 'No keyword matches these filters'],
   rkSelectPage: ['Alle auf dieser Seite auswählen', 'Select all on this page'],
@@ -219,6 +219,10 @@ export const rankingsMessages = {
   rkAddListEmpty: ['Diese Liste hat noch keine Keywords', 'This list has no keywords yet'],
   rkAddListKeywords: ['Keywords der Liste', 'Keywords of the list'],
   rkAddAlready: ['wird bereits getrackt', 'already tracked'],
+  rkAddSummary: [
+    '{total, plural, one {# Keyword} other {# Keywords}} · {tracked} bereits getrackt · {fresh} neu',
+    '{total, plural, one {# keyword} other {# keywords}} · {tracked} already tracked · {fresh} new',
+  ],
   rkAddInList: ['In der Liste', 'In the list'],
   rkAddTracked: ['Bereits getrackt', 'Already tracked'],
   rkAddLeft: ['Abgewählt', 'Left out'],
@@ -243,9 +247,18 @@ export const rankingsMessages = {
     '{count, plural, one {# measurement per run} other {# measurements per run}}',
   ],
   rkPerMeasurement: ['je Messung', 'per measurement'],
-  rkTrackOnly: ['Nur beobachten', 'Track only'],
-  rkTrackMeasure: ['Beobachten und messen', 'Track and measure'],
-  rkTrackMeasureFor: ['Für {price} beobachten und messen', 'Track and measure for {price}'],
+  rkTrackOnly: [
+    '{count, plural, =0 {Nichts Neues zu beobachten} one {Ein neues Keyword nur beobachten} other {# neue Keywords nur beobachten}}',
+    '{count, plural, =0 {Nothing new to track} one {Track one new keyword only} other {Track # new keywords only}}',
+  ],
+  rkTrackMeasure: [
+    '{count, plural, =0 {Nichts Neues zu messen} one {Ein neues Keyword beobachten und messen} other {# neue Keywords beobachten und messen}}',
+    '{count, plural, =0 {Nothing new to measure} one {Track and measure one new keyword} other {Track and measure # new keywords}}',
+  ],
+  rkTrackMeasureFor: [
+    '{count, plural, one {Ein neues Keyword für {price} beobachten und messen} other {# neue Keywords für {price} beobachten und messen}}',
+    '{count, plural, one {Track and measure one new keyword for {price}} other {Track and measure # new keywords for {price}}}',
+  ],
 
   rkWeighted: ['nach Suchvolumen', 'by search volume'],
   rkUnweighted: ['ohne Suchvolumen', 'without search volume'],
@@ -318,7 +331,10 @@ export const rankingsMessages = {
   rkAbout: ['ca. {price}', 'about {price}'],
   rkMeasuring: ['wird gemessen', 'being measured'],
   rkNeverMeasured: ['noch nie gemessen', 'never measured'],
-  rkFirstMeasured: ['erstmals gemessen, ohne Ranking', 'first measured, not ranking'],
+  rkFirstMeasured: [
+    'erstmals gemessen, nicht in den Top {depth}',
+    'first measured, not in the top {depth}',
+  ],
   rkMeasurement: ['Messung', 'Measurement'],
   rkMeasured: ['gemessen', 'measured'],
   rkOperatorPerMeasurement: [
@@ -369,7 +385,7 @@ export const rankingsMessages = {
   rkHeatTop21: ['21–100', '21–100'],
   rkHeatTop50: ['21–50', '21–50'],
   rkHeatTop100: ['51–100', '51–100'],
-  rkHeatNotFound: ['ohne Ranking', 'not ranking'],
+  rkHeatNotFound: ['nicht in der Messtiefe', 'not within the measured depth'],
   rkHeatBeyond: ['jenseits der Tiefe', 'beyond the depth'],
   rkHeatNone: ['keine Messung', 'no measurement'],
   rkHeatLegend: ['Farben der Positionen', 'Position colours'],
@@ -383,7 +399,7 @@ export const rankingsMessages = {
     'Position und Suchvolumen der Keywords',
     'Position and search volume of the keywords',
   ],
-  rkScatterNone: ['ohne Ranking', 'not ranking'],
+  rkScatterNone: ['nicht in der Messtiefe', 'not within the measured depth'],
   rkScatterGroup: [
     '{count, plural, one {ein Keyword} other {# Keywords}}',
     '{count, plural, one {one keyword} other {# keywords}}',
@@ -507,7 +523,7 @@ export const rankingsMessages = {
   rkSerpAddedCount: ['{count} neu', '{count} new'],
   rkSerpRemovedCount: ['{count} entfallen', '{count} gone'],
   rkState: ['Zustand', 'State'],
-  rkNotFoundTitle: ['Ohne Ranking', 'Not ranking'],
+  rkNotFoundTitle: ['Nicht in der Messtiefe', 'Not within the measured depth'],
   rkNotFoundHint: [
     'Getrackte Keywords, bei denen die Website nicht in den gemessenen Top {depth} steht',
     'Tracked keywords where the website is not in the measured top {depth}',

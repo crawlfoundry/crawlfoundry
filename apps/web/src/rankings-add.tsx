@@ -232,6 +232,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
                 />
                 <ListKeywords
                   chosen={!!chosen}
+                  fresh={count}
                   data={members.data}
                   error={members.error}
                   page={page}
@@ -335,7 +336,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
               submit(false).catch(() => undefined)
             }}
           >
-            {t('rkTrackOnly')}
+            {t('rkTrackOnly', { count })}
           </Button>
           {measure.allowed && (
             <Button
@@ -347,8 +348,8 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
               }}
             >
               {cost === undefined
-                ? t('rkTrackMeasure')
-                : t('rkTrackMeasureFor', { price: priceText(cost, locale, t) })}
+                ? t('rkTrackMeasure', { count })
+                : t('rkTrackMeasureFor', { count, price: priceText(cost, locale, t) })}
             </Button>
           )}
         </div>
@@ -361,6 +362,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
 // the mark of keywords that are tracked already and a check per new keyword.
 function ListKeywords({
   chosen,
+  fresh,
   data,
   error,
   page,
@@ -369,6 +371,7 @@ function ListKeywords({
   toggle,
 }: {
   chosen: boolean
+  fresh: number
   data: Library | undefined
   error: unknown
   page: number
@@ -406,17 +409,26 @@ function ListKeywords({
   const from = (data.page - 1) * largestPage
   return (
     <div className="rk-add-list">
+      <p className="rk-add-summary sub rk-num" aria-live="polite">
+        {t('rkAddSummary', { total: data.total, tracked: data.tracked, fresh })}
+      </p>
       <ul aria-label={t('rkAddListKeywords')}>
         {data.items.map((item) => {
           const volume = item.metrics?.value.volume ?? null
           return (
             <li key={item.id} className={item.tracked ? 'tracked' : undefined}>
-              <Check
-                label={item.phrase}
-                checked={!item.tracked && !left.has(item.id)}
-                disabled={item.tracked}
-                change={(on) => toggle(item.id, on)}
-              />
+              {item.tracked ? (
+                <span className="rk-add-done">
+                  <Icon name="check" />
+                  <span>{item.phrase}</span>
+                </span>
+              ) : (
+                <Check
+                  label={item.phrase}
+                  checked={!left.has(item.id)}
+                  change={(on) => toggle(item.id, on)}
+                />
+              )}
               {item.tracked && <span className="sub rk-add-mark">{t('rkAddAlready')}</span>}
               <span className={'rk-num' + (volume === null ? ' rk-nil' : '')} title={t('rkVolume')}>
                 {volume === null ? '–' : n(volume)}

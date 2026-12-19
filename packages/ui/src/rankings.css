@@ -1947,8 +1947,31 @@ svg .heat-none {
   grid-column: 3;
   text-align: end;
 }
-.rk-add-list li.tracked .check-control {
+.rk-add-summary {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+  font-size: 0.8rem;
+}
+.rk-add-list li.tracked {
   color: var(--sub);
+  background: var(--inset);
+}
+.rk-add-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rk-add-done > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-add-done svg {
+  flex: none;
+  color: var(--teal, currentColor);
 }
 .rk-add-mark {
   font-size: 0.76rem;

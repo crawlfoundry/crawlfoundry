@@ -257,6 +257,21 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
       ['blocked_quota', 'site_quota_exceeded'],
     )
     assert.equal((await svc.listWorkspaceSchedules(editor, a)).siteQuota.siteLimit, 1)
+
+    // 11. The owner deletes the schedule after the approval of its finished run
+    // expired. The completed run keeps its result and only loses the link.
+    await t.admin.query('BEGIN')
+    await t.admin.query('ALTER TABLE jobs.operation DISABLE TRIGGER current_public_https_approval')
+    await t.admin.query('UPDATE jobs.operation SET owner_verified_at=1 WHERE id=$1', [operationId])
+    await t.admin.query('ALTER TABLE jobs.operation ENABLE TRIGGER current_public_https_approval')
+    await t.admin.query('COMMIT')
+    await assert.rejects(svc.deleteSchedule(reader, a, schedule.id), { code: 'forbidden' })
+    assert.deepEqual(await svc.deleteSchedule(owner, a, schedule.id), { deleted: true })
+    const kept = await t.admin.query<{ status: string; schedule: string | null }>(
+      'SELECT status,automation_schedule_id AS schedule FROM jobs.operation WHERE id=$1',
+      [operationId],
+    )
+    assert.deepEqual(kept.rows[0], { status: 'completed', schedule: null })
   } finally {
     await worker.close()
     website.close()

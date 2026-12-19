@@ -47,7 +47,8 @@ export function RowChange({ row }: { row: RankingRow }) {
     )
   // new: a first measurement or a return with a position. first: measured without one.
   if (row.status === 'new') return <span className="rk-state blue">{t('rkNew')}</span>
-  if (row.status === 'first') return <span className="rk-nil">{t('rkFirstMeasured')}</span>
+  if (row.status === 'first')
+    return <span className="rk-nil">{t('rkFirstMeasured', { depth: row.depth ?? 100 })}</span>
   if (row.status === 'lost') return <span className="rk-state red">{t('rkLost')}</span>
   return <Delta value={row.change} />
 }

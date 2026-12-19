@@ -93,7 +93,13 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
       }))
       return JSON.stringify(stored).replaceAll('"cost":0.01', '"cost":0.0006')
     }
-    return raw.replaceAll('"cost":0.01', '"cost":0.0006')
+    // A batch POST bills each task once: the total is their sum.
+    const priced = JSON.parse(raw.replaceAll('"cost":0.01', '"cost":0.0006')) as {
+      cost: number
+      tasks: unknown[]
+    }
+    if (req.method === 'POST') priced.cost = Number((0.0006 * priced.tasks.length).toFixed(6))
+    return JSON.stringify(priced)
   })
   assert.ok(source)
   const service = keywordOrderService(site.db, source.rates)
@@ -280,6 +286,20 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     'POST',
     'GET',
   ])
+  // One check reads every open result of a batch instead of five per minute.
+  const many = await service.quote(owner, a, {
+    targets: await add(Array.from({ length: 12 }, (_, i) => 'Viele Treffer ' + String(i + 1))),
+    kind: 'serp',
+    depth: 10,
+    fresh: true,
+  })
+  const before = serp.calls.length
+  await service.admit(owner, a, randomUUID(), confirmation(many))
+  await run(many)
+  await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [many.id])
+  await run(many)
+  assert.equal(serp.calls.slice(before).filter((call) => call === 'GET').length, 12)
+  assert.partialDeepStrictEqual(await history(many), { state: 'completed' })
   assert.doesNotMatch(
     JSON.stringify((await db.query('SELECT plan,receipt FROM jobs.keyword_order')).rows),
     /only-a-test|test@example|Basic /,

@@ -85,8 +85,8 @@ export const marketLibraryMessages = {
     'The provider invoices you directly. Your balance stays unchanged.',
   ],
   mlOverBudget: [
-    'Der Preis übersteigt den heute verfügbaren Betrag. Prüfe das Tageslimit.',
-    'The price exceeds the amount available today. Check your daily limit.',
+    'Gerade nicht bestellbar. Entweder läuft auf dieser Website noch ein anderer Abruf, etwa eine Rankings-Messung, oder der Preis übersteigt das verbleibende Tages- oder Monatsbudget. Versuche es nach dem Ende des Abrufs erneut oder prüfe die Grenzen unter Guthaben.',
+    'Not available to order right now. Either another request is still running for this website, such as a rankings measurement, or the price exceeds the remaining daily or monthly budget. Try again once that request has finished or check the limits under Balance.',
   ],
   mlBuy: ['Für maximal {price} bestellen', 'Order for up to {price}'],
   mlTestBuy: ['Testabruf für maximal {price} bestätigen', 'Confirm test request for up to {price}'],
