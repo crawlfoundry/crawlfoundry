@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useQueries } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import type { Market } from '@crawlfoundry/contracts/keywords'
-import type { OverviewModule, ProfilePrices } from '@crawlfoundry/contracts/domain-profile'
+import type {
+  DomainStatus,
+  FigureTrend,
+  OverviewModule,
+  TrendFigure,
+} from '@crawlfoundry/contracts/domain-profile'
 import type { PoolState } from '@crawlfoundry/contracts/competitors'
 import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
@@ -16,27 +21,22 @@ import {
   usePoolApi,
 } from './competitors-data.ts'
 import {
+  blockCard,
   blockNames,
-  blocks,
-  overviewFetched,
-  presentParts,
   blockOf,
-  blockState,
-  cardStatus,
-  comparedHosts,
   emptyDocs,
+  lineKey,
+  linkSummary,
+  moduleCard,
+  presentParts,
   rankedRows,
   readDocs,
   rivalRows,
-  runKey,
   totalsRow,
-  linkSummary,
   type Block,
-  type BlockState,
   type CardStatus,
   type Docs,
   type FieldEntry,
-  type Run,
 } from './domain-view-data.ts'
 
 // Everything a tab of the domain overview reads: the saved modules of the
@@ -44,7 +44,6 @@ import {
 // the orders of this view. One place, so the tabs only draw.
 
 export type Line = { module: OverviewModule; rival?: string | undefined }
-const keyOf = runKey
 
 export function useShared(domain: string, market: Market, span: number) {
   const { site, locale, generation } = usePage()
@@ -73,52 +72,99 @@ export function useShared(domain: string, market: Market, span: number) {
   )
   const ranked = useMemo(() => rankedRows(docs.ranked), [docs])
 
-  // Pool of the competitor analysis: confirmed, suggested and hidden hosts.
-  const poolStates = useQueries({
-    queries: (['confirmed', 'suggested', 'hidden'] as const).map((state) => ({
-      queryKey: ['dv-pool', generation, site.workspaceId, site.accessRevision, state],
-      retry: false,
-      enabled: !!site.modules?.includes('keywords'),
-      queryFn: ({ signal }: { signal: AbortSignal }) => pool.list({ state, page: 1 }, signal),
-    })),
+  // The compared domains: confirmed pool, else the strongest organic competitors
+  // the pool does not hide. The profile decides, also for foreign domains.
+  const comparison = useQuery({
+    queryKey: ['dv-comparison', ...scope],
+    retry: false,
+    enabled: !!site.modules?.includes('keywords'),
+    queryFn: ({ signal }) => api.comparison({ domain, market, size: 7 }, signal),
   })
-  const poolMap = new Map<string, PoolState>()
-  for (const q of poolStates) for (const item of q.data?.items ?? []) poolMap.set(item.host, item.state)
-  const poolOf = (host: string) => poolMap.get(poolHost(host))
-  const confirmed = poolStates[0]?.data?.items.map((i) => i.host) ?? []
-  const canManagePool = poolStates.some((q) => q.data?.canManage)
-
-  // Organic competitors without platforms, strongest overlap first, and the
-  // compared ones among them.
+  const compared = comparison.data?.domains.map((d) => d.domain) ?? []
+  // Hidden hosts, so the dialog can show them again.
+  const hidden = useQuery({
+    queryKey: ['dv-pool-hidden', generation, site.workspaceId, site.accessRevision],
+    retry: false,
+    enabled: !!site.modules?.includes('keywords'),
+    queryFn: ({ signal }) => pool.list({ state: 'hidden', page: 1 }, signal),
+  })
+  const hiddenHosts = new Set(hidden.data?.items.map((i) => poolHost(i.host)) ?? [])
+  const poolOf = (host: string): PoolState | undefined =>
+    hiddenHosts.has(poolHost(host))
+      ? 'hidden'
+      : (comparison.data?.domains.find((d) => poolHost(d.domain) === poolHost(host))?.pool ?? undefined)
+  const canManagePool = !!comparison.data?.canManage
   const rivals = rivalRows(docs)
     .filter((r) => !platformHosts.some((p) => belongsTo(r.domain, p)) && !belongsTo(r.domain, domain))
     .sort((a, b) => (b.intersections ?? 0) - (a.intersections ?? 0))
-  const compared = comparedHosts(
-    rivals.map((r) => r.domain),
-    poolOf,
-    own ? confirmed.filter((h) => !belongsTo(h, domain)) : [],
-    own,
-  )
-  const gapRivals = compared.slice(0, 3)
-  const prices = useQueries({
+
+  // State of every module: ready, running, failed with its reason or missing
+  // with its price. Polled only while something runs.
+  const chosen = compared.slice(0, 3)
+  const statuses = useQueries({
     queries: groups.map((group) => ({
-      queryKey: ['dv-prices', ...scope, group, group === 'keywords' ? gapRivals : []],
+      queryKey: ['dv-status', ...scope, group, group === 'keywords' ? chosen : []],
       retry: false,
-      enabled: site.canStart,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        api.prices({ domain, group, market, rivals: group === 'keywords' ? gapRivals : [] }, signal),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const answer = await api.status(
+          { domain, group, market, rivals: group === 'keywords' ? chosen : [] },
+          signal,
+        )
+        if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+        return answer
+      },
+      refetchInterval: (q: { state: { data?: DomainStatus | undefined } }) =>
+        q.state.data?.running ? 5000 : false,
     })),
   })
-  const priceList = prices.flatMap((q): ProfilePrices[] => (q.data ? [q.data] : []))
-  const priceMap = new Map(
-    priceList.flatMap((p) => p.items.map((i) => [keyOf(i), i.maximumCents] as const)),
-  )
-  const rowMap = new Map(priceList.flatMap((p) => p.items.map((i) => [keyOf(i), i.rows] as const)))
-  const canBuy = priceList.some((p) => p.canBuy)
-  const eurPerUsd = priceList.find((p) => p.eurPerUsd)?.eurPerUsd ?? null
+  const statusList = statuses.flatMap((q): DomainStatus[] => (q.data ? [q.data] : []))
+  const moduleList = statusList.flatMap((s) => s.modules)
+  const byKey = new Map(moduleList.map((m) => [lineKey(m), m]))
+  const running = statusList.some((s) => s.running)
+  // While something runs, the saved modules follow the status.
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !running) refetch()
+    wasRunning.current = running
+  }, [running])
+  const opened = statusList[0]?.opened
+  const keywordStatus = statusList.find((s) => s.group === 'keywords')
+  const gapRivals = keywordStatus?.comparison.domains ?? []
   const states = Object.fromEntries(
-    blockNames.map((block) => [block, blockState(docs, block, own, today)]),
-  ) as Record<Block, BlockState>
+    blockNames.map((block) => [block, blockCard(moduleList, block)]),
+  ) as Record<Block, CardStatus>
+  // The operator rate for values in US dollars.
+  const rate = useQuery({
+    queryKey: ['dv-rate', ...scope],
+    retry: false,
+    enabled: site.canStart && groups.length > 0,
+    staleTime: 3600000,
+    queryFn: ({ signal }) => api.prices({ domain, group: groups[0]!, market, rivals: [] }, signal),
+  })
+  const eurPerUsd = rate.data?.eurPerUsd ?? null
+
+  // Courses of the key figures over the period: daily where the profile holds
+  // days, otherwise months or single fetches.
+  const from = new Date(Date.parse(today) - span * 86400000).toISOString().slice(0, 10)
+  const figureGroups = [
+    ...(site.modules?.includes('keywords')
+      ? [['keywords', 'traffic', 'trafficValue'] as const satisfies readonly TrendFigure[]]
+      : []),
+    ...(site.modules?.includes('backlinks')
+      ? [['authority', 'domains', 'backlinks'] as const satisfies readonly TrendFigure[]]
+      : []),
+  ]
+  const trendQueries = useQueries({
+    queries: figureGroups.map((figures) => ({
+      queryKey: ['dv-trends', ...scope, from, today, figures],
+      retry: false,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.trends({ domain, figures: [...figures], market, from, to: today }, signal),
+    })),
+  })
+  const trends = new Map<TrendFigure, FigureTrend>(
+    trendQueries.flatMap((q) => q.data?.trends.map((t) => [t.figure, t] as const) ?? []),
+  )
 
   // Field: the domain and the compared competitors, with their own saved figures.
   const figures = useFigures(compared, market, { from: today }, compared.length > 0, undefined)
@@ -149,62 +195,41 @@ export function useShared(domain: string, market: Market, span: number) {
     }),
   ]
 
-  // Orders of this view until their modules are stored. A run that takes longer
-  // than the limit turns into a failure the card offers to repeat.
-  const [runs, setRuns] = useState<Run[]>([])
   const [order, setOrder] = useState<Line[]>()
-  const stored = (line: Line) =>
-    line.module === 'gap'
-      ? docs.gaps.has(line.rival ?? '')
-      : !states[blockOf(line.module) ?? 'figures'].due.includes(line.module)
-  const now = Date.now()
-  const open = runs.filter((r) => !r.reason && now - r.at < 600000 && !stored(r))
   const refetch = () => {
     for (const q of modules) q.refetch().catch(() => undefined)
+    for (const q of trendQueries) q.refetch().catch(() => undefined)
     figures.refetch().catch(() => undefined)
   }
-  useEffect(() => {
-    if (!open.length) return
-    const timer = window.setInterval(refetch, 6000)
-    return () => window.clearInterval(timer)
-  }, [open.length > 0])
-  // Stored modules leave the list of runs.
-  useEffect(() => {
-    if (runs.some(stored)) setRuns((list) => list.filter((r) => !stored(r)))
-  }, [docs])
-
-  const priceOf = (modules: readonly OverviewModule[], rival?: string) => {
+  const refetchStatus = () => {
+    for (const q of statuses) q.refetch().catch(() => undefined)
+  }
+  const price = (line: Line) => byKey.get(lineKey(line))?.price?.maximumCents
+  const priceOf = (list: readonly OverviewModule[], rival?: string) => {
     let sum = 0
-    for (const module of modules) {
-      const cents = priceMap.get(keyOf({ module, rival }))
+    for (const module of list) {
+      const cents = price({ module, rival })
       if (cents === undefined) return undefined
       sum += cents
     }
     return sum
   }
-  const due = blockNames.filter((b) => b !== 'daily').flatMap((b) => states[b].due)
-  // Everything the head button renews: stale or missing modules and missing gaps.
-  const allLines: Line[] = [
-    ...due.filter((m) => priceMap.has(m)).map((module) => ({ module })),
-    ...gapRivals
-      .filter((rival) => !docs.gaps.has(rival) && priceMap.has('gap:' + rival))
-      .map((rival) => ({ module: 'gap' as const, rival })),
-  ]
-  // Everything the domain overview buys, before fresh parts are reused.
-  const fullCents = [
-    ...blockNames.filter((b) => b !== 'daily').flatMap((b) => blocks[b]),
-    ...gapRivals.map((rival) => 'gap:' + rival),
-  ].reduce((sum, key) => sum + (priceMap.get(key) ?? 0), 0)
-  const parts = presentParts(states)
-  const status = (block: Block): CardStatus => cardStatus(states[block], runs, now)
-  const gapStatus = (rival: string): CardStatus =>
-    cardStatus(
-      docs.gaps.has(rival)
-        ? { state: 'fresh', date: docs.gaps.get(rival)?.date, due: [] }
-        : { state: 'missing', date: undefined, due: ['gap'] },
-      runs.filter((r) => r.module !== 'gap' || r.rival === rival),
-      now,
+  // Everything the head button renews: stale, failed or missing modules and gaps.
+  // Daily links are fresh only on their day, so they are bought on request.
+  const allLines: Line[] = moduleList
+    .filter(
+      (m) =>
+        blockOf(m.module) !== 'daily' &&
+        m.price !== null &&
+        m.state !== 'running' &&
+        !(m.state === 'ready' && m.fresh),
     )
+    .map((m) => ({ module: m.module, ...(m.rival && { rival: m.rival }) }))
+  const dueCents = allLines.reduce((sum, line) => sum + (price(line) ?? 0), 0)
+  const savedCents = statusList.reduce((sum, s) => sum + (s.reuse.savedCents ?? 0), 0)
+  const parts = opened ? presentParts(moduleList, opened) : []
+  const gapStatus = (rival: string): CardStatus =>
+    moduleCard(moduleList.filter((m) => m.module === 'gap' && m.rival === rival))
   return {
     domain,
     locale,
@@ -217,43 +242,54 @@ export function useShared(domain: string, market: Market, span: number) {
     rivals,
     compared,
     states,
-    // The full view starts with the first own fetch or an order in this view.
-    fetched: overviewFetched(docs) || runs.length > 0,
+    // The full view starts with the first own fetch of the domain overview or
+    // with data the person imported for this domain.
+    fetched: !!opened?.domainOverview || moduleList.some((m) => m.origin === 'library'),
     parts,
     // The oldest saved part: what a refresh renews first.
     stand: parts.map((p) => p.date).sort()[0],
-    fullCents,
-    status,
+    // What the first fetch would cost without the parts already saved.
+    fullCents: dueCents + savedCents,
+    status: (block: Block) => states[block],
     gapStatus,
-    loading: modules.some((q) => q.isPending && q.fetchStatus !== 'idle'),
-    failed: modules.find((q) => q.isError)?.error,
+    trends,
+    loading:
+      modules.some((q) => q.isPending && q.fetchStatus !== 'idle') ||
+      statuses.some((q) => q.isPending && q.fetchStatus !== 'idle'),
+    failed: modules.find((q) => q.isError)?.error ?? statuses.find((q) => q.isError)?.error,
     groups,
-    canBuy,
-    // Something ordered in this view is still on its way.
-    busy: open.length > 0,
+    canBuy: statusList.some((s) => s.canBuy),
+    // Something ordered is still on its way.
+    busy: running,
     due: allLines,
-    dueCents: allLines.reduce((sum, line) => sum + (priceMap.get(keyOf(line)) ?? 0), 0),
+    dueCents,
     buyAll: () => setOrder(allLines),
     priceOf,
-    price: (line: Line) => priceMap.get(keyOf(line)),
-    rowsOf: (line: Line) => rowMap.get(keyOf(line)),
+    price,
+    rowsOf: (line: Line) => byKey.get(lineKey(line))?.price?.rows,
+    isDue: (line: Line) =>
+      allLines.some((l) => lineKey(l) === lineKey(line)) || !byKey.has(lineKey(line)),
     gapRivals,
-    buy: (modules: readonly OverviewModule[], rival?: string) =>
-      setOrder(modules.map((module) => ({ module, ...(rival && { rival }) }))),
-    buyGaps: (rivals: string[]) => setOrder(rivals.map((rival) => ({ module: 'gap' as const, rival }))),
+    buy: (list: readonly OverviewModule[], rival?: string) =>
+      setOrder(list.map((module) => ({ module, ...(rival && { rival }) }))),
+    buyGaps: (list: string[]) => setOrder(list.map((rival) => ({ module: 'gap' as const, rival }))),
     order,
     closeOrder: () => setOrder(undefined),
-    ordered: (lines: Line[]) => {
+    ordered: () => {
       setOrder(undefined)
-      const at = Date.now()
-      if (lines.length)
-        setRuns((list) => [
-          ...list.filter((r) => !lines.some((l) => keyOf(l) === keyOf(r))),
-          ...lines.map((l) => ({ ...l, at })),
-        ])
+      refetchStatus()
       refetch()
     },
-    stored,
+    // The status and saved modules again, such as after a partial order.
+    refresh: () => {
+      refetchStatus()
+      refetch()
+    },
+    // Open the overview without buying, when every part is already current.
+    open: async () => {
+      await api.opened({ domain, surface: 'domainOverview' })
+      refetchStatus()
+    },
     fmt: formats(locale, eurPerUsd),
     // Small amounts such as the value per visit, with cents.
     cents: (usd: number | null | undefined) =>
@@ -269,7 +305,9 @@ export function useShared(domain: string, market: Market, span: number) {
     poolOf,
     canManagePool,
     refreshPool: () => {
-      for (const q of poolStates) q.refetch().catch(() => undefined)
+      comparison.refetch().catch(() => undefined)
+      hidden.refetch().catch(() => undefined)
+      refetchStatus()
     },
   }
 }

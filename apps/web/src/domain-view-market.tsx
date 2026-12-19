@@ -27,6 +27,7 @@ import {
   type CardStatus,
   type FieldEntry,
   sameSite,
+  entityRow,
 } from './domain-view-data.ts'
 import { BarList, Columns, Diverge, Scatter, Stack, Strip, CellBar } from './domain-view-charts.tsx'
 import {
@@ -52,8 +53,6 @@ import { KeywordList, KeywordTable, keywordColumns } from './domain-view-overvie
 type Rival = Shared['rivals'][number]
 type View = 'shared' | 'winners' | 'leaders'
 type PoolTarget = 'confirmed' | 'suggested' | 'hidden'
-const sortsOf = <T,>(columns: Column<T>[]) =>
-  Object.fromEntries(columns.flatMap((c) => (c.sort ? [[c.id, c.sort]] : [])))
 
 // Puts hosts into a state of the competitor pool, the one source of the
 // comparison: confirmed hosts are compared, hidden ones never show.
@@ -181,8 +180,8 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
     id: 'shared',
     title: t('dvSharedKeywords'),
     header: (
-      <span className="dv-th-wrap" title={t('dvSharedKeywordsInfo')}>
-        {t('dvSharedKeywords')}
+      <span className="dv-th-wrap" title={t('dvSharedKeywords') + ' · ' + t('dvSharedKeywordsInfo')}>
+        {t('dvSharedHead')}
       </span>
     ),
     numeric: true,
@@ -345,12 +344,22 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
       </div>
       <Bar chosen={chosen} actions={actions} />
       <FullList
+        shared={shared}
         list="rivals"
         title={t('dvRivals')}
-        rows={all}
+        server={{
+          kind: 'rival',
+          read: (e) => entityRow<Rival>(e),
+          sorts: {
+            domain: 'key',
+            shared: 'shared',
+            traffic: 'traffic',
+            keywords: 'keywords',
+            avg: 'position',
+          },
+          state: 'current',
+        }}
         columns={fullColumns}
-        sorts={sortsOf(fullColumns)}
-        text={(r) => r.domain}
         fallback="-shared"
         identify={(r) => r.domain}
         dialog
@@ -583,7 +592,8 @@ function gapState(shared: Shared, rivals: string[]): CardStatus {
   const all = rivals.map((r) => shared.gapStatus(r))
   return (
     all.find((s) => s.state === 'running') ??
-    all.find((s) => s.state === 'failed') ?? { state: 'missing', date: undefined, due: ['gap'] }
+    all.find((s) => s.state === 'failed') ??
+    all.find((s) => s.state === 'stale') ?? { state: 'missing', date: undefined, due: ['gap'] }
   )
 }
 
@@ -591,7 +601,7 @@ function KeywordGap({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const fit = useFit(12)
   const openList = useOpenList()
-  const rows = gapRows(shared.docs).filter((r) => shared.compared.includes(r.rival))
+  const rows = gapRows(shared.docs).filter((r) => shared.gapRivals.includes(r.rival))
   const best = new Map<string, (typeof rows)[number]>()
   for (const row of rows) {
     const held = best.get(row.phrase)
@@ -619,12 +629,21 @@ function KeywordGap({ shared }: { shared: Shared }) {
     }))
     .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
   if (!list.length) {
-    const rivals = shared.gapRivals.filter(
-      (r) => !shared.docs.gaps.has(r) && shared.price({ module: 'gap', rival: r }) !== undefined,
-    )
+    // Without compared competitors there is nothing to buy yet.
+    if (!shared.gapRivals.length)
+      return (
+        <Card title={t('dvKeywordGap')} span={8} tools={<EditCompare shared={shared} />}>
+          <p className="sub dv-quiet">{t('dvReasonNoCompetitors')}</p>
+        </Card>
+      )
+    const rivals = shared.gapRivals.filter((r) => shared.gapStatus(r).state !== 'ready')
     const sum = rivals.reduce((s, r) => s + (shared.price({ module: 'gap', rival: r }) ?? 0), 0)
     if (!rivals.length)
-      return <Missing shared={shared} block="rivals" title={t('dvKeywordGap')} span={8} />
+      return (
+        <Card title={t('dvKeywordGap')} span={8} tools={<EditCompare shared={shared} />}>
+          <p className="sub dv-quiet">{t('dvEmpty')}</p>
+        </Card>
+      )
     return (
       <StateCard
         shared={shared}
@@ -768,14 +787,18 @@ function Anchors({ shared }: { shared: Shared }) {
         }))}
       />
       <FullList
+        shared={shared}
         list="anchors"
         title={t('dvAnchors')}
-        rows={rows}
+        server={{
+          kind: 'anchor',
+          read: (e) => entityRow<AnchorRow>(e),
+          sorts: { anchor: 'key', domains: 'domains', links: 'links', first: 'first' },
+          state: 'current',
+        }}
         columns={columns}
-        sorts={sortsOf(columns)}
-        text={(r) => r.anchor ?? ''}
         fallback="-domains"
-        identify={(r) => String(rows.indexOf(r))}
+        identify={(r) => r.anchor ?? ''}
         dialog
       />
     </Card>
@@ -1011,12 +1034,16 @@ function Referrers({ shared }: { shared: Shared }) {
         identify={(r) => r.domain}
       />
       <FullList
+        shared={shared}
         list="referrers"
         title={t('dvReferrersAll')}
-        rows={all}
+        server={{
+          kind: 'referrer',
+          read: (e) => entityRow<ReferrerRow>(e),
+          sorts: { domain: 'key', auth: 'rank', spam: 'spam', links: 'links', first: 'first' },
+          state: 'current',
+        }}
         columns={columns}
-        sorts={sortsOf(columns)}
-        text={(r) => r.domain}
         fallback="-auth"
         identify={(r) => r.domain}
         dialog
@@ -1095,12 +1122,16 @@ function LinkedPages({ shared }: { shared: Shared }) {
     >
       <Table caption={t('dvLinkedPages')} rows={rows} columns={columns} identify={(r) => r.url} />
       <FullList
+        shared={shared}
         list="linkPages"
         title={t('dvLinkedPages')}
-        rows={all}
+        server={{
+          kind: 'linkPage',
+          read: (e) => entityRow<LinkPageRow>(e),
+          sorts: { page: 'key', domains: 'domains', links: 'links', first: 'first' },
+          state: 'current',
+        }}
         columns={full}
-        sorts={sortsOf(full)}
-        text={(r) => r.url}
         fallback="-domains"
         identify={(r) => r.url}
         dialog

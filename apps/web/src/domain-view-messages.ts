@@ -322,6 +322,7 @@ export const domainViewMessages = {
   dvViewLeaders: ['Steht vorne', 'Leading'],
   dvDomain: ['Domain', 'Domain'],
   dvSharedKeywords: ['Gemeinsame Keywords', 'Shared keywords'],
+  dvSharedHead: ['Gemeinsam', 'Shared'],
   dvSwing: ['Verloren · Gewonnen', 'Lost · Gained'],
   dvSwingInfo: ['{gained} gewonnen · {lost} verloren', '{gained} gained · {lost} lost'],
   dvNet: ['Netto', 'Net'],
@@ -443,11 +444,6 @@ export const domainViewMessages = {
     'The fetch is running. After ten minutes without a result it counts as failed.',
   ],
   dvFailed: ['Fehlgeschlagen', 'Failed'],
-  dvFailedOrder: ['Der Auftrag wurde nicht angenommen.', 'The order was not accepted.'],
-  dvFailedTimeout: [
-    'Nach zehn Minuten kam kein Ergebnis an. Es wurde nichts berechnet, was nicht geliefert wurde.',
-    'No result arrived after ten minutes. Nothing undelivered was charged.',
-  ],
   dvMissing: ['Fehlt', 'Missing'],
   dvRetry: ['Erneut versuchen', 'Try again'],
   dvMonthlyNote: [
@@ -503,6 +499,10 @@ export const domainViewMessages = {
     'Für fremde Domains vergleicht die Übersicht die stärksten Wettbewerber. Ausgeblendete erscheinen nicht.',
     'For other domains the overview compares the strongest competitors. Hidden ones do not appear.',
   ],
+  dvCoarseNote: [
+    'Für diesen Zeitraum gibt es keine feinere Reihe. Gezeigt sind die letzten zwei Werte.',
+    'There is no finer series for this period. Shown are the last two values.',
+  ],
   dvAnchor: ['Ankertext', 'Anchor text'],
   dvReferrersAll: ['Verweisende Domains', 'Referring domains'],
   dvLocations: ['Position', 'Position'],
@@ -511,6 +511,70 @@ export const domainViewMessages = {
   dvFromCompetitors: ['Wettbewerbsanalyse', 'competitor analysis'],
   dvFromBacklinks: ['Backlinks', 'Backlinks'],
   dvFromOverview: ['einem früheren Abruf', 'an earlier fetch'],
+  dvReasonUnfunded: [
+    'Der Abruf wurde ohne Freigabe des Budgets beendet. Nichts wurde berechnet. Starte ihn erneut.',
+    'The fetch ended without an approved budget. Nothing was charged. Start it again.',
+  ],
+  dvReasonRejected: [
+    'Der Datenanbieter hat den Auftrag abgelehnt. Nichts wurde berechnet. Versuche es später erneut.',
+    'The data supplier rejected the order. Nothing was charged. Try again later.',
+  ],
+  dvReasonUnreadable: [
+    'Die Antwort des Anbieters war unlesbar und wurde verworfen. Nichts wurde berechnet.',
+    'The supplier answer was unreadable and was discarded. Nothing was charged.',
+  ],
+  dvReasonOversized: [
+    'Die Antwort war größer als erlaubt und wurde verworfen. Nichts wurde berechnet.',
+    'The answer was larger than allowed and was discarded. Nothing was charged.',
+  ],
+  dvReasonLate: [
+    'Die Antwort kam zu spät. Nichts wurde berechnet. Versuche es erneut.',
+    'The answer came too late. Nothing was charged. Try again.',
+  ],
+  dvReasonTariff: [
+    'Dieser Datenbereich ist auf dieser Installation nicht freigeschaltet. Der Betreiber kann ihn aktivieren.',
+    'This data area is not enabled on this installation. The operator can enable it.',
+  ],
+  dvReasonBalance: [
+    'Das Guthaben beim Datenanbieter reicht nicht. Der Betreiber muss es aufladen.',
+    'The balance at the data supplier is too low. The operator has to top it up.',
+  ],
+  dvReasonRates: [
+    'Die Preise des Anbieters weichen vom Katalog ab. Der Betreiber muss sie prüfen.',
+    'The supplier prices differ from the catalogue. The operator has to check them.',
+  ],
+  dvReasonAccount: [
+    'Der Zugang zum Datenanbieter wurde abgewiesen. Der Betreiber muss ihn prüfen.',
+    'Access to the data supplier was refused. The operator has to check it.',
+  ],
+  dvReasonBusy: [
+    'Der Datenanbieter hat nicht rechtzeitig geantwortet. Versuche es in ein paar Minuten erneut.',
+    'The data supplier did not answer in time. Try again in a few minutes.',
+  ],
+  dvReasonStalled: [
+    'Nach zehn Minuten kam kein Ergebnis an. Nichts Ungeliefertes wurde berechnet.',
+    'No result arrived after ten minutes. Nothing undelivered was charged.',
+  ],
+  dvReasonUnconfirmed: [
+    'Ob der Anbieter geliefert hat, ist noch offen. Die Abrechnung wird geprüft.',
+    'Whether the supplier delivered is still open. Billing is being checked.',
+  ],
+  dvReasonUnknown: [
+    'Der Abruf ist fehlgeschlagen. Nichts Ungeliefertes wurde berechnet.',
+    'The fetch failed. Nothing undelivered was charged.',
+  ],
+  dvReasonNoCompetitors: [
+    'Es gibt noch keine Wettbewerber zum Vergleichen. Lege sie in der Wettbewerbsanalyse fest.',
+    'There are no competitors to compare yet. Choose them in the competitor analysis.',
+  ],
+  dvOpenView: ['Übersicht öffnen', 'Open overview'],
+  dvOpenViewInfo: [
+    'Alle Teile sind aktuell vorhanden. Das Öffnen kostet nichts.',
+    'Every part is present and current. Opening costs nothing.',
+  ],
+  dvFromImport: ['einem Import', 'an import'],
+  dvFromWebsite: ['einer anderen Website des Kunden', 'another website of the customer'],
+  dvFromKeywordResearch: ['der Keyword-Recherche', 'keyword research'],
   dvReused: [
     'statt {full}, weil vorhandene Teile wiederverwendet werden',
     'instead of {full}, because present parts are reused',

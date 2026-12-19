@@ -8,7 +8,7 @@ export type SupportKind = z.infer<typeof SupportKind>
 export const supportMessage = { min: 10, max: 4000 } as const
 
 export const SupportStatus = z.strictObject({
-  // False while the operator has not configured a recipient address.
+  // False without a mail server or without a recipient (support address or operator).
   available: z.boolean(),
 })
 export type SupportStatus = z.infer<typeof SupportStatus>

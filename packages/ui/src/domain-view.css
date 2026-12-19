@@ -775,7 +775,7 @@ a.dv-url:hover {
 }
 .dv-domain bdi {
   display: inline-block;
-  max-width: 10rem;
+  max-width: 7rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -974,4 +974,16 @@ dialog:has(.dv-list-dialog) {
   line-height: 1.2;
   white-space: normal;
   vertical-align: middle;
+  /* Words stay whole, the column takes their width. */
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.dv-fit .dv-table tbody tr {
+  height: var(--dv-fit-row, auto);
+}
+/* The head carries tabs, period, domain, schedules and the refresh price in one
+   row: the period buttons keep only their text width. */
+.dv .page-head .period-picker .segment .btn {
+  min-width: 0;
+  padding-inline: 0.6rem;
 }

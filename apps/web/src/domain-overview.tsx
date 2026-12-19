@@ -5,12 +5,13 @@ import { Market } from '@crawlfoundry/contracts/keywords'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
 import { candidate } from './domains-data.ts'
-import { ResultPanel } from './feature-state.tsx'
+import { ResultPanel, useCommand } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
 import { useShared, type Shared } from './domain-view-model.ts'
-import { partSource } from './domain-view-data.ts'
+import type { PartSource } from './domain-view-data.ts'
+import type { Label } from './messages.ts'
 import { BuyDialog } from './domain-view-buy.tsx'
 import { Measured, OpportunitiesTab, OverviewTab } from './domain-view-overview.tsx'
 import { Row, blockLabel } from './domain-view-parts.tsx'
@@ -176,7 +177,7 @@ function View({ settings }: { settings: Settings }) {
             <Button
               icon="globe"
               className="dv-domain"
-              title={t('dvOtherDomain') + ' · ' + [market.market, market.language].join(' · ')}
+              title={[target, market.market, market.language].join(' · ') + ' · ' + t('dvOtherDomain')}
               onClick={() => ask(true)}
             >
               <bdi>{target}</bdi>
@@ -235,15 +236,19 @@ function View({ settings }: { settings: Settings }) {
 }
 
 const sourceLabel = {
-  competitors: 'dvFromCompetitors',
+  import: 'dvFromImport',
+  website: 'dvFromWebsite',
   backlinks: 'dvFromBacklinks',
-  overview: 'dvFromOverview',
-} as const
+  competitors: 'dvFromCompetitors',
+  keywordResearch: 'dvFromKeywordResearch',
+  earlier: 'dvFromOverview',
+} as const satisfies Record<PartSource, Label>
 
 // No own fetch for this domain and market yet: what a first fetch brings, what
 // other areas already saved and what the fetch costs without those parts.
 function Empty({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
+  const { run, pending, problem } = useCommand('domain-view-open')
   return (
     <>
       {shared.own && (
@@ -263,7 +268,7 @@ function Empty({ shared }: { shared: Shared }) {
                 {t('dvPresentPart', {
                   part: t(blockLabel[p.block]),
                   date: formatDay(p.date, locale),
-                  source: t(sourceLabel[partSource[p.block]]),
+                  source: t(sourceLabel[p.source]),
                 })}
               </li>
             ))}
@@ -278,9 +283,22 @@ function Empty({ shared }: { shared: Shared }) {
               <span className="sub">{t('dvReused', { full: euro(shared.fullCents, locale) })}</span>
             )}
           </div>
+        ) : shared.parts.length > 0 && !shared.busy ? (
+          <div className="dv-empty-buy">
+            <Button
+              variant="primary"
+              icon="next"
+              disabled={pending}
+              onClick={() => run(shared.open, () => undefined)}
+            >
+              {t('dvOpenView')}
+            </Button>
+            <span className="sub">{t('dvOpenViewInfo')}</span>
+          </div>
         ) : (
-          <p className="sub">{t('dvNoBuy')}</p>
+          <p className="sub">{shared.busy ? t('dvRunningInfo') : t('dvNoBuy')}</p>
         )}
+        {problem}
       </section>
     </>
   )

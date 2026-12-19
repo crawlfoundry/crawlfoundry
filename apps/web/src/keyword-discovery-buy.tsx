@@ -36,6 +36,9 @@ import {
   type Discovery,
 } from './keyword-discovery-data.ts'
 import type { Label } from './messages.ts'
+import { useProfileApi } from './domain-profile-api.ts'
+import { formatDay } from './analytics-labels.ts'
+import { Market } from '@crawlfoundry/contracts/keywords'
 import { orgApi } from './organization-api.ts'
 import { cost, euro } from './order-money.tsx'
 import { usePurchasePreference } from './purchase-preference.ts'
@@ -174,6 +177,7 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
         <BuyDialog
           discovery={discovery}
           run={number}
+          region={run}
           seeds={run.seeds}
           initial={open}
           close={() => setOpen(undefined)}
@@ -276,6 +280,7 @@ export function ToastLine({
 function BuyDialog({
   discovery,
   run,
+  region,
   seeds,
   initial,
   close,
@@ -284,6 +289,7 @@ function BuyDialog({
 }: {
   discovery: Discovery
   run: number
+  region: { market: string; language: string }
   seeds: string[]
   initial: { request: Draft; quote?: DiscoveryQuote }
   close: () => void
@@ -322,6 +328,8 @@ function BuyDialog({
       .toLowerCase()
       .replace(/^www\./, ''),
   )
+  // Rankings of the competitor that other areas already saved.
+  const known = useKnownRankings(kind === 'competitor' ? validDomain.data : undefined, region)
   const request: QuoteDiscovery | undefined =
     kind === 'competitor'
       ? validDomain.success
@@ -364,6 +372,8 @@ function BuyDialog({
     keys.current.set(value.id, key)
     try {
       if (skipSmall) await preference.change(true).catch(() => false)
+      // Keyword research fetched this competitor itself from now on.
+      if (request?.kind === 'competitor') await known.open(request.domain)
       const order = await discovery.api.confirm(
         run,
         {
@@ -418,6 +428,15 @@ function BuyDialog({
               pick={setDomain}
             />
             <Check label={t('kdGapOnly')} checked={gapOnly} change={setGapOnly} />
+            {known.day && (
+              <p className="sub kd-known">
+                <Icon name="check" />
+                {t('kdKnownRanked', {
+                  domain: validDomain.data ?? '',
+                  date: formatDay(known.day, locale),
+                })}
+              </p>
+            )}
           </>
         )}
         {kind === 'fanout' &&
@@ -528,6 +547,38 @@ const limitNames: Record<DiscoveryLimit['scope'], Record<DiscoveryLimit['period'
   workspace: { daily: 'kdLimitOther', monthly: 'kdLimitOther', lifetime: 'kdLimitOther' },
 }
 // Who may raise a limit the person cannot change.
+// Ranked keywords of a domain the profile already holds from another area,
+// shown before keyword research fetches it itself.
+function useKnownRankings(domain: string | undefined, region: { market: string; language: string }) {
+  const { site, generation } = usePage()
+  const profile = useProfileApi()
+  const market = Market.safeParse({
+    market: region.market,
+    language: region.language,
+    device: 'desktop',
+    engine: 'google',
+    location: null,
+  })
+  const status = useQuery({
+    queryKey: ['kd-known', generation, site.workspaceId, site.accessRevision, domain, region],
+    enabled: !!domain && market.success && !!site.modules?.includes('keywords'),
+    retry: false,
+    queryFn: ({ signal }) =>
+      profile.status({ domain: domain!, group: 'keywords', market: market.data! }, signal),
+  })
+  const ranked =
+    status.data && !status.data.opened.keywordResearch
+      ? status.data.modules.find((m) => m.module === 'ranked' && m.state === 'ready')
+      : undefined
+  return {
+    day: ranked?.day ?? undefined,
+    open: async (target: string) => {
+      if (site.modules?.includes('keywords'))
+        await profile.opened({ domain: target, surface: 'keywordResearch' })
+    },
+  }
+}
+
 function whoRaises(limit: DiscoveryLimit | null | undefined): Label {
   if (limit?.scope === 'organization')
     return limit.period === 'daily' ? 'kdRaiseOwner' : 'kdRaiseOwnerAdmin'

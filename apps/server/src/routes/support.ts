@@ -4,12 +4,12 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import { SupportReport, SupportResult, SupportStatus } from '@crawlfoundry/contracts/support'
 import { Fault } from '@crawlfoundry/core'
-import { reportProblem } from '@crawlfoundry/core/support'
+import { reportProblem, supportStatus } from '@crawlfoundry/core/support'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
 // Signed-in people report a problem to the operator of the installation. The
-// recipient comes from the operator configuration, never from the browser.
+// recipient is the configured support address or the operator, never from the browser.
 export function supportRoutes({ actor, db }: Services, origin: string, recipient?: string) {
   function session(request: Request) {
     if (new URL(request.url).search) throw new Fault('invalid_request')
@@ -19,10 +19,9 @@ export function supportRoutes({ actor, db }: Services, origin: string, recipient
   }
   return new Hono()
     .basePath('/api/v1')
-    .get('/support', async (c) => {
-      if ((await session(c.req.raw)).kind !== 'session') throw new Fault('forbidden')
-      return respond(c, SupportStatus, { available: recipient !== undefined }, 200)
-    })
+    .get('/support', async (c) =>
+      respond(c, SupportStatus, await supportStatus(db, await session(c.req.raw), recipient), 200),
+    )
     .post(
       '/support',
       validator('json', (raw) => input(SupportReport, raw)),

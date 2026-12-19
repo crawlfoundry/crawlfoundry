@@ -9,6 +9,7 @@ import { euro } from './order-money.tsx'
 import type { Label } from './messages.ts'
 import { blockNames, blocks, moduleDate } from './domain-view-data.ts'
 import type { Line, Shared } from './domain-view-model.ts'
+import { useProfileApi } from './domain-profile-api.ts'
 
 export const moduleLabel = {
   ranked: 'dvModRanked',
@@ -33,6 +34,7 @@ const keyOf = (line: Line) => line.module + (line.rival ? ':' + line.rival : '')
 // quoted and bought on its own, so a failure never charges the rest.
 export function BuyDialog({ shared }: { shared: Shared }) {
   const { t, locale, client } = usePage()
+  const profile = useProfileApi()
   const { run, pending, problem, clear } = useCommand('domain-view-market')
   const initial = shared.order ?? []
   const [checked, setChecked] = useState(() => new Set(initial.map(keyOf)))
@@ -54,6 +56,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
     setBlocked(undefined)
     run(
       async () => {
+        // The overview counts as opened by its own fetch from the first order on.
+        await profile.opened({ domain: shared.domain, surface: 'domainOverview' })
         const ordered: Line[] = []
         let checkedBudget = false
         for (const [i, line] of list.entries()) {
@@ -119,8 +123,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
       },
       (result) => {
         setBlocked(result.blocked)
-        if (!result.blocked) shared.ordered(result.ordered)
-        else if (result.ordered.length) shared.ordered(result.ordered)
+        if (!result.blocked) shared.ordered()
+        else shared.refresh()
       },
     )
   }
@@ -228,8 +232,7 @@ export function BuyDialog({ shared }: { shared: Shared }) {
 }
 
 function isDue(shared: Shared, line: Line) {
-  if (line.module === 'gap') return !shared.docs.gaps.has(line.rival ?? '')
-  return blockNames.some((b) => shared.states[b].due.includes(line.module))
+  return shared.isDue(line)
 }
 function rowsOf(shared: Shared, line: Line) {
   return shared.rowsOf(line)?.toLocaleString() ?? '–'

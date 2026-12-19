@@ -60,6 +60,7 @@ import { KeywordView, TopicView } from './competitors-keywords.tsx'
 import { Duel } from './competitors-duel.tsx'
 import { EmptyPool, KeywordGapCard, KeywordGapTable, RankingsHint } from './competitors-gap.tsx'
 import { useBuy, type Stored } from './competitors-buy.tsx'
+import { AnalysisEntry, useAnalysisOpened } from './competitors-entry.tsx'
 import { History } from './competitors-history.tsx'
 
 export type Shared = {
@@ -153,7 +154,10 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     if (line.module === 'linkGap') return gaps.gaps.get(line.rival ?? '')?.date
     return moduleOf(figures.figures.get(line.domain), line.module)?.date
   }
+  // Until an own fetch opened the analysis, saved market data shows an entry.
+  const entry = useAnalysisOpened(own, market)
   const buyer = useBuy({
+    before: entry.opened ? undefined : entry.mark,
     market,
     period: r.period,
     prices: prices.data,
@@ -163,6 +167,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     done: (lines) => {
       setPending({ at: Date.now(), lines })
       refetch()
+      entry.refetch()
     },
   })
   const open = pending?.lines.filter((l) => !stored(l)) ?? []
@@ -219,6 +224,19 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     detail: setDetail,
   }
   const poolCount = Math.max(0, sides.length - 1)
+  // Market data that other areas saved, without an own measurement or fetch,
+  // would draw half an analysis: the entry names it and offers the rest.
+  const entryLines: Line[] = own
+    ? [
+        { domain: own, module: 'rivals' },
+        ...shown.flatMap((s) => [
+          { domain: s.host, module: 'history' as const },
+          { domain: s.host, module: 'linkTotals' as const },
+          { domain: s.host, module: 'linkHistory' as const },
+        ]),
+      ]
+    : []
+  const halfView = !entry.opened && !!data && data.sample === 0 && entryLines.some((l) => !!stored(l))
   const marketPrice = priceOf(prices.data, marketLines)
   const header =
     view === 'duel' ? null : (
@@ -283,6 +301,20 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
           shared={shared}
           changed={() => {
             queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
+          }}
+        />
+      ) : halfView && own ? (
+        <AnalysisEntry
+          domain={own}
+          lines={entryLines}
+          stored={stored}
+          prices={prices.data}
+          canBuy={!!prices.data?.canBuy}
+          busy={buyer.busy || !!waiting}
+          buy={buyer.start}
+          open={async () => {
+            await entry.mark()
+            entry.refetch()
           }}
         />
       ) : tab === 'topics' ? (

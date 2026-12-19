@@ -41,8 +41,8 @@ export const helpMessages = {
   ],
   spTooltip: ['Bug melden oder Hilfe anfordern', 'Report a bug or request help'],
   spUnavailable: [
-    'Problem melden ist nicht verfügbar, weil der Betreiber keine Empfängeradresse eingerichtet hat.',
-    'Reporting is unavailable because the operator has not set a recipient address.',
+    'Problem melden ist nicht verfügbar, weil diese Installation noch keinen E-Mail-Versand eingerichtet hat.',
+    'Reporting is unavailable because this installation has not set up email delivery yet.',
   ],
   hpScope: ['Über alle Organisationen', 'Across your organizations'],
   hpScopeText: [

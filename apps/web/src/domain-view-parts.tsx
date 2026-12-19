@@ -1,4 +1,14 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import {
+  entityPageSize as pageSize,
+  type EntityKind,
+  type EntitySort,
+  type EntityState,
+  type ModuleReason,
+  type ProfileEntity,
+} from '@crawlfoundry/contracts/domain-profile'
+import { marketKey } from '@crawlfoundry/contracts/domain-profile'
 import {
   Button,
   Check,
@@ -18,14 +28,9 @@ import { AddKeywords } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import {
-  coarse,
-  listPage,
-  pageSize,
-  type Block,
-  type CardStatus,
-  type Tone,
-} from './domain-view-data.ts'
+import { coarse, type Block, type CardStatus, type Tone } from './domain-view-data.ts'
+import { useProfileApi } from './domain-profile-api.ts'
+import { LoadProblem } from './evidence.tsx'
 import type { Shared } from './domain-view-model.ts'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
 
@@ -141,6 +146,23 @@ export function useMonthNote(shared: Shared) {
 // ---------------------------------------------------------------------------
 // States of a card without data: running with its time limit, failed with the
 // reason and a retry, missing with the price of a fetch.
+// A plain reason for each failure the profile reports.
+export const reasonLabel = {
+  unfunded: 'dvReasonUnfunded',
+  rejected: 'dvReasonRejected',
+  unreadable: 'dvReasonUnreadable',
+  oversized: 'dvReasonOversized',
+  late: 'dvReasonLate',
+  tariff: 'dvReasonTariff',
+  balance: 'dvReasonBalance',
+  rates: 'dvReasonRates',
+  account: 'dvReasonAccount',
+  busy: 'dvReasonBusy',
+  stalled: 'dvReasonStalled',
+  unconfirmed: 'dvReasonUnconfirmed',
+  unknown: 'dvReasonUnknown',
+  no_competitors: 'dvReasonNoCompetitors',
+} as const satisfies Record<ModuleReason, Label>
 export function useStateText() {
   const { t, locale } = usePage()
   return (status: CardStatus) => {
@@ -148,8 +170,7 @@ export function useStateText() {
       return t('dvRunningSince', {
         time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(status.since ?? Date.now()),
       })
-    if (status.state === 'failed')
-      return t(status.reason === 'order' ? 'dvFailedOrder' : 'dvFailedTimeout')
+    if (status.state === 'failed') return t(reasonLabel[status.reason ?? 'unknown'])
     return ''
   }
 }
@@ -280,10 +301,16 @@ export function useFit(max: number) {
   useLayoutEffect(() => {
     if (!node) return
     const measure = () => {
+      node.style.removeProperty('--dv-fit-row')
       if (getComputedStyle(node).contain === 'none') return setRows(max)
       const head = node.querySelector('thead')?.getBoundingClientRect().height ?? 0
       const row = node.querySelector('tbody tr')?.getBoundingClientRect().height || 42
-      setRows(Math.max(3, Math.min(max, Math.floor((node.clientHeight - head) / row))))
+      const room = node.clientHeight - head
+      const count = Math.max(3, Math.min(max, Math.floor(room / row)))
+      setRows(count)
+      // The rows share the rest of the room, so no empty line stays below them.
+      if (node.querySelectorAll('tbody tr').length >= count)
+        node.style.setProperty('--dv-fit-row', Math.min(row * 1.5, room / count) + 'px')
     }
     measure()
     const watch = new ResizeObserver(measure)
@@ -350,15 +377,30 @@ export function useListQuery(list: ListId) {
   return { query, set }
 }
 
-// A full list: 20 rows a page, sort in the head, text filter, everything kept
-// in the address. Inline in a tab or, for lists without a tab, in a dialog.
+// A list the profile pages itself: the kind, how a stored row reads and the
+// profile sort of each sortable column.
+export type ServerList<T> = {
+  kind: EntityKind
+  // The compared domain of a gap list.
+  scope?: string | undefined
+  read: (entity: ProfileEntity) => T | null
+  sorts: Partial<Record<string, EntitySort>>
+  state?: EntityState | undefined
+}
+
+// A full list: 20 rows a page, sort in the head, text search, everything kept in
+// the address. The profile pages, sorts and searches stored lists. Derived
+// lists, such as chances computed from the rankings, are paged here. Inline in a
+// tab or, for lists without a tab, in a dialog.
 export function FullList<T>({
+  shared,
   list,
   title,
-  rows,
+  rows = [],
+  server,
   columns,
-  sorts,
-  text,
+  sorts = {},
+  text = () => '',
   fallback,
   identify,
   dialog = false,
@@ -366,13 +408,16 @@ export function FullList<T>({
   filter = true,
   after,
 }: {
+  shared: Shared
   list: ListId
   title: string
-  rows: readonly T[]
+  // Rows of a derived list.
+  rows?: readonly T[]
+  server?: ServerList<T> | undefined
   // Columns of one page, such as a selection column for its rows.
   columns: Column<T>[] | ((rows: T[]) => Column<T>[])
-  sorts: Record<string, (row: T) => number | string>
-  text: (row: T) => string
+  sorts?: Record<string, (row: T) => number | string>
+  text?: (row: T) => string
   // Sort column when the address names none, minus for descending.
   fallback: string
   identify: (row: T) => string
@@ -385,13 +430,24 @@ export function FullList<T>({
   const { t, locale, search, go, path } = usePage()
   const { query, set } = useListQuery(list)
   const [draft, setDraft] = useState(query.filter ?? '')
-  const page = listPage(rows, query, sorts, text, fallback)
+  const open = !dialog || search.doList === list
+  const remote = useServerPage(shared, server, query, fallback, open)
+  const local = server ? undefined : localPage(rows, query, sorts, text, fallback)
+  const page = remote ?? local ?? { rows: [], total: 0, page: 1, column: '', descending: true }
+  // Columns the profile cannot sort by keep their head without a sort.
+  const sortable = (c: Column<T>): Column<T> => {
+    if (!server || server.sorts[c.id]) return c
+    const rest = { ...c }
+    delete rest.sort
+    return rest
+  }
+  const shown = (typeof columns === 'function' ? columns(page.rows) : columns).map(sortable)
   const table = (
-    <div className="dv-table">
+    <div className="dv-table" aria-busy={remote?.loading || undefined}>
       <DataTable
         caption={title}
         rows={page.rows}
-        columns={typeof columns === 'function' ? columns(page.rows) : columns}
+        columns={shown}
         identify={identify}
         serverSort={{
           column: page.column,
@@ -399,7 +455,7 @@ export function FullList<T>({
           change: (column, descending) =>
             set({ doSort: (descending ? '-' : '') + column, page: undefined }),
         }}
-        empty={<p className="sub dv-quiet">{t('dvEmpty')}</p>}
+        empty={<p className="sub dv-quiet">{remote?.loading ? t('loading') : t('dvEmpty')}</p>}
       />
     </div>
   )
@@ -421,6 +477,7 @@ export function FullList<T>({
           {tools}
         </div>
       )}
+      {remote?.problem}
       {table}
       {after}
       {page.total > pageSize && (
@@ -436,7 +493,7 @@ export function FullList<T>({
     </div>
   )
   if (!dialog) return body
-  if (search.doList !== list) return null
+  if (!open) return null
   return (
     <Dialog
       title={title + ' · ' + page.total.toLocaleString(locale)}
@@ -456,6 +513,100 @@ export function FullList<T>({
       <div className="dv-list-dialog">{body}</div>
     </Dialog>
   )
+}
+
+// One page of a stored list from the profile. The last page stays in view while
+// the next one loads, so nothing jumps.
+function useServerPage<T>(
+  shared: Shared,
+  server: ServerList<T> | undefined,
+  query: { page?: number | undefined; sort?: string | undefined; filter?: string | undefined },
+  fallback: string,
+  enabled: boolean,
+) {
+  const { site, generation } = usePage()
+  const api = useProfileApi()
+  const wanted = query.sort?.replace(/^-/, '')
+  const valid = !!wanted && !!server?.sorts[wanted]
+  const column = valid ? wanted : fallback.replace(/^-/, '')
+  const descending = valid ? query.sort!.startsWith('-') : fallback.startsWith('-')
+  const sort = server?.sorts[column]
+  const link = server ? isLinkKind(server.kind) : false
+  const request = server && {
+    domain: shared.domain,
+    kind: server.kind,
+    ...(!link && { market: marketKey(shared.market) }),
+    ...(server.scope && { scope: server.scope }),
+    page: Math.max(1, query.page ?? 1),
+    pageSize,
+    ...(sort && { sort, direction: descending ? ('desc' as const) : ('asc' as const) }),
+    ...(query.filter && { search: query.filter }),
+    ...(server.state && { state: server.state }),
+  }
+  const answer = useQuery({
+    queryKey: ['dv-list', generation, site.workspaceId, site.accessRevision, request],
+    enabled: !!request && enabled,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.entities(request!, signal),
+  })
+  if (!server) return undefined
+  const rows = (answer.data?.rows ?? []).flatMap((e) => server.read(e) ?? [])
+  return {
+    rows,
+    total: answer.data?.total ?? 0,
+    page: answer.data?.page ?? 1,
+    column,
+    descending,
+    loading: answer.isFetching,
+    problem: answer.isError ? (
+      <LoadProblem
+        error={answer.error}
+        retry={() => {
+          answer.refetch().catch(() => undefined)
+        }}
+      />
+    ) : null,
+  }
+}
+const isLinkKind = (kind: EntityKind) =>
+  kind === 'anchor' ||
+  kind === 'referrer' ||
+  kind === 'linkPage' ||
+  kind === 'linkGap' ||
+  kind === 'link'
+
+// A page of a derived list, sorted by one column and filtered by text.
+function localPage<T>(
+  rows: readonly T[],
+  query: { page?: number | undefined; sort?: string | undefined; filter?: string | undefined },
+  sorts: Record<string, (row: T) => number | string>,
+  text: (row: T) => string,
+  fallback: string,
+) {
+  const wanted = query.sort?.replace(/^-/, '')
+  const column = wanted && sorts[wanted] ? wanted : fallback.replace(/^-/, '')
+  const descending = wanted && sorts[wanted] ? query.sort!.startsWith('-') : fallback.startsWith('-')
+  const needle = query.filter?.trim().toLowerCase()
+  const kept = needle ? rows.filter((r) => text(r).toLowerCase().includes(needle)) : [...rows]
+  const pick = sorts[column]
+  if (pick)
+    kept.sort((a, b) => {
+      const x = pick(a)
+      const y = pick(b)
+      const order =
+        typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+      return descending ? -order : order
+    })
+  const pages = Math.max(1, Math.ceil(kept.length / pageSize))
+  const page = Math.min(pages, Math.max(1, query.page ?? 1))
+  return {
+    rows: kept.slice((page - 1) * pageSize, page * pageSize),
+    total: kept.length,
+    page,
+    column,
+    descending,
+  }
 }
 
 // ---------------------------------------------------------------------------

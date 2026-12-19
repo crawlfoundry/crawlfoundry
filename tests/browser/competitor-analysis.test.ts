@@ -553,6 +553,11 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await complete.waitFor({ state: 'hidden', timeout: 90000 })
     await page.locator('.ca-cards .ca-bands').first().waitFor()
     await shot('nach-sammelkauf-light')
+    // The first purchase opened the analysis for the own website.
+    const opened = await admin.query<{ n: string }>(
+      "SELECT count(*) AS n FROM data.domain_surface WHERE surface='competitors' AND domain='garten.example'",
+    )
+    assert.equal(Number(opened.rows[0]!.n), 1)
 
     // Keywords without measurement: the keyword gap of the market.
     await page

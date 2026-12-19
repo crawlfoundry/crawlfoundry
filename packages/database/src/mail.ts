@@ -118,4 +118,10 @@ export function finish(db: Database, id: string, attempt: number, outcome: 'sent
     return z.enum(['sent', 'failed', 'retry', 'same']).parse(r.rows[0]?.value)
   })
 }
+// The operator's address and whether mail is set up, for a signed-in person only.
+const Support = z.strictObject({ operator: z.string().nullable(), mail: z.boolean() }).nullable()
+export async function supportRecipient(tx: Tx) {
+  const r = await tx.execute(sql`SELECT app.support_recipient() AS value`)
+  return Support.parse(r.rows[0]?.value ?? null) ?? { operator: null, mail: false }
+}
 export { mailQueue } from './queue.ts'

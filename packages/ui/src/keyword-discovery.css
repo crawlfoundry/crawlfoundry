@@ -830,3 +830,16 @@ dialog:has(.kd-detail) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* Rankings of the competitor another area already saved. */
+.kd-known {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.kd-known svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--viz-good-text);
+}

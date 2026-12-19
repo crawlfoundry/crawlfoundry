@@ -68,6 +68,7 @@ export function useBuy({
   gapDomain,
   stored,
   done,
+  before,
 }: {
   market: Market
   period: { from: string }
@@ -77,6 +78,8 @@ export function useBuy({
   gapDomain: string | undefined
   stored: Stored
   done: (lines: Line[]) => void
+  // Runs once before the first quote, such as marking the analysis opened.
+  before?: (() => Promise<unknown>) | undefined
 }) {
   const { t, locale, client } = usePage()
   const { run, pending, problem, clear } = useCommand('competitor-market')
@@ -112,6 +115,7 @@ export function useBuy({
     setBlocked(undefined)
     run(
       async () => {
+        await before?.()
         const ordered: Line[] = []
         let checkedBudget = false
         for (const [i, line] of lines.entries()) {

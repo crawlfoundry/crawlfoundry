@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { useQueries } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Button, Icon, Segments, type Column } from '@crawlfoundry/ui'
 import type { Intent } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
@@ -12,17 +12,19 @@ import {
   bands,
   brandSplit,
   chances,
-  coarse,
   depthOf,
   difficultyTone,
   historySeries,
   intentSplit,
   kpis,
+  withTrends,
   linkHistoryRows,
   linkSummary,
-  listPage,
+  entityRow,
   monthsBack,
+  pageEntry,
   pageList,
+  pageRows,
   positionTone,
   pushing,
   referrerRows,
@@ -34,6 +36,7 @@ import {
   type BandMeasure,
   type Kpi,
   type PageRow,
+  type PageReportRow,
   type Ranked,
   type Zone,
 } from './domain-view-data.ts'
@@ -65,11 +68,11 @@ import {
   useChosen,
   useFit,
   useKeywordActions,
-  useListQuery,
   useMonthNote,
   useOpenList,
   usePickColumn,
   type ListId,
+  type ServerList,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
 import { RivalsCard } from './domain-view-market.tsx'
@@ -104,9 +107,10 @@ const kpiStyle = {
 
 // ---------------------------------------------------------------------------
 // Overview
+const coarseNote = (k: Kpi) => (k.grain === 'month' ? 'dvMonthlyNote' : 'dvCoarseNote')
 export function OverviewTab({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
-  const list = kpis(shared.docs, shared.span)
+  const list = withTrends(kpis(shared.docs, shared.span), shared.trends)
   const [metric, setMetric] = useState<Kpi['key']>('traffic')
   const chosen = list.find((k) => k.key === metric) ?? list[0]!
   const { fmt } = shared
@@ -137,7 +141,7 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                     variant="ghost"
                     className={'dv-kpi' + (k.key === chosen.key ? ' on' : '')}
                     aria-pressed={k.key === chosen.key}
-                    title={t(style.info)}
+                    title={t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')}
                     onClick={() => setMetric(k.key)}
                   >
                     <span className="dv-kpi-label">
@@ -175,7 +179,7 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                 ]}
                 format={(v) => format(chosen.key, v)}
                 dayText={dayText}
-                note={chosen.grain === 'month' && coarse(shared.span) ? t('dvMonthlyNote') : undefined}
+                note={chosen.coarse ? t(coarseNote(chosen)) : undefined}
                 height={190}
               />
             ) : (
@@ -695,14 +699,11 @@ export function TopPages({
   span: 7 | 12
   full?: boolean
 }) {
-  const { t, site, client, openSite } = usePage()
+  const { t, site } = usePage()
   const fit = useFit(12)
   const openList = useOpenList()
-  const { query } = useListQuery('pages')
   const all = pageList(shared.docs, shared.ranked)
-  const pages = full
-    ? listPage(all, query, pageSorts, (p) => p.path, '-traffic').rows
-    : all.slice(0, fit.rows)
+  const pages = all.slice(0, fit.rows)
   const audit =
     shared.own &&
     site.latest?.workspaceId === site.workspaceId &&
@@ -710,26 +711,7 @@ export function TopPages({
     site.latest.source !== 'sample'
       ? site.latest
       : undefined
-  const found = useQueries({
-    queries: pages.map((p) => ({
-      queryKey: ['dv-audit-page', site.workspaceId, audit?.auditId, p.path],
-      enabled: !!audit,
-      retry: false,
-      staleTime: 300000,
-      queryFn: async ({ signal }: { signal: AbortSignal }) => {
-        const answer = await client.insights(
-          audit!.auditId,
-          { part: 'inventory', page: '1', term: p.path.split('?')[0]! },
-          signal,
-        )
-        if (answer.part !== 'inventory') return null
-        const clean = (x: string) => x.replace(/\/$/, '') || '/'
-        return answer.rows.find((r) => clean(r.path) === clean(p.path.split('?')[0]!)) ?? null
-      },
-    })),
-  })
   if (!all.length) return <Missing shared={shared} block="pages" title={t('dvTopPages')} span={span} />
-  const foundBy = new Map(pages.map((p, i) => [p.path, found[i]]))
   const max = Math.max(1, ...all.map((p) => p.traffic ?? 0))
   const columns: Column<PageRow>[] = [
     {
@@ -793,30 +775,7 @@ export function TopPages({
             id: 'audit',
             title: t('dvFindings'),
             numeric: true,
-            display: (p: PageRow) => {
-              const q = foundBy.get(p.path)
-              const hit = q?.data
-              if (q?.isPending) return <span className="sub">…</span>
-              if (!hit)
-                return (
-                  <span className="sub" title={t('dvNotAudited')}>
-                    –
-                  </span>
-                )
-              const n = hit.issues.length
-              return (
-                <Button
-                  variant="link"
-                  title={t('dvOpenAudit')}
-                  onClick={() =>
-                    openSite(site, '/audit', { ansicht: 'urls', report: audit.auditId, url: hit.urlId })
-                  }
-                >
-                  <Num text={String(n)} tone={n === 0 ? 'good' : n > 3 ? 'bad' : 'warn'} />
-                  <Icon name="audit" />
-                </Button>
-              )
-            },
+            display: (p: PageRow) => <PageFindings path={p.path} audit={audit} />,
           },
         ]
       : []),
@@ -831,9 +790,22 @@ export function TopPages({
     >
       {full ? (
         <FullList
+          shared={shared}
           list="pages"
           title={t('dvTopPages')}
           rows={all}
+          // Pages of the pages report come paged from the profile. Without it the
+          // ranked keywords grouped by page are cut here.
+          server={
+            pageRows(shared.docs).length
+              ? {
+                  kind: 'page',
+                  read: (e) => pageEntry(shared.docs)(entityRow<PageReportRow>(e)),
+                  sorts: { page: 'key', keywords: 'keywords', traffic: 'traffic', value: 'value' },
+                  state: 'current',
+                }
+              : undefined
+          }
           columns={columns}
           sorts={pageSorts}
           text={(p) => p.path}
@@ -1334,12 +1306,61 @@ function Brand({ shared }: { shared: Shared }) {
   )
 }
 
+// Findings of the latest site audit for one page, read when the row shows.
+function PageFindings({
+  path,
+  audit,
+}: {
+  path: string
+  audit: NonNullable<ReturnType<typeof usePage>['site']['latest']>
+}) {
+  const { t, site, client, openSite } = usePage()
+  const address = path.split('?')[0]!
+  const q = useQuery({
+    queryKey: ['dv-audit-page', site.workspaceId, audit.auditId, address],
+    retry: false,
+    staleTime: 300000,
+    queryFn: async ({ signal }) => {
+      const answer = await client.insights(
+        audit.auditId,
+        { part: 'inventory', page: '1', term: address },
+        signal,
+      )
+      if (answer.part !== 'inventory') return null
+      const clean = (x: string) => x.replace(/\/$/, '') || '/'
+      return answer.rows.find((r) => clean(r.path) === clean(address)) ?? null
+    },
+  })
+  const hit = q.data
+  if (q.isPending) return <span className="sub">…</span>
+  if (!hit)
+    return (
+      <span className="sub" title={t('dvNotAudited')}>
+        –
+      </span>
+    )
+  const n = hit.issues.length
+  return (
+    <Button
+      variant="link"
+      title={t('dvOpenAudit')}
+      onClick={() =>
+        openSite(site, '/audit', { ansicht: 'urls', report: audit.auditId, url: hit.urlId })
+      }
+    >
+      <Num text={String(n)} tone={n === 0 ? 'good' : n > 3 ? 'bad' : 'warn'} />
+      <Icon name="audit" />
+    </Button>
+  )
+}
+
 // A full keyword list with selection: in a tab or as a dialog.
 export function KeywordList<T extends Ranked>({
   shared,
   list,
   title,
   rows,
+  server,
   columns,
   fallback,
   dialog = false,
@@ -1349,6 +1370,7 @@ export function KeywordList<T extends Ranked>({
   list: ListId
   title: string
   rows: T[]
+  server?: ServerList<T> | undefined
   columns: Column<T>[]
   fallback: string
   dialog?: boolean
@@ -1361,9 +1383,11 @@ export function KeywordList<T extends Ranked>({
   const allowed = !!shared.groups.length
   return (
     <FullList
+      shared={shared}
       list={list}
       title={title}
       rows={rows}
+      server={server}
       columns={(page) =>
         allowed
           ? [

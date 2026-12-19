@@ -213,6 +213,10 @@ export const keywordDiscoveryMessages = {
   kdBuyCompetitor: ['Keywords eines Wettbewerbers', 'Keywords of a competitor'],
   kdBuyFanout: ['KI-Suchanfragen abfragen', 'Ask for AI searches'],
   kdCompetitorDomain: ['Domain des Wettbewerbers', 'Competitor domain'],
+  kdKnownRanked: [
+    'Rankende Keywords von {domain} liegen schon vom {date} vor und stehen in der Domain-Übersicht bereit.',
+    'Ranked keywords of {domain} from {date} are already saved and ready in the domain overview.',
+  ],
   kdGapOnly: ['Nur Keywords, für die du nicht rankst', 'Only keywords you do not rank for'],
   kdPricing: ['Preis wird berechnet', 'Calculating the price'],
   kdLineMetrics: [

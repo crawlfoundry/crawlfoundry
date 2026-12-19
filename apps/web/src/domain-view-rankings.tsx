@@ -11,6 +11,7 @@ import {
   difficultyBounds,
   difficultyLabels,
   historySeries,
+  keywordEntity,
   monthsBack,
   movements,
   pageList,
@@ -282,6 +283,25 @@ function AllKeywords({ shared }: { shared: Shared }) {
           list="keywords"
           title={t('dvAllKeywords')}
           rows={filtered}
+          // The whole list comes paged and sorted from the profile, the
+          // subsets of the current fetch are cut here.
+          server={
+            show === 'all'
+              ? {
+                  kind: 'keyword',
+                  read: keywordEntity,
+                  sorts: {
+                    phrase: 'key',
+                    position: 'position',
+                    volume: 'volume',
+                    traffic: 'traffic',
+                    kd: 'difficulty',
+                    cpc: 'cpc',
+                  },
+                  state: 'current',
+                }
+              : undefined
+          }
           columns={keywordColumns(shared, t, { serp: true, full: true })}
           fallback="-traffic"
         />

@@ -73,6 +73,9 @@ function monthEnd(offset: number, today: string) {
 
 export type Profile = {
   domain: string
+  // Areas that fetched the domain themselves. Without domainOverview the domain
+  // overview shows its start view.
+  opened?: ('domainOverview' | 'backlinks' | 'competitors' | 'keywordResearch')[]
   scale: number
   seed: number
   // Days before today of each module. Missing modules are left out.
@@ -453,6 +456,14 @@ export async function seedProfiles(connection: string, workspaceId: string, prof
             now,
             createHash('sha256').update(JSON.stringify(doc.body)).digest('hex'),
           ],
+        )
+    for (const profile of profiles)
+      for (const surface of profile.opened ?? [])
+        await client.query(
+          `INSERT INTO data.domain_surface(organization_id,customer_id,domain,surface,first_at,last_at)
+           SELECT organization_id,customer_id,lower($2),$3,$4,$4 FROM app.workspace WHERE id=$1
+           ON CONFLICT ON CONSTRAINT domain_surface_pk DO NOTHING`,
+          [workspaceId, profile.domain, surface, now],
         )
     await client.query('ALTER TABLE data.document ENABLE TRIGGER market_report_guard')
     await client.query('ALTER TABLE data.document ENABLE TRIGGER library_guard')

@@ -9,7 +9,16 @@ import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain
 import type { LinkReport } from '@crawlfoundry/contracts/link-report'
 import type { Intent, Market } from '@crawlfoundry/contracts/keywords'
 import type { SerpType } from '@crawlfoundry/contracts/rankings'
-import { isFresh, type OverviewModule } from '@crawlfoundry/contracts/domain-profile'
+import {
+  isLinkModule,
+  type ModuleReason,
+  type ModuleStatus,
+  type OverviewModule,
+  type FigureTrend,
+  type ProfileEntity,
+  type TrendFigure,
+  type SurfacesOpened,
+} from '@crawlfoundry/contracts/domain-profile'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 
 // Everything the domain overview shows, derived from the saved modules of the
@@ -138,92 +147,71 @@ export const blockNames = Object.keys(blocks) as Block[]
 export const blockOf = (module: string): Block | undefined =>
   blockNames.find((block) => (blocks[block] as readonly string[]).includes(module))
 
-// Whether the domain overview fetched this domain itself. Parts that came from
-// Backlinks, the competitor analysis or keyword research alone keep the empty
-// state. Until the profile names the origin of an observation, the ranked
-// keywords stand for it: only the domain overview orders them.
-export function overviewFetched(d: Docs) {
-  return d.ranked !== undefined
-}
-
-// Where a block present before the first own fetch came from.
-export const partSource = {
-  figures: 'competitors',
-  rankings: 'overview',
-  rivals: 'competitors',
-  pages: 'competitors',
-  links: 'backlinks',
-  daily: 'backlinks',
-} as const satisfies Record<Block, 'competitors' | 'backlinks' | 'overview'>
-
-// Blocks already saved from other areas, with their stand.
-export function presentParts(states: Record<Block, BlockState>) {
-  return blockNames.flatMap((block) => {
-    const s = states[block]
-    return s.state !== 'missing' && s.date ? [{ block, date: s.date, fresh: s.state === 'fresh' }] : []
-  })
-}
-
 export function moduleDate(d: Docs, module: OverviewModule): string | undefined {
   if (module === 'gap') return undefined
   const doc = d[module]
   return doc?.date
 }
 
-export type BlockState = {
-  state: 'fresh' | 'stale' | 'missing'
-  date: string | undefined
-  // Modules to buy for a current block: missing or no longer fresh.
-  due: OverviewModule[]
-}
-
 // ---------------------------------------------------------------------------
-// The state a card shows. Today it is derived here from the saved modules and
-// the orders of this page view. Once the profile reports ready, running, failed
-// and missing per module, only `cardStatus` reads that answer instead.
-export type Run = {
-  module: OverviewModule
-  rival?: string | undefined
-  at: number
-  // Set once the order failed or did not arrive in time.
-  reason?: 'timeout' | 'order' | undefined
-}
-// An order counts as running for ten minutes at most.
-export const runLimit = 600000
+// The state a card shows, from the module states of the profile: running before
+// failed before missing, ready blocks are stale while one module is no longer
+// fresh. `due` lists the modules a fetch of the block buys.
 export type CardStatus = {
   state: 'ready' | 'stale' | 'running' | 'failed' | 'missing'
   date: string | undefined
   due: OverviewModule[]
   since?: number | undefined
-  reason?: Run['reason']
+  reason?: ModuleReason | undefined
 }
-export const runKey = (run: { module: string; rival?: string | undefined }) =>
-  run.module + (run.rival ? ':' + run.rival : '')
-export function cardStatus(
-  state: Pick<BlockState, 'state' | 'date' | 'due'>,
-  runs: readonly Run[],
-  now: number,
-): CardStatus {
-  const mine = runs.filter((r) => state.due.includes(r.module))
-  const open = mine.filter((r) => !r.reason && now - r.at < runLimit)
-  if (open.length) return { ...state, state: 'running', since: Math.min(...open.map((r) => r.at)) }
-  const failed = mine.find((r) => r.reason || now - r.at >= runLimit)
-  if (failed) return { ...state, state: 'failed', reason: failed.reason ?? 'timeout' }
-  return { ...state, state: state.state === 'fresh' ? 'ready' : state.state }
-}
-export function blockState(d: Docs, block: Block, own: boolean, today: string): BlockState {
+export const lineKey = (line: { module: string; rival?: string | null | undefined }) =>
+  line.module + (line.rival ? ':' + line.rival : '')
+export function moduleCard(list: readonly ModuleStatus[]): CardStatus {
   let date: string | undefined
-  const due: OverviewModule[] = []
-  for (const module of blocks[block]) {
-    const day = moduleDate(d, module)
-    if (day && (!date || day > date)) date = day
-    if (!day || !isFresh(module, own, day, today)) due.push(module)
-  }
-  return {
-    state: !date ? 'missing' : due.length ? 'stale' : 'fresh',
-    date,
-    due,
-  }
+  for (const m of list) if (m.day && (!date || m.day > date)) date = m.day
+  const due = list
+    .filter((m) => m.state !== 'running' && !(m.state === 'ready' && m.fresh))
+    .map((m) => m.module)
+  const running = list.filter((m) => m.state === 'running')
+  if (running.length)
+    return { state: 'running', date, due, since: Math.min(...running.map((m) => m.since ?? Date.now())) }
+  const failed = list.find((m) => m.state === 'failed')
+  if (failed)
+    return {
+      state: 'failed',
+      date,
+      due,
+      since: failed.since ?? undefined,
+      reason: failed.reason ?? 'unknown',
+    }
+  if (!list.length || list.every((m) => m.state === 'missing')) return { state: 'missing', date, due }
+  return { state: due.length ? 'stale' : 'ready', date, due }
+}
+export function blockCard(modules: readonly ModuleStatus[], block: Block) {
+  return moduleCard(modules.filter((m) => (blocks[block] as readonly string[]).includes(m.module)))
+}
+
+// Where a part saved before the first own fetch came from: an import, another
+// website of the customer, or the area that fetched it.
+export type PartSource =
+  'import' | 'website' | 'backlinks' | 'competitors' | 'keywordResearch' | 'earlier'
+export function partSource(m: ModuleStatus, opened: SurfacesOpened): PartSource {
+  if (m.origin === 'library') return 'import'
+  if (m.own === false) return 'website'
+  if (isLinkModule(m.module)) return opened.backlinks ? 'backlinks' : 'earlier'
+  if (opened.competitors) return 'competitors'
+  if (opened.keywordResearch) return 'keywordResearch'
+  return 'earlier'
+}
+// Blocks already saved, with their newest stand and origin.
+export function presentParts(modules: readonly ModuleStatus[], opened: SurfacesOpened) {
+  return blockNames.flatMap((block) => {
+    const ready = modules.filter(
+      (m) => m.state !== 'missing' && m.day && (blocks[block] as readonly string[]).includes(m.module),
+    )
+    const newest = ready.sort((a, b) => (b.day ?? '').localeCompare(a.day ?? ''))[0]
+    return newest?.day ? [{ block, date: newest.day, source: partSource(newest, opened) }] : []
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -251,6 +239,8 @@ export type Kpi = {
   block: Block
   // Days or months: the finest series the profile holds for the period.
   grain: 'day' | 'month'
+  // The period is shorter than the series: the last two values are shown.
+  coarse: boolean
 }
 const changeOf = (series: Series) => {
   const known = series.filter((p): p is { day: string; value: number } => p.value !== null)
@@ -284,6 +274,7 @@ export function kpis(d: Docs, span: number): Kpi[] {
     series,
     delta: changeOf(series),
     grain: block === 'links' && daily ? 'day' : 'month',
+    coarse: !(block === 'links' && daily) && coarse(span),
   })
   return [
     make(
@@ -323,6 +314,34 @@ export function kpis(d: Docs, span: number): Kpi[] {
       linkSeries((r) => r.links),
     ),
   ]
+}
+
+// The courses the profile answers for the period replace the series cut from
+// the saved documents: daily where days are stored, else months or fetches.
+const kpiFigure = {
+  traffic: 'traffic',
+  keywords: 'keywords',
+  value: 'trafficValue',
+  authority: 'authority',
+  domains: 'domains',
+  links: 'backlinks',
+} as const satisfies Record<Kpi['key'], TrendFigure>
+export function withTrends(list: Kpi[], trends: ReadonlyMap<TrendFigure, FigureTrend>): Kpi[] {
+  return list.map((k) => {
+    const trend = trends.get(kpiFigure[k.key])
+    if (!trend?.points.length) return k
+    // The supplier rank runs from 0 to 1000, the authority from 0 to 100.
+    const scale = (v: number) => (k.key === 'authority' ? Math.round(v / 10) : v)
+    const series = trend.points.map((p) => ({ day: p.day, value: scale(p.value) }))
+    return {
+      ...k,
+      value: k.value ?? series.at(-1)?.value ?? null,
+      series,
+      delta: trend.change ? scale(trend.change.to.value) - scale(trend.change.from.value) : null,
+      grain: trend.granularity === 'month' ? 'month' : 'day',
+      coarse: trend.coarse,
+    }
+  })
 }
 
 // Authority 0 to 100 as on the backlinks page: from 60 strong, from 30 medium.
@@ -366,43 +385,58 @@ export type Ranked = {
   pageLinks: number | null
   trend: number[]
 }
+type Hit = NonNullable<ReturnType<typeof bestHit>>
+function rankedOf(row: DomainKeyword, hit: Hit): Ranked {
+  const change = hit.change
+  return {
+    phrase: row.phrase,
+    position: hit.position,
+    url: hit.url,
+    volume: row.stats?.volume ?? null,
+    traffic: row.traffic ?? null,
+    difficulty: row.stats?.difficulty ?? null,
+    intent: row.stats?.intent ?? null,
+    cpcMinor: row.stats?.cpc?.minor ?? null,
+    currency: row.stats?.cpc?.currency ?? null,
+    change: change
+      ? {
+          state: change.state,
+          by:
+            change.previous !== undefined && hit.absolute !== undefined
+              ? change.previous - hit.absolute
+              : null,
+        }
+      : null,
+    serpTypes: row.serpTypes ?? row.stats?.serpTypes ?? [],
+    branded: row.branded ?? false,
+    pageRank:
+      hit.authority?.name === 'Page rank' && hit.authority.max === 1000 ? hit.authority.value : null,
+    serpRank: row.serpLinks?.rank ?? null,
+    pageLinks: hit.links?.domains ?? null,
+    trend: row.stats?.trend.map((p) => p.volume) ?? [],
+  }
+}
 export function rankedRows(snapshot: DomainSnapshot | undefined): Ranked[] {
   if (!snapshot) return []
   return snapshot.rows.flatMap((row: DomainKeyword) => {
     const hit = bestHit(row, snapshot.domain, 'organic')
-    if (!hit) return []
-    const change = hit.change
-    return [
-      {
-        phrase: row.phrase,
-        position: hit.position,
-        url: hit.url,
-        volume: row.stats?.volume ?? null,
-        traffic: row.traffic ?? null,
-        difficulty: row.stats?.difficulty ?? null,
-        intent: row.stats?.intent ?? null,
-        cpcMinor: row.stats?.cpc?.minor ?? null,
-        currency: row.stats?.cpc?.currency ?? null,
-        change: change
-          ? {
-              state: change.state,
-              by:
-                change.previous !== undefined && hit.absolute !== undefined
-                  ? change.previous - hit.absolute
-                  : null,
-            }
-          : null,
-        serpTypes: row.serpTypes ?? row.stats?.serpTypes ?? [],
-        branded: row.branded ?? false,
-        pageRank:
-          hit.authority?.name === 'Page rank' && hit.authority.max === 1000 ? hit.authority.value : null,
-        serpRank: row.serpLinks?.rank ?? null,
-        pageLinks: hit.links?.domains ?? null,
-        trend: row.stats?.trend.map((p) => p.volume) ?? [],
-      },
-    ]
+    return hit ? [rankedOf(row, hit)] : []
   })
 }
+
+// Entries of the profile lists: the supplier row as saved, for keywords the row
+// with the best own hit folded in. The profile checked each row when it saved it.
+export function keywordEntity(entity: ProfileEntity): Ranked | null {
+  const value = entity.value
+  if (
+    typeof value.phrase !== 'string' ||
+    typeof value.position !== 'number' ||
+    typeof value.url !== 'string'
+  )
+    return null
+  return rankedOf(value as DomainKeyword, value as Hit)
+}
+export const entityRow = <T>(entity: ProfileEntity) => entity.value as T
 
 // Bands of the organic positions, the same five as in the competitor analysis.
 export const bandLabels = ['1–3', '4–10', '11–20', '21–50', '51–100'] as const
@@ -642,25 +676,30 @@ export const pathOf = (url: string) => {
     return url
   }
 }
+export type PageReportRow = ReturnType<typeof pageRows>[number]
+// One page of the pages report with the referring domains of the link profile.
+export function pageEntry(d: Docs) {
+  const linked = new Map(linkPageRows(d).map((p) => [pathOf(p.url), p]))
+  return (row: PageReportRow) => {
+    const o = row.organic
+    const path = pathOf(row.url)
+    return {
+      url: row.url,
+      path,
+      keywords: o?.keywords ?? null,
+      top10: o ? (o.pos1 ?? 0) + (o.pos2_3 ?? 0) + (o.pos4_10 ?? 0) : null,
+      traffic: o?.traffic ?? null,
+      valueUsd: o?.trafficValueUsd ?? null,
+      up: o ? (o.new ?? 0) + (o.up ?? 0) : null,
+      down: o ? (o.down ?? 0) + (o.lost ?? 0) : null,
+      links: linked.get(path)?.domains ?? null,
+    }
+  }
+}
 export function pageList(d: Docs, ranked: Ranked[]) {
   const linked = new Map(linkPageRows(d).map((p) => [pathOf(p.url), p]))
   const fromReport = pageRows(d)
-  if (fromReport.length)
-    return fromReport.map((row) => {
-      const o = row.organic
-      const path = pathOf(row.url)
-      return {
-        url: row.url,
-        path,
-        keywords: o?.keywords ?? null,
-        top10: o ? (o.pos1 ?? 0) + (o.pos2_3 ?? 0) + (o.pos4_10 ?? 0) : null,
-        traffic: o?.traffic ?? null,
-        valueUsd: o?.trafficValueUsd ?? null,
-        up: o ? (o.new ?? 0) + (o.up ?? 0) : null,
-        down: o ? (o.down ?? 0) + (o.lost ?? 0) : null,
-        links: linked.get(path)?.domains ?? null,
-      }
-    })
+  if (fromReport.length) return fromReport.map(pageEntry(d))
   // Without the pages module the ranked keywords group by their page.
   const by = new Map<string, Ranked[]>()
   for (const row of ranked) by.set(row.url, [...(by.get(row.url) ?? []), row])
@@ -807,65 +846,3 @@ export function sharedTop10(s: DomainSegment | undefined) {
 
 // Hosts of competitors: platforms never count.
 export const sameSite = (a: string, b: string) => belongsTo(a, b) || belongsTo(b, a)
-
-// The compared domains. The pool of the competitor analysis is the one source:
-// for the own website its confirmed hosts, otherwise the strongest organic
-// competitors the pool does not hide. Once the profile names the comparison
-// itself, only this function reads it.
-export const fieldSize = 7
-export function comparedHosts(
-  rivals: readonly string[],
-  stateOf: (host: string) => 'confirmed' | 'suggested' | 'hidden' | undefined,
-  confirmed: readonly string[],
-  own: boolean,
-) {
-  const shown = rivals.filter((r) => stateOf(r) !== 'hidden')
-  if (own && confirmed.length) {
-    const first = shown.filter((r) => stateOf(r) === 'confirmed')
-    const rest = confirmed.filter((h) => !first.some((r) => sameSite(r, h)))
-    return [...first, ...rest].slice(0, fieldSize)
-  }
-  return shown.slice(0, fieldSize)
-}
-
-// ---------------------------------------------------------------------------
-// Full lists: 20 rows a page, sorted by one column and filtered by text. The
-// profile delivers whole modules today, so the page is cut here. Paged answers
-// of the profile replace the body of `listPage` alone.
-export const pageSize = 20
-export type ListQuery = {
-  page?: number | undefined
-  sort?: string | undefined
-  filter?: string | undefined
-}
-export function listPage<T>(
-  rows: readonly T[],
-  query: ListQuery,
-  sorts: Record<string, (row: T) => number | string>,
-  text: (row: T) => string,
-  fallback: string,
-) {
-  const wanted = query.sort?.replace(/^-/, '')
-  const column = wanted && sorts[wanted] ? wanted : fallback.replace(/^-/, '')
-  const descending = wanted && sorts[wanted] ? query.sort!.startsWith('-') : fallback.startsWith('-')
-  const needle = query.filter?.trim().toLowerCase()
-  const kept = needle ? rows.filter((r) => text(r).toLowerCase().includes(needle)) : [...rows]
-  const pick = sorts[column]
-  if (pick)
-    kept.sort((a, b) => {
-      const x = pick(a)
-      const y = pick(b)
-      const order =
-        typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
-      return descending ? -order : order
-    })
-  const pages = Math.max(1, Math.ceil(kept.length / pageSize))
-  const page = Math.min(pages, Math.max(1, query.page ?? 1))
-  return {
-    rows: kept.slice((page - 1) * pageSize, page * pageSize),
-    total: kept.length,
-    page,
-    column,
-    descending,
-  }
-}

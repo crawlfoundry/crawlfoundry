@@ -1,12 +1,13 @@
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import { SupportReport, type SupportKind, type SupportResult } from '@crawlfoundry/contracts/support'
-import { account, type Database, type Principal } from '@crawlfoundry/database'
+import { account, mail as mailbox, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { resolveScope } from './access.ts'
 import { digest } from './digest.ts'
 import { Fault } from './fault.ts'
 import { enqueueMail } from './mail.ts'
 
-// The operator chooses the recipient. Without it no report is accepted.
+// The configured support address wins, otherwise the operator of the installation.
+// Without a recipient or a mail server no report is accepted.
 export type SupportOptions = { recipient?: string | undefined; origin: string; now?: () => number }
 // Reports per person and clock hour. Each slot is an outbox key, so the limit
 // holds across processes and a repeated slot never creates a second message.
@@ -89,6 +90,18 @@ export function supportMail({
   }
 }
 
+async function recipient(tx: Tx, configured: string | undefined) {
+  const found = await mailbox.supportRecipient(tx)
+  if (!found.mail) return undefined
+  if (configured) return configured
+  const operator = MailAddress.safeParse(found.operator)
+  return operator.success ? operator.data : undefined
+}
+export async function supportStatus(db: Database, actor: Principal, configured?: string) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  return { available: (await db.read(actor, (tx) => recipient(tx, configured))) !== undefined }
+}
+
 export async function reportProblem(
   db: Database,
   actor: Principal,
@@ -97,10 +110,10 @@ export async function reportProblem(
 ): Promise<SupportResult> {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const input = SupportReport.parse(raw)
-  const to = options.recipient
-  if (!to) return { ok: false, issue: 'not_configured' }
   const at = (options.now ?? Date.now)()
   return db.write(actor, async (tx, queue) => {
+    const to = await recipient(tx, options.recipient)
+    if (!to) return { ok: false, issue: 'not_configured' } as const
     const person = await account.read(tx)
     // The organization always follows from the workspace the person may read.
     const scope = input.workspaceId ? await resolveScope(tx, input.workspaceId, 'read') : undefined

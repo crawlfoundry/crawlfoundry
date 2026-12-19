@@ -137,10 +137,10 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           assert.ok(!page.url().includes('garten'))
           await nav('Dashboard')
         }
-        // Without an operator address the report button explains why it does nothing.
+        // Without email delivery the report button explains why it does nothing.
         const report = page.locator('.top [data-help="report"]')
         assert.equal(await report.getAttribute('aria-disabled'), 'true')
-        assert.match((await report.getAttribute('title')) ?? '', /keine Empfängeradresse/)
+        assert.match((await report.getAttribute('title')) ?? '', /keinen E-Mail-Versand/)
         await report.click({ force: true })
         assert.equal(await page.getByRole('dialog').count(), 0)
         if (engine === chromium) await accessibility(page)

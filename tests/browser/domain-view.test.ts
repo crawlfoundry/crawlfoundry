@@ -3,11 +3,12 @@ import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
+import { DomainStatus } from '@crawlfoundry/contracts/domain-profile'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedProfiles } from './domain-view-seed.ts'
 
-const shots = '.agent-work/staging/domain-overview-build/shots-r3/'
+const shots = '.agent-work/staging/domain-overview-build/shots-r4/'
 const rivals = [
   'gartenwelt.example',
   'rosenhof.example',
@@ -47,12 +48,14 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
       ages: { ...all, linkDays: 0, linkChanges: 0 },
       rivals,
       brand: 'gartenglück',
+      opened: ['domainOverview', 'competitors'],
     },
     ...rivals.map((domain, i) => ({
       domain,
       scale: 1.8 - i * 0.22,
       seed: 20 + i,
       ages: i === 0 ? all : { totals: 3, linkTotals: 3, history: 3 },
+      opened: i === 0 ? ['domainOverview' as const] : i === 3 ? ['backlinks' as const] : [],
       rivals: [own.domain, ...rivals.filter((r) => r !== domain)].slice(0, 6),
     })),
     // Older key figures and no pages: the partly stale foreign domain.
@@ -61,6 +64,7 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
       scale: 0.7,
       seed: 99,
       ages: { ranked: 2, totals: 45, history: 45, rivals: 45, linkTotals: 20, linkHistory: 2 },
+      opened: ['domainOverview'],
       rivals: rivals.slice(0, 5),
     },
   ])
@@ -96,6 +100,12 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
     assert.ok(box)
     head ??= box.height
     assert.equal(Math.round(box.height), Math.round(head), name + ' keeps the head height')
+    // Every tab stays in the row, none folds behind "Mehr".
+    assert.equal(
+      await page.locator('.page-head .tabs-more:not(.tabs-over)').count(),
+      0,
+      name + ' keeps every tab',
+    )
     await verifyLayout(page, 'domain ' + name)
     await titled()
     await page.screenshot({ path: shots + name + '-hell.png', fullPage: true })
@@ -213,6 +223,12 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   await fetch.waitFor()
   assert.match((await fetch.textContent()) ?? '', /\d,\d\d\s€/)
   await verifyLayout(page, 'domain stale')
+  // The refresh button with its price leaves every tab in the row.
+  assert.equal(
+    await page.locator('.page-head .tabs-more:not(.tabs-over)').count(),
+    0,
+    'stale keeps every tab',
+  )
   await titled()
   await page.screenshot({ path: shots + 'teilweise-veraltet-hell.png', fullPage: true })
 
@@ -225,7 +241,6 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
 
   // Parts from other areas only: the empty state names them and the first
   // fetch costs less. An own fetch opens the full view.
-  await page.clock.install()
   await open('&term=' + rivals[3])
   await visible('Noch keine Marktdaten für ' + rivals[3])
   assert.ok((await page.locator('.dv-present li').count()) >= 2)
@@ -252,23 +267,49 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
     .getByRole('button', { name: /^Kostenpflichtig abrufen · / })
     .click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  // The order opened the domain overview for this domain.
   await page.locator('.dv-body .dv-card').first().waitFor()
+  await page.unroute(quotes)
+  // Running and failed come from the profile status of each module.
+  const statusUrl = site.origin + '/api/v1/workspaces/' + ws + '/domain-profile/status'
+  const turn = async (state: 'running' | 'failed') =>
+    page.route(statusUrl, async (route) => {
+      const response = await route.fetch({ maxRedirects: 0 })
+      const status = DomainStatus.parse(await response.json())
+      const since = Date.now() - 60000
+      await route.fulfill({
+        response,
+        json: {
+          ...status,
+          running: state === 'running',
+          modules: status.modules.map((m) =>
+            m.state === 'missing' && m.module !== 'gap'
+              ? { ...m, state, since, reason: state === 'failed' ? 'rejected' : null }
+              : m,
+          ),
+        },
+      })
+    })
+  await turn('running')
+  await page.reload()
   await page.locator('.page-head').getByRole('button', { name: 'Abruf läuft' }).waitFor()
   await page
     .getByText(/^Läuft seit /)
     .first()
     .waitFor()
-  await page.unroute(quotes)
-  // Nothing arrives within ten minutes: the cards turn to failed with a retry.
-  // Only the time moves on: pending requests keep their own timers.
-  await page.clock.setSystemTime(Date.now() + 11 * 60000)
-  await page.getByText('Fehlgeschlagen', { exact: true }).first().waitFor()
+  await page.unroute(statusUrl)
+  await turn('failed')
+  // The running status polls on its own and picks up the failure.
+  await page.getByText('Fehlgeschlagen', { exact: true }).first().waitFor({ timeout: 20000 })
   await page
     .getByRole('button', { name: /^Erneut versuchen · / })
     .first()
     .waitFor()
+  // The reason reads in plain words on the card.
+  await page.locator('[title^="Der Datenanbieter hat den Auftrag abgelehnt"]').first().waitFor()
   assert.equal(await page.locator('.page-head').getByRole('button', { name: 'Abruf läuft' }).count(), 0)
   await page.screenshot({ path: shots + 'fehlgeschlagen-hell.png', fullPage: true })
+  await page.unroute(statusUrl)
 
   // Nothing saved: one card with what a fetch brings and costs.
   await open('&term=blumenhaus.example')

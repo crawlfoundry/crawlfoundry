@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
-import type { Principal } from '@crawlfoundry/database'
+import { mail, type Principal } from '@crawlfoundry/database'
 import { mailKey, saveMailSettings } from '@crawlfoundry/core/mail'
-import { reportProblem, supportLimit } from '@crawlfoundry/core/support'
+import { reportProblem, supportLimit, supportStatus } from '@crawlfoundry/core/support'
 import { setup } from '../setup.ts'
 
 const recipient = 'support@operator.example'
@@ -89,4 +89,60 @@ await test('a problem report reaches the operator outbox, scoped and limited per
   const later = { ...options, now: () => Date.UTC(2026, 11, 19, 10, 1) }
   assert.deepEqual(await reportProblem(t.app, reader, report, later), { ok: true })
   assert.equal((await outbox()).length, supportLimit + 2)
+})
+
+await test('without a support address reports go to the operator, and only a person learns the address', async () => {
+  await using t = await setup()
+  const { owner, reader } = t.fixture
+  const options = { origin }
+  const api = { kind: 'api', digest: 'x', client: 'x', resource: 'x' } satisfies Principal
+  const sent = async () =>
+    (
+      await t.admin.query<{ recipient: string }>(
+        "SELECT recipient FROM app.mail_outbox WHERE purpose='message' ORDER BY created_at,id",
+      )
+    ).rows.map((row) => row.recipient)
+
+  // No operator and no mail server: off.
+  assert.deepEqual(await supportStatus(t.app, reader), { available: false })
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  // An operator alone is not enough while no mail server is configured.
+  assert.deepEqual(await supportStatus(t.app, reader), { available: false })
+  assert.deepEqual(await supportStatus(t.app, reader, recipient), { available: false })
+  const saved = await saveMailSettings(t.app, owner, mailKey(randomBytes(32)), {
+    version: 0,
+    host: 'smtp.operator.example',
+    port: 587,
+    security: 'starttls',
+    username: null,
+    sender: 'noreply@operator.example',
+  })
+  assert.ok(saved.ok)
+  assert.deepEqual(await supportStatus(t.app, reader), { available: true })
+  await assert.rejects(supportStatus(t.app, api), { code: 'forbidden' })
+
+  const email = (
+    await t.admin.query<{ email: string }>('SELECT email FROM auth."user" WHERE id=$1', [owner.subject])
+  ).rows[0]?.email
+  assert.ok(email)
+  assert.deepEqual(await reportProblem(t.app, reader, report, options), { ok: true })
+  // A configured support address wins over the operator.
+  assert.deepEqual(await reportProblem(t.app, reader, report, { ...options, recipient }), { ok: true })
+  assert.deepEqual(await sent(), [email, recipient])
+
+  // Other roles and machine credentials never read the operator address.
+  // An unknown grant never reaches the database, the worker role is refused by it.
+  await assert.rejects(
+    t.app.read(api, (tx) => mail.supportRecipient(tx)),
+    { code: 'unauthorized' },
+  )
+  const worker = await t.worker()
+  try {
+    await assert.rejects(
+      worker.process((tx) => mail.supportRecipient(tx)),
+      /forbidden|permission denied/,
+    )
+  } finally {
+    await worker.close()
+  }
 })
