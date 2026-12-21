@@ -3,7 +3,11 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  verify:
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [checks, db, db-restore, browser, browser-restore]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -12,13 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ matrix.suite == 'checks' && '0' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: .node-version
           package-manager-cache: false
       - name: Check secrets in history and sources
+        if: matrix.suite == 'checks'
         shell: bash
         run: |
           set -euo pipefail
@@ -29,11 +34,36 @@ jobs:
           gitleaks git --redact --no-banner
           node tools/inspect-source.mjs
       - run: corepack pnpm install --frozen-lockfile
-      - run: corepack pnpm check:licenses
-      - run: corepack pnpm exec playwright install --with-deps chromium firefox webkit
-      - run: corepack pnpm measure:types
-      - run: corepack pnpm verify
+      - name: Install browsers
+        if: startsWith(matrix.suite, 'browser')
+        run: corepack pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Check code and contracts before and after upgrade
+        if: matrix.suite == 'checks'
         env:
-          # Typed ESLint exceeds Node's default heap on smaller Linux runners.
           NODE_OPTIONS: --max-old-space-size=4096
-      - run: corepack pnpm test:restore
+        run: |
+          corepack pnpm check:licenses
+          corepack pnpm measure:types
+          corepack pnpm check
+          corepack pnpm build
+          corepack pnpm test:contracts
+          node tools/rehearse.mjs restore contracts
+      - if: matrix.suite == 'db'
+        run: corepack pnpm test:db
+      - if: matrix.suite == 'db-restore'
+        run: node tools/rehearse.mjs restore db
+      - if: startsWith(matrix.suite, 'browser')
+        run: corepack pnpm build
+      - if: matrix.suite == 'browser'
+        run: corepack pnpm test:browser
+      - if: matrix.suite == 'browser-restore'
+        run: node tools/rehearse.mjs restore browser
+
+  # Keep the existing required check. A skipped or failed suite must block it.
+  verify:
+    needs: suites
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.suites.result }}" = success

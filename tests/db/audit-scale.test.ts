@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { cancelAudit, getOperation, policy, startAudit } from '@crawlfoundry/core'
-import { processAudit } from '@crawlfoundry/core/worker'
+import { processAudit, type AuditSource } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { auditRunBudget } from '@crawlfoundry/contracts/audit'
-import { crawlConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
+import { hostConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup, type TestSystem } from '../setup.ts'
 import { publicRun } from './audit-public-run.ts'
@@ -18,9 +18,9 @@ function site(size: number) {
   const requested: string[] = []
   const desktop: string[] = []
   let hook: (count: number) => void = () => {}
-  const fetch: FetchPage = ({ path, device }) => {
+  const fetch: FetchPage = ({ path, device, resource }) => {
     if (device) desktop.push(path)
-    else {
+    else if (!resource) {
       requested.push(path)
       hook(requested.length)
     }
@@ -88,44 +88,69 @@ await test('a restarted worker continues a large public audit without checking a
     const pages = site(600)
     const source = samples(undefined, pages.fetch)
     const shutdown = new AbortController()
-    pages.on((count) => {
-      if (count === 150) shutdown.abort()
-    })
-    await processAudit(worker, source, id, Date.now, shutdown.signal)
+    // Prefetch and device checks can run ahead of the persisted page count.
+    // Stop only after the actual journal write has committed.
+    const first: AuditSource = {
+      ...source,
+      run(...args) {
+        const journal = args[6]?.journal
+        assert.ok(journal)
+        const { record } = journal
+        journal.record = async (position, entry) => {
+          const saved = await record(position, entry)
+          if (position === 149 && saved) shutdown.abort()
+          return saved
+        }
+        return source.run(...args)
+      },
+    }
+    await processAudit(worker, first, id, Date.now, shutdown.signal)
     // A controlled shutdown leaves the job and its journal to the next worker.
     assert.equal((await status(t, id))?.status, 'running')
-    const recorded = await journal(t, id)
-    assert.ok(recorded >= 148 && recorded <= 150, String(recorded))
+    const { rows } = await t.admin.query<{ path: string; bytes: number }>(
+      "SELECT entry->>'path' AS path,pg_column_size(entry) AS bytes FROM jobs.audit_crawl WHERE operation_id=$1",
+      [id],
+    )
+    const stored = new Set(rows.map((row) => row.path))
+    assert.equal(rows.length, 150)
+    assert.equal(stored.size, 150)
     assert.ok(pages.desktop.length > 0)
-    const size = (
-      await t.admin.query<{ bytes: string }>(
-        'SELECT sum(pg_column_size(entry)) AS bytes FROM jobs.audit_crawl WHERE operation_id=$1',
-        [id],
-      )
-    ).rows[0]?.bytes
-    console.log('journal bytes per page ' + Math.round(Number(size) / recorded))
+    const size = rows.reduce((sum, row) => sum + row.bytes, 0)
+    console.log('journal bytes per page ' + Math.round(size / rows.length))
     // The progress display reads checked and planned pages for the owner only.
     const shown = await getOperation(t.app, t.fixture.owner, t.fixture.a, id)
-    assert.ok(shown.progress && shown.progress.checked === recorded, JSON.stringify(shown.progress))
+    assert.ok(shown.progress && shown.progress.checked === rows.length, JSON.stringify(shown.progress))
     assert.ok(shown.progress.planned >= shown.progress.checked && shown.progress.planned <= 400)
     // Another organization sees neither the run nor its progress.
     await assert.rejects(getOperation(t.app, t.fixture.other, t.fixture.a, id))
     await assert.rejects(getOperation(t.app, t.fixture.other, t.fixture.c, id))
-    const before = pages.requested.length
+    const before = new Set(pages.requested)
+    assert.equal(before.size, pages.requested.length)
+    for (const path of stored) assert.ok(before.has(path))
+    const pending = pages.requested.filter((path) => !stored.has(path))
+    assert.ok(pending.length <= hostConnections(process.env.CF_CRAWL_CONNECTIONS))
+    const controls = pages.desktop.length
     await t.admin.query('UPDATE jobs.operation SET lease_until=0 WHERE id=$1', [id])
     await processAudit(worker, source, id)
     assert.deepEqual(await status(t, id), { status: 'completed', reason: null })
-    const again = pages.requested.slice(before)
-    const repeated = again.filter((path) => pages.requested.slice(0, before).includes(path))
-    // Only requests in flight at the stop repeat, at most one per host connection.
-    assert.ok(repeated.length <= crawlConnections.maximum, repeated.join(','))
+    // Only the in-flight, uncommitted paths must be fetched again. Late device
+    // controls of new pages are not additional primary pages.
+    const resumed = pages.requested.slice(before.size)
+    const primary = resumed.slice(0, 250)
+    const extra = resumed.slice(250)
+    const desktop = pages.desktop.slice(controls)
+    assert.equal(new Set(primary).size, 250)
+    assert.deepEqual(new Set(primary.filter((path) => before.has(path))), new Set(pending))
+    assert.equal(new Set(extra).size, extra.length)
+    for (const path of extra) assert.ok(primary.includes(path) && desktop.includes(path))
     const audit = (
-      await t.admin.query<{ pages_checked: number; coverage: string; interrupted: boolean }>(
-        'SELECT a.pages_checked,a.coverage,a.interrupted FROM data.audit a JOIN jobs.operation j ON j.result_id=a.id WHERE j.id=$1',
+      await t.admin.query<{ pages_checked: number; requests: number; interrupted: boolean }>(
+        "SELECT a.pages_checked,(a.device->>'requests')::int AS requests,a.interrupted FROM data.audit a JOIN jobs.operation j ON j.result_id=a.id WHERE j.id=$1",
         [id],
       )
     ).rows[0]
     assert.equal(audit?.pages_checked, 400)
+    assert.equal(audit?.requests, desktop.length + extra.length)
     assert.equal(audit?.interrupted, false)
     // Every final state removes the journal and the checkpoint.
     assert.equal(await journal(t, id), 0)

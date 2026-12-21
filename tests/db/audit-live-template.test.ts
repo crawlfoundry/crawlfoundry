@@ -17,6 +17,7 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { labsIdle, storePerformance } from '../../apps/worker/src/lab-metrics.ts'
 import { setup, type TestSystem } from '../setup.ts'
 import { publicRun } from './audit-public-run.ts'
+import { duringCrawl, replayAfterLoss } from './audit-replay.ts'
 
 // Synthetic pages only. The fetch adapter never opens a connection. Every page
 // links /kuendigen in its navigation, a page that asks not to be indexed.
@@ -84,8 +85,7 @@ await test('a running crawl shows requests in flight, parallelism, outcomes and 
       return page(path, 200)
     }
     running = processAudit(worker, samples(undefined, fetch), id, Date.now)
-    while ((await journal(t, id)) < 35 || !(await pulses(t, id)))
-      await new Promise((resolve) => setTimeout(resolve, 100))
+    await duringCrawl(running, async () => (await journal(t, id)) >= 35 && (await pulses(t, id)) > 0)
     // Wait for a live state written while the request hangs.
     let live = await ask({ part: 'live', operationId: id })
     for (let i = 0; i < 60; i++) {
@@ -130,39 +130,18 @@ await test('a running crawl shows requests in flight, parallelism, outcomes and 
     assert.equal(await pulses(t, id), 0)
   } finally {
     release()
-    await running.catch(() => undefined)
-    await worker.close()
+    await running.finally(() => worker.close())
   }
 })
 
 await test('a continued crawl keeps the resource counts of replayed pages, the lab weight and template links', async () => {
   await using t = await setup()
   const { a, b, owner } = t.fixture
-  const lost = await t.worker()
   const next = await t.worker()
   const previous = process.env.CF_LAB_BROWSER
   process.env.CF_LAB_BROWSER = '0'
   try {
-    const id = await publicRun(t, lost, 100)
-    // The first process stops answering after 60 requests and loses its database.
-    let requests = 0
-    let hang = () => {}
-    const hung = new Promise<void>((resolve) => (hang = resolve))
-    const first: FetchPage = async ({ path }) => {
-      if (++requests > 60) {
-        await hung
-        return { ok: false, reason: 'unreachable' }
-      }
-      return page(path, 200)
-    }
-    const running = processAudit(lost, samples(undefined, first), id, Date.now).catch(() => undefined)
-    while ((await journal(t, id)) < 50) await new Promise((resolve) => setTimeout(resolve, 50))
-    await lost.close()
-    await t.admin.query('UPDATE jobs.operation SET lease_until=0 WHERE id=$1', [id])
-    const second: FetchPage = ({ path }) => Promise.resolve(page(path, 200))
-    await processAudit(next, samples(undefined, second), id, Date.now)
-    hang()
-    await running
+    const id = await replayAfterLoss(t, next, 100, 60, (path) => page(path, 200))
     const errors: unknown[] = []
     await storePerformance(next, id, AbortSignal.timeout(60_000), (e) => errors.push(e))
     await labsIdle()
@@ -264,6 +243,5 @@ await test('a continued crawl keeps the resource counts of replayed pages, the l
     if (previous === undefined) delete process.env.CF_LAB_BROWSER
     else process.env.CF_LAB_BROWSER = previous
     await next.close()
-    await lost.close().catch(() => undefined)
   }
 })

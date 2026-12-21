@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { sql } from 'drizzle-orm'
 import { getAuditCrawlLog, getOperation } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
-import type { OperationId } from '@crawlfoundry/contracts/access'
 import { type Fetched, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { listScopes } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
-import { setup, type TestSystem } from '../setup.ts'
+import { setup } from '../setup.ts'
+import { replayAfterLoss } from './audit-replay.ts'
 import { publicRun } from './audit-public-run.ts'
 
 // Synthetic pages only. The fetch adapter never opens a connection.
@@ -41,61 +42,18 @@ function page(path: string, size: number): Fetched {
   }
 }
 
-const journal = async (t: TestSystem, id: OperationId) =>
-  Number(
-    (
-      await t.admin.query<{ n: string }>(
-        'SELECT count(*) AS n FROM jobs.audit_crawl WHERE operation_id=$1',
-        [id],
-      )
-    ).rows[0]?.n,
-  )
-
 await test('after a hard process loss another worker finishes the audit from the journal and keeps a request log', async () => {
   await using t = await setup()
-  const lost = await t.worker()
   const next = await t.worker()
   try {
-    const id = await publicRun(t, lost, 400)
-    const requested: string[] = []
-    // The first process stops answering after 150 requests and loses its database.
-    let hang = () => {}
-    const hung = new Promise<void>((resolve) => (hang = resolve))
-    const first: FetchPage = async ({ path }) => {
-      requested.push(path)
-      if (requested.length > 150) {
-        await hung
-        return { ok: false, reason: 'unreachable' }
-      }
-      return page(path, 600)
-    }
-    const running = processAudit(lost, samples(undefined, first), id, Date.now).catch(() => undefined)
-    while ((await journal(t, id)) < 140) await new Promise((resolve) => setTimeout(resolve, 50))
-    await lost.close()
-    const recorded = await journal(t, id)
-    assert.ok(recorded >= 140 && recorded <= 150, String(recorded))
-    // The lease of the lost process ends. Another worker continues.
-    await t.admin.query('UPDATE jobs.operation SET lease_until=0 WHERE id=$1', [id])
-    const before = requested.length
-    // The rule set 12 http probe of the homepage is no page request.
-    const second: FetchPage = ({ path, resource }) => {
-      if (resource !== 'probe') requested.push(path)
-      return Promise.resolve(page(path, 600))
-    }
-    await processAudit(next, samples(undefined, second), id, Date.now)
-    hang()
-    await running
+    const id = await replayAfterLoss(t, next, 400, 150, (path) => page(path, 600))
     const done = (
-      await t.admin.query<{ status: string; reason: string | null }>(
-        'SELECT status,reason FROM jobs.operation WHERE id=$1',
+      await t.admin.query<{ status: string; reason: string | null; generation: number }>(
+        'SELECT status,reason,generation FROM jobs.operation WHERE id=$1',
         [id],
       )
     ).rows[0]
-    assert.deepEqual(done, { status: 'completed', reason: null })
-    // Only requests in flight at the loss repeat, never the journaled pages.
-    const journaled = new Set(requested.slice(0, recorded))
-    const repeated = requested.slice(before).filter((path) => journaled.has(path))
-    assert.equal(repeated.length, 0, repeated.join(','))
+    assert.deepEqual(done, { status: 'completed', reason: null, generation: 2 })
     const audit = (
       await t.admin.query<{
         id: string
@@ -160,12 +118,11 @@ await test('after a hard process loss another worker finishes the audit from the
     )
     // A forged log is refused for a finished operation.
     await assert.rejects(
-      t.admin.query(`SET ROLE cf_worker; SELECT data.store_crawl($1,'{}'::jsonb)`, [id]),
+      next.process((tx) => tx.execute(sql`SELECT data.store_crawl(${id},'{}'::jsonb)`)),
+      { code: 'forbidden' },
     )
-    await t.admin.query('RESET ROLE')
   } finally {
     await next.close()
-    await lost.close().catch(() => undefined)
   }
 })
 
@@ -274,11 +231,11 @@ await test('query pages are stored, read back and counted when a path has more t
     assert.equal(stored.filter((path) => path.startsWith('/liste?')).length, 50)
     // A forged count is refused.
     await assert.rejects(
-      t.admin.query(`SET ROLE cf_worker; SELECT data.store_crawl($1,'{"variantsSkipped":-1}'::jsonb)`, [
-        id,
-      ]),
+      worker.process((tx) =>
+        tx.execute(sql`SELECT data.store_crawl(${id},'{"variantsSkipped":-1}'::jsonb)`),
+      ),
+      { code: 'forbidden' },
     )
-    await t.admin.query('RESET ROLE')
   } finally {
     await worker.close()
   }
