@@ -33,6 +33,7 @@ jobs:
           export PATH="$RUNNER_TEMP:$PATH"
           gitleaks git --redact --no-banner
           node tools/inspect-source.mjs
+      - run: corepack enable pnpm
       - run: corepack pnpm install --frozen-lockfile
       - name: Install browsers
         if: startsWith(matrix.suite, 'browser')
