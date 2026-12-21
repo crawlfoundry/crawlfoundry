@@ -1,0 +1,16 @@
+# Cloud relay. Only the server holds this profile and its supplier credentials.
+services:
+  app:
+    environment:
+      CF_CONNECT_PROFILE: ${CF_CONNECT_PROFILE:?}
+      CF_ORIGIN: ${CF_ORIGIN:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: connect-cloud
+    secrets: [connect]
+    networks:
+      connect-outbound: {}
+secrets:
+  connect: { file: './secrets/connect-${CF_PROVIDER_SET:?}' }
+networks:
+  connect-outbound:
+    driver: bridge

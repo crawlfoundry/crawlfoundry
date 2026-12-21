@@ -2,14 +2,16 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Operation } from '@crawlfoundry/contracts/audit'
-import { WorkPackage } from '@crawlfoundry/contracts/evidence'
+import { WorkPackage, type ActionPackage } from '@crawlfoundry/contracts/evidence'
 import {
   deadline,
   finding,
+  monthlyWork,
+  requesterOf,
   visibleWork,
-  weeklyWork,
-  workPlan,
+  withAgentWork,
   workMilestones,
+  workPlan,
 } from '../../apps/web/src/action-data.ts'
 
 const site = randomUUID()
@@ -124,7 +126,10 @@ await test('the earliest expiry hides evidence and removes the verified result, 
   assert.ok(expired[0])
   assert.equal(finding(expired[0]), null)
   assert.equal(expired[0].state, 'expired')
-  assert.deepEqual(weeklyWork(expired, end).fixed, [0, 0, 0, 0])
+  assert.deepEqual(
+    monthlyWork(expired, end).map((m) => m.fixed),
+    [0, 0, 0, 0, 0, 0],
+  )
   assert.equal(item.state, 'fixed')
   assert.equal(
     visibleWork(
@@ -135,40 +140,62 @@ await test('the earliest expiry hides evidence and removes the verified result, 
   )
 })
 
-await test('impact markers follow the Search Console calendar and exclude missing or expired evidence', () => {
+await test('impact markers count retained actions and rechecks on Pacific search days only', () => {
+  const first = Date.parse('2026-12-06T08:00:00Z')
+  const last = Date.parse('2026-12-14T07:59:59.999Z')
   const fixed = task('fixed')
   const events = workMilestones(
-    [fixed, task('waiting'), task('declined'), task('open'), task('expired')],
+    [
+      fixed,
+      task('declined'),
+      task('expired'),
+      { ...task(), decidedAt: first - 1 },
+      { ...task(), decidedAt: first },
+      { ...task(), decidedAt: last },
+      { ...task(), decidedAt: last + 1 },
+      ...visibleWork([fixed], deadline(fixed)),
+    ],
     { from: '2026-12-06', to: '2026-12-13' },
   )
   assert.deepEqual(
     [...events],
     [
       ['2026-12-06', { applied: 2, rechecked: 0 }],
-      ['2026-12-13', { applied: 0, rechecked: 1 }],
+      ['2026-12-13', { applied: 1, rechecked: 1 }],
     ],
   )
-  const period = { from: '2026-06-05', to: '2026-06-05' }
-  const summer = workMilestones(
-    ['06:59', '07:00'].map((time) => ({
-      ...task('waiting'),
-      decidedAt: Date.parse('2026-06-05T' + time + 'Z'),
-    })),
-    period,
-  )
-  assert.deepEqual([...summer], [['2026-06-05', { applied: 1, rechecked: 0 }]])
 })
 
-await test('four UTC weeks distinguish decisions from measured results and exclude later events', () => {
-  const pending = task('waiting')
-  const weekly = weeklyWork(
-    [task('fixed'), pending, task('declined'), { ...task('open'), createdAt: now + 1 }],
+await test('six UTC months count work marked as done apart from fixes a later crawl confirmed', () => {
+  const months = monthlyWork(
+    [
+      task('fixed'),
+      task('waiting'),
+      task('declined'),
+      task('open'),
+      { ...task('waiting'), decidedAt: now + 1 },
+    ],
     now,
   )
-  assert.deepEqual(weekly.dates, ['2026-11-23', '2026-11-30', '2026-12-07', '2026-12-14'])
-  assert.deepEqual(weekly.created, [0, 3, 0, 0])
-  assert.deepEqual(weekly.applied, [0, 0, 2, 0])
-  assert.deepEqual(weekly.declined, [0, 0, 1, 0])
-  assert.deepEqual(weekly.rechecked, [0, 0, 0, 1])
-  assert.deepEqual(weekly.fixed, [0, 0, 0, 1])
+  assert.deepEqual(
+    months.map((m) => m.month),
+    ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'],
+  )
+  assert.deepEqual(months.at(-1), { month: '2026-12', published: 3, fixed: 1, open: 0 })
+  assert.ok(months.slice(0, -1).every((m) => m.published + m.fixed + m.open === 0))
+})
+
+await test('a card names who asked for the task and takes agent work only from the board', () => {
+  const item = task('open')
+  assert.deepEqual(requesterOf(item), { kind: 'source', source: 'site_audit' })
+  const work = {
+    requester: { kind: 'person', name: 'Robin Keller' },
+    lane: 'planned',
+    plannedAt: now + 3600000,
+  }
+  const board = new Map([[item.packageId, work as never]])
+  const [joined, untouched] = withAgentWork<ActionPackage>([item, task('waiting')], board)
+  assert.deepEqual(joined?.agentWork, work)
+  assert.equal(untouched?.agentWork, undefined)
+  assert.equal(withAgentWork([item], new Map())[0], item)
 })

@@ -3,13 +3,9 @@ import {
   Fragment,
   useContext,
   useLayoutEffect,
-  useId,
   useMemo,
   useRef,
   useState,
-  type AnchorHTMLAttributes,
-  type ButtonHTMLAttributes,
-  type MouseEvent,
   type ReactNode,
 } from 'react'
 import {
@@ -20,231 +16,10 @@ import {
   type ColumnDef,
   type SortingState,
 } from '@tanstack/react-table'
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  ArrowUpDown,
-  BookOpen,
-  Bug,
-  Building2,
-  Check as CheckIcon,
-  ChevronDown,
-  ChevronRight,
-  ChevronsUpDown,
-  CircleAlert,
-  CircleCheck,
-  CircleHelp,
-  ClipboardCheck,
-  Clock3,
-  Copy,
-  FileSearch,
-  FileText,
-  Globe2,
-  Plus,
-  Inbox,
-  Languages,
-  LayoutDashboard,
-  LifeBuoy,
-  ListChecks,
-  LoaderCircle,
-  LogOut,
-  Menu,
-  MessageSquare,
-  Monitor,
-  Moon,
-  PanelLeft,
-  SlidersHorizontal,
-  Plug,
-  Home,
-  Layers,
-  List,
-  LayoutGrid,
-  Play,
-  RefreshCw,
-  Search,
-  SearchCheck,
-  Bookmark,
-  ChartNoAxesCombined,
-  Compass,
-  Download,
-  Link2,
-  ExternalLink,
-  Bot,
-  BookMarked,
-  Target,
-  Users,
-  Trash2,
-  Filter,
-  PenLine,
-  History,
-  Info,
-  FileChartColumn,
-  Mail,
-  Wallet,
-  Eye,
-  Activity,
-  FolderOpen,
-  Settings,
-  ShieldCheck,
-  Sun,
-  TriangleAlert,
-  Unplug,
-  UserRound,
-  X,
-  Smartphone,
-  ArrowLeftRight,
-  Tag,
-  EyeOff,
-  MapPin,
-  Ellipsis,
-  Bell,
-} from 'lucide-react'
+import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
+export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
+export { Dialog } from './dialog.tsx'
 
-const icons = {
-  down: ArrowDown,
-  up: ArrowUp,
-  sort: ArrowUpDown,
-  left: ArrowLeft,
-  right: ArrowRight,
-  help: CircleHelp,
-  guide: BookOpen,
-  org: Building2,
-  check: CheckIcon,
-  expand: ChevronDown,
-  next: ChevronRight,
-  switch: ChevronsUpDown,
-  error: CircleAlert,
-  done: CircleCheck,
-  audit: ClipboardCheck,
-  clock: Clock3,
-  copy: Copy,
-  pages: FileText,
-  document: FileSearch,
-  globe: Globe2,
-  plus: Plus,
-  jobs: Inbox,
-  language: Languages,
-  dashboard: LayoutDashboard,
-  support: LifeBuoy,
-  list: ListChecks,
-  loading: LoaderCircle,
-  logout: LogOut,
-  menu: Menu,
-  report: MessageSquare,
-  monitor: Monitor,
-  moon: Moon,
-  panel: PanelLeft,
-  sliders: SlidersHorizontal,
-  plug: Plug,
-  home: Home,
-  layers: Layers,
-  rows: List,
-  grid: LayoutGrid,
-  play: Play,
-  refresh: RefreshCw,
-  search: Search,
-  checked: SearchCheck,
-  settings: Settings,
-  shield: ShieldCheck,
-  sun: Sun,
-  warning: TriangleAlert,
-  offline: Unplug,
-  user: UserRound,
-  close: X,
-  bookmark: Bookmark,
-  trend: ChartNoAxesCombined,
-  tools: Compass,
-  download: Download,
-  link: Link2,
-  external: ExternalLink,
-  bot: Bot,
-  book: BookMarked,
-  target: Target,
-  team: Users,
-  trash: Trash2,
-  filter: Filter,
-  edit: PenLine,
-  history: History,
-  info: Info,
-  chart: FileChartColumn,
-  mail: Mail,
-  wallet: Wallet,
-  eye: Eye,
-  activity: Activity,
-  folder: FolderOpen,
-  phone: Smartphone,
-  compare: ArrowLeftRight,
-  tag: Tag,
-  unwatch: EyeOff,
-  place: MapPin,
-  more: Ellipsis,
-  bell: Bell,
-  bug: Bug,
-}
-export type SymbolName = keyof typeof icons
-export type Tone = 'neutral' | 'teal' | 'blue' | 'amber' | 'red' | 'purple'
-export function Icon({ name }: { name: SymbolName }) {
-  const Glyph = icons[name]
-  return (
-    <Glyph
-      aria-hidden="true"
-      size={17}
-      strokeWidth={1.75}
-      className={name === 'loading' ? 'spin' : undefined}
-    />
-  )
-}
-type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  icon?: SymbolName | undefined
-  variant?: 'primary' | 'plain' | 'ghost' | 'link' | 'row'
-  active?: boolean
-  // A destination makes it a real link with the same look: middle click, a modified
-  // click and "open in new tab" use the address, a plain click runs onClick.
-  href?: string | undefined
-}
-export function Button({
-  icon,
-  children,
-  variant = 'plain',
-  className = '',
-  active = false,
-  href,
-  ...props
-}: ActionProps) {
-  if (href !== undefined && !props.disabled) {
-    const { onClick, ...rest } = props
-    const follow = onClick as ((event: MouseEvent<HTMLElement>) => void) | undefined
-    return (
-      <a
-        href={href}
-        className={['btn', variant, className, active ? 'active' : ''].join(' ')}
-        aria-current={active ? 'page' : undefined}
-        {...(rest as AnchorHTMLAttributes<HTMLAnchorElement>)}
-        onClick={(event) => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-            return
-          event.preventDefault()
-          follow?.(event)
-        }}
-      >
-        {icon && <Icon name={icon} />}
-        {children}
-      </a>
-    )
-  }
-  return (
-    <button
-      type="button"
-      className={['btn', variant, className, active ? 'active' : ''].join(' ')}
-      {...props}
-    >
-      {icon && <Icon name={icon} />}
-      {children}
-    </button>
-  )
-}
 export function Brand({ home, href }: { home?: () => void; href?: string }) {
   const contents = (
     <>
@@ -374,19 +149,23 @@ export function PageHeader<T extends string>({
   const shown = tabs ?? (area as HeaderTabs<T> | undefined)
   const period = useContext(HeadPeriod)
   const ref = useRef<HTMLDivElement>(null)
+  const measure = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const bar = ref.current
-    if (!bar) return
+    const ruler = measure.current
+    if (!bar || !ruler) return
     let width = -1
     const refit = () => fitHead(bar)
     refit()
+    // The ruler follows only the width of the row. A new fit changes the row's
+    // height, which must not wake the observer again in the same frame.
     const size = new ResizeObserver(() => {
       if (bar.clientWidth === width) return
       width = bar.clientWidth
       refit()
     })
     const content = new MutationObserver(refit)
-    size.observe(bar)
+    size.observe(ruler)
     content.observe(bar, { childList: true, subtree: true, characterData: true })
     return () => {
       size.disconnect()
@@ -396,6 +175,7 @@ export function PageHeader<T extends string>({
   return (
     <header className="page-head">
       <div className="page-bar" ref={ref} data-fit="full">
+        <span className="page-measure" ref={measure} aria-hidden="true" />
         {lead && <div className="page-lead">{lead}</div>}
         <h1 tabIndex={-1}>{title}</h1>
         {shown && <Tabs {...shown} />}
@@ -555,69 +335,6 @@ export function Loading({ label }: { label: string }) {
       <Icon name="loading" />
       {label}
     </div>
-  )
-}
-export function Dialog({
-  dismissible = false,
-  title,
-  close,
-  closeLabel,
-  children,
-  actions,
-}: {
-  title: string
-  close: () => void
-  closeLabel: string
-  dismissible?: boolean
-  children: ReactNode
-  // Small buttons beside the close button, such as a refresh.
-  actions?: ReactNode
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const id = useId()
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    const before = document.activeElement
-    dialog?.showModal()
-    if (dismissible)
-      dialog?.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true })
-    return () => {
-      dialog?.close()
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
-    }
-  }, [dismissible])
-  return (
-    <dialog
-      aria-labelledby={id}
-      ref={ref}
-      onClick={
-        dismissible
-          ? (e) => {
-              if (e.target !== e.currentTarget) return
-              const rect = e.currentTarget.getBoundingClientRect()
-              if (
-                e.clientX < rect.left ||
-                e.clientX > rect.right ||
-                e.clientY < rect.top ||
-                e.clientY > rect.bottom
-              )
-                close()
-            }
-          : undefined
-      }
-      onCancel={(e) => {
-        e.stopPropagation()
-        e.preventDefault()
-        close()
-      }}
-    >
-      <div className="dialog-heading">
-        <h2 id={id}>{title}</h2>
-        {actions}
-        <Button variant="ghost" icon="close" aria-label={closeLabel} onClick={close} />
-      </div>
-      <div className="dialog-content">{children}</div>
-    </dialog>
   )
 }
 // A native choice. A custom face replaces the visible value and the arrow, the
@@ -836,7 +553,12 @@ export function DataTable<T>({
   })
   function styles(index: number) {
     const column = columns[index]
-    return [column?.mobile ? '' : 'wide-cell', column?.numeric ? 'number' : ''].join(' ')
+    // col-<id> lets an area drop its less important columns where room is short.
+    return [
+      column ? 'col-' + column.id : '',
+      column?.mobile ? '' : 'wide-cell',
+      column?.numeric ? 'number' : '',
+    ].join(' ')
   }
   if (!rows.length) return <>{empty}</>
   return (
@@ -1135,3 +857,19 @@ export {
   ReadonlyField,
   type BrandVars,
 } from './report-parts.tsx'
+export {
+  CardEmpty,
+  EmptyState,
+  GhostChart,
+  GhostGrid,
+  GhostKanban,
+  GhostKpis,
+  GhostList,
+  GhostMap,
+  GhostRing,
+  GhostTable,
+  type EmptyReference,
+  type EmptyPart,
+  type EmptyProgress,
+  type EmptyStateKind,
+} from './empty-state.tsx'

@@ -1,4 +1,21 @@
 import type { Installation } from './config.ts'
+import { providerTemplates } from './providers.ts'
+import { rendererFiles } from './renderer.ts'
+import { trackingFiles } from './tracking.ts'
+
+export type OptionalServices = Pick<
+  Installation,
+  'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer'
+>
+export function optionalFiles(i: OptionalServices) {
+  return [
+    ...providerTemplates(i.providers),
+    ...(i.agentKeyMode ? ['agent.yaml'] : []),
+    ...(i.mapProfile ? ['maps.yaml'] : []),
+    ...(i.tracking?.state === 'enabled' ? trackingFiles : []),
+    ...(i.renderer ? rendererFiles : []),
+  ]
+}
 
 // Omit only the failed service's overlay. Never persist the temporary selection.
 // The next explicit start retries the original configuration.
@@ -14,7 +31,9 @@ export function withoutService(i: Profiles, name: 'umami' | 'suggestions' | 'mar
   return {
     ...i,
     providers:
-      p.external || p.marketLibrary ? { ...p, suggestions: false, direct: undefined } : undefined,
+      p.external || p.marketLibrary || p.connect
+        ? { ...p, suggestions: false, direct: undefined }
+        : undefined,
   }
 }
 

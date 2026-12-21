@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonEnum } from './errors.ts'
 import { OrganizationId, WorkspaceId } from './access.ts'
 
 // A crawl of the public website stored in a workspace accepts up to auditPageLimit
@@ -490,18 +491,19 @@ export const FetchJob = z
               withinCrawl(scope, path, includeExempt(resource))),
   )
 export type FetchJob = z.infer<typeof FetchJob>
-export const FetchFailure = z.enum([
-  'denied',
-  'robots',
-  'unreachable',
-  'oversize',
-  'interrupted',
-  'unsupported',
-  'busy',
+export const fetchFailureFamily = {
+  denied: 'site',
+  robots: 'site',
+  unreachable: 'site',
+  oversize: 'site',
+  interrupted: 'transient',
+  unsupported: 'site',
+  busy: 'transient',
   // Site crawls only: the name has no public address, or a redirect leaves the origin.
-  'dns',
-  'redirect',
-])
+  dns: 'site',
+  redirect: 'site',
+} as const
+export const FetchFailure = reasonEnum(fetchFailureFamily)
 export const ContentSecurityPolicies = z
   .array(
     z

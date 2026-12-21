@@ -8,7 +8,9 @@ import {
   type DomainSnapshot,
   type MarketLinks,
 } from '@crawlfoundry/contracts/documents'
+import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import { RequestError } from './api.ts'
+import { linkChecks } from './market-export-data.ts'
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { Pages, RemoveDocument } from './documents.tsx'
@@ -20,7 +22,12 @@ import { MarketLibrary } from './market-library.tsx'
 import { regionParams } from './keyword-region.ts'
 import { periodStart } from './period.ts'
 
-type Catalog = { items: DocumentInfo[]; choose: (id: string | undefined) => void }
+export type Catalog = {
+  items: DocumentInfo[]
+  choose: (id: string | undefined) => void
+  current?: MarketExport[]
+  prior?: MarketExport[]
+}
 type View<T> = (snapshot: T | null, previous: T | null, catalog: Catalog) => ReactNode
 type Props = MarketTarget &
   (
@@ -96,7 +103,7 @@ function useSelected(target: MarketTarget, selected: string | undefined, from: s
         !earlier([{ ...prior.record, snapshot: prior.body }], body)
       )
         throw new RequestError('proxy')
-      return { record, body, previous: prior.body }
+      return { record, body, previous: prior.body, prior: prior.record }
     },
     !!selected,
   )
@@ -218,14 +225,7 @@ function Picker(props: Props) {
           )}
         </div>
       )}
-      {list.isError && (
-        <LoadProblem
-          error={list.error}
-          retry={() => {
-            list.refetch().catch(() => undefined)
-          }}
-        />
-      )}
+      {list.isError && <LoadProblem query={list} />}
       {result.isSuccess && result.data?.body.delivery === 'library' && (
         <p className="sub">{t('doLibrarySaved')}</p>
       )}
@@ -253,8 +253,13 @@ function Picker(props: Props) {
             const { body, previous } = data
             if (props.kind === 'domainSnapshot' && body.kind === 'domainSnapshot')
               return props.children(body, previous?.kind === 'domainSnapshot' ? previous : null, catalog)
-            if (props.kind === 'marketLinks' && body.kind === 'marketLinks')
-              return props.children(body, previous?.kind === 'marketLinks' ? previous : null, catalog)
+            if (props.kind === 'marketLinks' && body.kind === 'marketLinks') {
+              return props.children(body, previous?.kind === 'marketLinks' ? previous : null, {
+                ...catalog,
+                current: linkChecks(data.record),
+                prior: linkChecks(data.prior),
+              })
+            }
             return <Notice title={t('mkUnavailable')} />
           }}
         </ResultPanel>

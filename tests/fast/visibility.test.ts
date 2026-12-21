@@ -1,3 +1,4 @@
+import { modelTrends, measurements, differences } from '../../apps/web/src/visibility-tracking-data.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
@@ -131,4 +132,52 @@ await test('rank comes from recorded mentions only, domains count each answer on
   const withheld = response({ model: 'Gamma', citations: 1 })
   assert.equal(promptResults(question, [first, withheld]).sources, null)
   assert.equal(sourceDomains([first, withheld]), null)
+})
+
+await test('tracking keeps UTC days separate and selects the last answer per question and model', () => {
+  const edge = Date.UTC(2026, 11, 14)
+  const latest = response({ observedAt: edge + 1, model: 'ALPHA' })
+  const days = measurements([
+    response({ observedAt: edge }),
+    response({ observedAt: edge - 1 }),
+    latest,
+    response({ observedAt: edge - 3 * day }),
+  ])
+  assert.deepEqual(
+    days.map((d) => d.day),
+    ['2026-12-14', '2026-12-13', '2026-12-11'],
+  )
+  assert.deepEqual(days[0]?.latest, [latest])
+  assert.equal(days[0]?.entries.length, 2)
+})
+
+await test('tracking compares only matching pairs and excludes newer or equal baselines', () => {
+  const old = response({ observedAt: today - day, mentioned: true, mentionRank: 4 })
+  const row = response({ mentioned: true, cited: true, mentionRank: 2 })
+  assert.deepEqual(
+    differences([row, response({ prompt: second }), response({ model: 'Beta' })], [old]),
+    [{ row, old, mention: 0, citation: 1, rank: 2 }],
+  )
+  assert.deepEqual(differences([old], [row]), [])
+  assert.deepEqual(differences([row], [row]), [])
+  assert.equal(differences([response()], [old])[0]?.mention, -1)
+})
+
+await test('model lines use the latest answer per day, gaps stay unknown, cutoff excludes future days', () => {
+  const rows = [
+    response({ observedAt: today - day, mentioned: true }),
+    response({ observedAt: today - day + 1 }),
+    response({ observedAt: today - day, model: 'Beta', mentioned: true }),
+    response({ mentioned: true }),
+    response({ prompt: second }),
+  ]
+  const series = modelTrends(rows)
+  assert.deepEqual(
+    series.map((s) => [s.label, s.points.map((p) => p.value)]),
+    [
+      ['Alpha', [0, 50]],
+      ['Beta', [100, null]],
+    ],
+  )
+  assert.equal(modelTrends(rows, '2026-12-13')[0]?.points.length, 1)
 })

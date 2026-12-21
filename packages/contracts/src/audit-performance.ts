@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonEnum } from './errors.ts'
 import { AuditId, UrlId, WorkspaceId } from './access.ts'
 import { CrawlPath } from './fetch.ts'
 
@@ -141,14 +142,15 @@ export const LabMeasurement = z.strictObject({
   }),
 })
 export type LabMeasurement = z.infer<typeof LabMeasurement>
-export const LabFailure = z.enum([
-  'timeout',
-  'blocked',
-  'navigation',
-  'status',
-  'unavailable',
-  'interrupted',
-])
+export const labFailureFamily = {
+  timeout: 'site',
+  blocked: 'site',
+  navigation: 'site',
+  status: 'site',
+  unavailable: 'transient',
+  interrupted: 'transient',
+} as const
+export const LabFailure = reasonEnum(labFailureFamily)
 export type LabFailure = z.infer<typeof LabFailure>
 export const LabFailed = z.strictObject({ state: z.literal('failed'), reason: LabFailure })
 export const LabResult = z.discriminatedUnion('state', [LabMeasurement, LabFailed])

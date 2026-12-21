@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Index, Stored } from '@crawlfoundry/contracts/documents'
-import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { policy } from '@crawlfoundry/core'
 import { marketEntry } from '@crawlfoundry/core/market-library'
@@ -10,24 +9,10 @@ import { marketOrders, openDatabase } from '@crawlfoundry/database'
 import { local } from '../../tools/local.ts'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
+import { buy, consent, quotePath, snapshotSelection } from './market-snapshot.ts'
 
 const today = new Date().toISOString().slice(0, 10)
-const selection = MarketSelection.parse({
-  domain: 'shop.example',
-  kind: 'domainSnapshot',
-  from: '2025-11-01',
-  to: today,
-  page: 1,
-  market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
-})
-const quotePath = 'documents/quote-market',
-  buy = 'documents/buy-market'
-const consent = ({ id, priceVersion, maximumCents }: MarketQuote) => ({
-  id,
-  priceVersion,
-  maximumCents,
-  confirmed: true,
-})
+const selection = snapshotSelection('2025-11-01', today)
 
 await test('each module is quoted, consented, published, reused and erased on its own', async () => {
   await using site = await local({ worker: false, marketPurchases: { manual: true } })

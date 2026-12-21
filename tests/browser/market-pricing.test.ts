@@ -71,7 +71,7 @@ await test('direct market prices keep exact USD, reserve a separate EUR budget a
     await route.fulfill({ headers, json: order })
   })
   const url =
-    site.origin + '/#/domain?site=' + site.fixture.a + '&term=shop.example&kwMarket=DE&kwLanguage=de'
+    site.origin + '/#/domains?site=' + site.fixture.a + '&term=shop.example&kwMarket=DE&kwLanguage=de'
   await page.goto(url + '&kwDevice=mobile')
   await click('Domain-Daten abrufen')
   await dialog.getByText('Wähle Desktop als Gerät.').waitFor()

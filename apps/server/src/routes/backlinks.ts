@@ -3,6 +3,7 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import {
   BacklinkCheckRemoval,
   BacklinkCheckRemoved,
@@ -81,6 +82,7 @@ export function backlinkRoutes({ actor, db }: Services, supplier?: SupplierSourc
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),
+              c.req.header(marketPreviewHeader) === '1',
             ),
             200,
           ),

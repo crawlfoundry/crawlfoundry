@@ -3,6 +3,7 @@ import { PgBoss, fromDrizzle } from 'pg-boss'
 import { sql } from 'drizzle-orm'
 import { JobMessage, type Accepted } from '@crawlfoundry/contracts/audit'
 import type { Tx } from './connection.ts'
+import { AgentRunMessage, type AgentRunId } from '@crawlfoundry/contracts/agents'
 
 export const queueName = 'audit-v1'
 export const suggestionsQueue = 'suggestions-v1'
@@ -14,19 +15,87 @@ export const mailQueue = 'mail-v1'
 export const automationQueue = 'automation-v1'
 // Wake-up of one keyword discovery task. The task row is the durable state.
 export const discoveryQueue = 'keyword-discovery-v1'
-const orderQueues = [keywordQueue, marketQueue, discoveryQueue]
-export const deliveryQueues = [
-  queueName,
-  suggestionsQueue,
-  ...orderQueues,
-  dailyQueue,
-  editionQueue,
-  mailQueue,
-  automationQueue,
-]
+// One admitted agent run. The run row and its generation are the durable state.
+export const agentQueue = 'agent-v1'
+// A retry only resumes the durable state machine. It cannot POST again.
+const orderOptions = {
+  retryLimit: 2,
+  retryBackoff: true,
+  retryDelay: 5,
+  expireInSeconds: 120,
+  deleteAfterSeconds: 3600,
+  retentionSeconds: 86400,
+}
+
+export const deliveryOptions = {
+  [queueName]: {
+    retryLimit: 5,
+    retryBackoff: true,
+    retryDelay: 1,
+    expireInSeconds: 10,
+    deleteAfterSeconds: 3600,
+    retentionSeconds: 86400,
+  },
+  [suggestionsQueue]: {
+    retryLimit: 0,
+    retryBackoff: false,
+    retryDelay: 0,
+    expireInSeconds: 20,
+    deleteAfterSeconds: 60,
+    retentionSeconds: 120,
+  },
+  [keywordQueue]: orderOptions,
+  [marketQueue]: orderOptions,
+  [discoveryQueue]: orderOptions,
+  // A retry composes the same slot again. The delivery is the document identity.
+  [editionQueue]: {
+    retryLimit: 3,
+    retryBackoff: true,
+    retryDelay: 10,
+    expireInSeconds: 60,
+    deleteAfterSeconds: 3600,
+    retentionSeconds: 86400,
+  },
+  // A retry sees the existing (schedule_id, slot_at) claim row and becomes a no-op.
+  [automationQueue]: {
+    retryLimit: 2,
+    retryBackoff: true,
+    retryDelay: 30,
+    expireInSeconds: 600,
+    deleteAfterSeconds: 604800,
+    retentionSeconds: 604800,
+  },
+  // A retry claims the next attempt. The outbox row caps attempts and records the outcome.
+  [mailQueue]: {
+    retryLimit: 4,
+    retryBackoff: true,
+    retryDelay: 30,
+    expireInSeconds: 90,
+    deleteAfterSeconds: 3600,
+    retentionSeconds: 172800,
+  },
+  // Retries can start a run only if the previous delivery never claimed it.
+  [agentQueue]: {
+    retryLimit: 2,
+    retryBackoff: true,
+    retryDelay: 30,
+    expireInSeconds: 900,
+    deleteAfterSeconds: 86400,
+    retentionSeconds: 604800,
+  },
+  [dailyQueue]: {
+    retryLimit: 2,
+    retryBackoff: true,
+    retryDelay: 5,
+    expireInSeconds: 30,
+    deleteAfterSeconds: 300,
+    retentionSeconds: 600,
+  },
+}
+export const deliveryQueues = Object.keys(deliveryOptions)
 export async function connectQueue(
   connectionString: string,
-  role: 'app' | 'worker' | 'migrate',
+  role: 'app' | 'agent' | 'worker' | 'migrate',
   onError: (error: Error) => void,
 ) {
   const worker = role === 'worker'
@@ -51,73 +120,10 @@ export async function connectQueue(
   try {
     await boss.start()
     if ((await boss.schemaVersion()) !== queueSchema) throw new Error('Unsupported delivery schema')
-    if (migrate)
-      await boss.createQueue(queueName, {
-        retryLimit: 5,
-        retryBackoff: true,
-        retryDelay: 1,
-        expireInSeconds: 10,
-        deleteAfterSeconds: 3600,
-        retentionSeconds: 86400,
-      })
-    if (migrate)
-      await boss.createQueue(suggestionsQueue, {
-        retryLimit: 0,
-        expireInSeconds: 20,
-        deleteAfterSeconds: 60,
-        retentionSeconds: 120,
-      })
-    if (migrate)
-      for (const name of orderQueues) {
-        await boss.createQueue(name, {
-          // A retry only resumes the durable state machine. It cannot POST again.
-          retryLimit: 2,
-          retryBackoff: true,
-          retryDelay: 5,
-          expireInSeconds: 120,
-          deleteAfterSeconds: 3600,
-          retentionSeconds: 86400,
-        })
-      }
-    if (migrate)
-      // A retry composes the same slot again. The delivery is the document identity.
-      await boss.createQueue(editionQueue, {
-        retryLimit: 3,
-        retryBackoff: true,
-        retryDelay: 10,
-        expireInSeconds: 60,
-        deleteAfterSeconds: 3600,
-        retentionSeconds: 86400,
-      })
-    if (migrate)
-      // A retry sees the existing (schedule_id, slot_at) claim row and becomes a no-op.
-      await boss.createQueue(automationQueue, {
-        retryLimit: 2,
-        retryBackoff: true,
-        retryDelay: 30,
-        expireInSeconds: 600,
-        deleteAfterSeconds: 604800,
-        retentionSeconds: 604800,
-      })
-    if (migrate)
-      // A retry claims the next attempt. The outbox row caps attempts and records the outcome.
-      await boss.createQueue(mailQueue, {
-        retryLimit: 4,
-        retryBackoff: true,
-        retryDelay: 30,
-        expireInSeconds: 90,
-        deleteAfterSeconds: 3600,
-        retentionSeconds: 172800,
-      })
-    if (migrate)
-      await boss.createQueue(dailyQueue, {
-        retryLimit: 2,
-        retryBackoff: true,
-        retryDelay: 5,
-        expireInSeconds: 30,
-        deleteAfterSeconds: 300,
-        retentionSeconds: 600,
-      })
+    if (migrate) {
+      for (const [name, options] of Object.entries(deliveryOptions))
+        await boss.createQueue(name, options)
+    }
     for (const name of deliveryQueues) {
       const queue = await boss.getQueue(name)
       if (!queue || queue.partition) throw new Error('Unexpected delivery queue')
@@ -135,6 +141,12 @@ export async function enqueue(tx: Tx, boss: PgBoss, operationId: Accepted['opera
     db: fromDrizzle(tx, sql),
     ...(http ? { expireInSeconds: 120 } : {}),
   })
+  if (!delivery) throw new Error('Delivery was not recorded')
+  return delivery
+}
+export async function enqueueAgentRun(tx: Tx, boss: PgBoss, runId: AgentRunId) {
+  const message = AgentRunMessage.parse({ v: 1, runId })
+  const delivery = await boss.send(agentQueue, message, { id: runId, db: fromDrizzle(tx, sql) })
   if (!delivery) throw new Error('Delivery was not recorded')
   return delivery
 }

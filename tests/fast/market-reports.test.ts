@@ -5,6 +5,7 @@ import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentBody, Browse } from '@crawlfoundry/contracts/documents'
 import { MarketSelection, QuoteMarket } from '@crawlfoundry/contracts/market-library'
 import { MarketReport, completedMonths, reportRowLimit } from '@crawlfoundry/contracts/market-reports'
+import { logOutput } from '@crawlfoundry/core/log'
 import { nativeMarket } from '@crawlfoundry/core/dataforseo'
 import { marketEntry } from '@crawlfoundry/core/market-library'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
@@ -41,6 +42,11 @@ const directInput = {
   marketLinks: { rows: 50 },
 }
 const direct = productionSupplier.parse(directInput)
+const wide = productionSupplier.parse({
+  ...directInput,
+  domainSnapshot: { rows: 1000 },
+  marketLinks: { rows: 1000 },
+})
 const simulation = MarketSupplier.parse({
   ...ids,
   origin: 'https://market.example',
@@ -83,11 +89,6 @@ await test('module requests are bound to their kind and the rival only belongs t
 })
 
 await test('ranked keywords default to 500 rows and other lists keep 100 below a cap of 1000', () => {
-  const wide = productionSupplier.parse({
-    ...directInput,
-    domainSnapshot: { rows: 1000 },
-    marketLinks: { rows: 1000 },
-  })
   assert.equal(wide.domainSnapshot?.maximumCents, 13)
   const ranked = terms({ selection: keywords, refresh: false }, wide)
   assert.deepEqual([ranked.rows, ranked.maximumCents, ranked.pricing?.externalUsd], [500, 7, '0.072'])
@@ -329,6 +330,216 @@ function liveTransport(path: string, metadata: Record<string, string>, result: u
   }
   return { sent, transport }
 }
+
+const scope = { se_type: 'google', location_code: 2276, language_code: 'de' }
+const empty = {
+  target: domain,
+  se_type: 'google',
+  location_code: null,
+  language_code: null,
+  total_count: 0,
+  items_count: 0,
+  items: null,
+}
+function unreadable(result: Awaited<ReturnType<typeof nativeMarket>>, externalUsd: string) {
+  assert.ok(result.state === 'failed' && result.reason === 'unreadable')
+  assert.ok('externalUsd' in result && !('body' in result))
+  assert.equal(result.externalUsd, externalUsd)
+}
+
+async function labs(
+  type: 'pages' | 'paid',
+  result: unknown,
+  cost = '0.012',
+  echo: Record<string, string> = {},
+) {
+  const plan = terms({ selection: keywords, refresh: false, report: { type } }, wide)
+  const operation = type === 'pages' ? 'relevant_pages' : 'ranked_keywords'
+  const { sent, transport } = liveTransport(
+    'dataforseo_labs/google/' + operation + '/live',
+    { api: 'dataforseo_labs', function: operation, se_type: 'google', ...echo },
+    result,
+    cost,
+  )
+  const outcome = await nativeMarket(wide, randomUUID(), plan, null, false, allow, transport)
+  assert.equal(sent.length, 1)
+  assert.deepEqual(
+    [sent[0]?.target, sent[0]?.location_code, sent[0]?.language_code],
+    [domain, 2276, 'de'],
+  )
+  assert.deepEqual(sent[0]?.item_types, type === 'paid' ? ['paid'] : ['organic', 'paid'])
+  return outcome
+}
+
+await test('only an exact Labs echo, scope, counts and base charge can prove an empty market', async () => {
+  for (const type of ['pages', 'paid'] as const) {
+    for (const items of [null, []]) {
+      const result = await labs(type, { ...empty, items })
+      assert.ok(result.state === 'complete')
+      assert.equal(result.externalUsd, '0.012')
+      assert.equal(result.chargedCents, 2)
+      const { item } = marketEntry(grant, result.body, 'purchase')
+      assert.equal(item.body.kind, type === 'paid' ? 'domainSnapshot' : 'domainReport')
+      assert.deepEqual(item.body.market, market)
+      assert.deepEqual([item.count, item.body.total, item.body.partial], [0, 0, false])
+    }
+    for (const change of [
+      { target: 'other.example' },
+      { language_code: 'de' },
+      { location_code: undefined },
+      { items: undefined },
+      { items: [{}], items_count: 1, total_count: 1 },
+      { total_count: 1 },
+      { offset: 1 },
+    ])
+      unreadable(await labs(type, { ...empty, ...change }), '0.012')
+    unreadable(await labs(type, empty, '0.01212'), '0.01212')
+    assert.deepEqual(await labs(type, empty, '0.012', { language_code: 'en' }), { state: 'pending' })
+    assert.deepEqual(await labs(type, empty, '0.02412'), { state: 'pending' })
+  }
+})
+
+await test('empty relevant pages can omit a known total without inventing a zero', async () => {
+  const unknown = { ...empty, ...scope, total_count: null }
+  for (const items of [null, []]) {
+    const outcome = await labs('pages', { ...unknown, items })
+    assert.ok(outcome.state === 'complete')
+    const { item } = marketEntry(grant, outcome.body, 'purchase')
+    assert.equal(item.body.kind, 'domainReport')
+    assert.deepEqual([item.count, item.body.partial, 'total' in item.body], [0, false, false])
+  }
+  for (const change of [
+    { target: 'other.example' },
+    { location_code: 2840 },
+    { total_count: undefined },
+    { items_count: 1 },
+    { items: undefined },
+    { items: [{ ...scope, page_address: 'https://' + domain, metrics: {} }], items_count: 1 },
+  ])
+    unreadable(await labs('pages', { ...unknown, ...change }), '0.012')
+  unreadable(await labs('pages', unknown, '0.01212'), '0.01212')
+  unreadable(await labs('paid', unknown), '0.012')
+  const raw = JSON.stringify(unknown).replace('"total_count":null', '"total_count":0.0')
+  unreadable(await labs('pages', invoiceJson(raw)), '0.012')
+})
+
+await test('unreadable deliveries identify safe field shapes without logging provider data', async (t) => {
+  const events: string[] = []
+  t.mock.method(logOutput, 'write', (line: string) => void events.push(line))
+  for (const [change, code] of [
+    [{ language_code: 'de' }, 'invalid_type_location_code_null'],
+    [{ ...scope, items: undefined }, 'invalid_type_items_missing'],
+    [{ ...scope, total_count: 'sensitive' }, 'invalid_type_total_count_string'],
+  ] as const) {
+    unreadable(await labs('pages', { ...empty, ...change, private: 'sensitive' }), '0.012')
+    assert.ok(events.at(-1)?.includes(code))
+  }
+  assert.equal(events.length, 3)
+  assert.ok(events.every((line) => !line.includes('sensitive') && !line.includes(domain)))
+})
+
+await test('non-canonical numeric fields cannot stand in for explicit Labs nulls', async () => {
+  for (const key of ['location_code', 'language_code', 'items']) {
+    const raw = JSON.stringify(empty).replace('"' + key + '":null', '"' + key + '":0.0')
+    unreadable(await labs('pages', invoiceJson(raw)), '0.012')
+  }
+})
+
+await test('unpublishable pages and ads reveal no details and never turn a delivery into zero hits', async () => {
+  for (const type of ['pages', 'paid'] as const) {
+    const row = (url: string, label: string) => {
+      if (type === 'pages') return { ...scope, page_address: url, metrics: { organic: { count: 4 } } }
+      return {
+        se_type: 'google',
+        keyword_data: { ...scope, keyword: label },
+        ranked_serp_element: {
+          se_type: 'google',
+          is_lost: false,
+          serp_item: { se_type: 'google', domain, type: 'paid', url, rank_group: 1, etv: 42 },
+        },
+      }
+    }
+    const read = (...items: unknown[]) =>
+      labs(
+        type,
+        { ...scope, target: domain, items, items_count: items.length, total_count: items.length },
+        items.length === 2 ? '0.01224' : '0.01212',
+      )
+    const hidden = row('https://shop.example/account/secret', 'withheld')
+    const clean = row('https://shop.example/shoes?key=secret', 'shoes')
+    const mixed = await read(hidden, clean)
+    assert.ok(mixed.state === 'complete')
+    const { item } = marketEntry(grant, mixed.body, 'purchase')
+    assert.deepEqual([item.count, item.body.total, item.body.partial], [1, 2, true])
+    assert.doesNotMatch(JSON.stringify(item.body), /secret|withheld|account/)
+    if (item.body.kind === 'domainSnapshot') {
+      assert.deepEqual(item.body.rows, [
+        { phrase: 'shoes', paid: [{ position: 1, url: 'https://shop.example/shoes' }] },
+      ])
+    }
+    unreadable(await read(hidden), '0.01212')
+    unreadable(await read(clean, row('https://other.example/path', 'other')), '0.01224')
+  }
+})
+
+await test('one invalid backlink leaves 99 publishable links at the original 100-row expense', async (t) => {
+  const events: string[] = []
+  t.mock.method(logOutput, 'write', (line: string) => void events.push(line))
+  const plan = terms({ selection: links, refresh: false }, wide)
+  const source = 'https://ref.example/'
+  const link = {
+    type: 'backlink',
+    domain_from: 'ref.example',
+    domain_to: domain,
+    url_from: source + 'bad',
+    url_to: 'https://shop.example/',
+    is_lost: false,
+    url_to_status_code: 200,
+  }
+  const read = async (items: unknown[], cost = '0.0276') => {
+    const { transport, sent } = liveTransport(
+      'backlinks/backlinks/live',
+      { api: 'backlinks', function: 'backlinks' },
+      {
+        target: domain,
+        mode: 'as_is',
+        custom_mode: null,
+        total_count: items.length,
+        items_count: items.length,
+        items,
+      },
+      cost,
+    )
+    const outcome = await nativeMarket(wide, randomUUID(), plan, null, false, allow, transport)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0]?.limit, 100)
+    return outcome
+  }
+  const good = Array.from({ length: 99 }, (_, i) => ({ ...link, url_from: source + 'path-' + i }))
+  const invalid = { ...link, url_to_status_code: 999, anchor: 'withheld' }
+  const result = await read([invalid, ...good])
+  assert.ok(result.state === 'complete' && result.body.kind === 'marketLinks')
+  assert.deepEqual([result.externalUsd, result.chargedCents], ['0.0276', 3])
+  const { item } = marketEntry(grant, result.body, 'purchase')
+  assert.deepEqual([item.count, item.body.total, item.body.partial], [99, 100, true])
+  assert.deepEqual(
+    result.body.links.map((row) => row.from),
+    good.map((row) => row.url_from),
+  )
+  assert.doesNotMatch(JSON.stringify(item.body), /withheld/)
+  assert.equal(events.length, 1)
+  assert.match(events[0]!, /"event":"market.omitted_links"/)
+  assert.match(events[0]!, /"count":1\b/)
+  assert.match(events[0]!, /"operationId":/)
+  assert.doesNotMatch(events[0]!, /withheld|ref\.example|shop\.example/)
+  await read(good)
+  assert.equal(events.length, 1)
+  unreadable(await read(Array(100).fill(invalid)), '0.0276')
+  unreadable(await read([]), '0.0276')
+  const none = await read([], '0.024')
+  assert.ok(none.state === 'complete' && none.body.kind === 'marketLinks')
+  assert.deepEqual([none.body.links.length, none.body.total], [0, 0])
+})
 
 await test('a direct link overview with an unnamed TLD is published as a partial module', async () => {
   const plan = terms({ selection: links, refresh: false, report: { type: 'linkTotals' } }, direct)

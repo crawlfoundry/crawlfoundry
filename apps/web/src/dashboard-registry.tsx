@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Button, Dialog, Icon, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { usePage, type Route } from './context.ts'
 import type { Label } from './messages.ts'
 import { groupsOf, type Source, type State, type Website } from './dashboard-data.ts'
-import { services, serviceLabel, type SampleJob, type Service } from './dashboard-examples.ts'
+import { services, serviceLabel, type Service } from './dashboard-services.ts'
 import {
   Change,
   JobTag,
@@ -45,14 +45,12 @@ type ShowJobs = (row: Website, state?: State, service?: Service) => void
 function ServiceCell({
   row,
   service,
-  orders,
   filter,
   jobs,
   states,
 }: {
   row: Website
   service: Service
-  orders: SampleJob[]
   filter: string | undefined
   jobs: ShowJobs
   states: State[]
@@ -74,13 +72,7 @@ function ServiceCell({
       </Button>
     )
   }
-  const matches = orders.filter((job) => job.service === service && (!filter || job.state === filter))
-  const count = (state: State) =>
-    site
-      ? !filter || state === filter
-        ? siteCount(row, state)
-        : 0
-      : matches.filter((job) => job.state === state).length
+  const count = (state: State) => (site && (!filter || state === filter) ? siteCount(row, state) : 0)
   const state = states.find((s) => count(s) > 0)
   if (!state)
     return site ? (
@@ -91,12 +83,11 @@ function ServiceCell({
       '–'
     )
   const extra = states.reduce((n, s) => n + count(s), 0) - 1
-  const detail = matches.map((job) => t(job.title)).join(', ')
   return (
     <Button
       variant="link"
       className="db-tag-link"
-      title={[row.domain, t(serviceLabel(service)), detail].filter(Boolean).join(' · ')}
+      title={row.domain + ' · ' + t(serviceLabel(service))}
       onClick={() => jobs(row, filter ? state : undefined, service)}
     >
       <JobTag state={state} extra={extra} />
@@ -165,7 +156,6 @@ export function WebsiteGrid({
   states,
   matrix,
   status,
-  orders,
   jobs,
   searching,
 }: {
@@ -174,19 +164,18 @@ export function WebsiteGrid({
   states: State[]
   matrix: boolean
   status: string | undefined
-  orders: SampleJob[]
   jobs: ShowJobs
   searching: boolean
 }) {
   const { t, openSite, locale } = usePage()
   const [sort, setSort] = useState<Sort>()
-  const [detail, show] = useState<Website>()
   const columns: Label[] = matrix
     ? services.map(serviceLabel)
     : source === 'a'
       ? states.map((s) => stateTitle(s, true))
       : [...columnLabels(source), 'jobs']
-  const open = (row: Website) => (row.site ? openSite(row.site) : show(row))
+  // Every live row carries its website.
+  const open = (row: Website) => row.site && openSite(row.site)
   function compare(a: Website, b: Website) {
     if (!sort) return 0
     const direction = sort.desc ? -1 : 1
@@ -199,19 +188,10 @@ export function WebsiteGrid({
     if (x == null || y == null) return Number(x == null) - Number(y == null)
     return (x - y) * direction
   }
-  function cell(row: Website, index: number, entries: SampleJob[]) {
+  function cell(row: Website, index: number) {
     const service = services[index]
     if (matrix && service)
-      return (
-        <ServiceCell
-          row={row}
-          service={service}
-          orders={entries}
-          filter={status}
-          jobs={jobs}
-          states={states}
-        />
-      )
+      return <ServiceCell row={row} service={service} filter={status} jobs={jobs} states={states} />
     if (source === 'a') {
       const state = states[index]
       if (!state || !siteCount(row, state)) return '–'
@@ -264,7 +244,6 @@ export function WebsiteGrid({
             <span>{group.rows.length}</span>
           </summary>
           {(sort ? group.rows.sort(compare) : group.rows).map((row) => {
-            const entries = matrix ? orders.filter((o) => o.site === row) : []
             return (
               <div key={row.id} className="db-row">
                 <Button className="db-site" variant="link" title={row.domain} onClick={() => open(row)}>
@@ -279,7 +258,7 @@ export function WebsiteGrid({
                 {columns.map((label, i) => (
                   <div className="db-cell" key={label}>
                     <span className="db-cell-label">{t(label)}</span>
-                    {cell(row, i, entries)}
+                    {cell(row, i)}
                   </div>
                 ))}
                 <Button
@@ -294,33 +273,6 @@ export function WebsiteGrid({
           })}
         </details>
       ))}
-      {detail && (
-        <Dialog title={detail.domain} closeLabel={t('close')} close={() => show(undefined)}>
-          <div className="stack">
-            <p>
-              {t('dbExamples')} · {detail.organization}
-            </p>
-            {(['b', 'g'] as const).map((key) => (
-              <section key={key} className="stack compact">
-                <h2>{t(key === 'b' ? 'msVisitors' : 'dbSearch')}</h2>
-                {detail[key] ? (
-                  <dl className="db-facts">
-                    {columnLabels(key).map((name, i) => (
-                      <div key={name}>
-                        <dt>{t(name)}</dt>
-                        <dd>{formatValue(key, i, detail[key]?.values[i], locale)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : (
-                  <p>{t('docDisabled')}</p>
-                )}
-              </section>
-            ))}
-            <Button onClick={() => jobs(detail)}>{t('dbViewJobs')}</Button>
-          </div>
-        </Dialog>
-      )}
     </div>
   )
 }

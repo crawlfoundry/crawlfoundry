@@ -22,9 +22,19 @@ await test('every page offers the same six period steps in its head, never in th
     )
     assert.equal(await page.locator('header.top').locator('select, .period-picker').count(), 0, name)
   }
-  await click('Beispiele ansehen')
+  const chooseSixMonths = async (name: string) => {
+    assert.equal(await period.selected(), 30, name)
+    await period.choose(180)
+    await page.waitForURL(/[?&]period=180(?:&|$)/)
+    assert.equal(await period.selected(), 180, name)
+    // The address alone restores the choice.
+    await page.reload()
+    assert.equal(await period.selected(), 180, name)
+  }
+  // The head is ready to use even before the first measurement.
+  await page.getByRole('heading', { name: 'Noch keine Messdaten' }).waitFor()
   await placed('dashboard')
-  await click('Zurück zu meinen Websites')
+  await chooseSixMonths('dashboard')
   // Every page names the same steps and opens on one month.
   for (const [name, path] of [
     ['domain overview', 'domain'],
@@ -38,13 +48,7 @@ await test('every page offers the same six period steps in its head, never in th
       short,
       name,
     )
-    assert.equal(await period.selected(), 30, name)
-    await period.choose(180)
-    await page.waitForURL(/[?&]period=180(?:&|$)/)
-    assert.equal(await period.selected(), 180, name)
-    // The address alone restores the choice.
-    await page.reload()
-    assert.equal(await period.selected(), 180, name)
+    await chooseSixMonths(name)
     // An address from another page or an older version marks the nearest longer step.
     for (const [old, step] of [
       [28, 30],

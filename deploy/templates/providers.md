@@ -1,5 +1,15 @@
 # Optional data sources
 
+## Connect
+
+The first Connect profile permanently binds this installation to one side. Stop any running agent. Confirm once with `node cf.mjs providers --home DIR --confirm < PRIVATE_FILE`. Disabling the profile removes its credentials. The installation stays on its original Connect side and cannot use a direct market account.
+
+Use the matching installer with an active installation and a separate, operator-reviewed HTTPS profile for each side. Store the profile at `DIR/connect.json` with mode 0600. The private selection on standard input is `{"connect":{"side":"local","id":"PROFILE_UUID","organizationId":"ORGANIZATION_UUID"}}` for the local app and worker. Use `cloud` and the Cloud payer organization on the dedicated relay. Replace both UUIDs. The profile format and prerequisites are in `docs/connect.md` and `docs/connect-deployment.md` in the source distribution.
+
+Remove any saved market account before activation. Omit `external`, `google` and `marketSupplier`. Reconcile open purchases and revoke the grants before switching or disabling. The installer stores a private copy under `DIR/secrets`. Protect the original separately. The command replaces all optional sources.
+
+## Other sources
+
 For web suggestions, use `node cf.mjs autocomplete --home DIR --direct google-web`. Run `node cf.mjs autocomplete --home DIR --disable` to stop suggestions alone. This preserves other configured sources. An existing gateway must be disabled before switching to direct suggestions. Use `status` to check `services.suggestions`. If the service fails to start, correct the fault and run `start` again. The full `providers` command below replaces the entire selection.
 
 The default installation does not load provider credentials. Use the controller matching your installation. Create a private UTF-8 JSON file outside the repository and web root, accessible only to the operator. Supply it on standard input. Each invocation replaces the entire selection.

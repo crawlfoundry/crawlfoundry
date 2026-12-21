@@ -5,7 +5,6 @@ import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
-const sample = 'Beispieldaten · Alpenrad'
 const check = 'Gespeicherte Antworten prüfen'
 
 await test('brand preview never borrows counts or writes a prompt until the user explicitly saves', async () => {
@@ -18,13 +17,14 @@ await test('brand preview never borrows counts or writes a prompt until the user
     if (req.url().endsWith('/documents/save')) writes.push(req.url())
   })
   await page.goto(site.origin + '/#/tools')
-  await visible(sample)
+  await click('Markencheck')
+  // No sample brand: the field starts empty and only the user's own websites are offered.
+  await visible('Marken deiner Websites')
   await screens('brand-preview')
-  await page.getByRole('button', { name: 'Nordlicht Studio' }).click()
   const brand = page.getByRole('searchbox', { name: 'Marke' })
-  assert.equal(await brand.inputValue(), 'Nordlicht Studio')
-  assert.equal(await page.getByText(sample).count(), 0)
-  assert.equal(await page.getByText('ChatGPT').count(), 0)
+  assert.equal(await brand.inputValue(), '')
+  assert.doesNotMatch(await page.locator('main').innerText(), /Alpenrad|Beispiel|ChatGPT/)
+  await brand.fill('Nordlicht Studio')
   await click('Marke prüfen')
   const target = page.getByRole('combobox', { name: 'Website auswählen' })
   assert.equal(await target.inputValue(), '')
@@ -50,7 +50,8 @@ await test('brand preview never borrows counts or writes a prompt until the user
   await visible('Noch keine Antwort erfasst')
   assert.equal(writes.length, 1)
   assert.ok(writes[0]?.includes(site.fixture.b))
-  assert.ok(page.url().includes(site.fixture.b))
+  // Readable addresses name the website by its slug (paths.ts).
+  assert.match(page.url(), /\/w\/radhaus-example\/ai\/prompts\//)
   assert.ok(!page.url().includes('Nordlicht'))
   p.clean()
 })
@@ -118,8 +119,8 @@ await test('the site reader sees only exact brand measurements and can inspect t
   await visible(main)
   await screens('brand-results')
   await row.getByRole('button', { name: 'Zu den Antworten' }).click()
+  await page.waitForURL(/\/ai\/prompts\/\d+/)
   await visible(main)
-  assert.ok(page.url().includes(good))
   await page.goto(route)
   await brand.fill('Garten')
   await click('Marke prüfen')

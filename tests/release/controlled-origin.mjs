@@ -72,8 +72,9 @@ if (role === 'dns') {
       if (test === 'metadata') return redirect('http://169.254.169.254/closed')
       if (test === 'rebind' || test === 'allowed') return redirect('/next')
       if (test === 'oversize') {
-        res.writeHead(200, { 'content-type': 'text/html', 'content-length': '524289' })
-        return res.end('x'.repeat(524289))
+        const html = Buffer.alloc(Number(process.argv[3]), 'x')
+        res.writeHead(200, { 'content-type': 'text/html', 'content-length': html.length })
+        return res.end(html)
       }
       if (test === 'unsupported') {
         res.writeHead(200, { 'content-type': 'application/octet-stream' })

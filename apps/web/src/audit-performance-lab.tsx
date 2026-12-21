@@ -48,15 +48,7 @@ export function QueryState({
   query: { isError: boolean; error: unknown; refetch: () => Promise<unknown> }
 }) {
   const { t } = usePage()
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   return <Loading label={t('loading')} />
 }
 

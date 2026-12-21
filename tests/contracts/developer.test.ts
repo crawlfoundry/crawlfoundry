@@ -33,6 +33,7 @@ await test('the local developer installation keeps its owner and browser session
     {
       await using runtime = await developer(home, port)
       const capabilities = Capabilities.parse(await (await get('capabilities')).json())
+      assert.equal(capabilities.demo, false)
       assert.equal(capabilities.sample, false)
       assert.equal(capabilities.setup, true)
       assert.equal((await post('demo', { profile: 'owner' })).status, 404)

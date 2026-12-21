@@ -145,6 +145,93 @@ export function technicalFacts(
     scriptLinks = 0
   const secure = origin.startsWith('https:')
   const insecure = (value: string | undefined) => secure && !!value && /^http:\/\//i.test(value)
+  function inspectLink(node: Tree.Element) {
+    const rel = new Set(attr(node, 'rel')?.toLowerCase().split(/\s+/))
+    if (rel.has('canonical')) canonicals.push(node)
+    if (rel.has('stylesheet') && attr(node, 'href')) {
+      values.stylesheets++
+      asset(node, 'style')
+    }
+    if (
+      ['stylesheet', 'icon', 'preload', 'modulepreload'].some((r) => rel.has(r)) &&
+      insecure(attr(node, 'href'))
+    )
+      mixed++
+    const code = attr(node, 'hreflang')
+    if (
+      rel.has('alternate') &&
+      attr(node, 'href') &&
+      /\bhandheld\b|max-(?:device-)?width/i.test(attr(node, 'media') ?? '')
+    )
+      mobileAlternate = true
+    if (!rel.has('alternate') || code === undefined) return
+    const href = attr(node, 'href')
+    const url = href && href.length <= 900 ? URL.parse(href, base ? origin + base : undefined) : null
+    const lang = language(code)
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+      values.invalidAlternates++
+    else {
+      if (code.toLowerCase() === 'x-default') values.defaultAlternate = true
+      else if (lang) alternates.add(lang)
+      else {
+        values.invalidAlternates++
+        return
+      }
+      const key = lang ?? 'x-default'
+      const urls = declared.get(key) ?? new Set<string>()
+      if (urls.size < 2 && declared.size <= alternateProofLimit) {
+        urls.add(url.href.replace(/#.*$/, ''))
+        declared.set(key, urls)
+      }
+      const target = pageLink(url.href, origin, path)
+      if (target === path) selfAlternate = true
+      if (signals) {
+        // Another origin or an excluded path is never fetched for this page.
+        if (!target || !withinCrawl(scope, target)) signals.outside = true
+        // Bound transient addresses. An incomplete list cannot prove a missing return link.
+        else if (signals.alternates && !signals.alternates.has(target)) {
+          signals.alternates.set(target, lang ?? 'x-default')
+          if (signals.alternates.size > alternateProofLimit) signals.alternates = null
+        }
+      }
+    }
+  }
+
+  function inspectMeta(node: Tree.Element) {
+    const name = attr(node, 'name')?.toLowerCase()
+    const content = attr(node, 'content')
+    if (name === 'viewport' && content) {
+      values.viewport = true
+      viewportFixed = !/(?:^|[,;\s])width\s*=\s*device-width\b/i.test(content)
+    }
+    // A delayed reload and a client-side redirect are both reported.
+    if (attr(node, 'http-equiv')?.toLowerCase() === 'refresh' && content) refresh = true
+    if (name === 'robots' && content) {
+      // "none" is also a value of max-image-preview. A parameter
+      // belongs to its directive even with whitespace after the colon.
+      const directives = new Set(
+        content
+          .toLowerCase()
+          .replace(/\s*:\s*/g, ':')
+          .split(/[,\s]+/),
+      )
+      noindex ||= directives.has('noindex') || directives.has('none')
+      values.nofollow ||= directives.has('nofollow') || directives.has('none')
+    }
+  }
+
+  function inspectImage(node: Tree.Element) {
+    if (insecure(attr(node, 'src'))) mixed++
+    values.images++
+    asset(node, 'image')
+    const alt = attr(node, 'alt')
+    if (alt === undefined) missingAlt++
+    else if (!alt) values.emptyAlt++
+    if (attr(node, 'loading')?.toLowerCase() === 'lazy') values.lazyImages++
+    if (!['width', 'height'].every((key) => /^0*[1-9]\d*$/.test(attr(node, key) ?? '')))
+      values.unsizedImages++
+  }
+
   for (const node of nodes) {
     if (
       ['iframe', 'source', 'video', 'audio', 'embed', 'track'].includes(node.tagName) &&
@@ -170,93 +257,15 @@ export function technicalFacts(
         values.lang = language(code)
         break
       }
-      case 'link': {
-        const rel = new Set(attr(node, 'rel')?.toLowerCase().split(/\s+/))
-        if (rel.has('canonical')) canonicals.push(node)
-        if (rel.has('stylesheet') && attr(node, 'href')) {
-          values.stylesheets++
-          asset(node, 'style')
-        }
-        if (
-          ['stylesheet', 'icon', 'preload', 'modulepreload'].some((r) => rel.has(r)) &&
-          insecure(attr(node, 'href'))
-        )
-          mixed++
-        const code = attr(node, 'hreflang')
-        if (
-          rel.has('alternate') &&
-          attr(node, 'href') &&
-          /\bhandheld\b|max-(?:device-)?width/i.test(attr(node, 'media') ?? '')
-        )
-          mobileAlternate = true
-        if (!rel.has('alternate') || code === undefined) break
-        const href = attr(node, 'href')
-        const url = href && href.length <= 900 ? URL.parse(href, base ? origin + base : undefined) : null
-        const lang = language(code)
-        if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-          values.invalidAlternates++
-        else {
-          if (code.toLowerCase() === 'x-default') values.defaultAlternate = true
-          else if (lang) alternates.add(lang)
-          else {
-            values.invalidAlternates++
-            break
-          }
-          const key = lang ?? 'x-default'
-          const urls = declared.get(key) ?? new Set<string>()
-          if (urls.size < 2 && declared.size <= alternateProofLimit) {
-            urls.add(url.href.replace(/#.*$/, ''))
-            declared.set(key, urls)
-          }
-          const target = pageLink(url.href, origin, path)
-          if (target === path) selfAlternate = true
-          if (signals) {
-            // Another origin or an excluded path is never fetched for this page.
-            if (!target || !withinCrawl(scope, target)) signals.outside = true
-            // Bound transient addresses. An incomplete list cannot prove a missing return link.
-            else if (signals.alternates && !signals.alternates.has(target)) {
-              signals.alternates.set(target, lang ?? 'x-default')
-              if (signals.alternates.size > alternateProofLimit) signals.alternates = null
-            }
-          }
-        }
+      case 'link':
+        inspectLink(node)
         break
-      }
-      case 'meta': {
-        const name = attr(node, 'name')?.toLowerCase()
-        const content = attr(node, 'content')
-        if (name === 'viewport' && content) {
-          values.viewport = true
-          viewportFixed = !/(?:^|[,;\s])width\s*=\s*device-width\b/i.test(content)
-        }
-        // A delayed reload and a client-side redirect are both reported.
-        if (attr(node, 'http-equiv')?.toLowerCase() === 'refresh' && content) refresh = true
-        if (name === 'robots' && content) {
-          // "none" is also a value of max-image-preview. A parameter
-          // belongs to its directive even with whitespace after the colon.
-          const directives = new Set(
-            content
-              .toLowerCase()
-              .replace(/\s*:\s*/g, ':')
-              .split(/[,\s]+/),
-          )
-          noindex ||= directives.has('noindex') || directives.has('none')
-          values.nofollow ||= directives.has('nofollow') || directives.has('none')
-        }
+      case 'meta':
+        inspectMeta(node)
         break
-      }
-      case 'img': {
-        if (insecure(attr(node, 'src'))) mixed++
-        values.images++
-        asset(node, 'image')
-        const alt = attr(node, 'alt')
-        if (alt === undefined) missingAlt++
-        else if (!alt) values.emptyAlt++
-        if (attr(node, 'loading')?.toLowerCase() === 'lazy') values.lazyImages++
-        if (!['width', 'height'].every((key) => /^0*[1-9]\d*$/.test(attr(node, key) ?? '')))
-          values.unsizedImages++
+      case 'img':
+        inspectImage(node)
         break
-      }
       case 'script':
         if (insecure(attr(node, 'src'))) mixed++
         if (attr(node, 'src')) {

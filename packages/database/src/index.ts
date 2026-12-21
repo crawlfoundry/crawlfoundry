@@ -1,5 +1,6 @@
 export { orderWindow } from './orders.ts'
 export { openDatabase, StorageError, type Database, type Principal, type Tx } from './connection.ts'
+export { setDatabaseLog, type DatabaseEvent, type DatabaseLog } from './log.ts'
 export { listScopes, sessionScope, bind, site, type Scope } from './access.ts'
 export * as evidence from './evidence.ts'
 export * as auditInsights from './audit-insights.ts'
@@ -25,7 +26,12 @@ export {
   keywordQueue,
   automationQueue,
   discoveryQueue,
+  agentQueue,
+  enqueueAgentRun,
 } from './queue.ts'
+export * as agents from './agents.ts'
+export * as accessRequests from './access-requests.ts'
+export * as cancellations from './cancellations.ts'
 export * as account from './account.ts'
 export * as google from './google.ts'
 export * as sources from './sources.ts'
@@ -66,6 +72,8 @@ export * as providerSettings from './provider-settings.ts'
 export * as keywordDiscovery from './keyword-discovery.ts'
 export * as spendLimits from './spend-limits.ts'
 export * as areaSchedules from './area-schedules.ts'
+export * as areaDispatch from './area-dispatch.ts'
 export * as oauth from './oauth.ts'
 export * as automation from './automation.ts'
 export * as backlinks from './backlinks.ts'
+export * as repositoryRead from './repository-read.ts'

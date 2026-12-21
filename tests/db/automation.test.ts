@@ -20,7 +20,14 @@ import {
   runAutomationPlannerTick,
 } from '@crawlfoundry/core/worker'
 import { sql } from 'drizzle-orm'
-import { automation, bind, listScopes, type Principal, type Tx } from '@crawlfoundry/database'
+import {
+  automation,
+  bind,
+  keywordWork,
+  listScopes,
+  type Principal,
+  type Tx,
+} from '@crawlfoundry/database'
 import { createApp } from '@crawlfoundry/server/app'
 import type { Sessions } from '@crawlfoundry/server/auth'
 import { saveMailSettings } from '@crawlfoundry/core/mail'
@@ -435,7 +442,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
 
     await suite.test(
       'cost ceilings block exceeding run/month caps and mark notifications read',
-      async () => {
+      async (context) => {
         const imp = await importKeywords(t.app, manager, a, {
           market: 'DE',
           language: 'de',
@@ -515,6 +522,40 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
           campaignId: null,
           scheduleId: trackSched.id,
         })
+        const job = { v: 1, id: run1.keywordOrderId, workspaceId: a, organizationId: org } as const
+        await context.test(
+          'keyword dispatch requires a buyer and valid Connect or Cloud grants',
+          async () => {
+            // Reuse the queued order with different stored authorizations. Only claim locally.
+            const claim = async (card: RateCard, actor = manager) => {
+              await t.admin.query(
+                'UPDATE jobs.automation_schedule SET created_by=$2,access_stamp=$3 WHERE id=$1',
+                [trackSched.id, actor.subject, actor.expectedAccess],
+              )
+              await t.admin.query(
+                `UPDATE jobs.keyword_order SET state='queued',lease_until=NULL,actor=$3,access_stamp=$4,
+                plan=jsonb_set(jsonb_set(plan,'{rates}',$2::jsonb),'{quote}',
+                  (plan->'quote')||jsonb_build_object('channel',$2::jsonb->'channel','simulated',$2::jsonb->'simulated'))
+               WHERE id=$1 AND sent_at IS NULL`,
+                [job.id, card, actor.subject, actor.expectedAccess],
+              )
+              const result = await keywordWork.claim(workerDb, job, card)
+              assert.ok(result)
+              assert.equal(result.sentAt, null)
+              return result.allowed
+            }
+            assert.equal(await claim({ ...rates, channel: 'connect', connectTest: true }), false)
+            assert.equal(await claim({ ...rates, simulated: false }), false)
+            assert.equal(await claim(rates, editorA), false)
+            assert.equal(await claim(rates), true)
+            const guards = await t.admin.query<{ definer: boolean }>(
+              `SELECT prosecdef AS definer FROM pg_proc WHERE oid IN (
+              'jobs.keyword_allowed(jobs.keyword_order)'::regprocedure,
+              'jobs.keyword_other_allowed(jobs.keyword_order)'::regprocedure)`,
+            )
+            assert.deepEqual(guards.rows, [{ definer: false }, { definer: false }])
+          },
+        )
         await closeOpenRuns(trackSched.id)
 
         const run2 = await svc.runNow(manager, a, trackSched.id)
@@ -533,26 +574,6 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const doneCnt = await reconcileAutomationCompletions(workerDb)
         assert.ok(doneCnt >= 1)
         void automation
-      },
-    )
-
-    await suite.test(
-      'keyword dispatch keeps the connect check and the automation branch needs a buyer',
-      async () => {
-        const defs = (
-          await t.admin.query<{ name: string; body: string; definer: boolean }>(
-            `SELECT p.proname AS name, p.prosrc AS body, p.prosecdef AS definer FROM pg_proc p
-         JOIN pg_namespace n ON n.oid=p.pronamespace
-         WHERE n.nspname='jobs' AND p.proname IN ('keyword_allowed','keyword_access_valid')`,
-          )
-        ).rows
-        const allowed = defs.find((d) => d.name === 'keyword_allowed')
-        const access = defs.find((d) => d.name === 'keyword_access_valid')
-        assert.ok(allowed?.body.includes('billing.connect_local'))
-        assert.ok(allowed?.body.includes('keyword_access_valid'))
-        assert.equal(allowed?.definer, false)
-        assert.ok(access?.body.includes('automation_schedule_id'))
-        assert.ok(access?.body.includes("m.level='manage'"))
       },
     )
 

@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
@@ -15,6 +26,7 @@ import {
   checkTrackingSql,
   clusterSql,
   migrationSql,
+  publishTrackingKeys,
   trackingKeys,
 } from '../../deploy/tracking.ts'
 
@@ -36,6 +48,39 @@ async function fixture() {
 const origin = 'https://controller.example'
 const epoch = randomUUID()
 const profile = Tracking.parse({ id: randomUUID(), version: '3.5.1', state: 'preparing' })
+
+await test('an interrupted tracking setup rotates a partial or complete read-only pair before activation', async () => {
+  await using f = await fixture()
+  const instance = { home: f.home, origin, epoch }
+  const dir = join(f.home, 'secrets')
+  await mkdir(dir, { mode: 0o700 })
+  const names = ['tracking', 'umami'] as const
+  const check = async (keys: ReturnType<typeof trackingKeys>) => {
+    assert.deepEqual((await readdir(dir)).sort(), names)
+    for (const name of names) {
+      const path = join(dir, name)
+      assert.equal((await stat(path)).mode & 0o222, 0)
+      assert.ok((await readFile(path, 'utf8')) === JSON.stringify(keys[name]) + '\n')
+    }
+  }
+  let previous = publishTrackingKeys(instance, profile)
+  await check(previous)
+  for (const missing of [undefined, ...names]) {
+    if (missing) await unlink(join(dir, missing))
+    const next = publishTrackingKeys(instance, profile)
+    await check(next)
+    assert.ok(next.tracking.password !== previous.tracking.password)
+    assert.ok(next.umami.database !== previous.umami.database)
+    assert.ok(next.umami.appSecret !== previous.umami.appSecret)
+    previous = next
+  }
+  assert.throws(() => publishTrackingKeys(instance, { ...profile, state: 'enabled' }))
+  assert.throws(() => publishTrackingKeys(instance, { ...profile, id: randomUUID() }))
+  assert.throws(() => publishTrackingKeys({ ...instance, epoch: randomUUID() }, profile))
+  await link(join(dir, 'tracking'), join(f.home, 'other'))
+  assert.throws(() => publishTrackingKeys(instance, profile), /inactive tracking credentials/)
+  await check(previous)
+})
 
 await test('tracking is a separate internal opt-in bound to the installation and technical login', async () => {
   await using f = await fixture()

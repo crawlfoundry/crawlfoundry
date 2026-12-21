@@ -7,7 +7,8 @@ let parsing = 0
 // Contain deeply nested or expensive input outside the request event loop.
 // The parser needs no service credentials. Never forward the process environment.
 export async function analyzeExport(domain: string, input: SiteImport) {
-  if (parsing >= 2) throw new Fault('limit_reached')
+  // Two parses at a time. A third waits briefly and sends again.
+  if (parsing >= 2) throw new Fault('rate_limited', { retryAfter: 5 })
   const url = new URL(
     import.meta.url.endsWith('.ts') ? './analyze-export.ts' : './analyze-export.mjs',
     import.meta.url,

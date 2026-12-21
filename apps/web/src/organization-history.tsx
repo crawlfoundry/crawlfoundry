@@ -6,6 +6,8 @@ import {
   DataTable,
   Field,
   PageHeader,
+  EmptyState,
+  GhostTable,
   Notice,
   Panel,
   Select,
@@ -266,19 +268,31 @@ export function OrganizationHistory(page: OrganizationPage) {
                   caption={t('orgActivity')}
                   identify={(r) => [r.kind, r.workspaceId, r.id].join('/')}
                   empty={
-                    <Notice
-                      icon="history"
-                      title={t(filtered ? 'noHits' : 'orgHistoryEmpty')}
-                      action={
-                        filtered ? (
-                          reset
-                        ) : (
-                          <Button href={href('/org', { org })} onClick={() => go('/org', { org })}>
+                    filtered ? (
+                      <Notice icon="history" title={t('noHits')} action={reset} />
+                    ) : (
+                      <EmptyState
+                        state="empty"
+                        height={360}
+                        backdrop={
+                          <GhostTable
+                            label={t('orgActivity')}
+                            columns={[t('esColDate'), t('esColPerson'), t('esColAction'), t('sites')]}
+                            rows={7}
+                          />
+                        }
+                        title={t('orgHistoryEmpty')}
+                        action={
+                          <Button
+                            variant="primary"
+                            href={href('/org', { org })}
+                            onClick={() => go('/org', { org })}
+                          >
                             {t('orgAllSites')}
                           </Button>
-                        )
-                      }
-                    />
+                        }
+                      />
+                    )
                   }
                 />
                 {entries.length > 0 && (

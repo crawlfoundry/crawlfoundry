@@ -12,9 +12,49 @@ import {
   type QuoteRequest,
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
-import type { Tx, Database } from './connection.ts'
+import { StorageError, type Tx, type Database } from './connection.ts'
 import type { Scope } from './access.ts'
 import { keywordQueue } from './queue.ts'
+
+// Both the payer and the license recipient come from the bound workspace.
+// The supplied card is the server's current tariff for this installation.
+export async function cloudEnabled(tx: Tx, scope: Scope, rates: RateCard, profile: string) {
+  if (
+    rates.channel !== 'cloud' ||
+    rates.simulated ||
+    rates.connectTest ||
+    rates.direct ||
+    rates.priceVersion < 2 ||
+    rates.validUntil <= Date.now()
+  )
+    return false
+  const result = await tx.execute(sql`SELECT billing.cloud_metrics_enabled(
+    ${scope.site},${scope.org},${rates.accountId},${rates.priceVersion},${profile}) AS ok`)
+  return result.rows[0]?.ok === true
+}
+
+// Check the authenticated offer without disclosing the payer's balance
+// to a keyword manager lacking billing permissions.
+export async function cloudAffordable(tx: Tx, scope: Scope, id: OrderId, maximumCents: number) {
+  const result = await tx.execute(sql`SELECT billing.cloud_metrics_affordable(
+    ${scope.site},${scope.org},${id},${maximumCents}) AS ok`)
+  return result.rows[0]?.ok === true
+}
+
+// Unlike work.canPoll, this only authorizes an invoice lookup for a
+// previously dispatched operation. It grants no right to submit or publish.
+export function cloudReview(
+  db: Database,
+  job: KeywordDelivery,
+  generation: number,
+  profile: string,
+): Promise<'receipt_only' | 'denied'> {
+  return db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT jobs.cloud_metrics_review(
+      ${job.id},${job.workspaceId},${job.organizationId},${generation},${profile}) AS ok`)
+    return result.rows[0]?.ok === true ? 'receipt_only' : 'denied'
+  })
+}
 
 // Bind only transactions on the keyword routes. A pooled connection never
 // carries the previous request's account to a different profile or workspace.
@@ -23,25 +63,40 @@ export function withProfile(
   scope: string,
   channel: RateCard['channel'],
   grant?: string,
+  authorize?: () => Promise<{ deadline: number; online: boolean; valid: () => boolean } | undefined>,
 ): Database {
   const active = grant
     ? sql`CASE WHEN billing.connect_enabled(NULL,${grant}) THEN ${scope} ELSE '' END`
     : sql`${scope}`
-  const bind = (tx: Tx) =>
-    tx.execute(sql`SELECT set_config('cf.keyword_scope',${active},true),
-    set_config('cf.keyword_channel',${channel},true)`)
+  // Authorize once before opening a connection, including when a transaction
+  // is retried. PostgreSQL rechecks the deadline on use.
+  const prepare = async () => {
+    const proof = await authorize?.()
+    const access =
+      proof && grant
+        ? JSON.stringify({ deadline: proof.deadline, online: proof.online, grant_id: grant })
+        : '{}'
+    return async <T>(tx: Tx, run: (tx: Tx) => Promise<T>) => {
+      await tx.execute(sql`SELECT set_config('cf.keyword_scope',${active},true),
+      set_config('cf.keyword_channel',${channel},true),
+      set_config('cf.connect_access',${access},true)`)
+      const value = await run(tx)
+      if (proof && !proof.valid()) throw new StorageError('forbidden')
+      return value
+    }
+  }
+  const prepareRead = async (): Promise<Database['read']> => {
+    const execute = await prepare()
+    return (actor, run) => db.read(actor, (tx) => execute(tx, run))
+  }
   return {
     ...db,
-    read: (actor, run) =>
-      db.read(actor, async (tx) => {
-        await bind(tx)
-        return run(tx)
-      }),
-    write: (actor, run) =>
-      db.write(actor, async (tx, queue) => {
-        await bind(tx)
-        return run(tx, queue)
-      }),
+    ...(authorize ? { prepareRead } : {}),
+    read: async (actor, run) => (await prepareRead())(actor, run),
+    write: async (actor, run) => {
+      const execute = await prepare()
+      return db.write(actor, (tx, queue) => execute(tx, () => run(tx, queue)))
+    },
   }
 }
 

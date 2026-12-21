@@ -236,15 +236,7 @@ export function AuditAlerts() {
   const rules = useAuditRules()
   const { query, settings } = rules
   const [open, setOpen] = useState(false)
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   const [latest, ...older] = query.data?.notices ?? []
   if (!latest && !settings) return null
   const dialog = open && settings && (

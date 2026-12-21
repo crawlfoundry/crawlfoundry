@@ -4,6 +4,7 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import { QuietPurchaseCents, quietPurchaseHeader } from '@crawlfoundry/contracts/account'
 import {
   CandidateDetail,
   CandidateDetailQuery,
@@ -15,6 +16,9 @@ import {
   DiscoveryBudget,
   DiscoveryOrder,
   DiscoveryOrders,
+  DiscoveryPreview,
+  discoveryPreviewHeader,
+  DiscoveryPreviewId,
   DiscoveryPrice,
   DiscoveryQuote,
   DiscoveryReceipt,
@@ -35,7 +39,8 @@ import {
   SavedCandidates,
   Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
-import { Fault, type KeywordDiscovery } from '@crawlfoundry/core'
+import { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { cancelOrder, Fault, type KeywordDiscovery } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, respondDownload, type FailureStatus } from '../transport.ts'
 
@@ -46,7 +51,7 @@ const Number = z
 
 // Keyword discovery of one workspace. Bodies only, never query strings, and
 // only for the signed-in app with its session and access headers.
-export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDiscovery) {
+export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: KeywordDiscovery) {
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   const run = (raw: string | undefined) => input(Number, raw)
   return (
@@ -259,6 +264,22 @@ export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDi
           ),
       )
       .post(
+        '/runs/:number/preview',
+        validator('json', (raw) => input(QuoteDiscovery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DiscoveryPreview,
+            await discovery.preview(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
         '/runs/:number/quotes',
         validator('json', (raw) => input(QuoteDiscovery, raw)),
         async (c) =>
@@ -270,9 +291,25 @@ export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDi
               site(c.req.param('workspaceId')),
               run(c.req.param('number')),
               c.req.valid('json'),
+              input(DiscoveryPreviewId.optional(), c.req.header(discoveryPreviewHeader)),
             ),
             200,
           ),
+      )
+      // Stops a running order. Answered requests are charged, the rest is released.
+      .post('/orders/:id/cancel', async (c) =>
+        respond(
+          c,
+          Cancellation,
+          await cancelOrder(
+            db,
+            await actor(c.req.raw),
+            site(c.req.param('workspaceId')),
+            'discovery',
+            input(z.uuid(), c.req.param('id')),
+          ),
+          200,
+        ),
       )
       .get('/runs/:number/orders', async (c) =>
         respond(
@@ -299,6 +336,7 @@ export function keywordDiscoveryRoutes({ actor }: Services, discovery: KeywordDi
               run(c.req.param('number')),
               input(z.uuid(), c.req.header('Idempotency-Key')),
               c.req.valid('json'),
+              input(QuietPurchaseCents.optional(), c.req.header(quietPurchaseHeader)),
             ),
             202,
           ),

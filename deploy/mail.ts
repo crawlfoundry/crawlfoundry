@@ -15,3 +15,9 @@ export function derivedProviderKey(signing: string, epoch: string) {
     hkdfSync('sha256', connection(signing, epoch), '', 'crawl-foundry/providers/v1', 32),
   ).toString('hex')
 }
+// Always use the isolated context. Never inherit the CLI environment's key mode.
+export function derivedAgentKey(signing: string, epoch: string) {
+  return Buffer.from(
+    hkdfSync('sha256', connection(signing, epoch), '', 'crawl-foundry/agent-openrouter/v1', 32),
+  ).toString('hex')
+}

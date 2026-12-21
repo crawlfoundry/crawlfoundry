@@ -10,6 +10,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { createDataWork, library } from '@crawlfoundry/core'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { setup, type TestSystem } from '../setup.ts'
+import { marketReceipt } from './market-channel-fixture.ts'
 
 const day = 86400000
 const date = (ago: number) => new Date(Date.now() - ago * day).toISOString().slice(0, 10)
@@ -46,6 +47,7 @@ async function save(
       fetched,
     ],
   )
+  if ('delivery' in body && body.delivery === 'purchase') await marketReceipt(t, workspace, id)
   return id
 }
 const hit = (position: number, url: string, extra: object = {}) => ({ position, url, ...extra })
@@ -395,10 +397,23 @@ await test('the domain profile enriches, shares within a customer and stays insi
         .map((f) => f.value)
     assert.deepEqual(await valuesOf(a), [120])
     assert.deepEqual(await valuesOf(b), [999])
-    const series = await profile.timeline(owner, b, {
-      ...keywordsOf('garten.example'),
-      metrics: ['organic.keywords'],
-    })
+    // The test move above bypasses normal transfer restrictions. An old
+    // customer's receipt cannot authorize reuse by the new customer.
+    const history = () =>
+      profile.timeline(owner, b, {
+        ...keywordsOf('garten.example'),
+        metrics: ['organic.keywords'],
+      })
+    assert.deepEqual(
+      (await history()).points.map((p) => p.value),
+      [999],
+    )
+    await t.admin.query(
+      `UPDATE jobs.market_order SET customer_id=$1
+      WHERE workspace_id=$2 AND plan->'simulated'='true'::jsonb`,
+      [customerB, a2],
+    )
+    const series = await history()
     assert.deepEqual(series.points.map((p) => p.value).toSorted(), [150, 999])
   })
 

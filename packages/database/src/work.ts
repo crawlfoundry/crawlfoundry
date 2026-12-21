@@ -5,7 +5,7 @@ import { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import { OperationId } from '@crawlfoundry/contracts/access'
 import { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
-import type { Database, Tx } from './connection.ts'
+import { sqlState, StorageError, type Database, type Tx } from './connection.ts'
 import { operations, intents, workspaces, results } from './schema.ts'
 import { changed } from './access.ts'
 import { reachSchema } from './audit-insights.ts'
@@ -17,12 +17,13 @@ export async function due(db: Database, now: number, skip: OperationId[] = []) {
     return result.rows.map((row) => OperationId.parse(row.id))
   })
 }
-export async function claim(db: Database, id: OperationId, now: number) {
-  return db.process(async (tx) => {
-    const result = await tx.execute(sql`SELECT jobs.claim(${id},${now}) AS generation`)
-    const generation = z.int().positive().nullable().parse(result.rows[0]?.generation)
-    return generation === null ? null : { id, generation }
-  })
+async function claimIn(tx: Tx, id: OperationId, now: number) {
+  const result = await tx.execute(sql`SELECT jobs.claim(${id},${now}) AS generation`)
+  const generation = z.int().positive().nullable().parse(result.rows[0]?.generation)
+  return generation === null ? null : { id, generation }
+}
+export function claim(db: Database, id: OperationId, now: number) {
+  return db.process((tx) => claimIn(tx, id, now))
 }
 export async function cleanup(db: Database) {
   await db.process(async (tx) => {
@@ -131,6 +132,36 @@ export async function dispatch(tx: Tx, lease: Lease, now: number, effectId: stri
 }
 export async function interruptLocal(tx: Tx, lease: Lease, now: number) {
   await tx.execute(sql`SELECT jobs.interrupt_local(${lease.id},${lease.generation},${now})`)
+}
+// Only retry the rolled-back publication, never the source. If the lease
+// really expired, claim and close that exact free sample in one transaction
+// before the worker hands its slot to the next delivery.
+export async function finishSample(
+  db: Database,
+  lease: Lease,
+  effect: string,
+  clock: () => number,
+  publish: () => Promise<void>,
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await publish()
+    } catch (error) {
+      const cancelled = sqlState(error) === '57014'
+      if (cancelled && attempt === 0) continue
+      if (!cancelled && !(error instanceof StorageError && error.code === 'forbidden')) throw error
+      return db.process(async (tx) => {
+        const now = clock()
+        const next = await claimIn(tx, lease.id, now)
+        if (!next || next.generation !== lease.generation + 1) throw error
+        const job = await inspect(tx, next)
+        if (job.price !== 0 || job.input.mode !== 'sample' || job.dispatch?.effectId !== effect)
+          throw error
+        if (job.cancelRequested) await stop(tx, next, now, 'cancelled', null)
+        else await interruptLocal(tx, next, now)
+      })
+    }
+  }
 }
 export async function defer(tx: Tx, lease: Lease, now: number, next: number, alert: boolean) {
   await tx.execute(sql`SELECT jobs.defer(${lease.id},${lease.generation},${now},${next},${alert})`)

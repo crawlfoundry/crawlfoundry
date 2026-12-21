@@ -6,16 +6,20 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { Client } from 'pg'
 import { z } from 'zod'
 import { Accepted, Dashboard } from '@crawlfoundry/contracts/audit'
-import { Problem } from '@crawlfoundry/contracts/access'
+import { errorRules, Problem } from '@crawlfoundry/contracts/errors'
+import { auditJobs } from '@crawlfoundry/worker/run'
 import { local, startWorker } from './local.ts'
 import { login } from '../tests/client.ts'
-import { distribution, counters, round } from './stats.ts'
+import { distribution, counters, queueDashboard, round, type DashboardRead } from './stats.ts'
+import { completedSamples, expectedSample } from './measure-sample.ts'
 
 const profile = z.enum(['burst', 'smoke', 'accelerated', 'day']).parse(process.argv[2] ?? 'burst')
 const burst = profile === 'smoke' ? 16 : 1000
 const paced = profile === 'day'
 const extra = paced || profile === 'accelerated' ? 50000 : 0
 const total = burst + extra
+const slots = auditJobs(process.env.CF_AUDIT_JOBS)
+let peakActive = 0
 const day = 86400000
 await using t = await local({ worker: false })
 await using resources = new AsyncDisposableStack()
@@ -32,7 +36,7 @@ await admin.query("INSERT INTO billing.budget VALUES ($1,'organization',$2,'jobs
 let cookie = await login(t, 'owner')
 const base = t.origin + '/api/v1'
 const admissions: number[] = [],
-  interactive: number[] = []
+  interactive: DashboardRead[] = []
 const ids = new Set<string>()
 let repeats = 0
 async function enqueue(index: number, expectDenial = false) {
@@ -49,7 +53,7 @@ async function enqueue(index: number, expectDenial = false) {
   const result = await send()
   if (expectDenial) {
     assert.equal(Problem.parse(await result.json()).error, 'limit_reached')
-    assert.ok(result.status >= 400)
+    assert.equal(result.status, errorRules.limit_reached.status)
     return
   }
   assert.equal(result.status, 202)
@@ -81,13 +85,16 @@ async function read() {
     assert.notEqual(site.workspaceId, c)
     if (site.latest) {
       assert.equal(site.latest.workspaceId, site.workspaceId)
-      assert.equal(site.latest.warningCount, 1)
-      assert.equal(site.latest.findingCount, 2)
-      assert.equal(site.latest.pagesChecked, 3)
+      assert.partialDeepStrictEqual(site.latest, expectedSample)
     }
     for (const job of site.operations) assert.equal(job.workspaceId, site.workspaceId)
   }
-  interactive.push(performance.now() - start)
+  const ms = performance.now() - start
+  // No new admissions between this read and inspect. A remaining reservation
+  // proves work was pending throughout the read, even if other jobs finished.
+  const row = await inspect()
+  interactive.push({ ms, held: row.held })
+  return row
 }
 const meter = z.object({
   queued: z.int(),
@@ -117,14 +124,14 @@ async function inspect() {
   assert.equal(row.held, row.queued + row.active)
   assert.equal(row.used, row.done)
   assert.ok(row.used + row.held <= total)
-  assert.ok(row.active <= 1)
+  assert.ok(row.active <= slots)
+  peakActive = Math.max(peakActive, row.active)
   return row
 }
 async function drain(target: number) {
   const deadline = Date.now() + 1_200_000
   for (;;) {
-    await read()
-    const row = await inspect()
+    const row = await read()
     if (row.done === target) return
     if (Date.now() > deadline) throw new Error('Pending work after drain deadline')
     await wait(profile === 'smoke' ? 50 : 150)
@@ -157,8 +164,7 @@ for (let offset = 0; offset < extra;) {
   offset += n
   if (!paced) await drain(burst + offset)
   if (offset % 1000 === 0) {
-    await read()
-    const row = await inspect()
+    const row = await read()
     console.error(
       'Additional jobs',
       offset,
@@ -177,25 +183,7 @@ const end = performance.now()
 assert.equal(ids.size, total)
 await wait(1100)
 const after = await counters(admin)
-const facts = z
-  .array(
-    z.object({
-      id: z.uuid(),
-      site: z.uuid(),
-      wait: z.coerce.number().nonnegative(),
-      finished: z.coerce.number().nonnegative(),
-    }),
-  )
-  .parse(
-    (
-      await admin.query(`
- SELECT j.id,j.workspace_id AS site,j.started_at-j.created_at AS wait,t.resolved_at-j.created_at AS finished
- FROM jobs.operation j JOIN data.audit a ON j.result_id=a.id AND j.workspace_id=a.workspace_id AND a.operation_id=j.id
- JOIN jobs.intent t ON t.operation_id=j.id AND t.resolved_at IS NOT NULL AND t.receipt IS NOT NULL AND t.attempts=1
- JOIN billing.journal x ON x.operation_id=j.id AND x.entry='capture' AND x.amount=0
- WHERE j.status='completed' AND j.generation=1 AND a.warning_count=1 AND a.finding_count=2`)
-    ).rows,
-  )
+const facts = await completedSamples(admin)
 assert.equal(facts.length, total)
 for (const job of facts) assert.ok(ids.delete(job.id))
 assert.equal(ids.size, 0)
@@ -211,13 +199,15 @@ const sites = [a, b].map((site) => {
 const pending = await admin.query("SELECT FROM pgboss.job WHERE name='audit-v1' AND state<>'completed'")
 assert.equal(pending.rowCount, 0)
 assert.equal(after.deadlocks, before.deadlocks)
-const reads = distribution(interactive)
+const reads = queueDashboard(interactive)
 console.log(
   JSON.stringify(
     {
       profile,
       externalRequests: 0,
       workers: 1,
+      slots,
+      peakActive,
       simultaneouslyDue: burst,
       additional: extra,
       replays: repeats,
@@ -227,7 +217,7 @@ console.log(
       workerStartupMs: round(connected - enqueued),
       burstDrainMs: round(drained - connected),
       postMs: distribution(admissions),
-      dashboardMs: reads,
+      ...reads,
       sites,
       completed: total,
       lost: 0,
@@ -241,4 +231,4 @@ console.log(
     2,
   ),
 )
-assert.ok(reads.p95 < 300, 'Interactive dashboard p95 needs investigation')
+assert.ok(reads.dashboardMs.p95 < 300, 'Interactive dashboard p95 needs investigation')

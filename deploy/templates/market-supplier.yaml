@@ -23,6 +23,7 @@ services:
       CF_MARKET_SUPPLIER: ${CF_PROVIDER_SET:?}
       CF_ORIGIN: ${CF_ORIGIN:?}
       CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_DB_HOST: postgres
     secrets: [worker, market-supplier]
     networks: [state, market-outbound]

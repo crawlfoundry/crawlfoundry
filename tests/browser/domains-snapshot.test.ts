@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
+import { rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
@@ -128,7 +129,10 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
   await brand.selectOption('all')
   await visible('Bezahlte Treffer · 2 von 4 Keywords geprüft')
   await terms.getByRole('link', { name: 'https://shop.example/anzeige' }).waitFor()
-  assert.equal(await main.getByText(/Organischer Traffic/).count(), 0)
+  // Only the independent history control mentions organic traffic on the paid tab.
+  assert.deepEqual(await main.getByText(/Organischer Traffic/).allTextContents(), [
+    'Organischer Traffic (gesch.)',
+  ])
   await click('Datenqualität')
   await main
     .getByRole('table', { name: 'Datenqualität' })
@@ -156,7 +160,7 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
     kwLanguage: 'de',
     kwDevice: 'mobile',
     kwLocation: 'Wien',
-    zeit: '7',
+    period: '7',
     marketDoc: id,
   }))
     assert.equal(context().get(key), value)
@@ -169,7 +173,9 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
   await visible('garten.example im Vergleich mit ratgeber.example')
   await terms.getByRole('link', { name: 'https://ratgeber.example/plan' }).waitFor()
   const input = main.getByRole('searchbox', { name: 'Weitere Domain vergleichen' })
-  for (const name of ['rot.example', 'weiss.example', 'gelb.example']) {
+  // Two competitors are already selected. Fill every remaining slot through the UI.
+  const more = Array.from({ length: rivalLimit - 5 }, (_, i) => 'farbe-' + i + '.example')
+  for (const name of ['rot.example', 'weiss.example', ...more, 'gelb.example']) {
     await input.fill(name)
     await click('Domain hinzufügen')
     await visible('garten.example im Vergleich mit ' + name)
@@ -177,7 +183,7 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
   assert.equal(await input.count(), 0)
   assert.equal(
     await main.getByRole('table', { name: 'Domains im Direktvergleich' }).getByRole('row').count(),
-    7,
+    rivalLimit + 2,
   )
   await click('Sprache wechseln · EN')
   await visible('Market data for shop.example')

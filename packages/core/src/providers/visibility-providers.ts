@@ -2,23 +2,27 @@ import { z } from 'zod'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import type { VisibilityOffer, VisibilityProvider } from '@crawlfoundry/contracts/visibility'
-import type { Scope } from '@crawlfoundry/database'
+import type { Scope, Tx } from '@crawlfoundry/database'
 import type { Transport } from './provider-http.ts'
 import { ProviderResponse } from './provider-http.ts'
 import { ProviderError } from '../fault.ts'
 import type { SupplierSource } from './market-supplier.ts'
 import { usdCostCents } from '../pricing.ts'
+import { units } from '../amount.ts'
 import { AnthropicVisibilityConfig, askAnthropicVisibility } from './visibility-anthropic.ts'
 import {
   DataForSeoVisibilityConfig,
   askDataForSeoVisibility,
   reconcileDataForSeoVisibility,
 } from './visibility-dataforseo.ts'
+import { visibilityMaximumUsd } from './visibility-limits.ts'
 import { GeminiVisibilityConfig, askGeminiVisibility } from './visibility-gemini.ts'
 import {
   DEFAULT_EUR_PER_USD,
   VISIBILITY_MODEL_DEFAULTS,
   buildProviderOffer,
+  openAiMaximumUsd,
+  openRouterMaximumUsd,
 } from './visibility-models.ts'
 import { extractBrands, type ProviderOutcome } from './visibility-normalize.ts'
 import { OpenAiVisibilityConfig, askOpenAiVisibility } from './visibility-openai.ts'
@@ -59,7 +63,7 @@ function supplierToDataForSeo(
   source: SupplierSource | undefined,
   scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
   now = Date.now(),
-): DataForSeoVisibilityConfig | undefined {
+): (DataForSeoVisibilityConfig & { binding: VisibilityBinding }) | undefined {
   const supplier = typeof source === 'function' ? scope && source(scope) : source
   if (!supplier || supplier.validUntil <= now || !supplier.dataforseo) return undefined
   if (
@@ -70,6 +74,12 @@ function supplierToDataForSeo(
   )
     return undefined
   return {
+    binding: {
+      grantId: supplier.grantId,
+      version: supplier.priceVersion,
+      priceVersion: supplier.priceVersion,
+      validUntil: supplier.validUntil,
+    },
     login: supplier.dataforseo.login,
     password: supplier.dataforseo.password,
     eurPerUsd: supplier.dataforseo.eurPerUsd,
@@ -77,15 +87,41 @@ function supplierToDataForSeo(
   }
 }
 
+const modelProviders = ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const
+
 // Operator-paid providers from the installation settings. The meter
 // reserves each request's maximum against the operator's limit before it is
 // sent and records the actual cost afterwards.
-export type InstallationVisibility = Pick<
-  VisibilityProviders,
-  'openai' | 'gemini' | 'perplexity' | 'anthropic' | 'openrouter' | 'dataforseo'
->
+export type VisibilityBinding = {
+  grantId: string
+  version: number
+  priceVersion: number
+  validUntil: number | null
+}
+type OperatorKind = (typeof modelProviders)[number] | 'dataforseo'
+export type InstallationVisibility = {
+  [K in OperatorKind]?: NonNullable<VisibilityProviders[K]> & { binding?: VisibilityBinding }
+}
 export type VisibilityMeter = {
-  reserve: (kind: string, ref: string, maximumCents: number) => Promise<string>
+  reserve: (
+    kind: string,
+    ref: string,
+    maximumCents: number,
+    binding?: VisibilityBinding,
+  ) => Promise<string>
+  available?: (
+    kind: string,
+    maximumCents: number,
+    binding: VisibilityBinding,
+    tx: Tx,
+  ) => Promise<boolean>
+  current?: (
+    kind: string,
+    ref: string,
+    maximumCents: number,
+    binding: VisibilityBinding,
+  ) => Promise<boolean>
+  settlesWithResult?: true
   settle: (ref: string, costCents: number) => Promise<unknown>
 }
 const meterKind = (provider: VisibilityProvider) =>
@@ -118,8 +154,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     operator = next
     if (nextMeter) meter = nextMeter
     paidByOperator.clear()
-    for (const key of ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const)
-      if (next[key]) paidByOperator.add(key)
+    for (const key of modelProviders) if (next[key]) paidByOperator.add(key)
     if (next.dataforseo) paidByOperator.add('google_ai_overview').add('google_ai_mode')
     normalized = { ...base, ...operator }
   }
@@ -132,8 +167,11 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
 
   function dataForSeoFor(scope?: Pick<Scope, 'site' | 'org' | 'customer'>, now = Date.now()) {
     if (normalized.dataforseo) {
+      const binding = operator.dataforseo?.binding
+      if (binding?.validUntil != null && binding.validUntil <= now) return undefined
       return {
         ...normalized.dataforseo,
+        binding,
         simulated: normalized.dataforseo.simulated ?? normalized.simulated,
         eurPerUsd: normalized.dataforseo.eurPerUsd ?? normalized.eurPerUsd,
         overviewModel: normalized.googleAiOverview?.model ?? normalized.dataforseo.overviewModel,
@@ -141,6 +179,61 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       }
     }
     return supplierToDataForSeo(supplier, scope, now)
+  }
+
+  function modelOffer(
+    provider: (typeof modelProviders)[number],
+    priceVersion: number | null,
+    now: number,
+  ) {
+    const config = normalized[provider]
+    if (!config) return undefined
+    const binding = operator[provider]?.binding
+    if (binding?.validUntil != null && binding.validUntil <= now) return undefined
+    const spec = VISIBILITY_MODEL_DEFAULTS[provider]
+    const model = config.model ?? spec.defaultModel
+    const webSearch = config.webSearch ?? spec.webSearch
+    const outputTokens = config.maxOutputTokens ?? spec.outputTokens
+    const simulated = Boolean(config.simulated ?? normalized.simulated)
+    let maximumUsd: string | null = spec.maximumUsd
+    if (!simulated) {
+      if (provider === 'openai') maximumUsd = openAiMaximumUsd(model, outputTokens, webSearch)
+      else if (provider === 'openrouter')
+        maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
+      else
+        maximumUsd = visibilityMaximumUsd(provider, model, outputTokens, webSearch, {
+          maxSearchUses: normalized.anthropic?.maxSearchUses,
+          webSearchToolType: normalized.anthropic?.webSearchToolType,
+          preset: normalized.perplexity?.preset,
+        })
+    }
+    if (!maximumUsd) return undefined
+    return buildProviderOffer({
+      ...payer(provider),
+      provider,
+      model,
+      outputTokens,
+      maximumUsd,
+      ...(provider === 'openrouter' && model === 'openai/gpt-4o-mini' && { estimatedUsd: '0.015' }),
+      webSearch,
+      eurPerUsd: config.eurPerUsd ?? normalized.eurPerUsd ?? DEFAULT_EUR_PER_USD,
+      validUntil: binding?.validUntil,
+      priceVersion,
+      profileInput: {
+        provider,
+        model,
+        binding,
+        ...(provider === 'openai' && { forceSearch: normalized.openai?.forceSearch }),
+        ...(provider === 'perplexity' && { preset: normalized.perplexity?.preset ?? null }),
+        ...(provider === 'anthropic' && {
+          tool: normalized.anthropic?.webSearchToolType ?? 'web_search_20250305',
+          maxSearchUses: normalized.anthropic?.maxSearchUses ?? 3,
+        }),
+        webSearch,
+        origin: config.origin ?? null,
+        simulated,
+      },
+    })
   }
 
   function offersForScope(
@@ -151,160 +244,32 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     const offers: VisibilityOffer[] = []
     const defaultFx = normalized.eurPerUsd ?? DEFAULT_EUR_PER_USD
 
-    if (normalized.openai) {
-      const c = normalized.openai
-      const spec = VISIBILITY_MODEL_DEFAULTS.openai
-      offers.push(
-        buildProviderOffer({
-          ...payer('openai'),
-          provider: 'openai',
-          model: c.model ?? spec.defaultModel,
-          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
-          webSearch: c.webSearch ?? spec.webSearch,
-          eurPerUsd: c.eurPerUsd ?? defaultFx,
-          priceVersion,
-          profileInput: {
-            provider: 'openai',
-            model: c.model ?? spec.defaultModel,
-            webSearch: c.webSearch ?? spec.webSearch,
-            origin: c.origin ?? null,
-            simulated: Boolean(c.simulated ?? normalized.simulated),
-          },
-        }),
-      )
+    for (const provider of modelProviders) {
+      const offer = modelOffer(provider, priceVersion, now)
+      if (offer) offers.push(offer)
     }
-
-    if (normalized.gemini) {
-      const c = normalized.gemini
-      const spec = VISIBILITY_MODEL_DEFAULTS.gemini
-      offers.push(
-        buildProviderOffer({
-          ...payer('gemini'),
-          provider: 'gemini',
-          model: c.model ?? spec.defaultModel,
-          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
-          webSearch: c.webSearch ?? spec.webSearch,
-          eurPerUsd: c.eurPerUsd ?? defaultFx,
-          priceVersion,
-          profileInput: {
-            provider: 'gemini',
-            model: c.model ?? spec.defaultModel,
-            webSearch: c.webSearch ?? spec.webSearch,
-            origin: c.origin ?? null,
-            simulated: Boolean(c.simulated ?? normalized.simulated),
-          },
-        }),
-      )
-    }
-
-    if (normalized.perplexity) {
-      const c = normalized.perplexity
-      const spec = VISIBILITY_MODEL_DEFAULTS.perplexity
-      offers.push(
-        buildProviderOffer({
-          ...payer('perplexity'),
-          provider: 'perplexity',
-          model: c.model ?? spec.defaultModel,
-          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
-          webSearch: c.webSearch ?? spec.webSearch,
-          eurPerUsd: c.eurPerUsd ?? defaultFx,
-          priceVersion,
-          profileInput: {
-            provider: 'perplexity',
-            model: c.model ?? spec.defaultModel,
-            preset: c.preset ?? null,
-            webSearch: c.webSearch ?? spec.webSearch,
-            origin: c.origin ?? null,
-            simulated: Boolean(c.simulated ?? normalized.simulated),
-          },
-        }),
-      )
-    }
-
-    if (normalized.anthropic) {
-      const c = normalized.anthropic
-      const spec = VISIBILITY_MODEL_DEFAULTS.anthropic
-      offers.push(
-        buildProviderOffer({
-          ...payer('anthropic'),
-          provider: 'anthropic',
-          model: c.model ?? spec.defaultModel,
-          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
-          webSearch: c.webSearch ?? spec.webSearch,
-          eurPerUsd: c.eurPerUsd ?? defaultFx,
-          priceVersion,
-          profileInput: {
-            provider: 'anthropic',
-            model: c.model ?? spec.defaultModel,
-            tool: c.webSearchToolType ?? 'web_search_20250305',
-            webSearch: c.webSearch ?? spec.webSearch,
-            origin: c.origin ?? null,
-            simulated: Boolean(c.simulated ?? normalized.simulated),
-          },
-        }),
-      )
-    }
-
-    if (normalized.openrouter) {
-      const c = normalized.openrouter
-      const spec = VISIBILITY_MODEL_DEFAULTS.openrouter
-      offers.push(
-        buildProviderOffer({
-          ...payer('openrouter'),
-          provider: 'openrouter',
-          model: c.model ?? spec.defaultModel,
-          outputTokens: c.maxOutputTokens ?? spec.outputTokens,
-          webSearch: c.webSearch ?? spec.webSearch,
-          eurPerUsd: c.eurPerUsd ?? defaultFx,
-          priceVersion,
-          profileInput: {
-            provider: 'openrouter',
-            model: c.model ?? spec.defaultModel,
-            webSearch: c.webSearch ?? spec.webSearch,
-            origin: c.origin ?? null,
-            simulated: Boolean(c.simulated ?? normalized.simulated),
-          },
-        }),
-      )
-    }
-
     const dfs = dataForSeoFor(scope, now)
     if (dfs) {
-      if (normalized.googleAiOverview?.enabled !== false) {
-        const spec = VISIBILITY_MODEL_DEFAULTS.google_ai_overview
-        const model = dfs.overviewModel ?? spec.defaultModel
+      for (const [provider, enabled, configured] of [
+        ['google_ai_overview', normalized.googleAiOverview?.enabled, dfs.overviewModel],
+        ['google_ai_mode', normalized.googleAiMode?.enabled, dfs.aiModeModel],
+      ] as const) {
+        if (enabled === false) continue
+        const spec = VISIBILITY_MODEL_DEFAULTS[provider]
+        const model = configured ?? spec.defaultModel
         offers.push(
           buildProviderOffer({
-            ...payer('google_ai_overview'),
-            provider: 'google_ai_overview',
+            ...payer(provider),
+            provider,
             model,
             outputTokens: spec.outputTokens,
             webSearch: true,
             eurPerUsd: dfs.eurPerUsd ?? defaultFx,
+            validUntil: dfs.binding?.validUntil,
             priceVersion,
             profileInput: {
-              provider: 'google_ai_overview',
-              model,
-              origin: dfs.origin ?? null,
-              simulated: Boolean(dfs.simulated),
-            },
-          }),
-        )
-      }
-      if (normalized.googleAiMode?.enabled !== false) {
-        const spec = VISIBILITY_MODEL_DEFAULTS.google_ai_mode
-        const model = dfs.aiModeModel ?? spec.defaultModel
-        offers.push(
-          buildProviderOffer({
-            ...payer('google_ai_mode'),
-            provider: 'google_ai_mode',
-            model,
-            outputTokens: spec.outputTokens,
-            webSearch: true,
-            eurPerUsd: dfs.eurPerUsd ?? defaultFx,
-            priceVersion,
-            profileInput: {
-              provider: 'google_ai_mode',
+              provider,
+              binding: dfs.binding,
               model,
               origin: dfs.origin ?? null,
               simulated: Boolean(dfs.simulated),
@@ -321,19 +286,45 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     return offers
   }
 
+  async function available(tx: Tx, lines: VisibilityOffer[], quantity: number) {
+    // Both Google search modes draw from one installation account.
+    const totals = new Map<OperatorKind, number>()
+    for (const line of lines) {
+      const kind = meterKind(line.provider)
+      if (kind === 'local' || line.payer !== 'operator') continue
+      totals.set(kind, (totals.get(kind) ?? 0) + (line.externalMaximumCents ?? 0) * quantity)
+    }
+    for (const [kind, maximum] of totals) {
+      const binding = operator[kind]?.binding
+      if (binding && !(await meter?.available?.(kind, maximum, binding, tx))) return false
+    }
+    return true
+  }
+
   async function ask(
     provider: VisibilityProvider,
     prompt: Prompt,
     requestId: string,
     authorize: () => Promise<boolean>,
     scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+    expectedProfile?: string,
+    expiresAt = Infinity,
   ): Promise<ProviderOutcome> {
-    if (!paidByOperator.has(provider)) return dispatch(provider, prompt, requestId, authorize, scope)
-    const offer = offersForScope(scope).find((item) => item.provider === provider)
-    const cap = offer?.externalMaximumCents
-    if (!meter || !offer?.eurPerUsd || cap === undefined)
+    const current = () => offersForScope(scope).find((item) => item.provider === provider)
+    const offer = current()
+    if (!offer || (expectedProfile !== undefined && offer.profile !== expectedProfile))
+      return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
+    const matches = () => Date.now() < expiresAt && current()?.profile === offer.profile
+    const active = async () => (await authorize()) && matches()
+    const kind = meterKind(provider)
+    if (kind === 'local' || offer.payer !== 'operator')
+      return dispatch(provider, prompt, requestId, active, scope)
+    const cap = offer.externalMaximumCents
+    const account = meter
+    const binding = operator[kind]?.binding
+    if (!account || !offer.eurPerUsd || cap === undefined || (binding && !expectedProfile))
       return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
-    const decision = await meter.reserve(meterKind(provider), requestId, cap)
+    const decision = await account.reserve(kind, requestId, cap, binding)
     if (decision !== 'ok')
       return {
         kind: 'failed',
@@ -341,15 +332,80 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         confirmedUnbilled: true,
         receipt: { payer: 'operator', limit: decision },
       }
-    const outcome = await dispatch(provider, prompt, requestId, authorize, scope)
-    if (outcome.kind === 'completed') {
-      // Without a usage figure the reserved maximum stays the recorded cost.
-      const costCents = outcome.actualUsd ? usdCostCents(outcome.actualUsd, offer.eurPerUsd) : cap
-      await meter.settle(requestId, costCents)
-      return { ...outcome, receipt: { ...outcome.receipt, payer: 'operator', costCents } }
+    const authorized = async () =>
+      (await active()) &&
+      (!binding || (await account.current?.(kind, requestId, cap, binding)) === true) &&
+      matches()
+    const outcome: ProviderOutcome = matches()
+      ? await dispatch(provider, prompt, requestId, authorized, scope)
+      : { kind: 'failed', issue: 'access', confirmedUnbilled: true }
+    return settleOperator(account, requestId, outcome, offer.eurPerUsd, cap, provider, offer.maximumUsd)
+  }
+
+  async function settleOperator(
+    meter: VisibilityMeter,
+    requestId: string,
+    outcome: ProviderOutcome,
+    eurPerUsd: string,
+    cap: number,
+    provider: VisibilityProvider,
+    maximumUsd: string | null,
+  ): Promise<ProviderOutcome> {
+    const proof = { ...outcome.receipt, provider, requestId, payer: 'operator' }
+    function pending(settlement: string, details = proof): ProviderOutcome {
+      return {
+        kind: 'failed',
+        issue: 'unavailable',
+        confirmedUnbilled: false,
+        receipt: { ...details, settlement },
+      }
     }
-    if (outcome.confirmedUnbilled) await meter.settle(requestId, 0)
-    return { ...outcome, receipt: { ...outcome.receipt, payer: 'operator' } }
+
+    // Supplier evidence stays separate from a tariff calculation or a cap.
+    let costBasis = 'unbilled'
+    let costCents = 0
+    if (outcome.kind === 'failed' && !outcome.confirmedUnbilled) {
+      const usd = proof.supplier?.usd
+      if (
+        outcome.receipt?.liveNoAnswer !== true ||
+        proof.supplier?.provider !== 'dataforseo' ||
+        !usd ||
+        !maximumUsd ||
+        units(usd) === 0n
+      )
+        return { ...outcome, receipt: proof }
+      if (units(usd) > units(maximumUsd)) return pending('over_limit')
+      costCents = usdCostCents(usd, eurPerUsd)
+      costBasis = 'reported'
+      outcome = { ...outcome, billedNoAnswerUsd: usd }
+    } else if (outcome.kind === 'completed') {
+      const reported = proof.supplier?.usd
+      const usd = reported ?? outcome.actualUsd
+      try {
+        costCents = usd === null ? cap : usdCostCents(usd, eurPerUsd)
+      } catch {
+        return pending('invalid_amount')
+      }
+      // Missing token counts default to zero in some response formats.
+      if (reported != null) costBasis = 'reported'
+      else if (usd !== null && costCents > 0) costBasis = 'estimate'
+      else {
+        costBasis = 'maximum'
+        costCents = cap
+        outcome = { ...outcome, actualUsd: null }
+      }
+    }
+    const receipt = { ...proof, costCents, costBasis, ...(costBasis === 'maximum' && { costUsd: null }) }
+    if (costCents > cap) return pending('over_limit', receipt)
+    // The installation meter is committed in the same SQL transaction as the
+    // verified answer. A rejected or duplicate result must not settle a hold.
+    if (meter.settlesWithResult) return { ...outcome, receipt: { ...receipt, settlesWithResult: true } }
+    try {
+      if ((await meter.settle(requestId, costCents)) === true) return { ...outcome, receipt }
+    } catch {
+      // The reply may have been lost. Never retry a charge here.
+    }
+    return pending('unresolved', receipt)
   }
 
   async function dispatch(
@@ -459,33 +515,57 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     startedAtMs: number,
     authorize: () => Promise<boolean>,
     scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+    expectedProfile?: string,
   ): Promise<ProviderOutcome | 'pending' | null> {
     if (provider !== 'google_ai_overview' && provider !== 'google_ai_mode') return null
     const dfs = dataForSeoFor(scope)
     if (!dfs) return null
     const send = normalized.transports?.[provider]
-    return reconcileDataForSeoVisibility(dfs, provider, prompt, requestId, startedAtMs, authorize, send)
+    const current = () => offersForScope(scope).find((o) => o.provider === provider)
+    const offer = current()
+    if (!offer || (expectedProfile !== undefined && offer.profile !== expectedProfile)) return 'pending'
+    const originalMeter = meter
+    const binding = operator.dataforseo?.binding
+    const cap = offer.externalMaximumCents
+    if (binding && !expectedProfile) return 'pending'
+    const result = await reconcileDataForSeoVisibility(
+      dfs,
+      provider,
+      prompt,
+      requestId,
+      startedAtMs,
+      async () =>
+        (await authorize()) &&
+        (!binding ||
+          (cap !== undefined &&
+            (await originalMeter?.current?.('dataforseo', requestId, cap, binding)) === true)) &&
+        current()?.profile === offer.profile,
+      send,
+    )
+    if (result === 'pending' || offer.payer !== 'operator') return result
+    if (!originalMeter || !offer.eurPerUsd || cap === undefined) return 'pending'
+    return settleOperator(
+      originalMeter,
+      requestId,
+      result,
+      offer.eurPerUsd,
+      cap,
+      provider,
+      offer.maximumUsd,
+    )
   }
 
   return {
     hasAny: () =>
       Boolean(
-        normalized.openai ||
-        normalized.gemini ||
-        normalized.perplexity ||
-        normalized.anthropic ||
-        normalized.openrouter ||
+        modelProviders.some((key) => normalized[key]) ||
         normalized.dataforseo ||
         normalized.local ||
         supplier,
       ),
     hasScheduledCapable: () =>
       Boolean(
-        normalized.openai ||
-        normalized.gemini ||
-        normalized.perplexity ||
-        normalized.anthropic ||
-        normalized.openrouter ||
+        modelProviders.some((key) => normalized[key]) ||
         normalized.dataforseo ||
         supplier ||
         localRunner,
@@ -493,6 +573,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     setSupplier,
     configure,
     offersForScope,
+    available,
     ask,
     reconcile,
   }

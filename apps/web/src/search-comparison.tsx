@@ -47,7 +47,7 @@ function Observation({ evidence, baseline }: { evidence: Retained; baseline?: Re
 }
 
 export function SearchComparison({ task }: { task: SearchWorkPackage }) {
-  const { t, client, site, openSite, locale, search } = usePage()
+  const { t, client, site, openSite, locale } = usePage()
   const { before, after, assignment, packageId, revision } = task
   const expired = useExpired(deadline(task))
   const command = useCommand()
@@ -120,14 +120,10 @@ export function SearchComparison({ task }: { task: SearchWorkPackage }) {
               )}
             </>
           )}
-          {task.decision === 'applied' &&
-            (search.action === 'agenten' ? (
-              <ApproveMeasurement key={revision} task={task} busy={command.busy} measure={measure} />
-            ) : (
-              <Button variant="primary" icon="chart" disabled={command.busy} onClick={measure}>
-                {t('acMeasure')}
-              </Button>
-            ))}
+          {/* A measurement is approved once on the task, with its price, like every outcome. */}
+          {task.decision === 'applied' && (
+            <ApproveMeasurement key={revision} task={task} busy={command.busy} measure={measure} />
+          )}
         </div>
       ) : (
         <div>

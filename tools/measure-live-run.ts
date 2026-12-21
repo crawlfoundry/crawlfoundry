@@ -4,7 +4,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { workerData } from 'node:worker_threads'
 import { Client } from 'pg'
 import { z } from 'zod'
-import { Problem } from '@crawlfoundry/contracts/access'
+import { errorRules, Problem } from '@crawlfoundry/contracts/errors'
 import { Accepted, type Operation } from '@crawlfoundry/contracts/audit'
 import { counters, distribution, round } from './stats.ts'
 import type { Setup } from './measure-live.ts'
@@ -57,7 +57,7 @@ async function order(key: string) {
     headers: { ...headers, cookie: t.owner, 'Idempotency-Key': key },
     body: JSON.stringify({ mode: 'sample', pageLimit: 25 }),
   })
-  if (response.status === 429) {
+  if (response.status === errorRules.limit_reached.status) {
     assert.equal(Problem.parse(await response.json()).error, 'limit_reached')
     return null
   }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Badge, Panel, type Tone } from '@crawlfoundry/ui'
 import type { Observations, RenderGroup, RenderSummary } from '@crawlfoundry/contracts/evidence'
 import { usePage } from './context.ts'
-import { StatusMark, type Mark } from './audit-page-technical.tsx'
+import { StatusMark, type Mark } from './audit-status-mark.tsx'
 
 type Row = [label: string, value: ReactNode, mark: Mark]
 

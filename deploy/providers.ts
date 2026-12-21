@@ -7,6 +7,7 @@ import { GoogleConfig } from '@crawlfoundry/contracts/google'
 import { DirectAutocomplete } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { localFile } from './files.ts'
+import { ConnectSelection, ConnectMount, checkedConnect } from './connect.ts'
 import { createMarketLibrary, libraryBytes } from '@crawlfoundry/core/market-library'
 import { productionSupplier, supplierSecret } from '@crawlfoundry/core/market-supplier-secret'
 
@@ -14,6 +15,7 @@ const { AllowedOrigin } = outboundPolicy({ BlockList, isIP })
 const Settings = z
   .strictObject({
     external: z.boolean().optional(),
+    connect: ConnectSelection.optional(),
     marketLibrary: z.literal(true).optional(),
     marketSupplier: z.literal(true).optional(),
     google: GoogleConfig.optional(),
@@ -33,7 +35,8 @@ const Settings = z
   })
   .refine(
     (value) =>
-      (value.external || !!value.autocomplete || value.marketLibrary === true) &&
+      (value.external || !!value.connect || !!value.autocomplete || value.marketLibrary === true) &&
+      !(value.connect && value.external) &&
       ((!value.google && !value.marketSupplier) || value.external),
   )
 
@@ -44,6 +47,7 @@ export const ProviderSet = z
   .strictObject({
     id: z.uuid(),
     external: z.boolean(),
+    connect: ConnectMount.optional(),
     google: z.boolean(),
     suggestions: z.boolean(),
     marketLibrary: z.literal(true).optional(),
@@ -52,7 +56,8 @@ export const ProviderSet = z
   })
   .refine(
     (value) =>
-      (value.external || value.suggestions || value.marketLibrary === true) &&
+      (value.external || !!value.connect || value.suggestions || value.marketLibrary === true) &&
+      !(value.connect && value.external) &&
       ((!value.google && !value.marketSupplier) || value.external) &&
       (!value.direct || value.suggestions),
   )
@@ -61,6 +66,7 @@ export type ProviderSet = z.infer<typeof ProviderSet>
 export function providerTemplates(set?: ProviderSet) {
   return [
     ...(set?.external ? ['providers.yaml'] : []),
+    ...(set?.connect ? ['connect-' + set.connect.side + '.yaml'] : []),
     ...(set?.marketLibrary ? ['market-library.yaml'] : []),
     // A file profile, otherwise the DataForSEO account from the installation settings.
     ...(set?.marketSupplier
@@ -71,7 +77,7 @@ export function providerTemplates(set?: ProviderSet) {
     ...(set?.suggestions ? ['suggestions.yaml'] : []),
   ]
 }
-export const marketService = (set?: ProviderSet) => !!(set?.marketSupplier || set?.external)
+export const marketService = (set?: ProviderSet) => !!(set?.external || set?.connect?.side === 'local')
 export function providerServices(set?: ProviderSet) {
   return [...(marketService(set) ? ['market'] : []), ...(set?.suggestions ? ['suggestions'] : [])]
 }
@@ -94,13 +100,14 @@ export async function readProviders(input: AsyncIterable<unknown>) {
   }
 }
 
-type Secret = 'providers' | 'suggestions' | 'market-library' | 'market-supplier'
+type Secret = 'providers' | 'suggestions' | 'market-library' | 'market-supplier' | 'connect'
 function path(home: string, name: Secret, id: string) {
   return join(home, 'secrets', name + '-' + z.uuid().parse(id))
 }
 export function removeProviderFiles(home: string, set?: ProviderSet) {
   if (!set) return
   const files = [
+    ...(set.connect ? [path(home, 'connect', set.id)] : []),
     ...(set.external ? [path(home, 'providers', set.id)] : []),
     ...(set.marketLibrary ? [path(home, 'market-library', set.id)] : []),
     ...(set.marketSupplier ? [path(home, 'market-supplier', set.id)] : []),
@@ -131,6 +138,31 @@ export function prepareProviders(instance: Target, input: ProviderSettings) {
   return stage(instance, input)
 }
 
+function connectFile(
+  instance: Target,
+  selection: z.infer<typeof ConnectSelection>,
+  previous?: ProviderSet,
+) {
+  try {
+    const file = previous
+      ? path(instance.home, 'connect', previous.id)
+      : join(instance.home, 'connect.json')
+    return checkedConnect(
+      readPrivateJson(file, 16384, previous ? 0o022 : 0o077),
+      selection,
+      instance,
+      previous?.connect,
+    )
+  } catch {
+    throw new Error('Review the private Connect file, profile and installation')
+  }
+}
+
+export function checkConnectFile(instance: Target & { providers?: ProviderSet | undefined }) {
+  const set = instance.providers
+  if (set?.connect) connectFile(instance, set.connect, set)
+}
+
 export function prepareAutocomplete(
   instance: Target & { providers?: ProviderSet | undefined },
   enabled: boolean,
@@ -139,11 +171,12 @@ export function prepareAutocomplete(
   if (enabled && current?.suggestions && !current.direct)
     throw new Error('Disable the current autocomplete gateway before selecting direct suggestions.')
   if (enabled === !!current?.suggestions) return current
-  if (!enabled && !current?.external && !current?.marketLibrary) return undefined
+  if (!enabled && !current?.external && !current?.marketLibrary && !current?.connect) return undefined
 
   // Only rotate the active, validated copies. An operator may have edited the original import.
   const input: ProviderSettings = {
     external: !!current?.external,
+    connect: current?.connect,
     marketLibrary: current?.marketLibrary,
     marketSupplier: current?.marketSupplier,
     autocomplete: enabled ? { direct: 'google-web' } : undefined,
@@ -178,8 +211,10 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
   const { home, epoch, origin } = instance
   const id = randomUUID()
   const { external, google, autocomplete } = input
+  const connect = input.connect ? connectFile(instance, input.connect, previous) : undefined
   const set = ProviderSet.parse({
     id,
+    ...(connect && { connect: connect.mount }),
     external: !!external,
     google: !!google,
     suggestions: !!autocomplete,
@@ -194,6 +229,7 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
     staged.push(file)
   }
   try {
+    if (connect) save('connect', connect.config)
     if (external) save('providers', { id, epoch, origin, external, google })
     if (autocomplete) save('suggestions', autocomplete)
     if (input.marketSupplier) {

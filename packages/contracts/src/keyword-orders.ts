@@ -86,6 +86,8 @@ export const OrderState = z.enum([
   'blocked',
   'failed',
   'unresolved',
+  // A person stopped it (paid_cancel.sql). Nothing was published, nothing charged.
+  'cancelled',
 ])
 export type OrderState = z.infer<typeof OrderState>
 export const KeywordOrder = z.strictObject({
@@ -110,6 +112,8 @@ export const KeywordOrder = z.strictObject({
   finishedAt: instant.nullable(),
   nextCheckAt: instant.nullable(),
   reducedUrls: z.boolean(),
+  // True while the request has not gone to the supplier and this person may stop it.
+  canCancel: z.boolean().optional(),
 })
 export type KeywordOrder = z.infer<typeof KeywordOrder>
 export const KeywordOrders = z.strictObject({

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { policy } from '@crawlfoundry/core'
+import { logError } from '@crawlfoundry/core/log'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { openDatabase } from '@crawlfoundry/database'
 import { AutocompleteConfig } from '@crawlfoundry/core/providers'
@@ -37,20 +38,12 @@ async function main(data: unknown) {
   })
   process.send?.('ready')
 }
-// A crash names its reason in the launcher log instead of ending silently.
-const reason = (error: unknown) =>
-  error instanceof Error ? error.name + ': ' + error.message + '\n' + (error.stack ?? '') : String(error)
-process.on('uncaughtException', (error) => {
-  console.error('Sample worker crashed. Uncaught exception: ' + reason(error))
+function stop(event: 'sample.crashed' | 'sample.rejected' | 'sample.start_failed', error: unknown) {
+  logError(event, error)
   process.exit(1)
-})
-process.on('unhandledRejection', (error) => {
-  console.error('Sample worker crashed. Unhandled rejection: ' + reason(error))
-  process.exit(1)
-})
+}
+process.on('uncaughtException', (error) => stop('sample.crashed', error))
+process.on('unhandledRejection', (error) => stop('sample.rejected', error))
 process.once('message', (value) => {
-  main(value).catch(() => {
-    console.error('Worker could not start')
-    process.exit(1)
-  })
+  main(value).catch((error: unknown) => stop('sample.start_failed', error))
 })

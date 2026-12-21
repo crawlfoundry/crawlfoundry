@@ -49,6 +49,12 @@ export const StartInput = z.strictObject({
   pageLimit: z.int().min(1).max(unverifiedPageLimit),
 })
 export type StartInput = z.infer<typeof StartInput>
+// The start request of POST /audits. priceVersion is the crawl price version the
+// person saw (crawlPriceVersion of the overview), like SiteCrawl. Another current
+// version refuses the start with conflict. Absent: the current one. It is not
+// part of the stored run input.
+export const AuditStart = StartInput.extend({ priceVersion: z.int().positive().optional() })
+export type AuditStart = z.infer<typeof AuditStart>
 // How a single public HTML run chooses its pages. Without a choice it follows
 // internal links from the homepage. 'sitemap' checks the homepage and the URLs of
 // its sitemaps without following links. 'list' checks exactly the pasted paths of
@@ -123,6 +129,9 @@ export const SiteCrawl = z
     // Plan 13a. Follow links to subdomains of the website (subdomainOf). Absent: the
     // workspace host and its www twin only. Only a crawl that follows links uses it.
     subdomains: z.literal(true).optional(),
+    // The crawl price version the person saw (crawlPriceVersion of the overview).
+    // Another current version refuses the start with conflict. Absent: the current one.
+    priceVersion: z.int().positive().optional(),
   })
   .refine((input) => withinScope(input) && (!input.subdomains || !input.crawl))
 export type SiteCrawl = z.infer<typeof SiteCrawl>
@@ -271,6 +280,40 @@ export const Operation = z.strictObject({
   status: OperationState,
   canCancel: z.boolean().optional(),
   cancelRequested: z.boolean().optional(),
+  // Ended runs: what the run charged, null when not known here (see the orders list).
+  chargedCents: z.int().nonnegative().nullable().optional(),
+  // Failed, blocked, unresolved or cancelled runs: the price of a new run, 0 when free.
+  retryCents: z.int().nonnegative().nullable().optional(),
+  // A crawl priced by our own computing (compute_price.sql). Absent or null: free.
+  // The maximum was reserved at the start. Once the run ended, the pages and
+  // rendered pages it checked are what it charged, rounded up once to whole cents.
+  crawlCharge: z
+    .strictObject({
+      priceVersion: z.int().positive(),
+      maximumCents: z.int().positive(),
+      chargedCents: z.int().nonnegative().nullable(),
+      pages: z.int().nonnegative().nullable(),
+      renderedPages: z.int().nonnegative().nullable(),
+      // The Lighthouse share (lab_charge.sql), reserved when the measurement
+      // starts after publication. Null when the crawl includes none.
+      lighthouse: z
+        .strictObject({
+          maximumCents: z.int().positive(),
+          // Null until the measurement ends or when it never started.
+          chargedCents: z.int().nonnegative().nullable(),
+          // URLs this run measured, without reused measurements.
+          urls: z.int().nonnegative().nullable(),
+          // The measurement was queued and its share reserved.
+          reserved: z.boolean(),
+          // The balance could not hold the share, so the measurement was left out.
+          // Absent or false while the reservation is still to come.
+          skipped: z.boolean().optional(),
+        })
+        .nullable()
+        .optional(),
+    })
+    .nullable()
+    .optional(),
   createdAt: z.int().positive(),
   // Running crawl only: pages checked so far and pages known to the bounded queue.
   progress: z
@@ -439,6 +482,14 @@ export const WorkspaceOverview = Site.extend({
   offline: z.literal(true).optional(),
   displayName: z.string().min(1).max(100).optional(),
   pageLimit: PageLimit.optional(),
+  // Price of a crawl in euro cents per 1,000 pages. Null: crawls are free here.
+  crawlCentsPer1000Pages: z.int().positive().nullable().optional(),
+  // The same with rendering in a browser, and a performance measurement (Lighthouse)
+  // per 100 URLs. Null together with crawlCentsPer1000Pages.
+  renderedCentsPer1000Pages: z.int().positive().nullable().optional(),
+  lighthouseCentsPer100Urls: z.int().nonnegative().nullable().optional(),
+  // The price version a start refers to. Null: free.
+  crawlPriceVersion: z.int().positive().nullable().optional(),
   latest: AuditSummary.nullable(),
   operations: z.array(Operation),
   counts: JobCounts.optional(),

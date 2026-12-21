@@ -37,15 +37,23 @@ import {
   selectPublicAddress,
   type Resolve,
 } from './targets.ts'
-import { type Send, Refused, redirectCodes, pinnedRequest } from './http.ts'
+import { type Send, type Reply, Refused, redirectCodes, pinnedRequest } from './http.ts'
 import { isolatedNetwork, verifyPublicIsolation, verifySiteIsolation } from './network.ts'
 import { robots } from './robots.ts'
+import { logRecord } from '@crawlfoundry/contracts/log-record'
 
 export { verifyPublicIsolation, verifySiteIsolation }
 export { readResponse } from './http.ts'
 type Site = { profile: HttpsProfile; contact?: never } | { profile: PublicHttpsProfile; contact: string }
 // external: a public host with a request pool. files: the owner file check is allowed.
 // accepts: the job binding this gateway serves. expiresAt bounds every request.
+// Why a site crawl refused a request, with the origin it concerns. dns_private:
+// DNS named no usable public IPv4 address. redirect_away: a redirect left the
+// origin, origin is its target (none for an invalid address).
+export type SiteNotice = {
+  code: 'isolation' | 'dns_failed' | 'dns_private' | 'redirect_away'
+  origin?: string | undefined
+}
 type Scope = {
   ready: () => boolean
   external: boolean
@@ -54,7 +62,7 @@ type Scope = {
   expiresAt?: number
   accepts: (binding: FetchJob['binding']) => boolean
   // Site crawls name DNS and redirect failures and report them to the service log.
-  explain?: (detail: string) => void
+  explain?: (notice: SiteNotice) => void
   // Rule set 10. A pool for one external link host: status checks only, no robots.txt.
   links?: true
 }
@@ -156,7 +164,7 @@ function approvedGateway(
 // may the public contact be missing, and the user agent then names the audit only.
 export function siteGateway(
   input: SiteCrawlNetwork | LocalSiteCrawl,
-  transport?: Partial<Transport> & { explain?: (detail: string) => void },
+  transport?: Partial<Transport> & { explain?: (notice: SiteNotice) => void },
 ): SiteGateway {
   const network = (transport ? LocalSiteCrawl : SiteCrawlNetwork).parse(input)
   const isolated = transport?.isolated ?? (() => verifySiteIsolation())
@@ -178,8 +186,14 @@ export function siteGateway(
     files: false,
     contact: network.contact,
     accepts: (binding) => !!binding && 'kind' in binding,
-    // The reason reaches the service log (the developer log on a local installation).
-    explain: transport?.explain ?? ((detail) => console.error('Site crawl: ' + detail)),
+    // The reason reaches the service log (the developer log on a local installation)
+    // with the origin it concerns, never a path.
+    explain:
+      transport?.explain ??
+      (({ code, origin }) => {
+        const line = logRecord('warn', 'site_crawl.refused', origin ? { code, origin } : { code })
+        process.stderr.write(JSON.stringify(line) + '\n')
+      }),
   }
   const select = (answers: string[]) => selectPublicAddress(network.own, answers)
   // One pool and robots cache per host, shared by all runs of that host. Idle hosts leave.
@@ -424,7 +438,7 @@ function guarded(
     if (!scope || scope.ready()) return
     // A site crawl reports a lost isolation as an unavailable fetch service.
     if (!scope.explain) throw new Refused('denied')
-    scope.explain('fetch service isolation is not ready')
+    scope.explain({ code: 'isolation' })
     throw new Refused('unreachable')
   }
   // Every request to the host takes a token. A public request that would wait
@@ -448,6 +462,58 @@ function guarded(
     selection?: FetchJob['scope'],
     device?: FetchJob['device'],
   ) {
+    function answer(response: Reply, redirects: number, sent: number) {
+      // An asset reports its own status, a redirect included. Never follow it.
+      if (resource === 'asset') return { path, redirects, status: response.status, html: '' }
+      // Probes and external links leave the next hop to a separately validated worker job.
+      if (resource === 'probe' || resource === 'link')
+        return {
+          path,
+          redirects,
+          status: response.status,
+          html: '',
+          ...(response.location &&
+            response.location.length <= 2048 &&
+            redirectCodes.has(response.status) && { location: response.location }),
+        }
+      if (redirectCodes.has(response.status)) return undefined
+      const page = allowed && !verification && !resource && response.status === 200
+      return {
+        path,
+        redirects,
+        status: response.status,
+        html: response.body,
+        // A preview image crosses the bridge as base64 in memory, never via a file.
+        ...(response.image && {
+          image: { type: response.image.type, data: response.image.data.toString('base64') },
+        }),
+        ...(page && response.csp && { csp: response.csp }),
+        ...(page && response.robots && { robots: response.robots }),
+        // Zero means the page answered without any of the five security headers.
+        ...(external && page && { headers: response.security ?? 0 }),
+        ...(external && page && response.response && { response: response.response }),
+        ...(external &&
+          allowed &&
+          !verification &&
+          !resource && { elapsed: Math.min(86_400_000, Math.round(performance.now() - sent)) }),
+      }
+    }
+
+    function redirectTarget(target: URL, response: Reply) {
+      // Images and sitemaps follow same-origin redirects like a page, within the robots rules.
+      if (verification || (resource && resource !== 'image' && resource !== 'sitemap'))
+        throw new Refused('denied')
+      // A page may move to a URL with a query. It is normalized like a link.
+      const location = (resource ? localLink : pageLink)(response.location ?? '', origin, path)
+      if (!location) {
+        if (!scope?.explain) throw new Refused('denied')
+        const away = URL.parse(response.location ?? '', target.href)
+        scope.explain({ code: 'redirect_away', origin: away?.origin })
+        throw new Refused('redirect')
+      }
+      return location
+    }
+
     const visited = new Set<string>()
     for (let redirects = 0; redirects <= 5; redirects++) {
       // A redirect loop is a finding of this page, not a reason to stop the run.
@@ -481,11 +547,10 @@ function guarded(
       } catch (error) {
         if (limit.aborted) throw new Refused('unreachable')
         if (!scope?.explain) throw new Refused('denied')
-        scope.explain(
-          error instanceof Error && error.message === 'address'
-            ? 'DNS for ' + target.hostname + ' returned no usable public IPv4 address'
-            : 'DNS lookup for ' + target.hostname + ' failed',
-        )
+        scope.explain({
+          code: error instanceof Error && error.message === 'address' ? 'dns_private' : 'dns_failed',
+          origin: target.origin,
+        })
         throw new Refused('dns')
       }
       const alternate = external ? addresses.find((other) => other !== ip && isIPv4(other)) : undefined
@@ -540,71 +605,9 @@ function guarded(
       if (external && (response.status === 429 || response.status === 503))
         throw new Throttled(pool.throttled(response.retryAfter), false, response.status)
       if (external) pool.answered(performance.now() - sent, response.status >= 500)
-      // An asset reports its own status, a redirect included. Never follow it.
-      if (resource === 'asset') return { path, redirects, status: response.status, html: '' }
-      // Rule set 12. A probe reports its status and Location. The worker decides the next hop.
-      if (resource === 'probe')
-        return {
-          path,
-          redirects,
-          status: response.status,
-          html: '',
-          ...(response.location &&
-            response.location.length <= 2048 &&
-            redirectCodes.has(response.status) && { location: response.location }),
-        }
-      // A link target reports its status and, for a redirect, where it leads. The
-      // worker checks the next hop as a new job with its own validation.
-      if (resource === 'link')
-        return {
-          path,
-          redirects,
-          status: response.status,
-          html: '',
-          ...(response.location &&
-            response.location.length <= 2048 &&
-            redirectCodes.has(response.status) && { location: response.location }),
-        }
-      if (!redirectCodes.has(response.status)) {
-        const page = allowed && !verification && !resource && response.status === 200
-        return {
-          path,
-          redirects,
-          status: response.status,
-          html: response.body,
-          // A preview image crosses the bridge as base64 in memory, never via a file.
-          ...(response.image && {
-            image: { type: response.image.type, data: response.image.data.toString('base64') },
-          }),
-          ...(page && response.csp && { csp: response.csp }),
-          ...(page && response.robots && { robots: response.robots }),
-          // Zero means the page answered without any of the five security headers.
-          ...(external && page && { headers: response.security ?? 0 }),
-          ...(external && page && response.response && { response: response.response }),
-          ...(external &&
-            allowed &&
-            !verification &&
-            !resource && { elapsed: Math.min(86_400_000, Math.round(performance.now() - sent)) }),
-        }
-      }
-      // Images and sitemaps follow same-origin redirects like a page, within the robots rules.
-      if (verification || (resource && resource !== 'image' && resource !== 'sitemap'))
-        throw new Refused('denied')
-      // A page may move to a URL with a query. It is normalized like a link.
-      const location = (resource ? localLink : pageLink)(response.location ?? '', origin, path)
-      if (!location) {
-        if (!scope?.explain) throw new Refused('denied')
-        const away = URL.parse(response.location ?? '', target.href)
-        scope.explain(
-          'Redirect from ' +
-            target.origin +
-            path.split('?')[0] +
-            ' leaves the origin for ' +
-            (away?.origin ?? 'an invalid address'),
-        )
-        throw new Refused('redirect')
-      }
-      path = location
+      const result = answer(response, redirects, sent)
+      if (result) return result
+      path = redirectTarget(target, response)
     }
     // More than five hops: a broken redirect of this page.
     throw new Refused('redirect')

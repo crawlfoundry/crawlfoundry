@@ -205,7 +205,13 @@ export function retireSource(
   const { fingerprint } = state.roles
   const result = z
     .discriminatedUnion('retired', [
-      z.strictObject({ retired: z.literal(true), receipts: z.array(digest) }),
+      z.strictObject({
+        retired: z.literal(true),
+        receipts: z.array(digest),
+        retiredConnect: z
+          .strictObject({ sourceEpoch: z.literal(old.epoch), targetEpoch: z.literal(i.epoch), id })
+          .optional(),
+      }),
       z.strictObject({
         retired: z.literal(false),
         reason: z.literal('roles_changed'),
@@ -222,5 +228,9 @@ export function retireSource(
       'Current roles changed or keyword orders no longer match. Recheck the stopped source.',
     )
   }
-  return { receipts: result.receipts, admission }
+  return {
+    receipts: result.receipts,
+    admission,
+    ...(result.retiredConnect && { retiredConnect: result.retiredConnect }),
+  }
 }

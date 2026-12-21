@@ -1,4 +1,4 @@
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { and, eq, ne, sql, desc, inArray, type SQL } from 'drizzle-orm'
 import type { AreaMeasurement, DocumentId } from '@crawlfoundry/contracts/documents'
 import { documents as d } from './schema.ts'
 import type { Tx } from './connection.ts'
@@ -37,6 +37,54 @@ export const areaProjection = sql<unknown>`(
     ) ORDER BY n) FROM jsonb_array_elements(${d.body}->'points') WITH ORDINALITY AS locations(p,n)
   ))
 )`
+
+// Rank only the visible page's series. Inspect URLs for at most six samples
+// per series and keep gaps distinct from observations with no top-ten hits.
+export async function areaTrends(
+  tx: Tx,
+  s: Scope,
+  ids: string[],
+  filters: SQL | undefined,
+  scope: SQL,
+  at: SQL,
+) {
+  const seeds = tx
+    .select({ scope: scope.as('series') })
+    .from(d)
+    .where(and(eq(d.workspaceId, s.site), eq(d.kind, 'areaMeasurement'), inArray(d.id, ids)))
+  const window = sql`partition by ${scope} order by ${at} desc, ${d.updatedAt} desc, ${d.id}`
+  const ranked = tx
+    .select({
+      id: d.id,
+      series: sql<string>`first_value(${d.id}) over (${window})`.as('series'),
+      pos: sql<number>`row_number() over (${window})`.as('pos'),
+    })
+    .from(d)
+    .where(and(filters, inArray(scope, seeds)))
+    .as('ranked')
+  const host = sql`(${d.body}->>'domain')`
+  const top10 = sql<number | null>`(
+    SELECT round(avg(CASE WHEN EXISTS (
+      SELECT FROM jsonb_array_elements_text(nullif(p->'urls','null'::jsonb)) WITH ORDINALITY AS r(url,n)
+      WHERE n<=10 AND (split_part(url,'/',3)=${host} OR right(split_part(url,'/',3),length(${host})+1)='.'||${host})
+    ) THEN 100 ELSE 0 END))::int
+    FROM jsonb_array_elements(${d.body}->'points') p
+    WHERE jsonb_array_length(nullif(p->'urls','null'::jsonb))>=10
+  )`
+  const rows = await tx
+    .select({ series: ranked.series, share: top10 })
+    .from(d)
+    .innerJoin(ranked, eq(d.id, ranked.id))
+    .where(and(eq(d.workspaceId, s.site), eq(d.kind, 'areaMeasurement'), sql`${ranked.pos}<=6`))
+    .orderBy(desc(ranked.pos))
+  const trends = new Map<string, (number | null)[]>()
+  for (const { series, share } of rows) {
+    const values = trends.get(series) ?? []
+    values.push(share)
+    trends.set(series, values)
+  }
+  return trends
+}
 
 export async function duplicateArea(tx: Tx, s: Scope, id: DocumentId, body: AreaMeasurement) {
   const header = JSON.stringify({ ...body, points: undefined })

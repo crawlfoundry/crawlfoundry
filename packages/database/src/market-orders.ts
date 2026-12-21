@@ -136,6 +136,22 @@ export async function failure(db: Database, id: string, reason: string) {
   )
 }
 
+// Records the operator notice of a failed order in the activity of its organization,
+// once per reason and UTC day (operator_notice.sql). Null unless the order failed
+// with this reason. operator is the address of the installation's operator.
+const Notice = z
+  .strictObject({
+    reason: z.string().min(1).max(40),
+    day: z.iso.date(),
+    operator: z.string().max(254).nullable(),
+  })
+  .nullable()
+export async function notice(tx: Tx, id: string, reason: string) {
+  return Notice.parse(
+    (await tx.execute(sql`SELECT jobs.market_notice(${id},${reason}) AS value`)).rows[0]?.value ?? null,
+  )
+}
+
 export async function reviews(db: Database, scope: string) {
   return db.process(async (tx) =>
     z

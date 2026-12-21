@@ -1,0 +1,320 @@
+.visibility-checker {
+  container-type: inline-size;
+  .vc-body {
+    display: flex;
+    align-items: center;
+    gap: 12px 16px;
+    flex-wrap: wrap;
+    padding-top: 14px;
+  }
+  .vc-body > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .vc-body > :is(.vc-site, .segment, .select) {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .vc-site {
+    margin-right: auto;
+    overflow-wrap: anywhere;
+  }
+  .vc-body > .select {
+    width: min(310px, 100%);
+  }
+  .vc-body > .select select {
+    width: 100%;
+    text-overflow: ellipsis;
+  }
+  .vc-body > .segment {
+    width: fit-content;
+  }
+  small,
+  .vc-method,
+  footer {
+    font-size: 12px;
+    color: var(--sub);
+    font-weight: 400;
+  }
+  .vc-method summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+  .vc-report {
+    display: grid;
+    gap: 16px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vc-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+    gap: 16px;
+  }
+  .vc-report .panel {
+    padding: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .vc-report h2,
+  .vc-models > div,
+  .vc-questions summary,
+  .vc-row,
+  .vc-pair > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 13px 18px;
+    margin: 0;
+  }
+  .vc-report h2 {
+    font-size: 15px;
+    letter-spacing: -0.02em;
+  }
+  .vc-verdict,
+  .vc-models {
+    display: flex;
+    flex-direction: column;
+  }
+  .vc-hero {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex: 1;
+    padding: 22px 18px;
+  }
+  .vc-hero h2 {
+    font-size: clamp(16px, 1.8cqi, 21px);
+    padding: 4px 0;
+  }
+  .vc-hero p {
+    margin: 0;
+    color: var(--sub);
+  }
+  .vc-ring {
+    width: clamp(108px, 12cqi, 134px);
+    aspect-ratio: 1;
+    flex: none;
+    border-radius: 50%;
+    background: var(--line);
+    display: grid;
+    place-items: center;
+  }
+  .vc-ring svg,
+  .vc-ring > div {
+    grid-area: 1/1;
+  }
+  .vc-ring svg {
+    width: 100%;
+    transform: rotate(-90deg);
+    fill: none;
+    stroke: var(--teal);
+    stroke-width: 10;
+  }
+  .vc-ring > div {
+    background: var(--surface);
+    width: 81.5%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    gap: 4px;
+  }
+  .vc-ring strong {
+    font-size: clamp(22px, 2.4cqi, 28px);
+    letter-spacing: -0.04em;
+    color: var(--teal);
+  }
+  footer {
+    padding: 13px 18px;
+    background: var(--inset);
+  }
+  footer b {
+    color: var(--fg);
+  }
+  .vc-models > div,
+  .vc-questions details,
+  footer,
+  .vc-pair > div {
+    border-top: 1px solid var(--line);
+  }
+  .vc-models > div {
+    flex: 1;
+    --ink: var(--teal);
+  }
+  .vc-models > div:nth-of-type(4n + 2) {
+    --ink: var(--viz-info);
+  }
+  .vc-models > div:nth-of-type(4n + 3) {
+    --ink: var(--viz-warn);
+  }
+  .vc-models > div:nth-of-type(4n) {
+    --ink: var(--viz-neutral);
+  }
+  .vc-models > div > b {
+    width: 28%;
+    font-weight: 500;
+  }
+  .vc-models > div > b::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink);
+    margin-right: 8px;
+  }
+  .vc-score {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+  }
+  .vc-score small {
+    text-align: right;
+    width: 54px;
+  }
+  .vc-bar {
+    background: var(--inset);
+    fill: var(--ink, var(--teal));
+    height: 8px;
+    flex: 1;
+    width: 0;
+    border-radius: 6px;
+    order: -1;
+  }
+  .vc-questions summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  .vc-questions summary::before {
+    display: none;
+  }
+  .vc-questions summary:hover,
+  .vc-questions details[open] summary {
+    background: var(--teal-bg);
+  }
+  .vc-questions summary > span::after {
+    content: '+';
+    color: var(--teal);
+    margin-left: 7px;
+    font-weight: 600;
+  }
+  .vc-questions details[open] summary > span::after {
+    content: '−';
+  }
+  .vc-questions summary > div {
+    display: flex;
+    gap: 10px;
+    justify-content: end;
+    flex-wrap: wrap;
+    text-align: right;
+  }
+  .vc-questions summary b {
+    white-space: nowrap;
+  }
+  .vc-row {
+    display: grid;
+    grid-template-columns: minmax(110px, 25%) 1fr;
+    background: var(--inset);
+  }
+  .vc-row small,
+  .vc-row a {
+    display: block;
+  }
+  .vc-row a {
+    color: var(--teal);
+    text-decoration: underline;
+  }
+  .vc-pair > :is(h2, div) {
+    display: grid;
+    grid-template-columns: 1fr 22% 1fr;
+    text-align: center;
+  }
+  .vc-pair h2 bdi:first-child {
+    text-align: left;
+  }
+  .vc-pair h2 bdi:last-child {
+    text-align: right;
+  }
+  .vc-pair .vc-score:first-child {
+    flex-direction: row-reverse;
+  }
+  .vc-pair .vc-score:first-child svg {
+    transform: scaleX(-1);
+  }
+  .vc-pair .vc-score:last-child {
+    --ink: var(--viz-info);
+  }
+  @container (max-width:840px) {
+    .vc-overview {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .vc-body > .select {
+      flex: 1 1 200px;
+    }
+  }
+  @container (max-width:570px) {
+    .vc-body {
+      gap: 10px;
+    }
+    .vc-hero {
+      gap: 12px;
+      padding: 16px 12px;
+    }
+    .vc-report h2,
+    .vc-models > div,
+    .vc-questions summary,
+    .vc-row,
+    .vc-pair > div {
+      padding: 12px;
+      gap: 8px;
+    }
+    .vc-hero h2 {
+      padding: 4px 0;
+    }
+    .vc-score {
+      gap: 6px;
+    }
+    .vc-models > div > b {
+      width: 34%;
+    }
+    .vc-questions summary {
+      align-items: start;
+      flex-direction: column;
+    }
+    .vc-pair .vc-score:first-child,
+    .vc-pair .vc-score:last-child {
+      align-items: center;
+      flex-direction: column;
+    }
+    .vc-pair h2 {
+      grid-template-columns: 1fr 1fr;
+    }
+    .vc-pair h2 small {
+      display: none;
+    }
+    .vc-pair .vc-score small {
+      text-align: center;
+    }
+    .vc-pair .vc-bar {
+      width: 100%;
+      flex: none;
+    }
+    .vc-questions summary > div {
+      justify-content: start;
+      text-align: left;
+    }
+    .vc-row {
+      grid-template-columns: 1fr;
+    }
+    .vc-questions h2 small {
+      display: none;
+    }
+  }
+}

@@ -559,6 +559,30 @@ await test('rankings data depth', async (suite) => {
     )
     assert.equal(after.rows[0]?.observed_at, String(at(today - 1)))
   })
+
+  await suite.test(
+    'volume and CPC keep independent timestamps and agree across filters and roles',
+    async () => {
+      await t.admin.query(
+        `INSERT INTO data.discovery_metric(
+        workspace_id,market,language,key,phrase,volume,cpc_minor,cpc_currency,measured_at)
+      VALUES ($1,'DE','de','rosen schneiden','Rosen schneiden',NULL,250,'USD',$2),
+             ($1,'DE','de','hecke pflanzen','Hecke pflanzen',700,NULL,NULL,$2)`,
+        [a, at(today - 2)],
+      )
+      const query = { ...base, sort: 'cpc' as const, desc: true, volume: { min: 650 } }
+      const table = await service.table(reader, a, query)
+      assert.deepEqual(
+        table.items.map(({ id, volume, cpc }) => [id, volume, cpc]),
+        [
+          [rosen, 1000, { minor: 250, currency: 'USD' }],
+          [hecke, 700, null],
+        ],
+      )
+      assert.deepEqual((await service.table(owner, a, query)).items, table.items)
+      assert.equal(await code(() => service.table(other, a, query)), 'not_found')
+    },
+  )
 })
 
 function pageItem() {

@@ -2,11 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { BacklinkChecks, BacklinkMerged, SearchLinkReceipt } from '@crawlfoundry/contracts/backlinks'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
-import { seedBacklinks } from './backlinks-seed.ts'
+import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 const shots = '.agent-work/staging/backlinks-default-build/shots/'
 const today = new Date().toISOString().slice(0, 10)
@@ -15,15 +14,7 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
   await mkdir(shots, { recursive: true })
-  const ws = site.fixture.a
-  const data = Dashboard.parse(await (await page.request.get(site.origin + '/api/v1/dashboard')).json())
-  const own = data.sites.find((row) => row.workspaceId === ws)
-  assert.ok(own)
-  const headers = {
-    origin: site.origin,
-    'X-Crawl-Session': data.identity.session,
-    'X-Crawl-Access': own.accessRevision,
-  }
+  const { ws, own, headers, confirmRivals } = await backlinkWorkspace(p)
   const api = (path: string, body: unknown, workspace = ws) =>
     page.request.post(site.origin + '/api/v1/workspaces/' + workspace + '/backlinks/' + path, {
       headers,
@@ -48,16 +39,7 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   await page.screenshot({ path: shots + 'leer-hell.png', fullPage: true })
 
   const rivals = ['gartenwelt.example', 'rosenhof.example']
-  for (const domain of rivals)
-    assert.equal(
-      (
-        await page.request.put(site.origin + '/api/v1/workspaces/' + ws + '/competitors/pool', {
-          headers,
-          data: { domain, state: 'confirmed' },
-        })
-      ).status(),
-      200,
-    )
+  await confirmRivals(rivals)
   await seedBacklinks(site.urls.migrate, ws, own.domain, rivals)
 
   // The server lists every saved fetch and merges the own sources.

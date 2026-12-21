@@ -37,28 +37,25 @@ Verwandte Keywords und der KI-Fanout erweitern auch ausgewählte Kandidaten (`ke
 
 Kennzahlen der letzten 30 Tage werden nie erneut gekauft. Ein Keyword ohne Daten gilt ebenfalls als gemessen. Eine Wettbewerber-Analyse, die die Domain-Übersicht in den letzten 30 Tagen gekauft hat, wird kostenlos übernommen. Die Wettbewerber-Domain wird als öffentlicher Domainname geprüft und nur an DataForSEO gesendet, nie selbst abgerufen.
 
-Der KI-Fanout stellt den Standardmodellen je Startbegriff eine neutrale Frage (kompakt) oder drei (erweitert), mit der eingebauten Websuche. Zwei Arten von Suchanfragen kommen zurück und werden nie vermischt:
+Für neue Labs-Käufe muss die Installation Keyword-Daten freigeben. Wettbewerber und Lücken brauchen zusätzlich die Domain-Übersicht mit mindestens der angeforderten Zeilenzahl. Vor jedem Versand prüft der Dienst das ursprüngliche Konto, die Freigabe, den Tarif, den Wechselkurs und die Reservierung für den aktuellen UTC-Tag. Bei Entzug oder Profilwechsel bleiben belegte Teilergebnisse erhalten. Für weitere Käufe ist ein neues Angebot erforderlich.
 
-- **Beobachtet** (Zelle `ok`, Kandidatenquelle `fanout`): Suchen, die das Modell ausgeführt hat. OpenAI, Gemini und Anthropic melden sie direkt. Über OpenRouter meldet die Responses-API mit dem Server-Werkzeug `openrouter:web_search` sie für Modelle von OpenAI, Anthropic, xAI und DeepSeek.
-- **Vom Modell genannt** (Zelle `stated`, Kandidatenquelle `fanout_stated`): Gemini sucht über OpenRouter, meldet aber nur die Anzahl. Deshalb wird es in einer einzigen Anfrage ohne Suche per strukturierter Ausgabe gefragt, welche Suchen es stellen würde. Modelle anderer Hersteller werden zuerst mit Suche gefragt und fallen auf genannte Suchanfragen zurück, wenn kein Suchtext kommt. Die Fanout-Matrix führt beobachtete und genannte Zeilen getrennt, auch für denselben Begriff.
+Der KI-Fanout stellt je Startbegriff eine neutrale Frage (kompakt) oder drei (erweitert). Die Matrix führt dieselbe Suchphrase bei unterschiedlicher Herkunft getrennt. `GET /fanout-models` gibt die Herkunft je Modell als `queryOrigin` an.
 
-`GET /fanout-models` nennt die Herkunft je Modell in `queryOrigin`: `observed`, `stated`, `observed_or_stated` oder `none` (Perplexity). Ein OpenRouter-Höchstbetrag deckt die Suchanfrage und eine Nachfrage ohne Suche. Antworten sind Daten: Sie ändern nie, was der Ablauf tut, und kein Schlüssel steht in einem Prompt. Jede Anfrage reserviert ihren Höchstbetrag auf dem Installationslimit des Anbieters, bevor sie gesendet wird, und rechnet danach die gemeldeten Kosten ab.
+- **Beobachtet** (`observed`, Zelle `ok`, Quelle `fanout`) erfordert den Suchtext einer abgeschlossenen Werkzeugaktion. Meldet das Modell nur die Anzahl, bleibt die Zelle `not_exposed`. Ohne Suche bleibt sie `no_search`. Beide Fälle lösen keine bezahlte Nachfrage aus.
+- **Vom Modell genannt** (`stated`, Quelle `fanout_stated`) bezeichnet vorgeschlagene Suchanfragen. Gemini formuliert sie in einer strukturierten Antwort ohne Websuche.
 
 ### OpenRouter-Modelle für den Fanout
 
-Der Fanout fragt immer genau ein Standardmodell je Hersteller über OpenRouter: `openai/gpt-6-luna` (ChatGPT) und `google/gemini-3.8-flash` (Gemini). Sie folgen den Verbraucher-Standards des Registers der KI-Sichtbarkeit (`VISIBILITY_MODEL_DEFAULTS`) und stehen fest in `fanoutStandard`. Eine Modellwahl gibt es nicht. Ohne OpenRouter-Schlüssel wird kein Fanout angeboten. Weitere erlaubte Modelle in den Anbieter-Einstellungen dienen der KI-Sichtbarkeit, nicht der Recherche.
+Mit einem OpenRouter-Schlüssel stehen die beiden Standardmodelle in `fanoutStandard` zur Auswahl. Die übrigen Einträge der Anbieter-Einstellungen erweitern diese Liste nicht. Pro Frage und Modell wird höchstens eine kostenpflichtige Anfrage gesendet. Schlüssel gelangen nie in den Prompt.
 
-Geprüft gegen die Modellliste von OpenRouter und echte Anfragen am 2026-12-17. Preise in USD je Million Eingabe- und Ausgabe-Token, dazu die Suchgebühr je Anfrage.
+| Modell und offizielle Preisangaben                                                        | Eingabe / Ausgabe in USD je Million Token | Obergrenze je Frage in USD |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------- |
+| [GPT-6 Luna](https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints)             | 0,10 / 0,50                               | 1,9146                     |
+| [Gemini 3.8 Flash](https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints) | 0,75 / 3,75                               | 0,831972192                |
 
-| Modell                       | Suchanfragen | Preis         | Kosten einer Frage (gemessen)      |
-| ---------------------------- | ------------ | ------------- | ---------------------------------- |
-| `openai/gpt-6-luna`          | beobachtet   | 0,10 / 0,50   | nicht gemessen, günstigstes OpenAI |
-| `anthropic/claude-haiku-5.5` | beobachtet   | 0,10 / 0,50   | 0,013 USD                          |
-| `google/gemini-3.8-flash`    | genannt      | 0,825 / 4,125 | 0,0003 USD                         |
-| `openai/gpt-5.2` (erlaubt)   | beobachtet   | 1,75 / 14     | 0,033 bis 0,039 USD                |
-| `x-ai/grok-4.7` (optional)   | beobachtet   | 2 / 6         | 0,053 USD                          |
+Die [Tarifberechnung](../../packages/core/src/providers/fanout-openrouter.ts) reserviert vorsorglich den vollen Kontext je Modellrunde samt möglichen Schreibkosten für den Cache. Luna berücksichtigt den Zuschlag für langen Kontext, höchstens drei [Exa-Suchen](https://openrouter.ai/docs/guides/features/server-tools/web-search) im Modus `auto` zu je 0,007 USD und eine [abschließende Modellrunde](https://openrouter.ai/docs/guides/features/server-tools). Gemini erhält eine Runde mit bis zu 400 Ausgabe-Token. Die [Preisfilter](https://openrouter.ai/docs/guides/routing/provider-selection) begrenzen die Tokenpreise und erlauben keine zusätzliche Pauschale pro Anfrage. Das Angebot rechnet mit dem hinterlegten Wechselkurs in Cent um. Auch ein Wechsel von Zugang oder Tarif bei gleichem Centbetrag erfordert ein neues Angebot.
 
-Die übrigen Modelle wurden nur zum Vergleich gemessen.
+Verwende einen eigenen OpenRouter-Workspace ohne [BYOK](https://openrouter.ai/docs/guides/overview/auth/byok) und ohne [erzwungene Plugins](https://openrouter.ai/docs/guides/features/plugins). Beides kann außerhalb der kalkulierten Preise weitere Kosten auslösen. Der [Schlüsseltest](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) kann diese Einstellungen nicht bestätigen. Hinterlege hier keinen Verwaltungsschlüssel. Die [Routing-Metadaten](https://openrouter.ai/docs/api/api-reference/responses/create-a-response) können BYOK erst nach Versand erkennen. Bei fehlendem oder widersprüchlichem Beleg bleibt die Buchung zur Klärung offen. Vergleiche sie vor einem weiteren Kauf mit der Rechnung. Bereits versandte Schritte werden beim Wiederanlauf nicht erneut bestellt.
 
 Preise laufen über den gemeinsamen Preisweg mit dem einen Aufschlag des Vertriebswegs: keiner im Eigenbetrieb, 40 % für Connect, 50 % in der Cloud. Selbst betriebene Installationen zahlen den Anbieterpreis, umgerechnet mit dem hinterlegten Kurs. Angebote in Cloud und Connect antworten mit `unavailable`, bis die Recherche ein Guthaben hat.
 
@@ -66,7 +63,11 @@ Preise laufen über den gemeinsamen Preisweg mit dem einen Aufschlag des Vertrie
 
 Bestätigte Aufträge und das Sammeln der Autovervollständigung laufen im Worker, nie im App-Prozess. Die Bestätigung reiht den Auftrag und sein Wecksignal in einer Transaktion ein. Der Worker nimmt fällige Aufträge in fairer Reihenfolge über die Organisationen: höchstens zwei gleichzeitig je Organisation, zwei Sammelläufe der Autovervollständigung und vier Aufträge je bezahltem Anbieter für die Installation. Ein Auftrag läuft höchstens 30 Minuten und fünf Versuche.
 
-Jede bezahlte Anfrage schreibt unmittelbar vor dem Versand eine dauerhafte Absicht, nachdem erneut geprüft wurde, dass das Keyword-Modul an ist und die Person, die bestätigt hat, im Workspace noch schreiben darf. Die Absicht verlängert auch die Lease. Verliert ein Worker seine Lease oder bricht ab, übernimmt der nächste Worker den Auftrag und sendet eine Anfrage mit Absicht nie erneut. Eine Anfrage mit Beleg behält ihre Kosten. Eine Anfrage ohne Beleg macht den Auftrag `unresolved`: Es wird nichts erneut gesendet, ihr Höchstbetrag bleibt 24 Stunden gegen die Grenzen gehalten und bleibt im Anbieterbuch der Installation. Nach 24 Stunden endet die Sperre. `maintain status` zeigt ungeklärte Aufträge, die älter als eine Stunde sind, dem Betreiber als `discoveryAlerts`. DataForSEO-Live-Endpunkte und KI-Anbieter bieten keine Belegabfrage je Anfrage, daher werden diese Aufträge nicht automatisch abgeglichen.
+Unmittelbar vor dem Versand prüft der Worker das Keyword-Modul und die Schreibrechte der Person, die den Kauf bestätigt hat. Er vermerkt die Anfrage dauerhaft und verlängert dabei die Lease. Bei einer Übernahme sendet der nächste Worker bereits vermerkte Anfragen nie erneut.
+
+Bei DataForSEO Labs prüft der Worker die [Antwortfelder](https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live/) einschließlich Auftrags-ID, Pfad, gesendeter Parameter, Suchmarkt, Ergebnismengen und Kosten. Ist die Antwort unvollständig oder widersprüchlich, kann der Worker über die kostenlose [Auftragsliste](https://docs.dataforseo.com/v3/dataforseo_labs/id_list/) einmalig einen eindeutigen Beleg suchen. Dieser kann den Rechnungsbetrag bestätigen. Verlorene Ergebnisse bleiben ungemessen. Der Auftrag endet bei belegten Kosten ohne Lieferung mit `failed` oder bei Teillieferung mit `partial`.
+
+Fehlt ein eindeutiger Beleg, bleibt der Auftrag `unresolved`. Die Recherche stoppt weitere Käufe und KI-Erweiterungen in diesem Auftrag. Bereits gelieferte Suchanfragen bleiben nutzbar. Der Höchstbetrag der offenen Anfrage bleibt im Anbieterbuch der Installation und zählt 24 Stunden gegen das Auftragsbudget. Danach endet die Budgetreservierung. `maintain status` zeigt seit mehr als einer Stunde ungeklärte Aufträge unter `discoveryAlerts`.
 
 Der Betrag eines Auftrags ist die Summe der bestätigten Anbieterkosten in EUR, einmal je Auftrag auf ganze Cent aufgerundet und nie über dem bestätigten Höchstbetrag.
 

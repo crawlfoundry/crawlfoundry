@@ -5,17 +5,8 @@ import {
   linkReportParams,
   readLinkReport,
 } from '../../packages/core/src/providers/dataforseo-link-report.ts'
+import { target, day, selection } from './link-report-fixture.ts'
 
-const target = 'shop.example'
-const day = '2024-03-31'
-const selection = {
-  kind: 'marketLinks',
-  domain: target,
-  market: { market: 'DE', language: 'de', device: 'desktop', engine: 'google', location: null },
-  from: day,
-  to: day,
-  page: 1,
-} as const
 const list = (item: unknown) => ({ target, total_count: 1, items_count: 1, items: [item] })
 const anchor = { type: 'backlinks_anchor', anchor: 'News', backlinks: 3 }
 

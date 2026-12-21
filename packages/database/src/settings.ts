@@ -11,6 +11,24 @@ export async function preferences(tx: Tx, s: Scope) {
   if (!value) throw new StorageError('forbidden')
   return Settings.parse(value)
 }
+// Whether the person is the operator of the installation and may set up a
+// missing data provider in place (blocked_contact.sql).
+const ProviderContact = z.strictObject({ operator: z.boolean() })
+export async function providerContact(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.provider_contact(${s.site}) AS value`)
+  const value: unknown = result.rows[0]?.value
+  if (!value) throw new StorageError('forbidden')
+  return ProviderContact.parse(value)
+}
+// Whom a blocked fetch names: the operator for a missing provider, a person who
+// may grant the right to buy otherwise. Null for keys, agents and the operator.
+const BlockedContact = z
+  .strictObject({ name: z.string().min(1).max(150), kind: z.enum(['operator', 'admin']) })
+  .nullable()
+export async function blockedContact(tx: Tx, s: Scope, reason: 'provider' | 'rights') {
+  const result = await tx.execute(sql`SELECT app.blocked_contact(${s.site},${reason}) AS value`)
+  return BlockedContact.parse(result.rows[0]?.value ?? null)
+}
 export async function save(tx: Tx, s: Scope, p: Preferences) {
   const result = await tx.execute(
     sql`SELECT app.save_preferences(${s.site},${p.revision},${p.name},${p.market},${p.language},${p.pageLimit}) AS saved`,

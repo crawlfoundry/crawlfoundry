@@ -29,7 +29,7 @@ const damping = 0.85,
 
 const valid = (ordinal: number) => Number.isInteger(ordinal) && ordinal >= 0 && ordinal < maxPages
 
-export function internalAuthority(graph: AuthorityGraph): ReadonlyMap<number, number> | null {
+function prepareGraph(graph: AuthorityGraph) {
   const { links, eligible } = graph
   if (!eligible || eligible.length > maxPages || links.length > maxPages) return null
   const index = new Map<number, number>()
@@ -75,6 +75,15 @@ export function internalAuthority(graph: AuthorityGraph): ReadonlyMap<number, nu
       linkShare[edge++] = (damping * (weights?.[i] ?? 0)) / (outbound[from] ?? 1)
     }
   }
+  return { index, outbound, linkFrom, linkTo, linkShare }
+}
+
+export function internalAuthority(graph: AuthorityGraph): ReadonlyMap<number, number> | null {
+  const prepared = prepareGraph(graph)
+  if (!prepared) return null
+  const { index, outbound, linkFrom, linkTo, linkShare } = prepared
+  const n = index.size
+  const kept = linkFrom.length
 
   // Two rank buffers are reused and swapped after every round.
   let rank = new Float64Array(n).fill(1 / n),

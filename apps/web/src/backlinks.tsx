@@ -1,12 +1,13 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import {
-  Badge,
   Button,
   DataTable,
   Dialog,
+  EmptyState,
   Field,
+  GhostKpis,
+  GhostTable,
   PageHeader,
-  Icon,
   Notice,
   Panel,
   Select,
@@ -18,7 +19,6 @@ import {
   type LinkList,
   type MarketLinks,
   type Stored,
-  type DocumentInfo,
 } from '@crawlfoundry/contracts/documents'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import type { Settings } from '@crawlfoundry/contracts/settings'
@@ -27,24 +27,19 @@ import { MarketFields } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
 import { candidate } from './domains-data.ts'
 import { useSiteOptions } from './site-options.ts'
-import { MarketPicker, useGlobalLink } from './market-picker.tsx'
+import { MarketPicker, useGlobalLink, type Catalog } from './market-picker.tsx'
 import { marketSourceLabel } from './backlinks-market.tsx'
 import { marketLabel } from './backlinks-proof.tsx'
 import { Library, RemoveDocument, useDocument, useDocuments } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { exportRows } from './delimited.ts'
 import { formatDay } from './analytics-labels.ts'
 import { compareLinks } from './backlinks-analysis.ts'
-import { example, sampleLinks, magazinePath } from './backlinks-example.ts'
-import { LinkDetail } from './backlinks-details.tsx'
 import {
   belongsTo,
   linkContext,
   linkTarget,
   targetName,
   scopesFor,
-  groupLinks,
-  linksFor,
   reportStart,
   type LinkInventory,
   type LinkScope,
@@ -58,88 +53,6 @@ import { BacklinksSearchGap } from './backlinks-search-gap.tsx'
 import { BacklinkSituation } from './backlinks-situation.tsx'
 import { BacklinkEntry } from './backlinks-entry.tsx'
 
-const examples = [
-  [example, 'blMain'],
-  [example + magazinePath, 'blJournal'],
-  ['radhaus-lindner.de', 'blCompetitor'],
-] as const
-const suggestions = [
-  ['tourismus-toelzer-land.de', 'blGap', 'amber', 'blOpportunity', 'blGapHint'],
-  ['velo-magazin.de', 'blLost', 'red', 'blGone', 'blRecover'],
-  ['radsport-verband-bayern.de', 'blNew', 'teal', 'blAdded', 'blAddedHint'],
-] as const
-
-function Suggestions({ check }: { check: (status: 'new' | 'lost') => void }) {
-  const { t } = useSessionPage()
-  const [selected, show] = useState<string>()
-  return (
-    <Panel title={t('blSuggestions')} tools={<Badge>{t('msSample')}</Badge>}>
-      <div className="feature-list bl-start">
-        {suggestions.map(([name, status, tone, note, hint]) => (
-          <Fragment key={name}>
-            <Button
-              variant="row"
-              aria-expanded={name === selected}
-              onClick={() => show(name === selected ? undefined : name)}
-            >
-              <span>
-                {name}
-                <span className="bl-suggestion">
-                  <Badge tone={tone}>{t(status)}</Badge>
-                  {t(note)}
-                </span>
-              </span>
-              <Icon name="next" />
-            </Button>
-            {name === selected && (
-              <LinkDetail title={name} close={() => show(undefined)}>
-                <div className="stack compact">
-                  <div className="feature-row">
-                    <Badge>{t('msExampleSite')}</Badge>
-                    <Badge tone={tone}>{t(status)}</Badge>
-                  </div>
-                  <strong>{t(note)}</strong>
-                  <p>{t(hint)}</p>
-                  {status !== 'blGap' && (
-                    <div>
-                      <Button icon="link" onClick={() => check(status === 'blNew' ? 'new' : 'lost')}>
-                        {t('blEvidence')}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </LinkDetail>
-            )}
-          </Fragment>
-        ))}
-      </div>
-    </Panel>
-  )
-}
-
-function ExampleChart() {
-  const { t, search } = useSessionPage()
-  const groups = groupLinks(
-    linksFor(sampleLinks, { host: example, path: '' }, search.zeit ?? '30'),
-    'domain',
-  ).slice(0, 3)
-  return (
-    <Panel title={t('blPerDomain')} tools={<Badge>{t('msExampleSite')}</Badge>}>
-      <div className="feature-pad">
-        <ul className="feature-plain bl-bars">
-          {groups.map(({ key, links }) => (
-            <li key={key}>
-              <strong>{key}</strong>
-              <progress max={groups[0]?.links.length} value={links.length} aria-hidden="true" />
-              <span>{links.length}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Panel>
-  )
-}
-
 const scopeLabels = {
   domain: 'blDomainScope',
   host: 'blHostScope',
@@ -152,14 +65,12 @@ function Command({
   change,
   submit,
   hint,
-  demo = false,
   initial,
 }: {
   value: string
   change: (text: string) => void
   submit: (target: LinkTarget) => void
   hint: string
-  demo?: boolean
   initial?: LinkScope | undefined
 }) {
   const { t } = useSessionPage()
@@ -191,31 +102,37 @@ function Command({
             }}
           />
           <div className="bl-controls">
+            {/* The hint and a typing error live in the card, beside the controls. */}
+            {invalid === value ? (
+              <p role="alert" className="feature-error bl-hint">
+                {t('blInvalid')}
+              </p>
+            ) : (
+              <p className="sub bl-hint">{hint}</p>
+            )}
             <Select
               label={t('blScopeLabel')}
               value={active}
               options={scopes.map((value) => ({ value, label: t(scopeLabels[value]) }))}
               change={setScope}
             />
-            <Button type="submit" variant="primary" disabled={!value.trim()}>
-              {t(demo ? 'blExample' : 'blSubmit')}
+            {/* Primary once there is something to check, so an empty state keeps the one first step. */}
+            <Button
+              type="submit"
+              {...(value.trim() ? { variant: 'primary' as const } : {})}
+              disabled={!value.trim()}
+            >
+              {t('blSubmit')}
             </Button>
           </div>
         </form>
       </Panel>
-      {invalid === value ? (
-        <div role="alert" className="feature-error">
-          {t('blInvalid')}
-        </div>
-      ) : (
-        <div className="sub">{hint}</div>
-      )}
     </div>
   )
 }
 
 // A tool lookup can open a site's own documents only after an explicit selection.
-// No example, title or result is written into the chosen workspace.
+// No title or result is written into the chosen workspace.
 function Sites({ target }: { target?: LinkTarget }) {
   const { t, data, openSite } = useSessionPage()
   const [chosen, select] = useState('')
@@ -259,75 +176,13 @@ function Sites({ target }: { target?: LinkTarget }) {
   )
 }
 
-function Example({ target }: { target: LinkTarget }) {
-  const { t, locale, path, go, site, search } = useSessionPage()
-  const totals = groupLinks(linksFor(sampleLinks, target, search.zeit ?? '30'), 'domain')
-  const date = new Date(sampleLinks.date).toLocaleDateString(locale, {
-    dateStyle: 'medium',
-    timeZone: 'UTC',
-  })
-  return (
-    <div className="stack">
-      <div className="feature-row split bl-meta">
-        <div className="feature-row">
-          <Badge tone="blue">{t('msExampleSite')}</Badge>
-          <span className="sub">{t('blDate', { date })}</span>
-        </div>
-        <div className="feature-row">
-          {totals.length > 0 && (
-            <Button
-              icon="download"
-              onClick={() =>
-                exportRows('backlinks-example-alpenrad.de', [
-                  [t('msExampleSite'), t('blDomain'), t('blTotal')],
-                  ...totals.map((group) => [targetName(target), group.key, group.links.length]),
-                ])
-              }
-            >
-              {t('msSampleDownload')}
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            icon="left"
-            onClick={() =>
-              go(
-                path,
-                path === '/tools' || !site
-                  ? { tool: 'links' }
-                  : { site: site.workspaceId, ansicht: 'bestand' },
-              )
-            }
-          >
-            {t('blBack')}
-          </Button>
-        </div>
-      </div>
-      <BacklinkReport
-        key={search.zeit ?? '30'}
-        list={sampleLinks}
-        title={t('msExampleSite')}
-        target={target}
-        sample
-      />
-    </div>
-  )
-}
-
+// No saved inventory: a lookup of saved snapshots and, for a website, the
+// empty inventory with the backlink check as its first step.
 function Preview({ global = false }: { global?: boolean }) {
-  const { t, site, data, search, path, go } = useSessionPage()
-  const sample =
-    search.linkSample === 'alpenrad' ? linkTarget(search.url ?? example, search.linkScope) : undefined
-  const current = sample && sample.host === example ? sample : undefined
-  const requested =
-    !global && !search.linkSample && search.url ? linkTarget(search.url, search.linkScope) : undefined
-  const initial =
-    requested && site && belongsTo(requested.host, site.domain) && requested.host !== example
-      ? requested
-      : undefined
-  const [text, setText] = useState(
-    current ? targetName(current) : initial ? targetName(initial) : example,
-  )
+  const { t, site, data, search, go, openSite } = useSessionPage()
+  const requested = !global && search.url ? linkTarget(search.url, search.linkScope) : undefined
+  const initial = requested && site && belongsTo(requested.host, site.domain) ? requested : undefined
+  const [text, setText] = useState(initial ? targetName(initial) : '')
   const [other, show] = useState<LinkTarget | undefined>(initial)
   const matches =
     other &&
@@ -341,54 +196,29 @@ function Preview({ global = false }: { global?: boolean }) {
     setText(value)
     show(undefined)
   }
-  function open(target: LinkTarget, status?: string) {
+  function open(target: LinkTarget) {
     setText(targetName(target))
-    if (target.host !== example) {
-      if (
-        !global &&
-        site &&
-        !belongsTo(target.host, site.domain) &&
-        !data.sites.some((s) => s.modules?.includes('backlinks') && belongsTo(target.host, s.domain))
-      ) {
-        go('/backlinks', {
-          site: site.workspaceId,
-          ...linkContext(search),
-          ansicht: 'links',
-          term: target.host,
-          url: targetName(target),
-          linkScope: target.scope,
-        })
-        return
-      }
-      show(target)
+    if (
+      !global &&
+      site &&
+      !belongsTo(target.host, site.domain) &&
+      !data.sites.some((s) => s.modules?.includes('backlinks') && belongsTo(target.host, s.domain))
+    ) {
+      go('/backlinks', {
+        site: site.workspaceId,
+        ...linkContext(search),
+        ansicht: 'links',
+        term: target.host,
+        url: targetName(target),
+        linkScope: target.scope,
+      })
       return
     }
-    show(undefined)
-    go(path, {
-      ...(global || !site ? { tool: 'links' } : { site: site.workspaceId }),
-      ...linkContext(search),
-      linkSample: 'alpenrad',
-      url: targetName(target),
-      linkScope: target.scope,
-      status,
-    })
+    show(target)
   }
   return (
     <div className="stack">
-      <Command
-        value={text}
-        change={fill}
-        submit={open}
-        initial={current?.scope ?? initial?.scope}
-        hint={
-          current
-            ? t('blExampleHint')
-            : global || !site
-              ? t('blDemo')
-              : t('blNoData', { domain: site.domain })
-        }
-        demo={linkTarget(text)?.host === example}
-      />
+      <Command value={text} change={fill} submit={open} initial={initial?.scope} hint={t('blLookup')} />
       {other ? (
         matches ? (
           <Sites target={other} />
@@ -396,41 +226,35 @@ function Preview({ global = false }: { global?: boolean }) {
           <Notice
             icon="search"
             title={t('blUnavailable', { target: targetName(other) })}
-            description={t('blOffline')}
-            action={<Button onClick={() => fill(example)}>{t('blReturn', { domain: example })}</Button>}
+            description={t('blNoSaved')}
           />
         )
-      ) : current ? (
-        <Example target={current} />
       ) : (
-        <div className="feature-pair bl-pair">
-          <Panel title={t('blTry')}>
-            <div className="feature-list bl-start">
-              {examples.map(([name, label]) => (
-                <Button
-                  key={name}
-                  variant="row"
-                  icon="search"
-                  onClick={() => {
-                    const target = linkTarget(name)
-                    if (target) open(target)
-                  }}
-                >
-                  <span>
-                    {name}
-                    <span className="sub">{t(label)}</span>
-                  </span>
-                  <Icon name="next" />
-                </Button>
-              ))}
-            </div>
-          </Panel>
-          {global ? (
-            <ExampleChart />
-          ) : (
-            <Suggestions check={(status) => open({ host: example, path: '' }, status)} />
-          )}
-        </div>
+        !global &&
+        site && (
+          <EmptyState
+            state="start"
+            height={420}
+            backdrop={
+              <>
+                <GhostKpis
+                  labels={[t('esColLinks'), t('esColDomain'), t('esColAuthority'), t('esColAnchor')]}
+                />
+                <GhostTable
+                  label={t('blSiteLinks')}
+                  columns={[t('esColSource'), t('esColUrl'), t('esColAnchor'), t('esColAuthority')]}
+                  rows={6}
+                />
+              </>
+            }
+            title={t('blEsTitle')}
+            action={
+              <Button variant="primary" icon="search" onClick={() => openSite(site, '/backlinks')}>
+                {t('blEsCheck')}
+              </Button>
+            }
+          />
+        )
       )}
       {global && !other && <Sites />}
     </div>
@@ -487,6 +311,7 @@ function Comparison({
 }
 
 function ComparedInventory({
+  checks,
   current,
   currentTitle,
   earlier,
@@ -494,6 +319,7 @@ function ComparedInventory({
   title,
 }: {
   current: LinkInventory
+  checks?: Catalog['current']
   currentTitle: string
   earlier: LinkInventory
   target: LinkTarget
@@ -562,8 +388,8 @@ function ComparedInventory({
           <ChangedLinks
             key={unit}
             unit={unit}
-            earlier={{ list: earlier, title }}
-            current={{ list: current, title: currentTitle }}
+            earlier={{ list: earlier, title, checks }}
+            current={{ list: current, title: currentTitle, checks }}
             changes={stats.changes}
           />
         </>
@@ -628,11 +454,7 @@ function Snapshot({ doc, total }: { doc: Stored; total: number }) {
     <div className="stack">
       <Command value={text} change={change} submit={load} initial={target?.scope} hint={t('blScope')} />
       <div className="feature-row split">
-        <div className="feature-row bl-meta">
-          <strong>{doc.title}</strong>
-          <span className="sub">{t('blDate', { date })}</span>
-          {list.partial && <Badge tone="amber">{t('blPartial')}</Badge>}
-        </div>
+        <strong>{doc.title}</strong>
         <div className="feature-row">
           {total > 1 && (
             <>
@@ -663,6 +485,14 @@ function Snapshot({ doc, total }: { doc: Stored; total: number }) {
           ) : (
             <BacklinkReport key={search.zeit ?? '30'} list={list} title={doc.title} target={target} />
           )}
+          <p className="page-stand">
+            <span>{t('blDate', { date })}</span>
+            {list.partial && (
+              <span>
+                <span className="state-text amber">{t('blPartial')}</span> · {t('blSubset')}
+              </span>
+            )}
+          </p>
         </>
       ) : (
         <Notice
@@ -704,14 +534,11 @@ function Snapshot({ doc, total }: { doc: Stored; total: number }) {
 }
 
 function WebsiteLinks() {
-  const { t, search, site, openSite } = usePage()
+  const { t, search, site } = usePage()
   const index = useDocuments('links')
   const id = search.entry
-  const latest = useLatestBacklinks(
-    !search.linkSample && id === undefined && !!index.data?.total,
-    index.data,
-  )
-  const selected = useDocument('links', search.linkSample ? undefined : id)
+  const latest = useLatestBacklinks(id === undefined && !!index.data?.total, index.data)
+  const selected = useDocument('links', id)
   return (
     <ResultPanel query={index}>
       {(records) =>
@@ -719,17 +546,7 @@ function WebsiteLinks() {
         records.items.some((r) => r.workspaceId !== site.workspaceId || r.kind !== 'links') ? (
           <Notice title={t('notAvailable')} />
         ) : id === undefined && !records.total ? (
-          <Preview key={[search.linkSample, search.url, search.linkScope].join('/')} />
-        ) : search.linkSample ? (
-          <Notice
-            icon="link"
-            title={t('blAvailable', { domain: site.domain })}
-            action={
-              <Button onClick={() => openSite(site, '/backlinks', { ansicht: 'bestand' })}>
-                {t('blOpen')}
-              </Button>
-            }
-          />
+          <Preview key={[search.url, search.linkScope].join('/')} />
         ) : (
           <ResultPanel<Stored | null> query={id === undefined ? latest : selected}>
             {(doc) =>
@@ -759,7 +576,7 @@ function MarketResults({
   snapshot: MarketLinks
   previous: MarketLinks | null
   target: LinkTarget
-  catalog: { items: DocumentInfo[]; choose: (id: string | undefined) => void }
+  catalog: Catalog
 }) {
   const { t, locale, site, search } = usePage()
   const source = marketSourceLabel(snapshot, t)
@@ -776,18 +593,8 @@ function MarketResults({
     .sort((a, b) => b.date.localeCompare(a.date))
   return (
     <>
-      <div className="stack compact bl-meta">
-        <div className="feature-row">
-          <strong>{source}</strong>
-          <span className="sub">{t('blDate', { date: formatDay(snapshot.date, locale) })}</span>
-          <Badge tone={snapshot.partial ? 'amber' : 'neutral'}>
-            {snapshot.partial && <>{t('blPartial')} · </>}
-            {snapshot.partial && snapshot.total !== undefined
-              ? t('blExcerpt', { count: snapshot.links.length, total: snapshot.total })
-              : t('blRecords', { count: snapshot.links.length })}
-          </Badge>
-        </div>
-        {history.length > 0 && (
+      {history.length > 0 && (
+        <div className="stack compact bl-meta">
           <details>
             <summary>{t('blSeries')}</summary>
             <p className="sub">{t('blSeriesHint')}</p>
@@ -805,22 +612,36 @@ function MarketResults({
               ))}
             </div>
           </details>
-        )}
-      </div>
-      {previous && !snapshot.partial && !previous.partial ? (
+        </div>
+      )}
+      {previous && !snapshot.partial && !previous.partial && (
         <Panel title={t('blCompare')} className="feature-data table-panel">
           <ComparedInventory
             current={snapshot}
+            checks={[...(catalog.current ?? []), ...(catalog.prior ?? [])]}
             currentTitle={source}
             earlier={previous}
             target={target}
             title={source}
           />
         </Panel>
-      ) : (
-        <div className="sub">{t(snapshot.partial ? 'blPartialCompare' : 'blNoComparison')}</div>
       )}
-      <BacklinkReport list={snapshot} title={source} target={target} />
+      <BacklinkReport list={snapshot} title={source} target={target} checks={catalog.current} />
+      {/* Source, date and size of the snapshot: once, at the bottom. */}
+      <p className="page-stand">
+        <span>
+          {source} · {t('blDate', { date: formatDay(snapshot.date, locale) })}
+        </span>
+        <span>
+          {snapshot.partial && <span className="state-text amber">{t('blPartial')} · </span>}
+          {snapshot.partial && snapshot.total !== undefined
+            ? t('blExcerpt', { count: snapshot.links.length, total: snapshot.total })
+            : t('blRecords', { count: snapshot.links.length })}
+        </span>
+        {!(previous && !snapshot.partial && !previous.partial) && (
+          <span>{t(snapshot.partial ? 'blPartialCompare' : 'blNoComparison')}</span>
+        )}
+      </p>
     </>
   )
 }
@@ -973,7 +794,6 @@ export function Backlinks() {
     search.term !== undefined ||
     search.linkDoc !== undefined ||
     search.entry !== undefined ||
-    search.linkSample !== undefined ||
     search.url !== undefined
   if (legacy) return <Inventories />
   const own = !search.blDomain || search.blDomain.trim().toLowerCase() === site.domain
@@ -1022,5 +842,5 @@ function Inventories() {
 
 export function BacklinkTool() {
   const { search } = useSessionPage()
-  return <Preview key={[search.linkSample, search.url, search.linkScope].join('/')} global />
+  return <Preview key={[search.url, search.linkScope].join('/')} global />
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
-import { MarketOrder, MarketPricing, MarketPriceSource } from './market-orders.ts'
+import { MarketOrder, MarketPreviewId, MarketPricing, MarketPriceSource } from './market-orders.ts'
 import { Window } from './analytics.ts'
 import { DocumentId, DomainSnapshot, MarketLinks, SnapshotInfo, documentPage } from './documents.ts'
 import { MarketReport, reportFits } from './market-reports.ts'
@@ -52,6 +52,7 @@ export const QuoteMarket = z
     selection: MarketSelection,
     refresh: z.boolean(),
     rows: MarketPlan.shape.rows.optional(),
+    previewId: MarketPreviewId.optional(),
     report: MarketReport.optional(),
   })
   .refine((quote) => reportFits(quote.selection.kind, quote.report))

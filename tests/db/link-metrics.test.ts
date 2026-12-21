@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
 import { getAuditInsights, getOperation, startAudit } from '@crawlfoundry/core'
 import { fillLinkMetrics, processAudit } from '@crawlfoundry/core/worker'
-import { auditInsights, bind, listScopes } from '@crawlfoundry/database'
+import { auditCrawlLog, auditInsights, bind, listScopes } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
@@ -126,6 +126,21 @@ await test('stored link metrics and tolerant templates give the readers identica
       ),
     )
   const stored = await answers()
+  const crawlLog = (newest: boolean) =>
+    t.app.read(reader, async (tx) => {
+      await bind(tx, scope, 'read')
+      return auditCrawlLog.pages(tx, scope, auditId, { newest })
+    })
+  const logs = async () => [await crawlLog(false), await crawlLog(true)]
+  const storedLogs = await logs()
+  assert.ok(storedLogs[0]?.rows.some((row) => row.depth === 1))
+  for (const index of [
+    queries.findIndex((q) => q.part === 'links' && q.side === 'out' && q.focus === pick[0]),
+    queries.findIndex((q) => q.term === 'topic'),
+  ]) {
+    const listing = stored[index]
+    assert.ok(listing && 'part' in listing && listing.part === 'links' && listing.total > 0)
+  }
   const links = stored.find((row) => 'part' in row && row.part === 'links')
   assert.ok(links && 'part' in links && links.part === 'links' && links.total > 300)
   const depth = stored.find((row) => 'part' in row && row.part === 'depth')
@@ -154,6 +169,7 @@ await test('stored link metrics and tolerant templates give the readers identica
   // Without stored metrics the readers analyze the network per request as before.
   await forget()
   assert.deepEqual(await answers(), stored)
+  assert.deepEqual(await logs(), storedLogs)
 
   // The former storage: every link as its own row, no template.
   await t.admin.query(
@@ -173,11 +189,13 @@ await test('stored link metrics and tolerant templates give the readers identica
   )
   assert.deepEqual(await graph(), logical)
   assert.deepEqual(await answers(), stored)
+  assert.deepEqual(await logs(), storedLogs)
 
   // The worker backfill stores the metrics of the former run again, once.
   assert.equal(await fillLinkMetrics(worker), 1)
   assert.equal(await fillLinkMetrics(worker), 0)
   assert.deepEqual(await answers(), stored)
+  assert.deepEqual(await logs(), storedLogs)
 
   // Another workspace reads neither metrics nor links of this run.
   // Like workspaceQuery, bind the authorized scope, then ask for the other site.
@@ -195,16 +213,20 @@ await test('stored link metrics and tolerant templates give the readers identica
     ),
   )
   // Neither the app nor the worker call the internal functions directly.
-  for (const role of ['cf_app', 'cf_worker'])
-    assert.equal(
-      (
-        await t.admin.query<{ allowed: boolean }>(
-          `SELECT has_function_privilege($1,'data.save_link_metrics(uuid,uuid,jsonb)','EXECUTE') AS allowed`,
-          [role],
-        )
-      ).rows[0]?.allowed,
-      false,
-    )
+  for (const role of ['cf_app', 'cf_worker', 'cf_auth'])
+    for (const routine of [
+      'data.save_link_metrics(uuid,uuid,jsonb)',
+      'data.audit_link_rows(uuid,uuid,uuid,text,text,text,int,text,boolean)',
+      'data.insight_links_scan(uuid,uuid,uuid,text,text,text,int,text)',
+      'data.link_listing(uuid,uuid,uuid,text,text,text,int,text)',
+      'data.audit_link_depths(uuid,uuid,integer)',
+    ]) {
+      const rights = await t.admin.query<{ allowed: boolean }>(
+        "SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
+        [role, routine],
+      )
+      assert.equal(rights.rows[0]?.allowed, false, role + ' ' + routine)
+    }
 
   // Three newer runs reduce this one: pages, findings and metrics stay, single links go.
   for (let i = 0; i < 3; i++) await crawl()

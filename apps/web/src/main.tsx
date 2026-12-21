@@ -54,15 +54,64 @@ function MissingModule({ t }: Pick<Shell, 't'>) {
     <Notice title={t('moduleMissing')} action={<Button onClick={reloadPage}>{t('reload')}</Button>} />
   )
 }
-// All deferred screens share the same recovery path after an update.
+// All deferred screens share the same recovery path after an update. A screen whose
+// code has not arrived suspends, and the fallback then replaces the whole page, head
+// included, for at least React's 300 ms reveal throttle. So every screen is fetched in
+// the background once a session runs (usePreloadScreens), and a screen whose code is
+// already here renders at once.
+const screenLoads: (() => Promise<unknown>)[] = []
 function screenModule<P extends object = object>(
   load: () => Promise<React.ComponentType<P & Pick<Shell, 't'>>>,
 ) {
-  return lazy<React.ComponentType<P & Pick<Shell, 't'>>>(() =>
-    load()
-      .then((screen) => ({ default: screen }))
-      .catch(() => ({ default: MissingModule })),
-  )
+  type Screen = React.ComponentType<P & Pick<Shell, 't'>>
+  let ready: Screen | undefined
+  let loading: Promise<Screen> | undefined
+  const start = () =>
+    (loading ??= load()
+      .catch((): Screen => MissingModule)
+      .then((screen) => (ready = screen)))
+  screenLoads.push(start)
+  const Deferred = lazy(() => start().then((screen) => ({ default: screen })))
+  return function ScreenModule(props: P & Pick<Shell, 't'>) {
+    // Chosen once per mount: code arriving later never remounts a shown screen.
+    const [Ready] = useState(() => ready)
+    return Ready ? <Ready {...props} /> : <Deferred {...props} />
+  }
+}
+// On the first hover or focus of a navigation link, else once the first screen has
+// fetched what it needs and the browser is idle: its own requests never queue
+// behind this code.
+function usePreloadScreens() {
+  useEffect(() => {
+    const done = new AbortController()
+    let timer = 0
+    const start = () => {
+      if (done.signal.aborted) return
+      done.abort()
+      window.clearTimeout(timer)
+      for (const load of screenLoads) load().catch(() => undefined)
+    }
+    const intent = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('aside a[href], .bottom a[href]'))
+        start()
+    }
+    document.addEventListener('pointerover', intent, { signal: done.signal, passive: true })
+    document.addEventListener('focusin', intent, { signal: done.signal })
+    const busy = () => queries.isFetching() > 0 || !!document.querySelector('main .loading')
+    const later = () => {
+      timer = window.setTimeout(() => {
+        if (busy()) later()
+        // Safari has no idle callback.
+        else if ('requestIdleCallback' in window) window.requestIdleCallback(start)
+        else setTimeout(start)
+      }, 250)
+    }
+    later()
+    return () => {
+      done.abort()
+      window.clearTimeout(timer)
+    }
+  }, [])
 }
 const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
@@ -75,6 +124,9 @@ const RunPage = screenModule(() => import('./audit.tsx').then((m) => m.RunPage))
 const Overview = screenModule(() => import('./overview.tsx').then((m) => m.Overview))
 const ActionCenter = screenModule(() => import('./action.tsx').then((m) => m.ActionCenter))
 const Visibility = screenModule(() => import('./visibility.tsx').then((m) => m.Visibility))
+const VisibilityChecker = screenModule(() =>
+  import('./visibility-checker.tsx').then((m) => m.VisibilityChecker),
+)
 const Backlinks = screenModule(() => import('./backlinks.tsx').then((m) => m.Backlinks))
 const Knowledge = screenModule(() => import('./knowledge.tsx').then((m) => m.Knowledge))
 const Content = screenModule(() => import('./content.tsx').then((m) => m.Content))
@@ -163,6 +215,8 @@ function Screen({ path, t, automation }: { path: Route; t: Shell['t']; automatio
     case '/ki/explorer':
     case '/ki/tracking':
       return <Visibility t={t} />
+    case '/ki/checker':
+      return <VisibilityChecker t={t} />
     case '/keywords':
     case '/datenbank':
     case '/keyword':
@@ -189,6 +243,44 @@ function Screen({ path, t, automation }: { path: Route; t: Shell['t']; automatio
   }
 }
 
+function personalDestination(data: Dashboard, candidate: Route | undefined) {
+  const initial = !candidate || candidate === '/' ? '/dashboard' : candidate
+  const organizations =
+    data.directory?.organizations.filter((o) => o.scope !== 'none' || o.billing) ?? []
+  const first = organizations[0]
+  const landing = !data.sites.length && initial === '/dashboard' && first
+  const path: Route = landing
+    ? first.level === 'customer'
+      ? '/org/berichte'
+      : first.scope === 'none' && first.billing
+        ? '/org/guthaben'
+        : '/org'
+    : initial
+  return { path, organizations, first }
+}
+
+function workspaceSelection(
+  data: Dashboard,
+  search: Search,
+  destination: ReturnType<typeof personalDestination>,
+) {
+  const { path, organizations, first } = destination
+  const key = 'cf.site.' + data.identity.subject
+  const isOrg = path === '/org' || path.startsWith('/org/')
+  const direct = path !== '/dashboard' && path !== '/organisation' && path !== '/tools'
+  const requested = direct ? search.site : undefined
+  const recent = (field: string) => sessionStorage.getItem(field) ?? localStorage.getItem(field)
+  const target = isOrg || path === '/organisation' ? search.org : undefined
+  const available =
+    target === undefined ? data.sites : data.sites.filter((s) => s.organizationId === target)
+  const last = target ? (recent(key + '.' + target) ?? recent(key)) : recent(key)
+  const active = available.find((s) => s.workspaceId === (requested ?? last))
+  const chosen = active ?? available[0]
+  const org = isOrg ? (target ?? chosen?.organizationId ?? first?.organizationId) : target
+  const organization = isOrg ? organizations.find((o) => o.organizationId === org) : undefined
+  return { key, isOrg, direct, requested, active, chosen, org, organization }
+}
+
 function Personal({
   shell,
   data,
@@ -202,6 +294,7 @@ function Personal({
 }) {
   const { t } = shell
   const location = useLocation()
+  usePreloadScreens()
   // The version changes whenever a number table or a slug lookup arrives.
   const addresses = useSyncExternalStore(
     (listener) => addressStore.subscribe(listener),
@@ -217,18 +310,8 @@ function Personal({
     [location.pathname, location.searchStr, book],
   )
   const candidate = reading.state?.route
-  const initial = !candidate || candidate === '/' ? '/dashboard' : candidate
-  const organizations =
-    data.directory?.organizations.filter((o) => o.scope !== 'none' || o.billing) ?? []
-  const first = organizations[0]
-  const landing = !data.sites.length && initial === '/dashboard' && first
-  const path: Route = landing
-    ? first.level === 'customer'
-      ? '/org/berichte'
-      : first.scope === 'none' && first.billing
-        ? '/org/guthaben'
-        : '/org'
-    : initial
+  const destination = personalDestination(data, candidate)
+  const { path } = destination
   const address = reading.state?.search
   // An address of an older version reads as the nearest of the six steps.
   const search = useMemo(() => pageSearch(address ?? {}), [address])
@@ -270,20 +353,12 @@ function Personal({
       })
     return address.href
   }
-  const key = 'cf.site.' + data.identity.subject
-  const isOrg = path === '/org' || path.startsWith('/org/')
-  const direct = path !== '/dashboard' && path !== '/organisation' && path !== '/tools'
-  const requested = direct ? search.site : undefined
-  const recent = (field: string) => sessionStorage.getItem(field) ?? localStorage.getItem(field)
-  const target = isOrg || path === '/organisation' ? search.org : undefined
-  const available =
-    target === undefined ? data.sites : data.sites.filter((s) => s.organizationId === target)
-  const last = target ? (recent(key + '.' + target) ?? recent(key)) : recent(key)
+  const { key, isOrg, direct, requested, active, chosen, org, organization } = workspaceSelection(
+    data,
+    search,
+    destination,
+  )
   const [filter, setFilter] = useState({ scope: '', value: '' })
-  const active = available.find((s) => s.workspaceId === (requested ?? last))
-  const chosen = active ?? available[0]
-  const org = isOrg ? (target ?? chosen?.organizationId ?? first?.organizationId) : target
-  const organization = isOrg ? organizations.find((o) => o.organizationId === org) : undefined
   const creating = path === '/organisation/neu'
   const standalone =
     (path === '/tools' && !!data.directory?.tools?.length) ||
@@ -299,16 +374,20 @@ function Personal({
       target || direct ? website?.workspaceId : '',
       target || direct ? website?.accessRevision : '',
     ].join('/')
-  const feature = optionalPages[path]
   const loading = !reading.state && (reading.missing.length > 0 || !!reading.moved)
-  const forbidden =
-    !candidate ||
-    Boolean(direct && requested !== undefined && !active) ||
-    (!chosen && !standalone) ||
-    Boolean(isOrg && data.directory && !organization) ||
-    (path === '/betreiber' && !data.directory?.operator) ||
-    (creating && !data.directory?.canCreate) ||
-    Boolean(feature && !chosen?.modules?.includes(feature))
+  function forbiddenRoute() {
+    const feature = optionalPages[path]
+    return (
+      !candidate ||
+      Boolean(direct && requested !== undefined && !active) ||
+      (!chosen && !standalone) ||
+      Boolean(isOrg && data.directory && !organization) ||
+      (path === '/betreiber' && !data.directory?.operator) ||
+      (creating && !data.directory?.canCreate) ||
+      Boolean(feature && !chosen?.modules?.includes(feature))
+    )
+  }
+  const forbidden = forbiddenRoute()
   useEffect(() => {
     if (reading.missing.length) load(data, reading.missing).catch(feed.fail)
   }, [reading.missing, data])
@@ -386,7 +465,7 @@ function Personal({
     generation,
     connected,
     openSite,
-    sample: capabilities.data?.sample ?? false,
+    demo: capabilities.data?.demo ?? false,
     href,
   }
   const screen = (
@@ -421,7 +500,8 @@ function Personal({
         <AccountLayout>{screen}</AccountLayout>
       </SessionContext.Provider>
     )
-  if (!chosen || forbidden) {
+  if (!chosen || forbidden) return unavailable()
+  function unavailable() {
     const empty = !data.sites.length
     return (
       <main className="entry" id="main" tabIndex={-1}>
@@ -459,7 +539,7 @@ function Personal({
               </Suspense>
             </SessionContext.Provider>
           )}
-          {empty && data.directory?.operator && capabilities.data && !capabilities.data.sample && (
+          {empty && data.directory?.operator && capabilities.data && !capabilities.data.demo && (
             <SessionContext.Provider value={common}>
               <Suspense fallback={<Loading label={t('loading')} />}>
                 <Instance t={t} />

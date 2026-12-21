@@ -74,7 +74,7 @@ await test('personal profile, security, language and theme work across two indep
       await click('Speichern')
       await submitted
       // Readable paths load a new document on goto, so leave and return inside the app.
-      await page.getByRole('button', { name: 'Crawl Foundry', exact: true }).click()
+      await page.getByRole('link', { name: 'Crawl Foundry', exact: true }).click()
       await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
       assert.equal(new URL(page.url()).pathname, '/')
       // Browser history returns without a new document as well.

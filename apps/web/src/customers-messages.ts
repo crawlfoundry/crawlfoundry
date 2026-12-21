@@ -22,7 +22,6 @@ export const customerMessages = {
 
   cuStable: ['Stabil', 'Stable'],
   cuEvery: ['Alle', 'All'],
-  cuOwn: ['Meine', 'Mine'],
   cuFilters: ['Filter', 'Filters'],
   cuNative: ['Gespeicherter Zeitraum', 'Saved period'],
   cuUp: ['Wächst', 'Growing'],

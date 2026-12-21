@@ -3,10 +3,11 @@ import { test } from 'node:test'
 import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import { Library } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
+import { exampleRates } from '../keyword-orders.ts'
 import { product } from './product.ts'
 
 await test('choosing terms from a foreign snapshot never copies its positions or starts a purchase', async () => {
-  await using p = await product()
+  await using p = await product({ keywordRates: exampleRates() })
   const { site, page, click, accept, dialog, screens, visible } = p
   const owner = await featureClient(site, 'owner')
   const id = crypto.randomUUID()
@@ -56,7 +57,9 @@ await test('choosing terms from a foreign snapshot never copies its positions or
   page.on('request', (req) => {
     if (
       req.method() === 'POST' &&
-      /\/keywords\/(import|modify|readings|quotes|orders|campaigns)\b/.test(req.url())
+      /\/(?:keywords\/(?:import|modify|readings|quotes|orders|campaigns)|documents\/(?:quote-market|buy-market)|rankings\/measure\/quotes)\b/.test(
+        req.url(),
+      )
     )
       writes.push(new URL(req.url()).pathname.split('/').at(-1) ?? '')
   })
@@ -66,8 +69,19 @@ await test('choosing terms from a foreign snapshot never copies its positions or
     site.fixture.a +
     '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=180&ansicht=daten&marketDoc=' +
     id
-  await page.goto(start)
   const table = page.getByRole('table', { name: 'Rankings', exact: true })
+  // A pinned document outside the selected market must not leak its rows.
+  await page.goto(start.replace('kwLocation=Wien', 'kwLocation=Graz'))
+  await page
+    .getByText(
+      'Der Messstand ist für diese Domain, den gewählten Markt oder den Zeitraum nicht verfügbar.',
+      { exact: true },
+    )
+    .filter({ visible: true })
+    .waitFor()
+  assert.equal(await table.count(), 0)
+  assert.equal(await page.getByText('Tulpen', { exact: true }).count(), 0)
+  await page.goto(start)
   const choose = (phrase: string) => table.getByRole('checkbox', { name: phrase + ' auswählen' })
   await table
     .getByRole('row', { name: /Dahlien/ })
@@ -133,6 +147,7 @@ await test('choosing terms from a foreign snapshot never copies its positions or
   assert.equal(params.get('device'), 'mobile')
   assert.equal(params.get('view'), 'keywords')
   assert.equal(params.get('period'), '180')
+  assert.equal(params.get('range'), '6m')
   assert.equal(params.get('marketDoc'), null)
   assert.equal(page.url().includes('Tulpen'), false)
   const tracked = await library()

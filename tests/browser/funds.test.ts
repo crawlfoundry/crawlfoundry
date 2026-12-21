@@ -23,7 +23,17 @@ await test('organization usage, balance, keyboard details and filtered local CSV
   const header = page.locator('header .header-funds')
   await header.waitFor()
   assert.doesNotMatch(await header.innerText(), /€/)
-  assert.doesNotMatch(await main.innerText(), /€|Aufladen|Kaufen/)
+  // Without billing there is no balance to buy. Spending limits still read in euros,
+  // because paid providers cost money either way.
+  assert.doesNotMatch(await main.innerText(), /Aufladen|Kaufen/)
+  assert.doesNotMatch(
+    await main.evaluate((el) => {
+      const copy = el.cloneNode(true) as HTMLElement
+      copy.querySelectorAll('.funds-limits').forEach((limits) => limits.remove())
+      return copy.textContent ?? ''
+    }),
+    /€/,
+  )
   assert.equal(await csv.count(), 0)
   await startAudit(site.db, owner, b, randomUUID(), standard)
   await page.reload()
@@ -40,7 +50,7 @@ await test('organization usage, balance, keyboard details and filtered local CSV
   await visible('Verbrauchsgrenzen')
   assert.match(await main.innerText(), /9,00\s*€/)
   await header.filter({ hasText: /9,00\s*€/ }).waitFor()
-  await page.getByRole('button', { name: /Verfügbar 9,00\s*€/ }).waitFor()
+  await page.getByRole('link', { name: /Verfügbar 9,00\s*€/ }).waitFor()
   assert.equal(await history.locator('tbody tr').count(), 2)
   await history.getByRole('combobox', { name: 'Buchungsart' }).selectOption('capture')
   await visible('Keine passenden Einträge')
@@ -53,7 +63,7 @@ await test('organization usage, balance, keyboard details and filtered local CSV
     await page.setViewportSize({ width, height: 900 })
     await verifyLayout(page, 'organization funds ' + width)
     assert.ok(await header.isVisible())
-    await page.getByRole('button', { name: /Verfügbar 9,00\s*€/ }).waitFor()
+    await page.getByRole('link', { name: /Verfügbar 9,00\s*€/ }).waitFor()
     assert.equal(await header.locator('strong').isVisible(), width > 1008)
     if (width === 1440 || width === 375) await accessibility(page)
   }

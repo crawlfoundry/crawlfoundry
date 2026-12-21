@@ -1,0 +1,680 @@
+/* Audit pages, page detail and internal links (ax-*). */
+.ax-toolbar,
+.ax-filters {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.ax-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 8px;
+}
+.ax-explorer .ax-figures {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin: 0 16px;
+}
+@container audit (max-width:900px) {
+  .ax-explorer .ax-figures {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container audit (max-width:460px) {
+  .ax-explorer .ax-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* Figures are buttons, so they need the button selector to win over .btn. */
+:is(.btn, div).ax-figure {
+  --tone: var(--fg);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-content: start;
+  justify-items: stretch;
+  min-height: 0;
+  padding: 9px 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+  font-weight: 450;
+}
+:is(.btn, div).ax-figure.teal {
+  --tone: var(--viz-good-text);
+}
+:is(.btn, div).ax-figure.amber {
+  --tone: var(--viz-warn-text);
+}
+:is(.btn, div).ax-figure.red {
+  --tone: var(--viz-bad-text);
+}
+:is(.btn, div).ax-figure.blue {
+  --tone: var(--viz-info-text);
+}
+:is(.btn, div).ax-figure strong {
+  font-size: 20px;
+  font-weight: 620;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+:is(.btn, div).ax-figure > span {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.btn, div).ax-figure .ax-share {
+  margin-top: 6px;
+}
+:is(.btn, div).ax-figure[aria-pressed='true'],
+:is(.btn, div).ax-figure.active {
+  background: var(--surface);
+  color: inherit;
+  box-shadow: inset 0 0 0 1px var(--tone);
+  border-color: var(--tone);
+}
+:is(.btn, div).ax-figure:disabled {
+  opacity: 0.55;
+}
+.ax-share,
+.ax-bar {
+  width: 100%;
+  height: 4px;
+  color: var(--tone, var(--viz-source-audit));
+}
+.ax-bar {
+  height: 6px;
+}
+.ax-bar.teal {
+  color: var(--viz-good);
+}
+.ax-share rect,
+.ax-bar rect {
+  fill: currentColor;
+}
+.ax-share rect.ax-share-track,
+.ax-bar rect.ax-share-track {
+  fill: var(--line);
+}
+/* Room for the change badge and sparkline, so figures do not grow once they load. */
+.ax-kpi-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 30px;
+}
+.ax-page {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ax-page > .sub,
+.ax-page > .audit-url {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.ax-page > .sub {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.audit-table .ax-page > .btn.link.audit-url {
+  min-height: 0;
+  justify-content: flex-start;
+}
+/* Data tables: the first column takes the room, every other column fits its
+   content without breaking inside a word. Wide sets scroll as a last resort. */
+.ax-fit {
+  overflow-x: auto;
+}
+.ax-fit table {
+  table-layout: auto;
+}
+.ax-fit tr > th,
+.ax-fit tr > td {
+  width: 1%;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.ax-fit tr > :first-child {
+  width: 100%;
+  max-width: 0;
+  min-width: 16rem;
+}
+.ax-fit .badge {
+  white-space: nowrap;
+}
+.ax-fit .toolbar,
+.ax-fit .ax-figures {
+  white-space: normal;
+}
+.ax-warn {
+  color: var(--viz-warn-text);
+  border-color: var(--viz-warn);
+}
+.ax-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.35rem 1rem;
+}
+.ax-empty {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.75rem 0;
+}
+
+/* Directory tree */
+.ax-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ax-tree-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 2.4fr) minmax(5rem, 1fr) repeat(4, minmax(4rem, 0.5fr));
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0.5rem;
+  border-top: 1px solid var(--line);
+}
+.ax-tree-head {
+  color: var(--sub);
+  font-size: 0.8rem;
+  border-top: 0;
+}
+.ax-tree-row .number {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.ax-tree-name {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.ax-tree-row[data-level='1'] .ax-tree-name {
+  padding-left: 1.25rem;
+}
+.ax-tree-row[data-level='2'] .ax-tree-name {
+  padding-left: 2.5rem;
+}
+.ax-tree-row[data-level='3'] .ax-tree-name {
+  padding-left: 3.75rem;
+}
+.ax-tree-row[data-level='4'] .ax-tree-name {
+  padding-left: 5rem;
+}
+.ax-tree-row[data-level='5'] .ax-tree-name,
+.ax-tree-row[data-level='6'] .ax-tree-name,
+.ax-tree-row[data-level='7'] .ax-tree-name,
+.ax-tree-row[data-level='8'] .ax-tree-name {
+  padding-left: 6.25rem;
+}
+.ax-tree-leaf,
+.ax-tree-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  color: var(--sub);
+}
+.ax-tree-status {
+  padding: 0.5rem;
+}
+
+/* Page detail */
+.ax-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.ax-page-figures {
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+}
+.ax-overview {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr);
+  gap: var(--gap, 1rem);
+  align-items: start;
+}
+.ax-severity {
+  display: grid;
+  gap: 0.5rem;
+}
+.ax-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.ax-check {
+  --tone: var(--viz-good);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.ax-check.amber {
+  --tone: var(--viz-warn);
+}
+.ax-check.red {
+  --tone: var(--viz-bad);
+}
+.ax-check.blue {
+  --tone: var(--viz-info);
+}
+.ax-check summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.1rem 0.5rem;
+  cursor: pointer;
+}
+.ax-check summary .sub {
+  grid-column: 2;
+  font-size: 0.8rem;
+}
+.ax-check ul {
+  list-style: none;
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0 14px 10px 32px;
+}
+.ax-check li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.ax-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: 0.4rem;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+/* Internal links */
+.ax-focus {
+  display: grid;
+  gap: var(--gap, 1rem);
+  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr));
+}
+.ax-focus-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+}
+.ax-focus-head .actions {
+  margin-left: auto;
+  display: flex;
+  gap: 0.5rem;
+}
+.ax-inline-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin: 0;
+}
+.ax-inline-facts div {
+  display: grid;
+  gap: 0.1rem;
+}
+.ax-inline-facts dt {
+  color: var(--sub);
+  font-size: 0.75rem;
+}
+.ax-inline-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ax-graph summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+}
+.ax-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: var(--gap, 1rem);
+  align-items: stretch;
+}
+.ax-list ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 8px;
+}
+.ax-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.35rem 0;
+  border-top: 1px solid var(--line);
+}
+.ax-list-value {
+  display: grid;
+  grid-template-columns: 5rem auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.ax-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+.ax-chart {
+  --tone: var(--viz-good);
+  margin: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.ax-chart.amber {
+  --tone: var(--viz-warn);
+}
+.ax-chart.red {
+  --tone: var(--viz-bad);
+}
+.ax-chart.blue {
+  --tone: var(--viz-info);
+}
+.ax-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  color: var(--sub);
+  font-size: 0.8rem;
+}
+.ax-chart figcaption strong {
+  color: var(--fg);
+}
+.ax-chart svg {
+  width: 100%;
+  height: 4.5rem;
+}
+.ax-chart .ax-area {
+  fill: var(--tone);
+  opacity: 0.12;
+}
+.ax-chart .ax-line {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+}
+.ax-chart .ax-axis {
+  stroke: var(--line);
+}
+.ax-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+}
+
+@media (max-width: 48rem) {
+  .ax-overview {
+    grid-template-columns: 1fr;
+  }
+  .ax-tree-row {
+    grid-template-columns: minmax(8rem, 1fr) repeat(2, auto);
+  }
+  .ax-tree-row > :nth-child(2),
+  .ax-tree-row > :nth-child(5),
+  .ax-tree-row > :nth-child(6) {
+    display: none;
+  }
+}
+
+/* Key figures of one page as one connected strip. */
+.ax-figures.ax-page-figures {
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.ax-page-figures :is(.btn, div).ax-figure {
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 16px;
+  min-height: 70px;
+  align-content: center;
+}
+.ax-page-figures :is(.btn, div).ax-figure strong {
+  font-size: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ax-page-figures :is(.btn, div).ax-figure.red strong,
+.ax-page-figures :is(.btn, div).ax-figure.amber strong {
+  color: var(--tone);
+}
+.ax-page-figures :is(.btn, div).ax-figure > span {
+  font-size: 11.5px;
+  font-weight: 560;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Check groups: dot, title and summary, chevron on the right. */
+.ax-overview > .panel {
+  height: 100%;
+}
+.ax-overview .ax-severity,
+.ax-overview .ax-checks {
+  padding: 12px 16px 16px;
+}
+.ax-check {
+  padding: 0;
+  border-left-width: 1px;
+}
+.ax-check > summary {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 3px;
+  align-items: center;
+  min-height: 0;
+  padding: 12px 14px;
+  font-weight: 450;
+}
+.ax-check > summary::before {
+  display: none;
+}
+.ax-check > summary::after {
+  content: '';
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  width: 6px;
+  height: 6px;
+  border: solid var(--sub);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 4px;
+}
+.ax-check[open] > summary::after {
+  transform: rotate(-135deg);
+  margin-bottom: 0;
+}
+.ax-check > summary .ax-dot {
+  margin: 0;
+  background: var(--tone);
+}
+.ax-check > summary strong {
+  font-size: 13.5px;
+  overflow-wrap: normal;
+}
+.ax-check > summary .sub {
+  grid-column: 2;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ax-check > .btn.link {
+  margin: 0 14px 10px 32px;
+  min-height: 0;
+}
+.ax-page-figures :is(.btn, div).ax-figure strong.ax-word {
+  font-size: 16px;
+  line-height: 1.6;
+}
+.ax-clip {
+  display: inline-block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Performance: one quiet line for period and freshness, then figures. */
+.ap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+  min-height: 32px;
+}
+.ap-meta-end {
+  margin-left: auto;
+}
+.ap-meta-end .btn.link {
+  min-height: 0;
+  font-size: 13px;
+}
+.ap-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 16px 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.ap-figures > div {
+  --tone: var(--fg);
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border-right: 1px solid var(--line);
+}
+.ap-figures > div:last-child {
+  border-right: 0;
+}
+.ap-figures > .amber {
+  --tone: var(--viz-warn-text);
+}
+.ap-figures dt {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ap-figures dd {
+  color: var(--tone);
+  font-size: 20px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+@container audit (max-width:560px) {
+  .ap-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ap-split {
+  display: inline-flex;
+  width: 10rem;
+  height: 8px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ap-split > span {
+  flex-basis: 0;
+}
+.ap-split > .good {
+  background: var(--viz-good);
+}
+.ap-split > .medium {
+  background: var(--viz-warn);
+}
+.ap-split > .poor {
+  background: var(--viz-bad);
+}
+.ax-fit .audit-flags {
+  flex-wrap: nowrap;
+}
+.ax-all-links tr > :first-child,
+.ax-all-links tr > :nth-child(3) {
+  width: 50%;
+  max-width: 0;
+  min-width: 12rem;
+}
+.ax-all-links tr > :nth-child(2) {
+  padding-inline: 0;
+  color: var(--sub);
+}
+.ax-list > .ax-empty,
+.ax-list > .btn.link {
+  margin: 0 16px 10px;
+}
+.ax-list li:first-child {
+  border-top: 0;
+}
+.ax-list .ax-page {
+  min-width: 0;
+}
+.panel.audit-anchors {
+  border-top: 1px solid var(--line);
+}
+.audit-anchors table td,
+.audit-anchors table th {
+  height: 34px;
+}
+.audit-anchors tbody th {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 0;
+}
+.audit-anchors tr > :first-child {
+  padding-left: 16px;
+}
+.audit-anchors tr > :last-child {
+  padding-right: 16px;
+}
+.ax-tree-panel .ax-figures {
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  margin: 0 16px;
+}
+.ax-tree-panel .ax-tree {
+  margin: 4px 16px 12px;
+}
+.ax-tree.no-errors .ax-tree-row {
+  grid-template-columns: minmax(12rem, 2.4fr) minmax(5rem, 1fr) repeat(3, minmax(4rem, 0.5fr));
+}
+.ax-tree-row .btn.link.number {
+  justify-content: flex-end;
+  min-height: 0;
+}
+.ax-tree-name .btn.link {
+  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  justify-content: flex-start;
+}
+/* Narrow screens keep the URL, status and findings and drop secondary columns first. */
+@container audit (max-width:800px) {
+  .ax-fit .wide-cell {
+    display: none;
+  }
+}

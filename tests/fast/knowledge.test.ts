@@ -1,7 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { Stored, Note, DocumentInfo, documentPage } from '@crawlfoundry/contracts/documents'
+import {
+  Stored,
+  Note,
+  DocumentInfo,
+  KnowledgePage,
+  KnowledgeSelection,
+  documentPage,
+} from '@crawlfoundry/contracts/documents'
 import { noteTags, profileTitle, readKnowledgeFile } from '../../apps/web/src/knowledge-data.ts'
 
 import {
@@ -13,7 +20,8 @@ import {
   filterKey,
   matches,
   readFilters,
-  sources,
+  selectedEntries,
+  sourceKey,
   status,
 } from '../../apps/web/src/knowledge-index.ts'
 
@@ -110,18 +118,17 @@ await test('only reviewed knowledge within inclusive UTC dates is available for 
   assert.equal(available({ ...entry, kind: 'profile', note: undefined }, '2026-03-12'), true)
 })
 
-await test('source grouping isolates scopes and preserves exact source paths, metadata searches stay local', () => {
+await test('source keys isolate scopes, preserve exact paths and keep filter text out of navigation', () => {
   const make = (delta: Partial<Note>) =>
     DocumentInfo.parse({ ...entry, id: randomUUID(), note: { ...entry.note, ...delta } })
   const competitor = make({ chamber: 'competitor' })
   const rows = [entry, make({}), competitor, make({ origin: '/Kontakt' }), make({ origin: null })]
-  const groups = sources(rows)
-  assert.equal(groups.length, 4)
-  assert.deepEqual(
-    groups.map((g) => g.entries.length),
-    [2, 1, 1, 1],
+  const keys = rows.map((row) =>
+    sourceKey({ kind: 'note', chamber: chamber(row), origin: row.note?.origin ?? null }),
   )
-  assert.equal(groups[1]?.entries[0]?.id, competitor.id)
+  assert.equal(new Set(keys).size, 4)
+  assert.equal(keys[0], keys[1])
+  assert.notEqual(keys[0], keys[2])
   const filters = readFilters('fact.client.ready')
   assert.equal(filterKey(filters), 'fact.client.ready')
   assert.equal(filterKey(readFilters('private.untrusted.invalid')), undefined)
@@ -155,6 +162,10 @@ await test('metadata pagination rejects changing, duplicate, incomplete or forei
   await assert.rejects(collectNotes(workspaceId, () => page(1), 1, true))
   await assert.rejects(collectNotes(workspaceId, () => page(2), 1, true))
   await assert.rejects(
+    collectNotes(workspaceId, async (n) => ({ ...(await page(n)), revision: n }), 1, true),
+    { code: 'conflict' },
+  )
+  await assert.rejects(
     collectNotes(workspaceId, async (n) => ({ ...(await page(n)), total: rows.length + n }), 1, true),
   )
   await assert.rejects(
@@ -169,6 +180,73 @@ await test('metadata pagination rejects changing, duplicate, incomplete or forei
       1,
       true,
     ),
+  )
+})
+
+await test('a brief never exposes partial results, mixed revisions or a draft on the wire', async () => {
+  const rows = Array.from({ length: documentPage + 1 }, () =>
+    DocumentInfo.parse({ ...entry, id: randomUUID(), note: { origin: '/shop', reviewed: true } }),
+  )
+  const page = (query: KnowledgeSelection, revision = 1) =>
+    KnowledgePage.parse({
+      workspaceId,
+      revision,
+      entries: query.entries.map(({ id }) => ({
+        ...entry,
+        id,
+        body: { kind: 'note', origin: '/shop', tags: [], reviewed: true, content: 'Private' },
+      })),
+    })
+  const seen: KnowledgeSelection[] = []
+  const signal = new AbortController().signal
+  const result = await selectedEntries(
+    workspaceId,
+    rows,
+    (query) => {
+      seen.push(KnowledgeSelection.parse(query))
+      return Promise.resolve(page(query))
+    },
+    signal,
+  )
+  assert.deepEqual(
+    seen.map((q) => q.entries.length),
+    [documentPage, 1],
+  )
+  assert.deepEqual(
+    seen.map((q) => q.revision),
+    [undefined, 1],
+  )
+  assert.deepEqual(
+    result.map((row) => row.id),
+    rows.map((row) => row.id),
+  )
+  assert.doesNotMatch(JSON.stringify(seen), /Private|Standorte|shop|content|reviewed/)
+  await assert.rejects(
+    selectedEntries(workspaceId, rows, (q) => Promise.resolve(page(q, q.entries.length)), signal),
+    { code: 'conflict' },
+  )
+  await assert.rejects(
+    selectedEntries(
+      workspaceId,
+      rows,
+      (q) =>
+        q.entries.length === 1 ? Promise.reject(new Error('forbidden')) : Promise.resolve(page(q)),
+      signal,
+    ),
+    { message: 'forbidden' },
+  )
+  const cancelled = new AbortController()
+  await assert.rejects(
+    selectedEntries(
+      workspaceId,
+      rows,
+      (q) => {
+        cancelled.abort()
+        return Promise.resolve(page(q))
+      },
+      cancelled.signal,
+    ),
+    { name: 'AbortError' },
   )
 })
 

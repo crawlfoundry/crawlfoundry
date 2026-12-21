@@ -1,5 +1,6 @@
 import {
   createPublicKey,
+  createPrivateKey,
   generateKeyPairSync,
   randomUUID,
   sign,
@@ -11,6 +12,7 @@ import type { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import {
   Challenge,
+  type ConnectOverview,
   type ConnectAction,
   type ConnectResult,
   ConnectEnvelope,
@@ -25,17 +27,23 @@ import {
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { connect, organizations, type Database, type Principal } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { ProviderError } from './fault.ts'
 import { basis } from './keyword-quote.ts'
 import { ceilingCents } from './pricing.ts'
-import { providerHttp, ProviderResponse, result as checkedResponse } from './providers/provider-http.ts'
+import {
+  providerHttp,
+  ProviderResponse,
+  result as checkedResponse,
+  type Transport,
+} from './providers/provider-http.ts'
 
 const key = ConnectEnvelope.shape.key
 const signature = SignedReply.shape.signature
-const bytes = (value: unknown) => Buffer.from(JSON.stringify(['connect-test/v1', value]))
-function signed(privateKey: KeyObject, data: unknown) {
-  return sign(null, bytes(data), privateKey).toString('base64url')
+const bytes = (value: unknown, context: string) => Buffer.from(JSON.stringify([context, value]))
+function signed(privateKey: KeyObject, data: unknown, context: string) {
+  return sign(null, bytes(data, context), privateKey).toString('base64url')
 }
-function check(encoded: string, data: unknown, proof: string) {
+function check(encoded: string, data: unknown, proof: string, context: string) {
   const pub = createPublicKey({
     key: Buffer.from(key.parse(encoded), 'base64url'),
     type: 'spki',
@@ -43,14 +51,22 @@ function check(encoded: string, data: unknown, proof: string) {
   })
   if (
     pub.asymmetricKeyType !== 'ed25519' ||
-    !verify(null, bytes(data), pub, Buffer.from(signature.parse(proof), 'base64url'))
+    !verify(null, bytes(data, context), pub, Buffer.from(signature.parse(proof), 'base64url'))
   )
     throw new Fault('forbidden')
 }
-function keys() {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+const testContext = 'connect-test/v1'
+function fingerprint(encoded: string, context: string) {
+  return digest(context === testContext ? encoded : JSON.stringify([context, encoded]))
+}
+export function connectIdentity(secret?: string, context = testContext) {
+  const privateKey = secret
+    ? createPrivateKey({ key: Buffer.from(secret, 'base64url'), format: 'der', type: 'pkcs8' })
+    : generateKeyPairSync('ed25519').privateKey
+  if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('Invalid Connect key')
+  const publicKey = createPublicKey(privateKey)
   const encoded = publicKey.export({ format: 'der', type: 'spki' }).toString('base64url')
-  return { privateKey, encoded, keyHash: digest(encoded) }
+  return { privateKey, encoded, keyHash: fingerprint(encoded, context) }
 }
 function testCard(accountId: string) {
   return RateCard.parse({
@@ -69,18 +85,127 @@ function testCard(accountId: string) {
   })
 }
 
-// Keys exist only in the two disposable processes. Never accept a URL,
-// a supplier credential or a payer from the requesting browser or worker.
 export function connectTestClient(origin: string, pinnedServerKey: string) {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) || new URL(origin).origin !== origin)
     throw new Error('Expected the local test relay')
+  return connectPeer({
+    origin,
+    pinnedServerKey,
+    transport: providerHttp(origin, 8000, false),
+    identity: connectIdentity(),
+    installation: randomUUID(),
+    rates: testCard(randomUUID()),
+    context: testContext,
+  })
+}
+
+type Identity = ReturnType<typeof connectIdentity>
+type Protocol = {
+  identity: Identity
+  context: string
+  organizationId?: string
+  priceVersion?: number
+  permit?: { reference: string; validUntil: number; accountHash?: string }
+}
+const live = new WeakSet<ConnectClient>()
+type Access = { deadline: number; online: boolean; valid: () => boolean } | undefined
+// Only the original frozen card can reach its pinned peer. Stored or copied
+// rate cards cannot activate a supplier channel.
+const readers = new WeakMap<RateCard, () => Promise<Access>>()
+export function connectKeywordAccess(card: RateCard) {
+  return readers.get(card)
+}
+
+function keywordRights(request: () => Promise<ConnectReply>) {
+  let pending: Promise<Access> | undefined
+  let offline: Access
+  let generation = 0
+  function invalidate(): undefined {
+    generation++
+    offline = undefined
+  }
+  async function refresh(): Promise<Access> {
+    const current = generation
+    const start = Date.now()
+    const monotonic = performance.now()
+    function access(deadline: number, online: boolean) {
+      return {
+        deadline,
+        online,
+        valid: () =>
+          current === generation &&
+          deadline > Date.now() &&
+          performance.now() - monotonic < deadline - start,
+      }
+    }
+    try {
+      const reply = await request()
+      if (current !== generation) return
+      offline = undefined
+      if (reply.kind !== 'keyword-access' || reply.validUntil === null) return invalidate()
+      // Do not extend rights by network latency, a slow local clock or a
+      // backwards clock adjustment during an outage.
+      const limit = (until: number) => Math.min(until, start + until - reply.checkedAt)
+      const deadline = limit(reply.validUntil)
+      const live = access(deadline, true)
+      if (!live.valid()) return invalidate()
+      if (reply.offlineUntil !== null) {
+        const end = Math.min(deadline, limit(reply.offlineUntil))
+        if (end > start) offline = access(end, false)
+      }
+      return live
+    } catch (error) {
+      // An HTTP response, schema failure or invalid signature is never a
+      // network outage. Forget previous rights instead of falling back.
+      if (
+        error instanceof ProviderError &&
+        !(error instanceof ProviderResponse) &&
+        error.issue === 'unavailable' &&
+        offline?.valid()
+      )
+        return offline
+      invalidate()
+      return undefined
+    }
+  }
+  return {
+    invalidate,
+    check: () =>
+      (pending ??= refresh().finally(() => {
+        pending = undefined
+      })),
+  }
+}
+export function liveConnectSource(peer: ConnectClient, rates: RateCard) {
+  return (
+    live.has(peer) &&
+    !rates.simulated &&
+    !rates.direct &&
+    rates.channel === 'connect' &&
+    rates.connectTest &&
+    rates.priceVersion > 1 &&
+    isDeepStrictEqual(rates, peer.rates)
+  )
+}
+
+export function connectPeer(
+  options: Protocol & {
+    origin: string
+    transport: Transport
+    pinnedServerKey: string
+    rates: RateCard
+    installation: string
+  },
+) {
+  const { origin, pinnedServerKey, context, transport, installation, rates, organizationId } = options
   key.parse(pinnedServerKey)
-  const transport = providerHttp(origin, 8000, false)
-  let identity = keys()
-  const id = randomUUID(),
-    installation = randomUUID()
-  const rates = testCard(id)
+  const simulated = context === testContext
+  const id = rates.accountId
+  let identity = options.identity
+  const authorization = simulated ? 'ConnectTest ' : 'Connect '
+  const rights = keywordRights(() => send({ action: 'keyword-access' }))
   async function send(call: ConnectCall, signal?: AbortSignal) {
+    if (call.action === 'revoke' || call.action === 'rotate') rights.invalidate()
     const request = RelayRequest.parse({
       grant: id,
       installation,
@@ -92,60 +217,108 @@ export function connectTestClient(origin: string, pinnedServerKey: string) {
     const result = await checkedResponse(
       transport,
       {
-        url: origin + '/api/v1/connect-test',
+        url: origin + (simulated ? '/api/v1/connect-test' : '/api/v1/connect'),
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          authorization: 'ConnectTest ' + signed(identity.privateKey, request),
+          authorization: authorization + signed(identity.privateKey, request, context),
         },
         body: JSON.stringify({ key: identity.encoded, request }),
       },
       SignedReply,
     ).catch((error: unknown) => {
+      if (call.action === 'keyword-access') throw error
+      rights.invalidate()
       throw new Fault(
         error instanceof ProviderResponse && error.status === 403 ? 'forbidden' : 'unavailable',
       )
     })
-    check(pinnedServerKey, [request.nonce, result.reply], result.signature)
+    try {
+      check(pinnedServerKey, [request.nonce, result.reply], result.signature, context)
+    } catch (error) {
+      rights.invalidate()
+      throw error
+    }
+    if (
+      result.reply.kind === 'revoked' ||
+      (result.reply.kind === 'keyword-access' && result.reply.validUntil === null) ||
+      (result.reply.kind === 'settled' && result.reply.values === null)
+    )
+      rights.invalidate()
     return result.reply
   }
-  function challenge() {
-    const issuedAt = Date.now()
+  // The disposable simulator has no mounted identity. Live challenges are
+  // issued by the database and survive a change of server process.
+  let testIssuedAt = 0
+  let recipient: OrganizationId | undefined
+  function challenge(team: OrganizationId, now = Date.now()) {
+    if (simulated && now >= testIssuedAt + 300_000) {
+      testIssuedAt = now
+      recipient = team
+    }
+    if (team !== (simulated ? recipient : organizationId)) throw new Fault('forbidden')
+    const issuedAt = simulated ? testIssuedAt : now
     return Challenge.parse({
       id,
       installation,
       keyHash: identity.keyHash,
-      service: 'keyword-metrics-test',
-      priceVersion: 1,
+      service: simulated ? 'keyword-metrics-test' : 'keyword-metrics',
+      priceVersion: rates.priceVersion,
       issuedAt,
       expiresAt: issuedAt + 86400000,
     })
   }
-  async function activate(terms: Consent) {
+  async function activate(terms: Consent, team: OrganizationId) {
+    if (team !== (simulated ? recipient : organizationId)) throw new Fault('forbidden')
     if (terms.id !== id || terms.installation !== installation || terms.keyHash !== identity.keyHash)
       throw new Fault('forbidden')
-    const reply = await send({ action: 'redeem', dailyLimit: terms.dailyLimit })
+    // Redemption is single-use. Check both timestamps before consuming the grant.
+    if (
+      (simulated && terms.issuedAt !== testIssuedAt) ||
+      terms.expiresAt !== terms.issuedAt + 86_400_000
+    )
+      throw new Fault('conflict')
+    const reply = await send({ action: 'redeem', terms })
     if (reply.kind !== 'approved' || !isDeepStrictEqual(reply.terms, terms)) throw new Fault('conflict')
     return reply.terms
   }
   async function rotate() {
-    const next = keys()
+    // Mounted credentials rotate by revocation and approval of a new grant.
+    if (!simulated) throw new Fault('forbidden')
+    const next = connectIdentity()
     const reply = await send({ action: 'rotate', next: next.keyHash })
     if (reply.kind !== 'approved' || reply.terms.keyHash !== next.keyHash || reply.terms.id !== id)
       throw new Fault('conflict')
     identity = next
     return reply.terms
   }
-  return { side: 'local' as const, id, rates, challenge, send, activate, rotate }
+  const peer = Object.freeze({
+    side: 'local' as const,
+    id,
+    rates: Object.freeze(rates),
+    challenge,
+    send,
+    activate,
+    rotate,
+    simulated,
+    organizationId,
+    permit: options.permit,
+    priceVersion: rates.priceVersion,
+  })
+  if (!simulated) {
+    live.add(peer)
+    readers.set(peer.rates, rights.check)
+  }
+  return peer
 }
-export type ConnectClient = ReturnType<typeof connectTestClient>
+export type ConnectClient = ReturnType<typeof connectPeer>
 
 // The example source receives search terms and market only. It has no
 // general HTTP transport and cannot select a destination or vendor account.
 export function connectTestCloud(
   measure: (input: Pick<MetricsRequest, 'market' | 'language' | 'phrases'>) => Promise<unknown>,
 ) {
-  const identity = keys()
+  const identity = connectIdentity()
   const rates = testCard(randomUUID())
   async function handle(db: Database, request: RelayRequest, keyHash: string) {
     const call = request.call
@@ -181,26 +354,124 @@ export function connectTestCloud(
     }
     return control({ action: 'status', operation: call.operation })
   }
+  return connectRelay({ identity, context: testContext }, handle)
+}
+
+export function connectRelay(
+  { identity, context, organizationId, priceVersion = 1, permit }: Protocol,
+  handle: (db: Database, request: RelayRequest, keyHash: string) => Promise<unknown>,
+  review?: (db: Database) => Promise<void>,
+) {
+  const simulated = context === testContext
+  const prefix = simulated ? 'ConnectTest ' : 'Connect '
   async function relay(db: Database, envelope: z.infer<typeof ConnectEnvelope>, authorization: string) {
     const { key, request } = envelope
-    if (!authorization.startsWith('ConnectTest ') || Math.abs(Date.now() - request.at) > 30000)
+    if (!authorization.startsWith(prefix) || Math.abs(Date.now() - request.at) > 30000)
       throw new Fault('forbidden')
     try {
-      check(key, request, authorization.slice(12))
+      check(key, request, authorization.slice(prefix.length), context)
     } catch {
       throw new Fault('forbidden')
     }
-    const reply = ConnectReply.parse(await handle(db, request, digest(key)).catch(connect.relayError))
-    return { reply, signature: signed(identity.privateKey, [request.nonce, reply]) }
+    const reply = ConnectReply.parse(
+      await handle(db, request, fingerprint(key, context)).catch(connect.relayError),
+    )
+    return { reply, signature: signed(identity.privateKey, [request.nonce, reply], context) }
   }
   return {
     side: 'cloud' as const,
+    simulated,
+    organizationId,
+    permit,
+    priceVersion,
     publicKey: identity.encoded,
     relay,
-    cleanup: (db: Database) => db.entry(connect.cleanup),
+    cleanup: async (db: Database) => {
+      await db.entry(connect.cleanup)
+      await review?.(db)
+    },
   }
 }
 export type ConnectTest = ConnectClient | ReturnType<typeof connectTestCloud>
+
+const disclosure: ConnectOverview['disclosure'] = {
+  recipient: 'crawl-foundry-cloud',
+  supplier: 'dataforseo',
+  purpose: 'national-keyword-metrics',
+  supplierInputs: ['phrases', 'market', 'language', 'taskTag'],
+  relayInputs: ['pairing', 'operation', 'priceVersion', 'maximumCents'],
+  relayCleanupAfterHours: 24,
+  financialRecords: 'retained',
+  supplierTerms: 'operator-review-required',
+}
+
+async function overview(
+  db: Database,
+  actor: Extract<Principal, { kind: 'session' }>,
+  team: OrganizationId,
+  profile: ConnectTest,
+  command: Extract<ConnectAction, { action: 'overview' }>,
+): Promise<ConnectOverview> {
+  const { permit, priceVersion, side, organizationId } = profile
+  const stamp = actor.expectedAccess
+  if (
+    !stamp ||
+    !permit ||
+    profile.simulated ||
+    db.serviceMode !== 'connect-' + side ||
+    (side === 'cloud' ? team !== organizationId : command.id !== undefined)
+  )
+    throw new Fault('forbidden')
+  const grant = side === 'local' ? profile.id : (command.id ?? null)
+  const scope = side === 'cloud' ? 'cloud' : team === organizationId ? 'operator' : 'allocation'
+  const read = async () => {
+    const view = await db.read(actor, (tx) =>
+      connect.overview(tx, team, stamp, grant, priceVersion, permit),
+    )
+    if (
+      !view ||
+      view.scope !== scope ||
+      view.organizationId !== team ||
+      (command.refreshBalance && !view.steps.includes('balance'))
+    )
+      throw new Fault('forbidden')
+    return view
+  }
+  let view = await read()
+  let cloudBalance: ConnectOverview['cloudBalance'] = null
+  if (command.refreshBalance) {
+    if (profile.side !== 'local' || scope !== 'operator') throw new Fault('forbidden')
+    const result = await profile.send({ action: 'balance-status' })
+    // Neither a session nor a local grant is pinned while waiting for the peer.
+    view = await read()
+    if (result.kind !== 'balance-status' || Math.abs(Date.now() - result.checkedAt) > 30_000)
+      throw new Fault('unavailable')
+    cloudBalance = { checkedAt: result.checkedAt, availableCents: result.availableCents }
+  }
+  return { ...view, kind: 'overview', service: 'keyword-metrics', disclosure, cloudBalance }
+}
+
+// Only local allocation commands target another organization. Neither
+// the target organization nor its spending limit travels to the relay.
+async function allocation(
+  db: Database,
+  actor: Extract<Principal, { kind: 'session' }>,
+  team: OrganizationId,
+  profile: ConnectTest,
+  command: Extract<ConnectAction, { action: 'allocate' | 'unassign' }>,
+) {
+  if (profile.side !== 'local' || profile.simulated || profile.id !== command.id || !command.confirmed)
+    throw new Fault('forbidden')
+  const dailyLimit = command.action === 'allocate' ? command.dailyLimit : null
+  await db.write(actor, async (tx) => {
+    const org = await organizations.info(tx, team)
+    if (!org || org.role !== 'owner' || org.accessRevision !== actor.expectedAccess)
+      throw new Fault('forbidden')
+    if (!(await connect.allocate(tx, team, org.accessRevision, org.revision, command.id, dailyLimit)))
+      throw new Fault('conflict')
+  })
+  return { id: command.id, organizationId: team, dailyLimit }
+}
 
 export async function connectAction(
   db: Database,
@@ -210,14 +481,26 @@ export async function connectAction(
   command: ConnectAction,
 ): Promise<ConnectResult> {
   if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
-  const manage = async (action: string, terms: Consent | { id: string }) => {
+  if (command.action === 'overview') return overview(db, actor, team, profile, command)
+  if (command.action === 'allocate' || command.action === 'unassign')
+    return allocation(db, actor, team, profile, command)
+  if (profile.organizationId && team !== profile.organizationId) throw new Fault('forbidden')
+  if (
+    'terms' in command &&
+    (command.terms.priceVersion !== profile.priceVersion ||
+      command.terms.service !== (profile.simulated ? 'keyword-metrics-test' : 'keyword-metrics'))
+  )
+    throw new Fault('conflict')
+  const manage = async (action: string, terms: Challenge | Consent | { id: string }) => {
     const ok = await db.write(actor, async (tx) => {
       const org = await organizations.info(tx, team)
       if (!org || org.role !== 'owner' || org.accessRevision !== actor.expectedAccess)
         throw new Fault('forbidden')
-      return connect.manage(tx, team, org.accessRevision, org.revision, profile.side, action, terms)
+      const approval = profile.permit ? { ...terms, permit: profile.permit } : terms
+      return connect.manage(tx, team, org.accessRevision, org.revision, profile.side, action, approval)
     })
-    if (!ok) throw new Fault('conflict')
+    if (!ok) throw new Fault(action === 'activate' ? 'forbidden' : 'conflict')
+    return ok
   }
   if (command.action === 'revoke') {
     if (profile.side === 'local' && command.id !== profile.id) throw new Fault('forbidden')
@@ -240,12 +523,15 @@ export async function connectAction(
     throw new Fault('forbidden')
   const { id } = profile
   if (command.action === 'begin') {
-    await manage('begin', { id })
-    return profile.challenge()
+    const issued = profile.simulated
+      ? await manage('begin', { id })
+      : await manage('issue', profile.challenge(team))
+    return profile.challenge(team, typeof issued === 'number' ? issued : undefined)
   }
   if (command.action === 'activate') {
-    await manage('begin', { id })
-    const terms = await profile.activate(command.terms)
+    if (profile.simulated) await manage('begin', { id })
+    else await manage('verify', command.terms)
+    const terms = await profile.activate(command.terms, team)
     await manage('activate', terms)
     return terms
   }

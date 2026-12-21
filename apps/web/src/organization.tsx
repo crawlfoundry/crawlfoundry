@@ -9,7 +9,7 @@ import {
   type OrgView,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Notice, PageTabs } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, PageHeader, PageTabs } from '@crawlfoundry/ui'
 import { PageContext, useSessionPage, type Route } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { ResultPanel } from './feature-state.tsx'
@@ -36,7 +36,9 @@ function Balance(page: OrganizationPage) {
     refetchInterval: 15000,
   })
   return (
-    <ResultPanel query={query}>{(funds) => <OrganizationFunds {...page} funds={funds} />}</ResultPanel>
+    <ResultPanel query={query} head={<PageHeader title={page.t('orgFunds')} />}>
+      {(funds) => <OrganizationFunds {...page} funds={funds} />}
+    </ResultPanel>
   )
 }
 
@@ -119,6 +121,17 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
       : path
   const selected = tabs.find((item) => item.id === requested)?.id
   const team = selected === '/org/team'
+  // The head every tab shows, so it stands while the tab loads. The balance
+  // names itself by its wallet once that arrived.
+  const headTitles: Record<OrgRoute, string> = {
+    '/org': o.name,
+    '/org/kunden': t('cuTitle'),
+    '/org/aktivitaet': t('orgActivity'),
+    '/org/team': t('tmTitle'),
+    '/org/guthaben': t('orgFunds'),
+    '/org/berichte': t('rpSharedTitle'),
+    '/org/einstellungen': t('orgHeading'),
+  }
   const session = data.identity.session
   const query = useQuery<OrgView | TeamView>({
     queryKey: ['directory', generation, org, o.accessRevision, team ? 'team' : 'view'],
@@ -133,6 +146,17 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   useEffect(() => {
     if (loaded && loaded.revision < o.revision) refetch().catch(feed.fail)
   }, [loaded, o.revision, refetch, feed])
+  // Reports belong to a website. Everyone but customers opens them there.
+  const reportSite =
+    path === '/org/berichte' && !customer
+      ? website?.site.organizationId === org
+        ? website.site
+        : data.sites.find((s) => s.organizationId === org)
+      : undefined
+  useEffect(() => {
+    if (reportSite) go('/berichte', { site: reportSite.workspaceId }, true)
+  }, [reportSite, go])
+  if (!selected && reportSite) return null
   if (!selected)
     return (
       <Notice
@@ -156,7 +180,7 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
             : undefined
         }
       >
-        <ResultPanel query={query}>
+        <ResultPanel query={query} head={<PageHeader title={headTitles[selected]} />}>
           {(view) => {
             if (
               view.organization.organizationId !== org ||

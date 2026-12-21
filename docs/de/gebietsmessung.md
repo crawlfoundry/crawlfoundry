@@ -2,9 +2,21 @@
 
 [English](../area-tracking.md)
 
-Öffne **Local Tracking** für die gewünschte Website und wähle den Zeitraum in der Kopfzeile. Klicke auf **Gebietsmessung importieren**. Füge JSON ein oder wähle eine UTF-8-Datei aus. Prüfe die Vorschau und speichere die Messung. Eine Datei enthält ein Keyword für ein Gerät und einen Messzeitpunkt. Übernimm alle geplanten Koordinaten, auch wenn Ergebnisse fehlen.
+Öffne **Lokale Rankings** für die gewünschte Website und wähle den Zeitraum in der Kopfzeile. Klicke auf **Import**. Füge JSON ein oder wähle eine UTF-8-Datei aus. Prüfe die Vorschau und speichere die Messung. Eine Datei enthält ein Keyword für ein Gerät und einen Messzeitpunkt. Übernimm alle geplanten Koordinaten, auch wenn Ergebnisse fehlen.
 
-Die Karte zeigt die importierten Koordinaten und ihre Entfernungen vom Mittelpunkt. Sie benötigt keinen Kartendienst und ruft keine Treffer-URLs auf. Ein Import löst weder Käufe noch Kampagnen aus und verändert die normalen Rankings nicht. Ein Local Pack in einer einzelnen Suche sagt nichts über das übrige Gebiet aus.
+Die Karte zeigt die importierten Koordinaten und ihre Entfernungen vom Mittelpunkt. Eine [Hintergrundkarte](betrieb.md#karten-für-lokale-rankings) ist optional. Kostenpflichtige Kartenbilder erfordern eine eigene Bestätigung. Der Import ruft keine Treffer-URLs auf, löst weder Käufe noch Kampagnen aus und verändert die normalen Rankings nicht. Ein Local Pack in einer einzelnen Suche sagt nichts über das übrige Gebiet aus.
+
+## Messungen planen
+
+Für eine einmalige Messung setze **Max. Termine** auf **1** und lasse **Später starten** ausgeschaltet. Ein Begriff auf einem Gerät im kleinsten Raster ergibt neun Abfragen. Prüfe den Preis und bestätige die Aktivierung. **Standort speichern** legt nur einen Entwurf an. Der Status **Abgeschlossen** bedeutet, dass alle Termine zugelassen wurden. Prüfe anschließend die gespeicherten Treffer je Messpunkt.
+
+Eine Preisvorschau gilt höchstens fünf Minuten und endet spätestens mit dem Tarif. Die Zustimmung gilt einmalig für diese Sitzung, Auswahl, Preisberechnung und Kontoverbindung. Nach Ablauf, einer Änderung oder einem Konflikt die Vorschau erneut prüfen und bestätigen. Zum Fortsetzen den Dialog dafür neu öffnen. Ältere Clients ohne Angebotskennung müssen vor einer kostenpflichtigen Aktivierung oder Fortsetzung aktualisiert werden. Bestehende Zeitpläne lassen sich weiterhin pausieren oder beenden.
+
+Im Eigenbetrieb mit direkt angebundenem DataForSEO-Konto wählst du **Messung planen**. Lege Keywords, Geräte, Raster und Termine fest. Prüfe den Preis je Termin und für die gesamte Serie. Jeder Messpunkt zählt einmal pro Keyword und Gerät. Die Abfrage misst organische Google-Ergebnisse am jeweiligen Standort. Für Google Maps gelten diese Werte nicht.
+
+Der Worker prüft vor dem Einkauf Konto, Tarif, Rechte und Budget. Bei **Tarif nicht verfügbar** prüfe die Kontoeinstellungen und bestätige den aktuellen Preis unter **Standorte & Zeitpläne** erneut. Das gilt nach dem Update auch für zuvor aktive Pläne ohne gespeicherte Kontobindung. Bis zur neuen Bestätigung ruhen diese Pläne.
+
+Bei einer unterbrochenen Übermittlung sucht der Worker nach dem ursprünglichen Beleg. Derselbe Auftrag wird nicht erneut gekauft. Bleibt der Ausgang unklar, zählt der reservierte Höchstbetrag weiter gegen das Budget. Fehlende Messpunkte bleiben im Messstand erkennbar.
 
 ## Dateiformat
 

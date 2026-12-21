@@ -80,9 +80,13 @@ await test('website defaults and customer access use independent confirmations, 
   await visible('Keine offenen Arbeitspakete')
   await visible('Keine fehlgeschlagenen Läufe')
   await click('Aufträge ansehen')
-  await page.waitForURL((u) => u.hash.startsWith('#/dashboard') && u.hash.includes('status=failed'))
-  assert.ok(page.url().includes('filter=' + site.fixture.a))
-  assert.ok(page.url().includes('org=' + site.fixture.org))
+  // The jobs of this website only, failed ones first: the path carries the
+  // readable slugs of organization and website instead of their ids.
+  await page.waitForURL((u) => u.pathname === '/jobs' && u.searchParams.get('status') === 'failed')
+  const jobs = new URL(page.url()).searchParams
+  assert.equal(jobs.get('org'), 'studio-nord')
+  assert.equal(jobs.get('ws'), 'studio-nord/garten-example')
+  assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'failed')
   await page.goto(target + '&s=agenten')
   await visible('Aktive Leseschlüssel')
   await click('Zugriff verwalten')
@@ -112,9 +116,11 @@ await test('website defaults and customer access use independent confirmations, 
   await garden.getByRole('button', { name: 'Website zuordnen' }).click()
   await dialog.getByRole('combobox', { name: 'Neue Zuordnung' }).selectOption(customerId)
   await accept('Aufträge ansehen')
-  await page.waitForURL((u) => u.hash.startsWith('#/dashboard') && u.hash.includes('ansicht=jobs'))
-  assert.ok(page.url().includes('filter=' + site.fixture.a))
-  assert.ok(page.url().includes('org=' + site.fixture.org))
+  // The running jobs of this website, again addressed by readable slugs.
+  await page.waitForURL((u) => u.pathname === '/jobs')
+  const running = new URL(page.url()).searchParams
+  assert.equal(running.get('org'), 'studio-nord')
+  assert.equal(running.get('ws'), 'studio-nord/garten-example')
   assert.deepEqual(
     changes.map((item) => item.action),
     ['addCustomer', 'assign', 'assign'],

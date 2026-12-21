@@ -1,9 +1,6 @@
 import type { Visibility } from '@crawlfoundry/contracts/visibility'
 import { latestAnswers, byAssistant, sameModel } from './visibility-data.ts'
 
-export const exampleBrand = 'Alpenrad'
-export const isExampleBrand = (name: string) => name.trim().toLowerCase() === exampleBrand.toLowerCase()
-
 // The server filters by brand. Reject inconsistencies rather than cross-joining
 // a response from another prompt, site or search after changing the selection.
 export function brandReport(data: Visibility, workspaceId: string, brand: string) {

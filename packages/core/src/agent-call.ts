@@ -1,0 +1,160 @@
+import { randomUUID } from 'node:crypto'
+import type { agents } from '@crawlfoundry/database'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
+import {
+  callUsd,
+  estimateTokens,
+  operatorCents,
+  runCents,
+  usageUsd,
+  type ChatOutcome,
+  type ChatRequest,
+  type ChatModel,
+  type RunPrice,
+} from './providers/agent-models.ts'
+
+export type Lease = agents.Lease
+export type AgentMeter = {
+  reserve(call: agents.AgentCall): Promise<string>
+  record(lease: Lease, ref: string, receipt: ProviderReceipt): Promise<boolean>
+  settle(ref: string, costCents: number): Promise<unknown>
+}
+// Raised by the store when the run's generation is no longer current.
+export class StaleLease extends Error {
+  constructor() {
+    super('stale_lease')
+  }
+}
+
+// Exact accounting of one run in cents. Reservations are synchronous, so
+// concurrent calls can never hold more than the limit together.
+export class RunBudget {
+  readonly limit: number
+  #spent: number
+  #held = 0
+  constructor(limit: number, spent = 0) {
+    this.limit = Math.max(0, limit)
+    this.#spent = Math.min(Math.max(0, spent), this.limit)
+  }
+  get spent() {
+    return this.#spent
+  }
+  get remaining() {
+    return this.limit - this.#spent - this.#held
+  }
+  reserve(cents: number) {
+    if (!Number.isInteger(cents) || cents <= 0 || cents > this.remaining) return null
+    this.#held += cents
+    return { cents, open: true }
+  }
+  // Charges at most the reserved amount and frees the hold once.
+  settle(hold: { cents: number; open: boolean }, actual: number) {
+    if (!hold.open) return 0
+    hold.open = false
+    const charged = Math.min(Math.max(0, Math.ceil(actual)), hold.cents)
+    this.#held -= hold.cents
+    this.#spent += charged
+    return charged
+  }
+}
+
+type Call = {
+  lease: Lease
+  budget: RunBudget
+  price: RunPrice
+  round: number
+  meter: AgentMeter
+  model: { client: ChatModel; eurPerUsd: string }
+  request: ChatRequest
+  specChars: number
+  minOutputTokens: number
+  renew(): Promise<boolean>
+}
+
+// The largest answer the rest of the approved budget still covers.
+function reserveOutput({ request, specChars, minOutputTokens, budget, price, model }: Call) {
+  const tokens = estimateTokens(JSON.stringify(request.messages).length + specChars)
+  let output = request.maxOutputTokens
+  for (;;) {
+    const usd = callUsd(request.model, tokens, output)
+    const hold = budget.reserve(runCents(usd, model.eurPerUsd, price))
+    if (hold) return { hold, output, operatorMaximum: operatorCents(usd, model.eurPerUsd) }
+    if (output <= minOutputTokens) return null
+    output = Math.max(minOutputTokens, Math.floor(output / 2))
+  }
+}
+
+type Result =
+  | { outcome: ChatOutcome; cost: number }
+  | 'unknown'
+  | 'stopped'
+  | 'budget'
+  | 'provider_limit'
+  | 'no_model'
+
+// From provider reservation until a confirmed receipt, exceptions are ambiguous.
+// Never retry a call or run tools while its payment is unresolved.
+export async function meteredCall(call: Call): Promise<Result> {
+  const { budget, price, lease, meter, request, model, round } = call
+  const reservation = reserveOutput(call)
+  if (!reservation) return 'budget'
+  const { hold, output, operatorMaximum } = reservation
+  const ref = randomUUID()
+  const metered = await meter.reserve({
+    lease,
+    ref,
+    round,
+    model: request.model,
+    channel: price.billed ? price.channel : 'selfhost',
+    eurPerUsd: model.eurPerUsd,
+    priorCents: price.billed ? budget.spent : 0,
+    maximumCents: hold.cents,
+    operatorMaximum,
+  })
+  if (metered !== 'ok') {
+    budget.settle(hold, 0)
+    if (metered === 'stopped') return 'stopped'
+    return metered === 'limit' ? 'provider_limit' : 'no_model'
+  }
+
+  let stopped = false
+  let lost = false
+  const authorize = async () => {
+    if (stopped) return false
+    try {
+      stopped = !(await call.renew())
+    } catch (error) {
+      lost = error instanceof StaleLease
+      stopped = true
+    }
+    return !stopped
+  }
+  try {
+    const outcome = await model.client.chat({ ...request, maxOutputTokens: output }, authorize)
+    if (outcome.receipt && !(await meter.record(lease, ref, outcome.receipt))) return 'unknown'
+    if (outcome.ok ? !outcome.usage : !outcome.confirmedUnbilled) return 'unknown'
+    if (
+      price.billed &&
+      price.instruction &&
+      outcome.ok &&
+      (!outcome.receipt?.hash ||
+        outcome.receipt.provider !== 'openrouter' ||
+        !outcome.receipt.usd ||
+        outcome.usage?.costUsd !== outcome.receipt.usd)
+    )
+      return 'unknown'
+    const usd = outcome.ok && outcome.usage ? usageUsd(request.model, outcome.usage) : null
+    const actual = usd ? operatorCents(usd, model.eurPerUsd) : 0
+    const charge = usd ? runCents(usd, model.eurPerUsd, price) : 0
+    // A usage-only response can also exceed the estimate. Never turn either
+    // overrun into an apparently exact receipt by clipping it to the hold.
+    if (actual > operatorMaximum || charge > hold.cents) return 'unknown'
+    if (!(await meter.settle(ref, actual))) return 'unknown'
+    const cost = budget.settle(hold, charge)
+    if (lost) throw new StaleLease()
+    return stopped ? 'stopped' : { outcome, cost }
+  } catch (error) {
+    if (error instanceof StaleLease && lost) throw error
+    return 'unknown'
+  }
+}

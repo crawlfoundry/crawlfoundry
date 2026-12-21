@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react'
-import { type DocumentInfo } from '@crawlfoundry/contracts/documents'
+import type { Browse, DocumentInfo, KnowledgeSource } from '@crawlfoundry/contracts/documents'
 import { Badge, Button, Check, DataTable } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
+import { RequestError } from './api.ts'
+import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import {
   available,
   category,
   chamber,
+  collectNotes,
   scopeLabel,
+  sourceKey,
   status,
   today,
   validity,
-  type SourceGroup,
 } from './knowledge-index.ts'
 
 export function useToday() {
@@ -139,7 +142,72 @@ export function EntriesTable({
   )
 }
 
-export function SourcesTable({ groups, open, day }: Shared & { groups: SourceGroup[] }) {
+type SourceView = Shared & {
+  query: Browse
+  revision: number | undefined
+  profile: DocumentInfo | undefined
+}
+
+function SourceEntries({
+  group,
+  query,
+  revision,
+  profile,
+  open,
+  day,
+}: SourceView & { group: KnowledgeSource }) {
+  const { site, client, t } = usePage()
+  const entries = useSiteQuery(
+    ['knowledge-source', day, revision, sourceKey(group), query],
+    async (signal) => {
+      if (group.kind === 'profile') {
+        if (!profile || profile.updatedAt !== group.updatedAt) throw new RequestError('conflict')
+        return [profile]
+      }
+      const knowledge = {
+        ...query.knowledge,
+        grouped: undefined,
+        chamber: group.chamber,
+        origin: group.origin,
+      }
+      const { items } = await collectNotes(
+        site.workspaceId,
+        (page) => client.browse({ ...query, knowledge, page }, signal),
+        1,
+        true,
+        revision,
+      )
+      if (
+        items.length !== group.total ||
+        items.some((row) => chamber(row) !== group.chamber || row.note?.origin !== group.origin)
+      )
+        throw new RequestError('conflict')
+      return items
+    },
+  )
+  return (
+    <ResultPanel query={entries}>
+      {(rows) => (
+        <ul className="kn-linked">
+          {rows.map((row) => (
+            <li key={row.id} className="feature-row split">
+              <Button variant="link" onClick={() => open(row.id)}>
+                <bdi>{row.title}</bdi>
+              </Button>
+              {row.note ? (
+                <Review note={row.note} day={day} />
+              ) : (
+                <Badge tone="teal">{t('knReady')}</Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ResultPanel>
+  )
+}
+
+export function SourcesTable({ groups, ...view }: SourceView & { groups: KnowledgeSource[] }) {
   const { t } = usePage()
   const [expanded, expand] = useState<string>()
   return (
@@ -147,7 +215,7 @@ export function SourcesTable({ groups, open, day }: Shared & { groups: SourceGro
       <DataTable
         caption={t('knSources')}
         rows={groups}
-        identify={(group) => group.key}
+        identify={sourceKey}
         columns={[
           {
             id: 'source',
@@ -156,11 +224,11 @@ export function SourcesTable({ groups, open, day }: Shared & { groups: SourceGro
             display: (group) => (
               <Button
                 variant="link"
-                icon={expanded === group.key ? 'expand' : 'next'}
-                aria-expanded={expanded === group.key}
-                onClick={() => expand(expanded === group.key ? undefined : group.key)}
+                icon={expanded === sourceKey(group) ? 'expand' : 'next'}
+                aria-expanded={expanded === sourceKey(group)}
+                onClick={() => expand(expanded === sourceKey(group) ? undefined : sourceKey(group))}
               >
-                <bdi>{group.profile ? t('knManual') : (group.origin ?? t('knNoSource'))}</bdi>
+                <bdi>{group.kind === 'profile' ? t('knManual') : (group.origin ?? t('knNoSource'))}</bdi>
               </Button>
             ),
           },
@@ -168,15 +236,15 @@ export function SourcesTable({ groups, open, day }: Shared & { groups: SourceGro
             id: 'scope',
             title: t('knChamber'),
             mobile: true,
-            display: (group) => t(scopeLabel(group.scope)),
+            display: (group) => t(scopeLabel(group.chamber)),
           },
           {
             id: 'review',
             title: t('knSourceEntries'),
             display: (group) =>
               t('knSourceCoverage', {
-                total: group.entries.length,
-                ready: group.entries.filter((item) => available(item, day)).length,
+                total: group.total,
+                ready: group.ready,
               }),
           },
           {
@@ -186,24 +254,7 @@ export function SourcesTable({ groups, open, day }: Shared & { groups: SourceGro
             display: (group) => <Changed at={group.updatedAt} />,
           },
         ]}
-        detail={(group) =>
-          expanded === group.key && (
-            <ul className="kn-linked">
-              {group.entries.map((row) => (
-                <li key={row.id} className="feature-row split">
-                  <Button variant="link" onClick={() => open(row.id)}>
-                    <bdi>{row.title}</bdi>
-                  </Button>
-                  {row.note ? (
-                    <Review note={row.note} day={day} />
-                  ) : (
-                    <Badge tone="teal">{t('knReady')}</Badge>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )
-        }
+        detail={(group) => expanded === sourceKey(group) && <SourceEntries {...view} group={group} />}
         empty={null}
       />
     </div>

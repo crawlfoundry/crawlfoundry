@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { DecimalAmount } from './order-money.ts'
 
+export const ServiceMode = z.enum(['selfhost', 'cloud', 'connect-local', 'connect-cloud'])
+export type ServiceMode = z.infer<typeof ServiceMode>
+
 // Installation-wide external providers. Only the installation operator reads
 // or changes them. Secrets are sealed by the application before they reach
 // the database and never return to a browser. See docs/providers.md.
@@ -16,6 +19,11 @@ export const ProviderKind = z.enum([
 export type ProviderKind = z.infer<typeof ProviderKind>
 export const AiProviderKind = z.enum(['openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'])
 export type AiProviderKind = z.infer<typeof AiProviderKind>
+export type ProviderReceipt = {
+  provider: AiProviderKind | 'dataforseo'
+  hash: string | null
+  usd: string | null
+}
 
 const control = /\p{Cc}/u
 const secret = (min: number, max: number) =>
@@ -74,6 +82,9 @@ export const AiSettings = z.strictObject({
     .min(1)
     .max(8)
     .refine((list) => new Set(list).size === list.length),
+  // Only for AI visibility (Explorer and tracking). Discovery and agents
+  // have independent tool policies. Legacy profiles use the model default.
+  webSearch: z.boolean().optional(),
   eurPerUsd: ExchangeRate,
   monthlyLimitCents: limit,
 })
@@ -137,6 +148,7 @@ export const ProviderSetting = z.strictObject({
 })
 export type ProviderSetting = z.infer<typeof ProviderSetting>
 export const ProviderSettings = z.strictObject({
+  directMarket: z.literal(false).optional(),
   items: z.array(ProviderSetting).max(ProviderKind.options.length),
   // A file profile from an earlier setup is used while no setting exists here.
   fallback: z.array(ProviderKind).max(ProviderKind.options.length),

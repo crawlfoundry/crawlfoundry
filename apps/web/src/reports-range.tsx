@@ -36,14 +36,19 @@ export function useReportSource(feature: SourceFeature) {
   const days = eligible && coverage && requested && dayCoverage(requested, coverage)
   const limited = !!days && days.available < days.total
   const start = report?.current.availableFrom
-  const note = (
-    <>
-      {start && <span className="sub">{t('gpAvailableFrom', { date: formatDay(start, locale) })}</span>}
-      {limited && <span className="sub">{t('rpNoDayValues', days)}</span>}
-      {stale && !window.stale && <span className="sub">{t('dbOlder')}</span>}
-      {window.controls}
-    </>
-  )
+  const note = coverageNote()
+  function coverageNote() {
+    return (
+      <>
+        {start && (
+          <span className="sub">{t('gpAvailableFrom', { date: formatDay(start, locale) })}</span>
+        )}
+        {limited && <span className="sub">{t('rpNoDayValues', days)}</span>}
+        {stale && !window.stale && <span className="sub">{t('dbOlder')}</span>}
+        {window.controls}
+      </>
+    )
+  }
   return {
     feature,
     query,

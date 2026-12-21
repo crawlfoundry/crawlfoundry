@@ -5,7 +5,7 @@ import { Client } from 'pg'
 import { z } from 'zod'
 import { Comparison, FindingPage, UrlEvidence, WebsiteContext } from '@crawlfoundry/contracts/reader'
 import { WorkPackage } from '@crawlfoundry/contracts/evidence'
-import type { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { Problem, type PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import { policy, startAudit, getOperation, createPackage, decidePackage } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -321,7 +321,8 @@ await test('one owner, two clients of the agency and separate grants keep pagina
         ] as const) {
           const denied = await left.callTool({ name, arguments: args })
           assert.equal(denied.isError, true)
-          assert.equal(denied.structuredContent, undefined)
+          // ADR 0013: the problem body without internals.
+          assert.ok(Problem.safeParse(denied.structuredContent).success)
         }
         const mixed = await right.callTool({
           name: 'audit_findings',
@@ -463,7 +464,7 @@ await test('one owner, two clients of the agency and separate grants keep pagina
               'UPDATE app.workspace SET organization_id=$1,customer_id=$2 WHERE id=$3',
               target === 'new customer' ? [org, customerB, a] : [foreignOrg, customerC, a],
             ),
-            { code: '23514' },
+            { code: 'CF403' },
           )
         } finally {
           await admin.query('ROLLBACK')

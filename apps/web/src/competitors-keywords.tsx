@@ -2,11 +2,11 @@ import { Button, Icon, Loading, Segments, Select, Table } from '@crawlfoundry/ui
 import type { Relation } from '@crawlfoundry/contracts/rankings'
 import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { manyAddress, readMany, sizeAddress, tableQuery } from './rankings-data.ts'
+import { manyAddress, readMany, tableQuery } from './rankings-data.ts'
 import { useCompetitorHeatmap } from './rankings-depth.ts'
 import { PosChip } from './rankings-heatmap.tsx'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
-import { DomainName, type Shared } from './competitors.tsx'
+import { DomainName, type Shared } from './competitors-parts.tsx'
 import { Mark, Meter } from './competitors-chart.tsx'
 
 // Lücke, Überschneidung, schwächer and stärker of the own website against the pool.
@@ -255,12 +255,7 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
         <KeywordSearch />
       </header>
       {matrix.isError ? (
-        <LoadProblem
-          error={matrix.error}
-          retry={() => {
-            matrix.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={matrix} />
       ) : !rows ? (
         <Loading label={t('loading')} />
       ) : !rows.rows.length ? (
@@ -321,18 +316,7 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
         </div>
       )}
       {rows && rows.total > 0 && (
-        <RankPager
-          page={query.page}
-          pageSize={query.pageSize}
-          total={rows.total}
-          change={(next) =>
-            go(
-              path,
-              { ...search, page: next.page > 1 ? next.page : undefined, rkSize: sizeAddress(next) },
-              true,
-            )
-          }
-        />
+        <RankPager page={query.page} pageSize={query.pageSize} total={rows.total} replace />
       )}
     </section>
   )

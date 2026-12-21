@@ -24,14 +24,15 @@ export function sessionRoutes(
   release: string,
   services: Services,
 ) {
-  const sample = Boolean(demo)
+  const isDemo = Boolean(demo)
   return new Hono()
     .basePath('/api/v1')
     .get('/capabilities', async (c) =>
       respond(
         c,
         Capabilities,
-        { sample, release, setup: !sample && (await needsSetup(services.db)) },
+        // sample repeats demo for older clients.
+        { demo: isDemo, sample: isDemo, release, setup: !isDemo && (await needsSetup(services.db)) },
         200,
       ),
     )

@@ -63,14 +63,7 @@ export function useObservedPages(summary: AuditSummary | null) {
   if (expired) return { status: <LoadProblem error={new RequestError('detail_expired')} /> }
   if (query.isError)
     return {
-      status: (
-        <LoadProblem
-          error={query.error}
-          retry={() => {
-            query.refetch().catch(() => undefined)
-          }}
-        />
-      ),
+      status: <LoadProblem query={query} />,
     }
   if (!query.data) return { status: <Loading label={t('loading')} /> }
   return { pages: query.data.pages }
@@ -103,7 +96,8 @@ export function useSearchData(summary: AuditSummary | null | undefined) {
   const report = window.report?.kind === 'search' ? window.report : null
   const historical = !!summary && site.latest?.auditId !== summary.auditId
   const expired = useSearchWorkExpired(source?.fetchedAt)
-  const stale = expired || window.stale || !!source?.failure || !!site.indicators?.search?.stale
+  const stale =
+    expired || window.stale || window.savedStale || !!source?.failure || !!site.indicators?.search?.stale
   const { values, landings } = useMemo(
     () => searchIndex(report, site.domain, stale || historical, site.origin),
     [report, site.domain, stale, historical, site.origin],
@@ -152,12 +146,7 @@ export function Sources({ summary, data }: { summary: AuditSummary | null; data:
       )}
       {enabled &&
         (query.isError ? (
-          <LoadProblem
-            error={query.error}
-            retry={() => {
-              query.refetch().catch(() => undefined)
-            }}
-          />
+          <LoadProblem query={query} />
         ) : (
           <div className="feature-row">
             {query.isPending ? (

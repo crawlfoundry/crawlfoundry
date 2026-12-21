@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { addReading, importKeywords } from '@crawlfoundry/core'
 import { rankingService } from '@crawlfoundry/core/rankings'
-import { normalize, type ImportKeywords } from '@crawlfoundry/contracts/keywords'
+import { normalize, type ImportKeywords, type KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { RankingQuery } from '@crawlfoundry/contracts/rankings'
 import { fold } from '../../packages/core/src/keyword-discovery-text.ts'
 import { exampleRates } from '../keyword-orders.ts'
@@ -71,9 +71,9 @@ await test('rankings model', async (suite) => {
   ).ids
   assert.ok(rosen && rasen && hecke && baum && neu)
   await t.admin.query('UPDATE data.keyword SET target_page=$2 WHERE id=$1', [baum, page('baum')])
-  const serpAt = (id: string, observedAt: number, own: Record<number, string>) =>
-    addReading(t.app, owner, a, {
-      id: id as never,
+  const serpAt = (id: KeywordId, observedAt: number, own: Record<number, string>, workspace = a) =>
+    addReading(t.app, owner, workspace, {
+      id,
       reading: { kind: 'serp', source: 'manual', costCents: 0, observedAt, value: serp(own) },
     })
   await addReading(t.app, owner, a, {
@@ -105,8 +105,13 @@ await test('rankings model', async (suite) => {
   await serpAt(baum, at(today - 10), { 6: page('baum-faellen') })
   await serpAt(baum, at(today - 1), { 6: page('baum-faellen') })
   const period = { from: iso(today - 13), to: iso(today) }
-  const sums =
-    'SELECT * FROM data.rank_day ORDER BY workspace_id,day,profile,shadow,device,market,language,location,topic'
+  async function assertDaySumsMatchRebuild() {
+    const sums =
+      'SELECT * FROM data.rank_day ORDER BY workspace_id,day,profile,shadow,device,market,language,location,topic'
+    const before = (await t.admin.query(sums)).rows
+    await t.admin.query('SELECT data.rank_day_rebuild(NULL)')
+    assert.deepEqual((await t.admin.query(sums)).rows, before)
+  }
 
   await suite.test('one measurement per keyword and day counts, the newest one', async () => {
     const timeline = await service.timeline(owner, a, { period, filter: {} })
@@ -114,9 +119,7 @@ await test('rankings model', async (suite) => {
     assert.equal(last?.measured, 4)
     const table = await service.table(owner, a, { period, filter: {}, sort: 'phrase' })
     assert.equal(table.items.find((r) => r.id === rasen)?.position, 3)
-    const before = (await t.admin.query(sums)).rows
-    await t.admin.query('SELECT data.rank_day_rebuild(NULL)')
-    assert.deepEqual((await t.admin.query(sums)).rows, before)
+    await assertDaySumsMatchRebuild()
   })
 
   await suite.test('topic sums follow the keyword topic', async () => {
@@ -130,9 +133,7 @@ await test('rankings model', async (suite) => {
     // Every day from the first measurement on shows the state of both keywords.
     assert.equal(moved.points.length, 11)
     assert.ok(moved.points.every((p) => p.measured === 2))
-    const before = (await t.admin.query(sums)).rows
-    await t.admin.query('SELECT data.rank_day_rebuild(NULL)')
-    assert.deepEqual((await t.admin.query(sums)).rows, before)
+    await assertDaySumsMatchRebuild()
     await t.admin.query(`UPDATE data.keyword SET topic=NULL WHERE id=$1`, [rasen])
   })
 
@@ -279,12 +280,12 @@ await test('rankings model', async (suite) => {
     }
   })
 
+  const { rows } = await t.admin.query<{ domain: string }>(
+    'SELECT domain FROM app.workspace WHERE id=$1',
+    [b],
+  )
+  const own = (path: string) => `https://${rows[0]!.domain}/${path}`
   await suite.test('every day shows the last known state of every observed keyword', async () => {
-    const { rows } = await t.admin.query<{ domain: string }>(
-      'SELECT domain FROM app.workspace WHERE id=$1',
-      [b],
-    )
-    const own = (path: string) => `https://${rows[0]!.domain}/${path}`
     const ids = (
       await importKeywords(
         t.app,
@@ -297,17 +298,8 @@ await test('rankings model', async (suite) => {
     ).ids
     const [eins, zwei, drei, vier, fuenf, sechs] = ids
     assert.ok(eins && zwei && drei && vier && fuenf && sechs)
-    const read = (id: string, n: number, positions: Record<number, string>) =>
-      addReading(t.app, owner, b, {
-        id: id as never,
-        reading: {
-          kind: 'serp',
-          source: 'manual',
-          costCents: 0,
-          observedAt: at(n),
-          value: serp(positions),
-        },
-      })
+    const read = (id: KeywordId, n: number, positions: Record<number, string>) =>
+      serpAt(id, at(n), positions, b)
     // Two first places, two days later three new keywords outside the top 10.
     await read(eins, today - 3, { 1: own('eins') })
     await read(zwei, today - 3, { 1: own('zwei') })
@@ -416,11 +408,6 @@ await test('rankings model', async (suite) => {
   await suite.test('few volumes leave visibility unweighted in every card', async () => {
     // The live case: two first places, two days later five keywords outside the
     // top 10. Two of seven have a volume, one of them without a hit.
-    const { rows } = await t.admin.query<{ domain: string }>(
-      'SELECT domain FROM app.workspace WHERE id=$1',
-      [b],
-    )
-    const own = (path: string) => `https://${rows[0]!.domain}/${path}`
     const phrases = ['portrait', 'marke', 'auto koeln', 'fahrzeug', 'automotive', 'autofoto', 'oldtimer']
     const ids = (
       await importKeywords(t.app, owner, b, {
@@ -432,18 +419,9 @@ await test('rankings model', async (suite) => {
         language: 'de',
       })
     ).ids
+    // Before 06:00 UTC today's reading takes an hour that already passed.
     const read = (i: number, n: number, positions: Record<number, string>) =>
-      addReading(t.app, owner, b, {
-        id: ids[i] as never,
-        reading: {
-          kind: 'serp',
-          source: 'manual',
-          costCents: 0,
-          // Before 06:00 UTC today's reading takes an hour that already passed.
-          observedAt: Math.min(at(n), Date.now() - 60000),
-          value: serp(positions),
-        },
-      })
+      serpAt(ids[i]!, Math.min(at(n), Date.now() - 60000), positions, b)
     await read(0, today - 2, { 1: own('portrait') })
     await read(1, today - 2, { 1: own('marke') })
     await read(2, today, { 24: own('koeln') })
@@ -624,6 +602,30 @@ await test('rankings model', async (suite) => {
     assert.equal(await code(() => service.retryQuotes(reader, a, { orderId: order })), 'forbidden')
     assert.equal(await code(() => service.retryQuotes(other, a, { orderId: order })), 'not_found')
     assert.equal(await code(() => service.retryQuotes(owner, b, { orderId: order })), 'not_found')
+
+    // A run stopped before it was sent measured nothing and offers every keyword again.
+    const stopped = randomUUID()
+    await t.admin.query(
+      `INSERT INTO jobs.keyword_order(id,workspace_id,organization_id,customer_id,epoch,actor,
+        session_hash,access_stamp,modules_stamp,scope_key,plan,state,price,price_version,exposure,
+        created_at,expires_at,accepted_at,generation,settled_at,charged,cancelled_at,cancelled_by)
+       VALUES ($1,$2,$3,$4,$5,$6,repeat('a',64),repeat('b',64),repeat('c',64),repeat('e',64),$7,'cancelled',
+        5,1,1,$8::bigint,$8::bigint+300000,$8::bigint,1,$8::bigint+60000,0,$8::bigint+60000,$6)`,
+      [
+        stopped,
+        a,
+        org,
+        customerA,
+        t.epoch,
+        owner.subject,
+        { quote: { kind: 'tracking', depth: 10, items } },
+        Date.now(),
+      ],
+    )
+    const again = await service.retryQuotes(owner, a, { orderId: stopped })
+    assert.equal(again.keywords, 2)
+    assert.deepEqual(again.quotes[0]?.items.map((i) => i.id).sort(), [rosen, neu].sort())
+    assert.equal(again.quotes[0]?.depth, 10)
   })
 
   await suite.test('saved views belong to one person and website', async () => {
@@ -660,7 +662,7 @@ await test('rankings model', async (suite) => {
       await code(() =>
         service.saveView(owner, a, { area: 'rankings', name: 'Verluste Top 10', state: {} }),
       ),
-      'conflict',
+      'duplicate',
     )
     assert.equal(
       await code(() =>
@@ -706,7 +708,7 @@ await test('rankings model', async (suite) => {
       await service.saveView(owner, a, { area: 'rankings', name: `Ansicht ${i}`, state: {} })
     assert.equal(
       await code(() => service.saveView(owner, a, { area: 'rankings', name: 'Zu viel', state: {} })),
-      'conflict',
+      'limit_reached',
     )
     const removed = await service.removeView(owner, a, { area: 'rankings', id: view.id })
     assert.equal(removed.items.length, 49)

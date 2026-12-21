@@ -1,0 +1,226 @@
+import { z } from 'zod'
+import type { PackageId, Site } from '@crawlfoundry/contracts/access'
+import {
+  AgentEnvironment,
+  AgentResult,
+  AgentsView,
+  type AssignTask,
+  type IssueProposer,
+  ProposerGrants,
+  ProposerIssued,
+  ProposerRevoked,
+  StartQuote,
+  TaskApproved,
+  TaskAssigned,
+  TaskDetail,
+  type AddInstruction,
+  type AgentId,
+  type ApproveTask,
+  type ReviewTask,
+  TaskReview,
+  type ConfigureAgent,
+  type RemoveAgent,
+  type RemoveTask,
+  type SetEnvironment,
+} from '@crawlfoundry/contracts/agents'
+import { read, RequestError } from './api-response.ts'
+
+// Action Center routes of the agents work (plan, ADR 0012). Each one may still be
+// missing on an older server. A read then returns null and the page shows its
+// regular empty state. A command throws Missing, so nothing reloads the session.
+export class Missing extends Error {
+  constructor() {
+    super('missing')
+  }
+}
+const Accepted = z.unknown()
+export async function optional<T>(pending: Promise<T>) {
+  try {
+    return await pending
+  } catch (e) {
+    if (e instanceof RequestError && e.code === 'not_found') return null
+    throw e
+  }
+}
+async function required<T>(pending: Promise<T>) {
+  try {
+    return await pending
+  } catch (e) {
+    if (e instanceof RequestError && e.code === 'not_found') throw new Missing()
+    throw e
+  }
+}
+
+// Keep every request and retry bound to the session that opened the website.
+export function actionClient(
+  session: string,
+  site: Pick<Site, 'organizationId' | 'workspaceId' | 'accessRevision'>,
+  organizationAccess: string | undefined,
+  refresh: () => Promise<void>,
+) {
+  const send = (
+    path: string,
+    {
+      method = 'GET',
+      body,
+      key,
+      organization = false,
+      signal,
+    }: {
+      method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+      body?: unknown
+      key?: string
+      organization?: boolean
+      signal?: AbortSignal
+    } = {},
+  ) =>
+    fetch('/api/v1' + path, {
+      method,
+      ...(signal ? { signal } : {}),
+      headers: {
+        'X-Crawl-Session': session,
+        'X-Crawl-Access': organization && organizationAccess ? organizationAccess : site.accessRevision,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(key ? { 'Idempotency-Key': key } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const org = '/organizations/' + site.organizationId
+  const workspace = '/workspaces/' + site.workspaceId
+  const task = (packageId: PackageId) => workspace + '/tasks/' + packageId
+  const proposers = workspace + '/proposers'
+  async function done<T>(pending: Promise<T>) {
+    const value = await required(pending)
+    await refresh()
+    return value
+  }
+  const inSite = (row: { workspaceId: string }) => row.workspaceId === site.workspaceId
+  const result = (agentId: AgentId) =>
+    AgentResult.refine(
+      ({ agent }) => agent.organizationId === site.organizationId && agent.agentId === agentId,
+    )
+  const commands = {
+    configure: (agent: ConfigureAgent) =>
+      done(
+        read(
+          agent.revision === undefined
+            ? send(org + '/agents', { method: 'POST', body: agent, organization: true })
+            : send(org + '/agents/' + agent.agentId, {
+                method: 'PATCH',
+                body: agent,
+                organization: true,
+              }),
+          result(agent.agentId),
+        ),
+      ),
+    setState: (agentId: AgentId, body: { state: 'active' | 'paused'; revision: number }) =>
+      done(
+        read(
+          send(org + '/agents/' + agentId + '/state', { method: 'PUT', body, organization: true }),
+          result(agentId),
+        ),
+      ),
+    removeAgent: (agentId: AgentId, body: RemoveAgent) =>
+      done(
+        read(
+          send(org + '/agents/' + agentId, { method: 'DELETE', body, organization: true }),
+          result(agentId),
+        ),
+      ),
+    environment: (body: SetEnvironment) =>
+      done(
+        read(
+          send(org + '/agent-environment', { method: 'PUT', body, organization: true }),
+          AgentEnvironment.refine(
+            (value) => value.organizationId === site.organizationId && value.kind === body.kind,
+          ),
+        ),
+      ),
+
+    // The one-time key only returns to the caller. Never put it in a query.
+    issueProposer: (body: IssueProposer) =>
+      done(
+        read(
+          send(proposers, { method: 'POST', body }),
+          ProposerIssued.refine((row) => inSite(row) && row.client === body.client),
+        ),
+      ),
+    revokeProposer: (grantId: string) =>
+      done(
+        read(
+          send(proposers + '/revoke', { method: 'POST', body: { grantId } }),
+          ProposerRevoked.refine((row) => inSite(row) && row.grantId === grantId),
+        ),
+      ),
+    assign: (packageId: PackageId, body: AssignTask) =>
+      done(
+        read(
+          send(task(packageId) + '/assignment', { method: 'POST', body, key: body.key }),
+          TaskAssigned.refine(
+            (row) =>
+              inSite(row) &&
+              row.packageId === packageId &&
+              row.briefVersion === body.briefVersion + 1 &&
+              (row.status === 'same' ||
+                row.status === (body.agentId === null ? 'withdrawn' : 'assigned')),
+          ),
+        ),
+      ),
+    quote: (packageId: PackageId) =>
+      required(
+        read(send(task(packageId) + '/start', { method: 'POST', body: { quote: true } }), StartQuote),
+      ),
+    start: (packageId: PackageId, maximumCents: number, key: string, offer?: StartQuote['direct']) =>
+      done(
+        read(
+          send(task(packageId) + '/start', {
+            method: 'POST',
+            body: {
+              maximumCents,
+              key,
+              ...(offer && { direct: { proof: offer.proof, expiresAt: offer.expiresAt } }),
+            },
+            key,
+          }),
+          Accepted,
+        ),
+      ),
+    remove: (packageId: PackageId, body: RemoveTask) =>
+      done(read(send(task(packageId) + '/remove', { method: 'POST', body, key: body.key }), Accepted)),
+    instruct: (packageId: PackageId, body: AddInstruction) =>
+      done(
+        read(send(task(packageId) + '/instructions', { method: 'POST', body, key: body.key }), Accepted),
+      ),
+    review: (packageId: PackageId, body: ReviewTask) =>
+      required(read(send(task(packageId) + '/review', { method: 'POST', body }), TaskReview)),
+    approve: (packageId: PackageId, body: ApproveTask) =>
+      done(
+        read(
+          send(task(packageId) + '/approve', { method: 'POST', body, key: body.key }),
+          TaskApproved.refine(
+            (row) => inSite(row) && row.packageId === packageId && row.target === body.target,
+          ),
+        ),
+      ),
+  }
+  return {
+    send,
+    commands,
+    agents: (signal: AbortSignal) =>
+      optional(
+        read(
+          send(org + '/agents', { organization: true, signal }),
+          AgentsView.refine((view) => view.organizationId === site.organizationId),
+        ),
+      ),
+    detail: (packageId: PackageId, signal: AbortSignal) =>
+      optional(
+        read(
+          send(task(packageId), { signal }),
+          TaskDetail.refine((row) => inSite(row) && row.packageId === packageId),
+        ),
+      ),
+    proposers: (signal: AbortSignal) =>
+      optional(read(send(proposers, { signal }), ProposerGrants.refine(inSite))),
+  }
+}

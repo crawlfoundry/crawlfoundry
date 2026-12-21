@@ -1,0 +1,12 @@
+{
+  "name": "@crawlfoundry/external-agent",
+  "version": "0.0.2",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "exports": {},
+  "dependencies": {
+    "@crawlfoundry/contracts": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

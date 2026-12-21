@@ -22,6 +22,7 @@ services:
       CF_TASK: suggestions
       CF_SUGGESTION_SET: ${CF_PROVIDER_SET:?}
       CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_DB_HOST: postgres
     secrets: [worker, suggestions]
     networks: [state, suggestions-outbound]

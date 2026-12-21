@@ -1,5 +1,5 @@
 export { keywordRates } from './providers/dataforseo-config.ts'
-export { keywordSource, recoverKeywords } from './providers/dataforseo-keywords.ts'
+export { cloudKeywordSource, keywordSource, recoverKeywords } from './providers/dataforseo-keywords.ts'
 export { findReceipts } from './providers/dataforseo-lookup.ts'
 export { nativeMarket, type MarketFailure } from './providers/dataforseo-market.ts'
 export { readMarketValues } from './providers/dataforseo-market-values.ts'

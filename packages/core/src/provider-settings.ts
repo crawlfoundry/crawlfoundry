@@ -13,6 +13,7 @@ import {
   type ProviderSettings,
   type ProviderTest,
   type ProviderTestOutcome,
+  type ServiceMode,
 } from '@crawlfoundry/contracts/provider-settings'
 import { providerSettings as store, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, ProviderError } from './fault.ts'
@@ -26,6 +27,7 @@ import { keywordRates } from './providers/dataforseo-config.ts'
 import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { rateScope } from './keyword-quote.ts'
+import { logError, logEvent } from './log.ts'
 import type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
 import { DEFAULT_EUR_PER_USD, VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
 
@@ -39,12 +41,31 @@ export const standardEurPerUsd = DEFAULT_EUR_PER_USD
 export function providerKey(connectionKey: Buffer) {
   return Buffer.from(hkdfSync('sha256', connectionKey, '', 'crawl-foundry/providers/v1', 32))
 }
+// An opt-in sibling of the provider key. The market worker cannot derive it.
+export function agentKeyMode() {
+  return z.enum(['shared', 'isolated']).parse(process.env.CF_AGENT_KEY_MODE ?? 'shared')
+}
+export function agentKey(connectionKey: Buffer) {
+  return agentKeyMode() === 'isolated'
+    ? Buffer.from(hkdfSync('sha256', connectionKey, '', 'crawl-foundry/agent-openrouter/v1', 32))
+    : providerKey(connectionKey)
+}
+type ProfileKeys = Buffer | { providerKey?: Buffer; agentKey: Buffer }
+function installationKeys(connectionKey: Buffer): ProfileKeys {
+  const key = providerKey(connectionKey)
+  return agentKeyMode() === 'isolated' ? { providerKey: key, agentKey: agentKey(connectionKey) } : key
+}
 // The sealed secret is bound to its kind and account. Moving it to another
 // kind, login or gateway address fails authentication when it is opened.
-function binding(kind: ProviderKind, settings: Record<string, unknown>) {
+function credential(keys: ProfileKeys, kind: ProviderKind, settings: Record<string, unknown>) {
+  const isolated = !Buffer.isBuffer(keys) && kind === 'openrouter'
+  const key = Buffer.isBuffer(keys) ? keys : isolated ? keys.agentKey : keys.providerKey
+  if (!key) throw new Error('Missing provider key')
+  // A mistaken mount of the shared key cannot reopen a legacy row in isolated mode.
+  const context = isolated ? 'crawl-foundry/agent-secret/v1' : 'crawl-foundry/provider-secret/v1'
   const identity =
     kind === 'dataforseo' ? settings.login : kind === 'autocomplete' ? settings.address : kind
-  return Buffer.from(JSON.stringify(['crawl-foundry/provider-secret/v1', kind, identity ?? null]))
+  return { key, aad: Buffer.from(JSON.stringify([context, kind, identity ?? null])) }
 }
 function hint(secret: string) {
   return secret.length >= 16 ? secret.slice(-4) : null
@@ -61,7 +82,13 @@ export type DataForSeoProfile = {
   validUntil: number
   version: number
 }
-export type AiProfile = { settings: AiSettings; apiKey: string; version: number }
+export type AiProfile = {
+  settings: AiSettings
+  apiKey: string
+  grantId: string
+  version: number
+  agentReady?: boolean
+}
 export type InstallationProfile = {
   dataforseo?: DataForSeoProfile
   autocomplete?: AutocompleteConfig
@@ -76,21 +103,22 @@ const withheld = '*'
 // Without the key only the DataForSEO prices are read and no secret is opened.
 export function openProfile(
   rows: store.RuntimeRow[],
-  key?: Buffer,
+  keys?: ProfileKeys,
   dataforseoOnly = false,
 ): InstallationProfile {
   const profile: InstallationProfile = { ai: {} }
   for (const row of rows) {
-    if ((!key || dataforseoOnly) && row.kind !== 'dataforseo') continue
+    if ((!keys || dataforseoOnly) && row.kind !== 'dataforseo') continue
     // A row that cannot be opened, for example after a key change, stays off.
     try {
-      const secret =
-        row.sealed && key
-          ? Secret.parse(openSealed(key, row.sealed, binding(row.kind, row.settings)))
-          : null
+      let secret = null
+      if (row.sealed && keys) {
+        const { key, aad } = credential(keys, row.kind, row.settings)
+        secret = Secret.parse(openSealed(key, row.sealed, aad))
+      }
       if (
         row.kind === 'dataforseo' &&
-        (secret || (!key && row.sealed)) &&
+        (secret || (!keys && row.sealed)) &&
         row.priceVersion &&
         row.validUntil
       )
@@ -112,12 +140,15 @@ export function openProfile(
         )
       } else if (row.kind !== 'dataforseo' && secret)
         profile.ai[row.kind] = {
+          ...(row.kind === 'openrouter' && { agentReady: row.agentReady === true }),
           settings: AiSettings.parse(row.settings),
           apiKey: secret,
+          grantId: row.grantId,
           version: row.version,
         }
     } catch {
-      console.error('A provider setting could not be opened. Save it again.')
+      // The operator saves the setting again. The cause may quote the secret.
+      logEvent('warn', 'provider_setting.unreadable', { kind: row.kind })
     }
   }
   return profile
@@ -263,23 +294,26 @@ export type ProviderHub = ReturnType<typeof providerHub>
 // While no installation profile exists, a file profile keeps working.
 // Without a connection key the hub only prices, for example in the schedule
 // worker. It then returns no supplier and never holds a secret.
-// A process that holds only the derived provider key, like the market worker,
-// passes it as { providerKey } and opens the DataForSEO account alone.
+// The market worker opens DataForSEO only. The agent needs its prices
+// without the password and opens only the OpenRouter setting.
 export function providerHub(
   db: Database,
-  connectionKey: Buffer | { providerKey: Buffer } | undefined,
+  connectionKey:
+    Buffer | { providerKey: Buffer; task?: 'agent' } | { agentKey: Buffer; task: 'agent' } | undefined,
   fallback: {
     marketSupplier?: MarketSupplier | undefined
     keywordRates?: RateCard | undefined
     autocomplete?: boolean
   } = {},
 ) {
-  const derivedOnly = !!connectionKey && !Buffer.isBuffer(connectionKey)
-  const key = !connectionKey
-    ? undefined
-    : Buffer.isBuffer(connectionKey)
-      ? providerKey(connectionKey)
-      : connectionKey.providerKey
+  const direct = (db.serviceMode ?? 'selfhost') === 'selfhost'
+  if (!direct && (fallback.marketSupplier || fallback.keywordRates)) throw new Fault('forbidden')
+  const worker = connectionKey && !Buffer.isBuffer(connectionKey) ? connectionKey : undefined
+  const key = Buffer.isBuffer(connectionKey)
+    ? installationKeys(connectionKey)
+    : worker && 'agentKey' in worker
+      ? worker
+      : worker?.providerKey
   let profile: InstallationProfile = { ai: {} }
   let signature = ''
   let derived = new Map<string, { supplier: MarketSupplier; rates: RateCard | undefined } | null>()
@@ -289,9 +323,15 @@ export function providerHub(
   const listeners = new Set<(next: InstallationProfile) => void>()
   async function refresh() {
     const rows = await store.runtime(db)
-    const next = JSON.stringify(rows.map((row) => [row.kind, row.version, row.sealed]))
+    if (!direct && rows.some((row) => row.kind === 'dataforseo')) throw new Fault('forbidden')
+    const next = JSON.stringify(
+      rows.map((row) => [row.kind, row.grantId, row.version, row.sealed, row.agentReady]),
+    )
     if (next === signature) return false
-    profile = openProfile(rows, key, derivedOnly)
+    if (worker?.task === 'agent') {
+      const models = rows.filter((row) => row.kind === 'openrouter')
+      profile = { ...openProfile(rows), ai: openProfile(models, key).ai }
+    } else profile = openProfile(rows, key, !!worker)
     signature = next
     derived = new Map()
     for (const listen of listeners) listen(profile)
@@ -304,7 +344,7 @@ export function providerHub(
         sites = new Map(rows.map((row) => [row.site, row]))
         loadedAt = Date.now()
       })
-      .catch(() => console.error('Workspace list for providers failed'))
+      .catch((error: unknown) => logError('provider_settings.scopes_failed', error))
       .finally(() => {
         loading = undefined
       })
@@ -410,7 +450,7 @@ const nil = '00000000-0000-4000-8000-000000000000'
 
 // Validates one setting and seals its secret. The operator view and the
 // installation import store exactly this.
-function prepareSetting(key: Buffer, raw: unknown) {
+function prepareSetting(keys: ProfileKeys, raw: unknown) {
   const input = ProviderSettingsInput.parse(raw)
   if (
     input.kind === 'autocomplete' &&
@@ -422,13 +462,14 @@ function prepareSetting(key: Buffer, raw: unknown) {
   )
     return undefined
   const settings = input.settings as Record<string, unknown>
+  const { key, aad } = credential(keys, input.kind, settings)
   const secret =
     input.kind === 'autocomplete' && input.settings.mode === 'direct' ? undefined : input.secret
   return {
     kind: input.kind,
     version: input.version,
     settings: input.settings,
-    sealed: secret === undefined ? null : seal(key, secret, binding(input.kind, settings)),
+    sealed: secret === undefined ? null : seal(key, secret, aad),
     hint: secret === undefined ? null : hint(secret),
   }
 }
@@ -446,12 +487,15 @@ export async function importProviderSettings(
   connectionKey: Buffer,
   entries: readonly (Omit<ProviderSettingsInput, 'version' | 'secret'> & { secret: string })[],
   replace: boolean,
+  expectedMode: ServiceMode = 'selfhost',
 ): Promise<ProviderImportOutcome[]> {
   const { importProviders } = await import('@crawlfoundry/database/operator')
-  const key = providerKey(connectionKey)
+  const key = installationKeys(connectionKey)
   const skipped: ProviderImportOutcome[] = []
-  const stored = await importProviders(migrateUrl, epoch, (current) =>
-    entries.flatMap((entry) => {
+  const stored = await importProviders(migrateUrl, epoch, (current, mode) => {
+    if (mode !== expectedMode) throw new Fault('forbidden')
+    return entries.flatMap((entry) => {
+      if (mode !== 'selfhost' && entry.kind === 'dataforseo') throw new Fault('forbidden')
       const version = current.get(entry.kind) ?? 0
       if (version > 0 && !replace) {
         skipped.push({ kind: entry.kind, issue: 'exists' })
@@ -464,8 +508,8 @@ export async function importProviderSettings(
         return []
       }
       return [{ ...prepared, sealed: prepared.sealed }]
-    }),
-  )
+    })
+  })
   const issue = z.enum(['ok', 'conflict', 'secret_required'])
   return [
     ...stored.map((item) => ({ kind: ProviderKind.parse(item.kind), issue: issue.parse(item.issue) })),
@@ -479,28 +523,43 @@ export function providerSettingsService(
   hub: ProviderHub,
   send?: Transport,
 ) {
-  const key = providerKey(connectionKey)
-  const fallback = () => hub.fallback()
+  const key = installationKeys(connectionKey)
+  const direct = (db.serviceMode ?? 'selfhost') === 'selfhost'
+  function permit(raw: unknown) {
+    if (!direct && raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'dataforseo')
+      throw new Fault('forbidden')
+  }
+  function visible({ items }: Pick<ProviderSettings, 'items'>): ProviderSettings {
+    const fallback = hub.fallback()
+    if (direct) return { items, fallback }
+    return {
+      directMarket: false,
+      items: items.filter((i) => i.kind !== 'dataforseo'),
+      fallback: fallback.filter((k) => k !== 'dataforseo'),
+    }
+  }
   async function view(actor: Principal): Promise<ProviderSettings> {
-    const { items } = await store.settings(db, operator(actor))
-    return { items, fallback: fallback() }
+    return visible(await store.settings(db, operator(actor)))
   }
   async function save(actor: Principal, raw: unknown): Promise<ProviderResult> {
+    permit(raw)
     const prepared = prepareSetting(key, raw)
     if (!prepared) return { ok: false, issue: 'invalid' }
     const { issue, settings: stored } = await store.save(db, operator(actor), prepared)
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
-    return { ok: true, settings: { items: stored.items, fallback: fallback() } }
+    return { ok: true, settings: visible(stored) }
   }
   async function remove(actor: Principal, raw: unknown): Promise<ProviderResult> {
+    permit(raw)
     const input = RemoveProviderSettings.parse(raw)
     const { issue, settings } = await store.remove(db, operator(actor), input.kind, input.version)
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
-    return { ok: true, settings: { items: settings.items, fallback: fallback() } }
+    return { ok: true, settings: visible(settings) }
   }
   async function test(actor: Principal, raw: unknown): Promise<ProviderTest> {
+    permit(raw)
     const input = TestProviderSettings.parse(raw)
     const who = operator(actor)
     // Authorizes the operator before any secret is opened or sent.
@@ -512,7 +571,7 @@ export function providerSettingsService(
     )
     const outcome = await probeProvider(input.kind, openProfile(rows, key), send)
     const { settings } = await store.recordTest(db, who, input.kind, input.version, outcome)
-    return { outcome, settings: { items: settings.items, fallback: fallback() } }
+    return { outcome, settings: visible(settings) }
   }
   return { view, save, remove, test }
 }
@@ -525,14 +584,17 @@ export function installationVisibility(profile: InstallationProfile): Installati
     const entry = profile.ai[kind]
     if (!entry) continue
     result[kind] = {
+      binding: store.priceBinding(entry),
       apiKey: entry.apiKey,
       ...(entry.settings.models[0] && { model: entry.settings.models[0] }),
+      ...(entry.settings.webSearch !== undefined && { webSearch: entry.settings.webSearch }),
       eurPerUsd: entry.settings.eurPerUsd,
     }
   }
   const account = profile.dataforseo
   if (account?.opened && account.settings.aiSearch)
     result.dataforseo = {
+      binding: store.priceBinding(account),
       login: account.settings.login,
       password: account.password,
       eurPerUsd: account.settings.eurPerUsd,
@@ -542,7 +604,10 @@ export function installationVisibility(profile: InstallationProfile): Installati
 
 export function installationMeter(db: Database): VisibilityMeter {
   return {
-    reserve: (kind, ref, maximumCents) => store.reserve(db, kind, ref, maximumCents),
+    available: store.available,
+    current: (kind, ref, maximumCents, binding) => store.current(db, kind, ref, maximumCents, binding),
+    settlesWithResult: true,
+    reserve: (kind, ref, maximumCents, binding) => store.reserve(db, kind, ref, maximumCents, binding),
     settle: (ref, costCents) => store.settle(db, ref, costCents),
   }
 }

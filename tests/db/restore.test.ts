@@ -8,11 +8,14 @@ import { seed } from '@crawlfoundry/database/testing'
 import { openDatabase } from '@crawlfoundry/database'
 import { dashboard, policy, requireGrant, startAudit } from '@crawlfoundry/core'
 import { standard } from '../setup.ts'
+import { migrationCatalog, migrationStartData } from './migration-catalog.ts'
 
 await test('restore a populated predecessor, quarantine authorization and jobs, migrate twice and reauthorize explicitly', async () => {
   await using pg = await disposablePostgres()
   const old = await pg.create()
   await migrate(old.urls.migrate, old.epoch, policy, { baseline: true })
+  // Keep the baseline's original epoch and no fixture or recovery data.
+  const empty = await pg.create(old.name)
   const f = await seed(old.urls.migrate, old.epoch)
   const previous = new Client({ connectionString: old.urls.migrate })
   const id = randomUUID(),
@@ -58,6 +61,37 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
   const admin = new Client({ connectionString: copy.urls.migrate })
   await admin.connect()
   try {
+    const fresh = await pg.create()
+    await migrate(fresh.urls.migrate, fresh.epoch, policy)
+    await migrate(empty.urls.migrate, old.epoch, policy)
+    const installed = new Client({ connectionString: fresh.urls.migrate })
+    const upgraded = new Client({ connectionString: empty.urls.migrate })
+    await installed.connect()
+    try {
+      await upgraded.connect()
+      const catalog = await migrationCatalog(installed)
+      assert.deepEqual(await migrationCatalog(admin), catalog)
+      assert.deepEqual(await migrationCatalog(upgraded), catalog)
+      const initial = await migrationStartData(installed, fresh.epoch)
+      assert.deepEqual(await migrationStartData(upgraded, old.epoch), initial)
+      assert.deepEqual(
+        Object.keys(initial)
+          .filter((table) => initial[table]?.length)
+          .sort(),
+        [
+          'app.autocomplete_pace',
+          'app.automation_policy',
+          'app.installation',
+          'billing.compute_price',
+          'billing.limit_default',
+          'cf_schema.change',
+          'pgboss.queue',
+          'pgboss.version',
+        ],
+      )
+    } finally {
+      await Promise.all([installed.end(), upgraded.end()])
+    }
     assert.equal((await admin.query('SELECT id FROM auth.session')).rowCount, 0)
     assert.equal((await admin.query('SELECT id FROM app.access_grant WHERE NOT revoked')).rowCount, 0)
     const check = await admin.query(

@@ -86,12 +86,12 @@ Fiktives Beispiel. Ersetze alle IDs, Zugangsdaten, das Datum und das Budget. Ab 
 
 Standard USD rates checked on 2026-12-15. Standardpreise in USD, geprüft am 15.12.2026.
 
-| API                                                                                                                                                                             | Base / Grundpreis | Unit / Einheit                                              | Example / Beispiel |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------: | ----------------------------------------------------------- | -----------------: |
-| [Ranked Keywords](https://docs.dataforseo.com/v3/dataforseo_labs/google/ranked_keywords/live/) · [Labs](https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api)   |             0.012 | 0.00012 / row, Zeile                                        |       50 × → 0.018 |
-| [Backlinks](https://docs.dataforseo.com/v3/backlinks/backlinks/live/) · [Pricing](https://dataforseo.com/pricing/backlinks/backlinks)                                           |             0.024 | 0.000036 / row, Zeile                                       |      50 × → 0.0258 |
-| [Keyword Overview](https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live/) · [Labs](https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api) |             0.012 | 0.00012 / keyword                                           |      10 × → 0.0132 |
-| [Google Organic](https://docs.dataforseo.com/v3/serp/google/organic/task_post/) · [Standard](https://dataforseo.com/pricing/serp/google-organic-serp-api)                       |                 0 | 0.0006 page 1, Seite 1, 0.00045 each further / jede weitere |      100 → 0.00465 |
+| API                                                                                                                                                                             | Base / Grundpreis | Unit / Einheit                           | Example / Beispiel |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------: | ---------------------------------------- | -----------------: |
+| [Ranked Keywords](https://docs.dataforseo.com/v3/dataforseo_labs/google/ranked_keywords/live/) · [Labs](https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api)   |             0.012 | 0.00012 / row, Zeile                     |       50 × → 0.018 |
+| [Backlinks](https://docs.dataforseo.com/v3/backlinks/backlinks/live/) · [Pricing](https://dataforseo.com/pricing/backlinks/backlinks)                                           |             0.024 | 0.000036 / row, Zeile                    |      50 × → 0.0258 |
+| [Keyword Overview](https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live/) · [Labs](https://dataforseo.com/pricing/dataforseo-labs/dataforseo-google-api) |             0.012 | 0.00012 / keyword                        |      10 × → 0.0132 |
+| [Google Organic](https://docs.dataforseo.com/v3/serp/google/organic/task_post/) · [Standard](https://dataforseo.com/pricing/google-serp/google-organic-serp-api)                |                 0 | 0.0006 max per page / höchstens je Seite |      100 → 0.00600 |
 
 Module rates follow the [app catalogue](../packages/core/src/providers/dataforseo-products.ts). Compare them with the account tariff before enabling modules. Modulpreise folgen dem App-Katalog. Vergleiche sie vor der Freigabe mit dem Kontotarif.
 

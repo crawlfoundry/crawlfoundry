@@ -80,19 +80,6 @@ export function useOverviewData() {
   const queries = checks.filter(([, query]) => query.isEnabled)
   const errors = queries.filter(([, query]) => query.isError)
   const loading = queries.some(([, query]) => query.isLoading)
-  // Never substitute example figures for a configured, pending or failed measurement.
-  const sample =
-    queries.every(([, query]) => query.isSuccess) &&
-    !site.latest &&
-    !site.operations.length &&
-    !site.indicators?.traffic &&
-    !site.indicators?.search &&
-    !traffic.data?.source &&
-    !search.data?.source &&
-    !keywords.data?.total &&
-    !rivals.data?.total &&
-    !visibility.data?.total &&
-    !links.data
 
   return {
     loading,
@@ -101,7 +88,6 @@ export function useOverviewData() {
     retry: () => {
       for (const [, query] of errors) query.refetch().catch(() => undefined)
     },
-    sample,
     traffic: traffic.data?.source,
     search: search.data?.source,
     keywords: keywords.data,

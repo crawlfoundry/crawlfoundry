@@ -1,0 +1,50 @@
+# Local client. No supplier credential belongs in this profile.
+services:
+  app:
+    environment:
+      CF_CONNECT_PROFILE: ${CF_CONNECT_PROFILE:?}
+      CF_ORIGIN: ${CF_ORIGIN:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: connect-local
+    secrets: [connect]
+    networks:
+      connect-outbound: {}
+    depends_on:
+      market: { condition: service_healthy }
+  market:
+    image: ${CF_WORKER_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 96
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777']
+    mem_limit: 384m
+    environment:
+      CF_TASK: market
+      CF_CONNECT_PROFILE: ${CF_CONNECT_PROFILE:?}
+      CF_ORIGIN: ${CF_ORIGIN:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: connect-local
+      CF_DB_HOST: postgres
+    secrets: [worker, connect]
+    networks: [state, connect-outbound]
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/cf-ready']
+      start_period: 90s
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    stop_grace_period: 45s
+    logging:
+      driver: local
+      options: { max-size: '10m', max-file: '3' }
+secrets:
+  connect: { file: './secrets/connect-${CF_PROVIDER_SET:?}' }
+networks:
+  connect-outbound:
+    driver: bridge

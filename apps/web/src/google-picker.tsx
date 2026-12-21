@@ -43,6 +43,9 @@ type Options = {
   back?: () => void
   state?: SourceState
   complete?: (next: SourceState) => void
+  // The answer of the Google consent (account ID, failed, cancelled). The overview
+  // takes it from the address once and passes it on.
+  consent?: string | undefined
 }
 export function useGoogleAccounts(provider: GoogleProvider, enabled = true) {
   const { client } = usePage()
@@ -53,8 +56,8 @@ export function useGoogleAccounts(provider: GoogleProvider, enabled = true) {
   )
 }
 
-export function GooglePicker({ provider, close, back, state, complete }: Options) {
-  const { site, t, client, locale, search } = usePage()
+export function GooglePicker({ provider, close, back, state, complete, consent }: Options) {
+  const { site, t, client, locale } = usePage()
   const query = useGoogleAccounts(provider)
   const { run, pending, problem, clear } = useCommand()
   const [selection, pick] = useState<Selection>()
@@ -121,25 +124,84 @@ export function GooglePicker({ provider, close, back, state, complete }: Options
     >
       <ResultPanel query={query}>
         {(data) => {
-          const returned = data.accounts.find((a) => a.id === search.google)
+          const returned = data.accounts.find((a) => a.id === consent)
           const account = data.accounts.find((a) => a.id === chosen) ?? returned ?? data.accounts[0]
           const create = adding || !account
           const done = removing || selection || adding ? reset : (back ?? close)
           const canForget = account && !account.inUse && (account.own || (account.shared && data.owner))
+          function consentNotices() {
+            return (
+              <>
+                {consent === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
+                {consent === 'cancelled' && <Notice icon="offline" title={t('gcCancel')} />}
+                {returned && !chosen && !adding && !removing && !selection && (
+                  <Notice
+                    icon="check"
+                    tone="teal"
+                    title={t(state ? 'gcAccountReady' : 'gcStored', { name: site.organization })}
+                  />
+                )}
+                {!data.configured && <Setup data={data} />}
+              </>
+            )
+          }
+
+          function pickerActions() {
+            return (
+              <div className="feature-row split">
+                <Button disabled={pending} onClick={done}>
+                  {t(done === reset || back ? 'back' : 'close')}
+                </Button>
+                {removing ? (
+                  <Button
+                    disabled={pending}
+                    icon="trash"
+                    onClick={() =>
+                      run(
+                        () => client.googleForget({ account: removing.id, provider }),
+                        () => {
+                          reset()
+                          select(undefined)
+                          query.refetch().catch(() => undefined)
+                        },
+                      )
+                    }
+                  >
+                    {t('gcRemove')}
+                  </Button>
+                ) : selection ? (
+                  selection.items.length > 0 && (
+                    <Button
+                      variant="primary"
+                      icon={pending ? 'loading' : 'check'}
+                      disabled={pending || !selection.target}
+                      onClick={() => confirm(selection)}
+                    >
+                      {t('gcConfirm')}
+                    </Button>
+                  )
+                ) : (
+                  data.configured &&
+                  state &&
+                  account &&
+                  !adding && (
+                    <Button
+                      variant="primary"
+                      icon={pending ? 'loading' : 'right'}
+                      disabled={pending}
+                      onClick={() => properties(account.id)}
+                    >
+                      {t('gcProperties')}
+                    </Button>
+                  )
+                )}
+              </div>
+            )
+          }
+
           return (
             <div className="stack source-flow">
-              {search.google === 'failed' && (
-                <Notice tone="amber" icon="warning" title={t('gcFailure')} />
-              )}
-              {search.google === 'cancelled' && <Notice icon="offline" title={t('gcCancel')} />}
-              {returned && !chosen && !adding && !removing && !selection && (
-                <Notice
-                  icon="check"
-                  tone="teal"
-                  title={t(state ? 'gcAccountReady' : 'gcStored', { name: site.organization })}
-                />
-              )}
-              {!data.configured && <Setup data={data} />}
+              {consentNotices()}
               {removing ? (
                 <Notice
                   tone="amber"
@@ -282,54 +344,7 @@ export function GooglePicker({ provider, close, back, state, complete }: Options
               ) : null}
               {issue && <SourceError issue={issue} />}
               {problem}
-              <div className="feature-row split">
-                <Button disabled={pending} onClick={done}>
-                  {t(done === reset || back ? 'back' : 'close')}
-                </Button>
-                {removing ? (
-                  <Button
-                    disabled={pending}
-                    icon="trash"
-                    onClick={() =>
-                      run(
-                        () => client.googleForget({ account: removing.id, provider }),
-                        () => {
-                          reset()
-                          select(undefined)
-                          query.refetch().catch(() => undefined)
-                        },
-                      )
-                    }
-                  >
-                    {t('gcRemove')}
-                  </Button>
-                ) : selection ? (
-                  selection.items.length > 0 && (
-                    <Button
-                      variant="primary"
-                      icon={pending ? 'loading' : 'check'}
-                      disabled={pending || !selection.target}
-                      onClick={() => confirm(selection)}
-                    >
-                      {t('gcConfirm')}
-                    </Button>
-                  )
-                ) : (
-                  data.configured &&
-                  state &&
-                  account &&
-                  !adding && (
-                    <Button
-                      variant="primary"
-                      icon={pending ? 'loading' : 'right'}
-                      disabled={pending}
-                      onClick={() => properties(account.id)}
-                    >
-                      {t('gcProperties')}
-                    </Button>
-                  )
-                )}
-              </div>
+              {pickerActions()}
             </div>
           )
         }}

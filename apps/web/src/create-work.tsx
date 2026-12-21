@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { DataSource, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
-import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
-import { errorLabel, RequestError } from './api.ts'
-import { displayDate, usePage } from './context.ts'
-import { LoadProblem, tones, useCommand, useExpired } from './evidence.tsx'
+import { Button } from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
+import { usePage } from './context.ts'
+import { LoadProblem, useCommand } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import type { Label } from './messages.ts'
+import type { Label, Locale, Translate } from './messages.ts'
 
 export const sourceLabel = {
   ranking: 'acSourceRanking',
@@ -14,16 +14,6 @@ export const sourceLabel = {
   market: 'acSourceMarket',
   spam: 'acSourceSpam',
 } as const satisfies Record<DataSource, Label>
-const outcomeLabel = {
-  open: 'open',
-  waiting: 'waiting',
-  declined: 'declined',
-  expired: 'expired',
-  improved: 'acDataImproved',
-  unchanged: 'acDataUnchanged',
-  worse: 'acDataWorse',
-} as const satisfies Record<DataWorkPackage['state'], Label>
-
 export function dataDeadline(task: DataWorkPackage) {
   return Math.min(task.before.expiresAt, task.after?.expiresAt ?? Infinity)
 }
@@ -76,8 +66,8 @@ export function CreateDataWork() {
   )
 }
 
-function Observation({ task }: { task: DataWorkPackage }) {
-  const { t, locale } = usePage()
+// The latest stored reading of a data work package in one line.
+export function dataReading(t: Translate, locale: Locale, task: DataWorkPackage) {
   const item =
     task.after?.state === 'retained' ? task.after : task.before.state === 'retained' ? task.before : null
   if (!item) return null
@@ -119,106 +109,5 @@ function Observation({ task }: { task: DataWorkPackage }) {
         })
     }
   }
-  return (
-    <span className="sub">
-      {reading} · {displayDate(item.checkedAt, locale)}
-    </span>
-  )
-}
-
-export function DataCard({ task }: { task: DataWorkPackage }) {
-  const { t, client, site } = usePage()
-  const command = useCommand()
-  const [declining, setDeclining] = useState(false)
-  const expired = useExpired(dataDeadline(task))
-  const state = expired ? 'expired' : task.state
-  const original = task.before.state === 'retained' ? task.before.snapshot : null
-  const change = (action: 'applied' | 'declined' | 'measure') =>
-    command.run(
-      () => client.changeDataWork(task.packageId, { action, revision: task.revision }),
-      () => setDeclining(false),
-    )
-  const editing = site.canStart && state !== 'expired' && state !== 'declined'
-  const missing = command.error instanceof RequestError && command.error.code === 'conflict'
-  return (
-    <div className="panel ac-card stack compact">
-      <span className="actions">
-        <Badge tone="neutral">{t(sourceLabel[task.source])}</Badge>
-        <Badge tone={tones[state]}>{t(outcomeLabel[state])}</Badge>
-      </span>
-      {original && (
-        <>
-          <strong>
-            <bdi>
-              {original.source === 'link'
-                ? original.url
-                : original.source === 'spam'
-                  ? original.domain
-                  : original.keyword}
-            </bdi>
-          </strong>
-          {original.source !== 'link' && original.source !== 'spam' && original.url && (
-            <bdi className="url-path">{original.url}</bdi>
-          )}
-        </>
-      )}
-      <Observation task={task} />
-      {editing && (
-        <div className="actions">
-          {state === 'open' ? (
-            <>
-              <Button disabled={command.busy} onClick={() => setDeclining(true)}>
-                {t('decline')}
-              </Button>
-              <Button
-                variant="primary"
-                icon="check"
-                disabled={command.busy}
-                onClick={() => change('applied')}
-              >
-                {t('manual')}
-              </Button>
-            </>
-          ) : (
-            state !== 'improved' && (
-              <Button icon="audit" disabled={command.busy} onClick={() => change('measure')}>
-                {t('recheck')}
-              </Button>
-            )
-          )}
-        </div>
-      )}
-      {command.error !== undefined &&
-        !declining &&
-        (missing ? (
-          <Notice tone="amber" title={t('acDataMissing')} />
-        ) : (
-          <LoadProblem error={command.error} {...(command.retryable ? { retry: command.retry } : {})} />
-        ))}
-      {declining && (
-        <Dialog
-          title={t('declineTitle')}
-          closeLabel={t('close')}
-          close={() => {
-            if (!command.busy) setDeclining(false)
-          }}
-        >
-          <div className="stack">
-            <p>{t('declineExplain')}</p>
-            {command.error !== undefined && (
-              <Notice tone="red" alert title={t(errorLabel(command.error))} />
-            )}
-            <div className="actions end">
-              <Button disabled={command.busy} onClick={() => setDeclining(false)}>
-                {t('cancel')}
-              </Button>
-              <Button disabled={command.busy} onClick={() => change('declined')}>
-                {t('decline')}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-    </div>
-  )
+  return reading
 }

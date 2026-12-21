@@ -94,17 +94,20 @@ function Editor({
     !exists &&
     (!rename || text.trim() !== edit.customer.name) &&
     (!assigning || (changed && (!customerId || !!target)))
-  const title = t(
-    addingSite
-      ? 'addSite'
-      : rename
-        ? 'cuRenameTitle'
-        : !assigning
-          ? 'cuAdd'
-          : edit.website?.customer
-            ? 'cuChange'
-            : 'cuAssign',
-  )
+  const title = editorTitle()
+  function editorTitle() {
+    return t(
+      addingSite
+        ? 'addSite'
+        : rename
+          ? 'cuRenameTitle'
+          : !assigning
+            ? 'cuAdd'
+            : edit.website?.customer
+              ? 'cuChange'
+              : 'cuAssign',
+    )
+  }
   const cancel = () => {
     if (!busy) close(false)
   }
@@ -139,126 +142,9 @@ function Editor({
       .catch(warn)
       .finally(() => working(false))
   }
-  return (
-    <Dialog title={title} close={cancel} closeLabel={t('close')}>
-      <form
-        className="stack cu-dialog"
-        onSubmit={(e) => {
-          e.preventDefault()
-          send()
-        }}
-      >
-        {assigning ? (
-          <div className="cu-assignment stack">
-            <div className="field">
-              {t('site')}
-              {edit.website ? (
-                <bdi>{edit.website.site.domain}</bdi>
-              ) : (
-                <Select
-                  label={t('site')}
-                  value={siteId}
-                  disabled={busy}
-                  options={[
-                    { value: '', label: t('firstStep') },
-                    ...rows
-                      .filter((row) => row.customer?.id !== customerId)
-                      .map(({ site, customer }) => ({
-                        value: site.workspaceId,
-                        label: site.domain + ' · ' + (customer ? label(customer) : t('cuUnassigned')),
-                      })),
-                  ]}
-                  change={(value) => {
-                    chooseSite(value)
-                    warn(undefined)
-                  }}
-                />
-              )}
-            </div>
-            {selected && (
-              <div className="field">
-                {t('cuPrevious')}
-                <bdi>{selected.customer ? label(selected.customer) : t('cuUnassigned')}</bdi>
-              </div>
-            )}
-            <div className="field">
-              {t('cuNext')}
-              {edit.customer || targetId !== undefined ? (
-                <bdi>{target ? label(target) : t('cuUnassigned')}</bdi>
-              ) : (
-                <Select
-                  label={t('cuNext')}
-                  value={customerId}
-                  disabled={busy}
-                  options={[
-                    { value: '', label: t('cuUnassigned') },
-                    ...customers.map((c) => ({ value: c.id, label: label(c) })),
-                  ]}
-                  change={(value) => {
-                    chooseCustomer(value)
-                    warn(undefined)
-                  }}
-                />
-              )}
-            </div>
-            {changed ? (
-              <Notice
-                tone="amber"
-                icon="warning"
-                title={t('cuWarning')}
-                description={
-                  <div className="stack compact">
-                    <span>{t('cuSameOrg', { name: organization.name })}</span>
-                    <span>{t('cuRevokeAccess')}</span>
-                    {selected.site.receivedAudits && <strong>{t('stReceiptChange')}</strong>}
-                    <details>
-                      <summary>{t('cuConsequences')}</summary>
-                      <p>{t('cuBindings')}</p>
-                      <p>{t('cuDocuments')}</p>
-                    </details>
-                    {targetId !== undefined && <span>{t('cuReload')}</span>}
-                  </div>
-                }
-              />
-            ) : selected && selected.customer ? (
-              <p className="sub">{t('cuNoChange')}</p>
-            ) : null}
-            {paused && <PendingAssignmentJobs page={page} site={selected.site} />}
-            {changed && !paused && (
-              <AssignmentPreview
-                key={siteId + customerId}
-                page={page}
-                selected={selected}
-                next={customerId || null}
-              />
-            )}
-          </div>
-        ) : (
-          <>
-            {!rename && <p>{addingSite ? t('addInfo') : t('cuNewHint', { name: organization.name })}</p>}
-            {addingSite && (
-              <span className="sub">
-                {t('organization')} · {organization.name}
-              </span>
-            )}
-            <Field
-              type="text"
-              label={t(addingSite ? 'siteDomain' : 'cuName')}
-              value={text}
-              change={(value) => {
-                write(value)
-                warn(undefined)
-              }}
-              maxLength={addingSite ? 253 : 120}
-              disabled={busy}
-              autoComplete="off"
-            />
-            {addingSite && (
-              <DomainHint page={page} value={text} domain={domain} exists={exists} existing={existing} />
-            )}
-            {!addingSite && text && !command.success && <p role="alert">{t('invalid')}</p>}
-          </>
-        )}
+  function editorActions() {
+    return (
+      <>
         {error !== undefined && (
           <Notice
             tone="red"
@@ -285,6 +171,139 @@ function Editor({
             {rename ? t('save') : assigning && changed && !customerId ? t('cuRemove') : title}
           </Button>
         </div>
+      </>
+    )
+  }
+
+  function customerFields() {
+    return (
+      <>
+        {!rename && <p>{addingSite ? t('addInfo') : t('cuNewHint', { name: organization.name })}</p>}
+        {addingSite && (
+          <span className="sub">
+            {t('organization')} · {organization.name}
+          </span>
+        )}
+        <Field
+          type="text"
+          label={t(addingSite ? 'siteDomain' : 'cuName')}
+          value={text}
+          change={(value) => {
+            write(value)
+            warn(undefined)
+          }}
+          maxLength={addingSite ? 253 : 120}
+          disabled={busy}
+          autoComplete="off"
+        />
+        {addingSite && (
+          <DomainHint page={page} value={text} domain={domain} exists={exists} existing={existing} />
+        )}
+        {!addingSite && text && !command.success && <p role="alert">{t('invalid')}</p>}
+      </>
+    )
+  }
+
+  function assignmentFields(assignment: Extract<Edit, { action: 'assign' }>) {
+    return (
+      <div className="cu-assignment stack">
+        <div className="field">
+          {t('site')}
+          {assignment.website ? (
+            <bdi>{assignment.website.site.domain}</bdi>
+          ) : (
+            <Select
+              label={t('site')}
+              value={siteId}
+              disabled={busy}
+              options={[
+                { value: '', label: t('firstStep') },
+                ...rows
+                  .filter((row) => row.customer?.id !== customerId)
+                  .map(({ site, customer }) => ({
+                    value: site.workspaceId,
+                    label: site.domain + ' · ' + (customer ? label(customer) : t('cuUnassigned')),
+                  })),
+              ]}
+              change={(value) => {
+                chooseSite(value)
+                warn(undefined)
+              }}
+            />
+          )}
+        </div>
+        {selected && (
+          <div className="field">
+            {t('cuPrevious')}
+            <bdi>{selected.customer ? label(selected.customer) : t('cuUnassigned')}</bdi>
+          </div>
+        )}
+        <div className="field">
+          {t('cuNext')}
+          {assignment.customer || targetId !== undefined ? (
+            <bdi>{target ? label(target) : t('cuUnassigned')}</bdi>
+          ) : (
+            <Select
+              label={t('cuNext')}
+              value={customerId}
+              disabled={busy}
+              options={[
+                { value: '', label: t('cuUnassigned') },
+                ...customers.map((c) => ({ value: c.id, label: label(c) })),
+              ]}
+              change={(value) => {
+                chooseCustomer(value)
+                warn(undefined)
+              }}
+            />
+          )}
+        </div>
+        {changed ? (
+          <Notice
+            tone="amber"
+            icon="warning"
+            title={t('cuWarning')}
+            description={
+              <div className="stack compact">
+                <span>{t('cuSameOrg', { name: organization.name })}</span>
+                <span>{t('cuRevokeAccess')}</span>
+                {selected.site.receivedAudits && <strong>{t('stReceiptChange')}</strong>}
+                <details>
+                  <summary>{t('cuConsequences')}</summary>
+                  <p>{t('cuBindings')}</p>
+                  <p>{t('cuDocuments')}</p>
+                </details>
+                {targetId !== undefined && <span>{t('cuReload')}</span>}
+              </div>
+            }
+          />
+        ) : selected && selected.customer ? (
+          <p className="sub">{t('cuNoChange')}</p>
+        ) : null}
+        {paused && <PendingAssignmentJobs page={page} site={selected.site} />}
+        {changed && !paused && (
+          <AssignmentPreview
+            key={siteId + customerId}
+            page={page}
+            selected={selected}
+            next={customerId || null}
+          />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <Dialog title={title} close={cancel} closeLabel={t('close')}>
+      <form
+        className="stack cu-dialog"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
+        {assigning ? assignmentFields(edit) : customerFields()}
+        {editorActions()}
       </form>
     </Dialog>
   )

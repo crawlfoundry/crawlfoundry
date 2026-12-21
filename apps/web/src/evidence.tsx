@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, useCallback } from 'react'
 import { Badge, Button, Notice, Panel, type Tone } from '@crawlfoundry/ui'
 import type { Finding, Rule, ActionPackage, Observations } from '@crawlfoundry/contracts/evidence'
-import { RequestError, errorLabel } from './api.ts'
+import { RequestError, errorLabel, retryOf } from './api.ts'
+import { shortReference } from '@crawlfoundry/contracts/errors'
 import { usePage, useSessionPage } from './context.ts'
 import { reloadPage } from './draft.ts'
 import type { Label, Translate } from './messages.ts'
@@ -281,8 +282,9 @@ export function useExpired(expiresAt: number) {
   const deadlines = useMemo(() => [expiresAt], [expiresAt])
   return useDeadlines(deadlines) >= expiresAt
 }
+// Works on every page, with or without a website (the tools under /tools too).
 export function useCommand(scope?: string) {
-  const { feed, generation, path, site, search } = usePage()
+  const { feed, generation, path, site, search } = useSessionPage()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const current = useRef(0)
@@ -299,7 +301,7 @@ export function useCommand(scope?: string) {
     return () => {
       current.current++
     }
-  }, [path, site.workspaceId, search.task, search.term, search.entry, search.tab, scope])
+  }, [path, site?.workspaceId, search.task, search.term, search.entry, search.tab, scope])
   function run<T>(send: () => Promise<T>, finished?: (v: T) => void) {
     if (busy) return
     const ref = ++current.current
@@ -320,11 +322,7 @@ export function useCommand(scope?: string) {
         )
           feed.restart()
         else {
-          if (
-            failure instanceof RequestError &&
-            ['network', 'unavailable', 'proxy'].includes(failure.code)
-          )
-            retry.current = () => run(send, finished)
+          if (repeatable(failure)) retry.current = () => run(send, finished)
           setError(failure)
         }
       })
@@ -338,10 +336,51 @@ export function useCommand(scope?: string) {
     busy,
     dismiss,
     retry: () => retry.current?.(),
-    retryable: error instanceof RequestError && ['network', 'unavailable', 'proxy'].includes(error.code),
+    retryable: error !== undefined && repeatable(error),
   }
 }
-export function LoadProblem({ error, retry }: { error: unknown; retry?: () => void }) {
+// The same request may be sent again: nothing happened (now) or after a wait (later).
+const repeatable = (error: unknown) => {
+  const rule = retryOf(error)
+  return rule === 'now' || rule === 'later'
+}
+
+// The short reference of a refused request, small and copyable. The full request ID
+// goes into "Report a problem" and finds the log lines.
+export function ProblemReference({ error }: { error: unknown }) {
+  const { t } = useSessionPage()
+  if (!(error instanceof RequestError) || !error.id) return null
+  const value = shortReference(error.id)
+  const copy = t('fvCopyReference')
+  return (
+    <span className="es-fine es-code">
+      <Button
+        variant="link"
+        title={copy}
+        aria-label={copy + ': ' + value}
+        onClick={() => {
+          // Copying is a convenience: the reference stays visible either way.
+          navigator.clipboard?.writeText(value).catch(() => undefined)
+        }}
+      >
+        <code>{t('fvReference', { id: value })}</code>
+      </Button>
+    </span>
+  )
+}
+type LoadProblemProps =
+  { error: unknown; retry?: () => void } | { query: { error: unknown; refetch: () => Promise<unknown> } }
+
+export function LoadProblem(props: LoadProblemProps) {
+  const { error, retry } =
+    'query' in props
+      ? {
+          error: props.query.error,
+          retry: () => {
+            props.query.refetch().catch(() => undefined)
+          },
+        }
+      : props
   const { t, feed } = useSessionPage()
   useLayoutEffect(() => {
     if (!(error instanceof RequestError)) return
@@ -350,19 +389,35 @@ export function LoadProblem({ error, retry }: { error: unknown; retry?: () => vo
   }, [error, feed])
   const expired = error instanceof RequestError && error.code === 'detail_expired'
   const update = error instanceof RequestError && error.code === 'update'
+  // no: no button. reload: read the current state again. now and later: the same request.
+  const rule = retryOf(error)
+  const wait = error instanceof RequestError && rule === 'later' ? error.retryAfter : undefined
+  const reference = error instanceof RequestError && error.id !== undefined
   return (
     <Panel>
       <Notice
         title={t(errorLabel(error))}
         tone={expired ? 'amber' : 'red'}
         alert={!expired}
-        description={expired ? t('expiredInfo') : null}
+        description={
+          expired || wait !== undefined || reference ? (
+            <>
+              {expired && t('expiredInfo') + ' '}
+              {wait !== undefined && t('fvRetryAfter', { seconds: wait }) + ' '}
+              <ProblemReference error={error} />
+            </>
+          ) : null
+        }
         action={
-          update ? (
+          update || (rule === 'reload' && !retry) ? (
             <Button icon="refresh" onClick={reloadPage}>
               {t('reload')}
             </Button>
-          ) : retry && !expired ? (
+          ) : rule === 'reload' && retry ? (
+            <Button icon="refresh" onClick={retry}>
+              {t('reload')}
+            </Button>
+          ) : retry && !expired && rule !== 'no' ? (
             <Button icon="refresh" onClick={retry}>
               {t('retry')}
             </Button>

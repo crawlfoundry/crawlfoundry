@@ -142,6 +142,10 @@ export const organizationMessages = {
   orgEventReceiveSite: ['Website übernommen', 'Website received'],
   orgEventPublish: ['Bericht freigegeben', 'Report shared'],
   orgEventWithdraw: ['Berichtsfreigabe aufgehoben', 'Report access revoked'],
+  orgEventOperatorIssue: [
+    'Datenkauf gestoppt, Betreiber informiert',
+    'Data purchase stopped, operator informed',
+  ],
   orgPlan: ['Plan', 'Plan'],
   orgWorkspace: ['Website', 'Website'],
 } as const

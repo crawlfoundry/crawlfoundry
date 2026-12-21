@@ -125,14 +125,7 @@ export function useFindingActions(auditId: AuditId, enabled: boolean, version: n
       {create.error !== undefined && (
         <LoadProblem error={create.error} {...(create.retryable ? { retry: create.retry } : {})} />
       )}
-      {tasks.isError && (
-        <LoadProblem
-          error={tasks.error}
-          retry={() => {
-            tasks.refetch().catch(() => undefined)
-          }}
-        />
-      )}
+      {tasks.isError && <LoadProblem query={tasks} />}
     </>
   )
   const action = (item: Finding, compact = false) => {

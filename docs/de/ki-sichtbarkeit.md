@@ -1,39 +1,55 @@
 # KI-Sichtbarkeit und Prompt Explorer
 
-[English](../visibility.md) · [Lokale Entwicklung](README.md)
+[English](../visibility.md) · [Lokale Entwicklung](README.md) · [Anbieter einrichten](../providers.md#deutsch)
 
-Prompts, manuell erfasste Antworten und die Auswertung funktionieren ohne konfigurierte Anbieter. Externe Modellabfragen bleiben deaktiviert, bis der Betreiber Anbieterzugänge oder ein kostenloses lokales Modell einrichtet.
+Fragen, manuell erfasste Antworten und Berichte funktionieren ohne Anbieter. Für externe Abfragen zählt das **erste erlaubte Modell** in den Einstellungen der Instanz. Ein gültiger Schlüssel allein reicht nicht aus. Fehlt für diese Kombination aus Modell und Websuche eine belastbare Preisgrenze, erscheint kein kostenpflichtiges Angebot. Der Dienst wechselt weder das Modell noch die Suchfunktion.
 
-## Unterstützte Anbieter und Standardmodelle
+## Modelle und Websuche
 
-Jeder Anbieter nutzt einen eigenen Adapter mit standardmäßig aktivierter Websuche bzw. Grounding, damit die Antworten den regulären Verbraucherprodukten entsprechen. Die Modellkennungen sind zentral in `packages/core/src/providers/visibility-models.ts` gepflegt und per Konfiguration anpassbar.
+Diese Übersicht gilt für Prompt Explorer und KI-Tracking. Keyword-Recherche und Agenten haben eigene Angebote. Eine erlaubte Suche garantiert keine Suche oder Quellenangabe. Die Antworten der API können von der jeweiligen Chat-App abweichen.
 
-| Anbieter             | Verbraucher-Standardmodell (API)                                                | Websuche / Grounding                                          | Preisbasis (USD)                                                                          |
-| -------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| OpenAI (ChatGPT)     | `gpt-6-luna` (`gpt-6.2-sol` konfigurierbar)                                     | Responses API `web_search` + `web_search_call.action.sources` | 0,01 $ / Suche + Tokens (0,10 $ / 0,50 $ je 1 Mio.)                                       |
-| Google Gemini        | `gemini-3.8-flash`                                                              | `google_search` Grounding + `groundingMetadata`               | 0,014 $ / Suchabfrage + Tokens (0,75 $ / 3,75 $ je 1 Mio. Promo; ab 2027 1,50 $ / 7,50 $) |
-| Perplexity           | `perplexity/sonar` (Agent API `/v1/agent`)                                      | Eingebaute `web_search` + `search_results`                    | 0,001–0,0025 $ / Suche + Tokens (0,25 $ / 2,50 $ je 1 Mio.)                               |
-| Anthropic (Claude)   | `claude-sonnet-5-5`                                                             | Messages API `web_search_20250305` + `citations`              | 0,01 $ / Suche + Tokens (2,00 $ / 10,00 $ je 1 Mio.)                                      |
-| Google AI Overviews  | DataForSEO `serp/google/organic/live/advanced` (`load_async_ai_overview: true`) | Google-Suche Live-SERP-Referenzen                             | 0,004 $ Live (0,0012 $ Standard-Queue)                                                    |
-| Google AI Mode       | DataForSEO `serp/google/ai_mode/live/advanced`                                  | Google-Suche AI-Mode-Referenzen                               | 0,004 $ Live (0,0012 $ Standard-Queue)                                                    |
-| Lokal (Eigenbetrieb) | Konfiguriert (z. B. `local-qa:1`)                                               | Aus, sofern nicht vom lokalen Dienst geliefert                | 0,00 € (kostenlose Option)                                                                |
+| Anbieter                           | Modelle und Suchfunktion                                                                                                                                                                                                                                                                                                     | Grundlage der Kosten                                                                                                                                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OpenAI                             | `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.3-astra`. Höchstens ein [Websuche-Aufruf](https://developers.openai.com/api/docs/guides/tools-web-search/) je Antwort.                                                                                                                                                                   | Schätzung aus [Standardtarif](https://developers.openai.com/api/docs/pricing/), Tokens, Cache und Suchaufrufen.                                                          |
+| Google Gemini                      | [`gemini-2.5-flash-lite`](https://aistudio.google.com/docs/models/gemini-2.5-flash-lite) mit [Google-Suche](https://aistudio.google.com/docs/google-search) für berechtigte Konten. `gemini-3.8-flash` nur als Textmodell.                                                                                                   | Schätzung nach [Tokenpreisen](https://aistudio.google.com/docs/pricing). Bei Flash-Lite fällt je Antwort mit Google-Suche höchstens eine Suchgebühr an.                  |
+| Anthropic                          | `claude-sonnet-5-5`, `claude-opus-5-5`. Die einfache [Websuche](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool) erlaubt standardmäßig drei Suchen. Dynamische Filterung ist gesperrt.                                                                                                         | Schätzung aus [Tokens, Cache und gemeldeten Suchen](https://platform.claude.com/docs/en/about-claude/pricing). Der Höchstbetrag umfasst auch die internen Modellaufrufe. |
+| Perplexity                         | [`perplexity/hydra-1-flash`](https://docs.perplexity.ai/docs/agent-api/models) nur als Textmodell ohne Voreinstellung. Für `perplexity/sonar` gibt es kein Angebot.                                                                                                                                                          | Die [Agent API](https://docs.perplexity.ai/api-reference/agent-post.md) muss `usage.cost.total_cost` und die Währung USD melden.                                         |
+| OpenRouter                         | [`openai/gpt-5.2`](https://openrouter.ai/openai/gpt-5.2), [`openai/gpt-5-mini`](https://openrouter.ai/openai/gpt-5-mini), [`openai/gpt-4o-mini`](https://openrouter.ai/openai/gpt-4o-mini). Ein [Exa-Auto-Aufruf](https://openrouter.ai/docs/guides/features/plugins/web-search) mit bis zu fünf Treffern bei aktiver Suche. | Der [Gesamtbetrag](https://openrouter.ai/docs/cookbook/administration/usage-accounting) enthält die Suchkosten bereits.                                                  |
+| Google AI Overview über DataForSEO | [Organische Live-Abfrage](https://docs.dataforseo.com/v3/serp/google/organic/live/advanced/) mit zehn Treffern als Zieltiefe und `load_async_ai_overview`.                                                                                                                                                                   | Gemeldeter Auftragsbetrag einschließlich eines möglichen [Zuschlags für die KI-Übersicht](https://dataforseo.com/pricing/google-serp/google-organic-serp-api).           |
+| Google AI Mode über DataForSEO     | Eine [Live-Abfrage im KI-Modus](https://docs.dataforseo.com/v3/serp/google/ai_mode/live/advanced/).                                                                                                                                                                                                                          | Gemeldeter Auftragsbetrag zum [Live-Tarif](https://dataforseo.com/pricing/google-serp/google-ai-mode-serp-api).                                                          |
+| Lokales Modell                     | Eigenes Modell über Loopback. Crawl Foundry startet keine Websuche.                                                                                                                                                                                                                                                          | Keine Gebühr in Crawl Foundry.                                                                                                                                           |
 
-Für die lokale Entwicklung mit einem kostenlosen Loopback-Modell hinterlegst du weiterhin `visibility.json` neben `postgres` (bzw. `CF_VISIBILITY_LOCAL`):
+**Wenn ein Modell fehlt.** Die Modellprofile verwenden standardmäßig Websuche. Für reine Textabfragen kann der Betreiber im [Instanzprofil](../providers.md#deutsch) ausdrücklich `settings.webSearch` auf `false` setzen. Das gilt nur für die KI-Sichtbarkeit. Gemini ab Version 3 kann mehr Suchen abrechnen, als in der Antwort stehen. Bei Perplexity begrenzt [die Zahl der Schritte](https://docs.perplexity.ai/docs/agent-api/effort) die parallelen Aufrufe nicht zuverlässig. Beide Suchwege bleiben deshalb gesperrt.
+
+**Warum ein Höchstbetrag hoch sein kann.** Bei Claude gilt die [Ausgabegrenze je Modellaufruf](https://platform.claude.com/docs/en/api/messages/create). Die Vorschau berücksichtigt den ersten Aufruf und bis zu zehn [interne Wiederholungen](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons). Bei Gemini 3.8 deckt sie bereits die angekündigten höheren Preise ab dem 1. Januar 2027 ab.
+
+## Vor der Freigabe
+
+- **OpenRouter.** Wähle eines der Tabellenmodelle als erstes erlaubtes Modell. Der Vorschlag für die Keyword-Recherche eignet sich hier nicht. Prüfe vor dem ersten Kauf und nach Kontoänderungen, dass keine [eigenen Lieferantenschlüssel](https://openrouter.ai/docs/guides/overview/auth/byok), erzwungenen Plugins oder kostenpflichtigen Voreinstellungen aktiv sind. Der Verbindungstest prüft das nicht. Die [Preisfilter](https://openrouter.ai/docs/guides/routing/provider-selection) begrenzen Einzelpreise. Für den Gesamtbetrag berücksichtigt Crawl Foundry zusätzlich Kontextfenster, Ausgabegrenze und Suche. Der gewählte Endpunkt bleibt fest.
+- **Google AI.** Aktiviere die KI-Suche für das DataForSEO-Konto. Beide Modi teilen sich das Betreiberlimit. Vor jeder Live-Abfrage prüft der Dienst [Kontotarif und Guthaben](https://docs.dataforseo.com/v3/appendix/user_data/). Ein abweichender Tarif stoppt den Kauf. Eine belegte Live-Abfrage kann Geld kosten, auch wenn Google keine KI-Antwort zeigt. Organische Treffer zählen nicht als KI-Antwort.
+
+## Preis prüfen und Antworten speichern
+
+1. Gib im **Prompt Explorer** Frage, Marke, Markt und Sprache ein und wähle die Anbieter.
+2. **Preis prüfen** zeigt Schätzung, Höchstbetrag und Wechselkurs. Bei eigenen Zugängen zahlt der Betreiber direkt. Auch bei 0 € Belastung des Organisationsguthabens können externe Kosten entstehen. Die Vorschau prüft die verfügbaren Limits.
+3. Die Zusage gilt höchstens fünf Minuten für dein Konto, diese Website und die ausgewählten Fragen und Anbieterprofile. Änderungen erfordern eine neue Prüfung. Erst die Bestätigung löst die Reservierung und den Abruf aus.
+4. **Ins Tracking übernehmen** speichert die vorhandenen Antworten ohne weiteren Kauf. Zitate und weitere Quellen bleiben getrennt. Öffentliche URLs werden ohne Abfrageparameter und Fragmente gespeichert.
+5. Für einzelne Prompts stehen **Modell abfragen** und **Abfragen planen** zur Verfügung. Ein Zeitplan umfasst 1 bis 30 tägliche oder wöchentliche Läufe. Es gelten höchstens 200 Prompts im Tracking je Website und 3.000 Antworten je Lauf.
+
+## Belege und unterbrochene Abfragen
+
+Beim [Rechnungsabgleich](rechnungsabgleich.md) zählen nur gemeldete USD-Beträge. Eine Tokenrechnung bleibt eine Schätzung. Bei einer gültigen Antwort ohne ausreichende Nutzungsdaten kann der Dienst vorsorglich den Höchstbetrag ansetzen. Fehlt bei OpenRouter der Betrag oder die Auskunft über eigene Schlüssel, prüft er die Berechtigung erneut und liest einmal die [Metadaten der Generierung](https://openrouter.ai/docs/api/api-reference/generations/get-generation). Widersprüche bleiben offen.
+
+Der Server prüft offene Aufträge ab einem Alter von zwei Minuten. Ohne Versand gibt er die Reservierung frei. Bei unklarem Ausgang nach dem Versand bleibt sie bestehen. Die gleiche Frage bleibt auf dieser Website für dasselbe Anbieterprofil, denselben Markt und dieselbe Sprache gesperrt, auch bei einer Kopie oder beim Wechsel ins Tracking. Fehlt bei älteren Belegen die ursprüngliche Frage, kann die Sperre weitere Abfragen des Profils betreffen.
+
+Verspätete Antworten können den Vorgang abschließen. Für Google AI sucht **Beleg prüfen** im ursprünglichen Konto. Nur ein eindeutiger Standardauftrag mit passendem Endbeleg aus `task_get` lässt sich so nachträglich zuordnen. Ein Eintrag in `id_list` allein stellt keine verlorene Live-Antwort wieder her. Für die übrigen Modelle gibt es in dieser Ansicht keinen späteren Abruf. Bei mehreren Modellen bleiben geklärte Antworten gespeichert. Der gemeinsame Guthabenbetrag bleibt bis zur letzten Klärung reserviert.
+
+## Schnittstelle und lokales Modell
+
+Sende für bezahlte Abfragen an `POST /api/v1/workspaces/:workspaceId/documents/visibility-runs` zunächst `action: "quote"` mit `target` aus Aktion, Prompts samt Versionen, Anbietern und gegebenenfalls Zeitplan. Der Explorer verwendet `explorer-quote`. Bestätige mit unveränderter `approval`, denselben Profilen, der Preisversion und dem Guthabenhöchstbetrag. Für Zeitpläne gilt der Betrag je Lauf. Bei Einzelabfragen, Stapeln und im Explorer muss `request` mit `approval.request` übereinstimmen. Verwende bei einem Übertragungsfehler dieselbe Bestätigung.
+
+Für die dauerhafte lokale Entwicklung liegt `visibility.json` neben dem Ordner `postgres`. Im Serverbetrieb akzeptiert `CF_VISIBILITY_LOCAL` dasselbe JSON. Beide Varianten verwenden ausschließlich `POST http://127.0.0.1:<port>/v1/chat/completions` mit höchstens 512 Ausgabetokens und `finish_reason: "stop"`.
 
 ```json
 { "local": true, "maximumCents": 0, "model": "local-qa:1", "port": 11434 }
 ```
-
-## Prompt Explorer, Zustimmung und Abrechnung
-
-1. Gib unter **KI-Sichtbarkeit → Prompt Explorer** Frage, Marke, Markt und Sprache ein und wähle die gewünschten Anbieter.
-2. Über **Preis prüfen** siehst du vor jeder Buchung die geschätzten Anbieterkosten in USD, den Umrechnungskurs, den verbindlichen EUR-Höchstbetrag, dein verfügbares Guthaben und ein eventuelles Tageslimit.
-3. Erst deine Bestätigung reserviert den Höchstbetrag im Guthaben und den Budgetzählern und startet die Abfragen. Nach Abschluss werden nur die tatsächlich angefallenen Kosten abgerechnet; ein Restbetrag wird sofort freigegeben. Bei unklarem Netzwerk- oder Zeitablauf nach dem Versand (`Ausgang unklar`) wird niemals automatisch ein Doppelkauf ausgelöst; DataForSEO-Abrufe lassen sich lesend per **Beleg prüfen** abgleichen.
-4. Über **Als Prompt ins Tracking speichern** übernimmst du Frage, Antworten, Zitate und Marken ohne erneute Abfrage in den Tracker.
-5. An einzelnen Prompts stehen weiterhin **Modell abfragen** und **Abfragen planen** (1 bis 30 Läufe, täglich oder wöchentlich) je Anbieter bereit.
-
-## Grenzen und Schnittstelle
-
-- Höchstens **200 Prompts im Tracking je Website** und **3.000 Antworten je Lauf** (entsprechend den Vorgaben des Altprodukts), bei Kostenkontrolle über verbindlichen Höchstbetrag, Guthaben und Organisationslimits.
-- Zitate werden als bereinigte öffentliche HTTP/HTTPS-URLs ohne Query-Parameter oder Fragmente gespeichert; weitere abgerufene URLs bleiben unter weiteren Quellen getrennt.
-- Das optionale kostenlose Loopback-Modell bleibt unter `POST http://127.0.0.1:<port>/v1/chat/completions` (`max_tokens: 512`, `finish_reason: "stop"`) verfügbar.

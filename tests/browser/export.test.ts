@@ -79,14 +79,23 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await shot('site-add')
   await verifyLayout(page, 'Add a website')
   await create.click()
+  // On the dashboard the new site joins the list. Its audit is one click away.
+  await page
+    .locator('.db-row')
+    .filter({ hasText: 'katalog.test' })
+    .getByRole('button', { name: 'Zum Site Audit', exact: true })
+    .click()
   await page.getByRole('heading', { name: 'Site Audit' }).waitFor()
   await page.getByText('katalog.test', { exact: true }).first().waitFor()
   assert.equal(sent, 0)
   const auditUrl = page.url()
   const audit = async (packageId?: string) => {
     const again = !!packageId
-    const start = again ? 'Nachprüfung starten' : 'Prüfung starten'
-    await button(again ? start : 'Website prüfen').click()
+    // The first export starts from the audit's empty state through a new crawl
+    // with uploaded HTML. The recheck starts on the task page.
+    const start = again ? 'Nachprüfung starten' : 'Crawl starten'
+    await button(again ? start : 'Neuer Crawl').click()
+    if (!again) await modal.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
     const confirm = modal.getByRole('button', { name: start })
     assert.ok(await confirm.isDisabled())
     await modal.locator('input[type=file]').setInputFiles(root)
@@ -121,7 +130,11 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     assert.equal(SiteImport.parse(response.request().postDataJSON()).packageId, packageId)
   }
   await audit()
-  await page.locator('.audit-receipt > summary').click()
+  // The finding opens in the audit with its affected pages and the button for a work package.
+  const findings = new URL(page.url())
+  findings.pathname = findings.pathname.replace(/\/audit(\/.*)?$/, '/audit/findings/title_missing')
+  findings.search = ''
+  await page.goto(findings.href)
   const createTask = page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ })
   await createTask.waitFor()
   assert.doesNotMatch(await page.locator('body').innerText(), /HTTP 200|raw-markup|Beispiel bearbeiten/)
@@ -137,17 +150,19 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     [before.source, before.domain, before.path, before.rule],
     ['export', 'katalog.test', '/', 'title_missing'],
   )
-  await page.getByText('katalog.test/', { exact: true }).first().waitFor()
+  // The task opens on its own page under a readable address.
+  await page.waitForURL(/\/actions\/packages\/\d+$/)
+  await page.getByText('Seitentitel fehlt', { exact: true }).first().waitFor()
   await button('Manuell umgesetzt').click()
-  await page.getByText('Nachprüfung steht aus', { exact: true }).waitFor()
+  await page.locator('.ac-status').getByText('Wartet auf den nächsten Crawl').waitFor()
   assert.equal(await button('Nachprüfung im Bericht öffnen').count(), 0)
   await writeFile(home, template.replace('<head>', '<head><title>Blumen im Dezember</title>'))
   await audit(task.packageId)
-  await page.getByText('Behoben', { exact: true }).waitFor()
+  await page.getByText('Behoben', { exact: true }).first().waitFor()
   await page.getByText('Blumen im Dezember', { exact: true }).waitFor()
   await shot('site-proof')
   await page.reload()
-  await page.getByText('Behoben', { exact: true }).waitFor()
+  await page.getByText('Behoben', { exact: true }).first().waitFor()
   assert.equal(sent, 2)
 
   // Follow the package link in the real UI. The customer-facing text must
@@ -155,6 +170,12 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await button('Nachprüfung im Bericht öffnen').click()
   const report = page.getByRole('main').getByRole('article')
   const checkReport = async () => {
+    await report.getByText('Im HTML-Export nachgeprüft', { exact: true }).waitFor()
+    // The letter design shows the first two figures. The ledger lists them all.
+    // A saved report keeps the ledger and has no design choice.
+    const design = page.getByRole('combobox', { name: 'Design' })
+    if ((await design.count()) && (await design.inputValue()) !== 'ledger')
+      await design.selectOption('ledger')
     await report.getByText('Im HTML-Export behoben', { exact: true }).waitFor()
     const body = await report.innerText()
     assert.match(body, /Im HTML-Export nachgeprüft\s+1/)
@@ -164,7 +185,9 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     assert.ok(!body.includes(task.packageId))
   }
   await checkReport()
-  assert.equal(new URLSearchParams(page.url().split('?').at(-1)).get('task'), task.packageId)
+  // The report names the task by its readable number, never by its internal ID.
+  assert.match(new URLSearchParams(page.url().split('?').at(-1)).get('task') ?? '', /^\d+$/)
+  assert.ok(!page.url().includes(task.packageId))
   const evidence = page.waitForResponse(
     t.origin + '/api/v1/workspaces/' + task.workspaceId + '/work-packages/' + task.packageId,
   )
@@ -190,10 +213,15 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await report.getByRole('heading', { name: title, level: 1 }).waitFor()
   const savedReport = page.url()
   await checkReport()
-  await page.goto(auditUrl)
-  await button('Erneut prüfen').click()
+  // An export site reruns through a new crawl with uploaded HTML.
+  const upload = async () => {
+    await page.goto(auditUrl)
+    await button('Neuer Crawl').click()
+    await modal.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
+  }
+  await upload()
   const input = modal.locator('input[type=file]')
-  const submit = modal.getByRole('button', { name: 'Prüfung starten' })
+  const submit = modal.getByRole('button', { name: 'Crawl starten' })
   const check = modal.getByRole('button', { name: 'Auswahl prüfen' })
   await modal.getByLabel('Pfade vor dem Einlesen auswählen').check()
   await input.setInputFiles(root)
@@ -259,13 +287,12 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   assert.match(payload, /shop\/10.html/)
   assert.doesNotMatch(payload, /shop\/(1|12|23)\.html|\.env|include|exclude|webkitRelativePath/)
   assert.equal(sent, 3)
-  await page.locator('.page-heading').filter({ hasText: 'Ausschnitt' }).waitFor()
+  await page.getByText('Ausschnitt', { exact: true }).first().waitFor()
   const endpoint = t.origin + '/api/v1/dashboard'
   const latest = (body: unknown) =>
     Dashboard.parse(body).sites.find((s) => s.domain === 'katalog.test')?.latest?.auditId
   async function repeat(skip: string) {
-    await page.goto(auditUrl)
-    await button('Erneut prüfen').click()
+    await upload()
     await input.setInputFiles(root)
     await include.fill('/shop/1*, /news/')
     await exclude.fill('/shop/1.html')
@@ -278,12 +305,18 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
       async (r) => r.url() === endpoint && r.ok() && latest(await r.json()) !== last,
     )
     await submit.click()
-    await published
-    await page
-      .locator('.audit-screen > nav')
-      .getByRole('button', { name: 'Crawls', exact: true })
-      .click()
-    await button('Läufe vergleichen').click()
+    const next = latest(await (await published).json())
+    assert.ok(next)
+    // The run history compares the new run with the one before it.
+    await page.goto(
+      t.origin +
+        '/#/audit?site=' +
+        task.workspaceId +
+        '&ansicht=history&entry=' +
+        last +
+        '&report=' +
+        next,
+    )
   }
   await page.setViewportSize({ width: 1440, height: 940 })
   await repeat('/shop/12.html')

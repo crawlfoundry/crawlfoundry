@@ -117,10 +117,6 @@ export const reportsStudioMessages = {
   rsOpenReport: ['Bericht öffnen', 'Open report'],
   rsSchedule: ['Regelmäßig senden', 'Send regularly'],
   rsNothingMeasured: ['Noch keine gespeicherten Messungen', 'No stored measurements yet'],
-  rsNothingMeasuredHint: [
-    'Sobald eine Quelle gemessen hat, entsteht hier die Vorschau des ersten Berichts.',
-    'As soon as a source has measured, the preview of the first report appears here.',
-  ],
   rsFirstTitle: ['So sieht der erste Bericht aus', 'This is what the first report looks like'],
   rsReport: ['Bericht', 'Report'],
   rsRange: ['{from}–{to} von {count}', '{from}–{to} of {count}'],

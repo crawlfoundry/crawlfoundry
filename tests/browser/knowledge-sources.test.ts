@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Stored, type Note } from '@crawlfoundry/contracts/documents'
+import { KnowledgeSelection, Stored, documentPage, type Note } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
@@ -50,8 +50,10 @@ await test('knowledge separates sources by scope and builds a local brief only f
     content: 'Fremdes Angebot <b>HTML</b>',
   })
   const reads: string[] = []
+  const selections: unknown[] = []
   page.on('request', (req) => {
     if (req.url().includes('/documents/note/')) reads.push(req.url().split('/').at(-1) ?? '')
+    if (req.url().endsWith('/documents/briefing')) selections.push(req.postDataJSON())
   })
   await page.goto(root)
   await action('Gartenaktion').waitFor()
@@ -100,11 +102,19 @@ await test('knowledge separates sources by scope and builds a local brief only f
   await box('Anderer Betrieb').check()
   await screens('knowledge-usage')
   assert.deepEqual(reads, [])
+  assert.deepEqual(selections, [])
   await click('Auswahl ansehen')
   await visible('Vorschau kopieren')
   const preview = main.locator('pre')
   const text = await preview.innerText()
-  assert.deepEqual(reads.sort(), [current.id, alternative.id].sort())
+  assert.deepEqual(reads, [])
+  assert.equal(selections.length, 1)
+  const selection = KnowledgeSelection.parse(selections[0])
+  assert.equal(selection.workspaceId, site.fixture.a)
+  assert.deepEqual(
+    selection.entries.map((entry) => entry.id).sort(),
+    [current.id, alternative.id].sort(),
+  )
   assert.match(
     text,
     /EIGENE WEBSITE[\s\S]+Gartenaktion privat[\s\S]+WETTBEWERBER[\s\S]+Fremdes Angebot <b>HTML<\/b>/,
@@ -185,5 +195,91 @@ await test('knowledge separates sources by scope and builds a local brief only f
   await page.reload()
   await visible('Du hast Lesezugriff.')
   assert.equal(await action('Prüfung zurücknehmen').count(), 0)
+  p.clean()
+})
+
+await test('a change while loading a multi-page selection discards the entire brief', async () => {
+  await using p = await product()
+  const { site, page, click, visible } = p
+  const owner = await featureClient(site, 'owner')
+  const body: Note = {
+    kind: 'note',
+    reviewed: true,
+    chamber: 'client',
+    tags: [],
+    origin: '/shop',
+    content: 'Private',
+  }
+  for (let i = 0; i <= documentPage; i++) {
+    await ok(
+      await owner.call('documents/save', {
+        id: randomUUID(),
+        title: 'Source ' + i,
+        version: null,
+        maximumCents: 0,
+        body,
+      }),
+    )
+  }
+  const pages: number[] = []
+  const batches: KnowledgeSelection[] = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/documents/browse')) {
+      const request = req.postDataJSON() as { kind: string; page: number }
+      if (request.kind === 'note') pages.push(request.page)
+    }
+    if (req.url().endsWith('/documents/briefing'))
+      batches.push(KnowledgeSelection.parse(req.postDataJSON()))
+  })
+  await page.goto(site.origin + '/#/wissen?site=' + site.fixture.a + '&status=usage')
+  const main = page.getByRole('main')
+  const checks = main.getByRole('checkbox')
+  await checks.nth(documentPage - 1).waitFor()
+  assert.deepEqual(pages, [1])
+  for (const box of await checks.all()) await box.check()
+  await click('Weiter')
+  await checks.nth(1).waitFor({ state: 'detached' })
+  await checks.first().check()
+  assert.deepEqual(pages, [1, 2])
+  assert.equal(batches.length, 0)
+  await click('Auswahl ansehen')
+  await visible('Vorschau kopieren')
+  assert.deepEqual(
+    batches.map((q) => q.entries.length),
+    [documentPage, 1],
+  )
+  assert.equal((await main.locator('pre').innerText()).match(/Private/g)?.length, documentPage + 1)
+  assert.ok(batches[1]?.revision !== undefined)
+  await click('Auswahl ändern')
+  const last = batches[1]?.entries[0]
+  assert.ok(last)
+  let changed = false
+  await page.route('**/documents/briefing', async (route) => {
+    const query = KnowledgeSelection.parse(route.request().postDataJSON())
+    if (!changed && query.entries[0]?.id === last.id) {
+      changed = true
+      await ok(
+        await owner.call('documents/save', {
+          id: last.id,
+          version: last.version,
+          title: 'Changed',
+          body,
+          maximumCents: 0,
+        }),
+      )
+    }
+    await route.continue()
+  })
+  await click('Auswahl ansehen')
+  // The live workspace refresh may clear this view before the 409 arrives.
+  await main
+    .getByRole('alert')
+    .or(main.getByRole('button', { name: 'Auswahl ansehen', disabled: true }))
+    .first()
+    .waitFor()
+  assert.equal(changed, true)
+  assert.ok(batches.length >= 4)
+  assert.equal(await main.locator('pre').count(), 0)
+  assert.equal(await main.getByRole('button', { name: 'Vorschau kopieren' }).count(), 0)
   p.clean()
 })

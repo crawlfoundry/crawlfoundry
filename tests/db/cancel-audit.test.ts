@@ -38,7 +38,9 @@ await test('concurrent cancellation of one queued job releases every hold once a
   const { operationId } = await start(key)
   await assert.rejects(start(randomUUID()), { code: 'limit_reached' })
   assert.equal((await getOperation(t.app, editor, a, operationId)).canCancel, true)
-  for (const actor of [owner, reader, apiKey.identity, grant.identity]) {
+  // A manager of the organization may stop it too (paid_cancel.sql).
+  assert.equal((await getOperation(t.app, owner, a, operationId)).canCancel, true)
+  for (const actor of [reader, apiKey.identity, grant.identity]) {
     assert.equal((await getOperation(t.app, actor, a, operationId)).canCancel, false)
     await assert.rejects(async () => cancelAudit(t.app, actor, a, operationId, confirmed), {
       code: 'forbidden',
@@ -50,8 +52,9 @@ await test('concurrent cancellation of one queued job releases every hold once a
     cancelAudit(t.app, { ...editor, expectedAccess: 'stale' }, a, operationId, confirmed),
     { code: 'forbidden' },
   )
+  // The function itself refuses a connection: only a session of the initiator or a manager.
   await assert.rejects(
-    t.app.write(owner, async (tx) => {
+    t.app.write(apiKey.identity, async (tx) => {
       const [scope] = await listScopes(tx, a)
       assert.ok(scope)
       await bind(tx, scope, 'start')

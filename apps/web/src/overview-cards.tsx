@@ -119,7 +119,7 @@ export function OverviewCards({ data }: { data: OverviewData }) {
             </section>
           )
         })}
-        {!data.sample && <ProfileTile />}
+        <ProfileTile />
       </div>
     </div>
   )

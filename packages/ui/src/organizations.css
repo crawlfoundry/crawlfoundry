@@ -1,6 +1,6 @@
 .org-options {
   display: grid;
-  grid-template-columns: 200px minmax(0, 764px);
+  grid-template-columns: 200px minmax(0, 1fr);
   align-items: start;
   gap: 32px;
 }

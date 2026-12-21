@@ -9,6 +9,7 @@
     "./addresses": "./src/routes/addresses.ts",
     "./public-reports": "./src/routes/public-reports.ts",
     "./organizations": "./src/routes/organizations.ts",
+    "./access-requests": "./src/routes/access-requests.ts",
     "./account": "./src/routes/account.ts",
     "./google": "./src/routes/google.ts",
     "./sources": "./src/routes/sources.ts",
@@ -32,12 +33,15 @@
     "./support": "./src/routes/support.ts",
     "./providers": "./src/routes/providers.ts",
     "./oauth": "./src/routes/oauth.ts",
-    "./automation": "./src/routes/automation.ts"
+    "./automation": "./src/routes/automation.ts",
+    "./agents": "./src/routes/agents.ts",
+    "./tasks": "./src/routes/tasks.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",
     "@crawlfoundry/core": "workspace:*",
     "@crawlfoundry/database": "workspace:*",
+    "@crawlfoundry/knowledge": "workspace:*",
     "@hono/node-server": "2.1.12",
     "@modelcontextprotocol/server": "2.5.0",
     "better-auth": "1.7.30",

@@ -21,7 +21,11 @@ export const rateScope = (rates: RateCard) =>
 
 // The overview endpoint has no device option. Ranking and SERP jobs submit
 // the same device-specific search, even after deleting and re-importing a row.
-export function purchaseKey(site: Scope['site'], kind: QuoteRequest['kind'], term: Keyword) {
+export function purchaseKey(
+  site: Scope['site'],
+  kind: QuoteRequest['kind'],
+  term: Pick<Keyword, 'engine' | 'market' | 'language' | 'device' | 'location' | 'phrase'>,
+) {
   return digest(
     JSON.stringify([
       site,

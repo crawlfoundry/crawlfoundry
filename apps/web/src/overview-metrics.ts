@@ -3,7 +3,6 @@ import type { Window } from '@crawlfoundry/contracts/analytics'
 import type { SymbolName } from '@crawlfoundry/ui'
 import type { Locale, Translate } from './messages.ts'
 import { formatDay } from './analytics-labels.ts'
-import { exampleAuditTrend, exampleRankingTrend } from './overview-examples.ts'
 import { reports, type Area, type OverviewData } from './overview-data.ts'
 
 export type Metric = {
@@ -81,21 +80,17 @@ export function overviewMetrics(
   }
   // The actual mean is supplied by Search Console. A paginated keyword list has no global mean.
   if (modules?.includes('keywords') || (search && modules?.includes('googleSearch'))) {
-    const example = data.sample && modules?.includes('keywords')
-    const position =
-      modules?.includes('googleSearch') || example ? search?.current.values.position : null
+    const position = modules?.includes('googleSearch') ? search?.current.values.position : null
     if (position != null) {
       metrics.push({
         title: t('msPosition'),
         icon: 'trend',
         value: position,
-        area: example ? 'rankings' : 'googleSearch',
-        source: example ? t('rankings') : 'Search Console',
+        area: 'googleSearch',
+        source: 'Search Console',
         change: change(position, search?.previous?.values.position, true),
         // A smaller position number is an improvement.
-        series: example
-          ? exampleRankingTrend
-          : trend(search?.current, (day) => (day.position == null ? null : -day.position)),
+        series: trend(search?.current, (day) => (day.position == null ? null : -day.position)),
       })
     } else if (modules?.includes('keywords')) {
       metrics.push({
@@ -115,26 +110,14 @@ export function overviewMetrics(
       })
     }
   }
-  metrics.push(
-    data.sample
-      ? {
-          title: t('ovAuditScore'),
-          icon: 'audit',
-          value: 78,
-          area: 'audit',
-          source: t('ovGood'),
-          change: 3,
-          series: exampleAuditTrend,
-        }
-      : {
-          title: t('pages'),
-          icon: 'audit',
-          value: latest?.pagesChecked ?? null,
-          area: 'audit',
-          source: latest
-            ? formatDay(new Date(latest.checkedAt).toISOString().slice(0, 10), locale)
-            : t('audit'),
-        },
-  )
+  metrics.push({
+    title: t('pages'),
+    icon: 'audit',
+    value: latest?.pagesChecked ?? null,
+    area: 'audit',
+    source: latest
+      ? formatDay(new Date(latest.checkedAt).toISOString().slice(0, 10), locale)
+      : t('audit'),
+  })
   return metrics
 }

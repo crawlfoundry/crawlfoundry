@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy, startAudit } from '@crawlfoundry/core'
-import { complete, prepare } from '@crawlfoundry/core/worker'
-import { openDatabase, work } from '@crawlfoundry/database'
+import { openDatabase } from '@crawlfoundry/database'
 import { euro, standard } from '../setup.ts'
+import { completeBillingAudit } from '../billing-audit.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
@@ -39,16 +39,7 @@ await test('an owner limits daily spending, reviews the original customer and ex
 
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
   cleanup.defer(() => worker.close())
-  const lease = await work.claim(worker, operationId, Date.now())
-  assert.ok(lease)
-  const step = await prepare(worker, lease, Date.now())
-  assert.ok(step)
-  await complete(worker, lease, Date.now(), {
-    id: randomUUID(),
-    effectId: step.effectId,
-    charge: 80,
-    metrics: { pagesChecked: 3, warningCount: 1, findingCount: 2, coverage: 'complete' },
-  })
+  await completeBillingAudit(worker, operationId, 80)
   await page.reload()
   await page.getByText(/Mindestens 80 %/).waitFor()
   const panel = page.locator('.billing-report')

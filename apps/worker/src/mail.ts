@@ -3,17 +3,15 @@ import { open } from 'node:fs/promises'
 import { MailJob } from '@crawlfoundry/contracts/mail'
 import { deliverMail, type SmtpOptions } from '@crawlfoundry/core/mail'
 import { mail, type Database } from '@crawlfoundry/database'
+import { RetryLater, workJobs } from './job.ts'
 
 // pg-boss owns retries and backoff. The outbox row caps attempts and keeps the outcome.
 export async function mailWorker(db: Database, key: Buffer, options: SmtpOptions = {}) {
   if (key.length !== 32) throw new Error('Invalid mail key')
-  await db.queue.work(mail.mailQueue, { batchSize: 1, pollingIntervalSeconds: 2 }, async (jobs) => {
-    for (const job of jobs) {
-      const entry = MailJob.parse(job.data)
-      if (entry.id !== job.id) throw new Error('Unexpected mail identity')
-      if ((await deliverMail(db, entry.id, key, options)) === 'retry')
-        throw new Error('Mail delivery will be retried')
-    }
+  await workJobs(db, mail.mailQueue, { batchSize: 1, pollingIntervalSeconds: 2 }, async (job) => {
+    const entry = MailJob.parse(job.data)
+    if (entry.id !== job.id) throw new Error('Unexpected mail identity')
+    if ((await deliverMail(db, entry.id, key, options)) === 'retry') throw new RetryLater()
   })
 }
 

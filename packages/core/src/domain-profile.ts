@@ -8,6 +8,8 @@ import {
   DomainEntities,
   DomainStatus,
   DomainTrends,
+  MarketExport,
+  MarketExportDecision,
   OpenSurface,
   SurfaceOpened,
   StatusQuery,
@@ -51,18 +53,38 @@ import {
   trendMetrics,
   type MetricDays,
 } from './domain-profile-states.ts'
-import { previewMarket } from './market-orders.ts'
+import { blockedState, previewMarket, storedMonths, supplierReady } from './market-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const linkKinds = new Set(['anchor', 'referrer', 'linkPage', 'linkGap', 'link'])
+const exportFeature = {
+  links: 'backlinks',
+  backlinks: 'backlinks',
+  report: 'reports',
+  keywords: 'keywords',
+  visibility: 'visibility',
+  discovery: 'keywords',
+  area: 'keywords',
+} as const
 
 // The enriching domain profile of the customer (docs/domain-profile.md). Every
 // website of the customer reads the same profile. Search figures need keyword
 // research on the website, link figures backlinks.
 export function domainProfileService(db: Database, supplier?: SupplierSource) {
   return {
+    exportDecision(actor: Principal, id: WorkspaceId, input: MarketExport) {
+      const query = MarketExport.parse(input)
+      return moduleQuery(
+        exportFeature[query.kind],
+        db,
+        actor,
+        WorkspaceId.parse(id),
+        MarketExportDecision,
+        (tx, s) => domainProfile.exportDecision(tx, s, query),
+      )
+    },
     // The newest known value of every figure with its day and origin.
     latest(actor: Principal, id: WorkspaceId, input: ProfileQuery) {
       const query = ProfileQuery.parse(input)
@@ -213,23 +235,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         const { canManage } = await settings.preferences(tx, s)
         const day = today()
         const config = supplierFor(supplier, s)
-        const preview = (module: OverviewModule, rival?: string) =>
-          previewMarket(
-            s,
-            {
-              selection: {
-                kind: isLinkModule(module) ? 'marketLinks' : 'domainSnapshot',
-                domain: query.domain,
-                market: query.market,
-                from: day,
-                to: day,
-                page: 1,
-              },
-              refresh: true,
-              ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
-            },
-            supplier,
-          )
+        const preview = await modulePreview(tx, s, query, day, canManage ? supplier : undefined)
         const modules: OverviewModule[] =
           query.group === 'backlinks'
             ? [
@@ -267,9 +273,11 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                   : []
               }),
             ]
+        const kind = query.group === 'backlinks' ? 'marketLinks' : 'domainSnapshot'
         return {
           workspaceId: s.site,
           canBuy: canManage && items.length > 0,
+          blocked: await blockedState(tx, s, canManage, supplierReady(s, kind, supplier)),
           eurPerUsd: config?.dataforseo?.eurPerUsd ?? config?.eurPerUsd ?? null,
           items,
         }
@@ -331,25 +339,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         const orders = new Map<string, domainProfile.Order>()
         for (const o of await domainProfile.orders(tx, s, query.domain))
           if (o.market_key === marketOf(o.module)) orders.set(o.module + ':' + (o.rival ?? ''), o)
-        const preview = (module: OverviewModule, rival?: string) =>
-          canManage
-            ? previewMarket(
-                s,
-                {
-                  selection: {
-                    kind: isLinkModule(module) ? 'marketLinks' : 'domainSnapshot',
-                    domain: query.domain,
-                    market: query.market,
-                    from: day,
-                    to: day,
-                    page: 1,
-                  },
-                  refresh: true,
-                  ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
-                },
-                supplier,
-              )
-            : undefined
+        const preview = await modulePreview(tx, s, query, day, canManage ? supplier : undefined)
         const lines: { module: OverviewModule; rival: string | null }[] = [
           ...(query.group === 'backlinks' ? backlinkModules : keywordModules).map((module) => ({
             module,
@@ -361,8 +351,9 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         let saved = 0
         let due = 0
         const modules: ModuleStatus[] = lines.map(({ module, rival }) => {
-          const copy = copies.get(module + ':' + (rival ?? ''))
-          const order = orders.get(module + ':' + (rival ?? ''))
+          const key = module + ':' + (rival ?? '')
+          const copy = copies.get(key)
+          const order = orders.get(key)
           const decided = moduleState(
             module,
             own,
@@ -385,13 +376,20 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             day,
             now,
           )
-          const quote = decided.state === 'running' ? undefined : preview(module, rival ?? undefined)
-          const isDue = decided.state !== 'running' && !(decided.state === 'ready' && decided.fresh)
-          if (decided.state === 'ready' && decided.fresh) {
+          // Pending orders cannot be bought again, even if a stalled order
+          // already has a failure reason on its card.
+          const pending = order && ['queued', 'checking', 'unresolved'].includes(order.state)
+          const quote = pending ? undefined : preview(module, rival ?? undefined)
+          const ended = decided.state === 'failed' || decided.state === 'cancelled'
+          const mine = order?.own ? order : undefined
+          // A failed or cancelled refresh does not invalidate the saved copy.
+          const price =
+            !decided.fresh && quote ? { rows: quote.rows, maximumCents: quote.maximumCents } : null
+          if (decided.fresh) {
             reused++
             saved += quote?.maximumCents ?? 0
           }
-          if (isDue && quote) due += quote.maximumCents
+          if (price) due += price.maximumCents
           return {
             module,
             rival,
@@ -405,7 +403,17 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             total: copy?.total ?? null,
             since: decided.since,
             reason: decided.reason,
-            price: isDue && quote ? { rows: quote.rows, maximumCents: quote.maximumCents } : null,
+            price,
+            orderId: mine?.id ?? null,
+            chargedCents: ended ? (mine?.charged ?? null) : null,
+            retryCents: ended && price ? price.maximumCents : null,
+            // Market purchases need the right to manage. Stopping ends before the send.
+            canCancel:
+              canManage &&
+              decided.state === 'running' &&
+              !!mine &&
+              mine.settled_at === null &&
+              mine.sent_at === null,
           }
         })
         if (query.group === 'keywords' && !comparison.domains.length)
@@ -423,12 +431,21 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             since: null,
             reason: 'no_competitors',
             price: null,
+            orderId: null,
+            chargedCents: null,
+            retryCents: null,
           })
         return {
           workspaceId: s.site,
           domain: query.domain,
           group: query.group,
           canBuy: canManage && modules.some((m) => m.price !== null),
+          blocked: await blockedState(
+            tx,
+            s,
+            canManage,
+            supplierReady(s, query.group === 'backlinks' ? 'marketLinks' : 'domainSnapshot', supplier),
+          ),
           opened: await openedOf(tx, s, query.domain),
           reuse: { modules: reused, savedCents: canManage ? saved : null },
           dueCents: canManage ? due : null,
@@ -562,6 +579,39 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
       )
     },
   }
+}
+
+// Use the same stored months as the binding offer. Each profile group has
+// exactly one monthly history and only that module can reuse its months.
+async function modulePreview(
+  tx: Tx,
+  s: Scope,
+  query: ProfilePriceQuery,
+  day: string,
+  supplier?: SupplierSource,
+) {
+  const links = query.group === 'backlinks'
+  const history = links ? 'linkHistory' : 'history'
+  const selection = {
+    kind: links ? ('marketLinks' as const) : ('domainSnapshot' as const),
+    domain: query.domain,
+    market: query.market,
+    from: day,
+    to: day,
+    page: 1,
+  }
+  const stored = await storedMonths(tx, s, { selection, report: { type: history } }, supplier)
+  return (module: OverviewModule, rival?: string) =>
+    previewMarket(
+      s,
+      {
+        selection,
+        refresh: true,
+        ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
+      },
+      supplier,
+      module === history ? stored : undefined,
+    )
 }
 
 const keywordModules = ['ranked', 'totals', 'history', 'pages', 'rivals'] as const

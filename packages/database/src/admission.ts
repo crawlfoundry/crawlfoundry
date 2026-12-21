@@ -94,6 +94,17 @@ export async function pinPublic(tx: Tx, lease: string) {
 export async function includeSubdomains(tx: Tx, operationId: string) {
   await tx.execute(sql`SELECT jobs.include_subdomains(${operationId}::uuid)`)
 }
+export const ComputeRates = z.strictObject({
+  version: z.int().positive(),
+  pagesPer1000: z.int().positive(),
+  renderedPer1000: z.int().positive(),
+  lighthousePer100: z.int().nonnegative(),
+})
+export type ComputeRates = z.infer<typeof ComputeRates>
+export async function computeRates(tx: Tx) {
+  const result = await tx.execute(sql`SELECT billing.compute_rates() AS value`)
+  return ComputeRates.nullable().parse(result.rows[0]?.value ?? null)
+}
 const BudgetState = z.strictObject({
   price: Cents,
   priceVersion: z.int().positive(),
@@ -106,6 +117,8 @@ const BudgetState = z.strictObject({
       remaining: z.int(),
     }),
   ),
+  // The active price of our own computing, null when crawls are free (compute_price.sql).
+  compute: ComputeRates.nullable(),
 })
 export async function lockResources(tx: Tx, s: Scope, clock: () => number) {
   // Waiting for the wallet or a shared limit can cross UTC midnight.
@@ -135,6 +148,7 @@ export async function record(
   input: AuditJobInput,
   now: number,
   state: z.infer<typeof BudgetState>,
+  compute?: { version: number; maximumCents: number; labCents: number },
 ) {
   const id = OperationId.parse(randomUUID())
   await tx.insert(operations).values({
@@ -149,6 +163,11 @@ export async function record(
     resultId: AuditId.parse(randomUUID()),
     price: state.price,
     priceVersion: state.priceVersion,
+    ...(compute && {
+      computeVersion: compute.version,
+      computeMaximum: compute.maximumCents,
+      computeLab: compute.labCents,
+    }),
     accessRevision: s.stamp,
   })
   await tx.execute(sql`SELECT billing.reserve(${id})`)

@@ -52,7 +52,7 @@ const links = MarketLinks.parse({
     },
   ],
 })
-const region = '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=60'
+const region = '&term=shop.example&kwMarket=AT&kwLanguage=de&kwDevice=mobile&kwLocation=Wien&zeit=30'
 
 await test('published domain and link data stay opt-in, scoped, reusable and recover a lost save response', async () => {
   const archive = Array.from({ length: 24 }, (_, i) => ({
@@ -72,10 +72,10 @@ await test('published domain and link data stay opt-in, scoped, reusable and rec
   })
   const { site, page, dialog, click, accept, visible } = p
   const { a, b } = site.fixture
-  const base = site.origin + '/#/domain?site=' + a + region
+  const base = site.origin + '/#/domains?site=' + a + region
   const docs = (id: string) => site.origin + '/api/v1/workspaces/' + id + '/documents/'
   const off = page.waitForResponse(docs(b) + 'market-offers')
-  await page.goto(site.origin + '/#/domain?site=' + b + region)
+  await page.goto(site.origin + '/#/domains?site=' + b + region)
   assert.equal(MarketOffers.parse(await (await off).json()).enabled, false)
   await page.getByRole('button', { name: 'Domain-Daten importieren' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Domain-Daten abrufen' }).count(), 0)
@@ -166,7 +166,7 @@ await test('published domain and link data stay opt-in, scoped, reusable and rec
   await choose.selectOption('0')
   await dialog.getByText('1 Link', { exact: true }).waitFor()
   await accept('Messstand übernehmen')
-  await page.waitForURL(/linkDoc=/)
+  await page.waitForURL(/\/backlinks\/analyses\/\d+/)
   await visible('1 von 1 Links')
   assert.equal(posted.length, 2)
   assert.equal(posted[1]?.selection.kind, 'marketLinks')
@@ -185,7 +185,7 @@ await test('a late receipt cannot switch the requested market and a reader opens
   await using p = await product(undefined, undefined, undefined, { marketLibrary: [snapshot] })
   const { site, page, dialog, click, accept } = p
   const { a, reader } = site.fixture
-  const base = site.origin + '/#/domain?site=' + a + region
+  const base = site.origin + '/#/domains?site=' + a + region
   const endpoint = site.origin + '/api/v1/workspaces/' + a + '/documents/take-market'
   const committed = Promise.withResolvers<string>()
   const release = Promise.withResolvers<void>()
@@ -215,7 +215,9 @@ await test('a late receipt cannot switch the requested market and a reader opens
   const id = await committed.promise
   const late = page.waitForResponse(endpoint)
   try {
-    await page.goto(base.replace('kwDevice=mobile', 'kwDevice=desktop'))
+    // Change the market in this document. Reloading would cancel the pending receipt.
+    const desktop = new URL(base.replace('kwDevice=mobile', 'kwDevice=desktop'))
+    await page.goto(page.url() + desktop.hash)
     await dialog.waitFor({ state: 'hidden' })
     await click('Get domain data')
     await p.visible('No snapshots are available for this domain, market and period.')
@@ -290,8 +292,10 @@ await test('same-day snapshots require a choice and retry only a missing receipt
     }
     return route.continue()
   })
-  await page.goto(site.origin + '/#/domain?site=' + a + region)
+  await page.goto(site.origin + '/#/domains?site=' + a + region)
   await click('Domain-Daten abrufen')
+  const workspace = new URL(page.url()).pathname
+  assert.ok(workspace.endsWith('/competitors'))
   await dialog.getByRole('combobox', { name: 'Messstand auswählen', exact: true }).selectOption('0')
   await accept('Passende Linkdaten suchen')
   const second = dialog.getByRole('combobox', { name: 'Zweiten Messstand auswählen' })
@@ -306,10 +310,10 @@ await test('same-day snapshots require a choice and retry only a missing receipt
   await dialog.getByText(/Mindestens eine Bestätigung fehlt/).waitFor()
   await dialog.getByText('1 gespeichert · 1 neu · 0 € Zusatzkosten').waitFor()
   await accept('Auswahl übernehmen')
-  await page.waitForURL((url) => url.hash.includes('linkDoc=') && url.hash.includes('marketDoc='))
+  await page.waitForURL((url) => url.searchParams.has('linkDoc') && url.searchParams.has('marketDoc'))
   assert.deepEqual(posted.sort(), ['domainSnapshot', 'marketLinks', 'marketLinks'])
-  const query = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
-  assert.equal(query.get('site'), a)
+  const { pathname, searchParams: query } = new URL(page.url())
+  assert.equal(pathname, workspace)
   assert.notEqual(query.get('marketDoc'), query.get('linkDoc'))
   assert.doesNotMatch(page.url(), /Marktarchiv|Linkarchiv|[a-f0-9]{64}/)
   p.clean()

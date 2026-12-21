@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { hints, type Hint } from './help-steps.ts'
-import { position, sameTargets, targets } from './help-targets.ts'
+import { box, position, sameTargets, targets } from './help-targets.ts'
 
 function useTargets() {
   const { path, search } = usePage()
@@ -55,13 +55,32 @@ export function Guide({ close }: { close: () => void }) {
   useLayoutEffect(() => {
     const x = window.scrollX,
       y = window.scrollY
-    return () => window.scrollTo({ left: x, top: y, behavior: 'instant' })
+    // The open tour hides the page scrollbar (help.css). Where a browser drops the
+    // stable gutter with it, the page would widen and the head controls jump. The
+    // width is taken before the dialog opens (its showModal runs after this effect)
+    // and any growth is padded away before the next paint.
+    const root = document.documentElement
+    const before = document.body.getBoundingClientRect().width
+    queueMicrotask(() => {
+      const grown = document.body.getBoundingClientRect().width - before
+      if (grown > 0.5) root.style.paddingInlineEnd = String(grown) + 'px'
+    })
+    return () => {
+      root.style.removeProperty('padding-inline-end')
+      window.scrollTo({ left: x, top: y, behavior: 'instant' })
+    }
   }, [])
   useLayoutEffect(() => {
     const dialog = root.current?.closest('dialog')
     if (!dialog || !step) return
     const { element } = step
-    const place = () => position(dialog, element, true)
+    // The box the spot was last drawn around, to notice when the target moved.
+    let placed = ''
+    const draw = (reveal: boolean) => {
+      placed = position(dialog, element, reveal) ?? placed
+    }
+    const place = () => draw(true)
+    const move = () => draw(false)
     element.setAttribute('data-guide-target', '')
     const frame = requestAnimationFrame(() => {
       place()
@@ -76,11 +95,17 @@ export function Guide({ close }: { close: () => void }) {
     resize.observe(dialog)
     const main = document.querySelector('main')
     if (main) resize.observe(main)
-    const move = () => position(dialog, element, false)
+    // A neighbour can move the target without resizing it, for example a head that
+    // folds and unfolds its period choice while the tour opens. The spot follows.
+    let follow = requestAnimationFrame(function track() {
+      if (placed && placed !== box(element)) move()
+      follow = requestAnimationFrame(track)
+    })
     window.addEventListener('resize', place)
     window.addEventListener('scroll', move, true)
     return () => {
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(follow)
       resize.disconnect()
       element.removeAttribute('data-guide-target')
       window.removeEventListener('resize', place)

@@ -1,4 +1,5 @@
 import { createClient } from '@redis/client'
+import { logEvent } from '@crawlfoundry/core/log'
 import { secretFile } from '@crawlfoundry/database/runtime'
 import { z } from 'zod'
 import type { Cache } from './sample.ts'
@@ -22,7 +23,8 @@ export async function connectCache(): Promise<Cache & { close: () => void }> {
   })
   let warned = false
   const report = () => {
-    if (!warned) console.error('Temporary cache unavailable. Using local computation.')
+    // Without the cache each sample is computed locally.
+    if (!warned) logEvent('warn', 'cache.unavailable')
     warned = true
   }
   client.on('error', report)

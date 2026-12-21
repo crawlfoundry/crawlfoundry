@@ -13,10 +13,12 @@ const root = resolve(import.meta.dirname, '..')
 const name = (file) => relative(root, file).replaceAll('\\', '/')
 const pkg = (file) => file.split('/').slice(0, 2).join('/')
 const paths = new Map()
+const packages = []
 for (const path of ['apps', 'packages']) {
   for (const entry of readdirSync(resolve(root, path), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const folder = path + '/' + entry.name
+    packages.push(folder)
     const info = JSON.parse(readFileSync(resolve(root, folder, 'package.json'), 'utf8'))
     for (const [sub, target] of Object.entries(info.exports)) {
       paths.set(info.name + (sub === '.' ? '' : sub.slice(1)), resolve(root, folder, target))
@@ -26,25 +28,36 @@ for (const path of ['apps', 'packages']) {
 const allowed = {
   'packages/contracts': [],
   'packages/ui': [],
+  'packages/knowledge': [],
   'packages/database': ['packages/contracts'],
-  'packages/core': ['packages/contracts', 'packages/database'],
-  'apps/worker': ['packages/core', 'packages/database', 'packages/contracts'],
-  'apps/server': ['packages/core', 'packages/contracts', 'packages/database'],
+  'packages/core': ['packages/contracts', 'packages/database', 'packages/knowledge'],
+  'apps/worker': ['packages/core', 'packages/database', 'packages/contracts', 'packages/knowledge'],
+  'apps/server': ['packages/core', 'packages/contracts', 'packages/database', 'packages/knowledge'],
   'apps/web': ['packages/ui', 'packages/contracts'],
+  'apps/lab': ['packages/contracts'],
+  'apps/external-agent': ['packages/contracts'],
+  'apps/renderer': ['packages/contracts'],
 }
 
-export function inspectFile(file) {
+export function inspectFile(file, content = readFileSync(file, 'utf8'), cache) {
   const label = name(file)
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+  const dependencies = []
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true)
   const owner = pkg(label)
   const browser = ['apps/web', 'packages/ui', 'packages/contracts'].includes(owner)
-  function check(specifier, onlyType) {
+  function check(specifier, onlyType, dynamic = false) {
     if (!specifier || !ts.isStringLiteralLike(specifier))
       throw new Error('Unresolved import in ' + label)
     const spec = specifier.text
+    if (owner === 'apps/web' && spec.startsWith('.') && spec.endsWith('.css')) {
+      const css = resolve(dirname(file), spec)
+      if (!name(css).startsWith('apps/web/src/') || !ts.sys.fileExists(css))
+        throw new Error('Invalid stylesheet ' + spec + ' in ' + label)
+      return
+    }
     const target =
       paths.get(spec) ??
-      ts.resolveModuleName(spec, file, options, ts.sys).resolvedModule?.resolvedFileName
+      ts.resolveModuleName(spec, file, options, ts.sys, cache).resolvedModule?.resolvedFileName
     if (spec === '@crawlfoundry/ui/theme.css' && owner === 'apps/web') return
     if (!target && !spec.startsWith('node:'))
       throw new Error('Unresolved import ' + spec + ' in ' + label)
@@ -55,6 +68,7 @@ export function inspectFile(file) {
       throw new Error('Private export in ' + label)
     if (path.includes('node_modules/') || spec.startsWith('node:')) return
     const remote = pkg(path)
+    if (remote === owner && !onlyType && !dynamic) dependencies.push(path)
     if (remote !== owner) {
       const routeTypes =
         owner === 'apps/web' &&
@@ -71,25 +85,61 @@ export function inspectFile(file) {
     }
   }
   function visit(node) {
-    if (ts.isImportDeclaration(node)) check(node.moduleSpecifier, Boolean(node.importClause?.isTypeOnly))
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier)
-      check(node.moduleSpecifier, node.isTypeOnly)
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference))
+      check(node.moduleReference.expression, node.isTypeOnly)
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+      check(node.argument.literal, true)
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const clause = ts.isImportDeclaration(node) ? node.importClause : node
+      const bindings = ts.isImportDeclaration(node) ? clause?.namedBindings : node.exportClause
+      const types =
+        clause?.isTypeOnly ||
+        (!clause?.name &&
+          bindings?.elements?.length &&
+          bindings.elements.every((item) => item.isTypeOnly))
+      if (node.moduleSpecifier) check(node.moduleSpecifier, Boolean(types))
+    }
     if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
     )
-      check(node.arguments[0], false)
+      check(node.arguments[0], false, node.expression.kind === ts.SyntaxKind.ImportKeyword)
     ts.forEachChild(node, visit)
   }
   visit(source)
+  return dependencies
 }
 
 export function verifyImports() {
-  for (const dir of Object.keys(allowed)) {
+  const cache = ts.createModuleResolutionCache(
+    root,
+    ts.sys.useCaseSensitiveFileNames ? (path) => path : (path) => path.toLowerCase(),
+    options,
+  )
+  for (const dir of packages) {
+    if (!Object.hasOwn(allowed, dir)) throw new Error('Missing import policy for ' + dir)
     const src = resolve(root, dir, 'src')
+    const graph = new Map()
     for (const file of readdirSync(src, { recursive: true })) {
-      if (/\.tsx?$/.test(file)) inspectFile(resolve(src, file))
+      if (!/\.(?:[mc]?[jt]s|[jt]sx)$/.test(file)) continue
+      const path = resolve(src, file)
+      graph.set(name(path), inspectFile(path, undefined, cache))
     }
+    // A type reference or lazy load does not participate in static initialization.
+    const stack = []
+    function visit(path) {
+      const edges = graph.get(path)
+      if (!edges) return
+      const index = stack.indexOf(path)
+      if (index >= 0) throw new Error('Circular import: ' + [...stack.slice(index), path].join(' -> '))
+      stack.push(path)
+      for (const edge of edges) visit(edge)
+      stack.pop()
+      graph.delete(path)
+    }
+    for (const path of graph.keys()) visit(path)
   }
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) verifyImports()

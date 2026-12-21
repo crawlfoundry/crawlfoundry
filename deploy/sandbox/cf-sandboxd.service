@@ -1,0 +1,30 @@
+[Unit]
+Description=Crawl Foundry one-shot Firecracker lab
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/node /opt/cf-sandbox/controller.mjs serve
+ExecStartPost=/usr/local/bin/node /opt/cf-sandbox/controller.mjs ready
+ExecStopPost=/usr/local/bin/node /opt/cf-sandbox/controller.mjs cleanup
+Environment=CF_SANDBOX_HOST=isolated-lab
+RuntimeDirectory=cf-sandboxd
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+StateDirectory=cf-sandboxd
+StateDirectoryMode=0700
+TimeoutStartSec=25
+TimeoutStopSec=45
+Restart=no
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+UMask=0077

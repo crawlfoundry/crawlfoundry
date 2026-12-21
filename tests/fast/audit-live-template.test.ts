@@ -12,6 +12,7 @@ import type { Fetched, FetchPage } from '@crawlfoundry/contracts/fetch'
 import { collect, type JournalEntry } from '@crawlfoundry/core/worker'
 import { addPoint } from '../../packages/core/src/crawl.ts'
 import { capturePerformance } from '../../apps/worker/src/lab-metrics.ts'
+import { article } from './crawl-pages.ts'
 
 const origin = 'https://garten.auditfixture'
 const run = '00000000-0000-4000-8000-000000000001'
@@ -19,14 +20,9 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 // Article n links the next three articles. /artikel/2 answers 404, /artikel/3
 // after a redirect. Every page carries one script and one stylesheet.
 function page(path: string, size: number): Fetched {
-  const n = path === '/' ? 0 : Number(path.split('/')[2])
-  if (n === 2 || (path !== '/' && !(n >= 1 && n <= size)))
-    return { ok: true, path, status: 404, html: '', redirects: 0 }
-  const links = [1, 2, 3]
-    .map((step) => n + step)
-    .filter((next) => next <= size)
-    .map((next) => '<a href="/artikel/' + next + '">Artikel ' + next + '</a>')
-    .join('')
+  const current = article(path, size)
+  if (!current || current.n === 2) return { ok: true, path, status: 404, html: '', redirects: 0 }
+  const { n, links } = current
   return {
     ok: true,
     path,

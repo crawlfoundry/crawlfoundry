@@ -1,19 +1,36 @@
 import { useMemo, useRef, useState } from 'react'
-import { Badge, Button, Icon, PageHeader, PageTools, Segments, Select } from '@crawlfoundry/ui'
-import type { Operation } from '@crawlfoundry/contracts/audit'
+import {
+  Button,
+  EmptyState,
+  GhostKanban,
+  PageHeader,
+  PageTools,
+  Segments,
+  Select,
+  type HeaderTabs,
+} from '@crawlfoundry/ui'
 import type { ActionPackage, DataSource, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { usePackages } from './use-packages.ts'
-import { displayDate, jobCount, statusTone, usePage } from './context.ts'
+import { jobCount, usePage, type Search } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { TaskCard, WorkPage } from './packages.tsx'
-import { Start, useStartState } from './start.tsx'
-import { deadline, lanes, visibleWork, workPlan, type Lane } from './action-data.ts'
+import {
+  dataLane,
+  deadline,
+  lanes,
+  visibleWork,
+  withAgentWork,
+  workPlan,
+  type Lane,
+} from './action-data.ts'
+import { useTaskBoard } from './action-api.ts'
 import { Impact } from './action-impact.tsx'
-import { Agents as ExampleAgents, PreviewCards, previewCount } from './action-preview.tsx'
-import { AgentPlans } from './agent-plans-view.tsx'
 import { Runs, useOpenRun } from './action-runs.tsx'
-import { CreateDataWork, DataCard, sourceLabel, useDataWork } from './create-work.tsx'
+import { AgentsView } from './agents-view.tsx'
+import { AgentSetup } from './agents-setup.tsx'
+import { CreateDataWork, sourceLabel, useDataWork } from './create-work.tsx'
+import { DataTaskCard, RunCard, TaskCard } from './task-card.tsx'
+import { TaskPage } from './task-page.tsx'
 
 const columns = {
   review: ['acReview', 'acEmptyReview'],
@@ -21,22 +38,26 @@ const columns = {
   working: ['acWorking', 'acEmptyWorking'],
   done: ['completed', 'acEmptyDone'],
 } as const
+type View = NonNullable<Search['action']>
+type Tab = Exclude<View, 'einrichtung'>
 
-function RunCard({ run }: { run: Operation }) {
-  const { t, locale } = usePage()
-  const openRun = useOpenRun()
-  return (
-    <Button className="panel ac-card" onClick={() => openRun(run)}>
-      <span className="feature-row split">
-        <Badge tone={statusTone[run.status]} icon="audit">
-          {t(run.status)}
-        </Badge>
-        <Icon name="next" />
-      </span>
-      <strong>{t(run.packageId ? 'after' : 'audit')}</strong>
-      <span className="sub">{displayDate(run.createdAt, locale)}</span>
-    </Button>
-  )
+// One head for every state of the Action Center, loading included. The count
+// of approvals appears once the packages are known.
+export function useActionTabs(review?: number): HeaderTabs<Tab> {
+  const { t, site, search, openSite, href } = usePage()
+  const selected: Tab = search.action === 'einrichtung' ? 'agenten' : (search.action ?? 'plan')
+  return {
+    label: t('acTabs'),
+    selected,
+    change: (action) => openSite(site, '/action', { action }),
+    href: (action) => href('/action', { action }),
+    items: [
+      { id: 'plan', label: t('acPlan'), ...(review ? { count: String(review) } : {}) },
+      { id: 'wirkung', label: t('acImpact') },
+      { id: 'laeufe', label: t('acRuns') },
+      { id: 'agenten', label: t('acAgents') },
+    ],
+  }
 }
 
 type Groups = ReturnType<typeof workPlan>
@@ -51,64 +72,34 @@ const sources = [
   'spam',
 ] as const satisfies Source[]
 const filterLabel = { audit: 'acSourceAudit', search: 'acSearch', ...sourceLabel } as const
-
-function dataLane(task: DataWorkPackage): Lane {
-  if (task.state === 'expired' || task.state === 'declined' || task.state === 'improved') return 'done'
-  return task.state === 'waiting' ? 'planned' : 'review'
-}
 function itemSource(item: Groups[Lane][number]): Source {
   return item.task?.kind === 'search' ? 'search' : 'audit'
 }
 
-function Plan({
-  groups: all,
-  data: allData,
-  empty,
-  preview,
+function Board({
+  groups,
+  data,
+  filter,
   selected,
   pick,
   board,
 }: {
   groups: Groups
   data: DataWorkPackage[]
-  empty: boolean
-  preview: boolean
+  filter: Source | 'all'
   selected: Lane
   pick: (lane: Lane) => void
   board: React.RefObject<HTMLDivElement | null>
 }) {
-  const { t, site, openSite } = usePage()
-  const [source, choose] = useState<Source | 'all'>('all')
-  const present = sources.filter(
-    (name) =>
-      allData.some((task) => task.source === name) ||
-      lanes.some((lane) => all[lane].some((item) => itemSource(item) === name)),
-  )
-  const filter = present.includes(source as Source) ? source : 'all'
-  const groups = Object.fromEntries(
-    lanes.map((lane) => [
-      lane,
-      all[lane].filter((item) => filter === 'all' || itemSource(item) === filter),
-    ]),
-  ) as Groups
-  const data = allData.filter((task) => filter === 'all' || task.source === filter)
-  const count = (lane: Lane) =>
-    preview
-      ? previewCount(lane)
-      : groups[lane].length + data.filter((task) => dataLane(task) === lane).length
+  const { t } = usePage()
+  const openRun = useOpenRun()
+  const shown = (lane: Lane) =>
+    groups[lane].filter((item) => filter === 'all' || itemSource(item) === filter)
+  const stored = (lane: Lane) =>
+    data.filter((task) => dataLane(task) === lane && (filter === 'all' || task.source === filter))
+  const count = (lane: Lane) => shown(lane).length + stored(lane).length
   return (
     <div className="stack ac-plan" ref={board}>
-      {!preview && present.length > 1 && (
-        <Select
-          label={t('acSourceFilter')}
-          value={filter}
-          change={choose}
-          options={[
-            { value: 'all', label: t('acSourceAll') },
-            ...present.map((name) => ({ value: name, label: t(filterLabel[name]) })),
-          ]}
-        />
-      )}
       <Segments
         label={t('acLane')}
         value={selected}
@@ -133,185 +124,170 @@ function Plan({
             </header>
             {count(lane) ? (
               <ul className="feature-plain">
-                {preview ? (
-                  <PreviewCards lane={lane} />
-                ) : (
-                  <>
-                    {groups[lane].map(({ task, run }) =>
-                      task ? (
-                        <li key={task.packageId}>
-                          <TaskCard task={task} run={run} />
-                        </li>
-                      ) : (
-                        <li key={run.operationId}>
-                          <RunCard run={run} />
-                        </li>
-                      ),
+                {shown(lane).map(({ task, run }) => (
+                  <li key={task ? task.packageId : run.operationId}>
+                    {task ? (
+                      <TaskCard task={task} run={run} />
+                    ) : (
+                      <RunCard run={run} open={() => openRun(run)} />
                     )}
-                    {data
-                      .filter((task) => dataLane(task) === lane)
-                      .map((task) => (
-                        <li key={task.packageId}>
-                          <DataCard task={task} />
-                        </li>
-                      ))}
-                  </>
-                )}
+                  </li>
+                ))}
+                {stored(lane).map((task) => (
+                  <li key={task.packageId}>
+                    <DataTaskCard task={task} />
+                  </li>
+                ))}
               </ul>
             ) : (
-              <p className="sub">{t(columns[lane][1])}</p>
+              <p className="ac-lane-empty sub">{t(columns[lane][1])}</p>
             )}
-            {lane === 'planned' &&
-              site.canStart &&
-              groups[lane].some((item) => item.task?.state === 'waiting' && !item.run) && (
-                <p className="sub">{t('acWaiting')}</p>
-              )}
           </section>
         ))}
       </div>
-      {empty && (
-        <div className="ac-start feature-row split">
-          <div className="sub">
-            <strong>{t('taskIntro')}</strong>{' '}
-            {t(preview ? 'acExampleHint' : site.canStart ? 'taskHint' : 'readOnly')}
-          </div>
-          <Button icon="audit" onClick={() => openSite(site, '/audit')}>
-            {t('goAudit')}
-          </Button>
-        </div>
-      )}
-      {site.operations.length < jobCount(site, () => true) && (
-        <div className="feature-row">
-          <p className="sub">{t('acRecent', { count: site.operations.length })}</p>
-          <Button variant="link" onClick={() => openSite(site, '/action', { action: 'laeufe' })}>
-            {t('acRuns')}
-          </Button>
-        </div>
-      )}
     </div>
   )
 }
 
-function WorkspaceActions({
-  items,
-  start,
-}: {
-  items: ActionPackage[]
-  start: ReturnType<typeof useStartState>
-}) {
+function WorkspaceActions({ items }: { items: ActionPackage[] }) {
   const { t, site, search, openSite, go } = usePage()
   const active = search.action ?? 'plan'
   const deadlines = useMemo(() => items.map(deadline), [items])
-  const tasks = visibleWork(items, useDeadlines(deadlines))
+  const agentWork = useTaskBoard().data
+  const tasks = withAgentWork(visibleWork(items, useDeadlines(deadlines)), agentWork)
   const groups = workPlan(
     tasks,
     site.operations.filter((run) => run.workspaceId === site.workspaceId),
   )
-  const data = useDataWork().data ?? []
-  const lanesWithData = (lane: Lane) =>
+  const data = withAgentWork(useDataWork().data ?? [], agentWork)
+  const count = (lane: Lane) =>
     groups[lane].length + data.filter((task) => dataLane(task) === lane).length
-  const preview =
-    !site.origin &&
-    !site.offline &&
-    !tasks.length &&
-    !data.length &&
-    !site.latest &&
-    !site.operations.length
-  const review = preview ? previewCount('review') : lanesWithData('review')
+  const review = count('review')
+  const [source, choose] = useState<Source | 'all'>('all')
+  const present = sources.filter(
+    (name) =>
+      data.some((task) => task.source === name) ||
+      lanes.some((lane) => groups[lane].some((item) => itemSource(item) === name)),
+  )
+  const filter = present.includes(source as Source) ? source : 'all'
   const [picked, pick] = useState<Lane>()
   const board = useRef<HTMLDivElement>(null)
-  const selected =
-    picked ?? (preview ? 'review' : lanes.find((lane) => lanesWithData(lane) > 0)) ?? 'review'
+  const selected = picked ?? lanes.find((lane) => count(lane) > 0) ?? 'review'
+  const empty = !tasks.length && !data.length && !site.operations.length
+  const tabs = useActionTabs(review)
+  if (active === 'einrichtung') return <AgentSetup />
   function focusLane(lane: Lane) {
     pick(lane)
+    if (active !== 'plan') openSite(site, '/action', { action: 'plan' })
     requestAnimationFrame(() =>
       board.current?.querySelector<HTMLElement>('[data-lane="' + lane + '"]')?.focus(),
     )
   }
-  const open = lanes.filter((lane) => lane !== 'done' && lanesWithData(lane) > 0)
+  const jobs = (
+    <Button
+      icon="jobs"
+      className="icon-only"
+      data-help="jobs"
+      aria-label={t('allJobs')}
+      title={t('allJobs')}
+      onClick={() => go('/dashboard', { ansicht: 'jobs' })}
+    />
+  )
   return (
     <div className="stack ac-center">
       <PageHeader
         title={t('acTitle')}
-        tabs={{
-          label: t('acTabs'),
-          selected: active,
-          change: (action) => openSite(site, '/action', { action }),
-          items: [
-            { id: 'plan', label: t('acPlan'), ...(review ? { count: String(review) } : {}) },
-            { id: 'wirkung', label: t('acImpact') },
-            { id: 'laeufe', label: t('acRuns') },
-            { id: 'agenten', label: t('acAgents') },
-          ],
-        }}
-        context={
-          active === 'plan' &&
-          preview && (
-            <Badge icon="eye" tone="blue">
-              {t('msExampleSite')}
-            </Badge>
-          )
-        }
+        tabs={tabs}
+        // The same buttons on every tab, so the head never shifts.
         actions={
           <>
-            <Button
-              icon="jobs"
-              className="icon-only"
-              data-help="jobs"
-              aria-label={t('allJobs')}
-              title={t('allJobs')}
-              onClick={() => go('/dashboard', { ansicht: 'jobs' })}
-            />
-            {active === 'plan' && !preview && <CreateDataWork />}
-            {active !== 'agenten' && <Start state={start} />}
+            {jobs}
+            {!empty && <CreateDataWork />}
+            {review > 0 && site.canStart && (
+              // Primary only on the plan: another tab may hold its own main action.
+              <Button
+                variant={active === 'plan' ? 'primary' : 'plain'}
+                icon="eye"
+                onClick={() => focusLane('review')}
+              >
+                {t('acReviewCount', { count: review })}
+              </Button>
+            )}
           </>
         }
       />
-      {active === 'plan' && !preview && open.length > 0 && (
+      {active === 'plan' && present.length > 1 && (
         <PageTools>
-          <div className="ac-pulse">
-            {open.map((lane) => (
-              <Button variant="ghost" key={lane} onClick={() => focusLane(lane)}>
-                {t(columns[lane][0])} · {lanesWithData(lane)}
-              </Button>
-            ))}
-          </div>
+          <Select
+            label={t('acSourceFilter')}
+            value={filter}
+            change={choose}
+            options={[
+              { value: 'all', label: t('acSourceAll') },
+              ...present.map((name) => ({ value: name, label: t(filterLabel[name]) })),
+            ]}
+          />
         </PageTools>
       )}
       {active === 'plan' ? (
-        <Plan
-          groups={groups}
-          data={data}
-          preview={preview}
-          empty={!tasks.length && !data.length}
-          board={board}
-          selected={selected}
-          pick={pick}
-        />
+        empty ? (
+          <EmptyState
+            state="start"
+            height={440}
+            title={t('taskIntro')}
+            note={t(site.canStart ? 'acEmptyHint' : 'readOnly')}
+            action={
+              site.canStart && (
+                <Button icon="audit" onClick={() => openSite(site, '/audit')}>
+                  {t('goAudit')}
+                </Button>
+              )
+            }
+            backdrop={<GhostKanban columns={lanes.map((lane) => t(columns[lane][0]))} />}
+          />
+        ) : (
+          <>
+            <Board
+              groups={groups}
+              data={data}
+              filter={filter}
+              board={board}
+              selected={selected}
+              pick={pick}
+            />
+            {site.operations.length < jobCount(site, () => true) && (
+              <p className="sub ac-foot">
+                {t('acRecent', { count: site.operations.length })}{' '}
+                <Button variant="link" onClick={() => openSite(site, '/action', { action: 'laeufe' })}>
+                  {t('acRuns')}
+                </Button>
+              </p>
+            )}
+          </>
+        )
       ) : active === 'wirkung' ? (
         <Impact tasks={tasks} />
       ) : active === 'laeufe' ? (
         <Runs tasks={tasks} />
-      ) : preview ? (
-        <ExampleAgents />
       ) : (
-        <AgentPlans tasks={tasks} />
+        <AgentsView />
       )}
     </div>
   )
 }
 
 function ActionList() {
-  const start = useStartState()
+  const { t } = usePage()
   const query = usePackages()
+  const tabs = useActionTabs()
   return (
-    <ResultPanel query={query}>
-      {(items) => <WorkspaceActions items={items} start={start} />}
+    <ResultPanel query={query} head={<PageHeader title={t('acTitle')} tabs={tabs} />}>
+      {(items) => <WorkspaceActions items={items} />}
     </ResultPanel>
   )
 }
 
 export function ActionCenter() {
   const { search } = usePage()
-  return search.task !== undefined ? <WorkPage /> : <ActionList />
+  return search.task !== undefined ? <TaskPage /> : <ActionList />
 }

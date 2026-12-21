@@ -10,6 +10,8 @@ import {
   DiscoveryBudget,
   DiscoveryOrder,
   DiscoveryOrders,
+  DiscoveryPreview,
+  discoveryPreviewHeader,
   DiscoveryPrice,
   DiscoveryQuote,
   DiscoveryReceipt,
@@ -31,7 +33,8 @@ import {
   QuoteDiscovery,
   type SaveCandidates,
 } from '@crawlfoundry/contracts/keyword-discovery'
-import { read, RequestError } from './api.ts'
+import { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { quietHeaders, read, RequestError } from './api.ts'
 
 // Typed client of keyword discovery (.agent-work/staging/keyword-design/API.md).
 // Runs are addressed by their number inside the workspace.
@@ -78,9 +81,20 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
       read(runs.fanout.$get({ param: runParam(number) }, { init: { signal } }), FanoutMatrix),
     save: (number: number, json: SaveCandidates) =>
       read(runs.save.$post({ param: runParam(number), json }), SavedCandidates),
-    quote: (number: number, json: z.input<typeof QuoteDiscovery>) =>
+    preview: (number: number, json: QuoteDiscovery, signal: AbortSignal) =>
       read(
-        runs.quotes.$post({ param: runParam(number), json: QuoteDiscovery.parse(json) }),
+        runs.preview.$post(
+          { param: runParam(number), json: QuoteDiscovery.parse(json) },
+          { init: { signal } },
+        ),
+        DiscoveryPreview,
+      ),
+    quote: (number: number, json: QuoteDiscovery, previewId: string) =>
+      read(
+        runs.quotes.$post(
+          { param: runParam(number), json: QuoteDiscovery.parse(json) },
+          { headers: { [discoveryPreviewHeader]: previewId } },
+        ),
         DiscoveryQuote,
       ),
     // Highest competitor price before a domain is chosen. Creates no offer.
@@ -98,13 +112,19 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
         DiscoveryReceipt,
       ),
     // The key stays the same when the person retries the same confirmation.
-    confirm: (number: number, json: ConfirmDiscovery, key: string) =>
+    confirm: (number: number, json: ConfirmDiscovery, key: string, quietCents?: number) =>
       read(
-        runs.orders.$post({ param: runParam(number), json }, { headers: { 'Idempotency-Key': key } }),
+        runs.orders.$post(
+          { param: runParam(number), json },
+          { headers: { 'Idempotency-Key': key, ...quietHeaders(quietCents) } },
+        ),
         DiscoveryOrder,
       ),
     orders: (number: number, signal: AbortSignal) =>
       read(runs.orders.$get({ param: runParam(number) }, { init: { signal } }), DiscoveryOrders),
+    // Stops a running order. Answered requests stay charged, the rest is released.
+    cancelOrder: (id: string) =>
+      read(route.orders[':id'].cancel.$post({ param: { ...param, id } }), Cancellation),
     models: (signal: AbortSignal) =>
       read(route['fanout-models'].$get({ param }, { init: { signal } }), FanoutModels),
     // Free starting points and competitor suggestions from stored data.

@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { Change, UrlRow, type UrlQuery } from '@crawlfoundry/contracts/reader'
 import { PackageId, Revision, UrlId, type AuditId } from '@crawlfoundry/contracts/access'
+import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
   WorkAssignment,
   SearchWorkPackage,
@@ -404,6 +405,38 @@ export async function createSearch(tx: Tx, s: Scope, input: CreateSearchWork) {
   )
   return selected.parse(result.rows[0]?.id)
 }
+
+const period = GoogleReport.shape.current.pick({ period: true, availableFrom: true, availableTo: true })
+const coverage = GoogleReport.pick({ limited: true, unavailable: true }).extend({
+  current: period,
+  previous: period,
+})
+
+// save_search_work holds the measurement source FOR SHARE until commit.
+// Both a new snapshot and publish_period need its update lock. Read just
+// the coverage of the selected version while that lock is held.
+export async function searchCoverage(tx: Tx, s: Scope, input: CreateSearchWork) {
+  const { saved, snapshotAt } = input.selection
+  const source = saved
+    ? sql`data.read_period(${s.site},'googleSearch',${input.key},${saved.span},'{}'::jsonb)`
+    : sql`data.source_status(${s.site},'googleSearch')`
+  const dates = (key: 'current' | 'previous') => sql`jsonb_strip_nulls(jsonb_build_object(
+    'period', data->${key}::text->'period',
+    'availableFrom', data->${key}::text->'availableFrom',
+    'availableTo', data->${key}::text->'availableTo'))`
+  const result = await tx.execute(sql`
+    WITH source AS MATERIALIZED (SELECT ${source} AS value),
+    report AS (
+      SELECT coalesce(value->'series',value->'snapshot') AS data FROM source
+      WHERE value->>'fetchedAt'=${String(saved?.at ?? snapshotAt)}
+    )
+    SELECT ${dates('current')} AS current, ${dates('previous')} AS previous,
+           coalesce(coalesce(data->'breakdown',data)->'limited','[]') AS limited,
+           coalesce(coalesce(data->'breakdown',data)->'unavailable','[]') AS unavailable
+    FROM report`)
+  return coverage.safeParse(result.rows[0]).data
+}
+
 export async function changeWork(tx: Tx, s: Scope, task: PackageId, input: ManageWork | DecidePackage) {
   const action = 'decision' in input ? input.decision : input.action
   const member = 'member' in input ? input.member : null

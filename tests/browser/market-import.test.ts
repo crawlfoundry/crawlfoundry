@@ -11,9 +11,11 @@ await test('domain import is previewed, saved once and scoped to the named marke
     if (req.method() !== 'POST') return
     const path = new URL(req.url()).pathname
     if (path.endsWith('/documents/save')) saved.push(req.postData() ?? '')
-    if (/\/keywords\/(import|orders|quote|readings)$/.test(path)) purchases.push(path)
+    if (/\/keywords\/(import|orders|quote|readings)$|\/documents\/(quote-market|buy-market)$/.test(path))
+      purchases.push(path)
   })
-  await page.goto(site.origin + '/#/domain?site=' + site.fixture.a + '&term=shop.example&zeit=90')
+  // The direct comparison owns snapshot imports. The overview reads the saved profile.
+  await page.goto(site.origin + '/#/domains?site=' + site.fixture.a + '&term=shop.example&zeit=90')
   await click('Domain-Daten importieren')
   await dialog.getByLabel('Quelle', { exact: true }).fill('Messung West')
   const content = dialog.locator('textarea')
@@ -42,7 +44,18 @@ await test('domain import is previewed, saved once and scoped to the named marke
   assert.ok(selected)
   assert.equal(saved.length, 1)
   assert.doesNotMatch(page.url(), /Rosen|Pflanzen|West/)
-  assert.ok(page.url().includes('period=90'))
+  const selectedUrl = new URL(page.url())
+  assert.match(selectedUrl.pathname, /\/competitors$/)
+  assert.equal(selectedUrl.searchParams.get('period'), '90')
+  assert.partialDeepStrictEqual(JSON.parse(saved[0]!), {
+    maximumCents: 0,
+    body: {
+      kind: 'domainSnapshot',
+      domain: 'shop.example',
+      market: { device: 'desktop' },
+      source: 'Messung West',
+    },
+  })
   await page.reload()
   await picker
     .locator('option:checked')

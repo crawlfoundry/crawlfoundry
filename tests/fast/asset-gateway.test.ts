@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
 import { test } from 'node:test'
 import {
   AssetPath,
@@ -20,6 +18,7 @@ import {
   ProofPath as RelationProofPath,
 } from '@crawlfoundry/contracts/page-relations'
 import { publicHttpsGateway, readResponse } from '@crawlfoundry/worker/gateway'
+import { message } from './gateway-message.ts'
 
 // Fictitious site, in-memory responses only. No listener, DNS or outbound connection.
 const domain = 'orchard.auditfixture'
@@ -43,27 +42,6 @@ const job = { run: randomUUID(), origin, path: '/static/logo.png', binding, reso
 const allow = () => Promise.resolve(true)
 const isolated = () => undefined
 const denied = { ok: false, reason: 'denied' }
-
-function message(
-  type: string,
-  body: string | Buffer,
-  fields: Record<string, string[]> = {},
-  status = 200,
-) {
-  const response = new IncomingMessage(new Socket())
-  response.statusCode = status
-  const headers = { 'content-type': [type], ...fields }
-  Object.defineProperties(response, {
-    headersDistinct: { value: headers },
-    headers: {
-      value: Object.fromEntries(Object.entries(headers).map(([name, values]) => [name, values[0]])),
-    },
-  })
-  response.complete = true
-  response.push(typeof body === 'string' ? Buffer.from(body) : body)
-  response.push(null)
-  return response
-}
 
 await test('asset requests accept only stored safe static image, script and stylesheet paths', () => {
   assert.equal(assetRequestLimit, 500)

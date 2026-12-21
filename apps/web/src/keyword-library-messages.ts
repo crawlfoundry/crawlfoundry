@@ -88,19 +88,10 @@ export const keywordLibraryMessages = {
     'Monthly volume history is unavailable for this keyword.',
   ],
   klViewRank: ['Platz {rank} in den Rankings', 'Position {rank} in rankings'],
-  klResultsAction: ['Beispielergebnisse anzeigen', 'Show sample results'],
-  klResultsIntro: [
-    'Die zehn Suchergebnisse für dieses Keyword zeigen die Position von alpenrad.de und die Stärke der anderen Domains.',
-    'These ten sample results show the position of alpenrad.de and the strength of the other domains.',
-  ],
-  klResultSample: [
-    'Suchergebnisse am Beispiel „e-bike leasing rechner“ ansehen',
-    'View example results for “e-bike leasing rechner”',
-  ],
   klStrength: ['Stärke', 'Strength'],
   klStrengthInfo: [
-    'Die Beispielwerte von 0 bis 100 zeigen die Stärke der Domains anhand ihrer Verlinkung und ihres Alters. Vergleiche die ersten Plätze mit alpenrad.de.',
-    'The sample scores from 0 to 100 reflect domain strength based on links and age. Compare the top results with alpenrad.de.',
+    'Die Werte von 0 bis 100 zeigen die Stärke der Domains anhand ihrer Verlinkung und ihres Alters.',
+    'Scores from 0 to 100 reflect domain strength based on links and age.',
   ],
   klResultEmpty: [
     'Für dieses Keyword wurden noch keine Suchergebnisse gespeichert.',
@@ -125,7 +116,6 @@ export const keywordLibraryMessages = {
   klMonthPrior: ['zum Vormonat', 'from last month'],
   klMonthDisplay: ['Monatswerte', 'Monthly values'],
   klShowOwn: ['Eigene Keywords anzeigen', 'Show my keywords'],
-  klShowExamples: ['Beispieldaten ansehen', 'View example data'],
   klManageLists: ['Listen verwalten', 'Manage lists'],
   klManualList: ['Manuelle Liste', 'Manual list'],
   klSmartList: ['Regelbasierte Liste', 'Rule-based list'],

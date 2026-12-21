@@ -5,7 +5,7 @@ import type { DeviceGroup, DeviceSummary } from '@crawlfoundry/contracts/devices
 import type { DeviceFacts, Observations } from '@crawlfoundry/contracts/evidence'
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
-import { StatusMark, type Mark } from './audit-page-technical.tsx'
+import { StatusMark, type Mark } from './audit-status-mark.tsx'
 
 // Rule set 13. Every crawl fetches its pages as mobile, as Google indexes them, and
 // the desktop version only where it can differ. The address carries ?device=desktop.

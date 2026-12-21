@@ -127,7 +127,10 @@ export function collector(
       until = Date.now() + 60000
     }
     const spent = counts.get(id) ?? 0
-    if (spent >= 6000 || (!spent && counts.size >= 10000)) throw new Fault('limit_reached')
+    if (spent >= 6000 || (!spent && counts.size >= 10000))
+      throw new Fault('rate_limited', {
+        retryAfter: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
+      })
     counts.set(id, spent + 1)
   }
   app.use('*', async (c, next) => {

@@ -2,13 +2,27 @@
 
 [Deutsch](de/betrieb.md) · [Development and sample modes](../README.md)
 
+## Local ranking maps
+
+Online installs default to [OpenFreeMap](https://openfreemap.org/quick_start/), with no account. Opening the map requests public tiles for the visible area. The tile service sees the IP address and area. Search terms, rankings and result URLs stay in the application. Offline installs and restores start with the background disabled. Markers, history, tables and CSV work without a map service. Changing services never orders a ranking measurement.
+
+Run `node cf.mjs maps --home DIR < map-profile.json` with one of the following profiles. This restarts the web service if running. Reload open tabs afterwards.
+
+- `{"provider":"openfreemap"}` selects public map tiles.
+- `{"provider":"off"}` disables external map requests.
+- `{"provider":"google","browserKey":"BROWSER_KEY","maximumUsd":"PRICE"}` uses the [Maps Static API](https://developers.google.com/maps/documentation/maps-static/usage-and-billing). Replace both placeholders. Enter the verified maximum USD cost per image as a quoted positive decimal. This amount is for display. Set quotas at the provider and review prices when your rate changes.
+
+Use a separate public [browser key restricted to your website and the Maps Static API](https://developers.google.com/maps/api-security-best-practices). The user must confirm each new image. Google receives the center, zoom, image dimensions, IP address and site origin. The operator pays. There are no automatic retries or provider switches. This adapter uses unsigned URLs. Leave Google disabled if your project requires [signed requests](https://developers.google.com/maps/documentation/maps-static/digital-signature). Never supply a server key or URL signing secret.
+
+Standalone app containers accept `CF_MAP_PROVIDER`, `CF_MAP_BROWSER_KEY` and `CF_MAP_MAX_USD`. Only Google requires the last two values. Managed installations generate their environment from the profile.
+
 ## Optional DataForSEO account
 
 Use the [SEO purchasing guide](market-supplier.md) for private account setup, permissions, USD tariffs and receipt recovery. Enabling this service does not place an order. Restoring an installation requires configuring its account separately.
 
 ## Start and stop
 
-This source build targets Linux amd64 with Docker Compose and Node.js 24.15.0. Use a private parent directory and a new installation directory. The controller checks local images against the pinned versions and builds the application, worker and isolated fetch service. Initial package installation and missing base images require network access. Use `--offline` when the required images are already available.
+This source build targets Linux amd64 with Docker Compose, Node.js 24.15.0 and `tar`. The local build sends the complete archive to Docker so files with the same size and timestamp also update. Use a private parent directory and a new installation directory. The controller checks local images against the pinned versions and builds the application, worker and isolated fetch service. Initial package installation and missing base images require network access. Use `--offline` when the required images are already available.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -23,6 +37,8 @@ On Windows, run `deploy/start.ps1 -CheckOnly` to check Docker Desktop and Linux 
 
 ## Optional Docker services
 
+For read-only repository checks, the separate [Firecracker test profile](repository-read.md#start-and-stop-the-profile) requires a dedicated Linux host and explicit approval to start.
+
 The base installation runs seven containers with Caddy or six behind an existing Nginx proxy. Internal analytics adds one Umami container and a separate database on the existing PostgreSQL server. Connecting an external instance adds no containers. [Autocomplete](autocomplete.md) adds a dedicated worker. Both options start off and can be changed independently.
 
 If an optional service fails its startup check, the app starts without that connection. Review `status`, correct the fault and repeat `start`. The selection is retained. Changed service definitions block startup for review. After a restore, explicitly enable each service again.
@@ -33,7 +49,7 @@ Email delivery stays off until the installation operator configures an SMTP serv
 
 In Docker, the dedicated `mail` service runs `CF_TASK=mail` on the internal database network and its own outbound `mail-outbound` network with only `worker` and the derived `mail` secret mounted. In local development (`corepack pnpm dev:local`), the mail worker starts alongside the application. Enter a public SMTP host, port, `STARTTLS` or `TLS`, optional credentials and sender address, save, and use **Send test email** to verify delivery to the operator address. Use **Remove SMTP settings** to disable email delivery again.
 
-**Report a problem** in the top bar sends a bug report or help request by email to the address in `CF_SUPPORT_ADDRESS` of the application service, for example `support@your-domain.example`. Without it the report goes to the email address of the installation operator's account. The button works once the SMTP settings above are saved. Until then it stays visible, explains in its tooltip that email delivery is not set up and sends nothing. It carries the type, the description, the sender's name and email (also as reply-to), organization, workspace, current page path and time, never sessions, keys or cookies. Each person can send ten reports per hour. To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with `STARTTLS`, the user name `resend` and an API key as password, and a sender on a domain verified in Resend.
+**Report a problem** in the top bar sends a bug report or help request by email to the address in `CF_SUPPORT_ADDRESS` of the application service, for example `support@your-domain.example`. Without it the report goes to the email address of the installation operator's account. The installation sends the report itself once the SMTP settings above are saved. Until then **Report a problem** opens the report in the person's mail program, addressed to the same address, with page, workspace and recent errors. Without an operator account with an address the dialog explains whom to contact. The report carries the type, the description, the sender's name and email (also as reply-to), organization, workspace, current page path, time, the installation's version and the last three errors with code and reference, never sessions, keys, cookies or inputs. Each person can send ten reports per hour. To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with `STARTTLS`, the user name `resend` and an API key as password, and a sender on a domain verified in Resend.
 
 ## Google Search Console
 
@@ -95,6 +111,26 @@ You can separately [share daily search and visitor metrics, counts of answers ci
 Only the installation operator can open **Operator**. The page checks the server every 15 seconds while visible. A service needs a positive signal within the past 45 seconds. The live feed, job worker, fetch service and isolated HTTP access are separate signals. A failed refresh hides the previous status until a new request succeeds.
 
 Backup status uses the same rules as the CLI. A failure after the last verification takes priority. An archive older than 24 hours needs replacing even if recently verified. The verification time records a successful test and may precede the latest archive. After recovery, the source archive date and the time of approval remain visible separately. Make and verify a fresh backup. A local development checkpoint does not provide a backup on a separate system.
+
+## Preview a signed update
+
+Use the [signed update channel](update-policy.md) to check GitHub Releases, one HTTPS mirror or a local directory, then install a specific verified offer. Manual installation is the default. Notifications, automatic patches and automatic compatible feature updates each require explicit opt-in.
+
+Use your **current trusted controller**. Keep the unpacked target in a separate private directory. Set `CF_RELEASE_PUBLIC_KEY` to an independently obtained key and `CF_RELEASE_EVIDENCE` to the [target release evidence](../CONTRIBUTING.md). Set `NEW_DIST` to the target's `dist` directory.
+
+```sh
+node dist/cf.mjs check-update --home "$HOME/crawl/instance" --package "$NEW_DIST"
+```
+
+The controller checks local files and queries the installed service for database and backup status. It never runs the target, downloads images, creates a backup or starts an update. `compatible` covers the signed upgrade path, PostgreSQL image, base service files, installation disk space, schema and outstanding work. `unknown` and `blocked` return exit code 2. Follow `next` and check again. The manual update still checks optional services, images and archive storage and verifies a fresh encrypted backup. This preview cannot detect withdrawn releases.
+
+### Prepare a candidate for an upgrade test
+
+Release authors can add `deploy/templates/release-notes.json` before building. Supply the matching `version`, a `published` date (YYYY-MM-DD) and `en` and `de` objects each containing `features` and `steps` as arrays of plain text. Without this file the report shows `notes: null`.
+
+For `corepack pnpm package`, set `CF_PREDECESSOR_DIST` to the earlier signed release's unpacked `dist`, `CF_PREDECESSOR_EVIDENCE` to its evidence directory and `CF_RELEASE_PUBLIC_KEY` to the independently trusted public key. Keep all three outside the build output. This selects one earlier web client for compatibility testing. The build verifies the signed package and requires the same migration history in the same order, allowing additions only. With both predecessor variables unset, local installation tests use the synthetic predecessor `0.0.0`, which the preview rejects.
+
+Test the actual upgrade with both proxies before signing. Keep the same inputs for `corepack pnpm test:release`, with `CF_RELEASE_EVIDENCE` pointing to the **new** release's signed evidence for that exact predecessor. Packaging alone does not establish compatibility.
 
 ## Back up, update and recover
 

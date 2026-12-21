@@ -261,6 +261,29 @@ await test('backlinks keep global coverage partial and distinguish referring ran
     )
 })
 
+await test('backlink excerpts preserve whole Unicode characters on both edges', () => {
+  const row = {
+    ...backlink,
+    page_from_title: 'a'.repeat(299) + '🥶',
+    text_pre: '🥶' + 'b'.repeat(199),
+    text_post: 'c'.repeat(198) + '🥶!',
+  }
+  const future = { ...backlink, first_seen: '2025-02-02 09:00:00 +00:00', last_seen: null }
+  const hidden = {
+    ...backlink,
+    url_from: 'https://ref.example/private/info',
+    page_from_title: 'withheld',
+  }
+  const mixed = { ...backlinks, items: [future, hidden, row], items_count: 3, total_count: 3 }
+  const result = readMarketValues(links, mixed, day, 3)
+  assert.ok(result.kind === 'marketLinks')
+  assert.equal(result.links.length, 1)
+  assert.equal(result.links[0]?.title, 'a'.repeat(299))
+  assert.equal(result.links[0]?.before, 'b'.repeat(199))
+  assert.equal(result.links[0]?.after, 'c'.repeat(198) + '🥶')
+  assert.doesNotMatch(JSON.stringify(result), /secret|withheld|private/)
+})
+
 await test('the consented target, day, first page, counts and limit are binding, even for empty data', () => {
   for (const [request, response] of [
     [selection, result],

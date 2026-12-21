@@ -1,13 +1,22 @@
 import { BlockList, isIP } from 'node:net'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import { Answer, shortText, type Prompt } from '@crawlfoundry/contracts/documents'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { mentions, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { ProviderError } from '../fault.ts'
-import { ProviderResponse, providerHttp, type ProviderRequest, type Transport } from './provider-http.ts'
+import {
+  ProviderResponse,
+  providerHttp,
+  transportFor,
+  type ProviderRequest,
+  type Transport,
+} from './provider-http.ts'
+import { usageJson } from './receipt-json.ts'
 
 const { AllowedOrigin } = outboundPolicy({ isIP, BlockList })
 
+type VisibilityReceipt = Record<string, unknown> & { supplier?: ProviderReceipt }
 export type ProviderOutcome =
   | {
       kind: 'completed'
@@ -19,13 +28,14 @@ export type ProviderOutcome =
       followUps: string[]
       brands: string[]
       actualUsd: string | null
-      receipt: Record<string, unknown>
+      receipt: VisibilityReceipt
     }
   | {
       kind: 'failed'
       issue: 'invalid' | 'unavailable' | 'access' | 'revoked'
       confirmedUnbilled: boolean
-      receipt?: Record<string, unknown>
+      billedNoAnswerUsd?: string
+      receipt?: VisibilityReceipt
     }
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -126,63 +136,147 @@ export function cleanFollowUps(items: readonly unknown[]): string[] {
   return result
 }
 
+// Formatting alone says nothing about the identity of a brand. Read names
+// only after an explicit label, in a recommendation naming the target as a
+// peer, or as part of a company name with a legal form.
+const label =
+  /\b(?:Marken?|Firmen|Firma|Unternehmen|Anbieter|Hersteller|Wettbewerber|Konkurrenten|Brands?|Company|Companies|Competitors?)\s*:\s*|\b(?:die Marken?|die Firma|die Firmen|das Unternehmen|der Hersteller|der Anbieter|the brand|the company|Wettbewerber sind|Competitors include|Brands include)\s+/giu
+const recommendation = /\b(?:beliebt sind|empfehlen sich|wir empfehlen|we recommend)\s+/giu
+const alternatives =
+  /\b(?:Alternativen zu|Alternatives to|Competitors of|Wettbewerber von) (.{1,120}?) (?:sind etwa|sind|are|include)\s+/giu
+const legalForm = /\b(?:GmbH(?: & Co\. KG)?|AG|KG|SE|UG|Ltd|LLC|Inc|Corp|PLC)\b/gu
+const namePart = /^(?:\p{Lu}|[a-z]+\p{Lu})[\p{L}\p{M}\p{N}'’-]{0,60}$/u
+const brandName = shortText(120)
+
+function listedNames(line: string, match: RegExpMatchArray) {
+  const start = match.index! + match[0].length
+  const names: string[] = []
+  const list = line.slice(start, start + 512).split(/\s*(?:,|\bund\b|\band\b|\boder\b|\bor\b)\s*/iu, 40)
+  for (const entry of list) {
+    const words: string[] = []
+    const tokens = entry
+      .trim()
+      .replace(/^[„"“]/u, '')
+      .split(' ', 8)
+    for (const token of tokens) {
+      if (token === 'Co.' && words.at(-1) === '&') {
+        words.push(token)
+        continue
+      }
+      const word = token.replace(/[.",;“”!?]+$/u, '')
+      if (!namePart.test(word) && !(word === '&' && words.length)) break
+      words.push(word)
+      if (token !== word) break
+    }
+    if (!words.length || words.length > 7 || words.at(-1) === '&') break
+    names.push(words.join(' '))
+    if (words.length !== tokens.length || /[.!?;:]/u.test(entry)) break
+  }
+  return names
+}
+
+function companyNames(line: string) {
+  const names: string[] = []
+  for (const match of line.matchAll(legalForm)) {
+    const previous = line
+      .slice(Math.max(0, match.index - 121), match.index)
+      .trimEnd()
+      .split(' ')
+    const words: string[] = []
+    for (const word of previous.reverse()) {
+      if (/^(?:Die|Der|Das|Ein|Eine|Bei|Mit|Von|The|Firma|Unternehmen|Marke)$/u.test(word)) break
+      if (words.length > 5 || word === match[0] || (!namePart.test(word) && word !== '&')) break
+      words.unshift(word)
+    }
+    if (words.length && words.length <= 5 && words[0] !== '&') names.push([...words, match[0]].join(' '))
+  }
+  return names
+}
+
 export function extractBrands(
   response: string,
   targetBrand: string,
   extraEntities: readonly unknown[] = [],
 ): string[] {
-  const found: string[] = []
-  const seen = new Set<string>()
-  const add = (candidate: string) => {
-    const clean = candidate.replace(/\s+/gu, ' ').trim().slice(0, 120)
-    if (!clean) return
-    const parsed = shortText(120).safeParse(clean)
-    if (!parsed.success) return
-    const key = clean.toLowerCase()
-    if (!seen.has(key)) {
-      seen.add(key)
-      found.push(parsed.data)
-    }
+  const found = new Map<string, string>()
+  const add = (value: string) => {
+    const name = brandName.safeParse(value.replace(/\s+/gu, ' '))
+    if (!name.success) return
+    const key = name.data.normalize('NFKC').toLowerCase()
+    if (found.size < 40 && !found.has(key)) found.set(key, name.data)
   }
-  if (targetBrand.trim() && mentions(response, targetBrand)) {
-    add(targetBrand)
-  }
+  if (mentions(response, targetBrand)) add(targetBrand)
   for (const item of extraEntities) {
-    if (typeof item === 'string') add(item)
-    else if (item && typeof item === 'object' && 'title' in item && typeof item.title === 'string')
+    if (found.size >= 40) break
+    if (typeof item === 'string' && mentions(response, item)) add(item)
+    else if (
+      item &&
+      typeof item === 'object' &&
+      'type' in item &&
+      (item.type === 'brand' || item.type === 'organization') &&
+      'title' in item &&
+      typeof item.title === 'string' &&
+      mentions(response, item.title)
+    )
       add(item.title)
-    if (found.length >= 40) break
   }
-  // Detect additional prominent brands formatted in markdown bold or numbered recommendations.
-  if (found.length < 40) {
-    for (const match of response.matchAll(
-      /(?:\*\*|__|\d+\.\s+)([A-Z][\p{L}\p{N}&.+ -]{1,38}?)(?:\*\*|__|:|\s[-–—])/gu,
-    )) {
-      const candidate = match[1]?.trim()
-      if (
-        candidate &&
-        candidate.split(' ').length <= 4 &&
-        !/^(?:Note|Summary|Fazit|Hinweis|Quelle|Sources?)$/iu.test(candidate)
-      ) {
-        add(candidate)
-        if (found.length >= 40) break
-      }
+  for (const raw of response.split(/\r?\n/u)) {
+    if (found.size >= 40) break
+    if (raw.length < 4 || /^\s*#{1,6}\s/u.test(raw)) continue
+    const line = raw
+      .replace(/\[([^\][\n]+)\]\(https?:\/\/[^)\n]+\)/gu, '$1')
+      .replace(/https?:\/\/\S+/gu, ' ')
+      .replace(/[*_]/gu, '')
+      .replace(/\s+/gu, ' ')
+    for (const match of line.matchAll(label)) listedNames(line, match).forEach(add)
+    for (const match of line.matchAll(alternatives)) {
+      if (mentions(match[1]!, targetBrand)) listedNames(line, match).forEach(add)
     }
+    for (const match of line.matchAll(recommendation)) {
+      const peers = listedNames(line, match)
+      if (peers.some((name) => mentions(name, targetBrand))) peers.forEach(add)
+    }
+    companyNames(line).forEach(add)
   }
-  return found.slice(0, 40)
+  return [...found.values()]
 }
 
-export async function dispatchJsonPost(params: {
-  url: string
-  headers: Record<string, string>
-  body: unknown
+type JsonTransport = {
   authorize: () => Promise<boolean>
   send?: Transport | undefined
-  allowLoopback?: boolean | undefined
   timeoutMs?: number | undefined
-}): Promise<
+}
+
+// Discovery records a one-shot intent. Only the transport may consume it:
+// after resolving the permitted origin, immediately before sending.
+function authorizedTransport(params: JsonTransport, local?: string) {
+  const authorize = async () => {
+    try {
+      return await params.authorize()
+    } catch {
+      return false
+    }
+  }
+  return params.send
+    ? transportFor(authorize)(params.send)
+    : providerHttp(local, params.timeoutMs ?? DEFAULT_TIMEOUT_MS, true, authorize)
+}
+
+export async function dispatchJsonPost(
+  params: JsonTransport & {
+    url: string
+    headers: Record<string, string>
+    body: unknown
+    allowLoopback?: boolean | undefined
+  },
+): Promise<
   | { ok: true; json: unknown }
-  | { ok: false; issue: 'invalid' | 'unavailable' | 'access'; confirmedUnbilled: boolean }
+  | {
+      ok: false
+      issue: 'invalid' | 'unavailable' | 'access'
+      confirmedUnbilled: boolean
+      receipt?: VisibilityReceipt
+    }
 > {
   const parsedUrl = URL.parse(params.url)
   if (!parsedUrl) return { ok: false, issue: 'invalid', confirmedUnbilled: true }
@@ -191,17 +285,7 @@ export async function dispatchJsonPost(params: {
       return { ok: false, issue: 'invalid', confirmedUnbilled: true }
     }
   }
-  const authorized = await params.authorize().catch(() => false)
-  if (!authorized) return { ok: false, issue: 'access', confirmedUnbilled: true }
-
-  const transport = params.send
-    ? params.send
-    : providerHttp(
-        params.allowLoopback ? parsedUrl.origin : undefined,
-        params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        true,
-        params.authorize,
-      )
+  const transport = authorizedTransport(params, params.allowLoopback ? parsedUrl.origin : undefined)
 
   const request: ProviderRequest = {
     url: params.url,
@@ -220,11 +304,17 @@ export async function dispatchJsonPost(params: {
     if (error instanceof ProviderResponse) {
       // HTTP 400 / 401 / 403 / 404 / 422 before billable execution = confirmed unbilled;
       // HTTP 429 is also pre-execution rate-limit; HTTP 5xx / network error is ambiguous!
-      const prebill = error.status >= 400 && error.status < 500
+      const prebill = [400, 401, 403, 404, 422, 429].includes(error.status)
       return {
         ok: false,
-        issue: error.issue === 'access' ? 'access' : 'unavailable',
+        issue:
+          error.issue === 'access'
+            ? 'access'
+            : prebill && error.issue === 'invalid'
+              ? 'invalid'
+              : 'unavailable',
         confirmedUnbilled: prebill,
+        receipt: { httpStatus: error.status, ...error.diagnostic },
       }
     }
     if (error instanceof ProviderError && error.issue === 'access') {
@@ -237,28 +327,23 @@ export async function dispatchJsonPost(params: {
     return { ok: false, issue: 'invalid', confirmedUnbilled: false }
   }
   try {
-    return { ok: true, json: JSON.parse(raw) }
+    return { ok: true, json: usageJson(raw) }
   } catch {
     return { ok: false, issue: 'invalid', confirmedUnbilled: false }
   }
 }
 
-export async function dispatchJsonGet(params: {
-  url: string
-  headers: Record<string, string>
-  authorize: () => Promise<boolean>
-  send?: Transport | undefined
-  timeoutMs?: number | undefined
-}): Promise<{ ok: true; json: unknown } | { ok: false }> {
-  const authorized = await params.authorize().catch(() => false)
-  if (!authorized) return { ok: false }
-  const transport = params.send
-    ? params.send
-    : providerHttp(undefined, params.timeoutMs ?? DEFAULT_TIMEOUT_MS, true, params.authorize)
+export async function dispatchJsonGet(
+  params: JsonTransport & {
+    url: string
+    headers: Record<string, string>
+  },
+): Promise<{ ok: true; json: unknown } | { ok: false }> {
+  const transport = authorizedTransport(params)
   try {
     const raw = await transport({ url: params.url, method: 'GET', headers: params.headers })
     if (Buffer.byteLength(raw) > MAX_PAYLOAD_BYTES || raw.includes('\uFFFD')) return { ok: false }
-    return { ok: true, json: JSON.parse(raw) }
+    return { ok: true, json: usageJson(raw) }
   } catch {
     return { ok: false }
   }

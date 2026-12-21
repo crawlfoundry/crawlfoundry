@@ -1,0 +1,670 @@
+/* Performance: lab figures, scatter, load timeline and the URL table. */
+.as-column.purple {
+  --tone: var(--viz-source-audit);
+}
+.as-column.neutral,
+.as-stacked-part.neutral {
+  --tone: var(--sub);
+}
+.pf-meta {
+  min-height: 28px;
+}
+.pf-sample {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.pf-sample .select select {
+  min-height: 28px;
+  padding-block: 2px;
+  font-size: 12.5px;
+}
+.ax-figures.pf-kpis {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+@container audit (max-width:900px) {
+  .ax-figures.pf-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pf-kpis .ax-figure strong {
+  color: var(--tone);
+}
+.pf-kpis .ap-split.pf-split,
+.pf-rating {
+  margin-top: 6px;
+}
+.ap-split.pf-split {
+  display: flex;
+  width: 100%;
+  height: 5px;
+}
+.pf-rating {
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 560;
+}
+.pf-scatter {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  overflow: visible;
+}
+.pf-dot {
+  fill: var(--tone, var(--sub));
+  fill-opacity: 0.85;
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+.pf-dot.teal {
+  --tone: var(--viz-good);
+}
+.pf-dot.amber {
+  --tone: var(--viz-warn);
+}
+.pf-dot.red {
+  --tone: var(--viz-bad);
+}
+.pf-dot.open {
+  cursor: pointer;
+}
+.pf-dot.open:hover,
+.pf-dot.open:focus-visible {
+  fill-opacity: 1;
+  stroke: var(--fg);
+  outline: none;
+}
+.pf-timeline {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.pf-timeline li {
+  display: grid;
+  grid-template-columns: minmax(8em, 11em) minmax(0, 1fr) minmax(3.6em, auto);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 26px;
+}
+.pf-timeline svg {
+  display: block;
+  width: 100%;
+  height: 10px;
+}
+.pf-timeline .track {
+  fill: var(--hover);
+}
+.as-breakdown.bars.pf-templates li {
+  grid-template-columns: minmax(0, 1fr) minmax(48px, 30%) auto minmax(3.6em, auto);
+}
+.pf-blocking table,
+.cr-log table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cr-log td,
+.cr-log th {
+  white-space: nowrap;
+}
+.cr-log th:nth-child(1) {
+  width: 8em;
+}
+.cr-log th:nth-child(n + 3) {
+  width: 6em;
+}
+.pf-table th,
+.pf-table td.number,
+.cr-log th {
+  white-space: nowrap;
+}
+.pf-table td:first-child {
+  max-width: 0;
+  width: 46%;
+}
+.pf-mini {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 6px;
+}
+.pf-blocking .audit-url,
+.pf-table .audit-url,
+.cr-log .audit-url {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-blocking tr > :first-child {
+  width: 52%;
+}
+.pf-blocking th {
+  white-space: nowrap;
+}
+.pf-score {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pf-score.teal {
+  color: var(--viz-good-text);
+}
+.pf-score.amber {
+  color: var(--viz-warn-text);
+}
+.pf-score.red {
+  color: var(--viz-bad-text);
+}
+.pf-quiet p {
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.pf-field > .panel-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pf-field > .panel-title h2 {
+  font-size: 14px;
+}
+.pf-field > .panel-title .btn.link {
+  margin-left: auto;
+  min-height: 0;
+}
+.pf-field-body {
+  padding: 0 16px 16px;
+}
+
+/* Performance block of the page detail. */
+.pf-page > :not(.panel-title) {
+  margin-inline: 16px;
+}
+.pf-page > :last-child {
+  margin-bottom: 16px;
+}
+.ax-figures.pf-figures {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 2px;
+}
+.ax-figures.pf-figures.pf-mini {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container audit (max-width:900px) {
+  .ax-figures.pf-figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pf-figures .ax-figure.teal strong,
+.pf-figures .ax-figure.amber strong,
+.pf-figures .ax-figure.red strong {
+  color: var(--tone);
+}
+.pf-figures .ax-figure strong {
+  font-size: 17px;
+}
+.pf-page-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 6px;
+}
+@container audit (max-width:860px) {
+  .pf-page-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pf-note {
+  font-size: 12.5px;
+}
+.pf-diagnostics {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.pf-diagnostics li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.pf-diag-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.pf-diag-main > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-diag-main small {
+  color: var(--sub);
+  font-size: 12px;
+}
+
+/* Crawl history, crawl detail and live progress. */
+.cr-lines .cr-median {
+  stroke: var(--viz-source-audit);
+  fill: var(--viz-source-audit);
+}
+.cr-lines polyline.cr-median {
+  fill: none;
+}
+.cr-lines .cr-p90 {
+  stroke: var(--viz-source-audit-2);
+}
+.cr-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.cr-progress .as-meter {
+  height: 8px;
+}
+/* Template links stay whole; the rule's description beside them gives way. */
+.audit-repeated {
+  display: grid;
+  flex: none;
+  font-size: 12px;
+}
+.audit-repeated > span {
+  white-space: nowrap;
+}
+/* Run badges wrap so the crawl table fits without horizontal scrolling. */
+.audit-runs.ax-fit .audit-flags {
+  flex-wrap: wrap;
+}
+
+/* Errors and warnings per run fill their card, both cards of the row equal. */
+.as-fill {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 160px;
+  margin-top: 10px;
+}
+.as-areas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+}
+.as-areas polygon.second {
+  fill: var(--viz-warn);
+  fill-opacity: 0.16;
+}
+.as-areas polygon.first {
+  fill: var(--viz-bad);
+  fill-opacity: 0.16;
+}
+.as-areas polyline {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.as-areas .second {
+  stroke: var(--viz-warn);
+}
+.as-areas .first {
+  stroke: var(--viz-bad);
+}
+.as-areas circle.second {
+  fill: var(--viz-warn);
+  stroke: var(--surface);
+}
+.as-areas circle.first {
+  fill: var(--viz-bad);
+  stroke: var(--surface);
+}
+.as-areas .open {
+  cursor: pointer;
+  outline: none;
+}
+.as-areas .open:hover circle,
+.as-areas .open:focus-visible circle {
+  r: 5;
+}
+.as-fix-list,
+.as-categories {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Column charts grow with their card, so cards of one row end without a gap. */
+.as-root .panel > .as-columns {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 150px;
+}
+/* A donut at the end of a card takes the remaining height, centred. */
+.as-root .panel > .as-donut-figure:last-child {
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+.as-root .panel > .as-donut-figure:last-child > .as-donut {
+  align-self: center;
+}
+.as-root .panel > .as-donut-figure:last-child > .as-breakdown {
+  align-content: space-evenly;
+}
+.as-root .panel > .pf-scatter-host {
+  margin-block: auto;
+}
+.cr-log th:nth-child(3) {
+  width: 7.5em;
+}
+.cr-live .cr-log th:last-child {
+  width: 9em;
+}
+.cr-log .badge {
+  white-space: nowrap;
+}
+
+/* Shared chart hover card. The host bounds it, so it never leaves its card. */
+.as-tip-host {
+  position: relative;
+  min-width: 0;
+}
+.as-fill-host {
+  width: 100%;
+  height: 100%;
+}
+.as-tip {
+  position: absolute;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  min-width: 9rem;
+  max-width: min(18rem, 100%);
+  padding: 9px 11px;
+  border: 1px solid var(--strong);
+  border-radius: var(--control);
+  background: var(--inset);
+  box-shadow: 0 6px 18px #0002;
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.as-tip > strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.as-tip-row {
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  color: var(--sub);
+}
+.as-tip-row > b {
+  color: var(--fg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.as-tip-mark {
+  width: 3px;
+  height: 0.95em;
+  border-radius: 2px;
+  background: var(--sub);
+}
+.as-tip-mark.teal {
+  background: var(--viz-good);
+}
+.as-tip-mark.blue {
+  background: var(--viz-info);
+}
+.as-tip-mark.amber {
+  background: var(--viz-warn);
+}
+.as-tip-mark.red {
+  background: var(--viz-bad);
+}
+.as-tip-mark.purple {
+  background: var(--viz-source-audit);
+}
+.as-guide {
+  stroke: var(--strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.as-point.active {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.as-chart[tabindex],
+.as-areas[tabindex] {
+  outline: none;
+  cursor: crosshair;
+}
+.as-chart[tabindex]:focus-visible,
+.as-areas[tabindex]:focus-visible,
+.as-column-static:focus-visible,
+.pf-split:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.as-areas.open {
+  cursor: pointer;
+}
+.as-donut-part:focus-visible,
+.as-stacked-part:focus-visible,
+.pf-dot:focus-visible {
+  outline: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.as-multi .as-series.teal {
+  color: var(--viz-good);
+}
+.as-multi .as-series.blue {
+  color: var(--viz-info);
+}
+.as-multi .as-series.amber {
+  color: var(--viz-warn);
+}
+.as-multi .as-series.red {
+  color: var(--viz-bad);
+}
+.as-multi .as-series.neutral {
+  color: var(--sub);
+}
+.as-series-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.as-series-area {
+  fill: currentColor;
+  opacity: 0.12;
+}
+.as-series-dot {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.as-series-dot.teal {
+  fill: var(--viz-good);
+}
+.as-series-dot.blue {
+  fill: var(--viz-info);
+}
+.as-series-dot.amber {
+  fill: var(--viz-warn);
+}
+.as-series-dot.red {
+  fill: var(--viz-bad);
+}
+.as-series-dot.neutral {
+  fill: var(--sub);
+}
+.pf-split-host {
+  display: block;
+}
+
+.cr-bar {
+  display: flex;
+  height: 8px;
+  min-width: 6rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.cr-bar > span {
+  height: 100%;
+}
+.cr-bar > .ok {
+  background: var(--viz-good);
+}
+.cr-bar > .failed {
+  background: var(--viz-bad);
+}
+.cr-bar > .queued {
+  background: var(--strong);
+}
+.cr-flow .cr-bar {
+  width: 10rem;
+}
+
+/* A list at the end of a card spreads over the remaining height. */
+.as-root .panel > .as-breakdown:last-child,
+.as-root .panel > .as-lines:last-child > .as-breakdown {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+}
+.as-root .panel > .as-lines:last-child {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+/* Tables in statistic cards run edge to edge like every audit table. */
+.as-root .panel > table:not(.panel-title) {
+  width: 100%;
+  margin-inline: 0;
+}
+/* LCP phases take the height their card has left. */
+.as-root .panel > .as-tip-host:has(> .pf-timeline) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.as-tip-host > .pf-timeline {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+}
+.as-root .panel > .as-structure-body:last-child {
+  flex: 1 1 auto;
+  align-items: center;
+}
+.cr-bar > .active {
+  background: var(--viz-info);
+}
+.cr-hang {
+  color: var(--viz-bad-text);
+}
+.cr-active table {
+  table-layout: fixed;
+  width: 100%;
+}
+.cr-active th:last-child {
+  width: 5.5em;
+}
+/* Paths in flight break across two lines instead of being cut. */
+.cr-active .audit-url {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Line charts measure their box: full width, the card's remaining height. */
+.as-line-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.as-line-box > .as-tip-host {
+  position: absolute;
+  inset: 0;
+}
+.as-line-box .as-chart {
+  margin-top: 0;
+}
+.as-root .panel > .as-line-box {
+  margin-top: 8px;
+}
+.cr-flow-tools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+/* Template links of a page: path, page count and states on one line. */
+.audit-repeated-links .ax-finding {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 9px;
+}
+.audit-repeated-links .ax-finding-main {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+.audit-repeated-links .ax-finding-main > .sub {
+  white-space: nowrap;
+}
+
+/* A link figure of a partial run: named, not counted. */
+.as-unassessable {
+  color: var(--sub);
+  font-size: 15px;
+  font-weight: 520;
+  cursor: help;
+}
+
+/* Run comparison: changed rows stand out, unchanged rows step back. */
+.as-compare-section tbody tr:not(.row-marked) td {
+  color: var(--sub);
+}
+.as-compare-section tr.row-marked td {
+  background: none;
+  font-weight: 560;
+}
+.as-compare-section tr.row-marked td:first-child {
+  box-shadow: inset 3px 0 0 var(--viz-info-text);
+}
+
+/* Parts of a whole that are no rating: steps of the audit colour. */
+.part1 {
+  --tone: var(--viz-source-audit);
+}
+.part2 {
+  --tone: var(--viz-source-audit-2);
+}
+.part3 {
+  --tone: var(--viz-source-audit-3);
+}
+.part4 {
+  --tone: var(--viz-source-audit-4);
+}
+:is(.as-meter, .as-dot, .as-chart, .ax-bar, .as-multi .as-series)[class*='part'] {
+  color: var(--tone);
+}
+.as-series-dot[class*='part'] {
+  fill: var(--tone);
+}
+.as-tip-mark[class*='part'] {
+  background: var(--tone);
+}

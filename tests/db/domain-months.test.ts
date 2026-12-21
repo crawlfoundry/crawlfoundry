@@ -4,6 +4,7 @@
 // purchase never pays twice for the customer, also on refresh.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { marketReceipt } from './market-channel-fixture.ts'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
@@ -51,6 +52,7 @@ async function save(t: TestSystem, workspace: string, kind: string, date: string
       Date.parse(date + 'T12:00:00Z'),
     ],
   )
+  await marketReceipt(t, workspace, id)
   return id
 }
 const linkHistory = (domain: string, months: [number, number][]) => ({
@@ -138,6 +140,16 @@ await test('monthly histories buy missing months and purchases never pay twice',
       )
     const missing = await quote('links.example')
     assert.equal(missing.rows, 2)
+    const preview = domainProfileService(t.app, config)
+    const request = { domain: 'links.example', group: 'backlinks' as const, market }
+    const profilePrice = (await preview.prices(owner, a, request)).items.find(
+      (m) => m.module === 'linkHistory',
+    )
+    const status = (await preview.status(owner, a, request)).modules.find(
+      (m) => m.module === 'linkHistory',
+    )
+    assert.deepEqual(status?.price, { rows: missing.rows, maximumCents: missing.maximumCents })
+    assert.deepEqual(profilePrice, { module: 'linkHistory', ...status?.price })
     assert.equal(missing.pricing?.externalUsd, '0.024072')
     assert.equal(missing.maximumCents, 3)
     // Without stored months, or with a window reaching further back, the whole window.

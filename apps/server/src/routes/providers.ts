@@ -4,28 +4,41 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
   ProviderResult,
+  ProviderKind,
   ProviderSettings,
   ProviderSettingsInput,
   ProviderTest,
   RemoveProviderSettings,
   TestProviderSettings,
 } from '@crawlfoundry/contracts/provider-settings'
-import { Fault } from '@crawlfoundry/core'
 import type { providerSettingsService } from '@crawlfoundry/core/provider-settings'
+import { Fault } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
-import { input, respond, type FailureStatus } from '../transport.ts'
+import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
+
+// Shared provider endpoints carry the intended provider separately so that
+// a hosted installation can refuse direct credentials before reading a body.
+export function hostedProvider(req: Request) {
+  const kind = ProviderKind.safeParse(req.headers.get('X-Crawl-Provider'))
+  if (!kind.success || kind.data === 'dataforseo') throw new Fault('forbidden')
+  return kind.data
+}
 
 // Only the installation operator reads or changes the external providers.
 // The database checks the operator again. Secrets never leave the server.
 export function providerRoutes(
   { actor }: Services,
   service: ReturnType<typeof providerSettingsService>,
+  hosted = false,
 ) {
-  function session(request: Request) {
-    if (new URL(request.url).search) throw new Fault('invalid_request')
-    if (!request.headers.get('X-Crawl-Session') || request.headers.has('Authorization'))
+  const session = sessionOnly(actor)
+  function permitted(req: Request, raw: unknown) {
+    if (
+      hosted &&
+      (!raw || typeof raw !== 'object' || !('kind' in raw) || raw.kind !== hostedProvider(req))
+    )
       throw new Fault('forbidden')
-    return actor(request)
+    return raw
   }
   return new Hono()
     .basePath('/api/v1/operator')
@@ -34,7 +47,7 @@ export function providerRoutes(
     )
     .post(
       '/providers',
-      validator('json', (raw) => input(ProviderSettingsInput, raw)),
+      validator('json', (raw, c) => input(ProviderSettingsInput, permitted(c.req.raw, raw))),
       async (c) =>
         respond(
           c,
@@ -45,13 +58,13 @@ export function providerRoutes(
     )
     .post(
       '/providers/test',
-      validator('json', (raw) => input(TestProviderSettings, raw)),
+      validator('json', (raw, c) => input(TestProviderSettings, permitted(c.req.raw, raw))),
       async (c) =>
         respond(c, ProviderTest, await service.test(await session(c.req.raw), c.req.valid('json')), 200),
     )
     .post(
       '/providers/remove',
-      validator('json', (raw) => input(RemoveProviderSettings, raw)),
+      validator('json', (raw, c) => input(RemoveProviderSettings, permitted(c.req.raw, raw))),
       async (c) =>
         respond(
           c,

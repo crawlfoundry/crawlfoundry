@@ -14,6 +14,7 @@ import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { cost, usd } from './order-money.tsx'
+import { CancelOrder } from './order-cancel.tsx'
 import type { Rankings } from './rankings-data.ts'
 import { useOrderKeywords } from './rankings-depth.ts'
 import { operatorCents, type Measure } from './rankings-measure.tsx'
@@ -29,6 +30,7 @@ const states: Record<KeywordOrder['state'], readonly [Tone, Label]> = {
   blocked: ['red', 'rkStateBlocked'],
   failed: ['red', 'kdStateFailed'],
   unresolved: ['red', 'kdStateUnresolved'],
+  cancelled: ['neutral', 'kdStateCancelled'],
 }
 // Why a keyword of an order has no result. The order knows one reason for all
 // of its missing keywords.
@@ -224,10 +226,11 @@ function RunKeywords({
   heading: string
   measure: Measure
 }) {
-  const { t } = usePage()
+  const { t, client } = usePage()
   const list = useOrderKeywords(r, order.id)
   const items = (list.data?.items ?? []).toSorted((a, b) => rank[a.state] - rank[b.state])
   const failed = missing(order)
+  const unmeasured = items.flatMap((i) => (i.state === 'delivered' ? [] : [i.id]))
   const reason = t(reasons[order.state] ?? 'rkRunReasonNoResult')
   const columns: Column<Item>[] = [
     {
@@ -266,14 +269,26 @@ function RunKeywords({
             {t('rkRetry', { count: failed })}
           </Button>
         )}
+        {/* A stopped run is no failure: its undelivered keywords are measured
+            again with a fresh quote at the run's depth. */}
+        {order.state === 'cancelled' && unmeasured.length > 0 && measure.allowed && (
+          <Button
+            icon="refresh"
+            disabled={measure.busy}
+            onClick={() => measure.start.ids(unmeasured, new Map(), order.depth === 10 ? 10 : 100)}
+          >
+            {t('rkRetry', { count: unmeasured.length })}
+          </Button>
+        )}
+        {/* A run stops only before its request went to the supplier. */}
+        <CancelOrder
+          allowed={order.canCancel === true}
+          cancel={() => client.cancelKeywordOrder(order.id)}
+          done={measure.refresh}
+        />
       </header>
       {list.isError ? (
-        <LoadProblem
-          error={list.error}
-          retry={() => {
-            list.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={list} />
       ) : !list.data ? (
         <Loading label={t('loading')} />
       ) : (

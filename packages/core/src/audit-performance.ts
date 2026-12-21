@@ -58,6 +58,21 @@ export function pageResources(html: string, origin: string): PageResources {
     return !!url && (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== host
   }
   let head = true
+  function countLink(values: ReturnType<typeof read>) {
+    const rel = (values.get('rel') ?? '').toLowerCase().split(/\s+/)
+    const href = values.get('href')
+    if (rel.includes('stylesheet') && !rel.includes('alternate') && href) {
+      counts.stylesheets++
+      if (foreign(href)) counts.thirdParty++
+      const media = (values.get('media') ?? 'all').trim().toLowerCase()
+      if (head && !values.has('disabled') && (media === '' || media === 'all' || media === 'screen'))
+        counts.blockingStyles++
+    }
+    if (rel.includes('preload') || rel.includes('modulepreload')) {
+      counts.preloads++
+      if (values.get('as')?.toLowerCase() === 'font' || (href && fontFile.test(href))) counts.fonts++
+    }
+  }
   for (const match of html.matchAll(tags)) {
     const element = (match[1] ?? match[4])?.toLowerCase()
     if (!element) continue
@@ -79,19 +94,7 @@ export function pageResources(html: string, origin: string): PageResources {
       counts.inlineStyles++
       counts.fonts += (match[3] ?? '').match(/@font-face\b/gi)?.length ?? 0
     } else if (element === 'link') {
-      const rel = (values.get('rel') ?? '').toLowerCase().split(/\s+/)
-      const href = values.get('href')
-      if (rel.includes('stylesheet') && !rel.includes('alternate') && href) {
-        counts.stylesheets++
-        if (foreign(href)) counts.thirdParty++
-        const media = (values.get('media') ?? 'all').trim().toLowerCase()
-        if (head && !values.has('disabled') && (media === '' || media === 'all' || media === 'screen'))
-          counts.blockingStyles++
-      }
-      if (rel.includes('preload') || rel.includes('modulepreload')) {
-        counts.preloads++
-        if (values.get('as')?.toLowerCase() === 'font' || (href && fontFile.test(href))) counts.fonts++
-      }
+      countLink(values)
     } else {
       head = false
       if (element === 'img') counts.images++

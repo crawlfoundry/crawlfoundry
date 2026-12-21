@@ -9,17 +9,7 @@ import {
   linkReportParams,
   readLinkReport,
 } from '../../packages/core/src/providers/dataforseo-link-report.ts'
-
-const target = 'shop.example'
-const day = '2024-03-31'
-const selection = {
-  kind: 'marketLinks',
-  domain: target,
-  market: { market: 'DE', language: 'de', device: 'desktop', engine: 'google', location: null },
-  from: day,
-  to: day,
-  page: 1,
-} as const
+import { target, day, selection } from './link-report-fixture.ts'
 
 await test('daily series end yesterday, keep their own fields and reject days outside the range', () => {
   const days = linkReportParams('linkDays', target, 3, day).body

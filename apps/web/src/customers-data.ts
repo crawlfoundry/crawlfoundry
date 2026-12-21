@@ -96,12 +96,6 @@ export function activity(site: WorkspaceOverview, period: Period, now: number): 
 }
 
 export type SiteRow = DashboardSite & {
-  example?: {
-    group: string
-    impressions: Value
-    position: Value
-    line: (source: MetricSource, index: number) => number[]
-  }
   stored?: SavedReadings | undefined
   customer: Customer | null
   jobs: JobSummary
@@ -213,7 +207,6 @@ export function line(row: SiteRow, source: MetricSource, index: number): Value[]
   const reading = row[source]
   if (!reading || reading.stale) return []
   if (index === 0 || index === 1) return reading.lines[index]
-  if (row.example) return row.example.line(source, index)
   const report =
     row.stored?.[source]?.series?.current ??
     row.site?.indicators?.[source === 'g' ? 'search' : 'traffic']?.current
@@ -252,7 +245,7 @@ export function siteWindow(
   sort: Sort | undefined,
   start: number,
 ) {
-  const groups = Map.groupBy(rows, (row) => row.example?.group ?? row.customer?.id ?? 'none')
+  const groups = Map.groupBy(rows, (row) => row.customer?.id ?? 'none')
   let index = 0
   return [...groups].flatMap(([group, items]) => {
     const from = start - index

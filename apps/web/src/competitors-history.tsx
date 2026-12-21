@@ -3,7 +3,7 @@ import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import { monthSeries, shortHost, type MonthMetric, type Side } from './competitors-data.ts'
 import { Delta, LineChart, Mark, type Line } from './competitors-chart.tsx'
-import { FetchButton, changeOf, dayList, seriesOf, useSpan, type Shared } from './competitors.tsx'
+import { FetchButton, changeOf, dayList, seriesOf, useSpan, type Shared } from './competitors-parts.tsx'
 
 // The history of the pool as one chart: a line per domain, the own website on
 // top. Visibility comes from the own measurement per day, traffic, keywords and

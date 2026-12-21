@@ -73,7 +73,7 @@ export function SelectionActions({
   const [topic, setTopic] = useState('')
   const n = (v: number) => v.toLocaleString(locale)
   const count = all ? Math.max(0, total - except.length) : rows.length
-  const [exporting, setExporting] = useState(false)
+  const [exporting, setExporting] = useState(0)
   // All matches: the keywords without figures, at most one order of 100.
   const missing = useLibrary(
     { ...filter, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
@@ -151,7 +151,7 @@ export function SelectionActions({
       short: t('klExport'),
       icon: 'download',
       priority: 4,
-      run: () => setExporting(true),
+      run: () => setExporting((n) => n + 1),
     },
     {
       id: 'topic',
@@ -175,20 +175,22 @@ export function SelectionActions({
         ]
       : []),
   ]
+  const canSelectAll = !all && total > rows.length && total <= bulkLimit
+  function selectionLabel() {
+    if (!all) return t('klSelectedCount', { count: n(count) })
+    return except.length
+      ? t('klAllSelectedExcept', { count: n(count), total: n(total) })
+      : t('klAllSelected', { count: n(total) })
+  }
+
   return (
     <>
       <SelectionBar
         label={t('klSelection')}
-        count={
-          all
-            ? except.length
-              ? t('klAllSelectedExcept', { count: n(count), total: n(total) })
-              : t('klAllSelected', { count: n(total) })
-            : t('klSelectedCount', { count: n(count) })
-        }
+        count={selectionLabel()}
         extra={
           <>
-            {!all && total > rows.length && total <= bulkLimit && (
+            {canSelectAll && (
               <Button variant="link" onClick={selectAll}>
                 {t('klSelectAll', { count: n(total) })}
               </Button>
@@ -200,9 +202,7 @@ export function SelectionActions({
         }
         measureExtra={
           <>
-            {!all && total > rows.length && total <= bulkLimit && (
-              <Button variant="link">{t('klSelectAll', { count: n(total) })}</Button>
-            )}
+            {canSelectAll && <Button variant="link">{t('klSelectAll', { count: n(total) })}</Button>}
             {site.canStart && (
               <span className="kl-priced">
                 <Button icon="refresh">{t('koRequest')}</Button>
@@ -216,13 +216,14 @@ export function SelectionActions({
         closeLabel={t('klSelectionClear')}
         moreLabel={t('klMore')}
       />
-      {exporting && (
+      {exporting > 0 && (
         <ExportKeywords
+          key={exporting}
           rows={all ? [] : rows.map(toEntry)}
           tracking={false}
           selection
           scope={all ? exportScope : undefined}
-          auto={{ except: unticked, close: () => setExporting(false) }}
+          auto={{ except: unticked, close: () => setExporting(0) }}
         />
       )}
       {form && (

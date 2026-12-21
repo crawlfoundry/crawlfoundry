@@ -60,15 +60,17 @@ await test('contextual help highlights available controls, supports keyboard nav
   const routes = [
     ['dashboard', '.db-board .page-actions select', 'Über alle Organisationen'],
     ['uebersicht', '.ov-metric', 'Website im Überblick'],
-    ['uebersicht?tab=besucher', '.monitor-metrics', 'Besucher verstehen'],
-    ['uebersicht?tab=google', '.measure-table', 'Google-Suche verstehen'],
+    // Without connected data the analytics tabs show their empty state and the
+    // shared tour of the page.
+    ['uebersicht?tab=besucher', '.empty-state', 'Ansicht wechseln'],
+    ['uebersicht?tab=google', '.empty-state', 'Ansicht wechseln'],
     ['einstellungen', '.settings-nav', 'Einstellungen finden'],
     ['action', '.ac-center', 'Von der Aufgabe zur Wirkung'],
     ['audit', '.audit-screen .tabs', 'Prüfung erkunden'],
     ['keywords', '.kd-search', 'Mit einem Thema beginnen'],
     ['datenbank', '.kr', 'Liste wählen'],
-    ['berichte', '.rp-index tbody button.link', 'Bericht erstellen'],
-    ['wissen', '.kn-blank', 'Wissen hinzufügen'],
+    ['berichte', '.page-head .page-actions .btn.primary', 'Bericht erstellen'],
+    ['wissen', '.kn-library .empty-state', 'Wissen hinzufügen'],
   ] as const
   for (const [index, [route, ready, first]] of routes.entries()) {
     const width = index % 2 ? 375 : 1440
@@ -108,18 +110,18 @@ await test('contextual help highlights available controls, supports keyboard nav
   }
 
   await page.goto(url('wissen?site=' + site.fixture.a + '&term=private-topic&filter=private-filter'))
-  await page.locator('.kn-blank').waitFor()
+  await page.locator('.kn-library .empty-state').waitFor()
   // The report goes to the operator. The dialog only collects the type and the description.
   await click('Problem melden')
   await dialog.getByRole('heading', { name: 'Problem melden' }).waitFor()
   assert.ok(await dialog.getByRole('radio', { name: /Bug melden/ }).isChecked())
   await dialog.getByRole('radio', { name: /Hilfe anfordern/ }).check()
   await dialog.getByText('0/4000', { exact: true }).waitFor()
+  // Without a mail server the report opens in the person's own mail program.
   await dialog
-    .getByText(
-      'Dein angemeldetes Konto, der Workspace und die aktuelle Seite werden automatisch angehängt.',
-    )
+    .getByText(/Diese Installation versendet keine E-Mails\..*support@operator\.example/)
     .waitFor()
+  await dialog.getByRole('button', { name: 'Im E-Mail-Programm öffnen', exact: true }).waitFor()
   assert.equal(await dialog.locator('pre').count(), 0)
   await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
@@ -140,8 +142,8 @@ await test('contextual help highlights available controls, supports keyboard nav
   assert.ok(reader.ok())
   await page.goto(url('wissen?site=' + site.fixture.a))
   await page.reload()
-  await page.locator('.kn-blank').waitFor()
-  assert.equal(await page.locator('.kn-blank button.primary').count(), 0)
+  await page.locator('.kn-library .empty-state').waitFor()
+  assert.equal(await page.locator('.kn-library .empty-state .btn.primary').count(), 0)
   await page.locator('.top [data-help="guide"]').click()
   await checkPlacement()
   assert.doesNotMatch(await step.innerText(), /Wissen hinzufügen|Add knowledge/)

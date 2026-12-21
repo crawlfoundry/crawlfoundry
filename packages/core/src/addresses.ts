@@ -34,7 +34,8 @@ function admit(key: string, now = Date.now()) {
     windows.set(key, { until: now + 60_000, used: 1 })
     return
   }
-  if (entry.used >= 120) throw new Fault('limit_reached')
+  if (entry.used >= 120)
+    throw new Fault('rate_limited', { retryAfter: Math.max(1, Math.ceil((entry.until - now) / 1000)) })
   entry.used += 1
 }
 

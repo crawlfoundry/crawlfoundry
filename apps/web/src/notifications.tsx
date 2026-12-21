@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { NotificationItem } from '@crawlfoundry/contracts/automation'
+import type { AccessNotice } from '@crawlfoundry/contracts/access-requests'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
+import { accessNoticeApi } from './access-request-api.ts'
+import { useAccessNotices } from './access-request.ts'
 import { automationApi, siteAccess, useOrganizationNotifications } from './automation-api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
@@ -14,9 +17,23 @@ const events = {
   budget_low: 'autoEventBudgetLow',
 } as const satisfies Record<NotificationItem['event'], Label>
 const shown = 12
+const levels = { customer: 'tmCustomer', read: 'tmRead', edit: 'tmEdit', manage: 'tmManage' } as const
+const notices = { asked: 'ntAsked', approved: 'ntApproved', declined: 'ntDeclined' } as const
+type Entry = {
+  id: string
+  at: number
+  unread: boolean
+  title: string
+  hint: string
+  detail: string
+  href: string
+  open: () => void
+  mark: () => Promise<void>
+}
 
 // The bell of the top bar: every notification of the schedules the member may
-// see, across organizations and websites. A row leads to the website's schedules.
+// see, across organizations and websites, and access requests to answer or
+// answered. A row leads to the website's schedules or to the team.
 export function NotificationBell() {
   const { t, data, locale, go, href, openSite } = useSessionPage()
   const [open, setOpen] = useState(false)
@@ -27,7 +44,9 @@ export function NotificationBell() {
   const queries = useQueryClient()
   const query = useOrganizationNotifications()
   const items = query.data?.items ?? []
-  const unread = query.data?.unreadCount ?? 0
+  const access = useAccessNotices()
+  const asks = access.data?.items ?? []
+  const unread = (query.data?.unreadCount ?? 0) + (access.data?.unread ?? 0)
 
   useEffect(() => {
     if (!open) return
@@ -63,6 +82,29 @@ export function NotificationBell() {
     await queries.invalidateQueries({ queryKey: ['automation-org-notifications'] })
     await queries.invalidateQueries({ queryKey: ['automation-notifications'] })
   }
+  async function readAccess(list: AccessNotice[]) {
+    const ids = list.filter((item) => !item.read).map((item) => item.id)
+    if (!ids.length) return
+    setProblem(undefined)
+    try {
+      for (let i = 0; i < ids.length; i += 50)
+        await accessNoticeApi.read(data.identity.session, ids.slice(i, i + 50))
+    } catch (error) {
+      setProblem(errorLabel(error))
+    }
+    await queries.invalidateQueries({ queryKey: ['access-notices'] })
+  }
+  const accessTarget = (item: AccessNotice) => {
+    const org = item.organizationId
+    if (item.kind === 'asked')
+      return { href: href('/org/team', { org }), open: () => go('/org/team', { org }) }
+    const { target: scope } = item
+    const site =
+      scope.kind === 'site' ? data.sites.find((s) => s.workspaceId === scope.workspaceId) : undefined
+    return site
+      ? { href: href('/dashboard', { site: site.workspaceId }), open: () => openSite(site) }
+      : { href: href('/org', { org }), open: () => go('/org', { org }) }
+  }
   const target = (item: NotificationItem) => {
     const site = data.sites.find((s) => s.workspaceId === item.workspaceId)
     return site
@@ -75,6 +117,28 @@ export function NotificationBell() {
           open: () => go('/dashboard', { ansicht: 'planned' }),
         }
   }
+  const entries: Entry[] = [
+    ...asks.map((item) => ({
+      id: item.id,
+      at: item.at,
+      unread: !item.read,
+      title: t(notices[item.kind], { name: item.person, level: t(levels[item.level]) }),
+      hint: item.reason ?? '',
+      detail: [item.organization, item.label ?? t('tmAll'), item.reason].filter(Boolean).join(' · '),
+      ...accessTarget(item),
+      mark: () => readAccess([item]),
+    })),
+    ...items.map((item) => ({
+      id: item.id,
+      at: item.createdAt,
+      unread: item.readAt === null,
+      title: item.scheduleName + ' · ' + t(events[item.event]),
+      hint: item.message,
+      detail: item.domain ?? '',
+      ...target(item),
+      mark: () => read([item]),
+    })),
+  ].sort((a, b) => b.at - a.at)
   const label = unread ? t('ntUnread', { count: unread }) : t('autoNotificationsBell')
   return (
     <div
@@ -122,7 +186,7 @@ export function NotificationBell() {
               variant="link"
               disabled={!unread}
               onClick={() => {
-                read(items).catch(() => undefined)
+                Promise.all([read(items), readAccess(asks)]).catch(() => undefined)
               }}
             >
               {t('autoMarkAllRead')}
@@ -134,46 +198,43 @@ export function NotificationBell() {
               {t(problem)}
             </p>
           )}
-          {query.isError ? (
+          {query.isError && entries.length === 0 ? (
             <p className="nt-note" role="alert">
               <Icon name="error" />
               {t(errorLabel(query.error))}
             </p>
-          ) : items.length === 0 ? (
+          ) : entries.length === 0 ? (
             <p className="nt-note">{t(query.isPending ? 'loading' : 'ntEmpty')}</p>
           ) : (
             <ul className="nt-list">
-              {items.slice(0, shown).map((item) => {
-                const link = target(item)
-                return (
-                  <li key={item.id}>
-                    <Button
-                      variant="row"
-                      className="nt-item"
-                      title={item.message}
-                      data-unread={item.readAt === null}
-                      href={link.href}
-                      onClick={() => {
-                        close(false)
-                        read([item]).catch(() => undefined)
-                        link.open()
-                      }}
-                    >
-                      <i className="nt-dot" aria-hidden="true" />
-                      <span className="nt-text">
-                        <b className="truncate">
-                          {item.readAt === null && <span className="sr">{t('ntNew')} </span>}
-                          {item.scheduleName} · {t(events[item.event])}
-                        </b>
-                        <small className="truncate">
-                          {item.domain ? item.domain + ' · ' : ''}
-                          {displayDate(item.createdAt, locale)}
-                        </small>
-                      </span>
-                    </Button>
-                  </li>
-                )
-              })}
+              {entries.slice(0, shown).map((item) => (
+                <li key={item.id}>
+                  <Button
+                    variant="row"
+                    className="nt-item"
+                    title={item.hint || item.title}
+                    data-unread={item.unread}
+                    href={item.href}
+                    onClick={() => {
+                      close(false)
+                      item.mark().catch(() => undefined)
+                      item.open()
+                    }}
+                  >
+                    <i className="nt-dot" aria-hidden="true" />
+                    <span className="nt-text">
+                      <b className="truncate">
+                        {item.unread && <span className="sr">{t('ntNew')} </span>}
+                        {item.title}
+                      </b>
+                      <small className="truncate">
+                        {item.detail ? item.detail + ' · ' : ''}
+                        {displayDate(item.at, locale)}
+                      </small>
+                    </span>
+                  </Button>
+                </li>
+              ))}
             </ul>
           )}
         </div>

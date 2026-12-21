@@ -10,7 +10,9 @@ export async function verifyLayout(page: Page, name: string) {
   )
   const metrics = await page.evaluate(() => {
     const root = document.documentElement
-    const actions = document.querySelectorAll('.btn.primary').length
+    // One primary action per view. An open modal is the view, the page behind it is inert.
+    const view = [...document.querySelectorAll('dialog[open]')].at(-1) ?? document
+    const actions = view.querySelectorAll('.btn.primary').length
     const mobile = document.querySelector('.bottom')
     const bounds = mobile?.getBoundingClientRect()
     return {

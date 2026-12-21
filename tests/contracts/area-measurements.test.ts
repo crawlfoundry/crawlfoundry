@@ -41,6 +41,7 @@ await test('area imports preserve depth evidence without granting tracking or cr
   different.market.device = 'desktop'
   await ok(await editor.call(save, { ...draft, id: randomUUID(), body: different }))
   const earlier = areaFixture(body.observedAt - 86400000)
+  earlier.points[0]!.urls = null
   await ok(await editor.call(save, { ...draft, id: randomUUID(), body: earlier }))
   const query = { kind: body.kind, page: 1, areaSeries: saved.id }
   const index = Index.parse(await ok(await viewer.call(browse, query)))
@@ -55,6 +56,26 @@ await test('area imports preserve depth evidence without granting tracking or cr
   const day = { from: '2025-11-02', to: '2025-11-02' }
   assert.equal(Index.parse(await ok(await viewer.call(browse, { ...query, ...day }))).total, 1)
   assert.equal(Browse.safeParse({ ...query, kind: 'links' }).success, false)
+  const latest = { kind: body.kind, page: 1, latestPerArea: true, areaTrend: true, text: 'GÄRT' }
+  const series = Index.parse(await ok(await viewer.call(browse, latest)))
+  assert.deepEqual(
+    series.items.map((row) => row.area),
+    [areaInfo(different), areaInfo(body)],
+  )
+  assert.equal(series.total, 2)
+  assert.deepEqual(
+    series.items.map((row) => row.areaTrend),
+    [[75], [71, 75]],
+  )
+  assert.equal(Browse.safeParse({ ...query, areaTrend: true }).success, false)
+  const filtered = Index.parse(await ok(await viewer.call(browse, { ...latest, ...day })))
+  assert.deepEqual(
+    filtered.items.map((row) => row.areaTrend),
+    [[75], [75]],
+  )
+  assert.equal(Index.parse(await ok(await other.call(browse, latest, c))).total, 0)
+  assert.equal(Browse.safeParse({ ...latest, areaSeries: saved.id }).success, false)
+  assert.equal(Browse.safeParse({ ...latest, kind: 'note' }).success, false)
   const removal = { id: saved.id, kind: body.kind, version: saved.version, confirmed: true }
   await expectProblem(await editor.call('documents/remove', removal), 403)
   await ok(await manager.call('documents/remove', removal))
@@ -69,5 +90,6 @@ await test('area imports preserve depth evidence without granting tracking or cr
     }),
   )
   await expectProblem(await viewer.call(browse, query), 403)
+  await expectProblem(await viewer.call(browse, latest), 403)
   await expectProblem(await manager.call(save, { ...draft, id: randomUUID() }), 403)
 })

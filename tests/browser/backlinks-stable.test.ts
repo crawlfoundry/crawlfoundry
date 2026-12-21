@@ -3,9 +3,8 @@
 // their place, so nothing above or beside them moves (docs/backlinks.md).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { product } from './product.ts'
-import { seedBacklinks } from './backlinks-seed.ts'
+import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 const late = (title: string) =>
   title === 'Tagesverlauf' || title === 'Neu und verloren' || title.startsWith('Linkverlauf ')
@@ -25,26 +24,9 @@ const parts = [
 await test('backlink situation: parts arriving during a fetch never shift the layout', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, visible } = p
-  const ws = site.fixture.a
-  const data = Dashboard.parse(await (await page.request.get(site.origin + '/api/v1/dashboard')).json())
-  const own = data.sites.find((row) => row.workspaceId === ws)
-  assert.ok(own)
-  const headers = {
-    origin: site.origin,
-    'X-Crawl-Session': data.identity.session,
-    'X-Crawl-Access': own.accessRevision,
-  }
+  const { ws, own, confirmRivals } = await backlinkWorkspace(p)
   const rivals = ['gartenwelt.example', 'rosenhof.example', 'beetfreunde.example']
-  for (const domain of rivals) {
-    const result = await page.request.put(
-      site.origin + '/api/v1/workspaces/' + ws + '/competitors/pool',
-      {
-        headers,
-        data: { domain, state: 'confirmed' },
-      },
-    )
-    assert.equal(result.status(), 200)
-  }
+  await confirmRivals(rivals)
   await page.setViewportSize({ width: 1440, height: 940 })
 
   // Parts other areas brought in stay a hint until this page fetched on its own.

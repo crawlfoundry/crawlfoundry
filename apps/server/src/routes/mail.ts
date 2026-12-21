@@ -9,7 +9,6 @@ import {
   MailSettingsInput,
   RemoveMailSettings,
 } from '@crawlfoundry/contracts/mail'
-import { Fault } from '@crawlfoundry/core'
 import {
   mailSettings,
   removeMailSettings,
@@ -17,17 +16,12 @@ import {
   sendTestMail,
 } from '@crawlfoundry/core/mail'
 import type { Services } from '../services.ts'
-import { input, respond, type FailureStatus } from '../transport.ts'
+import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
 // Only the installation operator reads or changes the mail server. The
 // database checks the operator again and never returns the password.
 export function mailRoutes({ actor, db }: Services, key: Buffer) {
-  function session(request: Request) {
-    if (new URL(request.url).search) throw new Fault('invalid_request')
-    if (!request.headers.get('X-Crawl-Session') || request.headers.has('Authorization'))
-      throw new Fault('forbidden')
-    return actor(request)
-  }
+  const session = sessionOnly(actor)
   return new Hono()
     .basePath('/api/v1/operator')
     .get('/mail', async (c) =>

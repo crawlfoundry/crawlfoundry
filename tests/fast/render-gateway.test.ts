@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
 import { test } from 'node:test'
 import {
   FetchJob,
@@ -11,6 +9,7 @@ import {
   type PublicHttpsProfile,
 } from '@crawlfoundry/contracts/fetch'
 import { publicHttpsGateway, readResponse } from '@crawlfoundry/worker/gateway'
+import { message } from './gateway-message.ts'
 
 const domain = 'garden.auditfixture'
 const origin = 'https://' + domain
@@ -35,26 +34,6 @@ const isolated = () => undefined
 const denied = { ok: false, reason: 'denied' }
 
 // In-memory response only. No listener, DNS resolution or outbound connection.
-function message(
-  type: string,
-  body: string | Buffer,
-  fields: Record<string, string[]> = {},
-  status = 200,
-) {
-  const response = new IncomingMessage(new Socket())
-  response.statusCode = status
-  const headers = { 'content-type': [type], ...fields }
-  Object.defineProperties(response, {
-    headersDistinct: { value: headers },
-    headers: {
-      value: Object.fromEntries(Object.entries(headers).map(([name, values]) => [name, values[0]])),
-    },
-  })
-  response.complete = true
-  response.push(typeof body === 'string' ? Buffer.from(body) : body)
-  response.push(null)
-  return response
-}
 
 await test('scripts require a public approval, a clean script path and a current permit before DNS', async () => {
   const never = () => assert.fail('Unexpected contact')
@@ -304,7 +283,7 @@ await test('XML discovery requires approved public XML paths and the expected re
     assert.equal(FetchJob.safeParse({ ...base, ...patch }).success, false)
   }
   // A sitemap is judged by its content and reduced to its root and loc entries.
-  for (const type of ['application/xml', 'text/xml; charset=utf-8', 'text/html', ''])
+  for (const type of ['application/xml', 'text/xml; charset=utf-8', 'text/html', '', undefined])
     assert.equal(
       (await readResponse(message(type, '<urlset/>'), false, 'sitemap')).body,
       '<urlset></urlset>',

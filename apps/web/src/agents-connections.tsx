@@ -1,0 +1,188 @@
+import { useState, type ReactNode } from 'react'
+import type { AgentsView, ModelProvider } from '@crawlfoundry/contracts/agents'
+import { Button, Icon, Panel } from '@crawlfoundry/ui'
+import { usePage } from './context.ts'
+import { useAgents, useBasics } from './action-api.ts'
+import { EnvironmentDialog, environmentLabel } from './agents-dialogs.tsx'
+import { KnowledgeBasics } from './knowledge-basics.tsx'
+import type { Label } from './messages.ts'
+
+// Own AI plans arrive in phase C. Until then the cloud names what is coming.
+// A self-hosted installation connects them like any other plan, and only a
+// plan the server already reports as available shows as connected.
+const plans = [
+  ['anthropic', 'agClaude', 'agClaudeBy', 'agComingSoon', 'C'],
+  ['openai', 'agChatGpt', 'agChatGptBy', 'agSelfHostOnly', 'C'],
+  ['google', 'agGemini', 'agGeminiBy', 'agSelfHostOnly', 'G'],
+] as const satisfies [Exclude<ModelProvider, 'crawlfoundry'>, Label, Label, Label, string][]
+
+// One row of a settings card: mark, name with its detail, state and action.
+// Agents and measurement sources share it, so every connection reads alike.
+export function ProviderRow({
+  mark,
+  name,
+  by,
+  state,
+  note,
+  tone = 'quiet',
+  action,
+}: {
+  mark: ReactNode
+  name: string
+  by: string
+  state: string
+  note?: string | undefined
+  tone?: 'good' | 'quiet'
+  action?: ReactNode
+}) {
+  return (
+    <li className="ac-provider">
+      {mark}
+      <span className="cell-label">
+        <strong>{name}</strong>
+        <span className="sub">{by}</span>
+      </span>
+      <span className="ac-provider-state">
+        <strong data-tone={tone}>{state}</strong>
+        {note && <span className="sub">{note}</span>}
+      </span>
+      {action}
+    </li>
+  )
+}
+
+export function AiPlans({ view }: { view: AgentsView | null | undefined }) {
+  const { t } = usePage()
+  const connected = (provider: ModelProvider) =>
+    !!view?.models.some((model) => model.provider === provider && model.available)
+  // Unknown until the view loads. Then only cloud and connect show the labels.
+  const hosted = view != null && view.channel !== 'selfhost'
+  return (
+    <div className="stack compact">
+      <ul className="feature-plain">
+        <li className="ac-provider ac-provider-default">
+          <span className="ac-logo cf" aria-hidden="true">
+            F
+          </span>
+          <span className="cell-label">
+            <strong>{t('agOurAgent')}</strong>
+            <span className="sub">{t('agOurAgentHint')}</span>
+          </span>
+          <span className="ac-provider-state">
+            <strong data-tone="good">{t('agDefault')}</strong>
+            <span className="sub">{t('agReadyNoSetup')}</span>
+          </span>
+        </li>
+      </ul>
+      <h3 className="sub ac-optional">{t('agOptionalPlan')}</h3>
+      <ul className="feature-plain ac-providers">
+        {plans.map(([provider, name, by, later, letter]) => (
+          <ProviderRow
+            key={provider}
+            mark={
+              <span className={'ac-logo ' + provider} aria-hidden="true">
+                {letter}
+              </span>
+            }
+            name={t(name)}
+            by={t(by)}
+            state={t(connected(provider) ? 'agConnected' : hosted ? later : 'agNotSetUp')}
+            tone={connected(provider) ? 'good' : 'quiet'}
+            note={connected(provider) ? undefined : t('agOwnPlan')}
+          />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// Settings → Connections: the AI of the agents and where they work.
+export function AgentConnections() {
+  const { t, site, openSite } = usePage()
+  const agents = useAgents()
+  const basics = useBasics()
+  const [dialog, show] = useState<'environment' | 'knowledge'>()
+  const view = agents.data?.view
+  const active = view?.agents.filter((agent) => agent.state !== 'removed').length ?? 0
+  const topics = basics.data?.basics?.topics
+  const rules = topics?.reduce((sum, topic) => sum + topic.ruleCount, 0) ?? 0
+  return (
+    <div className="ac-connections">
+      <Panel
+        title={
+          <>
+            {t('agAiForAgents')} <span className="sub">{t('agAiForAgentsHint')}</span>
+          </>
+        }
+      >
+        <div className="feature-pad">
+          <AiPlans view={view} />
+        </div>
+      </Panel>
+      <Panel
+        title={
+          <>
+            {t('agAgentsAndCode')} <span className="sub">{t('agAgentsAndCodeHint')}</span>
+          </>
+        }
+      >
+        <div className="feature-pad">
+          <ul className="feature-plain ac-providers">
+            <ProviderRow
+              mark={<Icon name="shield" />}
+              name={t('agEnvironment')}
+              by={
+                view
+                  ? t(environmentLabel[view.environment.kind][0]) +
+                    ' · ' +
+                    t('agAllShare', { count: active })
+                  : t('agNotSetUp')
+              }
+              state={t(view ? 'agActive' : 'agOff')}
+              tone={view ? 'good' : 'quiet'}
+              action={
+                view?.canManage ? (
+                  <Button onClick={() => show('environment')}>{t('agChange')}</Button>
+                ) : (
+                  !view && (
+                    <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
+                      {t('agSetUp')}
+                    </Button>
+                  )
+                )
+              }
+            />
+            <ProviderRow
+              mark={<Icon name="team" />}
+              name={t('agTeamwork')}
+              by={t('agTeamworkHint')}
+              state={t(active ? 'agOn' : 'agOff')}
+              tone={active ? 'good' : 'quiet'}
+              action={
+                <Button onClick={() => openSite(site, '/action', { action: 'agenten' })}>
+                  {t('acAgents')}
+                </Button>
+              }
+            />
+            <ProviderRow
+              mark={<Icon name="book" />}
+              name={t('agKnowledge')}
+              by={
+                topics
+                  ? t('agKnowledgeCount', { topics: topics.length, rules })
+                  : t('agKnowledgeMissing')
+              }
+              state={t(topics ? 'agActive' : 'agOff')}
+              tone={topics ? 'good' : 'quiet'}
+              action={topics && <Button onClick={() => show('knowledge')}>{t('agOpen')}</Button>}
+            />
+          </ul>
+        </div>
+      </Panel>
+      {dialog === 'environment' && view && (
+        <EnvironmentDialog view={view} close={() => show(undefined)} />
+      )}
+      {dialog === 'knowledge' && <KnowledgeBasics close={() => show(undefined)} />}
+    </div>
+  )
+}

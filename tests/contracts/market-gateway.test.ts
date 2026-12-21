@@ -1,42 +1,12 @@
 import assert from 'node:assert/strict'
-
 import { test } from 'node:test'
-import { type DomainSnapshot, type MarketLinks, Stored, Index } from '@crawlfoundry/contracts/documents'
-import {
-  MarketLookup,
-  MarketSelection,
-  MarketOffers,
-  MarketReceipt,
-} from '@crawlfoundry/contracts/market-library'
+import { Stored, Index } from '@crawlfoundry/contracts/documents'
+import { MarketLookup, MarketOffers, MarketReceipt } from '@crawlfoundry/contracts/market-library'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
 import { local } from '../../tools/local.ts'
+import { snapshot, links, selection, browse } from './market-snapshot.ts'
 
-const info = {
-  domain: 'shop.example',
-  market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
-  date: '2025-11-15',
-  origin: 'snapshot',
-  partial: false,
-  source: 'Test',
-  sourceVersion: '1',
-} as const
-const snapshot = {
-  ...info,
-  kind: 'domainSnapshot',
-  depth: 100,
-  rows: [{ phrase: 'roses', organic: [{ position: 12, url: 'https://shop.example/garden/' }] }],
-} satisfies DomainSnapshot
-const links = { ...info, kind: 'marketLinks', links: [], total: 0 } satisfies MarketLinks
-const selection = MarketSelection.parse({
-  kind: snapshot.kind,
-  market: info.market,
-  domain: info.domain,
-  from: '2025-11-01',
-  to: '2025-11-30',
-  page: 1,
-})
-const browse = 'documents/market-offers'
 await test('a confirmed licensed read is scoped, free, coalesced and produces the same receipt as the offline publication', async () => {
   const requests: MarketLookup[] = []
   let reply: unknown = { maximumCents: 0, body: snapshot }

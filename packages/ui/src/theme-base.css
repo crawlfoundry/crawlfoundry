@@ -1,0 +1,456 @@
+@font-face {
+  font-family: Geist;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+:root {
+  --bg: hsl(216 29% 97.4%);
+  --surface: #fff;
+  --inset: hsl(215 30% 98%);
+  --fg: hsl(220 36% 14%);
+  --sub: hsl(217 13% 41%);
+  --line: hsl(215 23% 89%);
+  --strong: hsl(214 19% 78%);
+  --hover: #edf2f6;
+  --primary: hsl(175 91% 25%);
+  --primary-text: white;
+  --teal: hsl(177 98% 22%);
+  --teal-bg: hsl(171 59% 94%);
+  /* Charts and ratings: the one palette ("K5"). Marks hold 3:1 against the card,
+     every -text colour 4.5:1 on its -soft surface. A rating never rests on colour
+     alone: it also carries a shape, an arrow or a word. Teal stays the brand and
+     control colour and is not a rating. */
+  --viz-good: #38a075;
+  --viz-good-soft: #e7f3ec;
+  --viz-good-text: #0c7a54;
+  --viz-warn: #d27f21;
+  --viz-warn-soft: #faefe5;
+  --viz-warn-text: #9e5d0f;
+  --viz-bad: #dc4971;
+  --viz-bad-soft: #fee8eb;
+  --viz-bad-text: #c3305d;
+  --viz-neutral: #7b7992;
+  --viz-neutral-soft: #ededf0;
+  --viz-neutral-text: #6a6880;
+  --viz-info: #5f72ed;
+  --viz-info-soft: #e8edff;
+  --viz-info-text: #4f5fd8;
+  --viz-unknown: #dadae2;
+  --viz-up: #38a075;
+  --viz-up-soft: #e7f3ec;
+  --viz-up-text: #0c7a54;
+  --viz-down: #dc4971;
+  --viz-down-soft: #fee8eb;
+  --viz-down-text: #c3305d;
+  --viz-new: #5f72ed;
+  --viz-new-soft: #e8edff;
+  --viz-new-text: #4f5fd8;
+  --viz-lost: #dc4971;
+  --viz-lost-soft: #fee8eb;
+  --viz-lost-text: #c3305d;
+  --viz-flat: #7b7992;
+  --viz-flat-soft: #ededf0;
+  --viz-flat-text: #6a6880;
+  --viz-rank-1: #38a075;
+  --viz-rank-2: #54c593;
+  --viz-rank-3: #f6b64b;
+  --viz-rank-4: #f3834a;
+  --viz-rank-5: #dc4971;
+  --viz-rank-none: #f1eff8;
+  --viz-rank-none-line: #9290aa;
+  --viz-rank-unmeasured: #938fab;
+  --viz-source-visitors: #5f72ed;
+  --viz-source-search-clicks: #ae67e2;
+  --viz-source-rankings: #389dd3;
+  --viz-source-backlinks: #7b80a3;
+  --viz-source-audit: #4442b9;
+  --viz-source-ai: #27a1ba;
+  --viz-source-visitors-2: #91a4f7;
+  --viz-source-visitors-3: #bac8fc;
+  --viz-source-visitors-4: #d9e1fe;
+  --viz-source-search-clicks-2: #c99dee;
+  --viz-source-search-clicks-3: #dec4f6;
+  --viz-source-search-clicks-4: #eddefb;
+  --viz-source-rankings-2: #84bfe3;
+  --viz-source-rankings-3: #b5d8ef;
+  --viz-source-rankings-4: #d6eaf6;
+  --viz-source-backlinks-2: #a6aac2;
+  --viz-source-backlinks-3: #c8cbda;
+  --viz-source-backlinks-4: #e0e2eb;
+  --viz-source-audit-2: #7b85d5;
+  --viz-source-audit-3: #acb5e7;
+  --viz-source-audit-4: #d1d6f3;
+  --viz-source-ai-2: #7fc1d2;
+  --viz-source-ai-3: #b3dae4;
+  --viz-source-ai-4: #d5eaf0;
+  --viz-source-visitors-soft: #e8edff;
+  --viz-source-search-clicks-soft: #f4ecfd;
+  --viz-source-rankings-soft: #e7f2fa;
+  --viz-source-backlinks-soft: #edeef3;
+  --viz-source-audit-soft: #e3e7f8;
+  --viz-source-ai-soft: #e6f3f6;
+  --viz-self: #5f72ed;
+  --viz-rival-1: #9492ac;
+  --viz-rival-2: #9492ac;
+  --viz-rival-3: #9492ac;
+  --viz-rival-4: #9492ac;
+  --viz-rival-5: #9492ac;
+  /* One colour per pool domain of the competitor analysis (with a shape as second
+     channel). Checked: at least 3:1 on the card, apart from self, good, warn and bad. */
+  --viz-domain-1: #2f9ab8;
+  --viz-domain-2: #a2639c;
+  --viz-domain-3: #8f8440;
+  --viz-domain-4: #5c7fa6;
+  --viz-domain-5: #a8735c;
+  --viz-domain-6: #6b7280;
+  --viz-domain-7: #4f9a94;
+  --viz-domain-8: #8d7fb0;
+  --viz-domain-9: #7d6a4f;
+  --viz-domain-10: #a345ad;
+  --viz-chan-1: #5f72ed;
+  --viz-chan-2: #788df3;
+  --viz-chan-3: #91a4f7;
+  --viz-chan-4: #a7b8fa;
+  --viz-chan-5: #bac8fc;
+  --viz-chan-6: #cbd6fd;
+  --viz-chan-7: #d9e1fe;
+  --viz-seq-1: #f4eafc;
+  --viz-seq-2: #e3ccf8;
+  --viz-seq-3: #d1acf2;
+  --viz-seq-4: #c08aea;
+  --viz-seq-5: #ae67e2;
+  --viz-div-neg-3: #dc4971;
+  --viz-div-neg-2: #ed859a;
+  --viz-div-neg-1: #f8b6c1;
+  --viz-div-0: #eeeef2;
+  --viz-div-pos-1: #b1d7c3;
+  --viz-div-pos-2: #7cbd9d;
+  --viz-div-pos-3: #38a075;
+  --viz-prev: #87859e;
+  --viz-partial: #87859e;
+  --viz-gap: #938fab;
+  --viz-forecast: #87859e;
+  --viz-muted: #bab9c8;
+  --viz-grid: var(--line);
+  --viz-axis: var(--strong);
+  --viz-axis-text: var(--sub);
+  --viz-serp: var(--sub);
+  --viz-outline: #938fab;
+  --viz-hover: var(--sub);
+  --viz-select: #5f72ed;
+  --viz-tip-bg: var(--surface);
+  --viz-tip-text: var(--fg);
+  /* Figures printed on a filled mark. */
+  --viz-ink: #1d1b33;
+  --viz-rank-5-ink: #fff;
+  --shadow: 0 1px 2px #14244106, 0 2px 6px #14244103;
+  --radius: 14px;
+  --control: 8px;
+  --rail: 246px;
+  --header: 64px;
+  --gutter: 32px;
+  --space: 20px;
+  --gap: 12px;
+  --pad: 18px;
+  color-scheme: light;
+  font:
+    14px/1.45 Geist,
+    system-ui,
+    sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  font-synthesis: none;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: hsl(219 30% 9%);
+  --surface: hsl(219 25% 13%);
+  --inset: hsl(218 24% 16%);
+  --fg: hsl(212 33% 94%);
+  --sub: hsl(215 17% 69%);
+  --line: hsl(216 20% 23%);
+  --strong: #55656b;
+  --hover: #263338;
+  --primary: hsl(173 65% 58%);
+  --primary-text: #0f2521;
+  --teal: hsl(171 78% 72%);
+  --teal-bg: hsl(177 49% 18%);
+  --shadow: 0 1px 3px #0001;
+}
+/* Chart colours for dark surfaces apply on screens only. Paper is always light. */
+@media screen {
+  :root[data-theme='dark'] {
+    /* Soft surfaces and steps are mixed into the product card, not into a palette of
+     their own. Soft surfaces take 18 % of the colour so their text keeps 4.5:1. */
+    --viz-good: #59d4a4;
+    --viz-good-soft: color-mix(in srgb, var(--viz-good) 18%, var(--surface));
+    --viz-good-text: #59d4a4;
+    --viz-warn: #f7c15d;
+    --viz-warn-soft: color-mix(in srgb, var(--viz-warn) 18%, var(--surface));
+    --viz-warn-text: #f7c15d;
+    --viz-bad: #f36a90;
+    --viz-bad-soft: color-mix(in srgb, var(--viz-bad) 18%, var(--surface));
+    --viz-bad-text: #fa7096;
+    --viz-neutral: #8f8eaa;
+    --viz-neutral-soft: color-mix(in srgb, var(--viz-neutral) 18%, var(--surface));
+    --viz-neutral-text: #9b9ab7;
+    --viz-info: #8e9af2;
+    --viz-info-soft: color-mix(in srgb, var(--viz-info) 18%, var(--surface));
+    --viz-info-text: #8e9af2;
+    --viz-unknown: color-mix(in srgb, var(--viz-neutral) 32%, var(--surface));
+    --viz-up: #59d4a4;
+    --viz-up-soft: color-mix(in srgb, var(--viz-up) 18%, var(--surface));
+    --viz-up-text: #59d4a4;
+    --viz-down: #f36a90;
+    --viz-down-soft: color-mix(in srgb, var(--viz-down) 18%, var(--surface));
+    --viz-down-text: #fa7096;
+    --viz-new: #8e9af2;
+    --viz-new-soft: color-mix(in srgb, var(--viz-new) 18%, var(--surface));
+    --viz-new-text: #8e9af2;
+    --viz-lost: #f36a90;
+    --viz-lost-soft: color-mix(in srgb, var(--viz-lost) 18%, var(--surface));
+    --viz-lost-text: #fa7096;
+    --viz-flat: #8f8eaa;
+    --viz-flat-soft: color-mix(in srgb, var(--viz-flat) 18%, var(--surface));
+    --viz-flat-text: #9b9ab7;
+    --viz-rank-1: #59d4a4;
+    --viz-rank-2: #40a67d;
+    --viz-rank-3: #f7c15d;
+    --viz-rank-4: #f4915b;
+    --viz-rank-5: #f36a90;
+    --viz-rank-none: var(--inset);
+    --viz-rank-none-line: #6d6c8b;
+    --viz-rank-unmeasured: #66648c;
+    --viz-source-visitors: #8e9af2;
+    --viz-source-search-clicks: #cca0f4;
+    --viz-source-rankings: #6fc3f5;
+    --viz-source-backlinks: #aaafd1;
+    --viz-source-audit: #7e7ce1;
+    --viz-source-ai: #6ad5e4;
+    --viz-source-visitors-2: color-mix(in srgb, var(--viz-source-visitors) 66%, var(--surface));
+    --viz-source-visitors-3: color-mix(in srgb, var(--viz-source-visitors) 40%, var(--surface));
+    --viz-source-visitors-4: color-mix(in srgb, var(--viz-source-visitors) 22%, var(--surface));
+    --viz-source-search-clicks-2: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 66%,
+      var(--surface)
+    );
+    --viz-source-search-clicks-3: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 40%,
+      var(--surface)
+    );
+    --viz-source-search-clicks-4: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 22%,
+      var(--surface)
+    );
+    --viz-source-rankings-2: color-mix(in srgb, var(--viz-source-rankings) 66%, var(--surface));
+    --viz-source-rankings-3: color-mix(in srgb, var(--viz-source-rankings) 40%, var(--surface));
+    --viz-source-rankings-4: color-mix(in srgb, var(--viz-source-rankings) 22%, var(--surface));
+    --viz-source-backlinks-2: color-mix(in srgb, var(--viz-source-backlinks) 66%, var(--surface));
+    --viz-source-backlinks-3: color-mix(in srgb, var(--viz-source-backlinks) 40%, var(--surface));
+    --viz-source-backlinks-4: color-mix(in srgb, var(--viz-source-backlinks) 22%, var(--surface));
+    --viz-source-audit-2: color-mix(in srgb, var(--viz-source-audit) 66%, var(--surface));
+    --viz-source-audit-3: color-mix(in srgb, var(--viz-source-audit) 40%, var(--surface));
+    --viz-source-audit-4: color-mix(in srgb, var(--viz-source-audit) 22%, var(--surface));
+    --viz-source-ai-2: color-mix(in srgb, var(--viz-source-ai) 66%, var(--surface));
+    --viz-source-ai-3: color-mix(in srgb, var(--viz-source-ai) 40%, var(--surface));
+    --viz-source-ai-4: color-mix(in srgb, var(--viz-source-ai) 22%, var(--surface));
+    --viz-source-visitors-soft: color-mix(in srgb, var(--viz-source-visitors) 18%, var(--surface));
+    --viz-source-search-clicks-soft: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) 18%,
+      var(--surface)
+    );
+    --viz-source-rankings-soft: color-mix(in srgb, var(--viz-source-rankings) 18%, var(--surface));
+    --viz-source-backlinks-soft: color-mix(in srgb, var(--viz-source-backlinks) 18%, var(--surface));
+    --viz-source-audit-soft: color-mix(in srgb, var(--viz-source-audit) 18%, var(--surface));
+    --viz-source-ai-soft: color-mix(in srgb, var(--viz-source-ai) 18%, var(--surface));
+    --viz-self: #8e9af2;
+    --viz-rival-1: #8584a2;
+    --viz-rival-2: #8584a2;
+    --viz-rival-3: #8584a2;
+    --viz-rival-4: #8584a2;
+    --viz-rival-5: #8584a2;
+    --viz-domain-1: #6cc3dc;
+    --viz-domain-2: #cf9bc9;
+    --viz-domain-3: #c4b96f;
+    --viz-domain-4: #93b1d4;
+    --viz-domain-5: #d3a28c;
+    --viz-domain-6: #a3aab8;
+    --viz-domain-7: #84c7c1;
+    --viz-domain-8: #b9add6;
+    --viz-domain-9: #b59f80;
+    --viz-domain-10: #bd6fc9;
+    --viz-chan-1: #8e9af2;
+    --viz-chan-2: color-mix(in srgb, var(--viz-chan-1) 83%, var(--surface));
+    --viz-chan-3: color-mix(in srgb, var(--viz-chan-1) 66%, var(--surface));
+    --viz-chan-4: color-mix(in srgb, var(--viz-chan-1) 53%, var(--surface));
+    --viz-chan-5: color-mix(in srgb, var(--viz-chan-1) 40%, var(--surface));
+    --viz-chan-6: color-mix(in srgb, var(--viz-chan-1) 31%, var(--surface));
+    --viz-chan-7: color-mix(in srgb, var(--viz-chan-1) 22%, var(--surface));
+    --viz-seq-1: color-mix(in srgb, var(--viz-seq-5) 12%, var(--surface));
+    --viz-seq-2: color-mix(in srgb, var(--viz-seq-5) 30%, var(--surface));
+    --viz-seq-3: color-mix(in srgb, var(--viz-seq-5) 53%, var(--surface));
+    --viz-seq-4: color-mix(in srgb, var(--viz-seq-5) 76%, var(--surface));
+    --viz-seq-5: #cca0f4;
+    --viz-div-neg-3: #f36a90;
+    --viz-div-neg-2: color-mix(in srgb, var(--viz-div-neg-3) 62%, var(--surface));
+    --viz-div-neg-1: color-mix(in srgb, var(--viz-div-neg-3) 34%, var(--surface));
+    --viz-div-0: color-mix(in srgb, var(--viz-neutral) 22%, var(--surface));
+    --viz-div-pos-1: color-mix(in srgb, var(--viz-div-pos-3) 34%, var(--surface));
+    --viz-div-pos-2: color-mix(in srgb, var(--viz-div-pos-3) 62%, var(--surface));
+    --viz-div-pos-3: #59d4a4;
+    --viz-prev: #81809a;
+    --viz-partial: #81809a;
+    --viz-gap: #66648c;
+    --viz-forecast: #81809a;
+    --viz-muted: #5d5b72;
+    --viz-rank-5-ink: #1d1b33;
+    --viz-outline: #66648c;
+    --viz-select: #8e9af2;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-padding-top: calc(var(--header) + 10px);
+  scrollbar-gutter: stable;
+}
+#root {
+  container-type: inline-size;
+}
+body,
+h1,
+h2,
+p,
+pre,
+dl,
+dd {
+  margin: 0;
+}
+body {
+  min-width: 0;
+  letter-spacing: -0.009em;
+}
+button,
+input,
+select {
+  letter-spacing: inherit;
+}
+h1,
+h2,
+strong,
+dt {
+  font-weight: 600;
+}
+h1 {
+  font-size: 27px;
+  line-height: 1.28;
+  letter-spacing: -0.04em;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+h2 {
+  font-size: 1.09rem;
+  line-height: 1.4;
+  letter-spacing: -0.018em;
+}
+strong {
+  font-weight: 570;
+}
+svg {
+  flex: none;
+  vertical-align: middle;
+}
+code,
+pre {
+  font:
+    500 0.9rem/1.7 'IBM Plex Mono',
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre {
+  padding: var(--gap);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button {
+  border: none;
+  background: none;
+  padding: 0;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+:focus-visible {
+  outline: 3px solid var(--teal);
+  outline-offset: 3px;
+}
+h1:focus,
+main:focus {
+  outline: none;
+}
+html[data-hidden='true'] .shell {
+  visibility: hidden;
+}
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  display: block;
+}
+.sr,
+.skip:not(:focus) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0;
+}
+.skip:focus {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 10;
+}
+.spin {
+  animation: rotate 1s linear infinite;
+}
+@keyframes rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

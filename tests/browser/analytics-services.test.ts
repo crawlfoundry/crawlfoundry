@@ -20,13 +20,14 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
-  const sample = 'Beispieldaten · alpenrad.de'
+  // Without a connection the tab shows its empty state, never example figures.
+  const unconnected = 'Noch keine Besucherdaten'
   const metrics = page.getByRole('group', { name: 'Messwerte im Detail' })
   // The connected service is named on the connection icon of the page head.
   const connection = (name: string) =>
     page.getByRole('button', { name: new RegExp('^Verbindung · ' + name) })
   await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + site.fixture.a)
-  await visible(sample)
+  await visible(unconnected)
 
   for (const { login, target, metric } of configurations) {
     const name = names[login.provider]
@@ -50,7 +51,7 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     await dialog.waitFor({ state: 'hidden' })
     await connection(name).waitFor()
     await visible('/rosen')
-    assert.equal(await page.getByText(sample).count(), 0)
+    assert.equal(await page.getByText(unconnected).count(), 0)
     assert.equal(await page.getByText('Snippet anzeigen').count(), 0)
     assert.doesNotMatch((await page.locator('.mv-table,.mv-grid').allInnerTexts()).join(' '), sensitive)
     assert.equal(
@@ -88,10 +89,10 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     if (cloud) {
       await metrics.getByRole('button', { name: /Absprungrate/ }).click()
       await visible('Absprungrate je Tag')
+      // A value the source never measures says so in the card's empty form.
       await page
-        .locator('.monitor-plot')
-        .locator('.data-summary')
-        .and(page.getByText('Nicht messbar', { exact: true }))
+        .locator('.monitor-plot .es-card')
+        .getByText('Diese Quelle misst den Wert nicht.', { exact: true })
         .waitFor()
     }
     // Daily values are the chart on the page, nothing folds open.
@@ -112,7 +113,7 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     await accept('Verbindung trennen')
     await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
     await accept('Verbindung trennen')
-    await visible(sample)
+    await visible(unconnected)
   }
   assert.deepEqual(consoleErrors, [])
   p.clean()

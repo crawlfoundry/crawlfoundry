@@ -1,49 +1,31 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import {
-  mergedFilters,
-  mergedSorts,
-  type BacklinkCheck,
-  type BacklinkMerged,
-  type BacklinkPart,
-  type BacklinkSource,
-  type MergedRow,
-} from '@crawlfoundry/contracts/backlinks'
+import { useEffect, useState } from 'react'
+import type { BacklinkCheck, BacklinkPart, BacklinkSource } from '@crawlfoundry/contracts/backlinks'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
   Button,
   Check,
-  DataTable,
   Dialog,
   Field,
   Icon,
   Loading,
+  EmptyState,
   PageHeader,
   Pager,
   Select,
-  Share,
   Table,
-  type Column,
 } from '@crawlfoundry/ui'
-import { usePage, type Search } from './context.ts'
+import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
-import {
-  Ghost,
-  ReviewDialog,
-  shortList,
-  SituationSections,
-  useFetch,
-  type Fetch,
-} from './backlinks-situation.tsx'
+import { Ghost } from './backlinks-cards.tsx'
+import { ReviewDialog, shortList, useFetch, type Fetch } from './backlinks-purchase.tsx'
+import { SituationSections } from './backlinks-situation.tsx'
 import { SearchImport } from './backlinks-import.tsx'
 import {
-  authorityTone,
   longDay,
   number,
-  percent,
   scoreTone,
   useBacklinkChecks,
   useBacklinkMerged,
@@ -52,12 +34,12 @@ import {
   useBacklinkView,
   useBacklinks,
 } from './backlinks-state.ts'
+import { mergedQuery, MergedList, SourcesCard } from './backlinks-merged.tsx'
 
 // The entry of the backlink page (E1): choose a domain and the parts of a fetch,
 // reopen earlier fetches and read the own website's sources merged into one list.
 // A chosen domain opens the situation (backlinks-situation.tsx).
 
-const dayMs = 86400000
 const tiles = {
   profile: ['b2SrcProfile', 'b3TileProfile'],
   domains: ['b2SrcDomains', 'b3TileDomains'],
@@ -67,14 +49,6 @@ const tiles = {
 } as const
 const sourceCount = Object.keys(tiles).length
 const sumCents = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.maximumCents, 0)
-const filterNames = {
-  all: 'b2All',
-  multi: 'b3FilterMulti',
-  single: 'b3FilterSingle',
-  visits: 'b3FilterVisits',
-  conflict: 'b3FilterConflict',
-} as const
-const metricNames = { visitors: 'b3Visitors', visits: 'b3Visits', views: 'b3Views' } as const
 
 function domainOf(value: string) {
   const parsed = WebsiteDomain.safeParse(
@@ -418,13 +392,13 @@ function FirstCheck({
     ['b2TargetPages', 'list', 'b2SrcAnchors'],
     ['b2Rivals', 'line', 'b2SrcRivals'],
   ] as const
+  // The check itself starts in the query card above with its price.
   return (
-    <section className="panel bl2-card bl3-first">
-      <header className="panel-title">
-        <h2>{t('b3NoCheck')}</h2>
-        <span className="sub bl2-note">{t('b3NoCheckNote')}</span>
-      </header>
-      <div className="bl2-body">
+    <EmptyState
+      state={newest ? 'parts' : 'start'}
+      height={420}
+      className="bl3-first"
+      backdrop={
         <ul className="bl2-preview">
           {cards.map(([title, kind, source]) => (
             <li key={title}>
@@ -434,461 +408,16 @@ function FirstCheck({
             </li>
           ))}
         </ul>
-      </div>
-      <footer className="bl2-foot bl2-empty-action">
-        <Icon name="wallet" />
-        <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
-        {newest && (
-          <span className="sub">
-            {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
-          </span>
-        )}
-      </footer>
-    </section>
-  )
-}
-
-// ---------------------------------------------------------------- own sources
-
-const shareKeys = ['all', 'two', 'links', 'search', 'visits'] as const
-const shareNames = {
-  all: 'b3InAll',
-  two: 'b3InTwo',
-  links: 'b3OnlyLinks',
-  search: 'b3OnlySearch',
-  visits: 'b3OnlyVisits',
-} as const
-
-function SourceRow({
-  letter,
-  kind,
-  name,
-  detail,
-  value,
-  max,
-  action,
-}: {
-  letter: string
-  kind: 'links' | 'search' | 'visits'
-  name: string
-  detail: ReactNode
-  value: number | null
-  max: number
-  action: ReactNode
-}) {
-  const { locale } = usePage()
-  return (
-    <li className={'bl3-source ' + kind}>
-      <span className={'bl3-origin big on ' + kind} aria-hidden="true">
-        {letter}
-      </span>
-      <span className="bl3-two">
-        <strong>{name}</strong>
-        <span className="sub">{detail}</span>
-      </span>
-      <span className={'bl3-bar ' + kind} aria-hidden="true">
-        <Share value={max > 0 ? ((value ?? 0) / max) * 100 : 0} />
-      </span>
-      <b className="bl2-num">{value === null ? '–' : number(value, locale)}</b>
-      {action}
-    </li>
-  )
-}
-
-function SourcesCard({
-  merged,
-  ownFetch,
-  importFile,
-}: {
-  merged: BacklinkMerged | undefined
-  ownFetch: Fetch
-  importFile: () => void
-}) {
-  const { t, locale, site, go } = usePage()
-  if (!merged)
-    return (
-      <section className="panel bl2-card bl3-sources">
-        <Loading label={t('loading')} />
-      </section>
-    )
-  const { sources, overlap } = merged
-  const max = Math.max(sources.links.domains, sources.search.domains, sources.visits.domains)
-  const stale = sources.search.date && Date.now() - Date.parse(sources.search.date) > 30 * dayMs
-  const empty = overlap.merged === 0
-  const busy = ownFetch.pending || ownFetch.waiting
-  return (
-    <section className="panel bl2-card bl3-sources">
-      <header className="panel-title">
-        <h2>{t('b3OwnSources')}</h2>
-        <span className="sub bl2-note">{t('b3OnlyOwn', { domain: site.domain })}</span>
-      </header>
-      <div className="bl2-body">
-        <ul className="bl3-source-list">
-          <SourceRow
-            letter="L"
-            kind="links"
-            name={t('b3SrcLinks')}
-            detail={
-              sources.links.date
-                ? t('b3LinksStand', { date: longDay(sources.links.date, locale) })
-                : t('b3LinksNone')
-            }
-            value={sources.links.date ? sources.links.domains : null}
-            max={max}
-            action={
-              <Button
-                icon={busy ? 'loading' : 'refresh'}
-                disabled={!ownFetch.canBuy || !ownFetch.parts.length || busy}
-                onClick={() => ownFetch.start()}
-              >
-                {t(sources.links.date ? 'b3Refresh' : 'b3Check', {
-                  price: euro(ownFetch.total, locale),
-                })}
-              </Button>
-            }
-          />
-          <SourceRow
-            letter="S"
-            kind="search"
-            name={t('b3SrcSearch')}
-            detail={
-              sources.search.date ? (
-                <>
-                  {t('b3SearchStand', { date: longDay(sources.search.date, locale) })}
-                  {stale && <span className="bl3-stale"> · {t('b3Stale')}</span>}
-                </>
-              ) : (
-                t(sources.search.connected ? 'b3SearchConnected' : 'b3SearchNone')
-              )
-            }
-            value={sources.search.date ? sources.search.domains : null}
-            max={max}
-            action={
-              <Button icon="document" onClick={importFile}>
-                {t('b3ImportFile')}
-              </Button>
-            }
-          />
-          <SourceRow
-            letter="B"
-            kind="visits"
-            name={t('b3SrcVisits')}
-            detail={
-              sources.visits.connected && sources.visits.from && sources.visits.to
-                ? t('b3VisitsStand', {
-                    count: number(sources.visits.visits, locale),
-                    metric: t(metricNames[sources.visits.metric ?? 'visits']),
-                    from: longDay(sources.visits.from, locale),
-                    to: longDay(sources.visits.to, locale),
-                  })
-                : t('b3VisitsNone')
-            }
-            value={sources.visits.connected ? sources.visits.domains : null}
-            max={max}
-            action={
-              <Button
-                icon={sources.visits.connected ? 'external' : 'link'}
-                onClick={() => go('/uebersicht', { tab: 'besucher' })}
-              >
-                {t(sources.visits.connected ? 'b3OpenVisits' : 'b3ConnectVisits')}
-              </Button>
-            }
-          />
-        </ul>
-        <div className="bl3-total">
-          <span className="bl3-big">
-            <b className="bl2-num">{number(overlap.merged, locale)}</b>
-            <span className="sub">{t('b3Merged')}</span>
-          </span>
-          <span className="sub bl3-total-note">
-            {empty ? (
-              t('b3MergedEmpty')
-            ) : (
-              <>
-                <strong>
-                  {t('b3Entries', {
-                    entries: number(overlap.entries, locale),
-                    duplicates: number(overlap.entries - overlap.merged, locale),
-                  })}
-                </strong>
-                <br />
-                {t('b3Active', {
-                  active: number(overlap.active, locale),
-                  conflict: number(overlap.conflict, locale),
-                })}
-              </>
-            )}
-          </span>
-        </div>
-        <div className="bl3-stack" role="img" aria-label={t('b3Split')}>
-          {empty ? (
-            <span className="bl3-seg none" />
-          ) : (
-            shareKeys.map((key) =>
-              overlap[key] ? (
-                <Share key={key} size="grow" value={overlap[key]} className={'bl3-seg ' + key} />
-              ) : null,
-            )
-          )}
-        </div>
-        <ul className="bl2-share-list bl3-split">
-          {shareKeys.map((key) => (
-            <li key={key}>
-              <span className="bl3-split-row">
-                <span className={'bl2-swatch bl3-seg ' + key} aria-hidden="true" />
-                <span>{t(shareNames[key])}</span>
-                <b className="bl2-num">{empty ? '–' : number(overlap[key], locale)}</b>
-                <span className="sub bl2-num">
-                  {empty ? '' : percent(overlap[key], overlap.merged, locale)}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
-  )
-}
-
-// ---------------------------------------------------------------- merged list
-
-function MergedState({ state }: { state: MergedRow['state'] }) {
-  const { t } = usePage()
-  const mark = state === 'conflict' ? 'spam' : state
-  return (
-    <span className={'bl2-state ' + (state === 'conflict' ? 'warn' : state)}>
-      <Mark kind={mark} />
-      {t(
-        state === 'new'
-          ? 'b2New'
-          : state === 'lost'
-            ? 'b2Lost'
-            : state === 'conflict'
-              ? 'b3Conflict'
-              : 'b2Active',
-      )}
-    </span>
-  )
-}
-
-function Seen({ day, from }: { day: string | null; from: MergedRow['firstFrom'] }) {
-  const { locale } = usePage()
-  if (!day) return <span className="bl2-nil">–</span>
-  return (
-    <span className="bl3-seen">
-      <span>{longDay(day, locale)}</span>
-      {from && <OriginMarks origins={[from]} only />}
-    </span>
-  )
-}
-
-function MergedList({
-  merged,
-  refetch,
-}: {
-  merged: ReturnType<typeof useBacklinkMerged>
-  refetch: () => void
-}) {
-  const { t, locale, search, go } = usePage()
-  const api = useBacklinks()
-  const data = merged.data
-  const filter = (mergedFilters as readonly string[]).includes(search.filter ?? '')
-    ? (search.filter as (typeof mergedFilters)[number])
-    : 'all'
-  const sort = (mergedSorts as readonly string[]).includes(search.blSort ?? '')
-    ? (search.blSort as (typeof mergedSorts)[number])
-    : 'links'
-  const descending = search.direction !== 'asc'
-  const size = Number(search.blSize ?? 25) as 10 | 25 | 50 | 100
-  const [text, setText] = useState(search.blText ?? '')
-  const [exporting, setExporting] = useState(false)
-  useEffect(() => setText(search.blText ?? ''), [search.blText])
-  const change = (patch: Partial<Search>) =>
-    go(
-      '/backlinks',
-      {
-        filter: filter === 'all' ? undefined : filter,
-        blSort: sort === 'links' ? undefined : sort,
-        direction: descending ? undefined : 'asc',
-        blSize: search.blSize,
-        blText: search.blText,
-        page: undefined,
-        ...patch,
-      },
-      true,
-    )
-  useEffect(() => {
-    if (text === (search.blText ?? '')) return
-    const timer = window.setTimeout(() => change({ blText: text || undefined }), 300)
-    return () => window.clearTimeout(timer)
-  })
-  if (merged.isError) return <LoadProblem error={merged.error} retry={refetch} />
-  if (!data) return <Loading label={t('loading')} />
-  const visits = data.sources.visits.connected
-  const metric = t(metricNames[data.sources.visits.metric ?? 'visits'])
-  const col = (
-    id: string,
-    title: string,
-    display: (row: MergedRow) => ReactNode,
-    numeric = false,
-  ): Column<MergedRow> => ({
-    id,
-    title,
-    display,
-    numeric,
-    ...((mergedSorts as readonly string[]).includes(id) && {
-      sort: () => 0,
-      sortLabel: t('b2SortBy', { column: title }),
-    }),
-  })
-  const columns: Column<MergedRow>[] = [
-    col('domain', t('b3Referring'), (row) => (
-      <span className="bl3-check">
-        <span className="bl3-avatar" aria-hidden="true">
-          {row.domain[0]?.toUpperCase()}
-        </span>
-        <bdi>{row.domain}</bdi>
-      </span>
-    )),
-    col('sources', t('b3Sources'), (row) => <OriginMarks origins={row.origins} />),
-    col('authority', t('b2Authority'), (row) =>
-      row.authority === null ? (
-        <span className="bl2-nil">{t('b3NotMeasured')}</span>
-      ) : (
-        <span className="bl2-authority-line">
-          <b className={'bl2-num ' + authorityTone(row.authority)}>{row.authority}</b>
-          <Meter value={row.authority} tone={authorityTone(row.authority)} />
-        </span>
-      ),
-    ),
-    col(
-      'links',
-      t('b2Links'),
-      (row) =>
-        row.links === null ? (
-          '–'
-        ) : (
-          <span className="bl3-seen end">
-            <b className="bl2-num">{number(row.links, locale)}</b>
-            {row.linksFrom === 'search' && <OriginMarks origins={['search']} only />}
-          </span>
-        ),
-      true,
-    ),
-    ...(visits
-      ? [col('visits', metric, (row) => (row.visits === null ? '–' : number(row.visits, locale)), true)]
-      : []),
-    col('first', t('b2FirstSeen'), (row) => <Seen day={row.first} from={row.firstFrom} />),
-    col('last', t('b3LastSeen'), (row) => <Seen day={row.last} from={row.lastFrom} />),
-    { id: 'state', title: t('b2State'), display: (row) => <MergedState state={row.state} /> },
-  ]
-  async function download() {
-    if (!data) return
-    setExporting(true)
-    try {
-      const rows: MergedRow[] = []
-      const pages = Math.min(50, Math.ceil(data.total / 100))
-      for (let page = 1; page <= pages; page++)
-        rows.push(
-          ...(await api.merged({ filter, sort, descending, text: search.blText ?? '', page, size: 100 }))
-            .rows,
-        )
-      const head = ['domain', 'sources', 'authority', 'links', 'visits', 'first', 'last', 'state']
-      const cell = (value: unknown) =>
-        '"' +
-        (typeof value === 'string' || typeof value === 'number' ? String(value) : '').replaceAll(
-          '"',
-          '""',
-        ) +
-        '"'
-      const lines = rows.map((r) =>
-        [r.domain, r.origins.join(' '), r.authority, r.links, r.visits, r.first, r.last, r.state]
-          .map(cell)
-          .join(';'),
-      )
-      const blob = new Blob(['\ufeff' + [head.join(';'), ...lines].join('\n')], {
-        type: 'text/csv;charset=utf-8',
-      })
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      link.download = `backlinks-${data.domain}-merged.csv`
-      link.click()
-      URL.revokeObjectURL(link.href)
-    } finally {
-      setExporting(false)
-    }
-  }
-  return (
-    <section className="panel bl2-table bl3-merged" aria-label={t('b3MergedList')}>
-      <div className="table-filters compact bl2-tools">
-        <div className="table-filter-row" role="group" aria-label={t('b2Filters')}>
-          <span className="bl2-search">
-            <Field
-              type="search"
-              label={t('b3FindMerged', { count: number(data.overlap.merged, locale) })}
-              value={text}
-              change={setText}
-            />
-          </span>
-          <span className="table-quick" role="group" aria-label={t('b2Filters')}>
-            {mergedFilters.map((id) => (
-              <Button
-                key={id}
-                variant="ghost"
-                className="table-chip"
-                aria-pressed={id === filter}
-                disabled={id === 'visits' && !visits}
-                onClick={() => change({ filter: id === 'all' ? undefined : id })}
-              >
-                {id === 'conflict' && <Mark kind="spam" />}
-                {t(filterNames[id])}
-                <b>{number(data.counts[id] ?? 0, locale)}</b>
-              </Button>
-            ))}
-          </span>
-          <span className="table-filter-end">
-            <Button
-              icon={exporting ? 'loading' : 'download'}
-              disabled={!data.total || exporting}
-              onClick={() => {
-                download().catch(() => setExporting(false))
-              }}
-            >
-              {t('b2CsvShort')}
-            </Button>
-          </span>
-        </div>
-      </div>
-      <DataTable<MergedRow>
-        caption={t('b3MergedList')}
-        rows={data.rows}
-        columns={columns}
-        identify={(row) => row.domain}
-        empty={<p className="sub bl2-empty-list">{t('b2NoRows')}</p>}
-        serverSort={{
-          column: sort,
-          descending,
-          change: (column, desc) =>
-            change({
-              blSort: column === 'links' ? undefined : column,
-              direction: desc ? undefined : 'asc',
-            }),
-        }}
-      />
-      <Pager
-        page={data.page}
-        pageSize={size}
-        total={data.total}
-        sizes={[10, 25, 50, 100]}
-        change={(next) =>
-          change({
-            page: next.page > 1 ? next.page : undefined,
-            blSize: next.pageSize === 25 ? undefined : (String(next.pageSize) as Search['blSize']),
-          })
-        }
-        text={pagerText(t, locale)}
-      />
-    </section>
+      }
+      title={t('b3NoCheck')}
+      note={t('b3NoCheckNote')}
+      fine={
+        <>
+          {t('b2EmptyPrice', { price: euro(fetch.total, locale) })}
+          {newest && <> · {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}</>}
+        </>
+      }
+    />
   )
 }
 
@@ -920,7 +449,7 @@ export function BacklinkEntry() {
       ? sections()
       : go('/backlinks', { blDomain: target, ...(at && { blAt: at }) })
   const other = useFetch(
-    { domain },
+    { domain, draft: input },
     prices.data,
     () => undefined,
     () => situation(domain),
@@ -930,21 +459,14 @@ export function BacklinkEntry() {
     ownView.refetch().catch(() => undefined)
     refetch()
   }
-  const ownFetch = useFetch({ domain: site.domain }, ownPrices.data, refreshOwn, undefined, ownView.data)
-  const filter = (mergedFilters as readonly string[]).includes(search.filter ?? '')
-    ? (search.filter as (typeof mergedFilters)[number])
-    : 'all'
-  const sort = (mergedSorts as readonly string[]).includes(search.blSort ?? '')
-    ? (search.blSort as (typeof mergedSorts)[number])
-    : 'links'
-  const merged = useBacklinkMerged({
-    filter,
-    sort,
-    descending: search.direction !== 'asc',
-    text: search.blText ?? '',
-    page: search.page ?? 1,
-    size: Number(search.blSize ?? 25) as 10 | 25 | 50 | 100,
-  })
+  const ownFetch = useFetch(
+    { domain: site.domain, draft: input },
+    ownPrices.data,
+    refreshOwn,
+    undefined,
+    ownView.data,
+  )
+  const merged = useBacklinkMerged(mergedQuery(search))
   const [importing, setImporting] = useState(false)
   const refetch = () => {
     merged.refetch().catch(() => undefined)
@@ -952,10 +474,10 @@ export function BacklinkEntry() {
   }
   const fetch = own ? ownFetch : other
   const check = () => {
-    const target = parsed ?? domain
-    if (target !== domain) return setDomain(target)
+    if (!parsed || fetch.pending || fetch.waiting) return
+    if (parsed !== domain) return setDomain(parsed)
     if (fetch.parts.length && fetch.canBuy) fetch.start()
-    else situation(target)
+    else situation(parsed)
   }
   const header = (
     <PageHeader
@@ -972,12 +494,7 @@ export function BacklinkEntry() {
     return (
       <div className="stack bl2 bl3">
         {header}
-        <LoadProblem
-          error={checks.error}
-          retry={() => {
-            checks.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={checks} />
       </div>
     )
   const list = checks.data

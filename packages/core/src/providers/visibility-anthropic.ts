@@ -1,4 +1,11 @@
 import { z } from 'zod'
+import { aiReceipt } from './receipt.ts'
+import {
+  basicSearch,
+  claudeTokenLimits,
+  searchLimit,
+  visibilityMaximumUsd,
+} from './visibility-limits.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { ModelId, VISIBILITY_MODEL_DEFAULTS, computeUsageUsd } from './visibility-models.ts'
 import {
@@ -57,10 +64,96 @@ const ResponseSchema = z.object({
       input_tokens: z.int().nonnegative().optional(),
       output_tokens: z.int().nonnegative().optional(),
       cache_read_input_tokens: z.int().nonnegative().optional(),
-      server_tool_use: z.object({ web_search_requests: z.int().nonnegative().optional() }).optional(),
+      cache_creation_input_tokens: z.int().nonnegative().optional(),
+      cache_creation: z
+        .object({
+          ephemeral_5m_input_tokens: z.int().nonnegative().optional(),
+          ephemeral_1h_input_tokens: z.literal(0).optional(),
+        })
+        .nullish(),
+      service_tier: z.literal('standard').optional(),
+      server_tool_use: z
+        .object({
+          web_search_requests: z.int().nonnegative().optional(),
+          web_fetch_requests: z.literal(0).optional(),
+        })
+        .nullish(),
     })
     .optional(),
 })
+
+function readContent(data: z.infer<typeof ResponseSchema>) {
+  const textParts: string[] = []
+  const rawCitations: string[] = []
+  const rawSources: string[] = []
+  const rawQueries: string[] = []
+  let searchToolCalls = 0
+
+  for (const block of data.content) {
+    if (block.type === 'text' && block.text) {
+      textParts.push(block.text)
+      for (const c of block.citations ?? []) {
+        if (c.url) rawCitations.push(c.url)
+      }
+    } else if (block.type === 'server_tool_use' && block.name === 'web_search') {
+      searchToolCalls++
+      if (block.input?.query) rawQueries.push(block.input.query)
+    } else if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+      for (const item of block.content) {
+        if (item.url) rawSources.push(item.url)
+      }
+    }
+  }
+
+  const joined = textParts.join('\n').trim()
+  return { joined, rawCitations, rawSources, rawQueries, searchToolCalls }
+}
+
+function readUsage(
+  usage: z.infer<typeof ResponseSchema>['usage'],
+  model: string,
+  maxUses: number,
+  maxTokens: number,
+  searchToolCalls: number,
+) {
+  const searchRequests = usage?.server_tool_use?.web_search_requests
+  const cachedInputTokens = usage?.cache_read_input_tokens ?? 0
+  const cacheWriteTokens = usage?.cache_creation_input_tokens ?? 0
+  // Anthropic reports ordinary, read and write tokens in disjoint buckets.
+  const inputTokens = (usage?.input_tokens ?? 0) + cachedInputTokens + cacheWriteTokens
+  const limits = claudeTokenLimits(maxUses > 0, maxTokens)
+  if (
+    searchToolCalls > maxUses ||
+    (searchRequests ?? 0) > maxUses ||
+    (usage?.cache_creation?.ephemeral_5m_input_tokens ?? cacheWriteTokens) !== cacheWriteTokens ||
+    (!maxUses && cacheWriteTokens > 0) ||
+    inputTokens > limits.inputTokens ||
+    (usage?.output_tokens ?? 0) > limits.outputTokens
+  )
+    return null
+  const costUsd =
+    usage?.input_tokens !== undefined &&
+    inputTokens > 0 &&
+    usage.output_tokens &&
+    (searchRequests !== undefined || searchToolCalls === 0)
+      ? computeUsageUsd('anthropic', model, {
+          inputTokens,
+          cachedInputTokens,
+          cacheWriteTokens,
+          outputTokens: usage.output_tokens,
+          searchCalls: searchRequests ?? 0,
+        })
+      : null
+  return {
+    searchRequests,
+    inputTokens: usage?.input_tokens === undefined ? null : inputTokens,
+    cachedInputTokens,
+    cacheWriteTokens,
+    outputTokens: usage?.output_tokens,
+    costBasis: costUsd === null ? 'unknown' : 'estimate',
+    costUsd,
+  }
+}
 
 export async function askAnthropicVisibility(
   config: AnthropicVisibilityConfig,
@@ -93,8 +186,12 @@ export async function askAnthropicVisibility(
     }
   }
 
+  if (!visibilityMaximumUsd('anthropic', model, maxTokens, webSearch, config))
+    return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
+  const maxUses = webSearch ? (config.maxSearchUses ?? searchLimit) : 0
   const body = {
     model,
+    service_tier: 'standard_only',
     max_tokens: maxTokens,
     system: safePromptInstruction(prompt),
     messages: [{ role: 'user', content: prompt.text }],
@@ -102,9 +199,9 @@ export async function askAnthropicVisibility(
       ? {
           tools: [
             {
-              type: config.webSearchToolType ?? 'web_search_20250305',
+              type: basicSearch,
               name: 'web_search',
-              max_uses: config.maxSearchUses ?? 3,
+              max_uses: maxUses,
               user_location: { type: 'approximate', country: prompt.market },
             },
           ],
@@ -126,46 +223,33 @@ export async function askAnthropicVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
+  const supplier = aiReceipt('anthropic', res.json)
   const parsed = ResponseSchema.safeParse(res.json)
   if (!parsed.success) {
     return {
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId },
+      receipt: { provider: 'anthropic', requestId, supplier },
     }
   }
   const data = parsed.data
 
-  const textParts: string[] = []
-  const rawCitations: string[] = []
-  const rawSources: string[] = []
-  const rawQueries: string[] = []
-  let searchToolCalls = 0
-
-  for (const block of data.content) {
-    if (block.type === 'text' && block.text) {
-      textParts.push(block.text)
-      for (const c of block.citations ?? []) {
-        if (c.url) rawCitations.push(c.url)
-      }
-    } else if (block.type === 'server_tool_use' && block.name === 'web_search') {
-      searchToolCalls++
-      if (block.input?.query) rawQueries.push(block.input.query)
-    } else if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
-      for (const item of block.content) {
-        if (item.url) rawSources.push(item.url)
-      }
-    }
-  }
-
-  const joined = textParts.join('\n').trim()
-  if (!joined) {
+  const { joined, rawCitations, rawSources, rawQueries, searchToolCalls } = readContent(data)
+  const usage = readUsage(data.usage, model, maxUses, maxTokens, searchToolCalls)
+  if (
+    !joined ||
+    !supplier.hash ||
+    data.model !== model ||
+    (data.stop_reason && data.stop_reason !== 'end_turn') ||
+    data.content.some((block) => block.type === 'server_tool_use' && block.name !== 'web_search') ||
+    !usage
+  ) {
     return {
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId, messageId: data.id },
+      receipt: { provider: 'anthropic', requestId, supplier },
     }
   }
 
@@ -177,19 +261,11 @@ export async function askAnthropicVisibility(
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId, messageId: data.id },
+      receipt: { provider: 'anthropic', requestId, supplier },
     }
   }
 
   const { citations, sources } = partitionLinks(rawCitations, rawSources)
-  const searchRequests = data.usage?.server_tool_use?.web_search_requests ?? searchToolCalls
-  const usedModel = data.model ?? model
-  const actualUsd = computeUsageUsd('anthropic', usedModel, {
-    inputTokens: data.usage?.input_tokens ?? 0,
-    cachedInputTokens: data.usage?.cache_read_input_tokens ?? 0,
-    outputTokens: data.usage?.output_tokens ?? 0,
-    searchCalls: searchRequests,
-  })
 
   return {
     kind: 'completed',
@@ -200,16 +276,13 @@ export async function askAnthropicVisibility(
     sources,
     followUps: cleanFollowUps(rawQueries),
     brands: extractBrands(response, prompt.brand),
-    actualUsd,
+    actualUsd: usage.costUsd,
     receipt: {
       provider: 'anthropic',
       requestId,
-      messageId: data.id ?? null,
-      rawModel: usedModel,
-      searchRequests,
-      inputTokens: data.usage?.input_tokens ?? 0,
-      outputTokens: data.usage?.output_tokens ?? 0,
-      costUsd: actualUsd,
+      supplier,
+      rawModel: model,
+      ...usage,
     },
   }
 }

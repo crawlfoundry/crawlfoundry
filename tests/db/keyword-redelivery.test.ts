@@ -1,0 +1,301 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { Client } from 'pg'
+import { test } from 'node:test'
+import { KeywordId } from '@crawlfoundry/contracts/keywords'
+import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
+import { keywordOrderService } from '@crawlfoundry/core'
+import { keywordSource } from '@crawlfoundry/core/dataforseo'
+import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
+import type { ProviderRequest } from '@crawlfoundry/core/providers'
+import { processKeywordOrder, redeliverKeywordOrder } from '@crawlfoundry/core/worker'
+import { keywordWork } from '@crawlfoundry/database'
+import { maintain } from '@crawlfoundry/database/operator'
+import { priceReply } from '../dataforseo-rates.ts'
+import { confirmation, exampleRates, orderFixture } from '../keyword-orders.ts'
+import { rankings } from '../keyword-supplier.ts'
+
+await test('supplement settled rankings only through their original GET, without settling or purchasing again', async () => {
+  await using f = await orderFixture(exampleRates({ channel: 'selfhost' }))
+  const { db, site } = f
+  const { owner, a, b, org, customerA } = site.fixture
+  const config = productionSupplier.parse({
+    provider: 'dataforseo',
+    organizationId: org,
+    workspaceId: a,
+    customerId: customerA,
+    grantId: randomUUID(),
+    keepCopy: true,
+    validUntil: Date.now() + 3600000,
+    priceVersion: 1,
+    dailyBudgetCents: 100,
+    eurPerUsd: '0.95',
+    login: 'test@example.org',
+    password: randomUUID(),
+    keywords: true,
+  })
+  const mock = rankings()
+  const restored: string[] = []
+  let mode: 'initial' | 'echo' | 'free' | 'conflict' | 'group' | 'settled' = 'initial'
+  const originalTimes = new Map<string, string>()
+  let staleAmount = false
+  const transport = async (req: ProviderRequest) => {
+    if (mode !== 'initial' && mode !== 'group') {
+      assert.equal(req.method, 'GET')
+      assert.equal(req.body, undefined)
+      assert.match(
+        req.url,
+        /^https:\/\/api\.dataforseo\.com\/v3\/serp\/google\/organic\/task_get\/advanced\/[a-f0-9-]{36}$/,
+      )
+      restored.push(req.url)
+    }
+    if (req.url.endsWith('/appendix/user_data')) return priceReply()
+    const envelope = JSON.parse(await mock.simulate(req)) as {
+      cost: number
+      tasks: {
+        cost: number
+        data: { keyword: string }
+        result:
+          | {
+              datetime: string
+              spell: unknown
+              items: { url: string; page: number }[]
+              pages_count: number
+            }[]
+          | null
+      }[]
+    }
+    const key = envelope.tasks[0]?.data.keyword
+    if (mode === 'settled' && key === 'Timeout') throw Error('timeout')
+    const price =
+      mode === 'group'
+        ? 0.00465
+        : mode === 'settled'
+          ? key === 'Kurz' && !staleAmount
+            ? 0.0015
+            : 0.00465
+          : mode === 'free'
+            ? 0
+            : mode === 'conflict'
+              ? 0.001
+              : 0.0006
+    envelope.cost = price * envelope.tasks.length
+    for (const task of envelope.tasks) {
+      task.cost = price
+      const result = task.result?.[0]
+      if (result && mode === 'group') originalTimes.set(task.data.keyword, result.datetime)
+      if (result && (mode === 'initial' || (mode === 'group' && key !== 'Bestand')))
+        result.spell = { corrected: 'unrelated' }
+      if (result && mode === 'settled') {
+        result.datetime = originalTimes.get(task.data.keyword)!
+        if (key === 'Kurz') {
+          result.pages_count = 3
+          result.items = result.items.slice(0, 30)
+          for (const [index, row] of result.items.entries()) row.page = 1 + Math.floor(index / 10)
+          Object.assign(result, { items_count: result.items.length })
+        }
+      }
+      if (result && mode === 'free') {
+        result.pages_count = 1
+        for (const row of result.items) row.page = 1
+        result.items[4]!.url = 'file:///not-a-search-result'
+      }
+    }
+    return JSON.stringify(envelope)
+  }
+  const source = keywordSource(config, transport)!
+  const worker = await f.worker()
+  const service = keywordOrderService(site.db, source.rates)
+  const order = async (term: string) => {
+    mode = 'initial'
+    const q = await service.quote(owner, a, {
+      targets: await f.add([term]),
+      kind: 'tracking',
+      depth: 10,
+      fresh: true,
+    })
+    await service.admit(owner, a, randomUUID(), confirmation(q))
+    const job = KeywordDelivery.parse({ v: 1, id: q.id, organizationId: org, workspaceId: a })
+    await processKeywordOrder(worker, job, source)
+    await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [q.id])
+    assert.equal(await processKeywordOrder(worker, job, source), 'failed')
+    return job
+  }
+  const authorize = () => Promise.resolve(true)
+  const settled = async (id: string) =>
+    (
+      await db.query<Record<string, unknown>>(
+        `SELECT j.state,j.charged,j.delivered,j.receipt,j.settled_at,
+      (SELECT jsonb_agg(b ORDER BY entry) FROM billing.keyword_journal b WHERE order_id=j.id) AS journal,
+      (SELECT jsonb_agg(h ORDER BY budget) FROM billing.keyword_hold h WHERE order_id=j.id) AS holds
+      FROM jobs.keyword_order j WHERE j.id=$1`,
+        [id],
+      )
+    ).rows
+  const job = await order('Blume')
+  const inspect = (workspace: string, email = 'owner@demo.example') =>
+    maintain(site.urls.migrate, site.epoch, {
+      action: 'check-redelivery',
+      email,
+      organization: org,
+      workspace,
+      order: job.id,
+    })
+  await assert.rejects(inspect(a))
+  await db.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  assert.deepEqual(await inspect(a), { eligible: true })
+  assert.deepEqual(await inspect(b), { eligible: false })
+  await assert.rejects(inspect(a, 'another@example.org'))
+  const before = await settled(job.id)
+  mode = 'free'
+  const run = () => redeliverKeywordOrder(worker, job, source, authorize)
+  assert.equal(await redeliverKeywordOrder(worker, { ...job, workspaceId: b }, source, authorize), null)
+  assert.equal(
+    await redeliverKeywordOrder(
+      worker,
+      job,
+      keywordSource({ ...config, grantId: randomUUID() }, transport)!,
+      authorize,
+    ),
+    null,
+  )
+  assert.equal(await redeliverKeywordOrder(worker, job, source, () => Promise.resolve(false)), null)
+  assert.equal(restored.length, 0)
+  const raced = await Promise.all([run(), run()])
+  assert.deepEqual(raced.filter(Boolean), [{ checked: 1, saved: 1, partial: 1, unavailable: 0 }])
+  assert.equal(await run(), null)
+  assert.equal(restored.length, 1)
+  assert.deepEqual(await settled(job.id), before)
+  assert.deepEqual(
+    (await db.query('SELECT depth,position FROM data.keyword_reading WHERE order_id=$1', [job.id])).rows,
+    [{ depth: 4, position: 3 }],
+  )
+  assert.equal(
+    (
+      await db.query("SELECT FROM app.system_event WHERE target=$1 AND event='keyword_redelivered'", [
+        job.id,
+      ])
+    ).rowCount,
+    1,
+  )
+  const stale = await order('Baum')
+  mode = 'conflict'
+  assert.equal(await redeliverKeywordOrder(worker, stale, source, authorize), null)
+  const old = await db.query<{ generation: number; scope_key: string }>(
+    'SELECT generation,scope_key FROM jobs.keyword_order WHERE id=$1',
+    [stale.id],
+  )
+  const lease = keywordWork.redelivery(worker, stale, old.rows[0]!.scope_key, source.rates)
+  await db.query('UPDATE jobs.keyword_order SET lease_until=0 WHERE id=$1', [stale.id])
+  assert.equal(await lease.save(old.rows[0]!.generation, []), null)
+  mode = 'echo'
+  let valid = 0
+  assert.equal(
+    await redeliverKeywordOrder(worker, stale, source, () => Promise.resolve(++valid < 3)),
+    null,
+  )
+  assert.equal(
+    (await db.query('SELECT FROM data.keyword_reading WHERE order_id=$1', [stale.id])).rowCount,
+    0,
+  )
+  await db.query('UPDATE jobs.keyword_order SET lease_until=0 WHERE id=$1', [stale.id])
+  assert.deepEqual(await redeliverKeywordOrder(worker, stale, source, authorize), {
+    checked: 1,
+    saved: 1,
+    partial: 0,
+    unavailable: 0,
+  })
+  assert.equal(mock.calls.filter((method) => method === 'POST').length, 2)
+  // A complete, independently restored observation avoids a new charge.
+  const reread = async (id: string) => {
+    const { rows } = await db.query<{ id: string; version: number }>(
+      "SELECT id,version FROM data.keyword WHERE id IN (SELECT (t->>'id')::uuid FROM jobs.keyword_order o, jsonb_array_elements(o.receipt->'tickets') t WHERE o.id=$1)",
+      [id],
+    )
+    return rows.map(({ id, version }) => ({ id: KeywordId.parse(id), version }))
+  }
+  const reuse = await service.quote(owner, a, {
+    targets: await reread(stale.id),
+    kind: 'serp',
+    depth: 10,
+    fresh: false,
+  })
+  assert.equal(reuse.items[0]?.unit, null)
+  assert.equal(reuse.externalUsd, '0')
+  const app = new Client({ connectionString: site.urls.app })
+  await app.connect()
+  try {
+    await assert.rejects(
+      app.query("SELECT jobs.claim_redelivery($1,$2,$3,'','{}',true)", [stale.id, a, org]),
+      { code: '42501' },
+    )
+  } finally {
+    await app.end()
+  }
+
+  mode = 'group'
+  const selected = await f.add(['Bestand', 'Erfolg', 'Kurz', 'Timeout'])
+  const quote = await service.quote(owner, a, {
+    targets: selected,
+    kind: 'tracking',
+    depth: 100,
+    fresh: true,
+  })
+  await service.admit(owner, a, randomUUID(), confirmation(quote))
+  const group = KeywordDelivery.parse({ v: 1, id: quote.id, organizationId: org, workspaceId: a })
+  await processKeywordOrder(worker, group, source)
+  await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [quote.id])
+  assert.equal(await processKeywordOrder(worker, group, source), 'partial')
+  assert.equal(
+    (await db.query('SELECT FROM data.keyword_reading WHERE order_id=$1', [group.id])).rowCount,
+    1,
+  )
+  const purchased = await settled(quote.id)
+  mode = 'settled'
+  const review = () => redeliverKeywordOrder(worker, group, source, authorize, undefined, true)
+  const calls = restored.length
+  assert.deepEqual(await review(), {
+    checked: 3,
+    adjusted: 1,
+    saved: 2,
+    partial: 1,
+    unavailable: 1,
+    unconfirmed: 1,
+  })
+  assert.equal(restored.slice(calls).length, 4)
+  assert.deepEqual(await review(), {
+    checked: 3,
+    adjusted: 0,
+    saved: 0,
+    partial: 0,
+    unavailable: 1,
+    unconfirmed: 1,
+  })
+  staleAmount = true
+  const disagree = await review()
+  assert.equal(disagree?.checked, 2)
+  assert.equal(disagree?.unconfirmed, 2)
+  assert.deepEqual(await settled(quote.id), purchased)
+  assert.equal(
+    (
+      await db.query('SELECT FROM jobs.keyword_adjustment WHERE order_id=$1 AND cost_usd=0.0015', [
+        quote.id,
+      ])
+    ).rowCount,
+    1,
+  )
+  const again = await service.quote(owner, a, {
+    targets: await reread(quote.id),
+    kind: 'serp',
+    depth: 100,
+    fresh: false,
+  })
+  assert.equal(again.items.filter((row) => row.unit === null).length, 2)
+  assert.equal(mock.calls.filter((method) => method === 'POST').length, 3)
+  const revoked = await order('Wiese')
+  mode = 'echo'
+  await db.query('UPDATE app.workspace SET access_revision=access_revision+1 WHERE id=$1', [a])
+  const count = restored.length
+  assert.equal(await redeliverKeywordOrder(worker, revoked, source, authorize), null)
+  assert.equal(restored.length, count)
+})

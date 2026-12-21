@@ -94,6 +94,15 @@ importers:
         specifier: 18.7.0-beta.19
         version: 18.7.0-beta.19
 
+  apps/external-agent:
+    dependencies:
+      '@crawlfoundry/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   apps/lab:
     dependencies:
       '@crawlfoundry/contracts':
@@ -123,6 +132,9 @@ importers:
       '@crawlfoundry/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@crawlfoundry/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
       '@hono/node-server':
         specifier: 2.1.12
         version: 2.1.12(hono@5.0.3)
@@ -150,6 +162,9 @@ importers:
       '@crawlfoundry/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@mapbox/vector-tile':
+        specifier: 2.0.4
+        version: 2.0.4
       '@tanstack/react-query':
         specifier: 5.108.7
         version: 5.108.7(@types/react@19.3.3)(react@19.3.1)
@@ -162,6 +177,9 @@ importers:
       intl-messageformat:
         specifier: 12.2.1
         version: 12.2.1
+      pbf:
+        specifier: 4.0.1
+        version: 4.0.1
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -199,6 +217,9 @@ importers:
       '@crawlfoundry/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@crawlfoundry/knowledge':
+        specifier: workspace:*
+        version: link:../../packages/knowledge
       '@redis/client':
         specifier: 6.4.0
         version: 6.4.0(@opentelemetry/api@1.9.1)
@@ -254,6 +275,8 @@ importers:
       drizzle-kit:
         specifier: 0.31.11
         version: 0.31.11
+
+  packages/knowledge: {}
 
   packages/ui:
     dependencies:
@@ -944,6 +967,12 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
+  '@mapbox/point-geometry@1.1.0':
+    resolution: {integrity: sha512-YGcBz1cg4ATXDCM/71L9xveh4dynfGmcLDqufR+nQQy3fKwsAZsWd/x4621/6uJaeB9mwOHE6hPeDgXz9uViUQ==}
+
+  '@mapbox/vector-tile@2.0.4':
+    resolution: {integrity: sha512-AkOLcbgGTdXScosBWwmmD7cDlvOjkg/DetGva26pIRiZPdeJYjYKarIlb4uxVzi6bwHO6EWH82eZ5Nuv4T5DUg==}
+
   '@modelcontextprotocol/client@2.5.0':
     resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
     engines: {node: '>=20'}
@@ -1141,6 +1170,9 @@ packages:
 
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
+
+  '@types/geojson@7946.0.16':
+    resolution: {integrity: sha512-6C8nqWur3j98U6+lXDfTUWIfgvZU+EumvpHKcYjujKH7woYyLj2sUmff0tRhrqM7BohUw7Pz3ZB1jj2gW9Fvmg==}
 
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
@@ -1783,6 +1815,10 @@ packages:
     resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
     engines: {node: '>=8'}
 
+  pbf@4.0.1:
+    resolution: {integrity: sha512-SuLdBvS42z33m8ejRbInMapQe8n0D3vN/Xd5fmWM3tufNgRQFBpaW2YVJxQZV4iPNqb0vEFvssMEo5w9c6BTIA==}
+    hasBin: true
+
   pg-boss@12.42.0:
     resolution: {integrity: sha512-I5OTayWbUeCiTZqhYZc7x8fVHOGUFwy4KdcWhIHXBe83JrNBxOEz/q2NYos/NQHlGlI5T0cZASkbQKBVL7VJbA==}
     engines: {node: '>=22.12.0'}
@@ -1874,6 +1910,9 @@ packages:
     engines: {node: '>=14'}
     hasBin: true
 
+  protocol-buffers-schema@3.6.1:
+    resolution: {integrity: sha512-VG2K63Igkiv9p76tk1lilczEK1cT+kCjKtkdhw1dQZV3k3IXJbd3o6Ho8b9zJZaHSnT2hKe4I+ObmX9w6m5SmQ==}
+
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
@@ -1893,6 +1932,9 @@ packages:
 
   resolve-pkg-maps@1.0.0:
     resolution: {integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==}
+
+  resolve-protobuf-schema@2.1.0:
+    resolution: {integrity: sha512-kI5ffTiZWmJaS/huM8wZfEMer1eRd7oJQhDuxeCLe3t7N7mX3z94CN0xPxBQxFYQTSNz9T0i+v6inKqSdK8xrQ==}
 
   rolldown@1.4.0:
     resolution: {integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==}
@@ -2464,6 +2506,14 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
+  '@mapbox/point-geometry@1.1.0': {}
+
+  '@mapbox/vector-tile@2.0.4':
+    dependencies:
+      '@mapbox/point-geometry': 1.1.0
+      '@types/geojson': 7946.0.16
+      pbf: 4.0.1
+
   '@modelcontextprotocol/client@2.5.0':
     dependencies:
       '@modelcontextprotocol/core': 2.5.0
@@ -2602,6 +2652,8 @@ snapshots:
   '@tanstack/table-core@8.21.3': {}
 
   '@types/estree@1.0.11': {}
+
+  '@types/geojson@7946.0.16': {}
 
   '@types/json-schema@7.0.15': {}
 
@@ -3170,6 +3222,10 @@ snapshots:
 
   path-key@3.1.1: {}
 
+  pbf@4.0.1:
+    dependencies:
+      resolve-protobuf-schema: 2.1.0
+
   pg-boss@12.42.0(@opentelemetry/api@1.9.1):
     dependencies:
       '@opentelemetry/api': 1.9.1
@@ -3247,6 +3303,8 @@ snapshots:
 
   prettier@3.10.3: {}
 
+  protocol-buffers-schema@3.6.1: {}
+
   punycode@2.3.1: {}
 
   qified@0.10.1:
@@ -3261,6 +3319,10 @@ snapshots:
   react@19.3.1: {}
 
   resolve-pkg-maps@1.0.0: {}
+
+  resolve-protobuf-schema@2.1.0:
+    dependencies:
+      protocol-buffers-schema: 3.6.1
 
   rolldown@1.4.0:
     dependencies:

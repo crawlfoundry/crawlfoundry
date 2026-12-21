@@ -1,0 +1,6 @@
+services:
+  app:
+    environment:
+      CF_MAP_PROVIDER: ${CF_MAP_PROVIDER:?}
+      CF_MAP_BROWSER_KEY: ${CF_MAP_BROWSER_KEY:-}
+      CF_MAP_MAX_USD: ${CF_MAP_MAX_USD:-}

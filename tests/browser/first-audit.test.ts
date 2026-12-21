@@ -38,7 +38,9 @@ await test('a new organization site has a direct first audit in both views and k
   assert.equal(await root.locator('.cu-card').filter({ hasText: domain }).count(), 1)
   await screens('first-audit-cards')
   await first.press('Enter')
-  await visible('Eigener HTML-Export')
+  // A site without a reachable origin starts with a crawl dialog that takes its HTML export.
+  const crawl = page.locator('main').getByRole('button', { name: 'Neuer Crawl', exact: true })
+  await crawl.waitFor()
   const dashboard = Dashboard.parse(
     await (await page.request.get(site.origin + '/api/v1/dashboard')).json(),
   )
@@ -46,38 +48,38 @@ await test('a new organization site has a direct first audit in both views and k
     (s) => s.organizationId === site.fixture.org && s.domain === domain,
   )
   assert.ok(created?.offline)
-  assert.equal(
-    new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('site'),
-    created.workspaceId,
-  )
+  assert.equal(created.slug, 'katalog-nord-example')
+  assert.match(new URL(page.url()).pathname, /\/w\/katalog-nord-example\/audit$/)
   assert.equal(await dialog.count(), 0)
   assert.equal(started, 0)
   await page.goBack()
   await first.waitFor()
-  assert.match(page.url(), /zeit=7/)
-  assert.match(page.url(), /ansicht=karten/)
+  assert.match(page.url(), /period=7/)
+  assert.match(page.url(), /view=karten/)
   await click('Liste')
   await root.locator('table').getByText(domain, { exact: true }).waitFor()
   await screens('first-audit-list')
   await first.click()
-  await visible('Eigener HTML-Export')
+  await crawl.waitFor()
   await screens('first-audit-entry')
-  const columns = () =>
+  // Before the first audit the page shows its start state across the content width,
+  // and it follows the space the navigation leaves.
+  const width = () =>
     page
-      .locator('.audit-grid')
-      .evaluate(
-        (grid) => new Set(Array.from(grid.children, (item) => item.getBoundingClientRect().left)).size,
-      )
-  assert.equal(await columns(), 3)
+      .locator('main .empty-state')
+      .evaluate((frame) => Math.round(frame.getBoundingClientRect().width))
+  const wide = await width()
   await page.setViewportSize({ width: 1100, height: 900 })
-  assert.equal(await columns(), 2)
+  const narrow = await width()
+  assert.ok(narrow < wide)
   await click('Navigation ausblenden')
-  assert.equal(await columns(), 3)
+  assert.ok((await width()) > narrow)
   await click('Navigation einblenden')
-  assert.equal(await columns(), 2)
+  assert.equal(await width(), narrow)
   await page.setViewportSize({ width: 1440, height: 940 })
-  await click('Website prüfen')
-  const start = dialog.getByRole('button', { name: 'Prüfung starten' })
+  await crawl.click()
+  await dialog.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
+  const start = dialog.getByRole('button', { name: 'Crawl starten' })
   const input = dialog.locator('input[type=file]')
   const mode = dialog.getByRole('combobox', { name: 'Quelle' })
   assert.ok(await start.isDisabled())
@@ -110,11 +112,12 @@ await test('a new organization site has a direct first audit in both views and k
   await click('Website hinzufügen')
   await field.fill(domain)
   await accept('Zum Site Audit')
-  await visible('Eigener HTML-Export')
+  await crawl.waitFor()
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Your HTML export')
-  await click('Audit website')
+  const english = page.locator('main').getByRole('button', { name: 'New crawl', exact: true })
+  await english.click()
+  await dialog.getByRole('combobox', { name: 'Mode' }).selectOption('upload')
   await dialog.getByRole('combobox', { name: 'Source' }).selectOption('page')
   await input.setInputFiles(valid)
   await dialog.getByText(/1 page selected/).waitFor()
@@ -133,8 +136,9 @@ await test('a new organization site has a direct first audit in both views and k
     await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
   }
   await accept('Cancel')
-  await click('Audit website')
-  assert.ok(await dialog.getByRole('button', { name: 'Start audit' }).isDisabled())
+  await english.click()
+  await dialog.getByRole('combobox', { name: 'Mode' }).selectOption('upload')
+  assert.ok(await dialog.getByRole('button', { name: 'Start crawl' }).isDisabled())
   assert.equal(await dialog.getByText(/1 page selected/).count(), 0)
   assert.equal(started, 0)
 
@@ -144,10 +148,11 @@ await test('a new organization site has a direct first audit in both views and k
   const imported = page.waitForResponse(
     site.origin + '/api/v1/workspaces/' + created.workspaceId + '/imports',
   )
-  await accept('Start audit')
+  await accept('Start crawl')
   assert.equal((await imported).status(), 202)
   await dialog.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: 'Running', exact: true }).waitFor()
+  // The started run shows its queue state and can be cancelled.
+  await page.getByRole('button', { name: 'Cancel audit', exact: true }).first().waitFor()
   await page.locator('.audit-screen').getByText('Queued', { exact: true }).first().waitFor()
   await page.goBack()
   await root.getByText(domain, { exact: true }).waitFor()
@@ -168,8 +173,9 @@ await test('an approved HTTPS lab shows the exact test origin and disables the a
   const profile = await authorizedHttps(site, admin, worker)
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
   await page.reload()
-  await visible('Isoliertes HTTPS-Labor')
+  // The confirm dialog names the source of the audit next to the target.
   await click('Website prüfen')
+  await dialog.getByText(/· Isoliertes HTTPS-Labor$/).waitFor()
   await dialog.getByText(profile.origin, { exact: true }).waitFor()
   await dialog.getByText(/freigegebenen HTTPS-Testwebsite/).waitFor()
   assert.equal(await dialog.locator('input[type=file]').count(), 0)
@@ -182,8 +188,8 @@ await test('an approved HTTPS lab shows the exact test origin and disables the a
   await click('Sprache wechseln · EN')
   await visible('HTTPS lab unavailable')
   await installation.heartbeat(worker, true, profile)
-  await visible('Isolated HTTPS lab')
   await click('Audit website')
+  await dialog.getByText(/· Isolated HTTPS lab$/).waitFor()
   const created = page.waitForResponse(site.origin + '/api/v1/workspaces/' + site.fixture.a + '/audits')
   await accept('Start audit')
   const response = await created
@@ -224,8 +230,8 @@ await test('an isolated HTTP preview has no import picker and is gated by availa
   })
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
   await page.reload()
-  await visible('Isolierte HTTP-Vorschau')
   await click('Website prüfen')
+  await dialog.getByText(/· Isolierte HTTP-Vorschau$/).waitFor()
   await dialog.getByText('http://garten.example', { exact: true }).waitFor()
   assert.equal(await dialog.locator('input[type=file]').count(), 0)
   await screens('first-audit-preview')
@@ -236,7 +242,11 @@ await test('an isolated HTTP preview has no import picker and is gated by availa
   assert.equal(await page.getByRole('button', { name: 'Website prüfen' }).count(), 0)
   allowed = false
   await page.reload()
-  await visible('Du hast Lesezugriff.')
+  // Without edit rights the start state says so in place of the button.
+  await page
+    .locator('main .empty-state')
+    .getByRole('heading', { name: 'Prüfen braucht Bearbeitungsrechte' })
+    .waitFor()
   assert.equal(await page.getByRole('button', { name: 'Website prüfen' }).count(), 0)
   assert.equal(started, 0)
   p.clean()

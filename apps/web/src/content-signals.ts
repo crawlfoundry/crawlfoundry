@@ -4,34 +4,25 @@ import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
   comparableClicks,
-  firstIssue,
-  minimumWords,
-  readingChecks,
-  searchPages,
-  sitePath,
-  words,
-} from './content-data.ts'
+  observedPages,
+  queryPageGroups,
+  searchCoverage,
+  searchLoss,
+  type QueryPage,
+} from '@crawlfoundry/contracts/content-signals'
+import { firstIssue, minimumWords, readingChecks, searchPages, sitePath, words } from './content-data.ts'
 
-type Pair = NonNullable<GoogleReport['queryPages']>[number]
 export type QueryMatch = {
-  query: Pair
+  query: QueryPage
   others: string[]
-  pairs: ReadonlyMap<string, Pair | null>
+  pairs: ReadonlyMap<string, QueryPage | null>
 }
 
 // A second result for a query is evidence of overlap, not of lost rankings.
 function pageQueries(report: GoogleReport, pathFor: (name: string) => string | undefined) {
-  const groups = new Map<string, Map<string, Pair | null>>()
-  for (const row of report.queryPages ?? []) {
-    const path = pathFor(row.page)
-    if (!path) continue
-    const group = groups.get(row.name) ?? new Map<string, Pair | null>()
-    group.set(path, group.has(path) ? null : row)
-    groups.set(row.name, group)
-  }
   const pages = new Map<string, QueryMatch[]>()
-  for (const group of groups.values()) {
-    const observed = [...group.keys()].filter((path) => group.get(path)?.impressions)
+  for (const group of queryPageGroups(report, pathFor).values()) {
+    const observed = observedPages(group)
     for (const [path, query] of group) {
       if (!query) continue
       const matches = pages.get(path) ?? []
@@ -62,30 +53,24 @@ export function searchIndex(
       return path && pages?.get(path) !== null ? path : undefined
     })
   const comparable = !stale && !!report && comparableClicks(report)
+  const comparePages = comparable && searchCoverage(report, 'page')
+  const comparePairs = comparable && searchCoverage(report, 'queryPage')
   const values = (path: string) => {
     const row = pages?.get(path)
-    const previous = comparable ? row?.previous : undefined
+    const previous = comparePages ? row?.previous : undefined
+    const { declining, losingPosition } = searchLoss(row, previous)
     const matches = queries?.get(path) ?? []
     const overlap =
-      comparable &&
-      matches.find(
-        ({ query, others }) =>
-          others.length > 0 &&
-          query.previous &&
-          (query.clicks < query.previous.clicks ||
-            (query.position !== null &&
-              query.previous.position !== null &&
-              query.position > query.previous.position)),
-      )
+      comparePairs &&
+      matches.find(({ query, others }) => others.length > 0 && searchLoss(query, query.previous).lost)
     return {
       row,
       previous,
       matches: overlap ? [overlap, ...matches.filter((match) => match !== overlap)] : matches,
       overlap,
       stale,
-      declining: !!(row && previous && row.clicks < previous.clicks),
-      losingPosition:
-        row?.position != null && previous?.position != null && row.position > previous.position,
+      declining,
+      losingPosition,
     }
   }
   // A URL may only appear in the query/page breakdown. Keep its page total

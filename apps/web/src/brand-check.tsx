@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Prompt } from '@crawlfoundry/contracts/documents'
@@ -8,66 +8,48 @@ import { displayDate, useSessionPage } from './context.ts'
 import { SelectedWebsite } from './destination.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
-import { exampleBrand, isExampleBrand, brandReport, type BrandReport } from './brand-check-data.ts'
+import { brandReport, type BrandReport } from './brand-check-data.ts'
 
 const canCheck = (site: WorkspaceOverview) => site.modules?.includes('visibility')
 
-function Preview() {
-  const { t } = useSessionPage()
-  return (
-    <section className="bc-preview" aria-label={t('bcTemplate')}>
-      {(
-        [
-          ['ChatGPT', 5],
-          ['Gemini', 3],
-          ['Perplexity', 1],
-        ] as const
-      ).map(([name, value]) => (
-        <div key={name}>
-          <strong>{name}</strong>
-          <meter aria-hidden="true" min={0} max={10} value={value} />
-          <span>{value}</span>
-        </div>
-      ))}
-      <p className="sub">{t('bcTemplate')}</p>
-    </section>
-  )
-}
-
-function Examples({ choose, sample }: { choose: (value: string) => void; sample: boolean }) {
+// Brand names of the user's own websites, so the first check needs no typing.
+function Ideas({ choose }: { choose: (value: string) => void }) {
   const { t, data } = useSessionPage()
+  const sites = data.sites.filter(canCheck)
+  const brands = [
+    ...new Map(
+      sites.map((site) => {
+        const name = site.displayName ?? site.organization
+        return [name.toLowerCase(), { name, domain: site.domain }] as const
+      }),
+    ).values(),
+  ].slice(0, 3)
+  const hint = (
+    <Notice
+      title={t('bcDifferent')}
+      icon="bot"
+      description={t(sites.length ? 'bcSelectHint' : 'bcNoSite')}
+    />
+  )
+  if (!brands.length) return <Panel title={t('bcSource')}>{hint}</Panel>
   return (
-    <div className="vis-ideas data-columns bc-examples">
-      <Panel title={t('bcTry')}>
+    <div className="vis-ideas data-columns bc-ideas">
+      <Panel title={t('bcSites')}>
         <div className="feature-list">
-          {(
-            [
-              [exampleBrand, 'bcRetail'],
-              ['Nordlicht Studio', 'bcAgency'],
-              ['Atelier Grün', 'bcGarden'],
-            ] as const
-          ).map(([name, label]) => (
+          {brands.map(({ name, domain }) => (
             <Button key={name} icon="search" variant="row" onClick={() => choose(name)}>
               <span>
-                {name}
-                <span className="sub">{t(label)}</span>
+                <bdi>{name}</bdi>
+                <span className="sub">
+                  <bdi>{domain}</bdi>
+                </span>
               </span>
               <Icon name="next" />
             </Button>
           ))}
         </div>
       </Panel>
-      <Panel title={t(sample ? 'bcExampleMetrics' : 'bcSource')}>
-        {sample ? (
-          <Preview />
-        ) : (
-          <Notice
-            title={t('bcDifferent')}
-            icon="bot"
-            description={t(data.sites.some(canCheck) ? 'bcSelectHint' : 'bcNoSite')}
-          />
-        )}
-      </Panel>
+      <Panel title={t('bcSource')}>{hint}</Panel>
     </div>
   )
 }
@@ -153,7 +135,17 @@ function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOv
   )
 }
 
-function SiteCheck({ brand, site }: { brand: string; site: WorkspaceOverview }) {
+// The check of one chosen website. Its actions stand in the selection card, so
+// no button row floats between the cards.
+function SiteCheck({
+  brand,
+  site,
+  selection,
+}: {
+  brand: string
+  site: WorkspaceOverview
+  selection: ReactNode
+}) {
   const { t, generation, data, openSite } = useSessionPage()
   const [draft, setDraft] = useState(false)
   const query = useQuery({
@@ -173,26 +165,29 @@ function SiteCheck({ brand, site }: { brand: string; site: WorkspaceOverview }) 
   })
   return (
     <>
-      <div className="feature-row bc-options">
-        <Button
-          variant={draft ? 'plain' : 'primary'}
-          icon={query.isFetching ? 'loading' : 'checked'}
-          disabled={query.isFetching}
-          onClick={() => {
-            query.refetch().catch(() => undefined)
-          }}
-        >
-          {t('bcSaved')}
-        </Button>
-        {site.canStart && (
-          <Button icon="plus" onClick={() => setDraft(true)}>
-            {t('bcDraft')}
+      <Panel className="bc-selection">
+        {selection}
+        <div className="feature-row bc-options">
+          <Button
+            variant={draft ? 'plain' : 'primary'}
+            icon={query.isFetching ? 'loading' : 'checked'}
+            disabled={query.isFetching}
+            onClick={() => {
+              query.refetch().catch(() => undefined)
+            }}
+          >
+            {t('bcSaved')}
           </Button>
-        )}
-        <Button variant="link" onClick={() => openSite(site, '/ki/prompts')}>
-          {t('bcExisting')}
-        </Button>
-      </div>
+          {site.canStart && (
+            <Button icon="plus" onClick={() => setDraft(true)}>
+              {t('bcDraft')}
+            </Button>
+          )}
+          <Button variant="link" onClick={() => openSite(site, '/ki/prompts')}>
+            {t('bcExisting')}
+          </Button>
+        </div>
+      </Panel>
       {(query.isFetching || query.isFetchedAfterMount) && (
         <ResultPanel query={query}>
           {(report) => <Measurements site={site} report={report} />}
@@ -214,68 +209,63 @@ function Sources({ brand }: { brand: string }) {
   const selected = sites.find(
     (site) => site.workspaceId === choice?.workspaceId && site.accessRevision === choice.accessRevision,
   )
-  const preview = isExampleBrand(brand) && !selected
-  return (
+  const selection = (
     <>
-      <Panel className="bc-selection">
-        <div className="feature-row split">
-          <h2>
-            <bdi>{brand}</bdi>
-          </h2>
-          {(preview || sites.length > 0) && (
-            <span className="sub">
-              {t(preview ? 'bcExampleMetrics' : selected ? 'bcLocal' : 'bcSelectHint')}
-            </span>
-          )}
+      <div className="feature-row split">
+        <h2>
+          <bdi>{brand}</bdi>
+        </h2>
+        {sites.length > 0 && <span className="sub">{t(selected ? 'bcLocal' : 'bcSelectHint')}</span>}
+      </div>
+      {sites.length ? (
+        <div className="feature-row">
+          <strong>{t('bcSource')}</strong>
+          <Select
+            label={t('bcChoose')}
+            value={selected?.workspaceId ?? ''}
+            options={[
+              { value: '', label: t('bcChoose') },
+              ...sites.map((site) => ({
+                value: site.workspaceId,
+                label: site.organization + ' · ' + site.domain,
+              })),
+            ]}
+            change={(id) => {
+              const target = sites.find((site) => site.workspaceId === id)
+              choose(
+                target
+                  ? { workspaceId: target.workspaceId, accessRevision: target.accessRevision }
+                  : undefined,
+              )
+            }}
+          />
         </div>
-        {preview && <Preview />}
-        {sites.length ? (
-          <div className="feature-row">
-            <strong>{t('bcSource')}</strong>
-            <Select
-              label={t('bcChoose')}
-              value={selected?.workspaceId ?? ''}
-              options={[
-                { value: '', label: t('bcChoose') },
-                ...sites.map((site) => ({
-                  value: site.workspaceId,
-                  label: site.organization + ' · ' + site.domain,
-                })),
-              ]}
-              change={(id) => {
-                const target = sites.find((site) => site.workspaceId === id)
-                choose(
-                  target
-                    ? { workspaceId: target.workspaceId, accessRevision: target.accessRevision }
-                    : undefined,
-                )
-              }}
-            />
-          </div>
-        ) : (
-          <div className="feature-row split">
-            <p className="sub">{t('bcNoSite')}</p>
-            <Button variant="link" onClick={() => go('/dashboard')}>
-              {t('bcBack')}
-            </Button>
-          </div>
-        )}
-        {choice && !selected && <Notice title={t('notAvailable')} icon="shield" />}
-      </Panel>
-      {selected && (
-        <SiteCheck
-          key={[generation, selected.workspaceId, selected.accessRevision].join('/')}
-          site={selected}
-          brand={brand}
-        />
+      ) : (
+        <div className="feature-row split">
+          <p className="sub">{t('bcNoSite')}</p>
+          <Button variant="link" onClick={() => go('/dashboard')}>
+            {t('bcBack')}
+          </Button>
+        </div>
       )}
+      {choice && !selected && <Notice title={t('notAvailable')} icon="shield" />}
     </>
+  )
+  return selected ? (
+    <SiteCheck
+      key={[generation, selected.workspaceId, selected.accessRevision].join('/')}
+      site={selected}
+      brand={brand}
+      selection={selection}
+    />
+  ) : (
+    <Panel className="bc-selection">{selection}</Panel>
   )
 }
 
 export function BrandCheck() {
   const { t, generation } = useSessionPage()
-  const [value, setValue] = useState(exampleBrand)
+  const [value, setValue] = useState('')
   const [confirmed, confirm] = useState('')
   const [invalid, warn] = useState(false)
   function change(text: string) {
@@ -283,7 +273,6 @@ export function BrandCheck() {
     confirm('')
     warn(false)
   }
-  const sample = isExampleBrand(value)
   return (
     <div className="stack brand-check">
       <div>
@@ -299,24 +288,16 @@ export function BrandCheck() {
           >
             <Field label={t('bcBrand')} maxLength={120} value={value} change={change} />
             <div className="actions end">
-              {sample && !confirmed && <span className="sub">{t('bcMarket')}</span>}
+              <p className="vis-hint sub">{t('bcIntro')}</p>
               <Button type="submit" variant={confirmed ? 'plain' : 'primary'}>
-                {t(confirmed ? 'bcReset' : sample ? 'bcPreview' : 'bcCheck')}
+                {t(confirmed ? 'bcReset' : 'bcCheck')}
               </Button>
             </div>
           </form>
         </Panel>
-        <p className="vis-hint sub">
-          {t('bcIntro')}
-          {sample && !confirmed && ' · ' + t('bcFree')}
-        </p>
       </div>
       {invalid && <Notice title={t('bcInvalid')} tone="amber" alert />}
-      {confirmed ? (
-        <Sources key={generation} brand={confirmed} />
-      ) : (
-        <Examples choose={change} sample={sample || !value.trim()} />
-      )}
+      {confirmed ? <Sources key={generation} brand={confirmed} /> : <Ideas choose={change} />}
     </div>
   )
 }

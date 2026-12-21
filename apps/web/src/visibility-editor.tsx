@@ -5,10 +5,10 @@ import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Badge, Button, Check, Dialog, Field, Notice, Select, TextArea } from '@crawlfoundry/ui'
 import { useQuery } from '@tanstack/react-query'
 import { usePage, displayDate } from './context.ts'
-import { workspaceApi } from './api.ts'
+import { RequestError, workspaceApi } from './api.ts'
 import { Destination } from './destination.tsx'
-import { ResultPanel, useCommand } from './feature-state.tsx'
-import { RemoveDocument, useDocument, useSave } from './documents.tsx'
+import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
+import { RemoveDocument, useSave } from './documents.tsx'
 
 import { marketNames } from './keyword-dialogs.tsx'
 import type { Campaign } from './visibility-data.ts'
@@ -252,13 +252,14 @@ export function AnswerEvidence({
         [
           [t('visCitations'), links.citationUrls],
           [t('visSources'), links.sourceUrls],
-          [t('visFollow'), [...new Set(answer.followUps)]],
+          [t('vtQueries'), [...new Set(answer.followUps)]],
         ] as const
       ).map(([label, rows]) => (
         <div key={label} className="stack compact">
           <strong>
             {label} · {rows.length}
           </strong>
+          {!rows.length && label === t('vtQueries') && <span className="sub">{t('vtAbsent')}</span>}
           {rows.map((r, i) => (
             <div className="sub" key={i}>
               {r}
@@ -270,6 +271,23 @@ export function AnswerEvidence({
       <div className="sub">{t('visLogic')}</div>
     </div>
   )
+}
+
+// Imported and tracked answers share the stored answer ID. localRun describes provenance only.
+export function useAnswerReader() {
+  const { client, site } = usePage()
+  return async (id: DocumentId, prompt: DocumentId, signal: AbortSignal) => {
+    const record = await client.document('answer', id, signal)
+    if (
+      record.workspaceId !== site.workspaceId ||
+      record.kind !== 'answer' ||
+      record.id !== id ||
+      record.body.kind !== 'answer' ||
+      record.body.prompt !== prompt
+    )
+      throw new RequestError('proxy')
+    return { ...record, body: record.body }
+  }
 }
 
 export function ReadAnswer({
@@ -284,7 +302,8 @@ export function ReadAnswer({
   localRun?: 'once' | 'scheduled' | undefined
 }) {
   const { site, t } = usePage()
-  const query = useDocument('answer', id)
+  const read = useAnswerReader()
+  const query = useSiteQuery(['document', 'answer', id], (signal) => read(id, question.id, signal))
   return (
     <Dialog title={t('visEvidence')} closeLabel={t('close')} close={close}>
       <ResultPanel query={query}>

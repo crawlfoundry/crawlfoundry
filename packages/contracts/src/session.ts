@@ -9,6 +9,9 @@ export type DemoProfile = z.infer<typeof DemoProfile>
 export const DemoInput = z.strictObject({ profile: DemoProfile })
 export const SessionState = z.strictObject({ authenticated: z.boolean() })
 export const Capabilities = z.strictObject({
+  // A demo instance: sign-in picks a demo role instead of a password.
+  demo: z.boolean(),
+  /** @deprecated Same value as demo, kept for older clients. Read demo. */
   sample: z.boolean(),
   release: z.string().min(1),
   setup: z.boolean(),

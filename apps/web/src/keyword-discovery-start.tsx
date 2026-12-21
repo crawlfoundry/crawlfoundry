@@ -11,7 +11,7 @@ import {
   Pager,
   Panel,
   SelectionBar,
-  State,
+  CardEmpty,
   type Column,
 } from '@crawlfoundry/ui'
 import { runLimits, type StartQuery } from '@crawlfoundry/contracts/keyword-discovery'
@@ -99,16 +99,13 @@ function EarlierRuns({
   return (
     <Panel title={t('kdEarlier')} className="kd-earlier">
       {runs.isError ? (
-        <LoadProblem
-          error={runs.error}
-          retry={() => {
-            runs.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={runs} />
       ) : !runs.data ? (
         <Loading label={t('loading')} />
       ) : !list.length && page === 1 ? (
-        <State icon="search" title={t('kdNoRuns')} description={t('kdNoRunsHint')} />
+        // The search field above is the first step, so the card carries no button.
+        // Both cards of the start page share the same quiet form.
+        <CardEmpty height={300} text={t('kdNoRuns')} />
       ) : (
         <>
           {/* Column names once, as high as the table head of the other card. */}
@@ -319,19 +316,13 @@ function FromSearchConsole({
   return (
     <Panel title={t('kdFromConsole')} className="kd-console">
       {starts.isError ? (
-        <LoadProblem
-          error={starts.error}
-          retry={() => {
-            starts.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={starts} />
       ) : !starts.data ? (
         <Loading label={t('loading')} />
       ) : !rows.length ? (
-        <State
-          icon="chart"
-          title={t('kdConsoleEmpty')}
-          description={state?.source ? undefined : t('kdConsoleEmptyHint')}
+        <CardEmpty
+          height={300}
+          text={t('kdConsoleEmpty')}
           action={
             // The connection is set up right here, in the dialog of the overview.
             state &&

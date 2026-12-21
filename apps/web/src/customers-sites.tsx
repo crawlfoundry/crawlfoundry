@@ -41,20 +41,9 @@ function Status({
   board: {
     page: { t },
     source,
-    example,
   },
   row,
 }: Detail) {
-  if (example && source === 'a')
-    return row.jobs.attention ? (
-      <Badge tone="amber">{t('cuAttention')}</Badge>
-    ) : row.jobs.active ? (
-      <Badge tone="teal">{t('cuActive')}</Badge>
-    ) : row.jobs.done ? (
-      <Badge>{t('completed')}</Badge>
-    ) : (
-      <span className="sub">{t('cuNoJobs')}</span>
-    )
   if (source === 'a') {
     const latest = row.jobs.latest
     return latest ? (
@@ -347,7 +336,7 @@ export function SiteOverview({
   select: (source: Source) => void
 }) {
   const { page } = board
-  const current = board.example ? 1 : Math.min(page.search.page ?? 1, Math.ceil(rows.length / pageSize))
+  const current = Math.min(page.search.page ?? 1, Math.ceil(rows.length / pageSize))
   const start = (current - 1) * pageSize
   // Keep the new site in view even when its customer group spans multiple pages.
   const selected = page.search.site
@@ -358,8 +347,7 @@ export function SiteOverview({
       ? [selected, ...rows.filter((row) => row !== selected)]
       : rows
   const name = customerLabels(page.view.customers)
-  const label = (row: SiteRow) =>
-    row.example?.group ?? (row.customer ? name(row.customer) : board.page.t('cuUnassigned'))
+  const label = (row: SiteRow) => (row.customer ? name(row.customer) : board.page.t('cuUnassigned'))
   return (
     <>
       <MetricTabs board={board} rows={rows} select={select} />

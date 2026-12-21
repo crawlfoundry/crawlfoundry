@@ -40,10 +40,15 @@ export const helpMessages = {
     'This installation cannot send email right now. Please contact the operator directly.',
   ],
   spTooltip: ['Bug melden oder Hilfe anfordern', 'Report a bug or request help'],
-  spUnavailable: [
-    'Problem melden ist nicht verfügbar, weil diese Installation noch keinen E-Mail-Versand eingerichtet hat.',
-    'Reporting is unavailable because this installation has not set up email delivery yet.',
+  spDirect: [
+    'Diese Installation versendet keine E-Mails. Die Meldung öffnet sich in deinem E-Mail-Programm, adressiert an {address}. Seite, Workspace und letzte Fehler stehen schon darin.',
+    'This installation does not send email. The report opens in your mail program, addressed to {address}. Page, workspace and recent errors are already included.',
   ],
+  spNoContact: [
+    'Diese Installation hat weder E-Mail-Versand noch einen Betreiber mit Adresse. Wende dich an die Person, die Crawl Foundry eingerichtet hat.',
+    'This installation has neither email delivery nor an operator address. Contact the person who set up Crawl Foundry.',
+  ],
+  spOpenMail: ['Im E-Mail-Programm öffnen', 'Open in mail program'],
   hpScope: ['Über alle Organisationen', 'Across your organizations'],
   hpScopeText: [
     'Wähle eine Organisation oder sieh alle Websites, auf die du Zugriff hast.',
@@ -83,11 +88,6 @@ export const helpMessages = {
   hpOverviewTabsText: [
     'Wechsle von der Zusammenfassung zur gewünschten Auswertung. Der Name im Seitenkopf zeigt, für welche Website du arbeitest.',
     'Switch from the summary to a detailed view. The name in the header shows which website you are working on.',
-  ],
-  hpExample: ['Beispieldaten erkennen', 'Recognize sample data'],
-  hpExampleText: [
-    'Die gekennzeichneten Werte veranschaulichen die Ansicht. Sie sind keine Messungen deiner Website.',
-    'Labelled examples illustrate the view. They are separate from measurements of your website.',
   ],
   hpOverviewCards: ['Kennzahlen öffnen', 'Explore metrics'],
   hpOverviewCardsText: [
@@ -235,10 +235,7 @@ export const helpMessages = {
     'Open a term to inspect its trend and related search results.',
   ],
   hpReports: ['Bericht lesen', 'Read a report'],
-  hpReportsText: [
-    'Öffne den Titel, um den Bericht zu lesen. Beispiele sind gekennzeichnet und von eigenen Berichten getrennt.',
-    'Open the title to read the report. Labelled examples are kept separate from your own reports.',
-  ],
+  hpReportsText: ['Öffne den Titel, um den Bericht zu lesen.', 'Open the title to read the report.'],
   hpNewReport: ['Bericht erstellen', 'Create a report'],
   hpNewReportText: [
     'Wähle Zeitraum und Inhalte für einen neuen Bericht. Es stehen die gespeicherten Daten dieser Website zur Verfügung.',

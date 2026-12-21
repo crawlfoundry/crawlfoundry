@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonEnum } from './errors.ts'
 import { ContentSecurityPolicies, CrawlPath, PublicHttpsOrigin, pathOnly } from './fetch.ts'
 
 // Only public website bytes cross the render boundary. No task, tenant or auth identifiers.
@@ -65,7 +66,14 @@ export const RenderInput = z
 export type RenderInput = z.infer<typeof RenderInput>
 // HTTP 409 of POST /render: these hashes are not cached in the scope. Send them again with source.
 export const RenderMissing = z.strictObject({ missing: z.array(Sha256).min(1).max(scriptLimit) })
-export const RenderFailure = z.enum(['unavailable', 'timeout', 'unsupported', 'oversize', 'script'])
+export const renderFailureFamily = {
+  unavailable: 'transient',
+  timeout: 'site',
+  unsupported: 'site',
+  oversize: 'site',
+  script: 'site',
+} as const
+export const RenderFailure = reasonEnum(renderFailureFamily)
 export type RenderFailure = z.infer<typeof RenderFailure>
 
 // Bounded diagnostics of one render. Texts are cut, lists capped and addresses reduced

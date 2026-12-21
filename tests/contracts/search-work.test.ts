@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { OAuthStart } from '@crawlfoundry/contracts/google'
+import { SearchRowPage } from '@crawlfoundry/contracts/analytics'
 import { ConnectResult, PeriodResult } from '@crawlfoundry/contracts/sources'
 import { ActionList, SearchWorkPackage, WorkTeam } from '@crawlfoundry/contracts/evidence'
 import { local } from '../../tools/local.ts'
@@ -64,6 +65,44 @@ await test('search work freezes one exact property row and separates approval, i
   const page = loss.groups.page?.[0]
   assert.ok(page?.previous)
   page.previous.clicks = 27
+  const rows = async (dimension: 'page' | 'queryPage', focus: 'decline' | 'overlap') =>
+    SearchRowPage.parse(await ok(await owner.call('google/search-rows', { dimension, focus })))
+  const taskState = async () => {
+    const result = await pg.query<{ revision: number; packages: number; proofs: number }>(
+      `SELECT revision,
+         (SELECT count(*)::int FROM data.work_package WHERE workspace_id=$1) AS packages,
+         (SELECT count(*)::int FROM data.search_evidence WHERE workspace_id=$1) AS proofs
+       FROM app.workspace WHERE id=$1`,
+      [a],
+    )
+    assert.ok(result.rows[0])
+    return result.rows[0]
+  }
+  const firstUrl = { ...page, name: 'rosen pflegen', page: url }
+  const secondUrl = { ...firstUrl, page: url + '/' }
+  await update({ ...loss, queryPages: [firstUrl, secondUrl] })
+  const falling = await rows('page', 'decline')
+  assert.equal(falling.source, 'snapshot')
+  assert.equal(falling.items[0]?.page, url)
+  assert.equal(falling.items[0]?.previous?.clicks, 27)
+  assert.equal((await rows('queryPage', 'overlap')).total, 2)
+  // Keep the underlying observations, but incomparable dates and duplicate
+  // query/page pairs cannot supply a loss or a second confirmed page.
+  await update({
+    ...loss,
+    current: { ...loss.current, availableTo: loss.current.period.from },
+    queryPages: [firstUrl, secondUrl, secondUrl],
+  })
+  const clipped = await rows('page', 'decline')
+  assert.equal(clipped.hasComparison, false)
+  assert.equal(clipped.total, 0)
+  assert.equal((await rows('queryPage', 'overlap')).total, 0)
+  assert.equal(calls.length, count)
+  const before = await taskState()
+  await expectProblem(await owner.call(create, choice), 409)
+  await update({ ...loss, limited: ['previous'] })
+  await expectProblem(await owner.call(create, choice), 409)
+  assert.deepEqual(await taskState(), before)
   const stale = Date.now() - 2 * 86400000
   await pg.query('UPDATE data.measurement_source SET created_at=1 WHERE id=$1', [id])
   await update(loss, stale)
@@ -180,6 +219,19 @@ await test('search work freezes one exact property row and separates approval, i
     }),
     409,
   )
+  const beforePair = await taskState()
+  const clippedSeries = structuredClone(stored.series)
+  clippedSeries.current.availableTo = clippedSeries.current.period.from
+  await pg.query('UPDATE data.dashboard_period SET series=$1 WHERE source=$2 AND span=7', [
+    clippedSeries,
+    id,
+  ])
+  await expectProblem(await owner.call(create, query), 409)
+  assert.deepEqual(await taskState(), beforePair)
+  await pg.query('UPDATE data.dashboard_period SET series=$1 WHERE source=$2 AND span=7', [
+    stored.series,
+    id,
+  ])
   const queryTask = SearchWorkPackage.parse(await ok(await owner.call(create, query)))
   assert.ok(queryTask.before.state === 'retained')
   assert.equal(queryTask.before.snapshot.query, pair.name)

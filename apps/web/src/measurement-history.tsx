@@ -43,7 +43,7 @@ export function MeasurementHistory({
       <h3>{t('gpHeadline')}</h3>
       {controls}
       {current?.series ? (
-        <Trends key={current.fetchedAt} data={current.series} sample={false} plain />
+        <Trends key={current.fetchedAt} data={current.series} plain />
       ) : (
         loading && <Loading label={t('gpMeasuring')} />
       )}

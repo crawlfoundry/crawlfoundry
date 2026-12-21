@@ -194,21 +194,9 @@ function lengths(f: Observations, add: (rule: Rule) => void) {
   if (f.descriptions === 1 && t.descriptionChars < descriptionRange.min) add('description_short')
 }
 // Rule set 5. Every input is part of the stored observations.
-function depth(f: Observations, add: (rule: Rule) => void) {
-  const t = f.technical
+function linkIssues(f: Observations, add: (rule: Rule) => void) {
   const l = f.links
   const listed = indexable(f)
-  lengths(f, add)
-  if (t?.titleHeading) add('title_heading_same')
-  if (t?.encoding) add('text_encoding')
-  if (t?.nofollow) add('robots_nofollow')
-  if (t?.canonical === 'none' && !f.noindex) add('canonical_missing')
-  if (t?.invalidAlternates) add('hreflang_invalid')
-  if (t && (t.alternates || t.defaultAlternate) && !t.selfAlternate) add('hreflang_self')
-  if (f.fromSitemap && f.noindex) add('sitemap_noindex')
-  if (f.fromSitemap && (t?.canonical === 'internal' || t?.canonical === 'external'))
-    add('sitemap_canonical')
-  if ((t?.bytes ?? 0) >= largeHtmlBytes) add('html_large')
   if (l?.broken) add('link_broken')
   if (l?.redirected) add('link_redirect')
   if (l?.noindex) add('link_noindex')
@@ -220,6 +208,22 @@ function depth(f: Observations, add: (rule: Rule) => void) {
   if (l?.body === 0 && listed && (f.content?.words ?? 0) >= contentWordMinimum) add('link_body_missing')
   if (listed && l?.incoming === 0) add('links_orphan')
   if (listed && l?.incoming === 1) add('links_weak')
+}
+
+function depth(f: Observations, add: (rule: Rule) => void) {
+  const t = f.technical
+  lengths(f, add)
+  if (t?.titleHeading) add('title_heading_same')
+  if (t?.encoding) add('text_encoding')
+  if (t?.nofollow) add('robots_nofollow')
+  if (t?.canonical === 'none' && !f.noindex) add('canonical_missing')
+  if (t?.invalidAlternates) add('hreflang_invalid')
+  if (t && (t.alternates || t.defaultAlternate) && !t.selfAlternate) add('hreflang_self')
+  if (f.fromSitemap && f.noindex) add('sitemap_noindex')
+  if (f.fromSitemap && (t?.canonical === 'internal' || t?.canonical === 'external'))
+    add('sitemap_canonical')
+  if ((t?.bytes ?? 0) >= largeHtmlBytes) add('html_large')
+  linkIssues(f, add)
   if (t?.unsizedImages) add('image_unsized')
   if (t?.mixed) add('mixed_content')
   if (t?.forms) add('form_insecure')
@@ -321,6 +325,21 @@ function externalTargets() {
     },
   }
 }
+// Relations only report targets and peers measured in the same run.
+function relationIssues(f: Observations, add: (rule: Rule) => void, version: number) {
+  const r = f.relations
+  if (r?.canonical && r.canonical !== 'ok') add('canonical_target')
+  if (r?.invalidTargets) add('hreflang_target')
+  if (r?.hreflang?.missing) add('hreflang_return')
+  if (r?.title) add('title_duplicate')
+  if (r?.description) add('description_duplicate')
+  if (r?.h1) add('heading_duplicate')
+  if (r?.content) add('content_duplicate')
+  if (r?.chains) add('redirect_chain')
+  if (f.technical?.refresh) add('meta_refresh')
+  if (thin(f, version)) add('content_thin')
+}
+
 export function check(f: Observations, version = ruleVersion): Issue[] {
   const issues: Issue[] = []
   const add = (rule: Rule) => issues.push({ rule, severity: ruleSeverity(rule) })
@@ -335,20 +354,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (f.noindex) add('noindex')
   if (f.canonicals > 1) add('canonical_multiple')
   if (version >= 3 && f.structured?.malformed) add('jsonld_malformed')
-  // Relations only report targets and peers measured in the same run.
-  const r = f.relations
-  if (version >= 4) {
-    if (r?.canonical && r.canonical !== 'ok') add('canonical_target')
-    if (r?.invalidTargets) add('hreflang_target')
-    if (r?.hreflang?.missing) add('hreflang_return')
-    if (r?.title) add('title_duplicate')
-    if (r?.description) add('description_duplicate')
-    if (r?.h1) add('heading_duplicate')
-    if (r?.content) add('content_duplicate')
-    if (r?.chains) add('redirect_chain')
-    if (f.technical?.refresh) add('meta_refresh')
-    if (thin(f, version)) add('content_thin')
-  }
+  if (version >= 4) relationIssues(f, add, version)
   if (version >= 5) depth(f, add)
   if (version >= 9) nine(f, add, version)
   if (version >= 10) ten(f, add)
@@ -478,15 +484,14 @@ export function analyze(
   const runHost = new URL(site?.origin ?? origin).hostname.replace(/^www\./, '')
   const siteHost = (host: string) =>
     host.replace(/^www\./, '') === runHost || new URL(origin).hostname === host || !!site?.includes(host)
-  for (const node of nodes) {
-    if (!resolved || node.tagName !== 'a') continue
+  function linkTarget(node: Tree.Element, basePath: string) {
     const href = attr(node, 'href')
-    if (!href || href.startsWith('#')) continue
+    if (!href || href.startsWith('#')) return undefined
     // Rule set 10: links to other origins feed the external status check.
-    const away = externalLink(href, origin, resolved)
+    const away = externalLink(href, origin, basePath)
     // Plan 13a: a link to another host of the run is an internal link with its key.
     const inside =
-      away && site ? siteLinkKey(href, origin + resolved, site.origin, site.includes) : undefined
+      away && site ? siteLinkKey(href, origin + basePath, site.origin, site.includes) : undefined
     if (away && !inside) {
       const target = URL.parse(away.key)
       if (away.insecure && !away.environment && target && siteHost(target.hostname)) {
@@ -494,46 +499,57 @@ export function analyze(
         const request = !target.port && pageLink(href, target.origin, '/')
         if (request && plain.length < httpLinkLimit && !plain.includes(target.origin + request))
           plain.push(target.origin + request)
-        continue
+        return undefined
       }
       outside.add(away, () => !words(node, true) && !labelled(node))
-      continue
+      return undefined
     }
     // Rule set 8: a link keeps its normalized query (pageLink).
-    const local = inside ?? pageLink(href, origin, resolved)
+    const local = inside ?? pageLink(href, origin, basePath)
     const link = local && !inside && site ? site.prefix + local : local
     if (
       !link ||
       /\.(?:png|webp|pdf|svg|jpe?g|woff2?|zip|css|m?js|gif|mp4|xml|json)$/i.test(pathOnly(link))
     )
-      continue
+      return undefined
     // Out-of-scope targets must not consume the page's evidence budget.
-    if (!withinCrawl(scope, splitKey(link).path)) continue
-    // When the page budget fills, prefer evidence for a new target over another identical URL.
-    let index = links.length
-    if (index >= pageLinkLimit) {
-      limited = true
-      if (!repeated.length) break
-      if (seen.has(link)) continue
-      index = repeated.pop()!
-    } else if (seen.has(link)) repeated.push(index)
-    seen.add(link)
-    const rel = new Set(attr(node, 'rel')?.toLowerCase().split(/\s+/))
-    // Bit 0 nofollow, bit 1 sponsored, bit 2 user-generated.
-    const flags =
-      Number(rel.has('nofollow')) + 2 * Number(rel.has('sponsored')) + 4 * Number(rel.has('ugc'))
-    const label = words(node, true)
-    const empty = !label && !labelled(node)
-    const area = placement(node)
-    if (link === own && area === 'content') self++
-    links[index] = {
-      path: link,
-      placement: area,
-      flags,
-      anchor: safeExcerpt(label),
-      ...(empty ? { emptyAnchor: true as const } : {}),
+    if (!withinCrawl(scope, splitKey(link).path)) return undefined
+    return link
+  }
+
+  function collectLinks() {
+    if (!resolved) return
+    for (const node of nodes) {
+      if (node.tagName !== 'a') continue
+      const link = linkTarget(node, resolved)
+      if (!link) continue
+      // When the page budget fills, prefer evidence for a new target over another identical URL.
+      let index = links.length
+      if (index >= pageLinkLimit) {
+        limited = true
+        if (!repeated.length) break
+        if (seen.has(link)) continue
+        index = repeated.pop()!
+      } else if (seen.has(link)) repeated.push(index)
+      seen.add(link)
+      const rel = new Set(attr(node, 'rel')?.toLowerCase().split(/\s+/))
+      // Bit 0 nofollow, bit 1 sponsored, bit 2 user-generated.
+      const flags =
+        Number(rel.has('nofollow')) + 2 * Number(rel.has('sponsored')) + 4 * Number(rel.has('ugc'))
+      const label = words(node, true)
+      const empty = !label && !labelled(node)
+      const area = placement(node)
+      if (link === own && area === 'content') self++
+      links[index] = {
+        path: link,
+        placement: area,
+        flags,
+        anchor: safeExcerpt(label),
+        ...(empty ? { emptyAnchor: true as const } : {}),
+      }
     }
   }
+  collectLinks()
   facts.links = linkFacts(links, limited)
   if (self) facts.links.self = Math.min(self, pageLinkLimit)
   if (http.size) facts.links.http = http.size

@@ -11,6 +11,7 @@ import { processKeywordOrder, reconcileKeywordReceipt } from '@crawlfoundry/core
 import { keywordWork, openDatabase } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
+import { installationKeywordReview } from '@crawlfoundry/worker/run'
 import { disposablePostgres } from '../../tools/postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { priceReply } from '../dataforseo-rates.ts'
@@ -23,7 +24,7 @@ for (const timing of ['missing', 'before settlement', 'stale worker'] as const) 
 async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale worker') {
   await using pg = await disposablePostgres()
   const original = await testDatabase(pg)
-  const { owner, org, a, customerA } = await seed(original.urls.migrate, original.epoch)
+  const { owner, org, a, b, customerA, customerB } = await seed(original.urls.migrate, original.epoch)
   const profile = {
     provider: 'dataforseo',
     organizationId: org,
@@ -45,7 +46,10 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
     paths.push(new URL(request.url).pathname)
     return Promise.resolve(request.url.endsWith('/appendix/user_data') ? priceReply() : response)
   }
-  const source = keywordSource(productionSupplier.parse(profile), transport)
+  const installation = timing === 'missing' ? { account: randomUUID() } : {}
+  const sourceFor = (change: Partial<typeof profile>) =>
+    keywordSource({ ...productionSupplier.parse({ ...profile, ...change }), ...installation }, transport)
+  const source = sourceFor({})
   assert.ok(source)
   await using before = new AsyncDisposableStack()
   const db = new Client({ connectionString: original.urls.migrate })
@@ -160,19 +164,12 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
     debited: false,
   }
   assert.deepEqual(await summary(), [unknown])
-  for (const change of [
-    { grantId: randomUUID() },
-    { login: 'other@example.org' },
-    { workspaceId: randomUUID() },
-  ]) {
-    const wrong = keywordSource(productionSupplier.parse({ ...profile, ...change }), transport)
+  for (const change of [{ grantId: randomUUID() }, { login: 'other@example.org' }, { workspaceId: b }]) {
+    const wrong = sourceFor(change)
     assert.ok(wrong)
     assert.equal(await reconcileKeywordReceipt(resumed, wrong), false)
   }
-  const pricesChanged = keywordSource(
-    productionSupplier.parse({ ...profile, eurPerUsd: '2', priceVersion: 2 }),
-    transport,
-  )
+  const pricesChanged = sourceFor({ eurPerUsd: '2', priceVersion: 2 })
   assert.ok(pricesChanged)
   const request = '/v3/dataforseo_labs/google/keyword_overview/live'
   const lookup = '/v3/dataforseo_labs/id_list'
@@ -209,7 +206,18 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
     await admin.query('UPDATE jobs.keyword_order SET lease_until=NULL WHERE id=$1', [id])
   }
   response = receipt('20000', 0.01)
-  assert.equal(await reconcileKeywordReceipt(resumed, pricesChanged), true)
+  if (installation.account) {
+    const first = sourceFor({ workspaceId: b, customerId: customerB, grantId: randomUUID() })
+    assert.ok(first)
+    assert.equal(first.rates.accountId, pricesChanged.rates.accountId)
+    const review = installationKeywordReview(resumed, new AbortController().signal)
+    assert.equal(await review([]), false)
+    const previous = paths.length
+    assert.equal(await review([first, pricesChanged]), false)
+    assert.equal(paths.length, previous)
+    assert.equal(await review([first, pricesChanged]), true)
+    assert.equal(await review([first, pricesChanged]), false)
+  } else assert.equal(await reconcileKeywordReceipt(resumed, pricesChanged), true)
   assert.equal(await reconcileKeywordReceipt(resumed, pricesChanged), false)
   assert.deepEqual(paths, ['/v3/appendix/user_data', request, lookup, lookup, lookup])
   assert.deepEqual(await summary(), [{ ...unknown, state: 'failed', usd: '0.01', consumed: 1 }])

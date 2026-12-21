@@ -32,6 +32,130 @@ const all = {
   linkHistory: 1,
 }
 
+await test('a failed pages report leaves three saved sections usable and retries only pages', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page, dialog } = p
+  const ws = site.fixture.a
+  const domain = 'de.gartenwelt.example'
+  const noPages = 'de.ohne-seiten.example'
+  await seedProfiles(site.urls.migrate, ws, [
+    {
+      domain,
+      scale: 1,
+      seed: 56,
+      ages: { ranked: 1, totals: 1, history: 0, rivals: 1 },
+      rivals: rivals.slice(1, 3),
+    },
+    {
+      domain: noPages,
+      scale: 1,
+      seed: 66,
+      opened: ['domainOverview'],
+      ages: { ranked: 1, pages: 0, totals: 1 },
+      emptyPages: true,
+    },
+  ])
+  const api = site.origin + '/api/v1/workspaces/' + ws
+  const quotes: string[] = []
+  let attempts = 0
+  let unresolvedGap = false
+  let cents: number | undefined
+  await page.route(api + '/documents/buy-market', async (route) => {
+    attempts++
+    await route.abort()
+  })
+  await page.route(api + '/documents/quote-market', async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 })
+    const quote = MarketQuote.parse(await response.json())
+    quotes.push(quote.report?.type ?? 'ranked')
+    await route.fulfill({ response })
+  })
+  await page.route(api + '/domain-profile/status', async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 })
+    const status = DomainStatus.parse(await response.json())
+    const gap = status.modules.find((m) => m.module === 'gap' && m.rival)
+    if (unresolvedGap && gap) {
+      gap.state = 'failed'
+      gap.reason = 'unconfirmed'
+      gap.price = null
+      gap.retryCents = null
+    }
+    for (const m of status.modules) {
+      if (m.module !== 'pages' || status.domain === noPages) continue
+      cents = m.price?.maximumCents
+      m.state = 'failed'
+      m.reason = 'unreadable'
+      m.since = Date.now() - 60000
+      m.retryCents = cents ?? null
+    }
+    await route.fulfill({ response, json: status })
+  })
+  const open = async (term: string) => {
+    await page.goto(
+      site.origin +
+        '/#/domain?site=' +
+        ws +
+        '&kwMarket=DE&kwLanguage=de&kwDevice=desktop&zeit=365&term=' +
+        term,
+    )
+    await page.waitForLoadState('networkidle')
+    assert.ok(cents)
+    return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100)
+  }
+  const close = async () => {
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(attempts, 0)
+  }
+  const checkPages = async () => {
+    await dialog.locator('.dv-buy-sum strong').filter({ hasText: /€/ }).waitFor()
+    assert.deepEqual(quotes, ['pages'])
+    assert.equal(await dialog.locator('input:checked').count(), 1)
+    assert.ok(await dialog.getByRole('checkbox', { name: 'Top-Seiten', exact: true }).isChecked())
+  }
+  const price = await open(domain)
+  await page.locator('.dv-body .dv-hero').waitFor()
+  await page.getByRole('table', { name: 'Top-Keywords' }).locator('tbody tr').first().waitFor()
+  assert.deepEqual(quotes, [])
+  assert.equal(attempts, 0)
+  const pages = page
+    .locator('.dv-card')
+    .filter({ has: page.getByRole('heading', { name: 'Top-Seiten' }) })
+  await pages.getByRole('button', { name: price }).click()
+  await checkPages()
+  for (const name of ['Rankende Keywords', 'Kennzahlen', 'Monatsverlauf', 'Organische Wettbewerber'])
+    assert.equal(await dialog.getByRole('checkbox', { name, exact: true }).count(), 0)
+  // An unrelated missing report remains individually selectable.
+  await dialog.getByRole('checkbox', { name: 'Top-Seiten', exact: true }).uncheck()
+  await dialog.getByRole('checkbox', { name: 'Linkprofil', exact: true }).check()
+  await dialog.locator('.dv-buy-sum strong').filter({ hasText: /€/ }).waitFor()
+  assert.deepEqual(quotes, ['pages', 'linkTotals'])
+  assert.equal(await dialog.locator('input:checked').count(), 1)
+  await close()
+  // With nothing saved the failure stays in the start view. Its price and
+  // default selection cover just the failed request, never every missing row.
+  quotes.length = 0
+  const retryPrice = await open('de.leer.example')
+  await page.getByRole('button', { name: 'Erneut abrufen · ' + retryPrice }).click()
+  await checkPages()
+  await close()
+  // An unconfirmed receipt is not a cheap or free retry of other competitors.
+  unresolvedGap = true
+  await open(domain + '&doTab=market')
+  const gap = page
+    .locator('.dv-card')
+    .filter({ has: page.getByRole('heading', { name: 'Keyword-Lücke' }) })
+  await gap.getByText('Fehlgeschlagen', { exact: true }).waitFor()
+  assert.equal(await gap.getByRole('button', { name: /^Erneut versuchen/ }).count(), 0)
+  // A paid, empty page list is neither missing nor inferred from other keywords.
+  await open(noPages)
+  await pages.getByText(/^Keine Einträge · Stand /).waitFor({ timeout: 5000 })
+  assert.equal(await pages.getByRole('table').count(), 0)
+  assert.equal(await pages.getByRole('button', { name: /abrufen|versuchen/i }).count(), 0)
+  assert.deepEqual(quotes, ['pages'])
+  assert.equal(attempts, 0)
+})
+
 await test('domain overview: tabs as addresses, full lists, steady switchers, own fetch before the full view, card states', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, visible } = p
@@ -265,21 +389,23 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   await page.setViewportSize({ width: 1440, height: 940 })
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
 
-  // Parts from other areas only: the empty state names them and the first
-  // fetch costs less. An own fetch opens the full view.
+  // Saved parts from other areas open for free even when others cost money.
   await open('&term=' + rivals[3])
   await visible('Noch keine Marktdaten für ' + rivals[3])
-  assert.ok((await page.locator('.dv-present li').count()) >= 2)
-  await page
-    .locator('.dv-present')
-    .getByText(/^Linkprofil vom .+ aus Backlinks$/)
-    .waitFor()
-  await page.getByText(/^statt .+, weil vorhandene Teile wiederverwendet werden$/).waitFor()
+  assert.ok((await page.locator('.es-parts li.ready').count()) >= 2)
+  assert.match(
+    (await page.locator('.es-parts li.ready').first().getAttribute('title')) ?? '',
+    / vom .+ aus /,
+  )
+  await page.locator('.es-parts li[title^="Linkprofil vom "][title$=" aus Backlinks"]').waitFor()
+  await page.getByRole('button', { name: 'Übersicht öffnen · kostenlos' }).waitFor()
   assert.equal(await page.locator('.dv-body').count(), 0)
   await page.screenshot({ path: shots + 'leer-teile-hell.png', fullPage: true })
   // The supplier accepts and still works on it: nothing is charged yet.
   const quotes = site.origin + '/api/v1/workspaces/' + ws + '/documents/quote-market'
+  let quoteAttempts = 0
   await page.route(quotes, async (route) => {
+    quoteAttempts++
     const response = await route.fetch({ maxRedirects: 0 })
     const quote = MarketQuote.parse(await response.json())
     await route.fulfill({
@@ -287,16 +413,29 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
       json: { ...quote, pending: true, maximumCents: 0, documentId: null },
     })
   })
+  const purchases = site.origin + '/api/v1/workspaces/' + ws + '/documents/buy-market'
+  let purchaseAttempts = 0
+  await page.route(purchases, async (route) => {
+    purchaseAttempts++
+    await route.abort()
+  })
+  await page.getByRole('button', { name: 'Übersicht öffnen · kostenlos' }).click()
+  await page.locator('.dv-body .dv-hero').waitFor()
+  assert.equal(quoteAttempts, 0)
+  assert.equal(purchaseAttempts, 0)
+  // A first fetch remains available for a domain without any saved reports.
+  await open('&term=beet.example')
   await page.getByRole('button', { name: /^Alles abrufen · / }).click()
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: /^Kostenpflichtig abrufen · / })
-    .click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Übersicht öffnen', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
   // The order opened the domain overview for this domain.
   await page.locator('.dv-body .dv-card').first().waitFor()
   await page.unroute(quotes)
+  await page.unroute(purchases)
+  assert.ok(quoteAttempts > 0)
+  assert.equal(purchaseAttempts, 0)
   // Running and failed come from the profile status of each module.
+  await open('&term=' + rivals[3])
   const statusUrl = site.origin + '/api/v1/workspaces/' + ws + '/domain-profile/status'
   const turn = async (state: 'running' | 'failed') =>
     page.route(statusUrl, async (route) => {
@@ -333,7 +472,11 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
     .waitFor()
   // The reason reads in plain words on the card.
   await page.locator('[title^="Der Datenanbieter hat den Auftrag abgelehnt"]').first().waitFor()
-  assert.equal(await page.locator('.page-head').getByRole('button', { name: 'Abruf läuft' }).count(), 0)
+  // Each status group polls on its own, so the header follows once the last one has failed too.
+  await page
+    .locator('.page-head')
+    .getByRole('button', { name: 'Abruf läuft' })
+    .waitFor({ state: 'detached', timeout: 20000 })
   await page.screenshot({ path: shots + 'fehlgeschlagen-hell.png', fullPage: true })
   await page.unroute(statusUrl)
 

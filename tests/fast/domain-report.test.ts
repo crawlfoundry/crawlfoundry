@@ -50,6 +50,21 @@ await test('history uses completed UTC months and detects gaps, duplicates and e
   assert.throws(() => read(3))
 })
 
+await test('empty historical months leave gaps without discarding real zeros or weakening scope', () => {
+  const empty = { ...scope, year: 2024, month: 1, metrics: { organic: null, paid: null } }
+  const measured = { ...scope, year: 2024, month: 2, metrics }
+  const read = (...rows: unknown[]) => readDomainReport('history', selection, result(rows), day, 2)
+  const delivery = read(measured, empty)
+  assert.equal(delivery.partial, true)
+  assert.equal(delivery.total, 2)
+  assert.deepEqual(delivery.report.rows, [{ month: '2024-02-01', organic: { keywords: 8, traffic: 0 } }])
+  assert.deepEqual(read({ ...empty, metrics: null }).report.rows, [])
+  assert.throws(() => read(empty, empty))
+  assert.throws(() => read(measured, { ...empty, month: 3 }))
+  assert.throws(() => read(measured, { ...empty, language_code: 'en' }))
+  assert.throws(() => read(measured, { ...empty, metrics: { organic: { count: -1 } } }))
+})
+
 await test('totals keep zeros and distinguish unknown values from complete buckets', () => {
   const organic = { ...metrics.organic, pos_61_70: 1, pos_71_80: 1, pos_81_90: 0, pos_91_100: 0 }
   const value = result([{ ...scope, metrics: { organic, paid: { count: 0 } } }])

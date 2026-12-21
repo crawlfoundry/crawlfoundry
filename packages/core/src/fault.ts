@@ -1,11 +1,23 @@
 import type { SourceFailure } from '@crawlfoundry/contracts/sources'
-import type { ErrorCode } from '@crawlfoundry/contracts/access'
+import type { ConflictReason, ErrorCode, FieldIssue } from '@crawlfoundry/contracts/errors'
 
+// Refuses a request and rolls its transaction back (docs/adr/0013-errors.md).
+// Expected outcomes of runs and purchases are values, not faults.
+export type FaultDetails = {
+  // Seconds until a request refused with retry "later" may be repeated.
+  retryAfter?: number
+  // Paths and issue codes of an invalid input, never its values.
+  fields?: FieldIssue[]
+  // Why the state changed, only with conflict.
+  reason?: ConflictReason
+}
 export class Fault extends Error {
   readonly code: ErrorCode
-  constructor(code: ErrorCode) {
+  readonly details: FaultDetails
+  constructor(code: ErrorCode, details: FaultDetails = {}) {
     super(code)
     this.code = code
+    this.details = details
   }
 }
 

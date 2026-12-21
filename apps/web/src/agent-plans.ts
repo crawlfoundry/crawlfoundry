@@ -1,6 +1,5 @@
-import type { Operation, WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
-import { finding, lanes, workPlan } from './action-data.ts'
 import type { Label } from './messages.ts'
 
 // A suggestion never carries authority. Each action goes through the original
@@ -32,34 +31,4 @@ export function nextStep(task: ActionPackage, run?: Operation): Label {
     case 'still_present':
       return 'stillInfo'
   }
-}
-
-export function agentPlans(
-  site: Pick<WorkspaceOverview, 'workspaceId' | 'operations' | 'modules'>,
-  tasks: ActionPackage[],
-) {
-  const runs = site.operations.filter((run) => run.workspaceId === site.workspaceId)
-  const plan = workPlan(
-    tasks.filter(
-      (task) =>
-        task.workspaceId === site.workspaceId &&
-        task.state !== 'expired' &&
-        (task.kind !== 'search' || site.modules?.includes('googleSearch')),
-    ),
-    runs,
-  )
-  return lanes.flatMap((lane) =>
-    plan[lane].flatMap(({ task }) => {
-      if (
-        !task ||
-        task.before.state !== 'retained' ||
-        !task.before.snapshot ||
-        task.after?.state === 'expired'
-      )
-        return []
-      const run = runs.find((job) => job.packageId === task.packageId)
-      const item = finding(task) ?? task.before.snapshot
-      return [{ task, item, run, next: nextStep(task, run) }]
-    }),
-  )
 }

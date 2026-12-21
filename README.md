@@ -97,6 +97,7 @@ Optional server configuration lives in the private `CrawlFoundry/developer` dire
 - [Read market evidence with REST or MCP](docs/market-reader.md) using an explicitly scoped key.
 - [Read daily search and visitor data and review counts](docs/measurement-reader.md) with separate REST and MCP grants.
 - [Inspect an approved action plan](docs/agent-plans.md) and [cancel a running audit](docs/cancel-audit.md).
+- [Reconcile an uncertain agent charge](docs/agent-reconciliation.md) as the installation operator.
 - [Review ranking changes and demand](docs/rank-trends.md) and [inspect search result features](docs/rank-features.md).
 - [How the server computes ranking summaries, tables and competitors](docs/rankings-read.md).
 - [One competitor pool per website for rankings, the competitor analysis and keyword research](docs/competitors.md).
@@ -106,10 +107,11 @@ Optional server configuration lives in the private `CrawlFoundry/developer` dire
 - [Local rankings](docs/area-tracking.md) compares coverage by measurement point and device.
 - [Review content](docs/content.md) with search and audit evidence.
 - [Enable the optional offline Chromium renderer](docs/renderer.md) for JavaScript sites.
+- Set `CF_AGENT_WORKER=1` when running `corepack pnpm dev:local` to start the Crawl Foundry agents of the Action Center. They call models through the OpenRouter setting under Settings → Instance → Providers and spend money. Without the switch no agent runs locally.
 - [Authorize a public HTTPS audit](docs/public-https.md) and [isolate its network access](docs/https-egress.md).
 - [Isolated HTTPS lab](docs/https-lab.md) documents time-limited test approvals for synthetic sites.
 - [Search suggestions](docs/autocomplete.md) are optional. Set up direct Google web suggestions or your own gateway in `autocomplete.json`. A request requires confirmation. Saved terms work offline.
-- [AI visibility](docs/visibility.md) can use a free local model for individually approved or scheduled measurements. Manual answers work without a model.
+- [AI visibility and Prompt Explorer](docs/visibility.md) cover supported models, web search limits, price approvals and receipts for single or scheduled runs. Crawl Foundry charges no fee for local models. You can also record answers manually.
 
 Keyword research can use saved rankings, configured competitors and observed Search Console queries. Enable **Include related terms** to see additional queries that led to the very same landing pages as matches for your search. The related tab only appears when stored Google data links the queries to a common URL. It shows each query’s figures for the shared page with the most impressions and identifies existing terms in the selected market, language and device. Saving a phrase does not turn impressions into search volume or an average position into a ranking. Paid purchases are disabled. The [order protocol](docs/adr/0002-keyword-orders.md) is exercised with local simulated services and real PostgreSQL transactions.
 

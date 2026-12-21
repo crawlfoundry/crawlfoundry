@@ -3,7 +3,7 @@ import { Dashboard } from '@crawlfoundry/contracts/audit'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { MarketOffers, MarketSelection } from '@crawlfoundry/contracts/market-library'
+import { MarketOffers } from '@crawlfoundry/contracts/market-library'
 import { MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { policy } from '@crawlfoundry/core'
 import { simulatedMarket } from '@crawlfoundry/core/market-supplier'
@@ -12,23 +12,8 @@ import { openDatabase } from '@crawlfoundry/database'
 import { local } from '../../tools/local.ts'
 import { featureClient, ok } from '../features.ts'
 import { login, expectProblem } from '../client.ts'
+import { buy, consent, quotePath, selection } from './market-snapshot.ts'
 
-const selection = MarketSelection.parse({
-  domain: 'shop.example',
-  kind: 'domainSnapshot',
-  from: '2025-11-01',
-  to: '2025-11-30',
-  page: 1,
-  market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
-})
-const quotePath = 'documents/quote-market',
-  buy = 'documents/buy-market'
-const consent = ({ id, priceVersion, maximumCents }: MarketQuote) => ({
-  id,
-  priceVersion,
-  maximumCents,
-  confirmed: true,
-})
 await test('market consent, reservations, recovery and settlement are scoped and idempotent', async () => {
   await using site = await local({ worker: false, marketPurchases: { manual: true } })
   const config = site.marketSupplier
@@ -179,7 +164,7 @@ await test('direct invoice honours repricing, late budget limits and revocation 
   assert.equal(q.simulated, false)
   const other = await offer({ ...selection, kind: 'marketLinks' })
   await ok(await call(buy, consent(q)))
-  await expectProblem(await call(buy, consent(other)), 429)
+  await expectProblem(await call(buy, consent(other)), 409)
   const o = data.directory?.organizations.find((row) => row.organizationId === org)
   assert.ok(o)
   const cookie = await login(site, 'owner')
@@ -198,7 +183,7 @@ await test('direct invoice honours repricing, late budget limits and revocation 
       },
       body: JSON.stringify({ revision: o.revision, change: { action: 'dailyLimit', maximumCents } }),
     })
-  await expectProblem(await limit(16), 429)
+  await expectProblem(await limit(16), 409)
   await ok(await limit(18))
   const budget = async () =>
     (

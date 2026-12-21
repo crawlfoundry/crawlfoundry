@@ -1,3 +1,4 @@
+import { positionBand } from '@crawlfoundry/contracts/analytics'
 import { searchTypes } from './analytics-labels.ts'
 import { appearances, readableCode } from './search-dimensions-data.ts'
 import type { Translate, Locale } from './messages.ts'
@@ -5,7 +6,9 @@ import { previousAccount } from './source-measurement.ts'
 import type { GoogleReport, SearchGroup, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection, SourceState, PeriodSelection } from '@crawlfoundry/contracts/sources'
 import { opportunity } from './analytics-data.ts'
-import { comparison, searchEntry, sortEntries, type SearchEntry } from './monitor-report-data.ts'
+import { searchComparison, searchCoverage, searchLoss } from '@crawlfoundry/contracts/content-signals'
+import { searchEntry, sortEntries, type SearchEntry } from './monitor-report-data.ts'
+export { overlappingQueries } from '@crawlfoundry/contracts/content-signals'
 
 export type Group = SearchGroup | 'queryPage'
 export type Pivot = { field: 'query' | 'page'; value: string }
@@ -65,26 +68,10 @@ export function localizeRows(rows: SearchRow[], group: Group, locale: Locale, t:
   return rows.map((row) => ({ ...row, name: label(row.name) }))
 }
 
-export function positionBand(position: number | null) {
-  if (position === null) return 'unranked'
-  return position <= 3 ? 'top' : position <= 10 ? 'first' : position <= 20 ? 'second' : 'beyond'
-}
-
-// Distinct page impressions for a query establish overlap, never lost clicks.
-export function overlappingQueries(data: GoogleReport) {
-  const first = new Map<string, string>()
-  const multiple = new Set<string>()
-  for (const { name, page, impressions } of data.queryPages ?? []) {
-    if (!impressions) continue
-    const seen = first.get(name)
-    if (seen && seen !== page) multiple.add(name)
-    else first.set(name, page)
-  }
-  return multiple
-}
+export { positionBand }
 
 export function searchRows(data: GoogleReport, group: Group, pivot?: Pivot): SearchRow[] {
-  const prior = comparison(data)
+  const prior = searchComparison(data) && searchCoverage(data, group)
   if (group !== 'queryPage') {
     return (data.groups[group] ?? []).map((row) => ({
       ...searchEntry(prior ? row : { ...row, previous: null }),
@@ -144,7 +131,7 @@ export function matchesFocus(row: SearchRow, focus: Focus, overlap: Set<string>)
     case 'growth':
       return row.prior !== null && row.clicks > row.prior.clicks
     case 'decline':
-      return row.prior !== null && row.clicks < row.prior.clicks
+      return searchLoss(row, row.prior).declining
     case 'overlap':
       return !!row.query && row.impressions > 0 && overlap.has(row.query)
   }

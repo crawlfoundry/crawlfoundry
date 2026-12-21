@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { HttpsBinding, PublicHttpsBinding, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { serveBridge } from '@crawlfoundry/worker/bridge'
 import { checkBrowser, localFetch } from '@crawlfoundry/worker/fetch-client'
-import { siteGateway } from '@crawlfoundry/worker/gateway'
+import { siteGateway, type SiteNotice } from '@crawlfoundry/worker/gateway'
 import { selectPublicAddress, systemResolver } from '@crawlfoundry/worker/targets'
 import { samples } from '@crawlfoundry/worker/sample'
 
@@ -79,25 +79,31 @@ await test('only a public job binding of a public HTTPS origin reaches DNS', asy
 await test('private DNS answers and foreign redirects never receive a request', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
-  for (const [answers, location, reason, detail] of [
-    [['10.0.0.1'], undefined, 'dns', 'DNS for ' + domain + ' returned no usable public IPv4 address'],
-    [['169.254.169.254'], undefined, 'dns', 'DNS for ' + domain],
-    [[ip, '127.0.0.1'], undefined, 'dns', 'DNS for ' + domain],
+  const home = 'https://' + domain
+  for (const [answers, location, reason, notice] of [
+    [['10.0.0.1'], undefined, 'dns', { code: 'dns_private', origin: home }],
+    [['169.254.169.254'], undefined, 'dns', { code: 'dns_private', origin: home }],
+    [[ip, '127.0.0.1'], undefined, 'dns', { code: 'dns_private', origin: home }],
     [
       [ip],
       'https://other.auditfixture/',
       'redirect',
-      'leaves the origin for https://other.auditfixture',
+      { code: 'redirect_away', origin: 'https://other.auditfixture' },
     ],
-    [[ip], 'http://' + domain + '/', 'redirect', 'for http://' + domain],
-    [[ip], '//169.254.169.254/', 'redirect', 'for https://169.254.169.254'],
+    [[ip], 'http://' + domain + '/', 'redirect', { code: 'redirect_away', origin: 'http://' + domain }],
+    [
+      [ip],
+      '//169.254.169.254/',
+      'redirect',
+      { code: 'redirect_away', origin: 'https://169.254.169.254' },
+    ],
   ] as const) {
     const calls: string[] = []
-    const reported: string[] = []
+    const reported: SiteNotice[] = []
     const service = siteGateway(
       { contact, own },
       {
-        explain: (line) => reported.push(line),
+        explain: (line) => void reported.push(line),
         isolated,
         resolve: () => Promise.resolve([...answers]),
         send: (url, address, policy) => {
@@ -117,10 +123,7 @@ await test('private DNS answers and foreign redirects never receive a request', 
       ok: false,
       reason,
     })
-    assert.ok(
-      reported.some((line) => line.includes(detail)),
-      reported.join(' | '),
-    )
+    assert.deepEqual(reported, [notice])
     for (const call of calls) assert.ok(call.startsWith(ip + ' ' + origin + '/'), call)
   }
 })

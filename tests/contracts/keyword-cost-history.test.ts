@@ -35,10 +35,17 @@ await test('direct keyword and scheduled ranking history separate estimates, rec
 
   const targets = await add(['Ranking'])
   const tracking = await offer(targets, { kind: 'tracking', depth: 10, fresh: true })
-  const planned = await schedule(
-    targets.map((target) => target.id),
-    Math.max(1, tracking.maximumCents),
-  )
+  // A direct order costs the wallet zero. At parity the supplier's USD 0.0119 needs a 2 cent cap.
+  assert.partialDeepStrictEqual(tracking, { maximumCents: 0, externalUsd: '0.0119' })
+  const ids = targets.map((target) => target.id)
+  const limited = await schedule(ids, 1)
+  assert.equal(limited.estimatedRunCents, 2)
+  assert.partialDeepStrictEqual(await runSchedule(limited.id), {
+    status: 'blocked_budget',
+    reason: 'run_cap_exceeded',
+    keywordOrderId: null,
+  })
+  const planned = await schedule(ids, limited.estimatedRunCents)
   const slot = await runSchedule(planned.id)
   assert.equal(slot.status, 'started')
   assert.ok(slot.keywordOrderId)

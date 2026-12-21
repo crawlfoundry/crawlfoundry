@@ -184,6 +184,9 @@ export const activityKinds = [
   'receiveSite',
   'releaseReport',
   'withdrawReport',
+  // A purchase failed for a reason only the operator can fix. target: the reason
+  // (marketFailureFamily), after: the area. Written by jobs.market_notice.
+  'operatorIssue',
 ] as const
 export const Activity = z.strictObject({
   id: z.uuid().toLowerCase(),

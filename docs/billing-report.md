@@ -6,6 +6,8 @@ Open **Organization → Balance**. The local demo uses simulated prices and rece
 
 The [EUR ledger](adr/0004-eur-ledger.md#english) explains how purchases, gifts, holds and disputes affect the amount available to spend.
 
+Installation operators can [compare supplier invoices with local charges](invoice-check.md) without changing bookings.
+
 ## Set a spending limit
 
 As owner, select **Set daily limit** under **Usage limits**. Enter an amount in EUR with up to two decimal places. A limit of zero stops new paid work. The organization can still run free checks.

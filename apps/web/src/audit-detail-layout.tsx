@@ -23,7 +23,7 @@ export function DetailHeading({
   hint?: string | undefined
   actions?: ReactNode
 }) {
-  const { t, search, site, openSite } = usePage()
+  const { t, site, openSite } = usePage()
   const pinned = run && run.auditId !== site.latest?.auditId
   return (
     <>
@@ -51,9 +51,6 @@ export function DetailHeading({
         title={<span title={hint}>{title}</span>}
         actions={
           <>
-            {!run && search.auditExample !== undefined && (
-              <span className="audit-sample-label">{t('auSample')}</span>
-            )}
             {pinned && (
               <Button variant="link" onClick={() => openSite(site, '/audit')}>
                 {t('auLatest')}

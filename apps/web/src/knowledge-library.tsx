@@ -1,6 +1,18 @@
-import { useState } from 'react'
-import { documentPage, type DocumentInfo } from '@crawlfoundry/contracts/documents'
-import { Button, Dialog, Field, PageHeader, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import { useState, type ReactNode } from 'react'
+import { documentPage, type Browse, type DocumentInfo } from '@crawlfoundry/contracts/documents'
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  Field,
+  GhostTable,
+  PageHeader,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+} from '@crawlfoundry/ui'
+import { useLocked } from './empty-state-owner.tsx'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
@@ -15,7 +27,6 @@ import {
   matches,
   options,
   readFilters,
-  sources,
   type Filters,
 } from './knowledge-index.ts'
 import { KnowledgeUsage } from './knowledge-usage.tsx'
@@ -81,31 +92,41 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
   const filters = readFilters(search.filter)
   const key = filterKey(filters)
   const [filtering, setFiltering] = useState(Boolean(key))
-  const view = views.find((v) => v === search.status) ?? 'all'
-  const bySource = view === 'sources'
-  const activeFilters = [
-    filters.type,
-    filters.scope,
-    filters.state,
-    bySource ? filterText : meta,
-  ].filter(Boolean).length
-  const page = view === 'profile' ? 1 : Math.min(5000, search.page ?? 1)
-  const full = Boolean(key || meta.trim()) || view === 'sources' || view === 'usage'
-  const text = filterText.trim()
-  const browseText = full ? '' : text
-  const docs = useSiteQuery(['knowledge-index', full ? 'all' : page, browseText], (signal) =>
-    collectNotes(
-      site.workspaceId,
-      (n) =>
-        client.browse({ kind: 'note', page: n, ...(browseText ? { text: browseText } : {}) }, signal),
-      page,
-      full,
-    ),
+  const { view, bySource, activeFilters, page, text } = libraryView()
+  function libraryView() {
+    const view = views.find((v) => v === search.status) ?? 'all'
+    const bySource = view === 'sources'
+    const activeFilters = [
+      filters.type,
+      filters.scope,
+      filters.state,
+      bySource ? filterText : meta,
+    ].filter(Boolean).length
+    const page = view === 'profile' ? 1 : Math.min(5000, search.page ?? 1)
+    const text = filterText.trim()
+    return { view, bySource, activeFilters, page, text } as const
+  }
+  const query: Browse = {
+    kind: 'note',
+    page,
+    ...(text && { text }),
+    ...((key || meta.trim() || bySource) && {
+      knowledge: {
+        ...(filters.type && { category: filters.type }),
+        ...(filters.scope && { chamber: filters.scope }),
+        ...(filters.state && { state: filters.state }),
+        ...(meta.trim() && { meta: meta.trim() }),
+        ...(bySource && { grouped: true }),
+      },
+    }),
+  }
+  const docs = useSiteQuery(
+    ['knowledge-index', day, view, key, text, meta, { part: 'page', page }],
+    (signal) => collectNotes(site.workspaceId, () => client.browse(query, signal), page, false),
   )
   const byTitle = (item: DocumentInfo) => item.title.toLowerCase().includes(text.toLowerCase())
   const pinned = profile && byTitle(profile) ? [profile] : []
-  const notes = full && text ? docs.data?.items.filter(byTitle) : docs.data?.items
-  const total = docs.data ? (full ? (notes?.length ?? 0) : docs.data.total) + pinned.length : undefined
+  const total = docs.data ? (docs.data.noteTotal ?? docs.data.total) + pinned.length : undefined
   const empty = total === 0 && !text && !key && !meta && view === 'all' && page === 1
   const canProfile = manage && !profile
   function navigate(status: View, next = 1, entry?: string, replace = false, criteria = filters) {
@@ -200,44 +221,21 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
           {(data) => {
             if (empty)
               return (
-                <>
-                  <div className="kn-ghost" aria-hidden="true">
-                    <span>{t('knEntry')}</span>
-                    <span>{t('knKind')}</span>
-                    <span>{t('source')}</span>
-                    <span>{t('knChanged')}</span>
-                  </div>
-                  <div className="kn-blank">
-                    <h2>{t('knEmpty')}</h2>
-                    <p>
-                      {t(!site.canStart ? 'readOnly' : canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
-                    </p>
-                    {add}
-                    <div className="feature-row sub">
-                      <span>{t('knExamples')}</span>
-                      <span className="kn-tag">{t('knProfile')}</span>
-                      <span className="kn-tag">{t('knAudience')}</span>
-                      <span className="kn-tag">{t('knTone')}</span>
-                    </div>
-                  </div>
-                </>
+                <KnowledgeEmpty
+                  action={add || undefined}
+                  note={t(canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
+                />
               )
             const rows = [
-              ...(view !== 'note' && (page === 1 || full) ? pinned : []),
-              ...(view === 'profile' ? [] : (notes ?? [])),
-            ].filter((row) => matches(row, filters, meta, day))
-            const groups = view === 'sources' ? sources(rows) : []
-            const count = full
-              ? view === 'sources'
-                ? groups.length
-                : rows.length
-              : view === 'profile'
-                ? rows.length
-                : data.total
-            const start = (page - 1) * documentPage
-            const visible = full ? rows.slice(start, start + documentPage) : rows
-            const shown = groups.slice(start, start + documentPage)
-            const noMatch = view === 'sources' ? !shown.length : !visible.length
+              ...(view !== 'note' && page === 1
+                ? pinned.filter((row) => matches(row, filters, meta, day))
+                : []),
+              ...(view === 'profile' ? [] : data.items),
+            ]
+            const count = view === 'profile' ? rows.length : data.total
+            const shown = data.sources ?? []
+            const noMatch = bySource ? !shown.length : !rows.length
+            const displayed = bySource ? shown.reduce((n, group) => n + group.total, 0) : rows.length
             const footer =
               page > 1 || count > documentPage ? (
                 <Pages
@@ -249,7 +247,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
               ) : (
                 !noMatch && (
                   <div className="kn-count sub">
-                    {t('knCount', { count: rows.length, total: rows.length })}
+                    {t('knCount', { count: displayed, total: displayed })}
                   </div>
                 )
               )
@@ -262,18 +260,24 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
                     action={<Button onClick={clear}>{t('docClear')}</Button>}
                   />
                 ) : view === 'sources' ? (
-                  <SourcesTable groups={shown} day={day} open={open} />
+                  <SourcesTable
+                    groups={shown}
+                    query={query}
+                    revision={data.revision}
+                    profile={profile}
+                    day={day}
+                    open={open}
+                  />
                 ) : view === 'usage' ? (
                   <KnowledgeUsage
                     key={JSON.stringify([day, key, text, meta])}
                     footer={footer}
-                    rows={rows}
-                    visible={visible}
+                    visible={rows}
                     day={day}
                     open={open}
                   />
                 ) : (
-                  <EntriesTable rows={visible} day={day} open={open} />
+                  <EntriesTable rows={rows} day={day} open={open} />
                 )}
                 {(view !== 'usage' || noMatch) && footer}
               </>
@@ -297,5 +301,28 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
         </Dialog>
       )}
     </div>
+  )
+}
+
+// No entry yet: the library table as shape, adding the first entry in place.
+function KnowledgeEmpty({ action, note }: { action: ReactNode; note: string }) {
+  const { t } = usePage()
+  const lock = useLocked(!action)
+  return (
+    <EmptyState
+      state={action ? 'empty' : 'locked'}
+      height={380}
+      backdrop={
+        <GhostTable
+          label={t('knTitle')}
+          columns={[t('knEntry'), t('knKind'), t('source'), t('knChanged')]}
+          rows={8}
+        />
+      }
+      title={t('knEmpty')}
+      note={action ? note : undefined}
+      ask={lock.ask}
+      action={action}
+    />
   )
 }

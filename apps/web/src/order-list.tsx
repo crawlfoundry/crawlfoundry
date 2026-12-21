@@ -253,9 +253,7 @@ export function OrderRows({ rows }: { rows: Order[] }) {
   const { data, locale, t, openSite, path, search } = usePage()
   const [selected, choose] = useState<string>()
   const sites = new Map(data.sites.map((s) => [s.workspaceId, s]))
-  const links = useBatchJobLinks(
-    rows.map((r) => ({ workspaceId: r.workspaceId, jobId: r.operationId })),
-  )
+  const links = useBatchJobLinks(rows.map((r) => ({ workspaceId: r.workspaceId, jobId: r.operationId })))
   const entries = rows.flatMap((order) => {
     const site = sites.get(order.workspaceId)
     if (!site) return []

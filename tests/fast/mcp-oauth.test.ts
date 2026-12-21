@@ -118,7 +118,7 @@ await test('OAuth connections share one rate-limit and touch window across token
   assert.equal(touches, 1)
   await assert.rejects(
     () => guard(access1),
-    (e) => e instanceof Fault && e.code === 'limit_reached',
+    (e) => e instanceof Fault && e.code === 'rate_limited',
   )
 
   time += 60_000

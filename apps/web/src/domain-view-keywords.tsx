@@ -1,0 +1,323 @@
+import type { ReactNode } from 'react'
+import type { Column } from '@crawlfoundry/ui'
+import type { Intent } from '@crawlfoundry/contracts/keywords'
+import { usePage } from './context.ts'
+import type { Label } from './messages.ts'
+import { serpLabel } from './rankings-serp-types.ts'
+import { difficultyTone, positionTone, type Ranked, type Zone } from './domain-view-data.ts'
+import { Spark, Swatch } from './domain-view-charts.tsx'
+import {
+  Bar,
+  Delta,
+  FullList,
+  Num,
+  Table,
+  pickColumn,
+  useChosen,
+  useKeywordActions,
+  usePickColumn,
+  type ListId,
+  type ServerList,
+} from './domain-view-parts.tsx'
+import type { Shared } from './domain-view-model.ts'
+
+export const bandColors = [
+  'var(--viz-rank-1)',
+  'var(--viz-rank-2)',
+  'var(--viz-rank-3)',
+  'var(--viz-rank-4)',
+  'var(--viz-rank-5)',
+]
+export const intentStyle = {
+  informational: { label: 'dvIntentInformational', color: 'var(--viz-info)' },
+  navigational: { label: 'dvIntentNavigational', color: 'var(--viz-domain-7)' },
+  commercial: { label: 'dvIntentCommercial', color: 'var(--viz-warn)' },
+  transactional: { label: 'dvIntentTransactional', color: 'var(--viz-domain-2)' },
+} as const satisfies Record<Intent, { label: Label; color: string }>
+export const zoneStyle = {
+  top: { label: 'dvZoneTop', color: 'var(--viz-good)' },
+  strike: { label: 'dvZoneStrike', color: 'var(--viz-info)' },
+  page2: { label: 'dvZonePage2', color: 'var(--viz-warn)' },
+  far: { label: 'dvZoneFar', color: 'var(--viz-neutral)' },
+} as const satisfies Record<Zone, { label: Label; color: string }>
+
+// ---------------------------------------------------------------------------
+// Keyword tables.
+export function keywordColumns(
+  shared: Shared,
+  t: ReturnType<typeof usePage>['t'],
+  options: { serp?: boolean; gain?: boolean; full?: boolean } = {},
+): Column<Ranked & { gain?: number; gap?: number | null }>[] {
+  const { fmt } = shared
+  const money = (r: Ranked) =>
+    r.cpcMinor == null || !r.currency
+      ? '–'
+      : new Intl.NumberFormat(shared.locale, { style: 'currency', currency: r.currency }).format(
+          r.cpcMinor / 100,
+        )
+  return [
+    {
+      id: 'phrase',
+      title: t('dvKeyword'),
+      mobile: true,
+      sort: (r) => r.phrase,
+      display: (r) => (
+        <span className="dv-kw" title={r.phrase}>
+          <bdi>{r.phrase}</bdi>
+          {r.branded && (
+            <span className="dv-mark" title={t('dvBrandInfo')}>
+              ®
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      id: 'position',
+      title: t('dvPos'),
+      numeric: true,
+      mobile: true,
+      sort: (r) => r.position,
+      display: (r) => (
+        <span className="dv-pos">
+          <Num text={String(r.position)} tone={positionTone(r.position)} />
+          {r.change && r.change.state !== 'same' && (
+            <Delta
+              value={r.change.state === 'new' ? 1 : r.change.state === 'up' ? 1 : -1}
+              text={
+                r.change.state === 'new' ? t('dvNew') : r.change.by ? String(Math.abs(r.change.by)) : ''
+              }
+            />
+          )}
+        </span>
+      ),
+    },
+    {
+      id: 'volume',
+      title: t('dvVolume'),
+      numeric: true,
+      sort: (r) => r.volume ?? -1,
+      display: (r) => fmt.big(r.volume),
+    },
+    ...(options.gain
+      ? [
+          {
+            id: 'gain',
+            title: t('dvGain'),
+            numeric: true,
+            sort: (r: Ranked & { gain?: number }) => r.gain ?? 0,
+            display: (r: Ranked & { gain?: number }) => (
+              <Num text={'+' + fmt.big(r.gain ?? 0)} tone="good" />
+            ),
+          },
+        ]
+      : [
+          {
+            id: 'traffic',
+            title: t('dvTraffic'),
+            numeric: true,
+            sort: (r: Ranked) => r.traffic ?? -1,
+            display: (r: Ranked) => fmt.big(r.traffic),
+          },
+        ]),
+    {
+      id: 'kd',
+      title: t('dvKd'),
+      numeric: true,
+      sort: (r) => r.difficulty ?? -1,
+      display: (r) => (
+        <Num
+          text={r.difficulty == null ? '–' : String(r.difficulty)}
+          tone={difficultyTone(r.difficulty)}
+          title={t('dvKdInfo')}
+        />
+      ),
+    },
+    ...(options.gain
+      ? [
+          {
+            id: 'gap',
+            title: t('dvLinkGap'),
+            numeric: true,
+            sort: (r: Ranked & { gap?: number | null }) => r.gap ?? -999,
+            display: (r: Ranked & { gap?: number | null }) =>
+              r.gap == null ? (
+                '–'
+              ) : (
+                <Num
+                  text={(r.gap > 0 ? '−' : '+') + Math.abs(r.gap)}
+                  tone={r.gap > 15 ? 'bad' : r.gap > 0 ? 'warn' : 'good'}
+                  title={t('dvLinkGapInfo')}
+                />
+              ),
+          },
+        ]
+      : []),
+    ...(options.full
+      ? [
+          {
+            id: 'intent',
+            title: t('dvIntent'),
+            sort: (r: Ranked) => r.intent ?? '',
+            display: (r: Ranked) =>
+              r.intent ? (
+                <span className="dv-intent">
+                  <Swatch color={intentStyle[r.intent].color} />
+                  {t(intentStyle[r.intent].label)}
+                </span>
+              ) : (
+                '–'
+              ),
+          },
+          {
+            id: 'cpc',
+            title: t('dvCpc'),
+            numeric: true,
+            sort: (r: Ranked) => r.cpcMinor ?? -1,
+            display: money,
+          },
+          {
+            id: 'trend',
+            title: t('dvVolumeTrend'),
+            display: (r: Ranked) => (
+              <span className="dv-cell-spark" title={t('dvVolumeTrendInfo')}>
+                <Spark values={r.trend} color="var(--viz-info)" />
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(options.serp
+      ? [
+          {
+            id: 'serp',
+            title: t('dvSerp'),
+            sort: (r: Ranked) => r.serpTypes.length,
+            display: (r: Ranked) => (
+              <span className="dv-serp" title={r.serpTypes.map((s) => serpLabel(s, t)).join(', ')}>
+                {r.serpTypes.length ? r.serpTypes.length : '–'}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: 'url',
+      title: t('dvPage'),
+      sort: (r) => r.url,
+      display: (r) => (
+        <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
+          {pathLabel(r.url)}
+        </a>
+      ),
+    },
+  ]
+}
+export const pathLabel = (url: string) => {
+  try {
+    const u = new URL(url)
+    return u.pathname === '/' ? u.hostname.replace(/^www\./, '') : u.pathname
+  } catch {
+    return url
+  }
+}
+
+export function KeywordTable<T extends Ranked>({
+  shared,
+  rows,
+  caption,
+  columns,
+}: {
+  shared: Shared
+  rows: T[]
+  caption: string
+  columns: Column<T>[]
+}) {
+  const { t } = usePage()
+  const chosen = useChosen()
+  const { actions, modal } = useKeywordActions(chosen, shared.market)
+  const pick = usePickColumn<T>(
+    chosen,
+    rows.map((r) => r.phrase),
+    (r) => r.phrase,
+    (r) => r.phrase,
+  )
+  const allowed = !!shared.groups.length
+  return (
+    <>
+      <Table
+        caption={caption}
+        rows={rows}
+        columns={allowed ? [pick, ...columns] : columns}
+        identify={(r) => r.phrase}
+      />
+      <Bar chosen={chosen} actions={actions} />
+      {modal}
+      <span className="sr">{t('dvChooseHint')}</span>
+    </>
+  )
+}
+
+// A full keyword list with selection: in a tab or as a dialog.
+export function KeywordList<T extends Ranked>({
+  shared,
+  list,
+  title,
+  rows,
+  server,
+  columns,
+  fallback,
+  dialog = false,
+  tools,
+}: {
+  shared: Shared
+  list: ListId
+  title: string
+  rows: T[]
+  server?: ServerList<T> | undefined
+  columns: Column<T>[]
+  fallback: string
+  dialog?: boolean
+  tools?: ReactNode
+}) {
+  const { t } = usePage()
+  const chosen = useChosen()
+  const { actions, modal } = useKeywordActions(chosen, shared.market)
+  const sorts = Object.fromEntries(columns.flatMap((c) => (c.sort ? [[c.id, c.sort]] : [])))
+  const allowed = !!shared.groups.length
+  return (
+    <FullList
+      shared={shared}
+      list={list}
+      title={title}
+      rows={rows}
+      server={server}
+      columns={(page) =>
+        allowed
+          ? [
+              pickColumn<T>(
+                t,
+                chosen,
+                page.map((r) => r.phrase),
+                (r) => r.phrase,
+                (r) => r.phrase,
+              ),
+              ...columns,
+            ]
+          : columns
+      }
+      sorts={sorts}
+      text={(r) => r.phrase + ' ' + r.url}
+      fallback={fallback}
+      identify={(r) => r.phrase}
+      dialog={dialog}
+      tools={tools}
+      after={
+        <>
+          <Bar chosen={chosen} actions={actions} />
+          {modal}
+        </>
+      }
+    />
+  )
+}

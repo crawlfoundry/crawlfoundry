@@ -28,7 +28,7 @@ export function priceReply(balance = 10) {
       domain_pages: links,
       timeseries_summary: links,
     },
-    serp: { task_post: paid(0.0006), task_get: { advanced: paid(0) } },
+    serp: { task_post: paid(0.0006), task_get: { advanced: paid(0) }, live: { advanced: paid(0.002) } },
   }
   return JSON.stringify({
     cost: 0,

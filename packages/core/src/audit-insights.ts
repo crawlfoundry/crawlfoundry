@@ -246,6 +246,137 @@ export async function getAuditInsights(
     if (!run) return undefined
     if (!run.available) throw new Fault('detail_expired')
     const base = { workspaceId, auditId, expiresAt: run.expiresAt }
+
+    const depthDistribution = async (query: Extract<AuditInsightQuery, { part: 'depth' }>) => {
+      const checked = run.summary.pagesChecked
+      const network = checked && checked <= 10000 ? await topology(tx, s, auditId, null) : null
+      if (!network) return { ...base, part: query.part, distribution: null }
+      const { coverage, crawlLimits, interrupted } = run.summary
+      const complete = coverage === 'complete' && !crawlLimits && !interrupted
+      const { rows, ...stats } = depthWindow(network, checked, query, complete)
+      if (!rows.length && Number(query.page ?? 1) > 1) return undefined
+      const paths = rows.length
+        ? await auditInsights.route(
+            tx,
+            s,
+            auditId,
+            rows.map((row) => row.ordinal),
+          )
+        : []
+      const endpoints = []
+      for (const [index, { graph }] of rows.entries()) {
+        const endpoint = paths?.[index]
+        if (!endpoint) return undefined
+        endpoints.push({ ...endpoint, ...graph })
+      }
+      return { ...base, part: query.part, distribution: { ...stats, rows: endpoints } }
+    }
+
+    const compareRuns = async (
+      query: Extract<AuditInsightQuery, { part: 'selection' | 'linkChanges' }>,
+    ) => {
+      const [earlier] = await auditQueries.runIndex(tx, s, query.before)
+      if (!earlier) return undefined
+      if (!earlier.available) throw new Fault('detail_expired')
+      if (earlier.summary.checkedAt >= run.summary.checkedAt) throw new Fault('invalid_request')
+      // A reduced run keeps no single links to compare.
+      if (
+        query.part === 'linkChanges' &&
+        (earlier.retention === 'reduced' || run.retention === 'reduced')
+      )
+        throw new Fault('detail_expired')
+      if (query.part === 'selection') {
+        const before = earlier.summary,
+          after = run.summary
+        if (
+          before.source !== 'export' ||
+          after.source !== 'export' ||
+          before.pagesChecked > 25 ||
+          after.pagesChecked > 25
+        )
+          throw new Fault('invalid_request')
+        const rows = await auditInsights.selection(tx, s, query.before, auditId)
+        const set = (id: string) =>
+          new Map(rows.filter((r) => r.auditId === id).map(({ urlId, path }) => [path, { urlId, path }]))
+        const first = set(query.before),
+          last = set(auditId)
+        if (first.size !== before.pagesChecked || last.size !== after.pagesChecked)
+          throw new Fault('detail_expired')
+        const earlierOnly = [...first.values()].filter((r) => !last.has(r.path))
+        const laterOnly = [...last.values()].filter((r) => !first.has(r.path))
+        return {
+          ...base,
+          expiresAt: Math.min(run.expiresAt, earlier.expiresAt),
+          part: query.part,
+          before,
+          after,
+          common: first.size - earlierOnly.length,
+          earlierOnly,
+          laterOnly,
+        }
+      }
+      const window = await auditInsights.linkChanges(tx, s, auditId, query)
+      if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
+      return {
+        ...base,
+        expiresAt: Math.min(run.expiresAt, earlier.expiresAt),
+        part: query.part,
+        before: earlier.summary,
+        after: run.summary,
+        ...window,
+      }
+    }
+
+    const inventory = async (query: Extract<AuditInsightQuery, { part: 'page' | 'inventory' }>) => {
+      // Pages without linking or linked pages need the single links.
+      if (
+        run.retention === 'reduced' &&
+        query.part === 'inventory' &&
+        (query.criterion === 'no_sources' || query.criterion === 'no_targets')
+      )
+        throw new Fault('detail_expired')
+      const window = await auditInsights.inventory(tx, s, auditId, query)
+      if (!window || (query.part === 'inventory' && !window.rows.length && Number(query.page ?? 1) > 1))
+        return undefined
+      const focus = query.part === 'page' ? (window.rows[0]?.ordinal ?? null) : null
+      const network =
+        query.part === 'page' || query.graph === 'yes'
+          ? await topology(
+              tx,
+              s,
+              auditId,
+              window.rows.map((row) => row.ordinal),
+              focus,
+            )
+          : null
+      function project(
+        { ordinal, ...row }: NonNullable<typeof window>['rows'][number],
+        reach: typeof network,
+      ) {
+        return { ...row, graph: reach?.graph(ordinal) ?? null }
+      }
+      const rows = window.rows.map((row) => project(row, network))
+      if (query.part === 'page') {
+        const selected = window.rows[0]
+        if (!selected || !rows[0]) return undefined
+        const route = await auditInsights.route(tx, s, auditId, network?.route(selected.ordinal) ?? [])
+        const prior = []
+        let expiresAt = run.expiresAt
+        for (const old of priorRuns(
+          run,
+          await auditQueries.runIndex(tx, s, undefined, run.summary.coverage),
+        )) {
+          const earlier = await auditInsights.inventory(tx, s, old.summary.auditId, query)
+          if (!earlier) continue
+          const previous = earlier.rows[0]
+          prior.push({ run: old.summary, page: previous ? project(previous, null) : null })
+          expiresAt = Math.min(expiresAt, old.expiresAt)
+        }
+        return { ...base, expiresAt, part: query.part, page: rows[0], route, prior }
+      }
+      return { ...base, part: query.part, total: window.total, stats: window.stats, rows }
+    }
+
     switch (query.part) {
       case 'titles': {
         const ids = UrlSelection.parse(query.ids.split(','))
@@ -270,85 +401,11 @@ export async function getAuditInsights(
         ).map((r) => r.summary)
         return { ...base, part: query.part, totals, prior }
       }
-      case 'depth': {
-        const checked = run.summary.pagesChecked
-        const network = checked && checked <= 10000 ? await topology(tx, s, auditId, null) : null
-        if (!network) return { ...base, part: query.part, distribution: null }
-        const { coverage, crawlLimits, interrupted } = run.summary
-        const complete = coverage === 'complete' && !crawlLimits && !interrupted
-        const { rows, ...stats } = depthWindow(network, checked, query, complete)
-        if (!rows.length && Number(query.page ?? 1) > 1) return undefined
-        const paths = rows.length
-          ? await auditInsights.route(
-              tx,
-              s,
-              auditId,
-              rows.map((row) => row.ordinal),
-            )
-          : []
-        const endpoints = []
-        for (const [index, { graph }] of rows.entries()) {
-          const endpoint = paths?.[index]
-          if (!endpoint) return undefined
-          endpoints.push({ ...endpoint, ...graph })
-        }
-        return { ...base, part: query.part, distribution: { ...stats, rows: endpoints } }
-      }
+      case 'depth':
+        return depthDistribution(query)
       case 'selection':
-      case 'linkChanges': {
-        const [earlier] = await auditQueries.runIndex(tx, s, query.before)
-        if (!earlier) return undefined
-        if (!earlier.available) throw new Fault('detail_expired')
-        if (earlier.summary.checkedAt >= run.summary.checkedAt) throw new Fault('invalid_request')
-        // A reduced run keeps no single links to compare.
-        if (
-          query.part === 'linkChanges' &&
-          (earlier.retention === 'reduced' || run.retention === 'reduced')
-        )
-          throw new Fault('detail_expired')
-        if (query.part === 'selection') {
-          const before = earlier.summary,
-            after = run.summary
-          if (
-            before.source !== 'export' ||
-            after.source !== 'export' ||
-            before.pagesChecked > 25 ||
-            after.pagesChecked > 25
-          )
-            throw new Fault('invalid_request')
-          const rows = await auditInsights.selection(tx, s, query.before, auditId)
-          const set = (id: string) =>
-            new Map(
-              rows.filter((r) => r.auditId === id).map(({ urlId, path }) => [path, { urlId, path }]),
-            )
-          const first = set(query.before),
-            last = set(auditId)
-          if (first.size !== before.pagesChecked || last.size !== after.pagesChecked)
-            throw new Fault('detail_expired')
-          const earlierOnly = [...first.values()].filter((r) => !last.has(r.path))
-          const laterOnly = [...last.values()].filter((r) => !first.has(r.path))
-          return {
-            ...base,
-            expiresAt: Math.min(run.expiresAt, earlier.expiresAt),
-            part: query.part,
-            before,
-            after,
-            common: first.size - earlierOnly.length,
-            earlierOnly,
-            laterOnly,
-          }
-        }
-        const window = await auditInsights.linkChanges(tx, s, auditId, query)
-        if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
-        return {
-          ...base,
-          expiresAt: Math.min(run.expiresAt, earlier.expiresAt),
-          part: query.part,
-          before: earlier.summary,
-          after: run.summary,
-          ...window,
-        }
-      }
+      case 'linkChanges':
+        return compareRuns(query)
       case 'directories': {
         const window = await auditInsights.directories(tx, s, auditId, query)
         if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
@@ -367,58 +424,8 @@ export async function getAuditInsights(
         return { ...base, part: query.part, ...window }
       }
       case 'page':
-      case 'inventory': {
-        // Pages without linking or linked pages need the single links.
-        if (
-          run.retention === 'reduced' &&
-          query.part === 'inventory' &&
-          (query.criterion === 'no_sources' || query.criterion === 'no_targets')
-        )
-          throw new Fault('detail_expired')
-        const window = await auditInsights.inventory(tx, s, auditId, query)
-        if (
-          !window ||
-          (query.part === 'inventory' && !window.rows.length && Number(query.page ?? 1) > 1)
-        )
-          return undefined
-        const focus = query.part === 'page' ? (window.rows[0]?.ordinal ?? null) : null
-        const network =
-          query.part === 'page' || query.graph === 'yes'
-            ? await topology(
-                tx,
-                s,
-                auditId,
-                window.rows.map((row) => row.ordinal),
-                focus,
-              )
-            : null
-        function project(
-          { ordinal, ...row }: NonNullable<typeof window>['rows'][number],
-          reach: typeof network,
-        ) {
-          return { ...row, graph: reach?.graph(ordinal) ?? null }
-        }
-        const rows = window.rows.map((row) => project(row, network))
-        if (query.part === 'page') {
-          const selected = window.rows[0]
-          if (!selected || !rows[0]) return undefined
-          const route = await auditInsights.route(tx, s, auditId, network?.route(selected.ordinal) ?? [])
-          const prior = []
-          let expiresAt = run.expiresAt
-          for (const old of priorRuns(
-            run,
-            await auditQueries.runIndex(tx, s, undefined, run.summary.coverage),
-          )) {
-            const earlier = await auditInsights.inventory(tx, s, old.summary.auditId, query)
-            if (!earlier) continue
-            const previous = earlier.rows[0]
-            prior.push({ run: old.summary, page: previous ? project(previous, null) : null })
-            expiresAt = Math.min(expiresAt, old.expiresAt)
-          }
-          return { ...base, expiresAt, part: query.part, page: rows[0], route, prior }
-        }
-        return { ...base, part: query.part, total: window.total, stats: window.stats, rows }
-      }
+      case 'inventory':
+        return inventory(query)
     }
   })
   // Do not return an old projection after the site was reassigned or compacted

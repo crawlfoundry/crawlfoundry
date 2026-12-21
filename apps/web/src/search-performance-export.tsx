@@ -15,7 +15,6 @@ import { toSearchRow } from './search-performance-detail.tsx'
 
 export function SearchExport({
   data,
-  sample,
   source,
   saved,
   group,
@@ -26,7 +25,6 @@ export function SearchExport({
   serverLimited,
 }: {
   data: GoogleReport
-  sample: boolean
   source: Connection | undefined
   saved: SavedPeriod | undefined
   group: Group
@@ -49,9 +47,12 @@ export function SearchExport({
     const headers = searchMetrics.map((key) => t(metrics[key]) + (key === 'ctr' ? ' (%)' : ''))
     const dates = [t('gpFrom'), t('gpTo')]
     const subset = serverQuery
-      ? data.partial || !!serverLimited || group === 'queryPage' || (unfiltered ?? exportList.length) !== exportList.length
+      ? data.partial ||
+        !!serverLimited ||
+        group === 'queryPage' ||
+        (unfiltered ?? exportList.length) !== exportList.length
       : data.partial || group === 'queryPage' || data.groups[group]?.length !== exportList.length
-    const name = (sample ? 'example-' : '') + 'search-console-' + group + '-' + current.to
+    const name = 'search-console-' + group + '-' + current.to
     exportRows(name, [
       [
         ...(group === 'queryPage' ? [t('msQueryOne'), t('msPageOne')] : [field]),
@@ -62,28 +63,30 @@ export function SearchExport({
         t('gpScope'),
       ],
       ...exportList.map((row) => [
-        ...(group === 'queryPage' ? [row.query ?? null, row.page ?? null] : [row.page ?? row.query ?? row.id]),
+        ...(group === 'queryPage'
+          ? [row.query ?? null, row.page ?? null]
+          : [row.page ?? row.query ?? row.id]),
         current.from,
         current.to,
         ...searchMetrics.map((key) => row[key]),
         prior?.from ?? null,
         prior?.to ?? null,
         ...searchMetrics.map((key) => row.prior?.[key] ?? null),
-        t(sample ? 'msExampleSite' : 'msSearch'),
+        t('msSearch'),
         t(subset ? 'gpSelection' : 'gpReport'),
       ]),
     ])
   }
   async function download() {
     if (controller.current || feed.getSnapshot().generation !== generation || !rows.length) return
-    if (sample && !source) return save()
-    if (sample || !source || !site.modules?.includes('googleSearch')) return
+    if (!source || !site.modules?.includes('googleSearch')) return
     const request = new AbortController()
     controller.current = request
     setBusy(true)
     setChanged(false)
     fail(undefined)
     try {
+      const stale = () => request.signal.aborted || feed.getSnapshot().generation !== generation
       if (serverQuery) {
         const current = await client.source('googleSearch', request.signal)
         const sourceOk =
@@ -91,7 +94,7 @@ export function SearchExport({
           current.source?.provider === 'gsc' &&
           current.source.id === source.id &&
           current.source.target === source.target
-        if (request.signal.aborted || feed.getSnapshot().generation !== generation) return
+        if (stale()) return
         if (!sourceOk) {
           setChanged(true)
           return
@@ -105,7 +108,7 @@ export function SearchExport({
             { ...serverQuery, page: p, pageSize: 1000 },
             request.signal,
           )
-          if (request.signal.aborted || feed.getSnapshot().generation !== generation) return
+          if (stale()) return
           if (batch.source === 'none') {
             valid = false
             break
@@ -140,7 +143,7 @@ export function SearchExport({
         const current = await client.source('googleSearch', request.signal)
         valid = sameSearchReport(current, site.workspaceId, source)
       }
-      if (request.signal.aborted || feed.getSnapshot().generation !== generation) return
+      if (stale()) return
       if (valid) save()
       else setChanged(true)
     } catch (reason) {
@@ -158,8 +161,8 @@ export function SearchExport({
         variant="ghost"
         icon={busy ? 'loading' : 'download'}
         className="count"
-        title={sample ? t('msSampleDownload') : t('msExport')}
-        disabled={!rows.length || busy || (!sample && !source)}
+        title={t('msExport')}
+        disabled={!rows.length || busy || !source}
         onClick={() => {
           download().catch((reason: unknown) => fail(reason))
         }}

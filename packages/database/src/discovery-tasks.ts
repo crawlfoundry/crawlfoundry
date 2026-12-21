@@ -1,0 +1,329 @@
+import { sql } from 'drizzle-orm'
+import { fromDrizzle } from 'pg-boss'
+import { z } from 'zod'
+import { type Database, type Tx } from './connection.ts'
+import type { Scope } from './access.ts'
+import { discoveryQueue } from './queue.ts'
+import { DiscoveryIssue } from '@crawlfoundry/contracts/keyword-discovery'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
+
+export const TaskRow = z.object({
+  id: z.uuid(),
+  run_id: z.uuid(),
+  kind: z.enum(['collect', 'metrics', 'related', 'competitor', 'fanout']),
+  state: z.enum([
+    'quoted',
+    'queued',
+    'running',
+    'completed',
+    'partial',
+    'failed',
+    'unresolved',
+    'expired',
+    'cancelled',
+  ]),
+  plan: z.record(z.string(), z.unknown()),
+  progress: z.record(z.string(), z.unknown()),
+  maximum_cents: z.coerce.number().int(),
+  charged_cents: z.coerce.number().int().nullable(),
+  held_cents: z.coerce.number().int(),
+  held_until: z.coerce.number().nullable(),
+  found: z.coerce.number().int(),
+  created_at: z.coerce.number(),
+  expires_at: z.coerce.number().nullable(),
+  accepted_at: z.coerce.number().nullable(),
+  finished_at: z.coerce.number().nullable(),
+  issue: DiscoveryIssue.nullable(),
+  // A queued or running task its starter or a manager may stop (paid_cancel.sql).
+  can_cancel: z.boolean(),
+})
+export type TaskRow = z.infer<typeof TaskRow>
+export async function discoveryEpoch(tx: Tx, binding: object, domainRows: number) {
+  const result = await tx.execute(sql`SELECT app.config('epoch') AS epoch
+    WHERE data.discovery_profile(${JSON.stringify(binding)}::jsonb,${domainRows})`)
+  return z.uuid().safeParse(result.rows[0]?.epoch).data
+}
+const taskColumns = sql`id,run_id,kind,state,plan,progress,maximum_cents,charged_cents,held_cents,held_until,found,
+  created_at,expires_at,accepted_at,finished_at,issue,
+  coalesce(state IN ('queued','running') AND kind<>'collect'
+    AND (actor=app.config('actor') OR app.cancel_manager(organization_id)),false) AS can_cancel`
+export async function insertTask(
+  tx: Tx,
+  s: Scope,
+  task: {
+    id: string
+    run: string
+    kind: TaskRow['kind']
+    plan: object
+    maximumCents: number
+    expiresAt: number | null
+  },
+  now: number,
+) {
+  await tx.execute(sql`INSERT INTO data.discovery_task
+    (id,workspace_id,organization_id,customer_id,run_id,kind,state,plan,maximum_cents,actor,created_at,expires_at)
+    VALUES(${task.id},${s.site},${s.org},${s.customer},${task.run},${task.kind},
+      ${task.kind === 'collect' ? 'queued' : 'quoted'},${JSON.stringify(task.plan)}::jsonb,${task.maximumCents},
+      ${s.actor},${now},${task.expiresAt})`)
+}
+export async function tasks(tx: Tx, site: string, run: string) {
+  const result = await tx.execute(sql`SELECT ${taskColumns} FROM data.discovery_task
+    WHERE workspace_id=${site} AND run_id=${run} ORDER BY created_at DESC LIMIT 100`)
+  return z.array(TaskRow).parse(result.rows)
+}
+export async function task(tx: Tx, site: string, id: string) {
+  const result = await tx.execute(
+    sql`SELECT ${taskColumns} FROM data.discovery_task WHERE workspace_id=${site} AND id=${id}`,
+  )
+  return result.rows[0] ? TaskRow.parse(result.rows[0]) : undefined
+}
+export async function busy(tx: Tx, site: string, run: string) {
+  const result = await tx.execute(sql`SELECT EXISTS(SELECT FROM data.discovery_task
+    WHERE workspace_id=${site} AND run_id=${run} AND state IN ('queued','running')) AS busy`)
+  return result.rows[0]?.busy === true
+}
+// The runs among ids with queued or running work.
+export async function busyRuns(tx: Tx, site: string, runs: readonly string[]) {
+  const result = await tx.execute(sql`SELECT DISTINCT run_id FROM data.discovery_task
+    WHERE workspace_id=${site} AND run_id=ANY(${sql.param([...runs])}::uuid[]) AND state IN ('queued','running')`)
+  return z
+    .array(z.object({ run_id: z.string() }))
+    .parse(result.rows)
+    .map((r) => r.run_id)
+}
+export async function admit(
+  tx: Tx,
+  s: Scope,
+  id: string,
+  idem: string,
+  maximumCents: number,
+  priceVersion: number,
+) {
+  const result = await tx.execute(
+    sql`SELECT data.admit_discovery(${s.site},${id},${idem},${maximumCents},${priceVersion}) AS value`,
+  )
+  return z
+    .enum(['ok', 'replay', 'conflict', 'expired', 'limit', 'channel', 'not_found'])
+    .parse(result.rows[0]?.value)
+}
+// Registered money limits of the person in this workspace with their use.
+export async function limits(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT data.discovery_limits(${s.site}) AS value`)
+  return z
+    .array(
+      z.object({
+        scope: z.enum(['installation', 'person', 'organization', 'customer', 'workspace', 'host']),
+        period: z.enum(['daily', 'monthly', 'lifetime']),
+        maximumCents: z.coerce.number().int(),
+        usedCents: z.coerce.number().int(),
+        canRaise: z.boolean().default(false),
+        resetsAt: z.coerce.number().nullable().default(null),
+      }),
+    )
+    .parse(result.rows[0]?.value ?? [])
+}
+export async function takeUsage(tx: Tx, s: Scope, perMinute: number, purpose: 'live' | 'quote') {
+  const result = await tx.execute(
+    sql`SELECT data.take_discovery_usage(${s.site},${perMinute},${purpose}) AS value`,
+  )
+  return result.rows[0]?.value === true
+}
+// Installation-wide pace of Google suggestions: the wait in milliseconds, or
+// null when it would exceed the patience.
+export async function takeSlot(tx: Tx, gap: number, patience: number) {
+  const result = await tx.execute(sql`SELECT app.take_autocomplete_slot(${gap},${patience}) AS wait`)
+  const wait = z.coerce.number().int().parse(result.rows[0]?.wait)
+  return wait < 0 ? null : wait
+}
+
+const Cell = z.object({
+  order_id: z.uuid(),
+  prompt: z.string(),
+  seed: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  state: z.enum(['ok', 'stated', 'no_search', 'not_exposed', 'failed']),
+  queries: z.array(z.string()),
+})
+export async function fanoutCells(tx: Tx, site: string, run: string) {
+  const result = await tx.execute(sql`SELECT order_id,prompt,seed,provider,model,state,queries
+    FROM data.discovery_fanout WHERE workspace_id=${site} AND run_id=${run} ORDER BY created_at,prompt,provider,model LIMIT 4000`)
+  return z.array(Cell).parse(result.rows)
+}
+
+// Installation-wide autocomplete cache, keyed by a hash only.
+export async function cached(tx: Tx, key: string, since: number) {
+  const result = await tx.execute(
+    sql`SELECT suggestions FROM app.autocomplete_cache WHERE key=${key} AND fetched_at>=${since}`,
+  )
+  const value = result.rows[0]?.suggestions
+  return value === undefined ? undefined : z.array(z.string()).parse(value)
+}
+export async function cache(tx: Tx, key: string, suggestions: readonly string[], now: number) {
+  await tx.execute(sql`INSERT INTO app.autocomplete_cache(key,suggestions,fetched_at)
+    VALUES(${key},${JSON.stringify(suggestions.slice(0, 100))}::jsonb,${now})
+    ON CONFLICT (key) DO UPDATE SET suggestions=excluded.suggestions,fetched_at=excluded.fetched_at`)
+}
+export async function pruneCache(tx: Tx, before: number) {
+  await tx.execute(sql`DELETE FROM app.autocomplete_cache WHERE key IN (SELECT key FROM app.autocomplete_cache
+    WHERE fetched_at<${before} ORDER BY fetched_at LIMIT 1000)`)
+}
+
+// Worker side. A lease binds the transaction to one task and its workspace.
+const Send = z.object({
+  step: z.int(),
+  part: z.int(),
+  state: z.enum(['sent', 'answered']),
+})
+export const Claimed = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  organizationId: z.uuid(),
+  customerId: z.uuid(),
+  runId: z.uuid(),
+  kind: TaskRow.shape.kind,
+  plan: z.record(z.string(), z.unknown()),
+  progress: z.record(z.string(), z.unknown()),
+  attempts: z.int(),
+  generation: z.int(),
+  maximumCents: z.int(),
+  found: z.int(),
+  sends: z.array(Send),
+})
+export type Claimed = z.infer<typeof Claimed>
+export async function claim(tx: Tx, lease: string, wanted: string | null) {
+  const result = await tx.execute(
+    sql`SELECT data.claim_discovery_task(${lease},${wanted}::uuid) AS value`,
+  )
+  const value = result.rows[0]?.value
+  if (value == null) return null
+  const skipped = z.object({ skipped: z.uuid() }).safeParse(value)
+  return skipped.success ? ('skipped' as const) : Claimed.parse(value)
+}
+export async function bindLease(tx: Tx, id: string, lease: string) {
+  await tx.execute(
+    sql`SELECT set_config('cf.discovery_task',${id},true),set_config('cf.discovery_lease',${lease},true)`,
+  )
+  // Holds the task row until the commit, so a cancellation waits for this work (paid_cancel.sql).
+  const result = await tx.execute(sql`SELECT data.hold_discovery_lease() AS site`)
+  return typeof result.rows[0]?.site === 'string'
+}
+export async function beat(tx: Tx, id: string, lease: string, progress: object, found: number) {
+  const result = await tx.execute(
+    sql`SELECT data.discovery_beat(${id},${lease},${JSON.stringify(progress)}::jsonb,${found}) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+// Durable intent of one paid request, committed before it leaves.
+export async function intent(
+  tx: Tx,
+  id: string,
+  lease: string,
+  step: number,
+  part: number,
+  maximumEur: string,
+) {
+  const result = await tx.execute(
+    sql`SELECT data.discovery_intent(${id},${lease},${step},${part},${maximumEur}::numeric) AS value`,
+  )
+  return z.enum(['ok', 'sent', 'lost', 'revoked']).parse(result.rows[0]?.value)
+}
+export async function labsPermission(
+  tx: Tx,
+  id: string,
+  lease: string,
+  step: number,
+  binding: object,
+  request: object,
+  maximumUsd: string,
+  dispatch: boolean,
+) {
+  const result = await tx.execute(sql`SELECT data.discovery_labs(${id},${lease},${step},
+    ${JSON.stringify(binding)}::jsonb,${JSON.stringify(request)}::jsonb,
+    ${maximumUsd}::numeric,${dispatch}) AS value`)
+  return z.enum(['ok', 'sent', 'lost', 'revoked']).parse(result.rows[0]?.value)
+}
+export async function answer(
+  tx: Tx,
+  id: string,
+  lease: string,
+  step: number,
+  part: number,
+  costEur: string | null,
+  receipt?: ProviderReceipt,
+) {
+  if (costEur === null && !receipt) return false
+  const result = await tx.execute(
+    receipt
+      ? sql`SELECT data.discovery_receipt(${id},${lease},${step},${part},${costEur}::numeric,${JSON.stringify(receipt)}::jsonb) AS ok`
+      : sql`SELECT data.discovery_answer(${id},${lease},${step},${part},${costEur}::numeric) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+const Closed = z.object({
+  state: z.enum(['completed', 'partial', 'failed', 'unresolved']),
+  chargedCents: z.int().nullable(),
+  heldCents: z.int(),
+})
+export async function finish(
+  tx: Tx,
+  id: string,
+  lease: string,
+  outcome: {
+    state: 'completed' | 'partial' | 'failed'
+    found: number
+    issue: TaskRow['issue']
+    progress: object
+  },
+) {
+  const result = await tx.execute(sql`SELECT data.finish_discovery(${id},${lease},${outcome.state},
+    ${outcome.found},${outcome.issue},${JSON.stringify(outcome.progress)}::jsonb) AS value`)
+  const value = result.rows[0]?.value
+  return value == null ? null : Closed.parse(value)
+}
+export async function sweep(tx: Tx) {
+  const result = await tx.execute(sql`SELECT data.sweep_discovery() AS value`)
+  return z.object({ expired: z.int(), removed: z.int(), released: z.int() }).parse(result.rows[0]?.value)
+}
+export async function insertFanout(
+  tx: Tx,
+  site: string,
+  run: string,
+  order: string,
+  cell: {
+    prompt: string
+    seed: string
+    provider: string
+    model: string
+    state: string
+    queries: string[]
+    language: string
+  },
+  now: number,
+) {
+  await tx.execute(sql`INSERT INTO data.discovery_fanout
+    (order_id,run_id,workspace_id,prompt,seed,provider,model,state,queries,language,created_at)
+    VALUES(${order},${run},${site},${cell.prompt},${cell.seed},${cell.provider},${cell.model},${cell.state},
+      ${JSON.stringify(cell.queries)}::jsonb,${cell.language},${now}) ON CONFLICT DO NOTHING`)
+}
+
+// Wake-up of the worker for one task, recorded in the caller's transaction.
+export const Delivery = z.strictObject({
+  v: z.literal(1),
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  organizationId: z.uuid(),
+})
+export type Delivery = z.infer<typeof Delivery>
+export async function enqueue(
+  tx: Tx,
+  queue: Database['queue'],
+  task: { id: string; workspaceId: string; organizationId: string },
+) {
+  const message = Delivery.parse({ v: 1, ...task })
+  const queued = await queue.send(discoveryQueue, message, {
+    id: message.id,
+    db: fromDrizzle(tx, sql),
+  })
+  if (queued !== message.id) throw new Error('Discovery delivery was not recorded')
+}

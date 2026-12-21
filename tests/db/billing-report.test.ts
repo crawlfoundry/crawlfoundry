@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { organizationService, startAudit } from '@crawlfoundry/core'
-import { complete, prepare } from '@crawlfoundry/core/worker'
-import { organizations, readFunds, work, monthlyUsage } from '@crawlfoundry/database'
+import { organizations, readFunds, monthlyUsage } from '@crawlfoundry/database'
 import { euro, setup, standard } from '../setup.ts'
+import { completeBillingAudit } from '../billing-audit.ts'
 
 await test('first daily cap binds today’s open holds, serialized edits and subsequent partial charges', async () => {
   await using t = await setup({ price: 100 })
@@ -41,16 +41,7 @@ await test('first daily cap binds today’s open holds, serialized edits and sub
   assert.equal((await daily())?.reserved, 200)
   const worker = await t.worker()
   try {
-    const lease = await work.claim(worker, operationId, Date.now())
-    assert.ok(lease)
-    const step = await prepare(worker, lease, Date.now())
-    assert.ok(step)
-    await complete(worker, lease, Date.now(), {
-      id: randomUUID(),
-      effectId: step.effectId,
-      charge: 80,
-      metrics: { pagesChecked: 3, warningCount: 1, findingCount: 2, coverage: 'complete' },
-    })
+    await completeBillingAudit(worker, operationId, 80)
   } finally {
     await worker.close()
   }

@@ -1,5 +1,6 @@
 import { hc } from 'hono/client'
 import type { Site } from '@crawlfoundry/contracts/access'
+import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import type { BacklinkApi } from '@crawlfoundry/server/backlinks'
 import {
   BacklinkCheckRemoved,
@@ -52,7 +53,10 @@ export function backlinkApi(
     prices: async (domain: string, signal?: AbortSignal) =>
       own(
         await read(
-          route.prices.$post({ param, json: { domain } }, { init: { signal: signal ?? null } }),
+          route.prices.$post(
+            { param, json: { domain } },
+            { headers: { [marketPreviewHeader]: '1' }, init: { signal: signal ?? null } },
+          ),
           BacklinkPrices,
         ),
         domain,

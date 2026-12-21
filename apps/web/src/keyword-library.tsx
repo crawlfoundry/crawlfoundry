@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import {
   Button,
+  EmptyState,
   Field,
+  GhostTable,
   PageHeader,
   Pager,
   Segments,
@@ -9,6 +11,7 @@ import {
   TableFilters,
   usePageFit,
   type FilterValues,
+  type HeaderTabs,
 } from '@crawlfoundry/ui'
 import {
   Intent as IntentSchema,
@@ -71,10 +74,11 @@ export { Intent, MarketInfo, positionText } from './keyword-library-view.tsx'
 const overview: Filter = { page: 1, order: 'volume', desc: true, size: 10 }
 
 export function KeywordLibrary() {
-  const { site } = usePage()
+  const { site, t } = usePage()
   const base = useLibrary(overview)
+  const tabs = useModeTabs()
   return (
-    <ResultPanel query={base}>
+    <ResultPanel query={base} head={<PageHeader title={t('keywordLibrary')} tabs={tabs} />}>
       {(data) => <Contents key={String(site.accessRevision)} base={data} />}
     </ResultPanel>
   )
@@ -87,6 +91,40 @@ type Dialogs =
   | { kind: 'columns' }
   | { kind: 'tags' }
   | { kind: 'list'; list?: KeywordList; start?: ListStart }
+
+function useLibraryNavigate() {
+  const { search, path, go, site } = usePage()
+  return useCallback(
+    (changes: Search) => {
+      const keepsView = Object.keys(changes).every(
+        (key) => key === 'page' || key === 'kbView' || key === 'kbSize',
+      )
+      go(
+        path,
+        { ...search, site: site.workspaceId, ...(keepsView ? {} : { kbView: undefined }), ...changes },
+        true,
+      )
+    },
+    [go, path, search, site.workspaceId],
+  )
+}
+// The view modes need no data, so they stand in the head while the set loads.
+function useModeTabs(): HeaderTabs<'table' | 'board' | 'matrix'> {
+  const { t, search } = usePage()
+  const navigate = useLibraryNavigate()
+  const mode = search.kbMode ?? 'table'
+  return {
+    label: t('klModes'),
+    selected: mode === 'topics' ? 'matrix' : mode,
+    items: [
+      { id: 'table' as const, label: t('klModeTable'), icon: 'rows' as const },
+      { id: 'board' as const, label: t('klModeKanban'), icon: 'grid' as const },
+      { id: 'matrix' as const, label: t('klModeMatrix'), icon: 'chart' as const },
+    ],
+    change: (id: 'table' | 'board' | 'matrix') =>
+      navigate({ kbMode: id === 'table' ? undefined : id, page: undefined }),
+  }
+}
 
 function Contents({ base }: { base: Library }) {
   const { t, locale, site, search, path, go, openSite, filterText, setFilterText, client } = usePage()
@@ -125,19 +163,7 @@ function Contents({ base }: { base: Library }) {
     const timer = window.setTimeout(() => inform(''), 4000)
     return () => window.clearTimeout(timer)
   }, [toast])
-  const navigate = useCallback(
-    (changes: Search) => {
-      const keepsView = Object.keys(changes).every(
-        (key) => key === 'page' || key === 'kbView' || key === 'kbSize',
-      )
-      go(
-        path,
-        { ...search, site: site.workspaceId, ...(keepsView ? {} : { kbView: undefined }), ...changes },
-        true,
-      )
-    },
-    [go, path, search, site.workspaceId],
-  )
+  const navigate = useLibraryNavigate()
   const key = JSON.stringify(scope) + mode
   const chosen = picked.scope === key ? picked : { scope: key, rows: [], all: false, except: [] }
   const none = { scope: key, rows: [], all: false, except: [] }
@@ -208,35 +234,44 @@ function Contents({ base }: { base: Library }) {
       )
     })
   })()
-  const empty = (
-    <div className="kl-empty state empty" role="status">
-      <strong>{t(filtered || filter.list ? 'kwNoResults' : 'klEmptyTitle')}</strong>
-      {!filtered && !filter.list && <span className="sub">{t('klEmptyHint')}</span>}
-      <div className="actions">
-        {filtered ? (
-          <Button onClick={reset}>{t('kwReset')}</Button>
-        ) : (
-          <>
-            <Button icon="search" onClick={() => openSite(site, '/keywords')}>
+  const empty =
+    filtered || filter.list ? (
+      <div className="kl-empty state empty" role="status">
+        <strong>{t('kwNoResults')}</strong>
+        <div className="actions">{filtered && <Button onClick={reset}>{t('kwReset')}</Button>}</div>
+      </div>
+    ) : (
+      <EmptyState
+        state="empty"
+        height={420}
+        backdrop={
+          <GhostTable
+            label={t('klEmptyTitle')}
+            columns={[
+              t('esColKeyword'),
+              t('esColVolume'),
+              t('esColDifficulty'),
+              t('esColPosition'),
+              t('esColUpdated'),
+            ]}
+            rows={9}
+          />
+        }
+        title={t('klEmptyTitle')}
+        note={t('klEmptyHint')}
+        action={
+          canEdit ? (
+            <Button variant="primary" icon="plus" onClick={() => open({ kind: 'add' })}>
+              {t('klAddKeywords')}
+            </Button>
+          ) : (
+            <Button variant="primary" icon="search" onClick={() => openSite(site, '/keywords')}>
               {t('keywordResearch')}
             </Button>
-          </>
-        )}
-      </div>
-    </div>
-  )
-  const volume = readRange(search.kbVolume)
-  const difficulty = readRange(search.kbDifficulty)
-  const values: FilterValues = {
-    ...(search.kbIntent && { intent: { kind: 'choice', values: [search.kbIntent] } }),
-    ...(search.kbTopic && { topic: { kind: 'choice', values: [search.kbTopic] } }),
-    ...(search.kbVolume && {
-      volume: { kind: 'range', from: volume.min ?? null, to: volume.max ?? null },
-    }),
-    ...(search.kbDifficulty && {
-      difficulty: { kind: 'range', from: difficulty.min ?? null, to: difficulty.max ?? null },
-    }),
-  }
+          )
+        }
+      />
+    )
   const table = (rowsShown: KeywordRow[], lib: Library | undefined) => (
     <KeywordTable
       rows={rowsShown}
@@ -294,101 +329,89 @@ function Contents({ base }: { base: Library }) {
       }}
     />
   )
-  let content: ReactNode
-  if (base.total === 0) content = empty
-  else if (mode === 'board')
-    content = (
-      <KeywordBoard
-        filter={{ ...filter, page: 1 }}
-        tags={tags}
-        editable={canEdit}
-        busy={inline.pending}
-        open={browse}
-        move={setStage}
-      />
-    )
-  else if (mode === 'topics')
-    content = (
-      <MatrixView
-        axis="status"
-        changeAxis={() => undefined}
-        filter={scope}
-        example={false}
-        exampleRows={[]}
-        onDrillDown={(topic, _axis, column) =>
-          navigate({
-            kbMode: undefined,
-            page: undefined,
-            kbTopic: topic ?? '~',
-            kbStatus: column ?? undefined,
-          })
-        }
-        empty={empty}
-      />
-    )
-  else if (mode === 'matrix')
-    content = (
-      <ResultPanel query={scatter}>
-        {(plot) => (
-          <OpportunityMatrix
-            data={plot}
-            active={quadrant}
-            pick={(q) => {
-              if (!q || !plot.median)
-                return navigate({ kbVolume: undefined, kbDifficulty: undefined, page: undefined })
-              const r = quadrantRange(q, plot.median)
-              navigate({
-                kbVolume: writeRange(r.volume[0], r.volume[1]),
-                kbDifficulty: writeRange(r.difficulty[0], r.difficulty[1]),
-                page: undefined,
-              })
-            }}
-            light={light}
-            enrich={
-              canEdit &&
-              unmeasured.data &&
-              unmeasured.data.items.length > 0 && (
-                <PricedOrder
-                  status={orders}
-                  rows={unmeasured.data.items}
-                  disabled={inline.pending}
-                  label={t('klEnrichCount', { count: n(unmeasured.data.items.length) })}
-                />
-              )
-            }
-            table={
-              <div className="km-table">
-                <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
-                {total > 10 && <div className="kl-foot">{pager(10)}</div>}
-              </div>
-            }
-          />
-        )}
-      </ResultPanel>
-    )
-  else
-    content = (
+  function renderContent(): ReactNode {
+    if (base.total === 0) return empty
+    if (mode === 'board')
+      return (
+        <KeywordBoard
+          filter={{ ...filter, page: 1 }}
+          tags={tags}
+          editable={canEdit}
+          busy={inline.pending}
+          open={browse}
+          move={setStage}
+        />
+      )
+    if (mode === 'topics')
+      return (
+        <MatrixView
+          axis="status"
+          changeAxis={() => undefined}
+          filter={scope}
+          onDrillDown={(topic, _axis, column) =>
+            navigate({
+              kbMode: undefined,
+              page: undefined,
+              kbTopic: topic ?? '~',
+              kbStatus: column ?? undefined,
+            })
+          }
+          empty={empty}
+        />
+      )
+    if (mode === 'matrix')
+      return (
+        <ResultPanel query={scatter}>
+          {(plot) => (
+            <OpportunityMatrix
+              data={plot}
+              active={quadrant}
+              pick={(q) => {
+                if (!q || !plot.median)
+                  return navigate({ kbVolume: undefined, kbDifficulty: undefined, page: undefined })
+                const r = quadrantRange(q, plot.median)
+                navigate({
+                  kbVolume: writeRange(r.volume[0], r.volume[1]),
+                  kbDifficulty: writeRange(r.difficulty[0], r.difficulty[1]),
+                  page: undefined,
+                })
+              }}
+              light={light}
+              enrich={
+                canEdit &&
+                unmeasured.data &&
+                unmeasured.data.items.length > 0 && (
+                  <PricedOrder
+                    status={orders}
+                    rows={unmeasured.data.items}
+                    disabled={inline.pending}
+                    label={t('klEnrichCount', { count: n(unmeasured.data.items.length) })}
+                  />
+                )
+              }
+              table={
+                <div className="km-table">
+                  <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
+                  {total > 10 && <div className="kl-foot">{pager(10)}</div>}
+                </div>
+              }
+            />
+          )}
+        </ResultPanel>
+      )
+    return (
       <>
         <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
         {total > 0 && <div className="kl-foot">{pager(filter.size ?? fit.rows ?? 25)}</div>}
       </>
     )
-  // One primary action at a time: buying figures wins while the page lacks them.
-  const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table'
-  const activeList = lists.find((l) => l.name === filter.list)
-  const tabs = {
-    label: t('klModes'),
-    selected: mode === 'topics' ? 'matrix' : mode,
-    items: [
-      { id: 'table' as const, label: t('klModeTable'), icon: 'rows' as const },
-      { id: 'board' as const, label: t('klModeKanban'), icon: 'grid' as const },
-      { id: 'matrix' as const, label: t('klModeMatrix'), icon: 'chart' as const },
-    ],
-    change: (id: 'table' | 'board' | 'matrix') =>
-      navigate({ kbMode: id === 'table' ? undefined : id, page: undefined }),
   }
-  return (
-    <div className="kl">
+  const activeList = lists.find((l) => l.name === filter.list)
+  const tabs = useModeTabs()
+  function renderHeader() {
+    // One primary action at a time: buying figures wins while the page lacks them.
+    const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table'
+    return (
       <PageHeader
         title={t('keywordLibrary')}
         tabs={tabs}
@@ -421,7 +444,9 @@ function Contents({ base }: { base: Library }) {
             )}
             {canEdit && (
               <Button
-                {...(enrich || selectedCount ? {} : { variant: 'primary' as const })}
+                {...(enrich || selectedCount || (base.total === 0 && !filtered && !filter.list)
+                  ? {}
+                  : { variant: 'primary' as const })}
                 icon="plus"
                 onClick={() => open({ kind: 'add' })}
               >
@@ -431,8 +456,23 @@ function Contents({ base }: { base: Library }) {
           </>
         }
       />
-      {inline.problem}
-      {views.problem}
+    )
+  }
+
+  function renderLayout() {
+    const volume = readRange(search.kbVolume)
+    const difficulty = readRange(search.kbDifficulty)
+    const values: FilterValues = {
+      ...(search.kbIntent && { intent: { kind: 'choice', values: [search.kbIntent] } }),
+      ...(search.kbTopic && { topic: { kind: 'choice', values: [search.kbTopic] } }),
+      ...(search.kbVolume && {
+        volume: { kind: 'range', from: volume.min ?? null, to: volume.max ?? null },
+      }),
+      ...(search.kbDifficulty && {
+        difficulty: { kind: 'range', from: difficulty.min ?? null, to: difficulty.max ?? null },
+      }),
+    }
+    return (
       <div className="kl-layout" ref={fill}>
         <ListRail
           total={base.total}
@@ -593,7 +633,7 @@ function Contents({ base }: { base: Library }) {
                 format: n,
               }}
             />
-          ) : mode === 'topics' || mode === 'board' ? null : null}
+          ) : null}
           {(mode === 'matrix' || mode === 'topics') && base.total > 0 && (
             <div className="kl-matrix-switch">
               <Segments
@@ -607,10 +647,16 @@ function Contents({ base }: { base: Library }) {
               />
             </div>
           )}
-          {content}
+          {renderContent()}
         </section>
       </div>
-      {selectedCount > 0 && (mode === 'table' || mode === 'matrix') && (
+    )
+  }
+
+  function renderSelection() {
+    return (
+      selectedCount > 0 &&
+      (mode === 'table' || mode === 'matrix') && (
         <SelectionActions
           rows={chosen.rows}
           all={chosen.all}
@@ -634,7 +680,17 @@ function Contents({ base }: { base: Library }) {
             inform(message)
           }}
         />
-      )}
+      )
+    )
+  }
+
+  return (
+    <div className="kl">
+      {renderHeader()}
+      {inline.problem}
+      {views.problem}
+      {renderLayout()}
+      {renderSelection()}
       {toast && (
         <div className="kl-toast" role="status">
           {toast}

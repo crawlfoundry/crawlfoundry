@@ -33,8 +33,18 @@ export type Stored = Pick<ProviderSettingsInput, 'kind' | 'version' | 'settings'
 }
 export function save(db: Database, actor: Principal, s: Stored) {
   return db.write(actor, async (tx) => {
+    // Older clients and the installation dialog omit the visibility search
+    // policy. Keep it on edits. The write checks the same version under lock.
+    let settings = s.settings
+    if (s.version > 0 && 'models' in settings && settings.webSearch === undefined) {
+      const current = (await view(tx)).items.find(
+        (item) => item.kind === s.kind && item.version === s.version,
+      )
+      const webSearch = current?.settings.webSearch
+      if (typeof webSearch === 'boolean') settings = { ...settings, webSearch }
+    }
     const r = await tx.execute(sql`SELECT app.save_provider_setting(${s.kind},${s.version},
-      ${JSON.stringify(s.settings)}::jsonb,${s.sealed},${s.hint}) AS value`)
+      ${JSON.stringify(settings)}::jsonb,${s.sealed},${s.hint}) AS value`)
     const issue = z.enum(['ok', 'conflict', 'secret_required']).parse(r.rows[0]?.value)
     return { issue, settings: await view(tx) }
   })
@@ -63,6 +73,7 @@ export function recordTest(
 
 export const RuntimeRow = z.strictObject({
   kind: ProviderKind,
+  agentReady: z.boolean().optional(),
   version: z.int().positive(),
   settings: z.record(z.string(), z.unknown()),
   sealed: z.string().nullable(),
@@ -96,14 +107,48 @@ export function scopes(db: Database) {
       .map((row) => ({ site: row.workspace_id, org: row.organization_id, customer: row.customer_id })),
   )
 }
-export function reserve(db: Database, kind: string, ref: string, maximumCents: number) {
+export function priceBinding(
+  profile: Pick<RuntimeRow, 'grantId' | 'version'> &
+    Partial<Pick<RuntimeRow, 'priceVersion' | 'validUntil'>>,
+) {
+  const { grantId, version, priceVersion, validUntil } = profile
+  return { grantId, version, priceVersion: priceVersion ?? version, validUntil: validUntil ?? null }
+}
+type PriceBinding = ReturnType<typeof priceBinding>
+export async function available(kind: string, maximumCents: number, binding: PriceBinding, tx: Tx) {
+  const result = await tx.execute(
+    sql`SELECT app.visibility_capacity(${kind},${maximumCents},${JSON.stringify(binding)}::jsonb) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+export function current(
+  db: Database,
+  kind: string,
+  ref: string,
+  maximumCents: number,
+  binding: PriceBinding,
+) {
+  return system(db, async (tx) => {
+    const result = await tx.execute(
+      sql`SELECT app.visibility_current(${kind},${z.uuid().parse(ref)},${maximumCents},${JSON.stringify(binding)}::jsonb) AS ok`,
+    )
+    return result.rows[0]?.ok === true
+  })
+}
+export function reserve(
+  db: Database,
+  kind: string,
+  ref: string,
+  maximumCents: number,
+  binding?: PriceBinding,
+) {
   return system(db, async (tx) =>
     z
       .enum(['ok', 'limit', 'not_configured', 'conflict'])
       .parse(
         (
           await tx.execute(
-            sql`SELECT app.reserve_provider_usage(${kind},${z.uuid().parse(ref)},${maximumCents}) AS value`,
+            sql`SELECT app.reserve_provider_usage(${kind},${z.uuid().parse(ref)},${maximumCents},${JSON.stringify(binding ?? null)}::jsonb) AS value`,
           )
         ).rows[0]?.value,
       ),

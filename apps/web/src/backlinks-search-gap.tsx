@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Button, DataTable, Loading, Notice, Panel, type Column } from '@crawlfoundry/ui'
 import type { Window } from '@crawlfoundry/contracts/analytics'
-import type { LinkInventory } from './backlinks-data.ts'
+import { useLinkExport, type LinkSource } from './backlinks-proof.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import {
   gapCsvRows,
@@ -17,6 +17,7 @@ import {
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { exportRows } from './delimited.ts'
+import { linkChecks } from './market-export-data.ts'
 import { Pages } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
@@ -58,14 +59,23 @@ function useLatestSiteMarketLinks() {
         doc.body.domain !== site.domain
       )
         throw new RequestError('proxy')
-      return doc.body
+      return { list: doc.body, checks: linkChecks(doc) }
     },
     enabled,
   )
 }
 
-function SearchGapTable({ rows, period }: { rows: readonly SearchGapRow[]; period: Window }) {
-  const { t, locale, site, feed, generation } = usePage()
+function SearchGapTable({
+  rows,
+  period,
+  source,
+}: {
+  rows: readonly SearchGapRow[]
+  period: Window
+  source: LinkSource
+}) {
+  const { t, locale, site } = usePage()
+  const output = useLinkExport(source, period)
   const [sort, setSort] = useState<SearchGapSort>(defaultSort)
   const [page, setPage] = useState(1)
   const sorted = useMemo(() => sortSearchGapRows(rows, sort, locale), [rows, sort, locale])
@@ -103,7 +113,7 @@ function SearchGapTable({ rows, period }: { rows: readonly SearchGapRow[]; perio
     },
   ]
   function download() {
-    if (feed.getSnapshot().generation !== generation || !sorted.length) return
+    if (!sorted.length) return
     exportRows(
       `backlinks-search-gap-${site.domain}-${period.from}-${period.to}`,
       gapCsvRows(sorted, period, t),
@@ -127,9 +137,10 @@ function SearchGapTable({ rows, period }: { rows: readonly SearchGapRow[]; perio
           },
         }}
       />
+      {output.problem}
       {sorted.length > 0 && (
         <div className="feature-row split feature-footer bl-footer">
-          <Button icon="download" onClick={download}>
+          <Button icon="download" disabled={output.blocked} onClick={() => output.run(download)}>
             {t('blCsv')}
           </Button>
           <Pages page={current} total={sorted.length} limit={pageSize} change={setPage} />
@@ -198,9 +209,9 @@ export function BacklinksSearchGap() {
     )
   if (queries.some((query) => query.isPending)) return <Loading label={t('loading')} />
 
-  const inventories: LinkInventory[] = []
-  if (linksQuery.data?.body) inventories.push(linksQuery.data.body)
-  if (marketQuery.data) inventories.push(marketQuery.data)
+  const local = linksQuery.data?.body
+  const market = marketQuery.data
+  const source = market ?? (local && { list: local })
   const searchPages = resolveSearchPeriod({
     enabled: googleEnabled,
     state: searchState,
@@ -210,17 +221,18 @@ export function BacklinksSearchGap() {
     periodResult: periodRequest ? periodQuery.data : undefined,
   })
 
-  if (!inventories.length && searchPages.status === 'missing')
+  if (!source && searchPages.status === 'missing')
     return <Notice icon="search" title={t('blGapNoSources')} />
-  if (!inventories.length)
-    return <Notice icon="search" title={t('blGapNoBacklinks', { domain: site.domain })} />
+  if (!source) return <Notice icon="search" title={t('blGapNoBacklinks', { domain: site.domain })} />
   if (searchPages.status === 'missing') return <Notice icon="search" title={t('blGapNoSearch')} />
 
+  const inventories = local && market ? [local, market.list] : [source.list]
   const rows = searchGapRows(searchPages.pages, inventories, site.domain)
   return (
     <SearchGapTable
       key={JSON.stringify([site.workspaceId, search.zeit ?? '30'])}
       rows={rows}
+      source={source}
       period={searchPages.period}
     />
   )

@@ -10,23 +10,6 @@ type PromptRow = Omit<ReturnType<typeof promptResults>, 'question' | 'id'> & {
 }
 type ModelRow = { name: string; mentions: number; total: number; week: number | null; latest?: number }
 
-// Only the five prompts actually shown in the design. These are display rows,
-// never documents, answers, or input for a save operation.
-const examplePrompts: PromptRow[] = (
-  [
-    ['fahrradladen bad tölz', 3, 1, 4],
-    ['bestes e-bike für pendler', 2, 2, 3],
-    ['e-bike akku reparatur kosten', 2, 3, 2],
-    ['gravelbike für einsteiger', 1, 4, 1],
-    ['e-bike leasing anbieter', 0, null, 0],
-  ] as const
-).map(([text, mentions, rank, sources]) => ({ id: text, text, mentions, rank, sources, total: 3 }))
-const exampleModels: ModelRow[] = [
-  { name: 'ChatGPT', mentions: 5, total: 24, week: 1 },
-  { name: 'Gemini', mentions: 3, total: 24, week: 0 },
-  { name: 'Perplexity', mentions: 1, total: 24, week: -1 },
-]
-
 function Delta({ value }: { value: number | null }) {
   const { locale } = usePage()
   if (value === null) return <>–</>
@@ -77,29 +60,12 @@ function Foot({
     </div>
   )
 }
-export function TableTools({
-  count,
-  sample,
-  children,
-}: {
-  count: number
-  sample?: boolean
-  children?: ReactNode
-}) {
+export function TableTools({ count, children }: { count: number; children?: ReactNode }) {
   const { t } = usePage()
   return (
     <div className="toolbar">
       <span className="vis-count">{t('visAll', { count })}</span>
-      {sample ? (
-        <span className="feature-row sub">
-          <span>{t('visPreview')}</span>
-          <Badge icon="eye" tone="blue">
-            {t('msExampleSite')}
-          </Badge>
-        </span>
-      ) : (
-        children
-      )}
+      {children}
     </div>
   )
 }
@@ -109,7 +75,7 @@ export function PromptTable({
   tools,
   footer,
 }: {
-  data?: Visibility
+  data: Visibility
   overview?: boolean
   tools?: ReactNode
   footer?: ReactNode
@@ -117,13 +83,10 @@ export function PromptTable({
   const { t, site, openSite, path } = usePage()
   const [more, setMore] = useState(false)
   const { expanded, toggle } = useDetailRow()
-  const sample = !data
-  const rows: PromptRow[] = data
-    ? data.questions.map((q) => promptResults(q, data.observations))
-    : examplePrompts
-  const total = sample ? 24 : rows.length
+  const rows: PromptRow[] = data.questions.map((q) => promptResults(q, data.observations))
+  const total = rows.length
   const shown = more ? rows : rows.slice(0, 5)
-  const sortable = !sample && !overview && shown.length === rows.length && rows.length > 1
+  const sortable = !overview && shown.length === rows.length && rows.length > 1
   return (
     <Panel
       className="table-panel vis-table vis-prompts"
@@ -142,7 +105,7 @@ export function PromptTable({
         )
       }
     >
-      {!overview && (tools ?? <TableTools count={total} sample={sample} />)}
+      {!overview && (tools ?? <TableTools count={total} />)}
       <DataTable
         caption={t('aiPrompts')}
         rows={shown}
@@ -245,20 +208,19 @@ export function ModelTable({
   choose,
   selected,
 }: {
-  data?: Visibility
+  data: Visibility
   choose?: (name: string) => void
   selected?: string
 }) {
   const { t, locale } = usePage()
   const { expanded, toggle } = useDetailRow()
-  const latest = (row: ModelRow) => (row.latest ? displayDate(row.latest, locale) : t('visSampleTime'))
-  const partial =
-    data && (data.observations.length < data.observationsTotal || data.questions.length < data.total)
-  const rows: ModelRow[] = data ? byAssistant(data.observations) : exampleModels
+  const latest = (row: ModelRow) => (row.latest ? displayDate(row.latest, locale) : '–')
+  const partial = data.observations.length < data.observationsTotal || data.questions.length < data.total
+  const rows: ModelRow[] = byAssistant(data.observations)
   return (
     <Panel className="table-panel vis-table vis-models">
-      <TableTools count={rows.length} sample={!data}>
-        {data && <span className="sub">{t('visByModel')}</span>}
+      <TableTools count={rows.length}>
+        <span className="sub">{t('visByModel')}</span>
       </TableTools>
       <DataTable
         rows={rows}
@@ -281,7 +243,7 @@ export function ModelTable({
             id: 'model',
             title: t('visModelShort'),
             mobile: true,
-            ...(data && { sort: (r: ModelRow) => r.name }),
+            sort: (r: ModelRow) => r.name,
             display: (r) =>
               choose ? (
                 <Button variant="link" aria-pressed={selected === r.name} onClick={() => choose(r.name)}>
@@ -295,7 +257,7 @@ export function ModelTable({
             id: 'hit',
             title: t('visFound'),
             mobile: true,
-            ...(data && { sort: (r: ModelRow) => r.mentions / r.total }),
+            sort: (r: ModelRow) => r.mentions / r.total,
             display: (r) => (
               <div className="vis-hit">
                 {r.mentions + ' ' + t('visDenominator', { total: r.total })}
@@ -306,14 +268,14 @@ export function ModelTable({
           {
             id: 'week',
             title: t('visWeek'),
-            ...(data && !partial && { sort: (r: ModelRow) => r.week ?? -Infinity }),
+            ...(!partial && { sort: (r: ModelRow) => r.week ?? -Infinity }),
             display: (r) => <Delta value={partial ? null : r.week} />,
           },
           {
             id: 'date',
             title: t('visWhen'),
             numeric: true,
-            ...(data && { sort: (r: ModelRow) => r.latest ?? 0 }),
+            sort: (r: ModelRow) => r.latest ?? 0,
             display: latest,
           },
         ]}
@@ -324,21 +286,13 @@ export function ModelTable({
   )
 }
 
-export function VisibilityOverview({ data }: { data?: Visibility }) {
+export function VisibilityOverview({ data }: { data: Visibility }) {
   const { t } = usePage()
-  const sample = !data
-  const models: ModelRow[] = data ? byAssistant(data.observations).slice(0, 3) : exampleModels
-  const partial =
-    data && (data.observations.length < data.observationsTotal || data.questions.length < data.total)
-  const { count, total, week } = data
-    ? promptCounts(data.observations)
-    : { count: 9, total: 24, week: 1 }
-  const trend = data ? dailyMentions(data.observations, 'prompts') : []
-  const series = sample
-    ? [55, 54, 53, 53, 57, 59, 67, 68, 67, 61, 59, 56]
-    : trend.every((d) => d.value !== null)
-      ? trend.flatMap((d) => d.value ?? [])
-      : []
+  const models: ModelRow[] = byAssistant(data.observations).slice(0, 3)
+  const partial = data.observations.length < data.observationsTotal || data.questions.length < data.total
+  const { count, total, week } = promptCounts(data.observations)
+  const trend = dailyMentions(data.observations, 'prompts')
+  const series = trend.every((d) => d.value !== null) ? trend.flatMap((d) => d.value ?? []) : []
   const items = [
     {
       name: t('visFound'),
@@ -360,14 +314,7 @@ export function VisibilityOverview({ data }: { data?: Visibility }) {
           <div className="vis-metric" key={i}>
             <div className="monitor-name">
               <bdi>{item.name}</bdi>
-              {!i &&
-                (sample ? (
-                  <Badge tone="blue" icon="eye">
-                    {t('msExampleSite')}
-                  </Badge>
-                ) : (
-                  <small>{t('visTracker')}</small>
-                ))}
+              {!i && <small>{t('visTracker')}</small>}
             </div>
             <div className="monitor-value">
               <strong className="figure">{item.value}</strong>
@@ -382,7 +329,7 @@ export function VisibilityOverview({ data }: { data?: Visibility }) {
           </div>
         ))}
       </div>
-      <PromptTable {...(data ? { data } : {})} overview />
+      <PromptTable data={data} overview />
     </>
   )
 }

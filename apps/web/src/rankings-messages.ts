@@ -33,16 +33,11 @@ export const rankingsMessages = {
   ],
   rkRunning: ['Messung läuft · {done} von {total}', 'Measuring · {done} of {total}'],
   rkSetup: ['Marktdaten einrichten', 'Set up market data'],
-  rkNoMarket: ['Marktdaten sind nicht eingerichtet', 'Market data is not set up'],
   rkNoMarketText: [
     '{count, plural, one {Ein Keyword ist vorgemerkt.} other {# Keywords sind vorgemerkt.}} Positionen, Verlauf und Suchvolumen erscheinen nach der ersten Messung.',
     '{count, plural, one {One keyword is waiting.} other {# keywords are waiting.}} Positions, history and search volume appear after the first measurement.',
   ],
   rkEmptyTitle: ['Noch kein Keyword wird beobachtet', 'No keyword is tracked yet'],
-  rkEmptyText: [
-    'Wähle, wofür {domain} gefunden werden soll. Die erste Messung läuft direkt danach.',
-    'Choose what {domain} should be found for. The first measurement runs right after.',
-  ],
 
   rkChartOf: ['{metric} im Zeitverlauf', '{metric} over time'],
   rkVisibility: ['Sichtbarkeit', 'Visibility'],

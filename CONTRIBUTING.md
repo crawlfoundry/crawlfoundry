@@ -15,7 +15,7 @@ Follow [the setup guide](README.md) first. Use the repository root and the pinne
 
 ## Add a field to an audit
 
-1. Edit [the schema](packages/database/src/schema.ts). Run `pnpm --filter @crawlfoundry/database generate --name describe_change`. Review the SQL and register the file in order in [the migration runner](packages/database/src/migrate.ts). Keep old files immutable.
+1. Edit [the audit schema](packages/database/src/audit-schema.ts). Run `pnpm --filter @crawlfoundry/database generate --name describe_change`. Review the SQL and append each new file once to [the migration list](packages/database/src/history.ts). Keep numbered files in Drizzle journal order. Leave existing migrations and their positions unchanged.
 2. Follow `warningCount` in [the projection](packages/database/src/audit.ts) and [the contract](packages/contracts/src/audit.ts). Validate the use case, REST output and MCP tool schema. Prove that a private neighbor never crosses those boundaries.
 3. Render the field in [the web app](apps/web/src/audit.tsx). Update the English and German messages together. Test missing values, access denial and a delayed response.
 4. Run the commands above. Include the user impact, tests and remaining gaps with a change. Obtain explicit review for access, charging, migration or public contract changes. Do not send private logs or third-party data.

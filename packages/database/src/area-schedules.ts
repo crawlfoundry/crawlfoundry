@@ -5,11 +5,16 @@ import {
   AreaScheduleResult,
   type AreaScheduleCommand,
   type AreaScheduleId,
+  type Coordinate,
 } from '@crawlfoundry/contracts/documents'
 import type { Scope } from './access.ts'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import type { Tx } from './connection.ts'
 
 export type VerifiedAreaPricing = {
+  offerStamp: string
+  rates: RateCard
+  points: Coordinate[]
   priceVersion: number
   maximumCents: number
   totalCents: number
@@ -19,6 +24,14 @@ export type VerifiedAreaPricing = {
   validUntil: number
   channel: 'cloud' | 'connect' | 'selfhost'
   simulated: boolean
+}
+
+export async function offer(tx: Tx, s: Scope, stamp: string, expiresAt: number) {
+  const result = await tx.execute(
+    sql`SELECT jobs.quote_area_schedule(${s.site},${stamp},${expiresAt}) AS id`,
+  )
+  const id = result.rows[0]?.id
+  return typeof id === 'string' ? id : undefined
 }
 
 export async function list(tx: Tx, s: Scope, page: number) {
@@ -37,8 +50,11 @@ export async function change(
   command: AreaScheduleCommand,
   pricing: VerifiedAreaPricing | null,
 ) {
+  const verified = pricing
+    ? sql`jsonb_set(${JSON.stringify(pricing)}::jsonb,'{rates}',jobs.area_rates(${JSON.stringify(pricing.rates)}::jsonb))`
+    : null
   const result = await tx.execute(
-    sql`SELECT jobs.change_area_schedule(${s.site},${JSON.stringify(command)}::jsonb,${pricing ? JSON.stringify(pricing) : null}::jsonb) AS value`,
+    sql`SELECT jobs.change_area_schedule(${s.site},${JSON.stringify(command)}::jsonb,${verified}) AS value`,
   )
   const value = result.rows[0]?.value
   if (

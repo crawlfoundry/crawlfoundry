@@ -102,8 +102,10 @@ await test('rankings, competitor and backlink sections include aggregates only a
       'Older inventory',
     ),
   )
-  await page.goto(site.origin + '/#/berichte?site=' + site.fixture.a + '&entry=new')
+  await page.goto(site.origin + '/#/berichte?site=' + site.fixture.a)
+  await click('Entwurf erstellen')
   const main = page.getByRole('main')
+  await main.getByRole('combobox', { name: 'Design', exact: true }).selectOption('cards')
   const article = main.getByRole('article')
   await article.getByText('Gemeinsame Keywords', { exact: true }).waitFor()
   await article.getByText('Verweisende Domains', { exact: true }).waitFor()

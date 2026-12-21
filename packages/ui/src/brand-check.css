@@ -6,41 +6,24 @@
 .brand-check .vis-explorer .actions > .sub {
   font-size: 13px;
 }
-.brand-check .bc-examples.data-columns {
+.brand-check .bc-ideas.data-columns {
   align-items: stretch;
 }
-.brand-check .bc-examples .panel-title,
+.brand-check .bc-ideas .panel-title,
 .brand-check .bc-report .panel-title {
   padding-inline: 20px;
   min-height: 53px;
   padding-block: 12px;
 }
-.brand-check .bc-examples .feature-list .btn.row {
+.brand-check .bc-ideas .feature-list .btn.row {
   line-height: 1.35;
   min-height: 61px;
 }
-.brand-check .bc-examples .feature-list .btn.row:last-child {
+.brand-check .bc-ideas .feature-list .btn.row:last-child {
   border-radius: 0 0 var(--radius) var(--radius);
 }
-.bc-examples.data-columns > .panel {
+.bc-ideas.data-columns > .panel {
   justify-content: flex-start;
-}
-.bc-preview {
-  padding: 24px;
-  font-variant-numeric: tabular-nums;
-}
-.bc-preview > div {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  line-height: 1.45;
-}
-.bc-preview strong {
-  font-weight: 700;
-}
-.bc-preview .sub {
-  font-size: 14px;
-  margin: 8px 4px 0;
 }
 .brand-check meter {
   appearance: none;
@@ -70,9 +53,6 @@
   min-width: 0;
   display: grid;
   gap: 18px;
-}
-.bc-selection .bc-preview {
-  padding: 0;
 }
 .bc-selection .select {
   max-width: min(100%, 520px);
@@ -155,7 +135,7 @@
   }
 }
 @container (max-width:430px) {
-  .brand-check .bc-examples .panel-title,
+  .brand-check .bc-ideas .panel-title,
   .brand-check .bc-report .panel-title {
     padding-inline: 18px;
   }

@@ -195,175 +195,157 @@ export function KeywordTable({
   const month = (iso: string) =>
     new Date(iso).toLocaleDateString(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
   const date = (ms: number) => new Date(ms).toLocaleDateString(locale, { timeZone: 'UTC' })
-  function cell(row: KeywordRow, column: LibraryColumn): ReactNode {
-    const m = row.metrics?.value
-    switch (column) {
-      case 'intent':
-        return m?.intent ? (
-          <span className={'kt-intent look-' + intentTone[m.intent]}>
-            <i />
-            {t(intentKey[m.intent])}
-          </span>
-        ) : (
-          dash
-        )
-      case 'volume':
-        return m?.volume == null ? dash : n(m.volume)
-      case 'change':
-        return <Delta value={m ? monthChange(m.trend) : null} />
-      case 'trend': {
-        const points = (m?.trend ?? []).slice(-12)
-        const first = points[0]
-        const last = points.at(-1)
-        const volumes = points.map((p) => p.volume)
-        return (
-          <Spark
-            values={volumes}
-            names={points.map((p) => month(p.month) + ' · ' + n(p.volume))}
-            label={
-              first && last
-                ? t('klTrendLabel', {
-                    from: month(first.month),
-                    to: month(last.month),
-                    volume: n(last.volume),
-                    min: n(Math.min(...volumes)),
-                    max: n(Math.max(...volumes)),
-                  })
-                : ''
-            }
+  function pageUrl(url?: string | null) {
+    return url ? (
+      <span className="kt-url" title={url}>
+        {new URL(url).pathname}
+      </span>
+    ) : (
+      dash
+    )
+  }
+  const numberCell = (value: number | null | undefined) => (value == null ? dash : n(value))
+  const cells: Record<LibraryColumn, (row: KeywordRow) => ReactNode> = {
+    intent: (row) => {
+      const m = row.metrics?.value
+      return m?.intent ? (
+        <span className={'kt-intent look-' + intentTone[m.intent]}>
+          <i />
+          {t(intentKey[m.intent])}
+        </span>
+      ) : (
+        dash
+      )
+    },
+    volume: (row) => numberCell(row.metrics?.value.volume),
+    change: (row) => <Delta value={row.metrics ? monthChange(row.metrics.value.trend) : null} />,
+    trend: (row) => {
+      const points = (row.metrics?.value.trend ?? []).slice(-12)
+      const first = points[0]
+      const last = points.at(-1)
+      const volumes = points.map((p) => p.volume)
+      return (
+        <Spark
+          values={volumes}
+          names={points.map((p) => month(p.month) + ' · ' + n(p.volume))}
+          label={
+            first && last
+              ? t('klTrendLabel', {
+                  from: month(first.month),
+                  to: month(last.month),
+                  volume: n(last.volume),
+                  min: n(Math.min(...volumes)),
+                  max: n(Math.max(...volumes)),
+                })
+              : ''
+          }
+        />
+      )
+    },
+    difficulty: (row) => <DifficultyBar value={row.metrics?.value.difficulty} />,
+    cpc: (row) => (row.metrics?.value.cpc ? currency(row.metrics.value.cpc, locale) : dash),
+    competition: (row) => numberCell(row.metrics?.value.competition),
+    potential: (row) => {
+      const clicks = estimateClicks(row.metrics?.value.volume, 1)
+      return clicks === null ? dash : n(clicks)
+    },
+    position: (row) => {
+      const organic = row.position?.organic ?? null
+      const change = rankChange(row)
+      if (organic === null) return dash
+      return (
+        <span className="kt-pos">
+          <b>{organic}</b>
+          {change === 'new' ? (
+            <span className="kt-move up">{t('klNew')}</span>
+          ) : change ? (
+            <span className={'kt-move ' + (change > 0 ? 'up' : 'down')}>
+              {change > 0 ? '▲' : '▼'}
+              {Math.abs(change)}
+            </span>
+          ) : null}
+        </span>
+      )
+    },
+    movement: (row) => {
+      const change = rankChange(row)
+      return change === null ? dash : change === 'new' ? t('klNew') : <Delta value={change} />
+    },
+    ranks: () => dash,
+    url: (row) => pageUrl(row.position?.url),
+    status: (row) => {
+      const stage = row.status ?? 'backlog'
+      return editable ? (
+        <span className={'kt-stage look-' + stages.tone(stage)}>
+          <i />
+          <Select
+            label={t('klStageOf', { phrase: row.phrase })}
+            value={stage}
+            disabled={busy}
+            options={stages.options}
+            change={(next) => setStage(row, next)}
           />
-        )
-      }
-      case 'difficulty':
-        return <DifficultyBar value={m?.difficulty} />
-      case 'cpc':
-        return m?.cpc ? currency(m.cpc, locale) : dash
-      case 'competition':
-        return m?.competition == null ? dash : n(m.competition)
-      case 'potential': {
-        const clicks = estimateClicks(m?.volume, 1)
-        return clicks === null ? dash : n(clicks)
-      }
-      case 'position': {
-        const organic = row.position?.organic ?? null
-        const change = rankChange(row)
-        if (organic === null) return dash
-        return (
-          <span className="kt-pos">
-            <b>{organic}</b>
-            {change === 'new' ? (
-              <span className="kt-move up">{t('klNew')}</span>
-            ) : change ? (
-              <span className={'kt-move ' + (change > 0 ? 'up' : 'down')}>
-                {change > 0 ? '▲' : '▼'}
-                {Math.abs(change)}
-              </span>
-            ) : null}
-          </span>
-        )
-      }
-      case 'movement': {
-        const change = rankChange(row)
-        return change === null ? dash : change === 'new' ? t('klNew') : <Delta value={change} />
-      }
-      case 'ranks':
-        return dash
-      case 'url':
-        return row.position?.url ? (
-          <span className="kt-url" title={row.position.url}>
-            {new URL(row.position.url).pathname}
-          </span>
-        ) : (
-          dash
-        )
-      case 'status': {
-        const stage = row.status ?? 'backlog'
-        return editable ? (
-          <span className={'kt-stage look-' + stages.tone(stage)}>
-            <i />
-            <Select
-              label={t('klStageOf', { phrase: row.phrase })}
-              value={stage}
-              disabled={busy}
-              options={stages.options}
-              change={(next) => setStage(row, next)}
-            />
-          </span>
-        ) : (
-          <span className={'kt-stage look-' + stages.tone(stage)}>
-            <i />
-            {stages.label(stage)}
-          </span>
-        )
-      }
-      case 'tags': {
-        const list = row.tags ?? []
-        if (!list.length) return dash
-        return (
-          <span className="kt-tags">
-            {list.slice(0, 1).map((tag) => (
-              <span key={tag} className={'kt-tag look-' + (color.get(tag) ?? 'slate')}>
-                {tag}
-              </span>
-            ))}
-            {list.length > 1 && (
-              <span className="kt-tag more" title={list.slice(1).join(', ')}>
-                +{list.length - 1}
-              </span>
-            )}
-          </span>
-        )
-      }
-      case 'lists':
-        return row.lists.length ? (
-          <span className="kt-text" title={row.lists.join(', ')}>
-            {row.lists.join(', ')}
-          </span>
-        ) : (
-          dash
-        )
-      case 'topic':
-        return row.topic ? <span className="kt-text">{row.topic}</span> : dash
-      case 'priority':
-        return row.priority
-          ? t(
-              row.priority === 'high'
-                ? 'klPriorityHigh'
-                : row.priority === 'medium'
-                  ? 'klPriorityMedium'
-                  : 'klPriorityLow',
-            )
-          : dash
-      case 'targetPage':
-        return row.targetPage ? (
-          <span className="kt-url" title={row.targetPage}>
-            {new URL(row.targetPage).pathname}
-          </span>
-        ) : (
-          dash
-        )
-      case 'source':
-        return t(originLabel(row.source))
-      case 'quality': {
-        if (!row.metrics) return <span className="kt-quality missing">{t('klQualityMissing')}</span>
-        const stale = Date.now() - row.metrics.observedAt > 180 * 86400000
-        return (
-          <span className={'kt-quality ' + (stale ? 'stale' : 'fresh')}>
-            {t(stale ? 'klQualityStale' : 'klQualityFresh')}
-          </span>
-        )
-      }
-      case 'measured':
-        return row.metrics ? date(row.metrics.observedAt) : dash
-      case 'market':
-        return row.market + ' · ' + row.language.toUpperCase()
-      case 'tracked':
-        return row.tracked ? <Icon name="done" /> : dash
-      case 'created':
-        return date(row.createdAt)
-      case 'updated':
-        return date(row.updatedAt)
-    }
+        </span>
+      ) : (
+        <span className={'kt-stage look-' + stages.tone(stage)}>
+          <i />
+          {stages.label(stage)}
+        </span>
+      )
+    },
+    tags: (row) => {
+      const list = row.tags ?? []
+      if (!list.length) return dash
+      return (
+        <span className="kt-tags">
+          {list.slice(0, 1).map((tag) => (
+            <span key={tag} className={'kt-tag look-' + (color.get(tag) ?? 'slate')}>
+              {tag}
+            </span>
+          ))}
+          {list.length > 1 && (
+            <span className="kt-tag more" title={list.slice(1).join(', ')}>
+              +{list.length - 1}
+            </span>
+          )}
+        </span>
+      )
+    },
+    lists: (row) =>
+      row.lists.length ? (
+        <span className="kt-text" title={row.lists.join(', ')}>
+          {row.lists.join(', ')}
+        </span>
+      ) : (
+        dash
+      ),
+    topic: (row) => (row.topic ? <span className="kt-text">{row.topic}</span> : dash),
+    priority: (row) =>
+      row.priority
+        ? t(
+            row.priority === 'high'
+              ? 'klPriorityHigh'
+              : row.priority === 'medium'
+                ? 'klPriorityMedium'
+                : 'klPriorityLow',
+          )
+        : dash,
+    targetPage: (row) => pageUrl(row.targetPage),
+    source: (row) => t(originLabel(row.source)),
+    quality: (row) => {
+      if (!row.metrics) return <span className="kt-quality missing">{t('klQualityMissing')}</span>
+      const stale = Date.now() - row.metrics.observedAt > 180 * 86400000
+      return (
+        <span className={'kt-quality ' + (stale ? 'stale' : 'fresh')}>
+          {t(stale ? 'klQualityStale' : 'klQualityFresh')}
+        </span>
+      )
+    },
+    measured: (row) => (row.metrics ? date(row.metrics.observedAt) : dash),
+    market: (row) => row.market + ' · ' + row.language.toUpperCase(),
+    tracked: (row) => (row.tracked ? <Icon name="done" /> : dash),
+    created: (row) => date(row.createdAt),
+    updated: (row) => date(row.updatedAt),
   }
   // Sum row: totals of the selection, with the coverage instead of misleading sums.
   function sum(column: LibraryColumn): ReactNode {
@@ -563,7 +545,7 @@ export function KeywordTable({
               </th>
               {columns.map((c) => (
                 <td key={c} className={'kt-col-' + c + (numeric.has(c) ? ' num' : '')}>
-                  {cell(row, c)}
+                  {cells[c](row)}
                 </td>
               ))}
             </tr>

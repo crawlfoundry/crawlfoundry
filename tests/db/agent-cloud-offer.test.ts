@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { Client } from 'pg'
+import { PackageId } from '@crawlfoundry/contracts/access'
+import { digest, policy } from '@crawlfoundry/core'
+import {
+  defaultAgentModel,
+  operatorCents,
+  runCents,
+  runAgent,
+  schedulePass,
+  type ModelGateway,
+} from '@crawlfoundry/core/agent-loop'
+import { InstructionResult } from '@crawlfoundry/core/tasks'
+import { agents, listScopes, openDatabase } from '@crawlfoundry/database'
+import { migrate } from '@crawlfoundry/database/migrate'
+import { maintain, Maintenance } from '@crawlfoundry/database/operator'
+import { seed } from '@crawlfoundry/database/testing'
+import { createApp } from '@crawlfoundry/server/app'
+import { agentMeter, pricing, runStore, schedulerStore } from '../../apps/worker/src/agent/store.ts'
+import { disposablePostgres } from '../../tools/postgres.ts'
+import { cloudBank } from '../cloud-funding.ts'
+import { agent } from './action-agent-fixture.ts'
+import { isolatedAgent } from './sandbox-access-fixture.ts'
+
+await test('one disclosed Cloud instruction binds the seller, buyer, task, receipt and reservation', async () => {
+  await using pg = await disposablePostgres()
+  const urls = await pg.developer(true)
+  const epoch = randomUUID()
+  const serviceMode = 'cloud'
+  await migrate(urls.migrate, epoch, policy, { serviceMode })
+  const { a, b, org, owner, editor } = await seed(urls.migrate, epoch)
+  await using stack = new AsyncDisposableStack()
+  const admin = new Client({ connectionString: urls.migrate })
+  await admin.connect()
+  stack.defer(() => admin.end())
+  const app = await openDatabase({ url: urls.app, role: 'app', epoch, policy, serviceMode })
+  const worker = await isolatedAgent({ pg, urls, epoch }, (err) => assert.fail(err), serviceMode)
+  const shared = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy, serviceMode })
+  stack.defer(() => app.close())
+  stack.defer(() => shared.close())
+  stack.defer(() => worker.close())
+  const origin = 'https://cloud.example'
+  const server = await createApp({
+    db: app,
+    origin,
+    auth: {
+      login: () => Promise.resolve([]),
+      logout: () => Promise.resolve([]),
+      renewed: () => [],
+      close: () => Promise.resolve(),
+      actor: (headers) =>
+        Promise.resolve(headers.get('X-Crawl-Session') === digest(owner.sessionId) ? owner : editor),
+    },
+  })
+  stack.defer(() => server.close())
+  const model = defaultAgentModel
+  const account = { grantId: randomUUID(), version: 3 }
+  const maker = {
+    ...agent('content_maker', 500, a),
+    model: { policy: 'fixed', fixedModel: { provider: 'crawlfoundry', model } } as const,
+  }
+  assert.equal((await app.write(owner, (tx) => agents.configureAgent(tx, org, maker))).status, 'created')
+  await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await admin.query(
+    `INSERT INTO app.provider_setting(kind,settings,sealed,version,grant_id,updated_at,tested_at,test_outcome)
+    VALUES('openrouter',$1,'simulation-only',$2,$3,1,2,'ok')`,
+    [{ models: [model], eurPerUsd: '1', monthlyLimitCents: 10000 }, account.version, account.grantId],
+  )
+  const bank = cloudBank(urls.migrate, {
+    organization: org,
+    workspace: a,
+    epoch,
+    accountId: randomUUID(),
+    priceVersion: 2,
+  })
+  await bank.approve()
+  await bank.credit()
+  const email = 'owner@demo.example'
+  const terms = {
+    id: randomUUID(),
+    epoch,
+    organization: org,
+    workspace: a,
+    approvalId: bank.approval.id,
+    accountId: account.grantId,
+    accountVersion: 3,
+    maximumCents: 60,
+    expiresAt: Date.now() + 600000,
+    model,
+    channel: 'cloud' as const,
+    product: 'maker_instruction' as const,
+    sellerHash: '1'.repeat(64),
+    modelHash: '2'.repeat(64),
+    disclosureHash: '3'.repeat(64),
+  }
+  const create = async () => {
+    const id = PackageId.parse(randomUUID())
+    await admin.query(
+      'INSERT INTO data.work_package(id,workspace_id,creator,fingerprint,created_at) VALUES($1,$2,$3,$4,$5)',
+      [id, a, owner.subject, randomUUID(), Date.now()],
+    )
+    await admin.query(
+      `INSERT INTO data.work_brief(workspace_id,package_id,version,body,reason,actor,agent_id,requester,created_at)
+      VALUES($1,$2,1,data.brief_default('user',$3)||$4::jsonb,'assigned','system',$5,'system',$3)`,
+      [
+        a,
+        id,
+        Date.now(),
+        {
+          assignee: maker.agentId,
+          goal: 'Fix the title',
+          acceptance: ['Below sixty characters'],
+          rationale: 'PRIVATE',
+          budgetCapCents: 50,
+        },
+        maker.agentId,
+      ],
+    )
+    return id
+  }
+  const task = await create()
+  const call = async (id: PackageId, body: object, expected: number, session = owner, workspace = a) => {
+    const [scope] = await app.read(session, (tx) => listScopes(tx, workspace))
+    const result = await server.app.request(
+      new Request(origin + '/api/v1/workspaces/' + workspace + '/tasks/' + id + '/cloud-instruction', {
+        method: 'POST',
+        headers: {
+          host: 'cloud.example',
+          origin,
+          'X-Crawl-Session': digest(session.sessionId),
+          'X-Crawl-Access': scope!.stamp,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }),
+    )
+    const text = await result.text()
+    assert.equal(result.status, expected, text)
+    assert.doesNotMatch(text, new RegExp('PRIVATE|' + account.grantId + '|' + terms.sellerHash))
+    return expected === 200 ? InstructionResult.parse(JSON.parse(text)) : undefined
+  }
+  const quote = async (id: PackageId) => {
+    const result = await call(id, { quote: true }, 200)
+    assert.ok(result?.status === 'quoted')
+    assert.equal(result.maximumCents, 50)
+    assert.ok(result.availableCents >= 50 && result.availableCents <= 500)
+    assert.equal(result.freeReuse, 0)
+    assert.ok(result.expiresAt <= terms.expiresAt)
+    assert.equal(result.payer, org)
+    assert.equal(result.priceVersion, 2)
+    assert.equal(result.model, model)
+    assert.equal(result.markupPercent, 50)
+    assert.deepEqual(result.fields, ['goal', 'acceptance'])
+    const { maximumCents, proof, expiresAt, modelHash, disclosureHash } = result
+    return {
+      maximumCents,
+      proof,
+      expiresAt,
+      modelHash,
+      disclosureHash,
+      key: randomUUID(),
+      confirmed: true,
+      allowModelTransfer: true,
+    }
+  }
+  const prices = pricing(worker, () => 'cloud')
+  assert.equal((await app.read(owner, (tx) => agents.overview(tx, org))).automaticStarts, false)
+  const schedule = () =>
+    schedulePass({
+      store: schedulerStore(worker, prices.price),
+      models,
+      knowledgeVersion: '1',
+      clock: Date.now,
+    })
+  let mode = 'complete'
+  let calls = 0
+  const models: ModelGateway = {
+    available: () => [{ provider: 'crawlfoundry', model, label: 'Synthetic', available: true }],
+    open: () => ({
+      account,
+      eurPerUsd: '1',
+      client: {
+        async chat(request, authorize) {
+          assert.ok(await authorize())
+          calls++
+          if (calls === 1) {
+            const { rows } = await admin.query<{ ref: string; generation: number }>(
+              'SELECT ref,generation FROM billing.agent_dispatch WHERE run_id=$1',
+              [first],
+            )
+            const { ref, generation } = rows[0]!
+            const foreign = agentMeter(shared)
+            const lease = { runId: first, generation }
+            const proof = { provider: 'openrouter' as const, hash: digest('foreign'), usd: '0.01' }
+            await assert.rejects(foreign.record(lease, ref, proof))
+            await assert.rejects(foreign.settle(ref, 1))
+          }
+          assert.equal(
+            request.messages[1]?.content,
+            JSON.stringify({ goal: 'Fix the title', acceptance: ['Below sixty characters'] }),
+          )
+          assert.deepEqual(
+            request.tools.map((tool) => tool.name),
+            ['propose_instruction'],
+          )
+          if (mode === 'unknown') return { ok: false, confirmedUnbilled: false }
+          return {
+            ok: true,
+            text: 'ignored',
+            toolCalls:
+              mode === 'invalid'
+                ? []
+                : [
+                    {
+                      id: 'one',
+                      name: 'propose_instruction',
+                      arguments: JSON.stringify({
+                        summary: 'Check title',
+                        steps: ['Shorten the title'],
+                      }),
+                    },
+                  ],
+            usage: { inputTokens: 10, outputTokens: 20, costUsd: '0.01' },
+            receipt: { provider: 'openrouter', hash: digest('vendor-' + calls), usd: '0.01' },
+          }
+        },
+      },
+    }),
+  }
+  const funds = async (balance: number, reserved: number) => {
+    const state = await admin.query(
+      `SELECT balance,reserved,(billing.reconciliation($1,$2)->>'matched')::boolean AS matched FROM billing.wallet WHERE organization_id=$1`,
+      [org, Date.now()],
+    )
+    assert.deepEqual(state.rows, [{ balance, reserved, matched: true }])
+  }
+  await funds(1000, 0)
+  assert.equal(await prices.price(a), null)
+  await call(task, { quote: true }, 409)
+  await maintain(
+    urls.migrate,
+    epoch,
+    Maintenance.parse({ action: 'approve-agent-seller', confirmed: true, email, terms }),
+  )
+  await call(task, { quote: true }, 409, editor)
+  await call(task, { quote: true }, 409, owner, b)
+  await call(task, { quote: true, prompt: 'arbitrary prompt' }, 400)
+  const offered = await quote(task)
+  await call(task, { ...offered, allowModelTransfer: false }, 400)
+  await call(task, { ...offered, maximumCents: 49 }, 409)
+  await call(task, { ...offered, disclosureHash: 'd'.repeat(64) }, 409)
+  const other = await create()
+  await call(other, offered, 409)
+  await funds(1000, 0)
+  const admit = async (id: PackageId, approval: Awaited<ReturnType<typeof quote>>) => {
+    assert.equal((await call(id, approval, 200))?.status, 'requested')
+    assert.equal((await call(id, approval, 200))?.status, 'same')
+    await call(id, { ...approval, key: randomUUID() }, 409)
+    const result = await schedule()
+    const run = result.find((item) => item.outcome === 'admitted')
+    assert.ok(run, JSON.stringify(result))
+    assert.equal(await shared.process((tx) => agents.claimRun(tx, run.runId, Date.now())), null)
+    await call(id, { quote: true }, 409)
+    return run.runId
+  }
+  const first = await admit(task, offered)
+  await funds(1000, 50)
+  const run = (runId: typeof first) =>
+    runAgent(runId, {
+      store: runStore(worker),
+      models,
+      channel: prices.channel,
+      meter: agentMeter(worker),
+      clock: Date.now,
+    })
+  const result = await run(first)
+  assert.ok(result.status === 'settled' && result.state === 'completed', JSON.stringify(result))
+  assert.equal(result.chargedCents, 2)
+  assert.deepEqual(await run(first), { status: 'skipped' })
+  assert.equal(calls, 1)
+  await funds(998, 0)
+  await call(task, { quote: true }, 409)
+  const saved = await admin.query(
+    'SELECT package_id,source,state FROM data.change_proposal WHERE workspace_id=$1',
+    [a],
+  )
+  assert.deepEqual(saved.rows, [{ package_id: task, source: 'instruction', state: 'ready' }])
+  const second = await quote(other)
+  const failed = await admit(other, second)
+  mode = 'invalid'
+  const fail = await run(failed)
+  assert.ok(fail.status === 'settled' && fail.state === 'failed' && fail.chargedCents === 0)
+  await call(other, { ...second, key: randomUUID() }, 409)
+  await funds(998, 0)
+  mode = 'unknown'
+  const third = await create()
+  const held = await admit(third, await quote(third))
+  assert.deepEqual(await run(held), { status: 'acceptance_unknown' })
+  assert.deepEqual(await run(held), { status: 'skipped' })
+  await funds(998, 50)
+  const fourth = await create()
+  const stopped = await admit(fourth, await quote(fourth))
+  await funds(998, 100)
+  await maintain(
+    urls.migrate,
+    epoch,
+    Maintenance.parse({
+      action: 'revoke-agent-seller',
+      confirmed: true,
+      organization: org,
+      workspace: a,
+      email,
+      id: terms.id,
+    }),
+  )
+  assert.deepEqual(await run(stopped), { status: 'skipped' })
+  await call(fourth, { quote: true }, 409)
+  assert.equal(calls, 3)
+  await funds(998, 50)
+  const receipt = await admin.query<{ ref: string }>(
+    'SELECT ref FROM billing.agent_dispatch WHERE run_id=$1',
+    [held],
+  )
+  const reconcile = () =>
+    maintain(
+      urls.migrate,
+      epoch,
+      Maintenance.parse({
+        action: 'reconcile-agent',
+        organization: org,
+        workspace: a,
+        email,
+        confirmed: true,
+        receipt: {
+          runId: held,
+          ref: receipt.rows[0]?.ref,
+          externalId: 'vendor-3',
+          outcome: 'charged',
+          amountUsd: '0.01',
+          evidenceSha256: '8'.repeat(64),
+        },
+      }),
+      { operatorCents, runCents },
+    )
+  assert.deepEqual(await reconcile(), { status: 'reconciled', chargedCents: 0, operatorCents: 1 })
+  assert.deepEqual(await reconcile(), { status: 'same', chargedCents: 0, operatorCents: 1 })
+  await funds(998, 0)
+})

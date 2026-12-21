@@ -6,6 +6,8 @@ import {
   DeleteDocument,
   Stored,
   Index,
+  KnowledgePage,
+  KnowledgeSelection,
   Removed,
   Browse,
   ownerOf,
@@ -37,6 +39,19 @@ export function browseDocuments(db: Database, actor: Principal, workspace: Works
   return moduleQuery(ownerOf[query.kind], db, actor, workspace, Index, (tx, s) =>
     documents.list(tx, s, query),
   )
+}
+export function readBriefing(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: KnowledgeSelection,
+) {
+  const selection = KnowledgeSelection.parse(input)
+  return moduleQuery(ownerOf.note, db, actor, workspace, KnowledgePage, async (tx, s) => {
+    const page = await documents.briefing(tx, s, selection)
+    if (!page) throw new Fault('conflict')
+    return page
+  })
 }
 export function readDocument(
   db: Database,

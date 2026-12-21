@@ -23,6 +23,7 @@ import {
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
+import { useMarketExport } from './market-export.tsx'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import {
@@ -189,6 +190,7 @@ export function BacklinkList({
       ),
   )
   const data = query.data
+  const output = useMarketExport([data?.date, chosen])
   const filters = backlinkFilters[table]
   const toolbar = (
     <div className="table-filters compact bl2-tools">
@@ -226,15 +228,7 @@ export function BacklinkList({
       </div>
     </div>
   )
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   const rows = data?.rows ?? []
   const cellText = (value: unknown): string =>
     typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
@@ -434,6 +428,10 @@ export function BacklinkList({
     ],
   }[table] as Column<unknown>[]
   const picked = rows.filter((row) => chosen.includes(keyOf(row)))
+  function authorize(write: () => void) {
+    if (data)
+      output.run({ checks: [{ kind: 'backlinks', table, domain: data.domain, date: data.date }], write })
+  }
   function download() {
     const head = columns.map((c) => c.id)
     const lines = picked.map((row) =>
@@ -460,6 +458,7 @@ export function BacklinkList({
   return (
     <section className="panel bl2-table" aria-label={t(('b2Table_' + table) as 'b2Table_domains')}>
       {toolbar}
+      {output.problem}
       {!data ? (
         <Loading label={t('loading')} />
       ) : (
@@ -502,9 +501,11 @@ export function BacklinkList({
               short: t('b2Copy'),
               icon: 'copy',
               priority: 1,
-              run: () => {
-                navigator.clipboard.writeText(copied.join('\n')).catch(() => undefined)
-              },
+              disabled: output.pending,
+              run: () =>
+                authorize(() => {
+                  navigator.clipboard.writeText(copied.join('\n')).catch(() => undefined)
+                }),
             },
             {
               id: 'csv',
@@ -512,7 +513,8 @@ export function BacklinkList({
               short: t('b2CsvShort'),
               icon: 'download',
               priority: 2,
-              run: download,
+              disabled: output.pending,
+              run: () => authorize(download),
             },
           ]}
           close={() => setChosen([])}
@@ -741,12 +743,7 @@ export function DomainDetail({
   return (
     <Dialog title={domain} close={close} closeLabel={t('close')} dismissible>
       {query.isError ? (
-        <LoadProblem
-          error={query.error}
-          retry={() => {
-            query.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={query} />
       ) : !query.data ? (
         <Loading label={t('loading')} />
       ) : (

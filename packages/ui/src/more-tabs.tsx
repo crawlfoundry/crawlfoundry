@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button, type HeaderTabs } from './index.tsx'
+import type { HeaderTabs } from './index.tsx'
+import { Button } from './primitives.tsx'
 
 // Tabs of a head whose title and actions never move: the tabs that fit stay in
 // their order, the rest opens behind one button at the end that reads "More" or

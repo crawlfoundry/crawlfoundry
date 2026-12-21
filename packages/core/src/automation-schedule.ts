@@ -139,6 +139,39 @@ export function scheduleEndsAt(rhythm: Pick<ScheduleRhythm, 'endDate' | 'timezon
   )
 }
 
+// Look back one local day or month to cover a change of UTC offset. Daily
+// and weekly plans differ only in the set of weekdays that may run.
+function* candidateDays(
+  rhythm: ScheduleRhythm,
+  start: ReturnType<typeof parseIsoDate>,
+  afterMs: number,
+) {
+  if (rhythm.frequency === 'once') {
+    yield start
+    return
+  }
+  const ref = zonedParts(Math.max(afterMs, 0), rhythm.timezone)
+  if (rhythm.frequency === 'monthly') {
+    const targetDay = rhythm.monthDay ?? start.day
+    const base = Math.max(start.year * 12 + start.month - 1, ref.year * 12 + ref.month - 2)
+    for (let i = 0; i < 36; i++) {
+      const year = Math.floor((base + i) / 12)
+      const month = ((base + i) % 12) + 1
+      yield { year, month, day: Math.min(targetDay, daysInMonth(year, month)) }
+    }
+    return
+  }
+  const allowed =
+    rhythm.frequency === 'weekly'
+      ? new Set(rhythm.weekdays?.length ? rhythm.weekdays : [isoWeekday(start)])
+      : null
+  const base = toIsoDate(ref.year, ref.month, ref.day) > rhythm.startDate ? addDaysYmd(ref, -1) : start
+  for (let offset = 0; offset < 400; offset++) {
+    const date = addDaysYmd(base, offset)
+    if (!allowed || allowed.has(isoWeekday(date))) yield date
+  }
+}
+
 export function computeNextRunAt(
   rhythm: ScheduleRhythm,
   afterMs: number,
@@ -146,85 +179,13 @@ export function computeNextRunAt(
 ): number | null {
   const time = parseTimeOfDay(rhythm.timeOfDay)
   const start = parseIsoDate(rhythm.startDate)
-  const end = rhythm.endDate ? parseIsoDate(rhythm.endDate) : null
   const threshold = inclusive ? afterMs - 1 : afterMs
-
-  const withinEnd = (ymd: { year: number; month: number; day: number }) =>
-    !end || toIsoDate(ymd.year, ymd.month, ymd.day) <= toIsoDate(end.year, end.month, end.day)
-
-  if (rhythm.frequency === 'once') {
-    const slot = zonedWallClockToUtcMs(start, time, rhythm.timezone)
-    return slot > threshold ? slot : null
-  }
-
-  const refZoned = zonedParts(Math.max(afterMs, 0), rhythm.timezone)
-  const refIso = toIsoDate(refZoned.year, refZoned.month, refZoned.day)
-  const startIso = toIsoDate(start.year, start.month, start.day)
-  const baseYmd =
-    refIso > startIso
-      ? addDaysYmd({ year: refZoned.year, month: refZoned.month, day: refZoned.day }, -1)
-      : start
-
-  if (rhythm.frequency === 'daily') {
-    for (let offset = 0; offset < 400; offset++) {
-      const candidateYmd = addDaysYmd(baseYmd, offset)
-      if (toIsoDate(candidateYmd.year, candidateYmd.month, candidateYmd.day) < startIso) continue
-      if (!withinEnd(candidateYmd)) return null
-      const slot = zonedWallClockToUtcMs(candidateYmd, time, rhythm.timezone)
-      if (slot > threshold) return slot
-    }
-    return null
-  }
-
-  if (rhythm.frequency === 'weekly') {
-    const allowed = new Set<WeekdayNumber>(
-      rhythm.weekdays && rhythm.weekdays.length > 0 ? rhythm.weekdays : [isoWeekday(start)],
-    )
-    for (let offset = 0; offset < 400; offset++) {
-      const candidateYmd = addDaysYmd(baseYmd, offset)
-      if (toIsoDate(candidateYmd.year, candidateYmd.month, candidateYmd.day) < startIso) continue
-      if (!withinEnd(candidateYmd)) return null
-      if (!allowed.has(isoWeekday(candidateYmd))) continue
-      const slot = zonedWallClockToUtcMs(candidateYmd, time, rhythm.timezone)
-      if (slot > threshold) return slot
-    }
-    return null
-  }
-
-  // monthly with clamping to month end (e.g. day 31 -> 28/29/30)
-  const targetDay = rhythm.monthDay ?? start.day
-  let year = Math.max(start.year, refZoned.year)
-  let month =
-    year === start.year && refZoned.year === start.year
-      ? Math.max(start.month, refZoned.month)
-      : refZoned.year > start.year
-        ? refZoned.month
-        : start.month
-  // Back up one month safely in case timezone comparison landed on previous day
-  if (month === 1) {
-    year -= 1
-    month = 12
-  } else {
-    month -= 1
-  }
-  if (year < start.year || (year === start.year && month < start.month)) {
-    year = start.year
-    month = start.month
-  }
-
-  for (let i = 0; i < 36; i++) {
-    const clampedDay = Math.min(targetDay, daysInMonth(year, month))
-    const candidateYmd = { year, month, day: clampedDay }
-    if (toIsoDate(candidateYmd.year, candidateYmd.month, candidateYmd.day) >= startIso) {
-      if (!withinEnd(candidateYmd)) return null
-      const slot = zonedWallClockToUtcMs(candidateYmd, time, rhythm.timezone)
-      if (slot > threshold) return slot
-    }
-    month += 1
-    if (month > 12) {
-      month = 1
-      year += 1
-    }
+  for (const date of candidateDays(rhythm, start, afterMs)) {
+    const iso = toIsoDate(date.year, date.month, date.day)
+    if (iso < rhythm.startDate) continue
+    if (rhythm.endDate && iso > rhythm.endDate) return null
+    const slot = zonedWallClockToUtcMs(date, time, rhythm.timezone)
+    if (slot > threshold) return slot
   }
   return null
 }
@@ -247,22 +208,14 @@ export function upcomingRuns(
   return out
 }
 
+// Like the SQL month counters, include the start and exclude the next boundary.
 export function occurrencesInRange(
   rhythm: ScheduleRhythm,
   fromMs: number,
   toMs: number,
   maxItems = 120,
 ): number[] {
-  if (toMs < fromMs) return []
-  const out: number[] = []
-  let cursor = fromMs
-  for (let i = 0; i < maxItems; i++) {
-    const next = computeNextRunAt(rhythm, cursor, i === 0)
-    if (next === null || next > toMs) break
-    out.push(next)
-    cursor = next + 1
-  }
-  return out
+  return toMs <= fromMs ? [] : upcomingRuns(rhythm, fromMs, maxItems, toMs - 1)
 }
 
 export function monthWindowMs(nowMs: number, timeZone = 'Europe/Berlin') {
@@ -276,7 +229,7 @@ export function monthWindowMs(nowMs: number, timeZone = 'Europe/Berlin') {
     p.month === 12
       ? { year: p.year + 1, month: 1, day: 1 }
       : { year: p.year, month: p.month + 1, day: 1 }
-  const end = zonedWallClockToUtcMs(nextMonth, { hour: 0, minute: 0 }, timeZone) - 1
+  const end = zonedWallClockToUtcMs(nextMonth, { hour: 0, minute: 0 }, timeZone)
   return { year: p.year, month: p.month, startMs: start, endMs: end }
 }
 
@@ -320,39 +273,72 @@ export function formatRhythmSummary(rhythm: ScheduleRhythm, locale: 'de' | 'en' 
 }
 
 export function formatScopeSummary(scope: ScheduleScope, locale: 'de' | 'en' = 'de'): string {
+  const de = locale === 'de'
   if (scope.kind === 'audit') {
-    const modeLabel =
-      scope.mode === 'render'
-        ? locale === 'de'
-          ? 'Mit JS-Rendering'
-          : 'With JS render'
-        : scope.mode === 'sitemap'
-          ? 'Sitemap'
-          : scope.mode === 'list'
-            ? locale === 'de'
-              ? 'URL-Liste'
-              : 'URL list'
-            : 'HTML-Crawl'
-    return `${scope.maxPages} ${locale === 'de' ? 'Seiten' : 'pages'} · ${modeLabel}`
+    const modes = {
+      standard: 'HTML-Crawl',
+      sample: 'HTML-Crawl',
+      render: de ? 'Mit JS-Rendering' : 'With JS render',
+      sitemap: 'Sitemap',
+      list: de ? 'URL-Liste' : 'URL list',
+    }
+    return `${scope.maxPages} ${de ? 'Seiten' : 'pages'} · ${modes[scope.mode]}`
   }
   if (scope.kind === 'tracking') {
-    const target =
-      scope.filter === 'all'
-        ? locale === 'de'
-          ? 'Alle getrackten Keywords'
-          : 'All tracked keywords'
-        : scope.filter === 'starred'
-          ? locale === 'de'
-            ? 'Markierte Keywords'
-            : 'Starred keywords'
-          : scope.filter === 'tag'
-            ? `Tag: ${scope.tag ?? '–'}`
-            : locale === 'de'
-              ? `${scope.keywordIds?.length ?? 0} Keywords`
-              : `${scope.keywordIds?.length ?? 0} keywords`
-    return `${target} · Top ${scope.depth}`
+    const targets = {
+      all: de ? 'Alle getrackten Keywords' : 'All tracked keywords',
+      starred: de ? 'Markierte Keywords' : 'Starred keywords',
+      tag: `Tag: ${scope.tag ?? '–'}`,
+      selected: `${scope.keywordIds?.length ?? 0} ${de ? 'Keywords' : 'keywords'}`,
+    }
+    return `${targets[scope.filter]} · Top ${scope.depth}`
   }
   return scope.label || scope.domain || scope.reportType || scope.kind
+}
+
+// Native schedules expose their recurrence. A legacy row can promise only its next date.
+export function plannedSlots(
+  rhythm: ScheduleRhythm | null,
+  nextRunAt: number | null,
+  fromMs: number,
+  endMs: number,
+) {
+  if (rhythm) return occurrencesInRange(rhythm, fromMs, endMs, 35).length
+  return nextRunAt !== null && nextRunAt >= fromMs && nextRunAt < endMs ? 1 : 0
+}
+
+export function remainingMonthCost(row: UnifiedScheduleRow, nowMs: number, endMs: number) {
+  if (row.state !== 'active') return 0
+  return (
+    row.estimatedRunCents *
+    plannedSlots(row.automationSchedule?.rhythm ?? null, row.nextRunAt, nowMs, endMs)
+  )
+}
+
+export function calendarRange(startDate: string) {
+  // Four full weeks starting Monday on or before startDate
+  const parsedStart = parseIsoDate(startDate)
+  const startWd = isoWeekday(parsedStart)
+  const gridStartYmd = addDaysYmd(parsedStart, -(startWd - 1))
+  const dayYmds = Array.from({ length: 28 }, (_, i) => addDaysYmd(gridStartYmd, i))
+  const fromIso = toIsoDate(dayYmds[0]!.year, dayYmds[0]!.month, dayYmds[0]!.day)
+  const toIso = toIsoDate(dayYmds[27]!.year, dayYmds[27]!.month, dayYmds[27]!.day)
+
+  const fromUtcMs =
+    Date.UTC(dayYmds[0]!.year, dayYmds[0]!.month - 1, dayYmds[0]!.day, 0, 0, 0) - 86_400_000
+  const toUtcMs = Date.UTC(dayYmds[27]!.year, dayYmds[27]!.month - 1, dayYmds[27]!.day + 1) + 86_400_000
+
+  return { dayYmds, fromIso, toIso, fromUtcMs, toUtcMs }
+}
+
+const calendarStatus: Record<AutomationRunRecord['status'], CalendarDayItem['status']> = {
+  completed: 'completed',
+  failed: 'failed',
+  blocked_budget: 'blocked',
+  blocked_quota: 'blocked',
+  claimed: 'planned',
+  started: 'planned',
+  skipped: 'planned',
 }
 
 export function buildCalendarData(params: {
@@ -371,18 +357,7 @@ export function buildCalendarData(params: {
   })
   const scheduleById = new Map(filteredSchedules.map((s) => [s.id, s]))
 
-  // Four full weeks starting Monday on or before startDate
-  const parsedStart = parseIsoDate(startDate)
-  const startWd = isoWeekday(parsedStart)
-  const gridStartYmd = addDaysYmd(parsedStart, -(startWd - 1))
-  const dayYmds = Array.from({ length: 28 }, (_, i) => addDaysYmd(gridStartYmd, i))
-  const fromIso = toIsoDate(dayYmds[0]!.year, dayYmds[0]!.month, dayYmds[0]!.day)
-  const toIso = toIsoDate(dayYmds[27]!.year, dayYmds[27]!.month, dayYmds[27]!.day)
-
-  const fromUtcMs =
-    Date.UTC(dayYmds[0]!.year, dayYmds[0]!.month - 1, dayYmds[0]!.day, 0, 0, 0) - 86_400_000
-  const toUtcMs =
-    Date.UTC(dayYmds[27]!.year, dayYmds[27]!.month - 1, dayYmds[27]!.day, 23, 59, 59, 999) + 86_400_000
+  const { dayYmds, fromIso, toIso, fromUtcMs, toUtcMs } = calendarRange(startDate)
 
   const dayMap = new Map<string, CalendarDay>()
   for (const ymd of dayYmds) {
@@ -398,27 +373,25 @@ export function buildCalendarData(params: {
     })
   }
 
-  // Recorded historical / active runs mapped first by scheduleId + slotAt
-  const recordedKeys = new Set<string>()
-  for (const run of runs) {
-    const sched = scheduleById.get(run.scheduleId)
-    if (!sched) continue
-    const tz = sched.timezone || 'Europe/Berlin'
-    const p = zonedParts(run.slotAt, tz)
-    const iso = toIsoDate(p.year, p.month, p.day)
-    const day = dayMap.get(iso)
-    if (!day) continue
-    recordedKeys.add(`${run.scheduleId}:${iso}`)
-    const status: CalendarDayItem['status'] =
-      run.status === 'completed'
-        ? 'completed'
-        : run.status === 'blocked_budget' || run.status === 'blocked_quota'
-          ? 'blocked'
-          : run.status === 'failed'
-            ? 'failed'
-            : 'planned'
-    const runCents = run.costCents ?? (status === 'blocked' ? cents(0) : sched.estimatedRunCents)
-    const item: CalendarDayItem = {
+  // A manual run and the next planned charge can fall on the same local day.
+  // Only an actual receipt for the very same slot replaces its estimate.
+  const recordedSlots = new Set<string>()
+  const websiteRuns = new Map<string, number>()
+  function addSlot(
+    sched: UnifiedScheduleRow,
+    slotAt: number,
+    timezone: string | null,
+    status: CalendarDayItem['status'],
+    cost: Cents,
+    timeOfDay?: string | null,
+  ) {
+    const key = `${sched.id}:${slotAt}`
+    if (recordedSlots.has(key)) return
+    const p = zonedParts(slotAt, timezone || 'Europe/Berlin')
+    const day = dayMap.get(toIsoDate(p.year, p.month, p.day))
+    if (!day) return
+    recordedSlots.add(key)
+    day.items.push({
       scheduleId: sched.id,
       source: sched.source,
       workspaceId: sched.workspaceId,
@@ -426,92 +399,34 @@ export function buildCalendarData(params: {
       siteLabel: sched.siteLabel,
       toolKind: sched.toolKind,
       name: sched.name,
-      timeOfDay: `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
-      slotAt: run.slotAt,
+      timeOfDay: timeOfDay ?? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
+      slotAt,
       status,
-      estimatedCostCents: cents(runCents),
-    }
-    day.items.push(item)
-    day.totalCostCents = cents(day.totalCostCents + runCents)
-    day.runCount += 1
-    if (status === 'blocked') day.blockedCount += 1
-  }
-
-  // Future / synthetic occurrences from schedules
-  const websiteRuns = new Map<string, number>()
-  for (const sched of filteredSchedules) {
-    if (sched.automationSchedule) {
-      const rhythm = sched.automationSchedule.rhythm
-      const slots = occurrencesInRange(rhythm, Math.max(fromUtcMs, nowMs - 86_400_000), toUtcMs, 100)
-      for (const slotAt of slots) {
-        const p = zonedParts(slotAt, rhythm.timezone)
-        const iso = toIsoDate(p.year, p.month, p.day)
-        const day = dayMap.get(iso)
-        if (!day) continue
-        if (recordedKeys.has(`${sched.id}:${iso}`)) continue
-        recordedKeys.add(`${sched.id}:${iso}`)
-        const isPaused = sched.state === 'paused'
-        const itemCents = isPaused ? cents(0) : sched.estimatedRunCents
-        day.items.push({
-          scheduleId: sched.id,
-          source: sched.source,
-          workspaceId: sched.workspaceId,
-          domain: sched.domain,
-          siteLabel: sched.siteLabel,
-          toolKind: sched.toolKind,
-          name: sched.name,
-          timeOfDay: rhythm.timeOfDay,
-          slotAt,
-          status: isPaused ? 'paused' : 'planned',
-          estimatedCostCents: cents(itemCents),
-        })
-        if (!isPaused) {
-          day.totalCostCents = cents(day.totalCostCents + itemCents)
-          day.runCount += 1
-          websiteRuns.set(sched.workspaceId, (websiteRuns.get(sched.workspaceId) ?? 0) + 1)
-        }
-      }
-    } else if (sched.nextRunAt !== null) {
-      const tz = sched.timezone || 'Europe/Berlin'
-      const p = zonedParts(sched.nextRunAt, tz)
-      const iso = toIsoDate(p.year, p.month, p.day)
-      const day = dayMap.get(iso)
-      if (day && !recordedKeys.has(`${sched.id}:${iso}`)) {
-        recordedKeys.add(`${sched.id}:${iso}`)
-        const isPaused = sched.state === 'paused'
-        const itemCents = isPaused ? cents(0) : sched.estimatedRunCents
-        day.items.push({
-          scheduleId: sched.id,
-          source: sched.source,
-          workspaceId: sched.workspaceId,
-          domain: sched.domain,
-          siteLabel: sched.siteLabel,
-          toolKind: sched.toolKind,
-          name: sched.name,
-          timeOfDay:
-            sched.timeOfDay ?? `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`,
-          slotAt: sched.nextRunAt,
-          status: isPaused ? 'paused' : 'planned',
-          estimatedCostCents: cents(itemCents),
-        })
-        if (!isPaused) {
-          day.totalCostCents = cents(day.totalCostCents + itemCents)
-          day.runCount += 1
-          websiteRuns.set(sched.workspaceId, (websiteRuns.get(sched.workspaceId) ?? 0) + 1)
-        }
-      }
-    }
+      estimatedCostCents: cost,
+    })
+    if (status === 'paused') return
+    day.totalCostCents = cents(day.totalCostCents + cost)
+    day.runCount++
+    if (status === 'blocked') day.blockedCount++
+    websiteRuns.set(sched.workspaceId, (websiteRuns.get(sched.workspaceId) ?? 0) + 1)
   }
 
   for (const run of runs) {
     const sched = scheduleById.get(run.scheduleId)
-    if (sched) {
-      const tz = sched.timezone || 'Europe/Berlin'
-      const p = zonedParts(run.slotAt, tz)
-      const iso = toIsoDate(p.year, p.month, p.day)
-      if (dayMap.has(iso)) {
-        websiteRuns.set(sched.workspaceId, (websiteRuns.get(sched.workspaceId) ?? 0) + 1)
-      }
+    if (!sched) continue
+    const status = calendarStatus[run.status]
+    const cost = run.costCents ?? (status === 'blocked' ? cents(0) : sched.estimatedRunCents)
+    addSlot(sched, run.slotAt, sched.timezone, status, cost)
+  }
+  for (const sched of filteredSchedules) {
+    const status = sched.state === 'paused' ? 'paused' : 'planned'
+    const cost = status === 'paused' ? cents(0) : sched.estimatedRunCents
+    if (sched.automationSchedule) {
+      const rhythm = sched.automationSchedule.rhythm
+      const slots = occurrencesInRange(rhythm, Math.max(fromUtcMs, nowMs - 86_400_000), toUtcMs, 100)
+      for (const slotAt of slots) addSlot(sched, slotAt, rhythm.timezone, status, cost, rhythm.timeOfDay)
+    } else if (sched.nextRunAt !== null) {
+      addSlot(sched, sched.nextRunAt, sched.timezone, status, cost, sched.timeOfDay)
     }
   }
 
@@ -537,6 +452,7 @@ export function buildCalendarData(params: {
     })
   }
 
+  const { endMs } = monthWindowMs(nowMs)
   const groupMap = new Map<string, WebsiteScheduleGroup>()
   for (const s of filteredSchedules) {
     let g = groupMap.get(s.workspaceId)
@@ -555,9 +471,7 @@ export function buildCalendarData(params: {
     }
     g.scheduleCount += 1
     if (s.state === 'active') g.activeCount += 1
-    g.monthCostCents = cents(
-      g.monthCostCents + s.monthSpentCents + (s.state === 'active' ? s.estimatedRunCents : 0),
-    )
+    g.monthCostCents = cents(g.monthCostCents + s.monthSpentCents + remainingMonthCost(s, nowMs, endMs))
     g.schedules.push(s)
   }
 

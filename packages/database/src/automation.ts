@@ -252,9 +252,10 @@ export async function listUnifiedSchedules(
   s: Scope,
   monthStart: number,
   monthEnd: number,
+  operatorPrices: Readonly<Record<string, number>> = {},
 ): Promise<UnifiedScheduleRow[]> {
   const result = await tx.execute(
-    sql`SELECT jobs.unified_schedules(${s.site},${monthStart},${monthEnd}) AS value`,
+    sql`SELECT jobs.unified_schedules(${s.site},${monthStart},${monthEnd},${JSON.stringify(operatorPrices)}::jsonb) AS value`,
   )
   return z.array(UnifiedScheduleRow).parse(result.rows[0]?.value ?? [])
 }

@@ -1,10 +1,17 @@
 import { z } from 'zod'
-import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { aiReceipt, providerReceipt, reportedCost, usdText } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
+import { units } from '../amount.ts'
+import {
+  ModelId,
+  openRouterMaximumUsd,
+  openRouterTariff,
+  VISIBILITY_MODEL_DEFAULTS,
+} from './visibility-models.ts'
 import {
   cleanFollowUps,
   cleanResponseText,
+  dispatchJsonGet,
   dispatchJsonPost,
   extractBrands,
   partitionLinks,
@@ -27,46 +34,127 @@ export const OpenRouterVisibilityConfig = z.strictObject({
 export type OpenRouterVisibilityConfig = z.infer<typeof OpenRouterVisibilityConfig>
 
 const DEFAULT_ORIGIN = 'https://openrouter.ai'
-// Routing only uses endpoints at or below these USD prices per million tokens.
-// With at most 2048 answer tokens and one Exa search this keeps a request
-// below the offer maximum in visibility-models.ts.
+// Public ceiling also used by fanout. Visibility pins a stricter per-model price.
 export const openRouterPriceCap = { prompt: 5, completion: 20 } as const
 const searchResults = 5
+const GenerationId = z.string().regex(/^gen-[A-Za-z0-9_-]{1,156}$/)
 
 const Citation = z.object({
   type: z.string(),
   url_citation: z.object({ url: z.string(), title: z.string().optional() }).optional(),
 })
 const ResponseSchema = z.object({
-  id: z.string().optional(),
-  model: z.string().optional(),
+  id: GenerationId,
+  model: ModelId,
+  provider: z.string().optional(),
+  error: z.null().optional(),
+  service_tier: z.literal('default').nullish(),
   choices: z
     .array(
       z.object({
-        finish_reason: z.string().nullable().optional(),
+        finish_reason: z.literal('stop'),
+        error: z.null().optional(),
         message: z.object({
-          content: z.string().nullable().optional(),
+          content: z.string(),
+          refusal: z.null().optional(),
+          tool_calls: z.array(z.never()).nullish(),
+          function_call: z.null().optional(),
           annotations: z.array(Citation).optional(),
         }),
       }),
     )
-    .min(1),
+    .length(1),
   usage: z
     .object({
       prompt_tokens: z.int().nonnegative().optional(),
       completion_tokens: z.int().nonnegative().optional(),
-      // Cost in credits, which are US dollars.
-      cost: z.number().nonnegative().optional(),
+      is_byok: z.literal(false).optional(),
+      // Includes billable tools. Never add the breakdown to this total.
+      cost: reportedCost.nullish(),
+      cost_details: z.object({ server_tool_cost: reportedCost.nullish() }).nullish(),
+      server_tool_use_details: z
+        .object({
+          tool_calls_requested: z.int().nonnegative().optional(),
+          tool_calls_executed: z.int().nonnegative().optional(),
+        })
+        .nullish(),
     })
     .optional(),
 })
 
-// A JSON number such as 1.2e-7 becomes a plain decimal string.
-function usd(value: number | undefined) {
-  if (value === undefined || !Number.isFinite(value)) return null
-  const text = value.toFixed(12).replace(/0+$/u, '').replace(/\.$/u, '')
-  const parsed = DecimalAmount.safeParse(text)
-  return parsed.success ? parsed.data : null
+type Route = {
+  origin: string
+  model: string
+  tariff: NonNullable<ReturnType<typeof openRouterTariff>>
+  outputTokens: number
+  webSearch: boolean
+  maximumUsd: string
+}
+
+function matchesRoute(route: Route, model: string, provider?: string) {
+  if (provider !== undefined && provider.toLowerCase() !== route.tariff.endpoint) return false
+  return model === route.model || model === `${route.model}-${route.tariff.snapshot}`
+}
+
+const Generation = z.object({
+  error: z.null().optional(),
+  data: z.object({
+    id: GenerationId,
+    model: ModelId,
+    total_cost: reportedCost,
+    provider_name: z.string().optional(),
+    finish_reason: z.literal('stop').optional(),
+    is_byok: z.literal(false),
+    cancelled: z.literal(false),
+    service_tier: z.literal('default').nullish(),
+    web_search_engine: z.literal('exa').nullish(),
+    num_search_results: z.int().nonnegative().nullish(),
+    native_tokens_prompt: z.int().nonnegative().nullish(),
+    native_tokens_completion: z.int().nonnegative().nullish(),
+  }),
+})
+
+// Metadata only, at most once, authorized again after the paid request.
+async function generationCost(
+  route: Route,
+  id: string,
+  headers: Record<string, string>,
+  authorize: () => Promise<boolean>,
+  send?: Transport,
+) {
+  const result = await dispatchJsonGet({
+    url: `${route.origin}/api/v1/generation?id=${encodeURIComponent(id)}`,
+    headers,
+    authorize,
+    send,
+    timeoutMs: 10_000,
+  })
+  if (!result.ok) return null
+  const entry = Generation.safeParse(result.json).data?.data
+  if (!entry || entry.id !== id || !matchesRoute(route, entry.model, entry.provider_name)) return null
+  if (
+    (entry.native_tokens_prompt ?? 0) > route.tariff.context ||
+    (entry.native_tokens_completion ?? 0) > route.outputTokens ||
+    (entry.num_search_results ?? 0) > (route.webSearch ? searchResults : 0) ||
+    (!route.webSearch && entry.web_search_engine)
+  )
+    return null
+  return usdText(entry.total_cost)
+}
+
+function withinLimits(route: Route, usage: z.infer<typeof ResponseSchema>['usage'], usd: string) {
+  const toolUsd = usdText(usage?.cost_details?.server_tool_cost) ?? '0'
+  const searchLimit = route.webSearch ? VISIBILITY_MODEL_DEFAULTS.openrouter.unitFeeUsd : '0'
+  const maxCalls = route.webSearch ? 1 : 0
+  return (
+    units(usd) <= units(route.maximumUsd) &&
+    units(toolUsd) <= units(searchLimit) &&
+    units(toolUsd) <= units(usd) &&
+    (usage?.prompt_tokens ?? 0) <= route.tariff.context &&
+    (usage?.completion_tokens ?? 0) <= route.outputTokens &&
+    (usage?.server_tool_use_details?.tool_calls_requested ?? 0) <= maxCalls &&
+    (usage?.server_tool_use_details?.tool_calls_executed ?? 0) <= maxCalls
+  )
 }
 
 export async function askOpenRouterVisibility(
@@ -99,22 +187,39 @@ export async function askOpenRouterVisibility(
     }
   }
 
+  const outputTokens = config.maxOutputTokens ?? spec.outputTokens
+  const tariff = openRouterTariff(model)
+  const maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
+  if (!tariff || !maximumUsd || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
+    return { kind: 'failed', issue: 'invalid', confirmedUnbilled: true }
+  const route = { origin, tariff, maximumUsd, model, outputTokens, webSearch }
+  const headers = { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' }
   const body = {
     model,
     messages: [
       { role: 'system', content: safePromptInstruction(prompt) },
       { role: 'user', content: prompt.text },
     ],
-    max_tokens: config.maxOutputTokens ?? spec.outputTokens,
+    max_tokens: outputTokens,
     stream: false,
-    // Never fall back to a dearer endpoint than the offer allows.
-    provider: { max_price: openRouterPriceCap },
-    ...(webSearch ? { plugins: [{ id: 'web', engine: 'exa', max_results: searchResults }] } : {}),
+    service_tier: 'default',
+    provider: {
+      only: [tariff.endpoint],
+      allow_fallbacks: false,
+      require_parameters: true,
+      max_price: { prompt: tariff.prompt, completion: tariff.completion, request: 0 },
+    },
+    // A single plugin invocation, never an agent loop or native web tool.
+    plugins: [
+      webSearch
+        ? { id: 'web', engine: 'exa', mode: 'auto', max_results: searchResults }
+        : { id: 'web', enabled: false },
+    ],
   }
 
   const res = await dispatchJsonPost({
     url: `${origin}/api/v1/chat/completions`,
-    headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
+    headers,
     body,
     authorize,
     send,
@@ -122,30 +227,37 @@ export async function askOpenRouterVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const parsed = ResponseSchema.safeParse(res.json)
-  const choice = parsed.success ? parsed.data.choices[0] : undefined
-  const data = parsed.success ? parsed.data : undefined
+  let supplier = aiReceipt('openrouter', res.json)
+  const unresolved = (): ProviderOutcome => ({
+    kind: 'failed',
+    issue: 'invalid',
+    confirmedUnbilled: false,
+    receipt: { provider: 'openrouter', requestId, supplier },
+  })
+  const data = ResponseSchema.safeParse(res.json).data
+  const choice = data?.choices[0]
+  if (!data || !choice || !matchesRoute(route, data.model, data.provider)) return unresolved()
+  if (supplier.usd === null || data.usage?.is_byok === undefined) {
+    const total = await generationCost(route, data.id, headers, authorize, send)
+    if (total === null || (supplier.usd !== null && units(supplier.usd) !== units(total)))
+      return unresolved()
+    supplier = providerReceipt('openrouter', data.id, total)
+  }
+  const actualUsd = supplier.usd
+  if (actualUsd === null || !withinLimits(route, data.usage, actualUsd)) return unresolved()
   let response: string | undefined
   try {
-    const text = choice?.message.content?.trim()
+    const text = choice.message.content.trim()
     response = text ? cleanResponseText(text) : undefined
   } catch {
     response = undefined
   }
-  if (!data || !choice || !response)
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'openrouter', requestId, responseId: data?.id ?? null },
-    }
+  if (!response) return unresolved()
 
   const links = (choice.message.annotations ?? [])
     .filter((item) => item.type === 'url_citation')
     .map((item) => item.url_citation?.url)
   const { citations, sources } = partitionLinks(links, [])
-  // Without a reported cost the reserved maximum counts.
-  const actualUsd = usd(data.usage?.cost)
 
   return {
     kind: 'completed',
@@ -160,8 +272,8 @@ export async function askOpenRouterVisibility(
     receipt: {
       provider: 'openrouter',
       requestId,
-      responseId: data.id ?? null,
-      rawModel: data.model ?? model,
+      supplier,
+      rawModel: data.model,
       inputTokens: data.usage?.prompt_tokens ?? 0,
       outputTokens: data.usage?.completion_tokens ?? 0,
       costUsd: actualUsd,

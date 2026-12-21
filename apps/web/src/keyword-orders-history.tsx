@@ -5,6 +5,7 @@ import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import { BudgetAmounts, decimal, euro, usd } from './order-money.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
+import { CancelOrder } from './order-cancel.tsx'
 
 export const kinds = { metrics: 'koMetrics', serp: 'kwSerp', tracking: 'koTracking' } as const
 export const channels = { cloud: 'koCloud', connect: 'koConnect', selfhost: 'koOwn' } as const
@@ -18,6 +19,7 @@ export const orderStates = {
   blocked: ['koBlocked', 'amber'],
   failed: ['koFailed', 'red'],
   unresolved: ['koUnresolved', 'amber'],
+  cancelled: ['koCancelled', 'neutral'],
 } as const satisfies Record<OrderState, [Label, Tone]>
 export function activeOrder(order: KeywordOrder) {
   return ['queued', 'running', 'waiting', 'acceptance_unknown'].includes(order.state)
@@ -49,6 +51,7 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
     completed: null,
     running: null,
     queued: null,
+    cancelled: null,
   } as const
   const hint = followUp[order.state]
   return (
@@ -77,9 +80,13 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
           {t(own ? 'koPlatformPrice' : 'koPrice')} · {euro(order.maximumCents, locale)}
         </span>
         <strong>
-          {order.chargedCents === null
-            ? t('koOpenAmount')
-            : t(own ? 'odPlatform' : 'koBilled') + ' · ' + euro(order.chargedCents, locale)}
+          {order.state === 'cancelled' && order.chargedCents !== null
+            ? order.chargedCents === 0
+              ? t('koNothingCharged')
+              : t('koChargedAmount', { amount: euro(order.chargedCents, locale) })
+            : order.chargedCents === null
+              ? t('koOpenAmount')
+              : t(own ? 'odPlatform' : 'koBilled') + ' · ' + euro(order.chargedCents, locale)}
         </strong>
       </div>
       {own && (
@@ -221,7 +228,7 @@ export function HistoryDialog({
                 text={detailPagerText(t, locale)}
               />
             )}
-            {order && <OrderFacts order={order} />}
+            {order && <OrderFacts order={order} check={check} />}
           </>
         )}
       </div>
@@ -231,8 +238,8 @@ export function HistoryDialog({
 
 // Amounts of one request in two columns. Own provider accounts add the
 // provider price, rate and the budget held and used.
-function OrderFacts({ order }: { order: KeywordOrder }) {
-  const { t, locale } = usePage()
+function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }) {
+  const { t, locale, client } = usePage()
   const [copied, copy] = useState(false)
   const open = t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
   const facts: [string, ReactNode][] = [
@@ -283,6 +290,12 @@ function OrderFacts({ order }: { order: KeywordOrder }) {
           </dd>
         </div>
       </dl>
+      <CancelOrder
+        key={order.id}
+        allowed={order.canCancel === true}
+        cancel={() => client.cancelKeywordOrder(order.id)}
+        done={check}
+      />
     </section>
   )
 }

@@ -46,7 +46,10 @@ function useChanges(reload: () => void) {
           setFeedback({
             action,
             error: true,
-            message: action === 'appearance' ? 'acChoiceConflict' : failed[result.issue],
+            message:
+              action === 'appearance' || action === 'purchases'
+                ? 'acChoiceConflict'
+                : failed[result.issue],
           })
           if (action === 'appearance') feed.refresh()
           if (result.issue === 'conflict') reload()
@@ -101,7 +104,9 @@ function QuietPurchases({ state, changes }: SectionProps) {
         hiddenLabel
         checked={purchases.quiet}
         disabled={changes.busy}
-        change={(quiet) => changes.save({ action: 'purchases', purchases: { ...purchases, quiet } })}
+        change={(quiet) =>
+          changes.save({ action: 'purchases', purchases: { ...purchases, quiet }, expected: purchases })
+        }
       />
     </div>
   )

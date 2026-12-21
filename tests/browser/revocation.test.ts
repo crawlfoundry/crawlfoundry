@@ -150,26 +150,44 @@ await test('old responses after changing account and a disconnected stream canno
         headers: { origin: demo.origin },
         data: { profile },
       })
-    await login('owner')
+    assert.equal((await login('owner')).status(), 200)
     const page = await ctx.newPage()
     await page.clock.install()
     await open(page, demo.origin)
+    const main = page.getByRole('main')
+    const reader = page.getByRole('button', { name: 'Konto · EB', exact: true })
+    await main.getByRole('button', { name: 'radhaus.example', exact: true }).waitFor()
     const release = await holdAuthorizedResponse(page)
-    await login('reader')
     try {
-      await page.getByText(/1 Website · 1 Organisation/).waitFor()
+      assert.equal((await login('reader')).status(), 200)
+      await reader.waitFor()
     } finally {
       release()
     }
-    await delay(100)
-    assert.doesNotMatch(await page.locator('body').innerText(), /radhaus\.example/)
     await page.unrouteAll({ behavior: 'wait' })
+    await delay(100)
+    assert.ok(await reader.isVisible())
+    await main.getByRole('button', { name: 'garten.example', exact: true }).waitFor()
+    assert.equal(await main.getByRole('button', { name: /\.example öffnen$/ }).count(), 1)
+    assert.match(await main.locator('summary').innerText(), /^Studio Nord\s*1$/)
+    assert.doesNotMatch(await page.locator('body').innerText(), /radhaus\.example/)
+    // Break the stream and hold fallback reads open so only the heartbeat can expire the data.
+    const resume = Promise.withResolvers<void>()
     await page.route('**/api/v1/dashboard', async (route) => {
+      await resume.promise
       await route.abort()
     })
-    await page.clock.fastForward(46000)
-    await page.getByText(/Server antwortet nicht/).waitFor()
-    assert.equal(await privateContent(page), false)
+    try {
+      await demo.close()
+      await page.getByText('Verbindung wird wiederhergestellt', { exact: true }).waitFor()
+      await page.clock.fastForward(46000)
+      await page.getByText(/Server antwortet nicht/).waitFor()
+      assert.equal(await reader.count(), 0)
+      assert.equal(await privateContent(page), false)
+    } finally {
+      resume.resolve()
+      await page.unrouteAll({ behavior: 'wait' })
+    }
   } finally {
     await browser.close()
   }

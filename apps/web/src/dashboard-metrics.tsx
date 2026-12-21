@@ -10,7 +10,6 @@ import {
   type State,
   type Website,
 } from './dashboard-data.ts'
-import { sampleLine } from './dashboard-examples.ts'
 import type { PeriodStatus } from './dashboard-periods.tsx'
 
 export const states = [
@@ -53,7 +52,7 @@ export function JobTag({ state, extra }: { state: State; extra?: number }) {
   const [label, tone, icon] = labels[state]
   return (
     <span className="db-tag" data-viz={tone}>
-      {extra === undefined ? <span className="db-dot" /> : <Icon name={icon} />}
+      {extra !== undefined && <Icon name={icon} />}
       {t(label)}
       {extra ? ' +' + extra : ''}
     </span>
@@ -258,7 +257,6 @@ function CountLine({ counts, tones }: { counts: number[]; tones: string[] }) {
 export function Summaries({
   rows,
   source,
-  exampleSeed,
   visits,
   loads,
   change,
@@ -266,15 +264,13 @@ export function Summaries({
 }: {
   rows: Website[]
   source: Source
-  exampleSeed: number | undefined
   visits: boolean
   loads?: ((source: Source) => PeriodStatus) | undefined
   change: (source: Source) => void
   choose: (state: State) => void
 }) {
   const { locale, t } = usePage()
-  const example = exampleSeed !== undefined
-  const status: State[] = ['running', example ? 'review' : 'queued', 'blocked']
+  const status: State[] = ['running', 'queued', 'blocked']
   const counts = status.map((state) => countJobs(rows, state))
   const heading = (icon: SymbolName, label: Label, n: number, marks?: ReactNode) => (
     <span className="db-metric-head">
@@ -302,7 +298,7 @@ export function Summaries({
             aria-pressed={source === key}
             onClick={() => change(key)}
             title={
-              [info, !example && key === 'b' && !visits && count > 1 ? t('dbVisitorNote') : '']
+              [info, key === 'b' && !visits && count > 1 ? t('dbVisitorNote') : '']
                 .filter(Boolean)
                 .join(' · ') || undefined
             }
@@ -311,32 +307,23 @@ export function Summaries({
               i ? 'search' : 'team',
               i ? 'dbSearch' : 'msVisitors',
               count,
-              !example && (
-                <PeriodMarks
-                  period={period}
-                  stale={stale}
-                  visits={key === 'b' && visits && count > 0}
-                  status={loads?.(key)}
-                />
-              ),
+              <PeriodMarks
+                period={period}
+                stale={stale}
+                visits={key === 'b' && visits && count > 0}
+                status={loads?.(key)}
+              />,
             )}
             <span className="db-values">
               {series.map(({ value, line }, j) => (
                 <span key={j}>
                   <span>{t(titles[j] ?? 'noData')}</span>
                   <b>{formatValue(key, j, value, locale)}</b>
-                  <Spark
-                    values={
-                      exampleSeed === undefined || !count
-                        ? line
-                        : sampleLine(exampleSeed + i * 7 + j, i ? 4 : 9)
-                    }
-                    area
-                  />
+                  <Spark values={line} area />
                 </span>
               ))}
             </span>
-            {!example && period?.from && (
+            {period?.from && (
               <small className="db-window">
                 {new Intl.DateTimeFormat(locale, {
                   day: 'numeric',
@@ -350,11 +337,7 @@ export function Summaries({
       })}
       <section className="db-metric db-orders" data-viz="neutral" data-selected={source === 'a'}>
         <Button variant="link" aria-pressed={source === 'a'} onClick={() => change('a')}>
-          {heading(
-            example ? 'bot' : 'jobs',
-            example ? 'dbAgents' : 'jobs',
-            rows.filter((row) => countJobs([row]) > 0).length,
-          )}
+          {heading('jobs', 'jobs', rows.filter((row) => countJobs([row]) > 0).length)}
         </Button>
         <div className="db-values">
           {status.map((state, i) => (

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, cp, readFile, writeFile, rm, symlink, realpath } from 'node:fs/promises'
 import { basename, join, relative, resolve, dirname } from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { typeCheck } from './types.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc')
@@ -12,12 +12,8 @@ const home = await mkdtemp(join(parent, 'types-'))
 const load = async (path) => JSON.parse(await readFile(join(root, path), 'utf8'))
 function measure(change) {
   const started = performance.now()
-  const run = spawnSync(process.execPath, [tsc, '-b', '--pretty', 'false'], {
-    cwd: home,
-    stdio: 'inherit',
-  })
-  if (run.error) throw run.error
-  if (run.status !== 0) throw new Error(change + ' type check failed')
+  // The same project-by-project check as `pnpm types` (tools/types.mjs).
+  if (typeCheck(home, ['--pretty', 'false'], tsc) !== 0) throw new Error(change + ' type check failed')
   console.log(
     JSON.stringify({
       change,

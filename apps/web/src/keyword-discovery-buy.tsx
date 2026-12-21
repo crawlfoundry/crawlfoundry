@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
@@ -17,13 +17,13 @@ import {
 import type {
   DiscoveryLimit,
   DiscoveryOrder,
-  DiscoveryQuote,
+  DiscoveryPreview,
   FanoutModels,
   QuoteDiscovery,
   RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
-import { errorLabel, RequestError } from './api.ts'
+import { errorLabel } from './api.ts'
 import { hundredths } from './billing-report-data.ts'
 import { displayDate, usePage } from './context.ts'
 import {
@@ -32,6 +32,7 @@ import {
   useCompetitors,
   useModels,
   useOrders,
+  usePrice,
   useRefresh,
   type Discovery,
 } from './keyword-discovery-data.ts'
@@ -40,7 +41,9 @@ import { useProfileApi } from './domain-profile-api.ts'
 import { formatDay } from './analytics-labels.ts'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { orgApi } from './organization-api.ts'
-import { cost, euro } from './order-money.tsx'
+import { cost, decimal, euro, usd } from './order-money.tsx'
+import { CancelOrder } from './order-cancel.tsx'
+import { blockedPrice, changedPrice, useDiscoveryCheckout } from './keyword-discovery-checkout.ts'
 import { usePurchasePreference } from './purchase-preference.ts'
 
 type Kind = QuoteDiscovery['kind']
@@ -86,12 +89,12 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
     setToast(undefined)
     go(path, { ...search, kwList: undefined, kwFrom: undefined, kwOrder: order.id, page: undefined })
   }
-  const [open, setOpen] = useState<{ request: Draft; quote?: DiscoveryQuote }>()
+  const [open, setOpen] = useState<{ request: Draft; updated?: boolean }>()
   const [watched, setWatched] = useState<string[]>([])
   const [toast, setToast] = useState<Toast>()
   // undefined: closed, '': the list of purchases, an id: that receipt.
   const [receipt, setReceipt] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const { busy, buy, retry } = useDiscoveryCheckout(discovery, run)
   const [setup, setSetup] = useState(false)
   const [problem, setProblem] = useState<unknown>()
   const orders = useOrders(discovery, run?.number, watched.length > 0)
@@ -112,7 +115,7 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
   useEffect(() => {
     setWatched([])
     setOpen(undefined)
-  }, [number])
+  }, [number, discovery.scope, run?.id])
   function orderText(order: DiscoveryOrder) {
     const price = euro(order.chargedCents ?? order.maximumCents, locale)
     if (order.state === 'failed') return t('kdOrderFailed')
@@ -138,37 +141,34 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
       order: order.id,
     })
   }
-  // Metrics and related keywords need no input: a small price may skip the dialog.
-  async function start(request: Draft) {
-    if (!number) return
+  function reused() {
+    setOpen(undefined)
+    refresh()
+    setToast({ text: t('kdAllThere') })
+  }
+  async function start(request: Draft, price?: DiscoveryPreview) {
+    if (!number || busy || open) return
     setProblem(undefined)
-    if (request.kind === 'competitor' || request.kind === 'fanout') return setOpen({ request })
-    setBusy(true)
+    const quiet = price && preference.quietPurchase(price.maximumCents)
+    if (
+      request.kind === 'competitor' ||
+      request.kind === 'fanout' ||
+      !price ||
+      blockedPrice(price) ||
+      !quiet
+    )
+      return setOpen({ request })
     try {
-      const quote = await discovery.api.quote(number, request)
-      if (quote.purchased === 0 && quote.maximumCents === 0) {
-        refresh()
-        setToast({ text: t('kdAllThere') })
-      } else if (quote.blocked || !preference.quiet || quote.maximumCents >= preference.limitCents) {
-        setOpen({ request, quote })
-      } else {
-        const order = await discovery.api.confirm(
-          number,
-          {
-            id: quote.id,
-            maximumCents: quote.maximumCents,
-            priceVersion: quote.priceVersion,
-            confirmed: true,
-          },
-          crypto.randomUUID(),
-        )
-        placed(order, true)
-      }
+      const order = await buy(request, price, quiet)
+      if (order === null) reused()
+      else if (order) placed(order, true)
     } catch (error) {
-      if (unavailable(error)) setSetup(true)
+      if (changedPrice(error)) {
+        refresh()
+        if (error.code === 'limit_reached') setProblem(error)
+        else setOpen({ request, updated: true })
+      } else if (unavailable(error)) setSetup(true)
       else setProblem(error)
-    } finally {
-      setBusy(false)
     }
   }
   const elements: ReactNode = (
@@ -176,9 +176,10 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
       {open && number && (
         <BuyDialog
           discovery={discovery}
-          run={number}
-          region={run}
-          seeds={run.seeds}
+          preference={preference}
+          retry={retry}
+          run={run}
+          reused={reused}
           initial={open}
           close={() => setOpen(undefined)}
           placed={(order) => placed(order, false)}
@@ -222,8 +223,8 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
   )
   return {
     // Failures surface inside the flow (dialog, notice), callers only start it.
-    start: (request: Draft) => {
-      start(request).catch(() => undefined)
+    start: (request: Draft, preview?: DiscoveryPreview) => {
+      start(request, preview).catch(() => undefined)
     },
     busy,
     running: watched.length > 0,
@@ -279,25 +280,26 @@ export function ToastLine({
 
 function BuyDialog({
   discovery,
+  preference,
+  retry,
   run,
-  region,
-  seeds,
+  reused,
   initial,
   close,
   placed,
   setup,
 }: {
   discovery: Discovery
-  run: number
-  region: { market: string; language: string }
-  seeds: string[]
-  initial: { request: Draft; quote?: DiscoveryQuote }
+  preference: ReturnType<typeof usePurchasePreference>
+  retry: ReturnType<typeof useDiscoveryCheckout>['retry']
+  run: RunSummary
+  reused: () => void
+  initial: { request: Draft; updated?: boolean }
   close: () => void
   placed: (order: DiscoveryOrder) => void
   setup: () => void
 }) {
   const { t, locale } = usePage()
-  const preference = usePurchasePreference()
   const kind = initial.request.kind
   const models = useModels(discovery, kind === 'fanout')
   const [domain, setDomain] = useState(
@@ -312,11 +314,9 @@ function BuyDialog({
     .slice(0, 8)
   const [gapOnly, setGapOnly] = useState(false)
   const [scope, setScope] = useState<'compact' | 'extended'>('compact')
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const [skipSmall, setSkipSmall] = useState(false)
   const [raising, setRaising] = useState(false)
-  const keys = useRef(new Map<string, string>())
   const list = models.data?.models ?? []
   // The two standard models of the operator, one GPT and one Gemini. No choice here.
   // The server lists only the standard models, one per maker.
@@ -329,9 +329,9 @@ function BuyDialog({
       .replace(/^www\./, ''),
   )
   // Rankings of the competitor that other areas already saved.
-  const known = useKnownRankings(kind === 'competitor' ? validDomain.data : undefined, region)
-  const request: QuoteDiscovery | undefined =
-    kind === 'competitor'
+  const known = useKnownRankings(kind === 'competitor' ? validDomain.data : undefined, run)
+  function buildRequest(): QuoteDiscovery | undefined {
+    return kind === 'competitor'
       ? validDomain.success
         ? { kind, domain: validDomain.data, gapOnly }
         : undefined
@@ -352,52 +352,32 @@ function BuyDialog({
         : initial.request.kind === 'metrics' || initial.request.kind === 'related'
           ? initial.request
           : undefined
-  const fresh = JSON.stringify(request) === JSON.stringify(initial.request) ? initial.quote : undefined
-  const quote = useQuery({
-    queryKey: [...discovery.scope, 'quote', run, request],
-    queryFn: () => discovery.api.quote(run, request ?? { kind: 'metrics' }),
-    enabled: !!request && !fresh,
-    retry: false,
-    staleTime: 8 * 60000,
-  })
-  const current = fresh ?? quote.data
+  }
+  const request = buildRequest()
+  const quote = usePrice(discovery, run, request)
+  const { busy, buy } = useDiscoveryCheckout(discovery, run, request, retry)
+  const current = quote.data
   useEffect(() => {
     if (unavailable(quote.error)) setup()
   }, [quote.error])
-  async function confirm(value: DiscoveryQuote) {
-    setBusy(true)
+  async function confirm(value: DiscoveryPreview) {
+    if (!request || busy) return
     setError(undefined)
-    // The same click repeats with the same key, a new price gets a new one.
-    const key = keys.current.get(value.id) ?? crypto.randomUUID()
-    keys.current.set(value.id, key)
     try {
-      if (skipSmall) await preference.change(true).catch(() => false)
-      // Keyword research fetched this competitor itself from now on.
-      if (request?.kind === 'competitor') await known.open(request.domain)
-      const order = await discovery.api.confirm(
-        run,
-        {
-          id: value.id,
-          maximumCents: value.maximumCents,
-          priceVersion: value.priceVersion,
-          confirmed: true,
-        },
-        key,
-      )
-      placed(order)
+      const order = await buy(request, value, async () => {
+        if (skipSmall) await preference.change(true).catch(() => false)
+        if (request.kind === 'competitor') await known.open(request.domain)
+      })
+      if (order === null) reused()
+      else if (order) placed(order)
     } catch (failure) {
-      // An expired or changed price is fetched again and shown before a new click.
-      if (failure instanceof RequestError && failure.code === 'conflict') {
-        await quote.refetch()
-      }
+      if (changedPrice(failure)) await quote.refetch()
       setError(failure)
-    } finally {
-      setBusy(false)
     }
   }
   const price = current ? euro(current.maximumCents, locale) : undefined
   const rest = current?.budget.remainingCents ?? null
-  const blocked = current?.blocked === 'budget'
+  const blocked = current && blockedPrice(current)
   const nothing = current && current.purchased === 0 && current.maximumCents === 0
   const blocking = current?.blocked === 'budget' ? current.blocking : null
   // Raising happens in place: a small modal, then back to this confirmation.
@@ -413,6 +393,76 @@ function BuyDialog({
         }}
       />
     )
+  function renderOrder() {
+    return (
+      current && (
+        <div className="kd-order">
+          <span className={'tile ' + (blocked ? 'amber' : 'teal')}>
+            <Icon name={icons[kind]} />
+          </span>
+          <div>
+            <strong>{request && orderLine(current, request, run.seeds, t, locale)}</strong>
+            <span className="sub">
+              {nothing
+                ? t('kdNothingToBuy')
+                : current.reused > 0
+                  ? t('kdReused', { count: current.reused })
+                  : t('kdPricePreview')}
+              {current.externalUsd &&
+                current.eurPerUsd &&
+                ` · ${usd(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
+            </span>
+          </div>
+          <span className="kd-price">
+            <b>{price}</b>
+            <span className="sub">{t('kdOperatorCost')}</span>
+          </span>
+        </div>
+      )
+    )
+  }
+
+  function renderBudgetWarning() {
+    return (
+      current &&
+      blocked && (
+        <p className="kd-short">
+          {rest === null
+            ? t('kdLimitReached', { price: price ?? '' })
+            : t('kdBudgetShort', { price: price ?? '', rest: euro(rest, locale) })}{' '}
+          {blocking && t(limitNames[blocking.scope][blocking.period])}
+          {blocking?.resetsAt != null &&
+            ' ' + t('kdLimitResets', { date: displayDate(blocking.resetsAt, locale) })}{' '}
+          {!blocking?.canRaise && t(whoRaises(blocking))}
+        </p>
+      )
+    )
+  }
+
+  function renderActions() {
+    return (
+      <div className="actions end">
+        <Button onClick={close}>{t('cancel')}</Button>
+        {current && blocking?.canRaise ? (
+          <Button variant="primary" icon="wallet" onClick={() => setRaising(true)}>
+            {t('kdRaiseBudget')}
+          </Button>
+        ) : current && !blocked ? (
+          <Button
+            variant="primary"
+            icon={busy ? 'loading' : icons[kind]}
+            disabled={busy}
+            onClick={() => {
+              confirm(current).catch(() => undefined)
+            }}
+          >
+            {nothing ? t('kdLoadFree') : t('kdBuyFor', { price: price ?? '' })}
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <Dialog title={t(titles[kind])} close={close} closeLabel={t('close')}>
       <div className="stack kd-buy">
@@ -473,38 +523,9 @@ function BuyDialog({
         {quote.isError && !unavailable(quote.error) && (
           <Notice tone="red" alert title={t(errorLabel(quote.error))} />
         )}
-        {current && (
-          <div className="kd-order">
-            <span className={'tile ' + (blocked ? 'amber' : 'teal')}>
-              <Icon name={icons[kind]} />
-            </span>
-            <div>
-              <strong>{request && orderLine(current, request, seeds, t, locale)}</strong>
-              <span className="sub">
-                {nothing
-                  ? t('kdNothingToBuy')
-                  : current.reused > 0
-                    ? t('kdReused', { count: current.reused })
-                    : t('kdValid', { date: displayDate(current.expiresAt, locale) })}
-              </span>
-            </div>
-            <span className="kd-price">
-              <b>{price}</b>
-              <span className="sub">{t('kdOperatorCost')}</span>
-            </span>
-          </div>
-        )}
-        {current && blocked && (
-          <p className="kd-short">
-            {rest === null
-              ? t('kdLimitReached', { price: price ?? '' })
-              : t('kdBudgetShort', { price: price ?? '', rest: euro(rest, locale) })}{' '}
-            {blocking && t(limitNames[blocking.scope][blocking.period])}
-            {blocking?.resetsAt != null &&
-              ' ' + t('kdLimitResets', { date: displayDate(blocking.resetsAt, locale) })}{' '}
-            {!blocking?.canRaise && t(whoRaises(blocking))}
-          </p>
-        )}
+        {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
+        {renderOrder()}
+        {renderBudgetWarning()}
         {current && !blocked && current.maximumCents < preference.limitCents && !preference.quiet && (
           <Check
             label={t('kdSkipSmall', { limit: euro(preference.limitCents, locale) })}
@@ -513,26 +534,7 @@ function BuyDialog({
           />
         )}
         {error !== undefined && <Notice tone="red" alert title={t(errorLabel(error))} />}
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          {current && blocking?.canRaise ? (
-            <Button variant="primary" icon="wallet" onClick={() => setRaising(true)}>
-              {t('kdRaiseBudget')}
-            </Button>
-          ) : current && !blocked ? (
-            <Button
-              variant="primary"
-              icon={busy ? 'loading' : icons[kind]}
-              disabled={busy}
-              onClick={() => {
-                if (nothing) close()
-                else confirm(current).catch(() => undefined)
-              }}
-            >
-              {nothing ? t('kdLoadFree') : t('kdBuyFor', { price: price ?? '' })}
-            </Button>
-          ) : null}
-        </div>
+        {renderActions()}
       </div>
     </Dialog>
   )
@@ -677,7 +679,7 @@ function RaiseLimit({
 }
 
 function orderLine(
-  quote: DiscoveryQuote,
+  quote: DiscoveryPreview,
   request: QuoteDiscovery,
   seeds: string[],
   t: ReturnType<typeof usePage>['t'],
@@ -753,6 +755,7 @@ const stateTone = {
   failed: ['red', 'kdStateFailed'],
   unresolved: ['red', 'kdStateUnresolved'],
   expired: ['neutral', 'kdStateExpired'],
+  cancelled: ['neutral', 'kdStateCancelled'],
 } as const satisfies Record<DiscoveryOrder['state'], readonly [Tone, Label]>
 function ReceiptDialog({
   discovery,
@@ -809,7 +812,11 @@ function ReceiptDialog({
                   </span>
                   <span className="kd-receipt-price">
                     <b title={t('kdOperatorCost')}>
-                      {cost(order.chargedCents ?? order.maximumCents, locale)}
+                      {order.state === 'cancelled' && order.chargedCents !== null
+                        ? order.chargedCents === 0
+                          ? t('koNothingCharged')
+                          : t('koChargedAmount', { amount: cost(order.chargedCents, locale) })
+                        : cost(order.chargedCents ?? order.maximumCents, locale)}
                     </b>
                     <Badge tone={stateTone[order.state][0]}>{t(stateTone[order.state][1])}</Badge>
                   </span>
@@ -847,6 +854,7 @@ function Receipt({
   results: (order: DiscoveryOrder) => void
 }) {
   const { t, locale } = usePage()
+  const refresh = useRefresh(discovery)
   const receipt = useQuery({
     queryKey: [...discovery.scope, 'receipt', run, id],
     queryFn: ({ signal }) => discovery.api.receipt(run, id, signal),
@@ -905,7 +913,11 @@ function Receipt({
             <dl className="kd-receipt-facts">
               <div>
                 <dt>{t('kdReceiptCharged')}</dt>
-                <dd>{cost(data.chargedCents, locale)}</dd>
+                <dd>
+                  {data.state === 'cancelled' && data.chargedCents === 0
+                    ? t('koNothingCharged')
+                    : cost(data.chargedCents, locale)}
+                </dd>
               </div>
               <div>
                 <dt>{t('kdReceiptMaximum')}</dt>
@@ -933,6 +945,11 @@ function Receipt({
                 <dd>{when(data.finishedAt)}</dd>
               </div>
             </dl>
+            <CancelOrder
+              allowed={order?.canCancel === true}
+              cancel={() => discovery.api.cancelOrder(id)}
+              done={refresh}
+            />
           </>
         )}
         <p className="sub">{t('kdReceiptHint')}</p>

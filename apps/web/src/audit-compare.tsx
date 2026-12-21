@@ -23,7 +23,7 @@ import { usePage, type Search } from './context.ts'
 import { runEnd } from './audit-crawl.tsx'
 import type { Label } from './messages.ts'
 import { auditTime } from './audit-runs.tsx'
-import { auditRule } from './audit-issues.tsx'
+import { auditRule } from './audit-rule.ts'
 import { useAuditSearch } from './audit-state.tsx'
 import { httpErrors, useAuditStats, type Stat } from './audit-statistics-data.tsx'
 

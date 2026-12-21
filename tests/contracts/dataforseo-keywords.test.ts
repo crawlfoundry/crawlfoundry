@@ -40,6 +40,7 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     keywords: true,
   })
   const requests: string[] = []
+  let interim: number | undefined
   let short = false
   let settle = false
   // Google ends its list after this many organic results.
@@ -56,6 +57,15 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     requests.push(path)
     if (path.endsWith('keyword_overview/live')) return metrics(req, { cost: 0.01212 })
     let raw = await serp.simulate(req)
+    if (interim && req.method === 'GET') {
+      const queued = JSON.parse(raw) as { tasks: [Record<string, unknown>] }
+      const cost = 0.0006
+      return JSON.stringify({
+        ...queued,
+        cost,
+        tasks: [{ ...queued.tasks[0], cost, status_code: interim, result: null, result_count: 0 }],
+      })
+    }
     if (ended !== null && req.method === 'GET') {
       const stored = JSON.parse(raw) as {
         tasks: [{ result: [{ items_count: number; pages_count: number; items: unknown[] }] }]
@@ -193,15 +203,19 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
   // A finished result with the lower settled cost of the crawled pages completes the order.
   tariff = priceReply()
   settle = true
-  const deep = await service.quote(owner, a, {
+  const deepInput = {
     targets: await add(['Tiefe Suche']),
     kind: 'serp',
     depth: 100,
     fresh: true,
-  })
+  } as const
+  const previous = keywordOrderService(site.db, { ...source.rates, serp100: '0.00465' })
+  const prior = await previous.quote(owner, a, deepInput)
+  assert.equal(prior.externalUsd, '0.00465')
+  await assert.rejects(service.admit(owner, a, randomUUID(), confirmation(prior)), { code: 'conflict' })
+  const deep = await service.quote(owner, a, deepInput)
   assert.equal(deep.maximumCents, 0)
-  // Depth 100: the first page plus nine pages at 0.75 of its price.
-  assert.equal(deep.externalUsd, '0.00465')
+  assert.equal(deep.externalUsd, '0.006')
   // The balance pays nothing, the operator's provider cost stays visible before buying.
   const measure = await rankingService(site.db, source.rates).measureQuotes(owner, a, {
     selection: { ids: deep.items.map((item) => item.id) },
@@ -223,6 +237,16 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
   )
   await service.admit(owner, a, randomUUID(), confirmation(deep))
   await run(deep)
+  for (interim of [20100, 40601, 40602]) {
+    await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [deep.id])
+    assert.equal(await run(deep), 'waiting')
+    const row = await db.query<{ ceiling: string }>(
+      "SELECT receipt#>>'{tickets,0,costUsd}' AS ceiling FROM jobs.keyword_order WHERE id=$1",
+      [deep.id],
+    )
+    assert.equal(row.rows[0]?.ceiling, '0.00465')
+  }
+  interim = undefined
   await db.query('UPDATE jobs.keyword_order SET next_check_at=0 WHERE id=$1', [deep.id])
   await run(deep)
   // The settled amount of the crawled pages is the actual cost.
@@ -274,18 +298,8 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
   assert.partialDeepStrictEqual(echo.order, { state: 'partial' })
   assert.deepEqual([echo.reading?.depth, echo.reading?.value.ended], [27, undefined])
   ended = null
-  assert.deepEqual(serp.calls, [
-    'POST',
-    'GET',
-    'POST',
-    'GET',
-    'POST',
-    'GET',
-    'POST',
-    'GET',
-    'POST',
-    'GET',
-  ])
+  const pair = ['POST', 'GET']
+  assert.deepEqual(serp.calls, [...pair, ...pair, 'POST', 'GET', 'GET', 'GET', 'GET', ...pair, ...pair])
   // One check reads every open result of a batch instead of five per minute.
   const many = await service.quote(owner, a, {
     targets: await add(Array.from({ length: 12 }, (_, i) => 'Viele Treffer ' + String(i + 1))),

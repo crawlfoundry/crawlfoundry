@@ -4,11 +4,9 @@ import { test } from 'node:test'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { Operation } from '@crawlfoundry/contracts/audit'
 import { ActionPackage, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
-import { agentPlans, nextStep } from '../../apps/web/src/agent-plans.ts'
-import { visibleWork } from '../../apps/web/src/action-data.ts'
+import { nextStep } from '../../apps/web/src/agent-plans.ts'
 
 const workspaceId = WorkspaceId.parse(randomUUID())
-const other = WorkspaceId.parse(randomUUID())
 const now = Date.parse('2026-03-19T13:40:00Z')
 const before = {
   state: 'retained',
@@ -81,21 +79,9 @@ await test('an agent proposes the current human step without treating approval a
   )
 })
 
-await test('the latest attempt belongs to one site and cannot turn an inconclusive recheck into a fix', () => {
+await test('a recheck under way or inconclusive never reads as a fix', () => {
   const current = run('running')
-  const site = {
-    workspaceId,
-    operations: [{ ...run('completed'), workspaceId: other }, current, run('failed')],
-  }
-  const rows = agentPlans(site, [{ ...applied, workspaceId: other }, applied])
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0]?.run?.operationId, current.operationId)
-  assert.equal(rows[0]?.next, 'apTrack')
-  assert.deepEqual(agentPlans(site, visibleWork([task], now + 100)), [])
-  assert.deepEqual(
-    agentPlans(site, [ActionPackage.parse({ ...task, before: { ...before, snapshot: null } })]),
-    [],
-  )
+  assert.equal(nextStep(applied, current), 'apTrack')
   assert.equal(nextStep(applied, run('failed')), 'apRetry')
   assert.equal(nextStep(applied, run('cancelled')), 'apRetry')
   assert.equal(nextStep(applied, { ...current, cancelRequested: true }), 'cancelAuditPending')
@@ -120,7 +106,7 @@ await test('the latest attempt belongs to one site and cannot turn an inconclusi
   }
 })
 
-await test('a search measurement has no technical verdict and disappears if the module is disabled', () => {
+await test('a search measurement has no technical verdict', () => {
   const search = SearchWorkPackage.parse({
     ...applied,
     kind: 'search',
@@ -142,10 +128,7 @@ await test('a search measurement has no technical verdict and disappears if the 
       },
     },
   })
-  const site = { workspaceId, operations: [] }
-  assert.deepEqual(agentPlans(site, [search]), [])
-  const plans = agentPlans({ ...site, modules: ['googleSearch'] }, [search])
-  assert.equal(plans[0]?.next, 'apMeasure')
+  assert.equal(nextStep(search), 'apMeasure')
   const after = { ...search.before, outcome: 'improved', evidenceId: randomUUID(), checkedAt: now + 1 }
   assert.equal(
     nextStep(SearchWorkPackage.parse({ ...search, after, state: 'improved' })),

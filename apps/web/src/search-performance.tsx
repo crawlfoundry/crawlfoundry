@@ -92,7 +92,6 @@ function GroupChoice<T extends string>(props: {
 
 export function GoogleTables({
   data,
-  sample,
   source,
   saved,
   canRefresh,
@@ -100,7 +99,6 @@ export function GoogleTables({
   saved: SavedPeriod | undefined
   canRefresh: boolean
   data: GoogleReport
-  sample: boolean
   source: Connection | undefined
 }) {
   const { t, locale, site, client, search, go, path } = usePage()
@@ -117,18 +115,21 @@ export function GoogleTables({
   const [syncIssue, setSyncIssue] = useState<SearchRowFailure>()
   const sync = useCommand('search-rows-sync')
 
-  const hasInline =
-    data.groups.query !== undefined || data.groups.page !== undefined || data.queryPages !== undefined
-  const canQueryServer =
-    !sample &&
-    !!source &&
-    source.provider === 'gsc' &&
-    !previousAccount(source) &&
-    !!site.modules?.includes('googleSearch')
-  const historyKey =
-    site.indicators?.search?.history && !site.indicators.search.history.previousAccount
-      ? site.indicators.search.history.key
-      : undefined
+  const { hasInline, canQueryServer, historyKey } = searchAvailability()
+  function searchAvailability() {
+    const hasInline =
+      data.groups.query !== undefined || data.groups.page !== undefined || data.queryPages !== undefined
+    const canQueryServer =
+      !!source &&
+      source.provider === 'gsc' &&
+      !previousAccount(source) &&
+      !!site.modules?.includes('googleSearch')
+    const historyKey =
+      site.indicators?.search?.history && !site.indicators.search.history.previousAccount
+        ? site.indicators.search.history.key
+        : undefined
+    return { hasInline, canQueryServer, historyKey }
+  }
   const probe = useSiteQuery(
     [
       'search-rows-probe',
@@ -156,32 +157,34 @@ export function GoogleTables({
     if (isRowDimension(group)) {
       if (serverDims) return serverDims.includes(group)
       if (!hasInline && canQueryServer) return true
-      return group === 'queryPage'
-        ? !sample && data.queryPages !== undefined
-        : data.groups[group] !== undefined
+      return group === 'queryPage' ? data.queryPages !== undefined : data.groups[group] !== undefined
     }
     return data.groups[group] !== undefined
   })
   const active = options.includes(selected) ? selected : options[0]
   const serverActive = useServerForRows && active !== undefined && isRowDimension(active)
   const needle = filters.text.trim().slice(0, 200)
-  const serverQueryParams: Omit<SearchRowQuery, 'page' | 'pageSize'> | null =
-    active && isRowDimension(active)
-      ? {
-          dimension: active,
-          ...(saved ? { span: saved.span, ...(historyKey ? { periodKey: historyKey } : {}) } : {}),
-          ...(saved || hasInline ? { period: data.current.period } : {}),
-          ...(needle ? { search: needle } : {}),
-          focus: filters.focus,
-          band: filters.band,
-          ...(pivot ? { pivot } : {}),
-          sort: order.column as SearchRowSort,
-          direction: order.descending ? 'desc' : 'asc',
-        }
+  const { serverQueryParams, serverReq } = rowRequest()
+  function rowRequest() {
+    const serverQueryParams: Omit<SearchRowQuery, 'page' | 'pageSize'> | null =
+      active && isRowDimension(active)
+        ? {
+            dimension: active,
+            ...(saved ? { span: saved.span, ...(historyKey ? { periodKey: historyKey } : {}) } : {}),
+            ...(saved || hasInline ? { period: data.current.period } : {}),
+            ...(needle ? { search: needle } : {}),
+            focus: filters.focus,
+            band: filters.band,
+            ...(pivot ? { pivot } : {}),
+            sort: order.column as SearchRowSort,
+            direction: order.descending ? 'desc' : 'asc',
+          }
+        : null
+    const serverReq: SearchRowQuery | null = serverQueryParams
+      ? { ...serverQueryParams, page, pageSize }
       : null
-  const serverReq: SearchRowQuery | null = serverQueryParams
-    ? { ...serverQueryParams, page, pageSize }
-    : null
+    return { serverQueryParams, serverReq }
+  }
   const serverResult = useSiteQuery(
     ['search-rows', source?.id, serverReq],
     (signal) => client.googleSearchRows(serverReq!, signal),
@@ -209,46 +212,43 @@ export function GoogleTables({
 
   const canManageSync =
     canRefresh &&
-    !sample &&
     source?.provider === 'gsc' &&
     !previousAccount(source) &&
     !!site.indicators?.search?.management?.permitted
 
-  if (
-    !active ||
-    (!hasInline &&
+  if (!active || missingRows())
+    return <Notice icon="search" title={t('docNoData')} action={syncButton()} />
+  function missingRows() {
+    return (
+      !hasInline &&
       serverActive &&
       serverData?.source === 'none' &&
-      effectiveOptions.every((g) => isRowDimension(g)))
-  ) {
+      effectiveOptions.every((g) => isRowDimension(g))
+    )
+  }
+  function syncButton(variant?: 'ghost') {
+    if (!canManageSync || !source) return null
     return (
-      <Notice
-        icon="search"
-        title={t('docNoData')}
-        action={
-          canManageSync && source ? (
-            <Button
-              icon={sync.pending ? 'loading' : 'refresh'}
-              disabled={sync.pending}
-              onClick={() => {
-                setSyncIssue(undefined)
-                sync.run(
-                  () =>
-                    client.googleSyncSearchRows({
-                      source: source.id,
-                      ...(saved ? { span: saved.span } : {}),
-                    }),
-                  (res) => {
-                    if (!res.ok) setSyncIssue(res.issue)
-                  },
-                )
-              }}
-            >
-              {t(sync.pending ? 'ruWorking' : 'ruOpen')}
-            </Button>
-          ) : null
-        }
-      />
+      <Button
+        {...(variant ? { variant } : {})}
+        icon={sync.pending ? 'loading' : 'refresh'}
+        disabled={sync.pending}
+        onClick={() => {
+          setSyncIssue(undefined)
+          sync.run(
+            () =>
+              client.googleSyncSearchRows({
+                source: source.id,
+                ...(saved ? { span: saved.span } : {}),
+              }),
+            (res) => {
+              if (!res.ok) setSyncIssue(res.issue)
+            },
+          )
+        }}
+      >
+        {t(sync.pending ? 'ruWorking' : 'ruOpen')}
+      </Button>
     )
   }
 
@@ -274,65 +274,99 @@ export function GoogleTables({
 
   const label = (group: Group) =>
     t(group === 'type' ? 'msSourceType' : group === 'queryPage' ? 'gpPairs' : dimensions[group])
-  const field =
-    active === 'query' || pivot?.field === 'page'
-      ? t('msQueryOne')
-      : active === 'page' || pivot?.field === 'query'
-        ? t('msPageOne')
-        : active === 'queryPage'
-          ? t('msQueryPage')
-          : label(active)
-  const { counts, list } = serverActive
-    ? {
-        counts: serverData?.counts ?? { all: 0, top: 0, first: 0, second: 0, beyond: 0, unranked: 0 },
-        list: serverRows,
-      }
-    : selectRows(inlineRows, overlap, filters, order, locale, pivot)
-  const pairs = active === 'queryPage'
-  const actionable = active === 'query' || active === 'page' || pairs
-  const filtered = !!filters.text || filters.focus !== 'all' || filters.band !== 'all'
-  const focuses: Focus[] = ['all', 'near', 'lowCtr']
-  if (serverActive) {
-    if (serverData?.hasOverlap) focuses.push('overlap')
-    if (serverData?.hasComparison) focuses.push('growth', 'decline')
-  } else {
-    if (overlap.size && inlineRows.some((row) => matchesFocus(row, 'overlap', overlap)))
-      focuses.push('overlap')
-    if (inlineRows.some((entry) => entry.prior)) focuses.push('growth', 'decline')
+  const {
+    field,
+    counts,
+    list,
+    pairs,
+    actionable,
+    filtered,
+    focuses,
+    localPage,
+    visibleRows,
+    detail,
+    totalCount,
+    unfilteredCount,
+  } = displayRows(active)
+  function displayRows(active: Group) {
+    const field =
+      active === 'query' || pivot?.field === 'page'
+        ? t('msQueryOne')
+        : active === 'page' || pivot?.field === 'query'
+          ? t('msPageOne')
+          : active === 'queryPage'
+            ? t('msQueryPage')
+            : label(active)
+    const { counts, list } = serverActive
+      ? {
+          counts: serverData?.counts ?? { all: 0, top: 0, first: 0, second: 0, beyond: 0, unranked: 0 },
+          list: serverRows,
+        }
+      : selectRows(inlineRows, overlap, filters, order, locale, pivot)
+    const pairs = active === 'queryPage'
+    const actionable = active === 'query' || active === 'page' || pairs
+    const filtered = !!filters.text || filters.focus !== 'all' || filters.band !== 'all'
+    const focuses: Focus[] = ['all', 'near', 'lowCtr']
+    if (serverActive) {
+      if (serverData?.hasOverlap) focuses.push('overlap')
+      if (serverData?.hasComparison) focuses.push('growth', 'decline')
+    } else {
+      if (overlap.size && inlineRows.some((row) => matchesFocus(row, 'overlap', overlap)))
+        focuses.push('overlap')
+      if (inlineRows.some((entry) => entry.prior)) focuses.push('growth', 'decline')
+    }
+    const localPage = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)))
+    const visibleRows: DetailedSearchRow[] = serverActive
+      ? serverRows
+      : list.slice((localPage - 1) * pageSize, localPage * pageSize)
+    const detail = visibleRows.find((r) => r.id === id)
+    const totalCount = serverActive ? (serverData?.total ?? 0) : list.length
+    const unfilteredCount = serverActive ? (serverData?.unfilteredTotal ?? 0) : inlineRows.length
+    return {
+      field,
+      counts,
+      list,
+      pairs,
+      actionable,
+      filtered,
+      focuses,
+      localPage,
+      visibleRows,
+      detail,
+      totalCount,
+      unfilteredCount,
+    }
   }
-  const localPage = Math.min(page, Math.max(1, Math.ceil(list.length / pageSize)))
-  const visibleRows: DetailedSearchRow[] = serverActive
-    ? serverRows
-    : list.slice((localPage - 1) * pageSize, localPage * pageSize)
-  const detail = visibleRows.find((r) => r.id === id)
-  const totalCount = serverActive ? (serverData?.total ?? 0) : list.length
-  const unfilteredCount = serverActive ? (serverData?.unfilteredTotal ?? 0) : inlineRows.length
   const pageTitle = (row: DetailedSearchRow) =>
     pairs && !pivot ? row.query + ' · ' + row.page : row.name
   const rowTitle = pageTitle
-  // Why the rows may add up to less than the totals above.
-  const notes = [
-    data.unavailable?.length
-      ? t('gpUnavailable', {
-          groups: data.unavailable
-            .map((key) =>
-              key === 'date'
-                ? t('msDayTable')
-                : key === 'previous'
-                  ? t('msPrevious')
-                  : key === 'type'
-                    ? t('msSourceType')
-                    : key === 'queryPage'
-                      ? t('gpPairs')
-                      : t(dimensions[key]),
-            )
-            .join(', '),
-        })
-      : '',
-    (serverActive ? serverData?.limited : data.limited?.includes(active)) ? t('gpLimited') : '',
-    data.partial ? t('msSearchSummary') : '',
-    pairs ? t('gpPairHint') : '',
-  ].filter(Boolean)
+  const notes = coverageNotes(active)
+  function coverageNotes(active: Group) {
+    // Why the rows may add up to less than the totals above.
+    const notes = [
+      data.unavailable?.length
+        ? t('gpUnavailable', {
+            groups: data.unavailable
+              .map((key) =>
+                key === 'date'
+                  ? t('msDayTable')
+                  : key === 'previous'
+                    ? t('msPrevious')
+                    : key === 'type'
+                      ? t('msSourceType')
+                      : key === 'queryPage'
+                        ? t('gpPairs')
+                        : t(dimensions[key]),
+              )
+              .join(', '),
+          })
+        : '',
+      (serverActive ? serverData?.limited : data.limited?.includes(active)) ? t('gpLimited') : '',
+      data.partial ? t('msSearchSummary') : '',
+      pairs ? t('gpPairHint') : '',
+    ].filter(Boolean)
+    return notes
+  }
   const columns: Column<DetailedSearchRow>[] = [
     {
       id: 'name',
@@ -398,8 +432,52 @@ export function GoogleTables({
       })
     }
   }
-  return (
-    <Panel className="table-panel measure-table">
+  function results(active: Group) {
+    return (
+      <>
+        {serverActive && serverResult.isError ? (
+          <LoadProblem query={serverResult} />
+        ) : serverActive && !serverData ? (
+          <Loading label={t('loading')} />
+        ) : (
+          <DataTable
+            caption={pivot ? field + ' · ' + pivot.value : label(active)}
+            rows={visibleRows}
+            columns={columns}
+            serverSort={{
+              ...order,
+              change: (column, descending) => {
+                sort({ column, descending })
+                setPage(1)
+              },
+            }}
+            identify={(r) => r.id}
+            empty={
+              <Notice
+                title={t(unfilteredCount ? 'docEmptyFilter' : pairs ? 'gpNoMatch' : 'msEmptyGroup')}
+              />
+            }
+          />
+        )}
+        {(serverActive ? !!serverData : true) && totalCount > 10 && (
+          <Pager
+            page={serverActive ? page : localPage}
+            pageSize={pageSize}
+            total={totalCount}
+            sizes={[10, 25, 50, 100]}
+            text={pagerText(t, locale)}
+            change={(next) => {
+              setSize(next.pageSize)
+              setPage(next.page)
+            }}
+          />
+        )}
+      </>
+    )
+  }
+
+  function tableTools(active: Group) {
+    return (
       <div className="toolbar">
         <GroupChoice
           label={t('msGroup')}
@@ -439,7 +517,6 @@ export function GoogleTables({
             saved={saved}
             key={JSON.stringify([active, pivot, filters, order, locale, serverActive])}
             data={data}
-            sample={sample}
             source={source}
             group={active}
             field={field}
@@ -450,6 +527,13 @@ export function GoogleTables({
           />
         </div>
       </div>
+    )
+  }
+
+  return (
+    <Panel className="table-panel measure-table">
+      {tableTools(active)}
+      {syncButton('ghost')}
       {sync.problem}
       {syncIssue && <SourceError issue={syncIssue} />}
       {pivot && (
@@ -467,7 +551,7 @@ export function GoogleTables({
           </Button>
         </div>
       )}
-      {!sample && (unfilteredCount > 0 || (serverActive && filtered)) && (
+      {(unfilteredCount > 0 || (serverActive && filtered)) && (
         <div className="gp-filters">
           <div className="feature-row">
             <Field
@@ -506,55 +590,13 @@ export function GoogleTables({
           )}
         </div>
       )}
-      {serverActive && serverResult.isError ? (
-        <LoadProblem
-          error={serverResult.error}
-          retry={() => {
-            serverResult.refetch().catch(() => undefined)
-          }}
-        />
-      ) : serverActive && !serverData ? (
-        <Loading label={t('loading')} />
-      ) : (
-        <DataTable
-          caption={pivot ? field + ' · ' + pivot.value : label(active)}
-          rows={visibleRows}
-          columns={columns}
-          serverSort={{
-            ...order,
-            change: (column, descending) => {
-              sort({ column, descending })
-              setPage(1)
-            },
-          }}
-          identify={(r) => r.id}
-          empty={
-            <Notice
-              title={t(unfilteredCount ? 'docEmptyFilter' : pairs ? 'gpNoMatch' : 'msEmptyGroup')}
-            />
-          }
-        />
-      )}
-      {(serverActive ? !!serverData : true) && totalCount > 10 && (
-        <Pager
-          page={serverActive ? page : localPage}
-          pageSize={pageSize}
-          total={totalCount}
-          sizes={[10, 25, 50, 100]}
-          text={pagerText(t, locale)}
-          change={(next) => {
-            setSize(next.pageSize)
-            setPage(next.page)
-          }}
-        />
-      )}
+      {results(active)}
       {detail && (
         <SearchDetail
           saved={saved}
           data={data}
           source={source}
           canRefresh={canRefresh}
-          sample={sample}
           serverMode={serverActive}
           historyKey={historyKey}
           row={detail}

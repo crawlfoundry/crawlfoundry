@@ -1,5 +1,6 @@
 import { hc } from 'hono/client'
 import type { Site } from '@crawlfoundry/contracts/access'
+import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import type { CompetitorApi } from '@crawlfoundry/server/competitors'
 import {
   AnalysisPrices,
@@ -51,7 +52,7 @@ export function competitorPoolApi(session: string, { workspaceId, accessRevision
       read(
         route.prices.$post(
           { param, json: PriceQuery.parse(json) },
-          { init: { signal: signal ?? null } },
+          { headers: { [marketPreviewHeader]: '1' }, init: { signal: signal ?? null } },
         ),
         AnalysisPrices,
       ),

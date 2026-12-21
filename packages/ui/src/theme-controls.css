@@ -1,0 +1,559 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--control);
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 0.95rem;
+  line-height: 1.35;
+  font-weight: 520;
+  max-width: 100%;
+}
+/* Navigation buttons that are real links keep the button look. Zero specificity so
+   every author rule for .btn and its variants still wins over these resets. */
+:where(a.btn) {
+  color: inherit;
+  text-decoration: none;
+  text-align: center;
+  touch-action: manipulation;
+}
+.btn.plain,
+.select select,
+input {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.btn.ghost {
+  padding-inline: 9px;
+}
+.btn.link {
+  min-height: 32px;
+  padding: 3px 0;
+  color: var(--primary);
+  font-weight: 540;
+  text-align: left;
+}
+.btn.row {
+  width: 100%;
+  justify-content: flex-start;
+  padding-inline: 12px;
+  gap: 11px;
+  text-align: left;
+}
+.btn:not(.link, .primary):hover:not(:disabled),
+details > summary:hover {
+  background: var(--hover);
+}
+.btn.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.btn.active {
+  background: var(--teal-bg);
+  color: var(--teal);
+  font-weight: 620;
+}
+.btn.primary {
+  background: var(--primary);
+  color: var(--primary-text);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(0.91);
+}
+.btn.primary svg {
+  width: 16px;
+}
+.top,
+.actions,
+.toolbar,
+.utilities,
+.panel-title,
+.breadcrumb,
+.dialog-heading,
+.entry-controls,
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.actions,
+.toolbar,
+.panel-title {
+  flex-wrap: wrap;
+}
+.actions.end {
+  justify-content: flex-end;
+}
+.sub,
+p {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.sub {
+  font-size: 0.91rem;
+  line-height: 1.55;
+  font-weight: 410;
+}
+.stack,
+.login form,
+.entry-wrap,
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  min-width: 0;
+}
+.stack.compact,
+.field {
+  gap: 8px;
+}
+.stack:not(.compact) > .actions:empty {
+  display: none;
+}
+.select {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+}
+.select svg {
+  position: absolute;
+  right: 9px;
+  color: var(--sub);
+  pointer-events: none;
+  width: 15px;
+}
+.select select,
+input {
+  border-radius: var(--control);
+  font-size: 0.93rem;
+  padding: 8px 11px;
+  min-height: 36px;
+}
+.select select {
+  appearance: none;
+  padding-right: 32px;
+  text-overflow: ellipsis;
+  width: 100%;
+  max-width: 100%;
+}
+.field {
+  font-size: 0.94rem;
+  font-weight: 520;
+}
+.field.search {
+  position: relative;
+  flex: 0 1 255px;
+  justify-content: center;
+  min-width: 0;
+}
+.field.search svg {
+  position: absolute;
+  left: 11px;
+  color: var(--sub);
+  height: 16px;
+}
+.field.search input {
+  padding-left: 34px;
+  width: 100%;
+  font-weight: 420;
+}
+.file-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--surface);
+  color: var(--teal);
+  border: 1px dashed var(--strong);
+  border-radius: var(--control);
+  font-weight: 550;
+  padding: 12px;
+  cursor: pointer;
+  position: relative;
+}
+.file-trigger:focus-within,
+.file-trigger:hover {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.file-trigger svg {
+  width: 17px;
+}
+.file-trigger:has(:disabled) {
+  opacity: 0.55;
+  cursor: default;
+}
+dl.confirmation {
+  grid-template-columns: minmax(100px, 2fr) minmax(0, 3fr);
+  gap: 8px 10px;
+}
+.confirmation dd:not(:last-child) {
+  margin: 0;
+}
+.dialog-content .confirmation + p {
+  font-size: 0.93rem;
+}
+.export-box {
+  background: var(--inset);
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: var(--radius);
+}
+.export-box summary {
+  cursor: pointer;
+  font-weight: 560;
+  color: var(--teal);
+}
+.export-box ul {
+  max-height: 120px;
+  padding-left: 1rem;
+  overflow: auto;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+input::placeholder {
+  color: var(--sub);
+  opacity: 1;
+}
+/* A tone is a rating: teal reads good, amber medium, red poor, blue information.
+   --tone is the text colour on --soft, --mark the fill of bars, dots and lines. */
+.neutral {
+  --tone: var(--viz-neutral-text);
+  --soft: var(--viz-neutral-soft);
+  --mark: var(--viz-neutral);
+}
+.teal {
+  --tone: var(--viz-good-text);
+  --soft: var(--viz-good-soft);
+  --mark: var(--viz-good);
+}
+.blue {
+  --tone: var(--viz-info-text);
+  --soft: var(--viz-info-soft);
+  --mark: var(--viz-info);
+}
+.amber {
+  --tone: var(--viz-warn-text);
+  --soft: var(--viz-warn-soft);
+  --mark: var(--viz-warn);
+}
+.red {
+  --tone: var(--viz-bad-text);
+  --soft: var(--viz-bad-soft);
+  --mark: var(--viz-bad);
+}
+.purple {
+  --tone: color-mix(in srgb, var(--viz-source-search-clicks) 60%, var(--fg));
+  --soft: var(--viz-source-search-clicks-soft);
+  --mark: var(--viz-source-search-clicks);
+}
+/* What a figure measures, the same colour wherever it appears. */
+[data-viz='visitors'] {
+  --tone: var(--viz-source-visitors);
+  --plot-color: var(--viz-source-visitors);
+  --soft: var(--viz-source-visitors-soft);
+}
+[data-viz='search'] {
+  --tone: var(--viz-source-search-clicks);
+  --plot-color: var(--viz-source-search-clicks);
+  --soft: var(--viz-source-search-clicks-soft);
+}
+[data-viz='rankings'] {
+  --tone: var(--viz-source-rankings);
+  --plot-color: var(--viz-source-rankings);
+  --soft: var(--viz-source-rankings-soft);
+}
+[data-viz='backlinks'] {
+  --tone: var(--viz-source-backlinks);
+  --plot-color: var(--viz-source-backlinks);
+  --soft: var(--viz-source-backlinks-soft);
+}
+[data-viz='audit'] {
+  --tone: var(--viz-source-audit);
+  --plot-color: var(--viz-source-audit);
+  --soft: var(--viz-source-audit-soft);
+}
+[data-viz='ai'] {
+  --tone: var(--viz-source-ai);
+  --plot-color: var(--viz-source-ai);
+  --soft: var(--viz-source-ai-soft);
+}
+[data-viz='good'] {
+  --tone: var(--viz-good);
+  --soft: var(--viz-good-soft);
+}
+[data-viz='warn'] {
+  --tone: var(--viz-warn);
+  --soft: var(--viz-warn-soft);
+}
+[data-viz='bad'] {
+  --tone: var(--viz-bad);
+  --soft: var(--viz-bad-soft);
+}
+[data-viz='info'] {
+  --tone: var(--viz-info);
+  --soft: var(--viz-info-soft);
+}
+[data-viz='neutral'] {
+  --tone: var(--viz-neutral);
+  --soft: var(--viz-neutral-soft);
+}
+.tile,
+.badge,
+.site-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--soft);
+  color: var(--tone);
+  gap: 6px;
+  border-radius: 8px;
+  font-weight: 570;
+}
+.tile {
+  width: 31px;
+  height: 31px;
+}
+.badge {
+  font-size: 0.85rem;
+  line-height: 1.4;
+  min-height: 24px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  width: fit-content;
+}
+.badge svg {
+  height: 15px;
+  width: 15px;
+}
+/* A state or rating is coloured text with its mark, never a capsule (no status
+   bubbles). A neutral state with its mark reads the same in grey. Only a plain
+   neutral label keeps its quiet chip. */
+.badge:is(.teal, .blue, .amber, .red, .purple),
+.badge:has(> .dot) {
+  min-height: 0;
+  padding-inline: 0;
+  background: none;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+/* The rating also reads without colour: round is good or neutral, a triangle
+   medium, a cross poor. */
+.badge:is(.amber, .red) .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 0;
+}
+.badge.amber .dot {
+  clip-path: polygon(50% 6%, 100% 94%, 0 94%);
+}
+.badge.red .dot {
+  clip-path: polygon(
+    18% 0,
+    50% 32%,
+    82% 0,
+    100% 18%,
+    68% 50%,
+    100% 82%,
+    82% 100%,
+    50% 68%,
+    18% 100%,
+    0 82%,
+    32% 50%,
+    0 18%
+  );
+}
+/* The data date of a page: once, at the bottom, as quiet text without a capsule. */
+.page-stand {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+/* A state as coloured text, never a capsule: the tone class carries the colour. */
+.state-text {
+  color: var(--tone);
+  font-weight: 560;
+  white-space: nowrap;
+}
+/* A figure coloured by its rating says the rating with a mark as well. */
+:is(.pf-score, .run-score, .as-delta).teal::before,
+.kt-kd.easy b::before {
+  content: '✓\00a0' / '';
+  font-size: 0.82em;
+}
+:is(.pf-score, .run-score).amber::before,
+.kt-kd.mid b::before {
+  content: '▲\00a0' / '';
+  font-size: 0.7em;
+}
+:is(.pf-score, .run-score, .as-delta).red::before,
+.kt-kd.hard b::before {
+  content: '✕\00a0' / '';
+  font-size: 0.82em;
+}
+.site-mark {
+  height: 30px;
+  width: 30px;
+  font-weight: 700;
+  font-size: 0.94rem;
+}
+.brand {
+  font-size: 19px;
+  letter-spacing: -0.045em;
+  min-height: var(--header);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  font-weight: 690;
+  white-space: nowrap;
+}
+.brand-mark {
+  display: block;
+  width: 30px;
+  height: 31px;
+  flex: none;
+  background: url('./brand.png') right bottom/34px auto no-repeat;
+}
+.btn.ghost.brand {
+  padding: 0;
+  margin-inline: 22px;
+}
+.entry {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  position: relative;
+}
+.entry-wrap {
+  width: min(420px, 100%);
+  gap: 18px;
+}
+.system-events {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.system-events li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 18px;
+  font-size: 0.94rem;
+}
+.system-events li + li {
+  border-top: 1px solid var(--line);
+}
+.system-events time {
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.entry-wrap .brand {
+  align-self: center;
+}
+.entry-controls {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+}
+.panel,
+dialog {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+/* The one query box of the tools (brand check, prompt explorer, backlink check):
+   a flat panel with a large borderless input. Two classes so it wins over .panel. */
+.query-box.panel {
+  border-radius: 16px;
+  box-shadow: none;
+  padding: 10px 12px 12px;
+}
+.query-box.panel:focus-within {
+  border-color: var(--primary);
+}
+.query-box .field.search svg {
+  display: none;
+}
+.query-box .field.search input {
+  font-size: 18px;
+  font-weight: 400;
+  padding: 8px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg);
+  letter-spacing: -0.015em;
+}
+.query-box .field.search input::placeholder {
+  color: var(--sub);
+}
+@container (max-width:430px) {
+  .query-box .field.search input {
+    font-size: 16px;
+    padding: 4px;
+  }
+}
+.login {
+  padding: clamp(22px, 5vw, 36px);
+}
+.login h1 {
+  font-size: 1.65rem;
+  letter-spacing: -0.035em;
+}
+.login p {
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+.login .btn.primary {
+  min-height: 42px;
+}
+.login .select select {
+  min-height: 42px;
+  font-size: 1rem;
+}
+/* A quick load shows only a calm, empty frame: the line fades in after a moment. */
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sub);
+  min-height: 96px;
+  justify-content: center;
+  animation: loading-in 0.2s 0.4s both;
+}
+@keyframes loading-in {
+  from {
+    opacity: 0;
+  }
+}
+/* A whole page loading below its head keeps the window filled, so the page does
+   not collapse and grow again and the scroll bar does not blink. The line keeps
+   the place it has in a short frame. */
+.page-head + .loading,
+main > .loading {
+  min-height: max(96px, calc(100dvh - var(--header) - 132px));
+  align-items: flex-start;
+  padding-top: 38px;
+}

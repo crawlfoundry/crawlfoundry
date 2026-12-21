@@ -26,7 +26,7 @@ import {
   ScheduleListResponse,
   UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
-import { automationService, type RateLookup } from '@crawlfoundry/core'
+import { automationService, type RateLookup, type VisibilityService } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
@@ -66,9 +66,13 @@ const CalWsQuery = z.object({
   startDate: IsoDate.optional(),
 })
 
-export function automationRoutes(services: Services, getRates?: RateLookup) {
+export function automationRoutes(
+  services: Services,
+  getRates?: RateLookup,
+  visibilityPrices?: VisibilityService['schedulePrices'],
+) {
   const { db, actor } = services
-  const service = automationService(db, getRates)
+  const service = automationService(db, getRates, visibilityPrices)
   const siteId = (raw: string) => input(WorkspaceId, raw)
   const schedId = (raw: string) => input(ScheduleId, raw)
 

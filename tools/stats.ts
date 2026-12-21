@@ -6,6 +6,14 @@ export function distribution(values: number[]) {
   const at = (p: number) => round(z.number().parse(sorted[Math.ceil(sorted.length * p) - 1]))
   return { n: sorted.length, p50: at(0.5), p95: at(0.95), p99: at(0.99), max: at(1) }
 }
+export type DashboardRead = { ms: number; held: number }
+export function queueDashboard(reads: DashboardRead[]) {
+  const pending = reads.filter((read) => read.held > 0)
+  return {
+    dashboardMs: distribution(reads.map((read) => read.ms)),
+    dashboardPendingMs: pending.length ? distribution(pending.map((read) => read.ms)) : null,
+  }
+}
 export async function counters(db: Client) {
   const result = await db.query(`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),'0/0') AS wal,
   pg_database_size(current_database()) AS database,temp_bytes AS temp,temp_files AS spills,deadlocks

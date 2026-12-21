@@ -4,16 +4,15 @@ import { exportPageLimit } from '@crawlfoundry/contracts/audit'
 import { auditPageLimit, defaultPageLimit } from '@crawlfoundry/contracts/fetch'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, Check, Dialog, Icon, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
-import { errorLabel, RequestError } from './api.ts'
 import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
-import { Start, type useStartState } from './start.tsx'
+import { Start, usePublicStart, useStartDialog, type useStartState } from './start.tsx'
 import { AuditExport } from './audit-export.tsx'
 import { RunCounter, runEnd } from './audit-crawl.tsx'
 import { grade, gradeTone, useAuditStats } from './audit-statistics-data.tsx'
 import { runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { FileSelection } from './static-export.tsx'
-import type { ExportSelection } from './first-audit-files.ts'
+import { useCrawlPrice } from './empty-state-owner.tsx'
 import {
   pageLimitOptions,
   readCrawl,
@@ -26,22 +25,31 @@ import {
 type State = ReturnType<typeof useStartState>
 
 // Header actions of the Site Audit: export, displayed run, then the new crawl or its progress.
-export function AuditActions({ state, result }: { state: State; result: AuditSummary | null }) {
+// `start`: false while the empty state below carries the start button.
+export function AuditActions({
+  state,
+  result,
+  start = true,
+}: {
+  state: State
+  result: AuditSummary | null
+  start?: boolean
+}) {
   const { site } = usePage()
   const running = site.operations.find((job) => underway(job.status))
   return (
     <>
       <RunPicker shown={result?.auditId} />
       {result && <AuditExport key={result.auditId} result={result} />}
-      {running ? (
-        <RunCounter job={running} />
-      ) : site.offline ? (
-        <NewCrawl state={state} />
-      ) : (
-        <Start state={state} />
-      )}
+      {running ? <RunCounter job={running} /> : start ? <AuditStart state={state} /> : null}
     </>
   )
+}
+
+// The start of a crawl: a dialog with every source for offline sites.
+export function AuditStart({ state }: { state: State }) {
+  const { site } = usePage()
+  return site.offline ? <NewCrawl state={state} /> : <Start state={state} />
 }
 
 // Every completed run known to the overview, newest first. Closed it shows
@@ -98,17 +106,19 @@ type Mode = CrawlChoice | 'upload'
 
 // One dialog: website crawl, sitemap only, URL list or uploaded HTML files.
 function NewCrawl({ state }: { state: State }) {
-  const { t, site, feed, generation, client, locale } = usePage()
-  const { key, setKey, busy, setBusy, error, setError } = state
+  const { t, site, client, locale } = usePage()
+  const { key, setKey, busy, setError } = state
+  const { publicAction } = usePublicStart(busy || site.operations.some((job) => underway(job.status)))
+  const { files, changeFiles, close, start, notice, retry } = useStartDialog(state)
   const [mode, setMode] = useState<Mode>('links')
   const [pageLimit, setLimit] = useState(defaultPageLimit)
   const [urls, setUrls] = useState('')
   const [scope, setScope] = useState(unrestricted)
-  const [files, selectFiles] = useState<ExportSelection>()
   const [rendering, setRendering] = useState<NonNullable<SiteCrawl['rendering']>>('auto')
   // Plan 13a. Off by default: the workspace host and its www twin only.
   const [subdomains, setSubdomains] = useState(false)
   const status = useSiteQuery(['site-crawl'], (signal) => client.crawlStatus(signal), site.canStart)
+  const price = useCrawlPrice(status.data?.rendering ? rendering : 'off')
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const origin = status.data?.origin ?? null
   const upload = mode === 'upload'
@@ -118,46 +128,44 @@ function NewCrawl({ state }: { state: State }) {
   const ready = upload
     ? !!files
     : !!origin && status.data?.online === true && crawl?.ok === true && !scopeInvalid
-  const close = () => {
-    if (busy) return
-    setKey(undefined)
-    selectFiles(undefined)
-    setError(undefined)
-  }
   const submit = () => {
-    if (!key || busy || !ready) return
-    setBusy(true)
-    setError(undefined)
-    const pending = upload
-      ? files
-        ? client.importSite(key, { pageLimit: exportPageLimit, mode: 'export', ...files })
-        : Promise.reject(new RequestError('invalid_request'))
-      : client.crawl(key, {
-          pageLimit,
-          ...(selection?.success && { scope: selection.data }),
-          ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
-          ...(crawl?.ok && 'urls' in crawl && { urls: crawl.urls }),
-          ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
-          ...(mode === 'links' && subdomains && { subdomains: true as const }),
-        } satisfies SiteCrawl)
-    pending
-      .then(() => {
-        if (feed.getSnapshot().generation !== generation) return
-        setKey(undefined)
-        selectFiles(undefined)
-        feed.refresh()
-      })
-      .catch((failure: unknown) => {
-        if (feed.getSnapshot().generation !== generation) return
-        if (
-          failure instanceof RequestError &&
-          ['unauthorized', 'forbidden', 'not_found'].includes(failure.code)
-        )
-          feed.restart()
-        else setError(failure)
-      })
-      .finally(() => setBusy(false))
+    if (!ready) return
+    if (upload) {
+      if (files)
+        start((key) => client.importSite(key, { pageLimit: exportPageLimit, mode: 'export', ...files }))
+      return
+    }
+    start((key) =>
+      client.crawl(key, {
+        pageLimit,
+        ...(selection?.success && { scope: selection.data }),
+        ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
+        ...(crawl?.ok && 'urls' in crawl && { urls: crawl.urls }),
+        ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
+        ...(mode === 'links' && subdomains && { subdomains: true as const }),
+        // The price the person saw. A newer version answers conflict.
+        ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
+      } satisfies SiteCrawl),
+    )
   }
+  function crawlTarget() {
+    return (
+      <div className="fa-target">
+        <SiteMark domain={site.domain} />
+        <div>
+          <strong>
+            <bdi>{origin ?? site.domain}</bdi>
+          </strong>
+          {status.data?.ownerConfirmed && (
+            <Badge tone="teal" icon="shield">
+              {t('crOwner')}
+            </Badge>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <>
       <Button
@@ -171,22 +179,11 @@ function NewCrawl({ state }: { state: State }) {
       >
         {t('crNew')}
       </Button>
+      {publicAction}
       {key && (
         <Dialog title={t('crNew')} close={close} closeLabel={t('close')}>
           <div className="stack fa-confirm">
-            <div className="fa-target">
-              <SiteMark domain={site.domain} />
-              <div>
-                <strong>
-                  <bdi>{origin ?? site.domain}</bdi>
-                </strong>
-                {status.data?.ownerConfirmed && (
-                  <Badge tone="teal" icon="shield">
-                    {t('crOwner')}
-                  </Badge>
-                )}
-              </div>
-            </div>
+            {crawlTarget()}
             <div className="field">
               <span>{t('crMode')}</span>
               <Select
@@ -207,15 +204,7 @@ function NewCrawl({ state }: { state: State }) {
               />
             </div>
             {upload ? (
-              <FileSelection
-                limit={exportPageLimit}
-                disabled={busy}
-                change={(next) => {
-                  selectFiles(next)
-                  setKey(crypto.randomUUID())
-                  setError(undefined)
-                }}
-              />
+              <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
             ) : (
               <>
                 <div className="field">
@@ -299,7 +288,8 @@ function NewCrawl({ state }: { state: State }) {
                 )}
               </>
             )}
-            {error !== undefined && <Notice tone="red" alert title={t(errorLabel(error))} />}
+            {notice}
+            {!upload && <p className="sub">{price}</p>}
             <div className="actions end">
               <Button disabled={busy} onClick={close}>
                 {t('cancel')}
@@ -310,7 +300,7 @@ function NewCrawl({ state }: { state: State }) {
                 variant="primary"
                 onClick={submit}
               >
-                {t(error ? 'retry' : 'crStart')}
+                {t(retry ? 'retry' : 'crStart')}
               </Button>
             </div>
           </div>

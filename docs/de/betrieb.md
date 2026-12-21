@@ -2,13 +2,27 @@
 
 [English](../installation.md) · [Entwicklung und Beispielbetrieb](README.md)
 
+## Karten für lokale Rankings
+
+Neue Online-Installationen zeigen [OpenFreeMap](https://openfreemap.org/quick_start/) ohne Konto. Der Browser ruft beim Öffnen der Karte Kacheln für das sichtbare Gebiet ab. Dabei sieht der Dienst die IP-Adresse und das Gebiet. Suchbegriffe, Rankings und Ergebnis-URLs bleiben in der Anwendung. Offline-Installationen und wiederhergestellte Systeme starten ohne Hintergrundkarte. Messpunkte, zeitlicher Vergleich, Tabelle und CSV funktionieren auch dann. Der Wechsel des Kartendienstes löst keine neue Rankingmessung aus.
+
+Mit `node cf.mjs maps --home DIR < map-profile.json` wählst du den Dienst für die ganze Installation. Eine laufende Webanwendung startet dabei neu. Lade offene Tabs anschließend neu. Die Datei enthält genau eines der folgenden Profile.
+
+- `{"provider":"openfreemap"}` lädt öffentliche Kartenkacheln.
+- `{"provider":"off"}` verhindert externe Kartenabrufe.
+- `{"provider":"google","browserKey":"BROWSERSCHLÜSSEL","maximumUsd":"PREIS"}` nutzt die [Maps Static API](https://developers.google.com/maps/documentation/maps-static/usage-and-billing). Ersetze beide Platzhalter. Gib den geprüften Höchstpreis pro Kartenbild als positive USD-Dezimalzahl mit Punkt in Anführungszeichen an. Der Betrag dient der Vorschau. Die Anwendung prüft den Tarif nicht selbst. Setze das Abruflimit beim Anbieter und prüfe den Preis bei Tarifwechseln.
+
+Bei Google sieht der Browser den Schlüssel. Verwende ausschließlich einen separaten, auf die Website und die Maps Static API beschränkten [Browserschlüssel](https://developers.google.com/maps/api-security-best-practices). Der Kartenabruf erfolgt erst nach Bestätigung für den angezeigten Ausschnitt. Google erhält dann Mittelpunkt, Zoomstufe, Bildgröße, IP-Adresse und Website-Ursprung. Die Installation trägt die Kosten. Bei einem Fehler gibt es keinen automatischen erneuten Abruf und keinen Anbieterwechsel. Dieser Adapter verwendet unsignierte Bild-URLs. Wenn dein Projekt [signierte Aufrufe](https://developers.google.com/maps/documentation/maps-static/digital-signature) verlangt, lasse Google deaktiviert. Hinterlege hier weder Server- noch Signaturschlüssel.
+
+Bei eigenem Betrieb des App-Containers entsprechen die Felder `CF_MAP_PROVIDER`, `CF_MAP_BROWSER_KEY` und `CF_MAP_MAX_USD`. Die letzten beiden Werte werden nur für Google benötigt. Verwaltete Installationen erzeugen die Umgebung aus dem Profil.
+
 ## Optionales DataForSEO-Konto
 
 Die [Anleitung zum SEO-Dateneinkauf](../market-supplier.md#deutsch) erklärt die private Einrichtung, Berechtigungen, USD-Tarife und den Belegabgleich. Das Aktivieren des Dienstes löst keinen Kauf aus. Richte das Konto nach einer Wiederherstellung separat ein.
 
 ## Start und Stopp
 
-Der Quellstand ist für Linux auf amd64 mit Docker Compose und Node.js 24.15.0 ausgelegt. Verwende einen privaten übergeordneten Ordner und ein neues Installationsverzeichnis. Der Controller prüft die festgelegten Basis-Images und baut Anwendung, Worker und isolierten Abrufdienst. Die Paketinstallation und fehlende Basis-Images benötigen Netzwerkzugriff. Sind die Images vorhanden, kannst du `--offline` ergänzen.
+Der Quellstand ist für Linux auf amd64 mit Docker Compose, Node.js 24.15.0 und `tar` ausgelegt. Der lokale Build übergibt den vollständigen Inhalt an Docker, damit auch gleich große Dateien mit identischem Zeitstempel aktualisiert werden. Verwende einen privaten übergeordneten Ordner und ein neues Installationsverzeichnis. Der Controller prüft die festgelegten Basis-Images und baut Anwendung, Worker und isolierten Abrufdienst. Die Paketinstallation und fehlende Basis-Images benötigen Netzwerkzugriff. Sind die Images vorhanden, kannst du `--offline` ergänzen.
 
 ```sh
 corepack pnpm install --frozen-lockfile
@@ -23,6 +37,8 @@ Prüfe unter Windows mit `deploy/start.ps1 -CheckOnly` die lokale Docker-Desktop
 
 ## Optionale Docker-Dienste
 
+Für lesende Prüfungen eines Repositorys gibt es ein gesondertes [Linux-Prüfprofil mit Firecracker](repository-read.md#profil-starten-und-zurücknehmen). Es erfordert einen eigenen Host und eine ausdrückliche Startfreigabe.
+
 Der Grundbetrieb mit Caddy umfasst sieben Container, mit eigenem Nginx sechs. Die interne Besucheranalyse ergänzt einen Umami-Container mit einer eigenen Datenbank im vorhandenen PostgreSQL. Die Anbindung einer vorhandenen externen Instanz braucht keinen zusätzlichen Container. [Autocomplete](autocomplete.md) ergänzt einen separaten Worker. Beide Optionen sind zunächst aus. Sie lassen sich unabhängig schalten.
 
 Wenn ein Zusatzdienst beim Start seine Prüfung nicht besteht, startet die App ohne dessen Anbindung. Prüfe `status`, behebe die Ursache und wiederhole `start`. Die Konfiguration bleibt erhalten. Bei veränderten Dienstdefinitionen stoppt der Controller zur Prüfung. Nach einer Wiederherstellung müssen die Dienste neu freigegeben werden.
@@ -33,7 +49,7 @@ Der E-Mail-Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Einstell
 
 Im Docker-Betrieb läuft der eigene Dienst `mail` mit `CF_TASK=mail` im internen Datenbanknetz sowie seinem eigenen ausgehenden Netz `mail-outbound` und erhält ausschließlich `worker` und das abgeleitete Geheimnis `mail`. In der lokalen Entwicklung (`corepack pnpm dev:local`) startet der Mail-Worker gemeinsam mit der Anwendung. Trage einen öffentlichen SMTP-Host, Port, `STARTTLS` oder `TLS`, optionale Zugangsdaten und die Absenderadresse ein, speichere und prüfe den Versand mit **Testmail senden** an die Betreiberadresse. Über **SMTP-Konfiguration entfernen** schaltest du den Versand wieder ab.
 
-**Problem melden** in der oberen Leiste schickt einen Bug oder eine Hilfeanfrage per E-Mail an die Adresse in `CF_SUPPORT_ADDRESS` des Anwendungsdienstes, etwa `support@deine-domain.example`. Ohne sie geht die Meldung an die E-Mail-Adresse des Betreiberkontos der Installation. Der Knopf funktioniert, sobald die SMTP-Einstellungen oben gespeichert sind. Bis dahin bleibt er sichtbar, erklärt im Tooltip, dass der E-Mail-Versand nicht eingerichtet ist, und sendet nichts. Sie enthält Art, Beschreibung, Name und E-Mail der meldenden Person (auch als Antwortadresse), Organisation, Workspace, Pfad der aktuellen Seite und Zeitpunkt, nie Sitzungen, Schlüssel oder Cookies. Jede Person kann zehn Meldungen pro Stunde senden. Für den Versand über Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `STARTTLS`, den Benutzernamen `resend` und einen API-Schlüssel als Passwort sowie einen Absender auf einer in Resend bestätigten Domain.
+**Problem melden** in der oberen Leiste schickt einen Bug oder eine Hilfeanfrage per E-Mail an die Adresse in `CF_SUPPORT_ADDRESS` des Anwendungsdienstes, etwa `support@deine-domain.example`. Ohne sie geht die Meldung an die E-Mail-Adresse des Betreiberkontos der Installation. Die Installation sendet die Meldung selbst, sobald die SMTP-Einstellungen oben gespeichert sind. Bis dahin öffnet **Problem melden** die Meldung im E-Mail-Programm der Person, adressiert an dieselbe Adresse, mit Seite, Workspace und den letzten Fehlern. Ohne Betreiberkonto mit Adresse erklärt der Dialog, an wen man sich wenden kann. Die Meldung enthält Art, Beschreibung, Name und E-Mail der meldenden Person (auch als Antwortadresse), Organisation, Workspace, Pfad der aktuellen Seite, Zeitpunkt, Version der Installation und die letzten drei Fehler mit Code und Referenz, nie Sitzungen, Schlüssel, Cookies oder Eingaben. Jede Person kann zehn Meldungen pro Stunde senden. Für den Versand über Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `STARTTLS`, den Benutzernamen `resend` und einen API-Schlüssel als Passwort sowie einen Absender auf einer in Resend bestätigten Domain.
 
 ## Google Search Console
 
@@ -95,6 +111,26 @@ Du kannst [Tageswerte aus Suche und Besucherstatistik sowie die Anzahl der Antwo
 Nur das Betreiberkonto kann die Seite **Betreiber** öffnen. Solange die Seite sichtbar ist, fragt sie den Status alle 15 Sekunden ab. Für „Bereit“ braucht ein Dienst eine positive Meldung innerhalb der letzten 45 Sekunden. Live-Aktualisierung, Auftragsverarbeitung, Abrufdienst und isolierter HTTP-Abruf haben jeweils einen eigenen Status. Schlägt die Abfrage fehl, verschwindet der alte Stand bis zum nächsten erfolgreichen Abruf.
 
 Für Sicherungen gelten dieselben Regeln wie im Terminal. Ein Fehler nach der letzten erfolgreichen Prüfung hat Vorrang. Ersetze eine mehr als 24 Stunden alte Sicherung auch dann, wenn du sie gerade geprüft hast. Der Prüfzeitpunkt kann sich auf ein früheres Archiv beziehen. Nach einer Wiederherstellung siehst du den übernommenen Sicherungsstand und den Zeitpunkt der Freigabe getrennt. Erstelle und prüfe eine neue Sicherung. Ein lokaler Prüfpunkt der Entwicklungsumgebung ersetzt keine Sicherung auf einem separaten System.
+
+## Signiertes Update vorab prüfen
+
+Über den [signierten Update-Kanal](../update-policy.md) kannst du GitHub Releases, einen HTTPS-Spiegel oder ein lokales Verzeichnis prüfen und anschließend ein geprüftes Angebot installieren. Die Installation bleibt standardmäßig manuell. Benachrichtigungen, automatische Korrekturen und automatische kompatible Funktionsupdates wählst du jeweils ausdrücklich.
+
+Verwende den **bisherigen vertrauenswürdigen Controller**. Entpacke das Zielpaket in ein eigenes privates Verzeichnis. Setze `CF_RELEASE_PUBLIC_KEY` auf den unabhängig beschafften Schlüssel, `CF_RELEASE_EVIDENCE` auf die [Nachweise der Zielversion](mitwirken.md) und `NEW_DIST` auf deren Verzeichnis `dist`.
+
+```sh
+node dist/cf.mjs check-update --home "$HOME/crawl/instance" --package "$NEW_DIST"
+```
+
+Der Controller prüft lokale Dateien und fragt beim installierten Dienst den Datenbank- und Sicherungsstand ab. Er führt das Zielpaket nicht aus, lädt keine Images, erstellt keine Sicherung und startet kein Update. `compatible` umfasst den signierten Versionswechsel, PostgreSQL-Image, Basisdienste, Speicherplatz der Installation, Schema und offene Vorgänge. Bei `unknown` (unbekannt) oder `blocked` (gesperrt) endet die Prüfung mit Code 2. Folge dem Hinweis unter `next` und prüfe erneut. Das manuelle Update prüft zusätzlich optionale Dienste, Images und Archivspeicher und verifiziert eine neue verschlüsselte Sicherung. Die lokale Vorschau erkennt keine zurückgezogenen Versionen.
+
+### Ein Paket für den Update-Test vorbereiten
+
+Wer ein Release erstellt, kann vor dem Bauen `deploy/templates/release-notes.json` anlegen. Die Datei enthält die passende `version`, das Veröffentlichungsdatum `published` (JJJJ-MM-TT) und die Objekte `en` und `de` mit je einer Textliste für neue Funktionen (`features`) und notwendige Schritte (`steps`). Fehlt die Datei, zeigt der Bericht `notes: null`.
+
+Setze für `corepack pnpm package` die Variable `CF_PREDECESSOR_DIST` auf das entpackte `dist` der früheren signierten Version, `CF_PREDECESSOR_EVIDENCE` auf deren Nachweisverzeichnis und `CF_RELEASE_PUBLIC_KEY` auf den unabhängig beschafften öffentlichen Schlüssel. Bewahre alle drei außerhalb des Ausgabeverzeichnisses auf. Damit wählst du einen früheren Webclient für den Kompatibilitätstest aus. Der Paketbau prüft das signierte Paket und verlangt die unveränderte Reihenfolge und den Inhalt aller bisherigen Migrationen. Neue Migrationen dürfen folgen. Ohne beide Vorgängervariablen verwenden lokale Installationstests den künstlichen Vorgänger `0.0.0`, den die Vorschau ablehnt.
+
+Prüfe vor dem Signieren den tatsächlichen Versionswechsel hinter beiden Proxys. Behalte für `corepack pnpm test:release` dieselben Eingaben bei und setze `CF_RELEASE_EVIDENCE` auf die signierten Nachweise der **neuen** Version für genau diesen Vorgänger. Der Paketbau allein belegt keine Kompatibilität.
 
 ## Sichern, aktualisieren und wiederherstellen
 

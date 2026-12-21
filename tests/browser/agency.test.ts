@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { WorkPackage } from '@crawlfoundry/contracts/evidence'
 import { importSite, policy, registerSite } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
@@ -72,12 +73,16 @@ await test('an editor flags an actual page, the owner verifies the fix and a cus
   await grant(editor.subject, 'edit')
   await grant(reader.subject, 'customer')
   await check()
-  const editing = await visit('editor', 'audit?site=' + workspaceId)
+  // The editor opens the finding in the audit, where its affected pages and the
+  // button for a work package sit together.
+  const editing = await visit(
+    'editor',
+    'audit?site=' + workspaceId + '&ansicht=findings&rule=title_missing',
+  )
   const customer = await visit('reader', 'org/berichte?org=' + org)
   const portal = customer.getByRole('main')
   const empty = portal.getByText('Für dich sind noch keine Berichte freigegeben.')
   await empty.waitFor()
-  await editing.locator('.audit-receipt > summary').click()
   const creation = editing.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/work-packages'),
   )
@@ -109,11 +114,31 @@ await test('an editor flags an actual page, the owner verifies the fix and a cus
   assert.notEqual(verified.after.auditId, verified.before.auditId)
   assert.ok([403, 404].includes((await customer.request.get(evidence)).status()))
 
+  // Website reports cover complete days up to yesterday. The fixture moves this
+  // work back by one day, as if it had been done and rechecked yesterday.
+  const pg = new Client({ connectionString: site.urls.migrate })
+  await pg.connect()
+  try {
+    const shift = [workspaceId, task.packageId, 86_400_000]
+    await pg.query(
+      'UPDATE data.work_package SET created_at=created_at-$3, decided_at=decided_at-$3, approved_at=approved_at-$3 WHERE workspace_id=$1 AND id=$2',
+      shift,
+    )
+    await pg.query(
+      'UPDATE data.evidence SET checked_at=checked_at-$3 WHERE workspace_id=$1 AND package_id=$2',
+      shift,
+    )
+  } finally {
+    await pg.end()
+  }
   const title = 'Nachprüfung der Werkstatt'
   await page.goto(site.origin + '/#/berichte?site=' + workspaceId + '&entry=new')
   await page.getByRole('checkbox', { name: 'Erledigte Arbeiten' }).check()
   await page.getByLabel('Titel des Berichts').fill(title)
+  // The letter design shows the first two figures, the ledger all of them.
   const article = page.getByRole('main').getByRole('article')
+  await article.getByText('Im HTML-Export nachgeprüft', { exact: true }).waitFor()
+  await page.getByRole('combobox', { name: 'Design' }).selectOption('ledger')
   await article.getByText('Im HTML-Export behoben', { exact: true }).waitFor()
   await click('Bericht speichern')
   await visible('Für Kunden freigeben')

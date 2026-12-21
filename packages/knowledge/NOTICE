@@ -1,0 +1,17 @@
+Crawl Foundry SEO knowledge base (@crawlfoundry/knowledge)
+
+The files in content/ are an unmodified copy of SEO Evidence Skills
+https://github.com/lia-xim/seo-evidence-skills
+version 2.2.1, commit c8f965f091abcd42b53d0b38286d3f52b47aa7c3,
+by Crawl Foundry, licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0). The license text is in LICENSE-CONTENT and at
+https://creativecommons.org/licenses/by/4.0/.
+
+Copied: knowledge/ and skills/. Not copied: sources/ (video notes), plugins/ (role
+playbooks), scripts/ and skills/seo-knowledge/references/, a generated duplicate of
+knowledge/. src/corpus.json bundles the same texts unchanged for offline use.
+
+Knowledge version: 2.2.1+c8f965f
+
+The code in src/ and tools/sync-seo-evidence.mjs belongs to Crawl Foundry and is
+licensed under AGPL-3.0-only, see LICENSE in the repository root.

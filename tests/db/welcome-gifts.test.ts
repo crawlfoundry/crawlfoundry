@@ -209,7 +209,7 @@ await test('unresolved supplier expense survives release and the next order cann
   assert.equal(bound.reservedCents, 14)
   assert.equal(bound.riskCents, 10)
   assert.equal(bound.committedCents, 1010)
-  await assert.rejects(reserve(next), { code: '23514' })
+  await assert.rejects(reserve(next), { code: 'CF409' })
   await t.admin.query(
     "SELECT billing.connect_close(s,'unresolved',$2,NULL) FROM billing.connect_sale s WHERE id=$1",
     [first, now + 1],
@@ -219,7 +219,7 @@ await test('unresolved supplier expense survives release and the next order cann
   assert.equal(open.riskCents, 0)
   assert.equal(open.pendingCents, 10)
   assert.equal(open.committedCents, 1010)
-  await assert.rejects(reserve(next), { code: '23514' })
+  await assert.rejects(reserve(next), { code: 'CF409' })
   await gifts.receipt(org, 'connect', first, randomUUID(), 0)
   await reserve(next)
   assert.equal((await gifts.status()).committedCents, 1010)

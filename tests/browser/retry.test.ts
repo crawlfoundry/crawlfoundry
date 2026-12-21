@@ -79,7 +79,7 @@ await test('an expired module for a previously unopened tab gives one explicit r
     })
     await tab.goto(demo.origin)
     await tab.getByRole('button', { name: 'Demo öffnen' }).click()
-    const link = tab.getByRole('button', { name: 'Einstellungen', exact: true })
+    const link = tab.getByRole('link', { name: 'Einstellungen', exact: true }).first()
     await link.waitFor()
     assert.equal(attempts, 0)
     await link.click()

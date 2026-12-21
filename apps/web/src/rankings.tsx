@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Loading, Notice, PageHeader, PeriodPicker, State, usePageFit } from '@crawlfoundry/ui'
+import { RankingsEmpty } from './rankings-empty.tsx'
+import { useProviderBlock } from './empty-state-owner.tsx'
+import { Button, Loading, Notice, PageHeader, PeriodPicker, usePageFit } from '@crawlfoundry/ui'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { RankingRow, RankingSummary } from '@crawlfoundry/contracts/rankings'
 import { errorLabel } from './api.ts'
@@ -51,11 +53,19 @@ const tabOf = (view: string | undefined): Tab =>
 // clock of the head opens the schedule, the history button beside it the
 // measurements, whose jobs live under "All jobs".
 export function Rankings() {
-  const { t, search, go, path, site, locale } = usePage()
+  const { t, search, go, path, site, locale, data } = usePage()
   const r = useRankings()
   const summary = useSummary(r)
   const total = summary.data?.keywords ?? 0
   const measure = useMeasure(r)
+  // Without market data the area shows its empty state: the operator sets the
+  // provider up in a modal, everyone else reads who can.
+  const provider = useProviderBlock(
+    measure.known && !measure.enabled
+      ? { reason: 'provider', canSetUp: !!data.directory?.operator, contact: null }
+      : null,
+    () => measure.refresh(),
+  )
   const tab: Tab = tabOf(search.ansicht)
   // Every tab but the overview shows its table with the rows that fill the window.
   const fit = usePageFit({ enabled: search.rkSize === undefined && tab !== 'overview' })
@@ -75,6 +85,9 @@ export function Rankings() {
   const set = (patch: Partial<typeof search>) => go(path, { ...search, ...patch, page: undefined })
   const ready = !!summary.data
   const empty = ready && total === 0
+  // Tabs and controls only once the summary says there are keywords: a head that
+  // guessed them would fold its title away and then lose them again.
+  const tools = summary.isError || (ready && !empty)
   const progress = measure.progress
   const device = (
     <span className="segment rk-device" role="group" aria-label={t('rkDevice')}>
@@ -104,48 +117,57 @@ export function Rankings() {
     matches ? { selection: { query: exportQuery(query) } } : undefined,
     measure.allowed,
   )
-  const measureButton = !measure.known ? null : !measure.enabled ? (
-    <Button icon="plug" onClick={() => measure.start.query(exportQuery(query))}>
-      {t('rkSetup')}
-    </Button>
-  ) : progress ? (
-    <Button
-      icon="loading"
-      disabled
-      aria-label={t('rkRunning', { done: progress.done, total: progress.total })}
-    >
-      <span className="rk-num">
-        {progress.done.toLocaleString(locale)} / {progress.total.toLocaleString(locale)}
-      </span>
-    </Button>
-  ) : measure.missing > 0 ? (
-    <Button
-      icon="refresh"
-      disabled={!measure.allowed || measure.busy}
-      onClick={() => measure.start.retry()}
-    >
-      {t('rkRetry', { count: measure.missing })}
-    </Button>
-  ) : (
-    <Button
-      icon={measure.busy ? 'loading' : 'refresh'}
-      className="rk-price-button"
-      disabled={!measure.allowed || measure.busy || !matches}
-      title={filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : undefined}
-      onClick={() => measure.start.query(exportQuery(query))}
-    >
-      <span className="rk-head-label">
-        {filtered ? t('rkMeasureMatches', { count: matches ?? 0 }) : t('rkMeasure')}
-      </span>
-      {price !== undefined && <b className="rk-head-label">{priceText(price, locale, t)}</b>}
-    </Button>
-  )
+  function measureButton() {
+    if (!measure.known) return null
+    if (!measure.enabled)
+      return (
+        <Button icon="plug" onClick={() => measure.start.query(exportQuery(query))}>
+          {t('rkSetup')}
+        </Button>
+      )
+    if (progress)
+      return (
+        <Button
+          icon="loading"
+          disabled
+          aria-label={t('rkRunning', { done: progress.done, total: progress.total })}
+        >
+          <span className="rk-num">
+            {progress.done.toLocaleString(locale)} / {progress.total.toLocaleString(locale)}
+          </span>
+        </Button>
+      )
+    if (measure.missing > 0)
+      return (
+        <Button
+          icon="refresh"
+          disabled={!measure.allowed || measure.busy}
+          onClick={() => measure.start.retry()}
+        >
+          {t('rkRetry', { count: measure.missing })}
+        </Button>
+      )
+    return (
+      <Button
+        icon={measure.busy ? 'loading' : 'refresh'}
+        className="rk-price-button"
+        disabled={!measure.allowed || measure.busy || !matches}
+        title={filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : undefined}
+        onClick={() => measure.start.query(exportQuery(query), measure.approve(price))}
+      >
+        <span className="rk-head-label">
+          {filtered ? t('rkMeasureMatches', { count: matches ?? 0 }) : t('rkMeasure')}
+        </span>
+        {price !== undefined && <b className="rk-head-label">{priceText(price, locale, t)}</b>}
+      </Button>
+    )
+  }
   return (
     <div className="stack rk">
       <PageHeader<Tab>
         title={t('rankings')}
         tabs={
-          empty
+          !tools
             ? undefined
             : {
                 label: t('rkTabs'),
@@ -169,7 +191,7 @@ export function Rankings() {
               }
         }
         context={
-          empty ? undefined : (
+          !tools ? undefined : (
             <>
               {device}
               <PeriodPicker
@@ -188,13 +210,13 @@ export function Rankings() {
               />
               <AutomationHeadControl tool="tracking" compactOnly />
               <RunsButton measure={measure} show={() => setRuns(true)} />
-              {measureButton}
+              {measureButton()}
             </>
           )
         }
         actions={
           site.canStart &&
-          !empty && (
+          tools && (
             <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
               <span className="rk-head-label">{t('rkKeywords')}</span>
             </Button>
@@ -231,37 +253,29 @@ export function Rankings() {
           <AutomationToolView tool="tracking" />
         </>
       ) : summary.isError ? (
-        <LoadProblem
-          error={summary.error}
-          retry={() => {
-            summary.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={summary} />
       ) : !summary.data ? (
         <Loading label={t('loading')} />
       ) : empty ? (
-        <State
-          icon="trend"
-          title={t('rkEmptyTitle')}
-          description={t('rkEmptyText', { domain: site.domain })}
+        <RankingsEmpty
+          tab={tab}
           action={
-            site.canStart && (
-              <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
-                {t('rkAddTitle')}
-              </Button>
-            )
+            <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
+              {t('rkAddTitle')}
+            </Button>
           }
         />
       ) : (
         <>
-          {!measure.enabled && measure.known && (
-            <State
-              icon="plug"
-              title={t('rkNoMarket')}
-              description={t('rkNoMarketText', { count: total })}
+          {provider && !summary.data.current.measured ? (
+            <RankingsEmpty
+              tab={tab}
+              title={provider.title}
+              note={t('rkNoMarketText', { count: total })}
+              action={provider.action}
+              ask={provider.ask}
             />
-          )}
-          {tab === 'keywords' ? (
+          ) : tab === 'keywords' ? (
             <KeywordsTab r={r} summary={summary.data} measure={measure} table={table} fit={fit} />
           ) : tab === 'pages' ? (
             <RankingPages r={r} fit={fit} />
@@ -288,25 +302,27 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
   const queries = useQueryClient()
   const [detail, setDetail] = useState<{ rows: RankingRow[]; index: number }>()
   const [selection, select] = useState<Set<string>>(new Set())
+  // The preview and the binding request use the same known row revisions.
+  const versions = new Map(
+    [...(table.data?.items ?? []), ...(detail?.rows ?? [])].map((row) => [row.id, row.version]),
+  )
   const selectionPrice = useMeasurePrice(
     r,
     selection.size ? { selection: { ids: [...selection] as KeywordId[] } } : undefined,
     measure.allowed,
+    versions,
   )
   const shownRow = detail?.rows[detail.index]
   const detailPrice = useMeasurePrice(
     r,
     shownRow ? { selection: { ids: [shownRow.id] } } : undefined,
     measure.allowed,
+    versions,
   )
   const [toast, setToast] = useState<Toast>()
   const [problem, setProblem] = useState<unknown>()
   const views = useSavedViews(r)
   const query = tableQuery(r, search)
-  // Versions the table already holds, so measuring them needs no lookup.
-  const versions = new Map(
-    [...(table.data?.items ?? []), ...(detail?.rows ?? [])].map((row) => [row.id, row.version]),
-  )
   const lists = useQuery({
     queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'lists'],
     queryFn: ({ signal }) => client.keywordLists(signal),
@@ -372,7 +388,9 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
     manualLists: lists.data?.lists.filter((l) => l.mode === 'manual').map((l) => l.name) ?? [],
     selection,
     select,
-    measureSelection: measure.allowed ? () => measure.start.ids([...selection], versions) : undefined,
+    measureSelection: measure.allowed
+      ? () => measure.start.ids([...selection], versions, 100, measure.approve(selectionPrice))
+      : undefined,
     measurePrice: selectionPrice,
     canEdit,
     exportCsv: () => {
@@ -412,7 +430,11 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
           index={detail.index}
           move={(index) => setDetail({ ...detail, index })}
           close={() => setDetail(undefined)}
-          measure={measure.allowed ? (id) => measure.start.ids([id], versions) : undefined}
+          measure={
+            measure.allowed
+              ? (id) => measure.start.ids([id], versions, 100, measure.approve(detailPrice))
+              : undefined
+          }
           price={detailPrice}
           untrack={
             canEdit
@@ -455,15 +477,7 @@ function TableState({
   children: (data: NonNullable<ReturnType<typeof useTable>['data']>) => ReactNode
 }) {
   const { t } = usePage()
-  if (table.isError)
-    return (
-      <LoadProblem
-        error={table.error}
-        retry={() => {
-          table.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (table.isError) return <LoadProblem query={table} />
   if (!table.data) return <Loading label={t('loading')} />
   return <>{children(table.data)}</>
 }

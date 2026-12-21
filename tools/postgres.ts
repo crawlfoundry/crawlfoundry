@@ -3,6 +3,7 @@ import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
 import { Client } from 'pg'
@@ -10,6 +11,12 @@ import { z } from 'zod'
 import type { Connections } from '@crawlfoundry/database/migrate'
 
 const run = promisify(execFile)
+// Recovery syncs the whole data directory, including every local checkpoint.
+const recoverySeconds = 600
+const recoveryTimeout =
+  'Local PostgreSQL is still not ready. Recovery may continue in the background. Check postgres/server.log before retrying.'
+export class LocalPostgresError extends Error {}
+
 // On Windows a long-lived postmaster must not keep the parent's stdio pipes open.
 function control(
   exe: string,
@@ -51,12 +58,14 @@ export async function disposablePostgres() {
   await mkdir(staging, { recursive: true })
   const parent = await realpath(staging)
   const base = await mkdtemp(join(parent, 'cluster-'))
-  return cluster(base, keys(), true, async () => {
+  const secrets = keys()
+  const pg = await cluster(base, secrets, true, async () => {
     const actual = await realpath(base)
     if (actual !== base || dirname(actual) !== parent || !actual.startsWith(join(parent, 'cluster-')))
       throw new Error('Unexpected temporary directory')
     await rm(actual, { recursive: true, maxRetries: 8, retryDelay: 200 })
   })
+  return { ...pg, ownerPassword: secrets.owner }
 }
 
 const password = z.string().regex(/^[a-f0-9]{64}$/)
@@ -149,22 +158,47 @@ export async function runningDeveloper(home: string) {
 
 // A detached local app can exit while its private database remains ready.
 // Never remove a PID file, reinitialize a cluster or stop a borrowed server.
-async function runningCluster(data: string, controlPath: string) {
+async function runningCluster(data: string, controlPath: string, waitForRecovery = false) {
   if (!(await readdir(data)).includes('postmaster.pid')) return
+  const deadline = performance.now() + recoverySeconds * 1000
+  let previous: string | undefined
+  for (let pause = 250; ; pause = Math.min(5000, pause * 2)) {
+    const current = await inspectCluster(data, controlPath, waitForRecovery).catch((cause: unknown) => {
+      if (cause instanceof LocalPostgresError) throw cause
+      throw new LocalPostgresError(
+        'Cannot verify local PostgreSQL. Check postgres/server.log. Leave postmaster.pid untouched.',
+        { cause },
+      )
+    })
+    if (previous !== undefined && current.header !== previous)
+      throw new LocalPostgresError(
+        'Local PostgreSQL changed during recovery. Check postgres/server.log.',
+      )
+    if (current.status === 'ready') return current
+    const remaining = deadline - performance.now()
+    if (remaining <= 0) throw new LocalPostgresError(recoveryTimeout)
+    previous = current.header
+    await delay(Math.min(pause, remaining))
+  }
+}
+
+async function inspectCluster(data: string, controlPath: string, waitForRecovery: boolean) {
   const identity = await readFile(join(data, 'postmaster.pid'), 'utf8')
   const lines = identity.split(/\r?\n/)
-  const [pid, directory, epoch, port, , address, , status] = lines
+  const [pid, directory, epoch, port, , address] = lines
+  const status = lines[7]?.trim()
+  if (status !== 'ready' && !(waitForRecovery && status === 'starting'))
+    throw new LocalPostgresError('Local PostgreSQL is not ready. Check postgres/server.log.')
   if (
     !directory ||
     resolve(directory) !== data ||
     address !== host ||
-    status?.trim() !== 'ready' ||
     !pid ||
     !/^\d+$/.test(pid) ||
     !epoch ||
     !/^\d+$/.test(epoch)
   )
-    throw new Error('Unverified local database state')
+    throw new LocalPostgresError('Unverified local database state. Check postgres/server.log.')
   const number = z.coerce.number().int().min(1024).max(65535).parse(port)
   const { stdout } = await run(controlPath, ['-D', data, 'status'], { windowsHide: true, timeout: 5000 })
   const [headline, command] = stdout.split(/\r?\n/)
@@ -175,8 +209,8 @@ async function runningCluster(data: string, controlPath: string) {
     words[words.indexOf('-p') + 1] !== String(number) ||
     words[words.indexOf('-h') + 1] !== host
   )
-    throw new Error('Unexpected local database process')
-  return { port: number, identity }
+    throw new LocalPostgresError('Unexpected local database process. Check postgres/server.log.')
+  return { port: number, identity, header: lines.slice(0, 7).join('\n'), status }
 }
 
 async function cluster(
@@ -193,7 +227,16 @@ async function cluster(
   const data = join(base, 'data')
   const passfile = join(base, 'password')
   const ownerPassword = state.owner
-  const live = reconnect && !fresh && !cleanup ? await runningCluster(data, binary.pg_ctl) : undefined
+  const existing = !fresh && !cleanup
+  using notice =
+    existing && reconnect
+      ? setTimeout(
+          () => console.log('Waiting for local PostgreSQL. Recovery can take several minutes.'),
+          15000,
+        )
+      : undefined
+  notice?.unref()
+  const live = reconnect && existing ? await runningCluster(data, binary.pg_ctl, true) : undefined
   const port = live?.port ?? (await freePort())
   const address = host + ':' + port
   const credentials = { migrate: state.migrate, app: state.app, worker: state.worker, auth: state.auth }
@@ -287,7 +330,8 @@ async function cluster(
       await unlink(passfile)
     }
     const socket = platform === 'windows' ? '' : " -c unix_socket_directories=''"
-    if (!live)
+    if (!live) {
+      const startedAt = performance.now()
       await control(
         binary.pg_ctl,
         [
@@ -303,10 +347,19 @@ async function cluster(
           '-l',
           join(base, 'server.log'),
           '-w',
+          ...(existing ? ['-t', String(recoverySeconds)] : []),
           'start',
         ],
-        options,
-      )
+        existing ? { ...options, timeout: (recoverySeconds + 10) * 1000 } : options,
+      ).catch((cause: unknown) => {
+        if (!existing) throw cause
+        const timedOut = performance.now() - startedAt >= recoverySeconds * 1000
+        throw new LocalPostgresError(
+          timedOut ? recoveryTimeout : 'Local PostgreSQL failed to start. Check postgres/server.log.',
+          { cause },
+        )
+      })
+    }
     started = !live
     await admin.connect()
     if (reconnect) {

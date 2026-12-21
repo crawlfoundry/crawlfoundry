@@ -1,0 +1,233 @@
+/* Round 2 links and structured data: series charts, explorer focus bar,
+   expandable link rows, second click depth chart and a visible pager. */
+.ax-series {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+.ax-series figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.ax-series figcaption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ax-series figcaption strong {
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.ax-series .as-chart {
+  margin-top: 2px;
+}
+/* Trend cards in rows of three. */
+.ax-trends .ax-chart-grid[data-columns='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ax-links-wait {
+  min-height: 70vh;
+}
+.ax-trends .ax-chart-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+.ax-trends .ax-series {
+  gap: 6px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+@container audit (max-width: 760px) {
+  .ax-trends .ax-chart-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ax-focus-bar {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 10px 16px;
+}
+.ax-focus-page {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ax-focus-page > strong,
+.ax-focus-page > .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ax-focus-page > strong {
+  font-size: 15px;
+  font-weight: 620;
+}
+.ax-focus-page > .sub {
+  font-size: 12.5px;
+}
+.ax-focus-facts {
+  display: flex;
+  margin: 0;
+}
+.ax-focus-facts > div {
+  display: grid;
+  gap: 2px;
+  min-width: 4.5rem;
+  padding: 0 16px;
+  border-inline-start: 1px solid var(--line);
+}
+.ax-focus-facts dt {
+  color: var(--sub);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.ax-focus-facts dd {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.ax-focus-actions {
+  display: flex;
+  gap: 8px;
+}
+@container audit (max-width:1100px) {
+  .ax-focus-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ax-focus-facts {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .ax-focus-facts > div:first-child {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+.ax-toolbar .ax-filters {
+  margin-inline-start: auto;
+}
+.ax-focus-list.ax-fit {
+  overflow-x: visible;
+}
+.ax-focus-list .ax-clip {
+  max-width: 10rem;
+}
+.ax-focus-list.ax-fit tr > :first-child {
+  min-width: 12rem;
+}
+.ax-focus-list .btn.ax-row-toggle {
+  min-height: 28px;
+  padding: 2px 6px;
+}
+.ax-row-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.ax-focus-list tr.row-detail > td {
+  background: var(--hover);
+  padding-block: 6px;
+}
+.ax-row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  font-size: 12.5px;
+}
+.ax-row-facts > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ax-row-facts dt {
+  color: var(--sub);
+}
+.ax-row-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.ax-all-links .ax-figures {
+  margin: 16px 16px 12px;
+}
+/* The depth chart and its second chart share the left column, the notes
+   stay on the right, the table runs below both. */
+.ax-depth-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 20px;
+}
+.ax-depth-panel > .audit-depth {
+  display: contents;
+}
+.ax-depth-panel > .audit-depth > section:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  padding: 12px 0 0 16px;
+}
+.ax-depth-panel > .audit-depth > section:nth-child(2) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding: 12px 16px 16px 0;
+}
+.ax-depth-panel > .ax-depth-extra {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: start;
+  display: grid;
+  gap: 8px;
+  padding: 14px 0 16px 16px;
+  font-size: 13px;
+}
+.ax-depth-panel > .ax-depth-extra h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.ax-depth-panel > .ax-depth-extra .as-legend.small {
+  padding-top: 2px;
+}
+.ax-depth-panel > :not(.audit-depth, .ax-depth-extra) {
+  grid-column: 1 / -1;
+}
+.ax-depth-panel > table {
+  border-top: 1px solid var(--line);
+}
+@container audit (max-width:800px) {
+  .ax-depth-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ax-depth-panel > .audit-depth > section:nth-child(2),
+  .ax-depth-panel > .ax-depth-extra {
+    grid-column: 1;
+    grid-row: auto;
+    padding-inline: 16px;
+  }
+}
+/* Wide screens keep the pagination sticky. Narrow ones scroll the table inside
+   its panel, so the page itself never gets wider than the screen. */
+@media (min-width: 761px) {
+  .lens-structure.ax-fit {
+    overflow-x: visible;
+  }
+}
+.lens-structure .audit-pagination {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-radius: 0 0 var(--radius) var(--radius);
+}

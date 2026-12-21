@@ -108,6 +108,15 @@ export const Vitals = z.strictObject({
   details: z.record(VitalMetric, VitalDetail).optional(),
 })
 export type Vitals = z.infer<typeof Vitals>
+
+// The legacy count was the largest sample across metrics. Never transfer it
+// to one metric, total device counts or derive a period P75 from daily P75s.
+export function vitalReading(vitals: Vitals, metric: VitalMetric) {
+  const detail = vitals.details?.[metric]
+  const count = detail?.count ?? null
+  const p75 = (detail ? count : vitals.count) === 0 ? null : (vitals[metric] ?? null)
+  return { p75, count }
+}
 export const TrafficReport = z.strictObject({
   kind: z.literal('traffic'),
   measuredThrough: z.int().positive().optional(),

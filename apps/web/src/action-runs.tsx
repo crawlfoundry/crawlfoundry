@@ -1,10 +1,27 @@
 import { OperationState, jobsPerPage, type Operation, type JobPage } from '@crawlfoundry/contracts/audit'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
-import { Badge, Button, DataTable, Notice, Panel } from '@crawlfoundry/ui'
+import type { AgentRun, AgentRunState, AgentsView, RunsView } from '@crawlfoundry/contracts/agents'
+import {
+  Badge,
+  Button,
+  DataTable,
+  EmptyState,
+  GhostTable,
+  Icon,
+  CardEmpty,
+  Panel,
+  Share,
+  type SymbolName,
+} from '@crawlfoundry/ui'
 import { api, RequestError } from './api.ts'
 import { jobCount, displayDate, statusTone, usePage } from './context.ts'
+import { useReadFailure } from './action-failure.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { WorkState } from './evidence.tsx'
+import { useAgentRuns, useAgents } from './action-api.ts'
+import { agentName, euro, initials, when } from './agents-labels.ts'
+import { taskTitle } from './task-card.tsx'
+import type { Label } from './messages.ts'
 
 export function useOpenRun() {
   const { site, openSite, search } = usePage()
@@ -18,7 +35,7 @@ export function useOpenRun() {
     })
 }
 
-export function Runs({ tasks }: { tasks: ActionPackage[] }) {
+function CrawlRuns({ tasks }: { tasks: ActionPackage[] }) {
   const { t, site, search, openSite, data, locale } = usePage()
   const openRun = useOpenRun()
   const status = OperationState.safeParse(search.status).data
@@ -117,10 +134,10 @@ export function Runs({ tasks }: { tasks: ActionPackage[] }) {
             },
           ]}
           empty={
-            <Notice
-              icon="jobs"
-              title={t(status ? 'acNoRun' : 'emptyJobs')}
-              action={status ? <Button onClick={() => filter()}>{t('acShowRuns')}</Button> : null}
+            <CardEmpty
+              height={240}
+              text={t(status ? 'acNoRun' : 'emptyJobs')}
+              action={status ? <Button onClick={() => filter()}>{t('acShowRuns')}</Button> : undefined}
             />
           }
         />
@@ -147,7 +164,7 @@ export function Runs({ tasks }: { tasks: ActionPackage[] }) {
     )
   }
   return (
-    <Panel className="ac-runs">
+    <Panel className="ac-runs" title={t('acCrawlRuns')}>
       <div className="feature-pad feature-row" role="group" aria-label={t('acRunFilter')}>
         {[undefined, ...OperationState.options.filter((s) => count(s) > 0 || s === status)].map(
           (value) => (
@@ -179,5 +196,198 @@ export function Runs({ tasks }: { tasks: ActionPackage[] }) {
         </div>
       )}
     </Panel>
+  )
+}
+
+const runLook = {
+  queued: ['clock', 'quiet', 'queued'],
+  running: ['clock', 'info', 'running'],
+  completed: ['check', 'good', 'acDone'],
+  failed: ['warning', 'bad', 'failed'],
+  timed_out: ['warning', 'bad', 'acTimedOut'],
+  budget_exhausted: ['wallet', 'warn', 'acBudgetUsed'],
+  cancelled: ['close', 'quiet', 'cancelled'],
+  revoked: ['close', 'quiet', 'acRunRevoked'],
+  claimed: ['clock', 'info', 'running'],
+  released: ['refresh', 'warn', 'acRetried'],
+  expired: ['clock', 'quiet', 'expired'],
+} as const satisfies Record<AgentRunState, [SymbolName, string, Label]>
+
+// Colours of the cost bar, one per agent in order of cost.
+const palette = ['purple', 'blue', 'teal', 'orange', 'neutral', 'soft'] as const
+
+function CostBar({ view, agents }: { view: RunsView; agents: AgentsView['agents'] }) {
+  const { t, locale } = usePage()
+  const total = view.week.reduce((sum, row) => sum + row.cents, 0)
+  const rows = [...view.week].sort((a, b) => b.cents - a.cents)
+  const name = (id: string) => {
+    const agent = agents.find((row) => row.agentId === id)
+    return agent ? (agent.name ?? t(agentName[agent.type])) : t('agAgent')
+  }
+  return (
+    <Panel
+      className="ac-cost"
+      title={t('acCostWeek')}
+      tools={<strong className="ac-cost-total">{euro(locale, total)}</strong>}
+    >
+      <div className="feature-pad stack compact">
+        <div className="ac-cost-bar" aria-hidden="true">
+          {rows.map((row, i) => (
+            <Share
+              key={row.agentId}
+              size="grow"
+              value={Math.max(row.cents, 1)}
+              className={'ac-color-' + palette[Math.min(i, palette.length - 1)]}
+            />
+          ))}
+        </div>
+        <ul className="feature-plain ac-cost-legend">
+          {rows.map((row, i) => (
+            <li key={row.agentId}>
+              <span className={'ac-key ac-color-' + palette[Math.min(i, palette.length - 1)]} />
+              <span>{name(row.agentId)}</span>
+              <strong>{euro(locale, row.cents)}</strong>
+              <span className="sub">{t('acRunCount', { count: row.runs })}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Panel>
+  )
+}
+
+function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
+  const { t, locale, site, openSite } = usePage()
+  const query = useAgentRuns()
+  const agents = useAgents().data?.view?.agents ?? []
+  const view = query.data?.view
+  const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
+  // Beside the crawls with data the runs card stays a card: the quiet form.
+  if (view && !view.runs.length)
+    return (
+      <Panel className="ac-agent-runs" title={t('acAgentRuns')}>
+        <CardEmpty text={t('acNoAgentRuns')} note={t('acNoAgentRunsHint')} />
+      </Panel>
+    )
+  if (!view)
+    return (
+      <EmptyState
+        state={query.isPending ? 'running' : query.isError ? 'failed' : 'empty'}
+        height={360}
+        title={query.isError ? failure.title : t(query.isPending ? 'loading' : 'acNoAgentRuns')}
+        note={query.isSuccess ? t('acNoAgentRunsHint') : undefined}
+        {...(query.isError && {
+          action: failure.action,
+          fine: failure.fine,
+          reference: failure.reference,
+        })}
+        backdrop={
+          <GhostTable
+            label={t('acAgentRuns')}
+            columns={[t('acWhen'), t('agAgent'), t('acWhat'), t('acResult'), t('acCost')]}
+            rows={6}
+          />
+        }
+      />
+    )
+  const agent = (run: AgentRun) => agents.find((row) => row.agentId === run.agentId)
+  const label = (run: AgentRun) => {
+    const row = agent(run)
+    return row ? (row.name ?? t(agentName[row.type])) : t('agAgent')
+  }
+  const total = view.runs.reduce((sum, run) => sum + (run.chargedCents ?? 0), 0)
+  return (
+    <>
+      {view.costs && view.week.length > 0 && <CostBar view={view} agents={agents} />}
+      <Panel className="ac-agent-runs">
+        <DataTable
+          caption={t('acAgentRuns')}
+          rows={view.runs}
+          identify={(run) => run.runId}
+          empty={null}
+          columns={[
+            {
+              id: 'when',
+              title: t('acWhen'),
+              mobile: true,
+              display: (run) =>
+                run.state === 'running' || run.state === 'claimed'
+                  ? t('acNow')
+                  : when(t, locale, run.startedAt ?? run.createdAt),
+            },
+            {
+              id: 'agent',
+              title: t('agAgent'),
+              mobile: true,
+              display: (run) => (
+                <span className="ac-by">
+                  <span className="ac-mark agent" aria-hidden="true">
+                    {initials(label(run))}
+                  </span>
+                  <strong>{label(run)}</strong>
+                </span>
+              ),
+            },
+            {
+              id: 'what',
+              title: t('acWhat'),
+              display: (run) => {
+                const task = run.packageId
+                  ? tasks.find((item) => item.packageId === run.packageId)
+                  : undefined
+                return task ? (
+                  <Button
+                    variant="link"
+                    onClick={() => openSite(site, '/action', { task: task.packageId, action: 'laeufe' })}
+                  >
+                    {taskTitle(t, task).title}
+                  </Button>
+                ) : (
+                  <span className="sub">{t(run.packageId ? 'acTask' : 'acPlanningRun')}</span>
+                )
+              },
+            },
+            {
+              id: 'result',
+              title: t('acResult'),
+              mobile: true,
+              display: (run) => {
+                const [icon, tone, text] = runLook[run.state]
+                return (
+                  <span className={'ac-state ' + tone}>
+                    <Icon name={icon} />
+                    {t(text)}
+                  </span>
+                )
+              },
+            },
+            ...(view.costs
+              ? [
+                  {
+                    id: 'cost',
+                    title: t('acCost'),
+                    numeric: true,
+                    display: (run: AgentRun) =>
+                      run.chargedCents === null ? '–' : euro(locale, run.chargedCents),
+                  },
+                ]
+              : []),
+          ]}
+        />
+        <p className="data-summary sub">
+          {t('acRunsTotal', { count: view.runs.length })}
+          {view.costs && ' · ' + euro(locale, total)}
+        </p>
+      </Panel>
+    </>
+  )
+}
+
+export function Runs({ tasks }: { tasks: ActionPackage[] }) {
+  return (
+    <div className="stack">
+      <AgentRuns tasks={tasks} />
+      <CrawlRuns tasks={tasks} />
+    </div>
   )
 }

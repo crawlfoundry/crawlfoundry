@@ -1,6 +1,6 @@
 import { ProfileDetails } from './audit-profiles.tsx'
 import type { ReactNode } from 'react'
-import { Badge, Button, DataTable, Panel, Segments, Select, type Column } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Panel, Select, type Column } from '@crawlfoundry/ui'
 import { StructureFilter, AuditFolder, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import { StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
@@ -40,31 +40,6 @@ export type Lens = keyof typeof lenses
 export function inventoryLens(lens: Search['auditLens']): Lens {
   const known = (value: string): value is Lens => Object.hasOwn(lenses, value)
   return lens && known(lens) ? lens : 'index'
-}
-
-// The sample report still shows its fixed lenses.
-export function InventoryLens({ lens, sample = false }: { lens: Lens; sample?: boolean }) {
-  const { t } = usePage()
-  const update = useAuditSearch()
-  const options: Lens[] = sample
-    ? ['index', 'content', 'links']
-    : ['index', 'content', 'technical', 'links', 'directory', 'structure', 'issues']
-  return (
-    <Segments
-      label={t('auLens')}
-      value={lens}
-      options={options.map((value) => ({ value, label: t(lenses[value]) }))}
-      change={(auditLens) =>
-        update({
-          auditLens,
-          order: undefined,
-          direction: undefined,
-          filter: undefined,
-          ...(auditLens === 'directory' ? { auditFolder: undefined } : {}),
-        })
-      }
-    />
-  )
 }
 
 // Vocabulary types of the run: pages carrying each type and its typed

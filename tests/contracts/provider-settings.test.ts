@@ -192,11 +192,11 @@ await test('the installation account funds workspaces only within the operator l
     assert.ok(limited.ok && limited.settings.items[0]?.priceVersion === priceVersion)
     // Two members race for the last allowance. Exactly one purchase fits.
     const statuses = (await Promise.all([t.order(q2), t.order(q3)])).map((r) => r.status).sort()
-    assert.deepEqual(statuses, [202, 429])
+    assert.deepEqual(statuses, [202, 409])
     assert.equal(await spent(), 2 * one)
     const q4 = await t.offer(await t.add(['Pflaume']))
     assert.equal(q4.availability?.reason, 'limit')
-    await expectProblem(await t.order(q4), 429)
+    await expectProblem(await t.order(q4), 409)
 
     // The monthly limit applies across all days.
     assert.ok((await operator.save(dataforseo(2, { day: 100000, month: 2 * one }))).ok)
@@ -310,18 +310,41 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
     const offer = quoted.offers.find((item) => item.provider === 'openai')
     assert.equal(offer?.payer, 'operator')
     assert.ok((offer?.externalMaximumCents ?? 0) > 0)
-    const run = (request: string, profiles = quote.lines.map((l) => l.profile)) =>
-      call({
-        action: 'explorer-run',
-        request,
-        ...question,
-        providers: ['openai'],
-        profiles,
-        maximumCents: quote.totalMaximumCents,
-        priceVersion: quote.priceVersion,
-        confirmed: true,
-      })
-    const executed = await run(crypto.randomUUID())
+    assert.equal(quote.approval.externalMaximumCents, offer?.externalMaximumCents)
+    assert.equal(quote.lines[0]?.payer, 'operator')
+    assert.equal(quote.affordable, true)
+    const run = (preview: typeof quote) => ({
+      action: 'explorer-run',
+      request: preview.approval.request,
+      approval: preview.approval,
+      ...question,
+      providers: ['openai'],
+      profiles: preview.lines.map((l) => l.profile),
+      maximumCents: preview.totalMaximumCents,
+      priceVersion: preview.priceVersion,
+      confirmed: true,
+    })
+    const buy = run(quote)
+    for (const change of [
+      { text: 'Andere Anfrage?' },
+      { brand: 'Andere Marke' },
+      { market: 'AT' },
+      { request: crypto.randomUUID() },
+      { priceVersion: null },
+      { approval: undefined },
+      { approval: { ...quote.approval, externalMaximumCents: 0 } },
+      { approval: { ...quote.approval, expiresAt: Date.now() + 1_000_000 } },
+      { approval: { ...quote.approval, expiresAt: 1 } },
+    ])
+      await expectProblem(
+        await owner.call('documents/visibility-runs', { ...buy, ...change }),
+        409,
+        'conflict',
+      )
+    assert.equal(calls.length, 0)
+    const executed = await call(buy)
+    const replay = await call(buy)
+    assert.equal(replay.exploration?.id, executed.exploration?.id)
     assert.equal(calls.length, 1)
     assert.equal(executed.exploration?.state, 'completed')
     assert.equal(executed.exploration?.chargedCents, 0)
@@ -345,18 +368,25 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
         }),
       ),
     )
-    const planned = await call({
+    const schedule = {
       action: 'schedule',
       prompt: prompt.id,
-      version: 0,
+      version: prompt.version,
       provider: 'openai',
+      previous: null,
+      days: 7,
+      runs: 3,
+    }
+    const planQuote = (await call({ action: 'quote', target: schedule })).quote
+    assert.ok(planQuote)
+    assert.equal(planQuote.approval.externalMaximumCents, quote.approval.externalMaximumCents * 3)
+    const planned = await call({
+      ...schedule,
+      approval: planQuote.approval,
       profile: offer?.profile,
       maximumCents: 0,
       priceVersion: offer?.priceVersion,
       confirmed: true,
-      previous: null,
-      days: 7,
-      runs: 3,
     })
     const plan = planned.plans.find((item) => item.provider === 'openai')
     assert.equal(plan?.active, true)
@@ -369,7 +399,11 @@ await test('an operator-paid AI provider runs the Prompt Explorer without a wall
       (await operator.save({ kind: 'openai', version, settings: { ...settings, monthlyLimitCents: 0 } }))
         .ok,
     )
-    const blocked = await run(crypto.randomUUID())
+    await expectProblem(await owner.call('documents/visibility-runs', buy), 409, 'conflict')
+    const refreshed = (await call({ action: 'explorer-quote', ...question, providers: ['openai'] }))
+      .explorationQuote
+    assert.ok(refreshed && !refreshed.affordable)
+    const blocked = await call(run(refreshed))
     assert.equal(calls.length, 1)
     assert.notEqual(blocked.exploration?.state, 'completed')
   } finally {

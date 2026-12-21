@@ -98,6 +98,7 @@ export type Profile = {
     >
   >
   rivals?: string[]
+  emptyPages?: boolean
   brand?: string
 }
 
@@ -254,7 +255,7 @@ export function profileDocs(p: Profile, now = Date.now()) {
   if (p.ages.pages !== undefined)
     report(p.ages.pages, 'Top-Seiten', 'Top pages', {
       type: 'pages',
-      rows: paths.map((path, i) => ({
+      rows: (p.emptyPages ? [] : paths).map((path, i) => ({
         url: url(path),
         organic: {
           keywords: Math.round((40 / (i + 1)) * p.scale + 2),

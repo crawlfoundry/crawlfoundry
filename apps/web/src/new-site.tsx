@@ -7,7 +7,8 @@ import { groups, usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
 import { currentAddress } from './paths.ts'
 
-export function NewSite() {
+// `quiet` while an empty state on the same page carries the first step.
+export function NewSite({ quiet = false }: { quiet?: boolean }) {
   const page = usePage()
   const { site, data, t, path } = page
   const preferences = useSiteOptions()
@@ -52,7 +53,7 @@ export function NewSite() {
     <>
       <Button
         icon="plus"
-        variant={open ? 'plain' : 'primary'}
+        variant={open || quiet ? 'plain' : 'primary'}
         onClick={() => {
           choose(site.organizationId)
           setError(undefined)

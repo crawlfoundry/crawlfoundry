@@ -5,7 +5,9 @@ import { Description, Market, PublicPage } from './keywords.ts'
 import { periodSteps } from './monitoring.ts'
 import { WebsiteDomain } from './settings.ts'
 import { LinkAttribute, LinkPosition, LinkType } from './documents.ts'
+import { MarketPreviewId } from './market-orders.ts'
 import { LinkReportType } from './market-reports.ts'
+import { reasonEnum } from './errors.ts'
 
 // The backlink situation of one domain (docs/backlinks.md): read from the saved,
 // dated link observations of the workspace. Nothing here starts a purchase.
@@ -22,23 +24,33 @@ export const BacklinkQuery = z.strictObject({
 })
 export type BacklinkQuery = z.infer<typeof BacklinkQuery>
 
+// Match backlink targets to search results by host and path, ignoring www and trailing slashes.
+export function pageKey(url: string) {
+  const parsed = URL.parse(url)
+  if (!parsed) return undefined
+  const path = parsed.pathname === '/' ? '/' : parsed.pathname.replace(/\/+$/u, '') || '/'
+  return parsed.hostname.toLowerCase().replace(/^www\./u, '') + path
+}
+
 // Why a purchased part failed (jobs.market_order.failure). Never a supplier answer.
 // Before dispatch: balance (prepaid supplier balance below the maximum), rates
 // (supplier rate card differs from the catalogue), tariff (area not enabled by the
 // operator), account (login refused or account suspended), busy (account check
 // throttled or unanswered, try again). unfunded marks older orders without reason.
-export const MarketFailure = z.enum([
-  'unfunded',
-  'rejected',
-  'unreadable',
-  'oversized',
-  'late',
-  'tariff',
-  'balance',
-  'rates',
-  'account',
-  'busy',
-])
+// SQL check: jobs.market_order market_failure.
+export const marketFailureFamily = {
+  unfunded: 'user',
+  rejected: 'user',
+  unreadable: 'internal',
+  oversized: 'internal',
+  late: 'transient',
+  tariff: 'operator',
+  balance: 'operator',
+  rates: 'operator',
+  account: 'operator',
+  busy: 'transient',
+} as const
+export const MarketFailure = reasonEnum(marketFailureFamily)
 export type MarketFailure = z.infer<typeof MarketFailure>
 
 // The modules a page reads. Single links are their own purchase kind.
@@ -353,6 +365,7 @@ export const BacklinkPart = z.strictObject({
   module: BacklinkModule,
   rows: z.int().min(1).max(2000),
   maximumCents: z.int().nonnegative(),
+  previewId: MarketPreviewId.optional(),
 })
 export type BacklinkPart = z.infer<typeof BacklinkPart>
 export const BacklinkPrices = z.strictObject({

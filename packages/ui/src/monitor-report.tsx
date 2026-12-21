@@ -95,7 +95,10 @@ export function TimeChart({
   const ticks = Array.from({ length: 5 }, (_, i) => low + ((max - low) * (reverse ? i : 4 - i)) / 4)
   const index = Math.min(hover ?? length - 1, length - 1)
   const active = hover !== undefined && index >= 0
-  const pointHeight = y(series.points[index]?.value ?? previous?.points[index]?.value ?? 0)
+  function hoverHeight(i: number) {
+    return y(series.points[i]?.value ?? previous?.points[i]?.value ?? 0)
+  }
+  const pointHeight = hoverHeight(index)
   function path(s: Series) {
     return s.points
       .map(({ value }, i) =>

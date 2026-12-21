@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import type { Market } from '@crawlfoundry/contracts/keywords'
-import { Button, Check } from '@crawlfoundry/ui'
+import { Button, Check, Field, Panel, Select } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import type { DomainReading } from './domain-overview-data.ts'
+import { keywordGroups, matchesTerm, rankProfile } from './domain-overview-data.ts'
+import { snapshotRows } from './domain-overview-snapshot-data.ts'
+import { Pages } from './documents.tsx'
 import {
   hasPick,
   hiddenPicks,
@@ -14,7 +16,7 @@ import {
 } from './domain-overview-picks.ts'
 import { RankingTable } from './domain-overview-table.tsx'
 import { AddKeywords } from './keyword-dialogs.tsx'
-import { regionParams } from './keyword-region.ts'
+import { importedTarget } from './keyword-region.ts'
 
 // The selection outlives filters, searches, groups and pages within one scope.
 export function usePicks(scope: string) {
@@ -94,16 +96,11 @@ export function KeywordTransfer({
           done={(website, _result, submitted) => {
             show(false)
             picks.clear()
-            openSite(website, submitted.tracked ? '/rankings' : '/datenbank', {
-              ...regionParams(submitted),
-              // Tracked terms open in the keyword tab of their device, desktop unless mobile.
-              ...(submitted.tracked && {
-                ansicht: 'keywords',
-                device: submitted.device === 'mobile' ? 'mobile' : undefined,
-              }),
-              kwLocation: submitted.location ?? undefined,
-              zeit: search.zeit ?? '30',
-            })
+            openSite(
+              website,
+              submitted.tracked ? '/rankings' : '/datenbank',
+              importedTarget(submitted, search.zeit),
+            )
           }}
         />
       )}
@@ -113,34 +110,65 @@ export function KeywordTransfer({
 
 export function ImportedKeywords({
   snapshot,
-  rows,
-  caption,
-  target,
-  picks,
+  previous,
 }: {
   snapshot: DomainSnapshot
-  rows: DomainReading[]
-  caption: string
-  target: 3 | 10 | undefined
-  picks: KeywordPicks
+  previous: DomainSnapshot | null
 }) {
+  const { t, site, search } = usePage()
+  const picks = usePicks(search.marketDoc ?? '')
+  const allowed = site.canStart && site.modules?.includes('keywords')
+  const [group, select] = useState('all')
+  const [text, find] = useState('')
+  const [page, go] = useState(1)
+  const groups = useMemo(() => {
+    const rows = snapshotRows(snapshot, previous, 'organic')
+    return keywordGroups(rankProfile(rows, rows.filter((r) => r.movement !== null).length), t)
+  }, [snapshot, previous, t])
+  const entries = groups.find((g) => g.id === group)?.rows ?? []
+  const rows = text ? entries.filter((r) => matchesTerm(r, text)) : entries
+  const limit = 50
+  const pageRows = rows.slice((page - 1) * limit, page * limit)
   return (
-    <>
-      {(rows.length > 0 || picks.phrases.length > 0) && (
+    <Panel className="table-panel ov-board do-view" title={t('rankings')}>
+      <div className="feature-toolbar">
+        <Field
+          type="search"
+          label={t('doFind')}
+          value={text}
+          change={(v) => {
+            find(v)
+            go(1)
+          }}
+          maxLength={180}
+        />
+        <Select
+          label={t('doGroup')}
+          value={group}
+          options={groups.map(({ id, label }) => ({ value: id, label }))}
+          change={(v) => {
+            select(v)
+            go(1)
+          }}
+        />
+        <span className="sub">{t('doMatches', { n: rows.length, total: snapshot.rows.length })}</span>
+        <Pages page={page} total={rows.length} limit={limit} change={go} />
+      </div>
+      {allowed && (rows.length > 0 || picks.phrases.length > 0) && (
         <KeywordTransfer
           picks={picks}
-          visible={rows.map(({ phrase }) => phrase)}
+          visible={pageRows.map(({ phrase }) => phrase)}
           market={snapshot.market}
         />
       )}
       <RankingTable
         data={snapshot}
         market={snapshot.market}
-        rows={rows}
-        caption={caption}
-        target={target}
-        pick={({ phrase }) => <PickCheck picks={picks} phrase={phrase} />}
+        rows={pageRows}
+        caption={t('rankings')}
+        target={group === 'top3' ? 3 : group === 'top10' ? 10 : undefined}
+        {...(allowed && { pick: ({ phrase }) => <PickCheck picks={picks} phrase={phrase} /> })}
       />
-    </>
+    </Panel>
   )
 }

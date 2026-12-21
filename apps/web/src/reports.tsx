@@ -2,7 +2,12 @@ import { memo, useState } from 'react'
 import {
   Button,
   DataTable,
+  EmptyState,
   Field,
+  GhostChart,
+  GhostGrid,
+  GhostKpis,
+  GhostList,
   Icon,
   PageHeader,
   Loading,
@@ -13,9 +18,9 @@ import {
 import { documentPage, ReportStatus, type DocumentInfo } from '@crawlfoundry/contracts/documents'
 import type { ReleaseState, ReportActivity } from '@crawlfoundry/contracts/shared-reports'
 import { usePage } from './context.ts'
+import { useMarketExport } from './market-export.tsx'
 import { Pages, RemoveDocument, useDocument, useBrowse } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import { useOverviewData } from './overview-sources.ts'
 import { ReportPage } from './shared-reports-document.tsx'
 import {
   PublicReportLinks,
@@ -27,7 +32,6 @@ import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
 import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
 import { periodLabel } from './reports-data.ts'
-import { examples, exampleReport, type Example } from './reports-examples.ts'
 import { deliveryApi } from './reports-api.ts'
 import { SourceBoard } from './reports-board.tsx'
 import { sourceOrder } from './reports-chapters.ts'
@@ -39,6 +43,7 @@ import { CreateReport, EditReport, ReportsBack } from './reports-editor.tsx'
 type Row = {
   id: DocumentInfo['id']
   title: string
+  author: string | undefined
   theme: 'seo' | 'work'
   period: string
   layout: string
@@ -139,12 +144,19 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
                 <span className="rs-theme" aria-hidden="true">
                   <Icon name={r.theme === 'work' ? 'list' : 'chart'} />
                 </span>
-                <Button
-                  variant="link"
-                  onClick={() => openSite(site, '/berichte', { entry: r.id, page, filter })}
-                >
-                  <bdi>{r.title}</bdi>
-                </Button>
+                <span className="rp-byline">
+                  <Button
+                    variant="link"
+                    onClick={() => openSite(site, '/berichte', { entry: r.id, page, filter })}
+                  >
+                    <bdi>{r.title}</bdi>
+                  </Button>
+                  {r.author && (
+                    <span className="sub">
+                      {t('rpAuthor')} <bdi>{r.author}</bdi>
+                    </span>
+                  )}
+                </span>
               </span>
             ),
           },
@@ -220,16 +232,39 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
 
 // No report yet: the first report as it would look from the stored data.
 function FirstReport({ create }: { create: () => void }) {
-  const { t, site, locale } = usePage()
+  const { t, site, locale, openSite } = usePage()
   const [depth, setDepth] = useState<'changes' | 'full'>('changes')
   const [layout, setLayout] = useState<'letter' | 'ledger' | 'cards'>('cards')
   const draft = useReportDraft({ theme: 'seo', depth, layout, order: sourceOrder, hidden: [] })
   if (draft.loading) return <Loading label={t('loading')} />
   if (!draft.body.success)
     return (
-      <Panel className="rs-first">
-        <Notice icon="chart" title={t('rsNothingMeasured')} description={t('rsNothingMeasuredHint')} />
-      </Panel>
+      <EmptyState
+        state="connect"
+        height={420}
+        backdrop={
+          <GhostGrid columns="1fr 2fr">
+            <GhostList label={t('rsDepth')} rows={6} />
+            <div>
+              <GhostKpis labels={[t('msClicks'), t('msImpressions'), t('msVisitors')]} />
+              <GhostChart label={t('rpTitle')} />
+            </div>
+          </GhostGrid>
+        }
+        title={t('rsNothingMeasured')}
+        action={
+          site.canStart ? (
+            <Button
+              variant="primary"
+              icon="link"
+              onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
+            >
+              {t('msSearchSetup')}
+            </Button>
+          ) : undefined
+        }
+        fine={site.canStart ? t('esFree') : undefined}
+      />
     )
   return (
     <Panel className="rs-first">
@@ -278,31 +313,6 @@ function FirstReport({ create }: { create: () => void }) {
   )
 }
 
-function EmptyReports({ example }: { example: Example }) {
-  const { t, locale } = usePage()
-  const overview = useOverviewData()
-  if (overview.loading) return <Loading label={t('loading')} />
-  return (
-    <div className="stack rp-reader">
-      <div className="feature-row split rp-tools">
-        <ReportsBack />
-        {overview.sample && <Button onClick={() => window.print()}>{t('rpPrint')}</Button>}
-      </div>
-      {overview.sample ? (
-        <ReportPage
-          example
-          title={t(example.title)}
-          locale={locale}
-          domain="alpenrad.de"
-          body={exampleReport(example, locale)}
-        />
-      ) : (
-        <Notice title={t('notAvailable')} />
-      )}
-    </div>
-  )
-}
-
 function hasMeasurements(modules: readonly string[] | undefined) {
   return modules?.includes('monitoring') || modules?.includes('googleSearch')
 }
@@ -314,13 +324,15 @@ const ReportSources = memo(function ReportSources() {
   return sources.length > 0 ? <SourceBoard states={sources} /> : null
 })
 
-function ReportsIndex({ example }: { example?: Example | undefined }) {
+function ReportsIndex() {
   const { t, site, openSite, locale, filterText, search } = usePage()
+  const open = (entry: 'new' | 'messung') =>
+    openSite(site, '/berichte', { entry, page: search.page, filter: search.filter, zeit: search.zeit })
   const [creating, setCreating] = useState(false)
   const [branding, setBranding] = useState(false)
-  const page = example ? 1 : Math.min(search.page ?? 1, 5000)
-  const filter = example ? '' : filterText
-  const status = example ? 'all' : (ReportStatus.safeParse(search.filter).data ?? 'all')
+  const page = Math.min(search.page ?? 1, 5000)
+  const filter = filterText
+  const status = ReportStatus.safeParse(search.filter).data ?? 'all'
   const query = useBrowse({
     kind: 'report',
     page,
@@ -333,24 +345,10 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
     (data.workspaceId === site.workspaceId &&
       data.items.every((row) => row.kind === 'report' && row.workspaceId === site.workspaceId))
   const empty = valid && status === 'all' && !filter.trim() && page === 1 && data?.total === 0
-  if (example)
-    return (
-      <ResultPanel query={query}>
-        {() =>
-          empty ? (
-            <EmptyReports example={example} />
-          ) : (
-            <div className="stack">
-              <ReportsBack />
-              <Notice title={t('notAvailable')} />
-            </div>
-          )
-        }
-      </ResultPanel>
-    )
   const rows: Row[] = (valid && data ? data.items : []).map((row) => ({
     id: row.id,
     title: row.title,
+    author: row.author,
     theme: row.theme ?? 'seo',
     released: !!row.releasedAt,
     period: row.period ? periodLabel(row.period, locale) : '–',
@@ -369,6 +367,16 @@ function ReportsIndex({ example }: { example?: Example | undefined }) {
               </Button>
             )}
             <AutomationHeadControl tool="reports" />
+            {hasMeasurements(site.modules) && (
+              <Button icon="activity" onClick={() => open('messung')}>
+                {t('rpInspectData')}
+              </Button>
+            )}
+            {site.canStart && (
+              <Button icon="edit" onClick={() => open('new')}>
+                {t('rpNewDraft')}
+              </Button>
+            )}
             {site.canStart && (
               <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
                 {t('rpCreate')}
@@ -420,6 +428,7 @@ function Actions({
   preview: ShowRelease
 }) {
   const { t, site, openSite, search } = usePage()
+  const output = useMarketExport(record.id + ':' + record.version)
   return (
     <div className="actions">
       {site.canStart && (
@@ -443,7 +452,17 @@ function Actions({
       <ScheduleButton record={record} />
       <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
       <RemoveDocument record={record} done={() => openSite(site, '/berichte')} />
-      <Button variant="primary" onClick={() => window.print()}>
+      {output.problem}
+      <Button
+        variant="primary"
+        disabled={output.pending}
+        onClick={() =>
+          output.run({
+            checks: [{ kind: 'report', id: record.id, revision: record.version }],
+            write: () => window.print(),
+          })
+        }
+      >
         {t('rpPrintInternal')}
       </Button>
     </div>
@@ -499,8 +518,7 @@ function InternalReport({ entry, preview }: { entry: string; preview: ShowReleas
 
 export function Reports() {
   const { search, site, t, generation } = usePage()
-  const example = examples.find((r) => r.id === search.entry)
-  if (search.entry === undefined || example) return <ReportsIndex example={example} />
+  if (search.entry === undefined) return <ReportsIndex />
   if (search.entry === 'messung')
     return hasMeasurements(site.modules) ? <MeasurementCoverage /> : <Notice title={t('notAvailable')} />
   if (search.entry !== 'new')

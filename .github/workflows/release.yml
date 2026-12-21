@@ -1,0 +1,83 @@
+name: Prepare or verify a stable update
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Prepare an offline signing request or verify its returned signature
+        required: true
+        type: choice
+        options: [prepare, verify]
+      sequence:
+        description: Increasing positive sequence number
+        required: true
+        type: string
+      expires_at_ms:
+        description: Index expiry in UTC Unix milliseconds
+        required: true
+        type: string
+      proxy_lab:
+        description: Run signed upgrades on the dedicated disposable host (required for automatic updates)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: stable-release
+    # One disposable runner restricted to this reviewed workflow, with preloaded images and proofs.
+    runs-on: [self-hosted, linux, x64, cf-release]
+    timeout-minutes: 120
+    env:
+      CF_RELEASE_PUBLIC_KEY: ${{ vars.CF_RELEASE_PUBLIC_KEY }}
+      CF_INPUT: ${{ vars.CF_RELEASE_ROOT }}
+      CF_RELEASE_EVIDENCE: ${{ vars.CF_RELEASE_ROOT }}/evidence
+      CF_PREDECESSOR_DIST: ${{ vars.CF_RELEASE_ROOT }}/previous/dist
+      CF_PREDECESSOR_EVIDENCE: ${{ vars.CF_RELEASE_ROOT }}/previous/evidence
+      SEQUENCE: ${{ inputs.sequence }}
+      EXPIRY: ${{ inputs.expires_at_ms }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check release inputs and source
+        run: |
+          test -n "$CF_INPUT"
+          test -d "$CF_INPUT"
+          test -f "$CF_RELEASE_PUBLIC_KEY"
+          node tools/inspect-source.mjs
+          corepack pnpm install --frozen-lockfile
+          unset CF_RELEASE_PUBLIC_KEY CF_RELEASE_EVIDENCE CF_PREDECESSOR_DIST CF_PREDECESSOR_EVIDENCE
+          node --test tests/fast/release.test.ts tests/fast/release-update.test.ts tests/fast/check-update.test.ts tests/fast/update-channel.test.ts tests/fast/update-source.test.ts
+      - name: Rebuild release
+        run: corepack pnpm package
+      - name: Create offline signing request
+        if: inputs.phase == 'prepare'
+        run: |
+          corepack pnpm test:release
+          node tools/release-update.ts prepare "$RUNNER_TEMP/channel" "$SEQUENCE" "$EXPIRY"
+      - name: Verify the offline signature against freshly prepared bytes
+        if: inputs.phase == 'verify'
+        run: node tools/release-update.ts verify "$RUNNER_TEMP/channel" "$SEQUENCE" "$EXPIRY" "$CF_INPUT/stable.sig"
+      - name: Require a manual channel when the proxy lab is not selected
+        if: inputs.phase == 'verify' && !inputs.proxy_lab
+        run: corepack pnpm test:release --manual-channel "$RUNNER_TEMP/channel"
+      - name: Require signed channel installation through Caddy and Nginx
+        if: inputs.phase == 'verify' && inputs.proxy_lab
+        env:
+          CF_ISOLATED_INSTALL_TEST: 'yes'
+        run: corepack pnpm test:release --channel "$RUNNER_TEMP/channel"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stable-${{ inputs.phase }}-${{ github.sha }}
+          path: ${{ runner.temp }}/channel/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

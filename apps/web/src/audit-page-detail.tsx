@@ -443,6 +443,110 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
   const tech = facts?.technical
   const count = (value: number | undefined) =>
     value === undefined ? {} : { count: value.toLocaleString(locale) }
+  function measurements() {
+    return (
+      <>
+        {detail === 'performance' && (
+          <>
+            {current && site.modules?.includes('monitoring') && <PageMeasurements path={page.path} />}
+            {facts ? (
+              <PageAssets
+                facts={facts}
+                origin={pageOrigin}
+                preview={{ workspaceId: site.workspaceId, auditId, urlId: page.urlId }}
+              />
+            ) : (
+              missing
+            )}
+          </>
+        )}
+        {detail === 'structure' && (facts ? <MarkupExplanation facts={facts.structured} /> : missing)}
+        {detail === 'history' && (query.data ? <EarlierPages data={query.data} /> : missing)}
+        {detail === 'content' &&
+          (facts && insight ? (
+            <PageTechnical facts={facts} page={insight} auditId={auditId} version={run.ruleVersion} />
+          ) : (
+            missing
+          ))}
+      </>
+    )
+  }
+
+  function links() {
+    return (
+      <>
+        {detail === 'links' && (
+          <>
+            {query.data ? (
+              <>
+                <ClickPath data={query.data} partial={summary.coverage === 'partial'} />
+                <FocusLists auditId={auditId} urlId={page.urlId} />
+                {needsSources(query.data.page) && (
+                  <SourceOpportunities
+                    key={auditId + '/' + page.urlId}
+                    page={query.data.page}
+                    summary={summary}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <FocusLists auditId={auditId} urlId={page.urlId} />
+                {missing}
+              </>
+            )}
+          </>
+        )}
+      </>
+    )
+  }
+
+  function findings() {
+    return (
+      <>
+        {detail === 'findings' && <RepeatedLinks links={facts?.links?.repeated} />}
+        {detail === 'findings' && <ExternalTargets facts={facts} />}
+        {detail === 'findings' &&
+          (page.findings.length ? (
+            <PageFindings
+              findings={page.findings}
+              technical={tech}
+              auditId={auditId}
+              version={run.ruleVersion}
+            />
+          ) : (
+            <Panel>
+              <State kind="success" title={t('axCheckOk')} description={t('auUrlNone')} />
+            </Panel>
+          ))}
+      </>
+    )
+  }
+
+  function overview() {
+    return (
+      <>
+        {detail === 'overview' &&
+          (insight ? (
+            <PageChecks
+              data={query.data}
+              page={insight}
+              version={run.ruleVersion}
+              go={(id) => go(id ?? 'overview')}
+            />
+          ) : (
+            missing
+          ))}
+        {detail === 'overview' &&
+          current &&
+          site.modules?.includes('googleSearch') &&
+          site.indicators?.search?.management?.permitted === true && (
+            <InspectionForPage path={page.path} />
+          )}
+      </>
+    )
+  }
+
   return (
     <div className="stack ax-detail">
       <DetailHeading
@@ -488,82 +592,10 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         ]}
         change={go}
       />
-      {detail === 'overview' &&
-        (insight ? (
-          <PageChecks
-            data={query.data}
-            page={insight}
-            version={run.ruleVersion}
-            go={(id) => go(id ?? 'overview')}
-          />
-        ) : (
-          missing
-        ))}
-      {detail === 'overview' &&
-        current &&
-        site.modules?.includes('googleSearch') &&
-        site.indicators?.search?.management?.permitted === true && (
-          <InspectionForPage path={page.path} />
-        )}
-      {detail === 'findings' && <RepeatedLinks links={facts?.links?.repeated} />}
-      {detail === 'findings' && <ExternalTargets facts={facts} />}
-      {detail === 'findings' &&
-        (page.findings.length ? (
-          <PageFindings
-            findings={page.findings}
-            technical={tech}
-            auditId={auditId}
-            version={run.ruleVersion}
-          />
-        ) : (
-          <Panel>
-            <State kind="success" title={t('axCheckOk')} description={t('auUrlNone')} />
-          </Panel>
-        ))}
-      {detail === 'links' && (
-        <>
-          {query.data ? (
-            <>
-              <ClickPath data={query.data} partial={summary.coverage === 'partial'} />
-              <FocusLists auditId={auditId} urlId={page.urlId} />
-              {needsSources(query.data.page) && (
-                <SourceOpportunities
-                  key={auditId + '/' + page.urlId}
-                  page={query.data.page}
-                  summary={summary}
-                />
-              )}
-            </>
-          ) : (
-            <>
-              <FocusLists auditId={auditId} urlId={page.urlId} />
-              {missing}
-            </>
-          )}
-        </>
-      )}
-      {detail === 'performance' && (
-        <>
-          {current && site.modules?.includes('monitoring') && <PageMeasurements path={page.path} />}
-          {facts ? (
-            <PageAssets
-              facts={facts}
-              origin={pageOrigin}
-              preview={{ workspaceId: site.workspaceId, auditId, urlId: page.urlId }}
-            />
-          ) : (
-            missing
-          )}
-        </>
-      )}
-      {detail === 'structure' && (facts ? <MarkupExplanation facts={facts.structured} /> : missing)}
-      {detail === 'history' && (query.data ? <EarlierPages data={query.data} /> : missing)}
-      {detail === 'content' &&
-        (facts && insight ? (
-          <PageTechnical facts={facts} page={insight} auditId={auditId} version={run.ruleVersion} />
-        ) : (
-          missing
-        ))}
+      {overview()}
+      {findings()}
+      {links()}
+      {measurements()}
     </div>
   )
 }

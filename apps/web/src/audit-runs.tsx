@@ -1,6 +1,6 @@
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { RunSnapshot } from '@crawlfoundry/contracts/audit-insights'
-import { Badge, Button, DataTable, type Column, State } from '@crawlfoundry/ui'
+import { Badge, Button, CardEmpty, DataTable, type Column } from '@crawlfoundry/ui'
 import { underway, usePage } from './context.ts'
 import { Jobs, Status } from './dashboard.tsx'
 import type { useJobList } from './job-list.tsx'
@@ -9,11 +9,33 @@ import { useAuditStats } from './audit-statistics-data.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 import { runEnd, span, useCrawlHistory, useCrawlLog } from './audit-crawl.tsx'
 import { duration } from './audit-performance-charts.tsx'
+import type { Operation } from '@crawlfoundry/contracts/audit'
+import type { Locale, Translate } from './messages.ts'
+import { euro } from './order-money.tsx'
 
 type List = Pick<ReturnType<typeof useJobList>, 'rows' | 'paged'>
 type Job = List['rows'][number]
 type Row = { job: Job; run: RunSnapshot | undefined }
 
+// What a priced crawl cost, e.g. "1.250 Seiten · 2,50 € berechnet". Free runs show nothing.
+export function crawlChargeText(
+  { crawlCharge: charge }: Pick<Operation, 'crawlCharge'>,
+  t: Translate,
+  locale: Locale,
+) {
+  if (!charge) return undefined
+  return [
+    charge.pages === null ? null : t('crRunPages', { count: charge.pages }),
+    charge.chargedCents === null
+      ? t('crHeld', { amount: euro(charge.maximumCents, locale) })
+      : t('crCharged', { amount: euro(charge.chargedCents, locale) }),
+    // Only once the reservation failed for want of balance. A finished run
+    // briefly has no reservation before the measurement is queued.
+    charge.lighthouse?.skipped ? t('crLabSkipped') : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 export const auditTime = (value: number, locale: string) =>
   new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(value)
 export function AuditRuns({ rows, paged }: List) {
@@ -68,9 +90,14 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
           <Button variant="link" onClick={() => open(job)}>
             {auditTime(job.createdAt, locale)}
           </Button>
-          {run && (
+          {(run || job.crawlCharge) && (
             <span className="sub">
-              {t(auditSourceLabel(run.source, site.origin, run.publicHttps, run.renderFallback))}
+              {[
+                run && t(auditSourceLabel(run.source, site.origin, run.publicHttps, run.renderFallback)),
+                crawlChargeText(job, t, locale),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           )}
         </div>
@@ -161,7 +188,7 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
       identify={(row) => row.job.operationId}
       marked={(row) => underway(row.job.status)}
       rows={jobs}
-      empty={<State icon="history" title={t('emptyJobs')} />}
+      empty={<CardEmpty height={240} text={t('emptyJobs')} />}
     />
   )
 }

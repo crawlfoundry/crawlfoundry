@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
-import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
-import { seedBacklinks } from './backlinks-seed.ts'
+import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
 
 const shots = '.agent-work/staging/backlinks-default-build/shots/situation/'
 
@@ -12,26 +11,9 @@ await test('backlink situation: empty start with prices, own sections, lists, de
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
   await mkdir(shots, { recursive: true })
-  const ws = site.fixture.a
-  const data = Dashboard.parse(await (await page.request.get(site.origin + '/api/v1/dashboard')).json())
-  const own = data.sites.find((row) => row.workspaceId === ws)
-  assert.ok(own)
-  const headers = {
-    origin: site.origin,
-    'X-Crawl-Session': data.identity.session,
-    'X-Crawl-Access': own.accessRevision,
-  }
+  const { ws, own, headers, confirmRivals } = await backlinkWorkspace(p)
   const rivals = ['gartenwelt.example', 'rosenhof.example', 'beetfreunde.example']
-  for (const domain of rivals) {
-    const result = await page.request.put(
-      site.origin + '/api/v1/workspaces/' + ws + '/competitors/pool',
-      {
-        headers,
-        data: { domain, state: 'confirmed' },
-      },
-    )
-    assert.equal(result.status(), 200)
-  }
+  await confirmRivals(rivals)
   // Another workspace never sees this situation.
   const foreign = await page.request.post(
     site.origin + '/api/v1/workspaces/' + site.fixture.b + '/backlinks/view',
@@ -132,7 +114,7 @@ await test('backlink situation: empty start with prices, own sections, lists, de
   await page.route('**/buy-market', async (route) => {
     const real = await page.request.get(site.origin + '/api/v1/dashboard')
     await route.fulfill({
-      status: 429,
+      status: 409,
       headers: { ...real.headers(), 'content-type': 'application/json' },
       body: JSON.stringify({ error: 'limit_reached', requestId: crypto.randomUUID() }),
     })

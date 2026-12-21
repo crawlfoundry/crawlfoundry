@@ -11,7 +11,7 @@ import {
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { Rule } from '@crawlfoundry/contracts/evidence'
-import type { IssueRow } from './audit-issues.tsx'
+import type { IssueRow } from './audit-rule.ts'
 import {
   Breakdown,
   Change,

@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from 'react'
-import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
-import { Market, comparisonLimit, rivalLimit } from '@crawlfoundry/contracts/keywords'
+import { Badge, Button, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { type Market, comparisonLimit, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { RequestError, errorLabel } from './api.ts'
@@ -9,11 +9,9 @@ import { periodStart } from './period.ts'
 import { Library, Pages, RemoveDocument, useDocument, useDocuments } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { MarketFields } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
 import { candidate, comparisonQuery, matchesComparison, overlaps } from './domains-data.ts'
 import { DomainEditor, DomainPicker, type Draft, type Entry } from './domains-editor.tsx'
-import { DomainExamples } from './domains-examples.tsx'
 import { Discover } from './domains-suggestions.tsx'
 import { DirectComparison } from './domains-comparison.tsx'
 import { DomainResults, useResultFilters } from './domains-results.tsx'
@@ -22,44 +20,8 @@ import { MarketComparison } from './domains-snapshot.tsx'
 import { comparisonGroup } from './domains-rival-data.ts'
 import { DomainTrend } from './domains-trend.tsx'
 import { CompetitorPool, usePoolMembers } from './competitor-pool.tsx'
-import { CompetitorAnalysisPage } from './competitors.tsx'
-
-export function MarketDialog({
-  initial,
-  close,
-  apply,
-}: {
-  initial: Market
-  close: () => void
-  apply: (value: Market) => void
-}) {
-  const { t } = usePage()
-  const [values, set] = useState(initial)
-  const parsed = Market.safeParse(values)
-  return (
-    <Dialog title={t('dmSettings')} close={close} closeLabel={t('close')}>
-      <div className="stack">
-        <MarketFields
-          value={values}
-          change={(next) => set(next.market === values.market ? next : { ...next, location: null })}
-        />
-        {!parsed.success && <Notice tone="amber" title={t('invalid')} />}
-        <div className="actions">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button
-            variant="primary"
-            disabled={!parsed.success}
-            onClick={() => {
-              if (parsed.success) apply(parsed.data)
-            }}
-          >
-            {t('docContinue')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
+import { CompetitorAnalysisPage, useAnalysisTabs } from './competitors.tsx'
+import { MarketDialog } from './market-dialog.tsx'
 
 function Saved() {
   const { t, site, openSite } = usePage()
@@ -75,6 +37,17 @@ function Saved() {
 
 type Selections = Map<string, Pick<Search, 'marketDoc' | 'linkDoc'>>
 
+function comparisonTarget(route: Search, siteDomain: string, record: Entry | undefined) {
+  const target =
+    route.term && route.term !== siteDomain
+      ? candidate(route.term, route.marketDoc || route.rivals !== undefined ? [] : [siteDomain])
+      : undefined
+  const basis = target?.domain ?? (!route.term && record ? record.body.domain : siteDomain)
+  const own = overlaps(basis, [siteDomain]) ? basis : siteDomain
+  const firstDomain = record?.body.domain ?? (basis === own ? undefined : basis)
+  return { target, basis, own, firstDomain }
+}
+
 function ComparisonView({
   market,
   selections,
@@ -88,16 +61,10 @@ function ComparisonView({
   edit: (draft: Draft) => void
   editing: boolean
 }) {
-  const { site, t, locale, client, openSite, sample, search: route, go: navigate } = usePage()
+  const { site, t, locale, client, openSite, search: route, go: navigate } = usePage()
   const zeit = route.zeit ?? '30'
   const since = periodStart(zeit)
-  const target =
-    route.term && route.term !== site.domain
-      ? candidate(route.term, route.marketDoc || route.rivals !== undefined ? [] : [site.domain])
-      : undefined
-  const basis = target?.domain ?? (!route.term && record ? record.body.domain : site.domain)
-  const own = overlaps(basis, [site.domain]) ? basis : site.domain
-  const firstDomain = record?.body.domain ?? (basis === own ? undefined : basis)
+  const { target, basis, own, firstDomain } = comparisonTarget(route, site.domain, record)
   // Keep the two document IDs together only within their exact selection.
   const key = (domain: string, value: Market) =>
     JSON.stringify([
@@ -200,8 +167,8 @@ function ComparisonView({
     .filter(Boolean)
     .join(' · ')
   const dialog = editing || selecting
-  return (
-    <>
+  function renderControls() {
+    return (
       <div className="stack compact">
         <Panel className="query-box dm-search">
           <form
@@ -303,7 +270,12 @@ function ComparisonView({
           )}
         </div>
       </div>
-      {active && (
+    )
+  }
+
+  function renderSummary() {
+    return (
+      active && (
         <div className="feature-row split dm-heading">
           <h2>{t('dmSummary', { own, domain: active })}</h2>
           <div className="feature-row">
@@ -335,7 +307,14 @@ function ComparisonView({
             )}
           </div>
         </div>
-      )}
+      )
+    )
+  }
+
+  return (
+    <>
+      {renderControls()}
+      {renderSummary()}
       {sources.length > 1 && (
         <div className="stack compact mk-picker">
           <div className="feature-row">
@@ -368,21 +347,6 @@ function ComparisonView({
             <ResultPanel query={result}>
               {(data) => {
                 const first = (page - 1) * comparisonLimit
-                const showExample =
-                  sample &&
-                  zeit === '30' &&
-                  !route.term &&
-                  !active &&
-                  !data.total &&
-                  !data.suggestions.length &&
-                  page === 1 &&
-                  saved.data?.total === 0 &&
-                  saved.data.workspaceId === site.workspaceId &&
-                  !saved.isError &&
-                  market.market === 'DE' &&
-                  market.language === 'de' &&
-                  market.device === 'desktop' &&
-                  !market.location
                 const pages = (
                   <Pages page={page} change={go} limit={comparisonLimit} total={data.total} />
                 )
@@ -402,14 +366,7 @@ function ComparisonView({
                         {pages}
                       </div>
                     ) : null}
-                    {showExample ? (
-                      <DomainExamples
-                        insert={(value) => {
-                          set(value)
-                          requestAnimationFrame(() => search.current?.querySelector('input')?.focus())
-                        }}
-                      />
-                    ) : !data.total && page === 1 ? (
+                    {!data.total && page === 1 ? (
                       <Notice
                         title={t('dmEmpty')}
                         description={t('dmEmptyPeriod')}
@@ -585,9 +542,10 @@ export function Domains() {
   // The analysis of the pool. Older links to one saved domain, a direct
   // comparison or a market report keep the earlier view.
   const legacy = !!(search.entry || search.term || search.rivals || search.marketDoc)
+  const tabs = useAnalysisTabs()
   if (!legacy)
     return (
-      <ResultPanel query={settings}>
+      <ResultPanel query={settings} head={tabs && <PageHeader title={t('competition')} tabs={tabs} />}>
         {(value) =>
           value.workspaceId !== site.workspaceId ? (
             <Notice title={t('wrongTarget')} tone="amber" />

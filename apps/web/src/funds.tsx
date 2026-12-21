@@ -5,6 +5,8 @@ import {
   DataTable,
   PageHeader,
   Metric,
+  EmptyState,
+  GhostTable,
   Notice,
   Panel,
   Select,
@@ -242,10 +244,18 @@ function Journal({ funds, t, locale, go, search, path, view: { sites: websites }
               }
             />
           ) : (
-            <Notice
-              icon="history"
+            <EmptyState
+              state="empty"
+              height={360}
+              backdrop={
+                <GhostTable
+                  label={title}
+                  columns={[t('esColDate'), t('esColAction'), t('esColPerson'), t('esColAmount')]}
+                  rows={7}
+                />
+              }
               title={t(paid ? 'fundsNoBookings' : 'fundsNoJobs')}
-              description={t('fundsFirst')}
+              note={t('fundsFirst')}
             />
           )
         }

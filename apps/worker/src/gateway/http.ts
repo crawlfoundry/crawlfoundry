@@ -285,6 +285,94 @@ function pageHeaders(fields: IncomingMessage['headersDistinct']): PageHeaders {
   return { ...(csp && { csp }), ...((noindex || nofollow) && { robots: { noindex, nofollow } }) }
 }
 
+function retryDelay(message: IncomingMessage, status: number) {
+  return status === 429 || status === 503
+    ? retryAfter(message.headersDistinct['retry-after']?.[0])
+    : undefined
+}
+
+function headerReply(
+  message: IncomingMessage,
+  status: number,
+  resource: FetchJob['resource'],
+): Reply | undefined {
+  // Rule set 10. Status and a single Location only. Close after the headers.
+  // Rule set 12. A plain http probe of a crawled host reads the same, with GET.
+  if (resource === 'link' || resource === 'probe') {
+    if (status < 100 || status > 599) throw new Refused('unsupported')
+    const location =
+      redirectCodes.has(status) && message.headersDistinct.location?.length === 1
+        ? message.headers.location
+        : undefined
+    const wait = retryDelay(message, status)
+    return {
+      status,
+      body: '',
+      ...(location && { location }),
+      ...(wait !== undefined && { retryAfter: wait }),
+    }
+  }
+  // Status only. Close after the headers. Never read the body or a Location.
+  if (resource === 'asset') {
+    if (status < 200 || status > 599) throw new Refused('unsupported')
+    return { status, body: '' }
+  }
+  if (redirectCodes.has(status)) {
+    const location = message.headers.location
+    // A redirect without one clear target is a broken redirect of this page.
+    if (!location || message.headersDistinct.location?.length !== 1) throw new Refused('redirect')
+    return { status, location, body: '' }
+  }
+  if (status >= 400 && status <= 599) {
+    const wait = retryDelay(message, status)
+    return { status, body: '', ...(wait !== undefined && { retryAfter: wait }) }
+  }
+  if (status !== 200) throw new Refused('unsupported')
+  return undefined
+}
+
+// Scripts run in the render sandbox and stay strict: one JavaScript type,
+// UTF-8 only, no compression, valid UTF-8.
+async function readScript(message: IncomingMessage, maximum: number): Promise<Reply> {
+  const declared = message.headers['content-type']?.toLowerCase() ?? ''
+  const kind = declared.split(';')[0]?.trim()
+  if (
+    message.headersDistinct['content-type']?.length !== 1 ||
+    (kind !== 'text/javascript' && kind !== 'application/javascript') ||
+    (declared.includes(';') &&
+      !/^\s*charset\s*=\s*(?:"utf-8"|utf-8)\s*$/.test(declared.slice(declared.indexOf(';') + 1))) ||
+    (message.headers['content-encoding'] ?? 'identity') !== 'identity'
+  )
+    throw new Refused('unsupported')
+  if (Number(message.headers['content-length'] ?? 0) > maximum) throw new Refused('oversize')
+  return { status: 200, body: await boundedText(message, maximum) }
+}
+
+function documentType(
+  message: IncomingMessage,
+  policy: boolean,
+  resource: FetchJob['resource'],
+  verification: boolean,
+  maximum: number,
+) {
+  const type = message.headersDistinct['content-type']?.[0]?.toLowerCase() ?? ''
+  const mime = type.split(';')[0]?.trim() ?? ''
+  // robots.txt and sitemaps are judged by their content, never by the declared type.
+  if (
+    verification
+      ? mime !== 'text/plain'
+      : !policy && !resource && mime !== '' && mime !== 'text/html' && mime !== 'application/xhtml+xml'
+  )
+    throw new Refused('unsupported')
+  if (
+    (message.headers['content-encoding'] ?? 'identity') === 'identity' &&
+    Number(message.headers['content-length'] ?? 0) > maximum &&
+    !policy
+  )
+    throw new Refused('oversize')
+  return { type, mime }
+}
+
 export async function readResponse(
   message: IncomingMessage,
   policy: boolean,
@@ -305,76 +393,11 @@ export async function readResponse(
         ? 524288
         : pageHtmlBytes
   try {
-    // Rule set 10. Status and a single Location only. Close after the headers.
-    // Rule set 12. A plain http probe of a crawled host reads the same, with GET.
-    if (resource === 'link' || resource === 'probe') {
-      if (status < 100 || status > 599) throw new Refused('unsupported')
-      const location =
-        redirectCodes.has(status) && message.headersDistinct.location?.length === 1
-          ? message.headers.location
-          : undefined
-      const wait =
-        status === 429 || status === 503
-          ? retryAfter(message.headersDistinct['retry-after']?.[0])
-          : undefined
-      return {
-        status,
-        body: '',
-        ...(location && { location }),
-        ...(wait !== undefined && { retryAfter: wait }),
-      }
-    }
-    // Status only. Close after the headers. Never read the body or a Location.
-    if (resource === 'asset') {
-      if (status < 200 || status > 599) throw new Refused('unsupported')
-      return { status, body: '' }
-    }
-    if (redirectCodes.has(status)) {
-      const location = message.headers.location
-      // A redirect without one clear target is a broken redirect of this page.
-      if (!location || message.headersDistinct.location?.length !== 1) throw new Refused('redirect')
-      return { status, location, body: '' }
-    }
-    if (status >= 400 && status <= 599) {
-      const wait =
-        status === 429 || status === 503
-          ? retryAfter(message.headersDistinct['retry-after']?.[0])
-          : undefined
-      return { status, body: '', ...(wait !== undefined && { retryAfter: wait }) }
-    }
-    if (status !== 200) throw new Refused('unsupported')
+    const headers = headerReply(message, status, resource)
+    if (headers) return headers
     if (resource === 'image') return await readImage(message)
-    // Scripts run in the render sandbox and stay strict: one JavaScript type,
-    // UTF-8 only, no compression, valid UTF-8.
-    if (resource === 'script') {
-      const declared = message.headers['content-type']?.toLowerCase() ?? ''
-      const kind = declared.split(';')[0]?.trim()
-      if (
-        message.headersDistinct['content-type']?.length !== 1 ||
-        (kind !== 'text/javascript' && kind !== 'application/javascript') ||
-        (declared.includes(';') &&
-          !/^\s*charset\s*=\s*(?:"utf-8"|utf-8)\s*$/.test(declared.slice(declared.indexOf(';') + 1))) ||
-        (message.headers['content-encoding'] ?? 'identity') !== 'identity'
-      )
-        throw new Refused('unsupported')
-      if (Number(message.headers['content-length'] ?? 0) > maximum) throw new Refused('oversize')
-      return { status, body: await boundedText(message, maximum) }
-    }
-    const type = message.headersDistinct['content-type']?.[0]?.toLowerCase() ?? ''
-    const mime = type.split(';')[0]?.trim() ?? ''
-    // robots.txt and sitemaps are judged by their content, never by the declared type.
-    if (
-      verification
-        ? mime !== 'text/plain'
-        : !policy && !resource && mime !== '' && mime !== 'text/html' && mime !== 'application/xhtml+xml'
-    )
-      throw new Refused('unsupported')
-    if (
-      (message.headers['content-encoding'] ?? 'identity') === 'identity' &&
-      Number(message.headers['content-length'] ?? 0) > maximum &&
-      !policy
-    )
-      throw new Refused('oversize')
+    if (resource === 'script') return await readScript(message, maximum)
+    const { type, mime } = documentType(message, policy, resource, verification, maximum)
     const { bytes, wire } = await decodedBytes(message, maximum, policy && !verification)
     const page = !policy && !resource && !verification
     let body: string

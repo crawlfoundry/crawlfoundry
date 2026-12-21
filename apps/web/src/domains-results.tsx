@@ -19,6 +19,8 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { usePage, displayDate } from './context.ts'
 import { exportRows } from './delimited.ts'
+import { useMarketExport } from './market-export.tsx'
+import { keywordChecks } from './market-export-data.ts'
 import { useCommand } from './feature-state.tsx'
 import { readingLabel } from './keyword-library-data.ts'
 import { intentLabels } from './domain-overview-table.tsx'
@@ -211,6 +213,7 @@ export function DomainResults({
     return inScope(row, scope, rival)
   })
   const rows = candidates.filter(matchesIntent)
+  const output = useMarketExport([rival, view, scope, band, text, minimum, intent])
   const intentLabel = (value: IntentFilter) =>
     t(value === 'all' ? 'doAllIntents' : value === 'unknown' ? 'doUnknownIntent' : intentLabels[value])
   const intentCounts = new Map<IntentFilter, number>([['all', candidates.length]])
@@ -442,6 +445,34 @@ export function DomainResults({
       }),
     ])
   }
+  function renderResults() {
+    return view === 'dmDistribution' ? (
+      <RankBands data={data} rival={rival} select={(band) => update({ ...initial, band })} />
+    ) : (
+      <DataTable
+        key={view}
+        caption={t(view)}
+        rows={rows}
+        columns={columns}
+        identify={(r) => r.id}
+        empty={
+          !entries.length ? (
+            <Notice
+              icon={history ? 'history' : 'search'}
+              title={t(history ? 'dmNoHistory' : allRivals ? 'dmNoGaps' : 'dmNoIdeas')}
+            />
+          ) : (
+            <Notice
+              icon="filter"
+              title={t('kwNoResults')}
+              action={<Button onClick={() => update({ ...initial, view })}>{t('kwReset')}</Button>}
+            />
+          )
+        }
+      />
+    )
+  }
+
   return (
     <Panel className="table-panel feature-data dm-results">
       <div className="measure-grid dm-highlights" role="group" aria-label={t('kwFilter')}>
@@ -557,7 +588,13 @@ export function DomainResults({
                 {t('kwAddList')}
               </Button>
             )}
-            <Button icon="download" disabled={!rows.length} onClick={download}>
+            <Button
+              icon="download"
+              disabled={!rows.length || output.pending}
+              onClick={() =>
+                output.run({ checks: keywordChecks(rows.map((row) => row.id)), write: download })
+              }
+            >
               {t('dmDownload')}
             </Button>
           </div>
@@ -569,32 +606,9 @@ export function DomainResults({
           </div>
         )}
         {problem}
+        {output.problem}
       </div>
-      {view === 'dmDistribution' ? (
-        <RankBands data={data} rival={rival} select={(band) => update({ ...initial, band })} />
-      ) : (
-        <DataTable
-          key={view}
-          caption={t(view)}
-          rows={rows}
-          columns={columns}
-          identify={(r) => r.id}
-          empty={
-            !entries.length ? (
-              <Notice
-                icon={history ? 'history' : 'search'}
-                title={t(history ? 'dmNoHistory' : allRivals ? 'dmNoGaps' : 'dmNoIdeas')}
-              />
-            ) : (
-              <Notice
-                icon="filter"
-                title={t('kwNoResults')}
-                action={<Button onClick={() => update({ ...initial, view })}>{t('kwReset')}</Button>}
-              />
-            )
-          }
-        />
-      )}
+      {renderResults()}
       {detail && (
         <LandingPages
           data={data}

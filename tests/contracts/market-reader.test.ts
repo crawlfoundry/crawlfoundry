@@ -118,6 +118,44 @@ await test('market readers share only chosen, bounded imports with both MCP prof
   )
   const api = await issue(a, 'api')
   const apiB = await issue(b, 'api')
+  const restricted = randomUUID()
+  await suite.test(
+    'an unlicensed stored purchase never reaches REST, catalogue paging or CSV',
+    async () => {
+      // Historical document without a matching account-bound receipt.
+      await admin.query('ALTER TABLE data.document DISABLE TRIGGER library_guard')
+      try {
+        await admin.query(
+          `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+        SELECT workspace_id,$1,kind,title,body||'{"delivery":"purchase","date":"2025-12-01","domain":"restricted.example"}',
+          repeat('1',64),created_at,updated_at FROM data.document WHERE workspace_id=$2 AND id=$3`,
+          [restricted, a, backlinks.id],
+        )
+      } finally {
+        await admin.query('ALTER TABLE data.document ENABLE TRIGGER library_guard')
+      }
+      await expectProblem(await get('market/marketLinks/' + restricted, api), 404)
+      const page = MarketCatalogue.parse(await ok(await get('market/marketLinks?limit=1', api)))
+      assert.deepEqual(
+        page.items.map((row) => row.id),
+        [backlinks.id],
+      )
+      assert.equal(page.nextCursor, null)
+      const decision = (id: string) =>
+        owner.call('domain-profile/export', { kind: 'links', id, revision: 0 })
+      assert.deepEqual(await ok(await decision(restricted)), { allowed: false })
+      assert.deepEqual(await ok(await decision(backlinks.id)), { allowed: true })
+      await expectProblem(
+        await owner.call(
+          'domain-profile/export',
+          { kind: 'links', id: backlinks.id, revision: 0 },
+          a,
+          readHeaders(api),
+        ),
+        403,
+      )
+    },
+  )
   const state = async () =>
     (
       await admin.query<{ jobs: string; orders: string; money: string; revisions: string }>(`SELECT
@@ -223,12 +261,18 @@ await test('market readers share only chosen, bounded imports with both MCP prof
       try {
         const tools = await left.listTools()
         assert.deepEqual(
-          tools.tools.slice(-2).map((r) => r.name),
+          tools.tools.filter((r) => r.name.startsWith('market_')).map((r) => r.name),
           ['market_snapshots', 'market_evidence'],
         )
         assert.ok(tools.tools.every((r) => r.annotations?.readOnlyHint && !r.annotations.openWorldHint))
         assert.ok(!(await original.listTools()).tools.some((r) => r.name.startsWith('market_')))
         await assert.rejects(original.callTool(call))
+        const hidden = await left.callTool({
+          ...call,
+          arguments: { workspaceId: a, kind: 'marketLinks', id: restricted },
+        })
+        assert.equal(hidden.isError, true)
+        assert.doesNotMatch(JSON.stringify(hidden), /restricted\.example|magazine\.example|Untrusted/)
         await assert.rejects(left.callTool({ ...call, arguments: { ...target, confirm: true } }))
         for (const [name, args, expected] of [
           ['market_snapshots', { workspaceId: a, kind: 'domainSnapshot', limit: 1 }, current],

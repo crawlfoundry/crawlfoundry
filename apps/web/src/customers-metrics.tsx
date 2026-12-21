@@ -16,7 +16,6 @@ export type Board = {
   page: OrganizationPage
   source: Source
   visits: boolean
-  example: false | Record<'b' | 'g', ReturnType<typeof measurement>>
   // Background loads of the chosen period, per source.
   loads?: ((source: Source) => PeriodStatus) | undefined
 }
@@ -70,9 +69,11 @@ export function Metric({
     index === 0
       ? (reading?.change ?? null)
       : source === 'g' && index === 1
-        ? (row.example?.impressions ?? difference(value, before))
+        ? difference(value, before)
         : source === 'g' && index === 3
-          ? (row.example?.position ?? (before !== null && value !== null ? before - value : null))
+          ? before !== null && value !== null
+            ? before - value
+            : null
           : null
   const series = graph && source !== 'a' && value !== null ? line(row, source, index) : []
   return (
@@ -102,17 +103,30 @@ export function MetricTabs({
     page: { t, locale },
     source,
     visits,
-    example,
   } = board
   const limited = rows.some((row) => row.jobs.limited)
   const jobs = jobFields.map((key) => rows.reduce((n, row) => n + row.jobs[key], 0))
-  const sources = example || { b: measurement(rows, 'b'), g: measurement(rows, 'g') }
-  const labels = { b: 'msVisitors', g: 'dbSearch', a: example ? 'dbAgents' : 'jobs' } as const
+  const sources = { b: measurement(rows, 'b'), g: measurement(rows, 'g') }
+  const labels = { b: 'msVisitors', g: 'dbSearch', a: 'jobs' } as const
   const current = source === 'a' ? null : sources[source]
   const values = (key: Source) => (key === 'a' ? jobs : sources[key].values)
+  const footnote =
+    source === 'a'
+      ? t(limited ? 'cuLimited' : 'cuDates')
+      : current?.period
+        ? [
+            periodCaption({ ...current.period, fetchedAt: null }, locale, t),
+            current.changes.some((v) => v !== null) ? t('dbChange') : null,
+            source === 'b' && !visits && current.count > 1 ? t('dbVisitorNote') : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : t('cuNoPeriod')
   return (
     <>
-      <div className="cu-tabs" role="group" aria-label={t('cuMetrics')}>
+      {/* The period note explains the figures on hover: no loose line between
+          the figures and the list. */}
+      <div className="cu-tabs" role="group" aria-label={t('cuMetrics')} title={footnote}>
         {(['b', 'g', 'a'] as const).map((key) => {
           const info = key === 'a' ? null : sources[key]
           const indices = key === 'g' ? [0, 1, 2, 3] : key === 'a' ? [0, 2] : [0, 1]
@@ -130,7 +144,7 @@ export function MetricTabs({
             >
               <span className="cu-tab-title">
                 <strong>{t(labels[key])}</strong>
-                {info && !example && (
+                {info && (
                   <PeriodMarks
                     period={info.period}
                     visits={key === 'b' && visits && info.count > 0}
@@ -158,21 +172,6 @@ export function MetricTabs({
           )
         })}
       </div>
-      {!example && (
-        <div className="cu-footnote sub">
-          {source === 'a'
-            ? t(limited ? 'cuLimited' : 'cuDates')
-            : current?.period
-              ? [
-                  periodCaption({ ...current.period, fetchedAt: null }, locale, t),
-                  current.changes.some((v) => v !== null) ? t('dbChange') : null,
-                  source === 'b' && !visits && current.count > 1 ? t('dbVisitorNote') : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : t('cuNoPeriod')}
-        </div>
-      )}
     </>
   )
 }

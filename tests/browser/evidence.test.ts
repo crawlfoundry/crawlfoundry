@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { chromium, webkit, firefox, type Page } from 'playwright'
 import { Client as PgClient } from 'pg'
-import { Accepted, Dashboard } from '@crawlfoundry/contracts/audit'
+import { Accepted, Dashboard, Operation } from '@crawlfoundry/contracts/audit'
+import { AuditStats } from '@crawlfoundry/contracts/audit-stats'
 import { WorkPackage, AuditDetails } from '@crawlfoundry/contracts/evidence'
 import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
@@ -19,6 +20,15 @@ const capture = (page: Page, name: string) =>
     fullPage: true,
     animations: 'disabled',
   })
+
+// Example data exists only in the local demo. Its editor starts folded.
+async function example(page: Page) {
+  const details = page.locator('details.sample-details')
+  await details.waitFor({ state: 'attached' })
+  if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open)))
+    await details.locator('summary').click()
+  return page.getByLabel('Neuer Seitentitel')
+}
 
 await test('a manual edit, a separate decision and a verified comparison survive four daily runs in the UI, REST and MCP', async (suite) => {
   await using t = await local({ web: true, worker: false })
@@ -84,22 +94,28 @@ await test('a manual edit, a separate decision and a verified comparison survive
     return operationId
   }
   let taskLink = ''
+  let packageId = ''
   const workspaceId = t.fixture.a
   try {
     await page.goto(t.origin)
     await click('Demo öffnen')
     await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
-    await click('Action Center')
+    await page.getByRole('link', { name: 'Action Center', exact: true }).first().click()
     await page.getByText('Noch keine Arbeitspakete').waitFor()
     await click('Zum Site Audit')
     const navigation = await page.evaluate(() => performance.timeOrigin)
     const first = await audit(0)
-    await page.locator('.audit-receipt > summary').click()
+    // The interface shows no audit ID. The API names it for the later comparisons.
+    const run = await context.request.get(
+      t.origin + '/api/v1/workspaces/' + workspaceId + '/operations/' + first,
+    )
+    const firstAudit = Operation.parse(await run.json()).auditId ?? ''
+    assert.ok(firstAudit)
+    // The health card names the finding to fix first and opens it in place.
+    await page.locator('.ahc-foot').filter({ hasText: 'Seitentitel fehlt' }).click()
     await page.getByRole('heading', { name: 'Seitentitel fehlt' }).waitFor()
-    const firstAudit = await page.locator('code').first().innerText()
+    await page.getByText('/garten/', { exact: true }).first().waitFor()
     await capture(page, 'findings')
-    await page.locator('summary').filter({ hasText: 'Geprüfte Seiten' }).click()
-    await page.getByText('/kontakt/', { exact: true }).last().waitFor()
     for (const width of [375, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       await verifyLayout(page, 'Findings ' + width)
@@ -137,7 +153,10 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await capture(page, 'task-open')
     await accessibility(page)
     taskLink = page.url()
-    assert.ok(taskLink.includes('/action') && taskLink.includes(original.packageId))
+    packageId = original.packageId
+    // The task opens by its number. Only the API names it by its ID.
+    assert.match(new URL(taskLink).pathname, /\/actions\/packages\/\d+$/)
+    assert.ok(!taskLink.includes(original.packageId))
     await suite.test(
       'an unsaved sample edit survives leaving the tab and a release reload without a write',
       async () => {
@@ -151,6 +170,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
         const pending = 'Plan für morgen'
         try {
           await tab.goto(taskLink)
+          await example(tab)
           await title.fill(pending)
           await tab.evaluate(() => window.dispatchEvent(new Event('pagehide')))
           await title.waitFor({ state: 'detached' })
@@ -173,7 +193,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
           const ready = tab.waitForResponse('**/api/v1/dashboard')
           await tab.evaluate(() => window.dispatchEvent(new Event('focus')))
           await ready
-          await tab.getByRole('button', { name: 'Einstellungen', exact: true }).waitFor()
+          await tab.getByRole('link', { name: 'Einstellungen', exact: true }).waitFor()
           assert.equal(await title.inputValue(), pending)
           compatible = false
           await tab.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -204,7 +224,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
         tab.setDefaultTimeout(7500)
         try {
           await tab.goto(taskLink)
-          const title = tab.getByLabel('Neuer Seitentitel')
+          const title = await example(tab)
           await title.waitFor()
           const view = Dashboard.parse(
             await (await context.request.get(t.origin + '/api/v1/dashboard')).json(),
@@ -233,16 +253,17 @@ await test('a manual edit, a separate decision and a verified comparison survive
         }
       },
     )
-    await page.getByLabel('Neuer Seitentitel').fill('Entwurf')
+    await (await example(page)).fill('Entwurf')
     assert.ok(await button('Manuell umgesetzt').isDisabled())
     await page.getByLabel('Neuer Seitentitel').clear()
     await click('Manuell umgesetzt')
-    await page.getByText('Nachprüfung steht aus', { exact: true }).waitFor()
+    // The status trail names the open recheck. The task carries no state capsule.
+    await page.locator('.ac-status').getByText('Wartet auf den nächsten Crawl').waitFor()
     assert.equal(await page.getByText('Behoben', { exact: true }).count(), 0)
     await audit(1)
-    await page.getByText('Weiterhin auffällig', { exact: true }).waitFor()
+    await page.locator('.ac-status').getByText('Weiterhin auffällig', { exact: true }).waitFor()
     await audit(2)
-    await page.getByText('Weiterhin auffällig', { exact: true }).waitFor()
+    await page.locator('.ac-status').getByText('Weiterhin auffällig', { exact: true }).waitFor()
     await suite.test('a confirmed save while the tab is hidden cannot reappear as unsaved', async () => {
       const tab = await context.newPage()
       tab.setDefaultTimeout(7500)
@@ -250,7 +271,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
         ready = Promise.withResolvers<void>()
       try {
         await tab.goto(taskLink)
-        const title = tab.getByLabel('Neuer Seitentitel')
+        const title = await example(tab)
         await title.fill('Sommer')
         await tab.route('**/sample', async (r) => {
           const response = await r.fetch()
@@ -266,7 +287,9 @@ await test('a manual edit, a separate decision and a verified comparison survive
         ready.resolve()
         assert.equal((await response).status(), 200)
         await tab.evaluate(() => window.dispatchEvent(new Event('pageshow')))
-        await title.waitFor()
+        // The saved example comes back folded and empty, never as an unsaved edit.
+        await title.waitFor({ state: 'attached' })
+        assert.equal(await title.inputValue(), '')
         assert.equal(await tab.getByRole('button', { name: 'Nachprüfung starten' }).isDisabled(), false)
       } finally {
         ready.resolve()
@@ -289,7 +312,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
         try {
           await change('owner')
           await tab.goto(taskLink)
-          await tab.getByLabel('Neuer Seitentitel').fill('Vormerkung')
+          await (await example(tab)).fill('Vormerkung')
           const observed = Promise.withResolvers<number>()
           await tab.route('**/sample', async (route) => {
             const req = route.request()
@@ -306,7 +329,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
           })
           await tab.getByRole('button', { name: 'Beispiel speichern' }).click()
           assert.equal(await observed.promise, 403)
-          await tab.getByLabel('Neuer Seitentitel').waitFor()
+          await tab.getByLabel('Neuer Seitentitel').waitFor({ state: 'attached' })
           await tab.waitForFunction(
             () => document.querySelector<HTMLInputElement>('.sample-edit input')?.value === '',
           )
@@ -318,7 +341,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
     const unsaved = await context.newPage()
     unsaved.setDefaultTimeout(7500)
     await unsaved.goto(taskLink)
-    await unsaved.getByLabel('Neuer Seitentitel').fill('Nicht abgeschickt')
+    await (await example(unsaved)).fill('Nicht abgeschickt')
     const title = 'Gartenpflege im Juni'
     const hold = Promise.withResolvers<void>()
     const payloads: (string | null)[] = []
@@ -332,7 +355,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       },
       { times: 2 },
     )
-    await page.getByLabel('Neuer Seitentitel').fill(title)
+    await (await example(page)).fill(title)
     assert.ok(await button('Nachprüfung starten').isDisabled())
     await click('Beispiel speichern')
     const retried = page.waitForRequest('**/sample')
@@ -348,12 +371,12 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await page.getByText('Beispiel gespeichert. Starte jetzt die Nachprüfung.').waitFor()
     assert.equal(await page.getByText('Behoben', { exact: true }).count(), 0)
     await audit(3)
-    await page.getByText('Behoben', { exact: true }).waitFor()
+    await page.getByText('Behoben', { exact: true }).first().waitFor()
     await suite.test(
       'another tab completing the work does not leave an invisible edit blocking a new check',
       async () => {
         try {
-          await unsaved.getByText('Behoben', { exact: true }).waitFor()
+          await unsaved.getByText('Behoben', { exact: true }).first().waitFor()
           assert.equal(await unsaved.getByLabel('Neuer Seitentitel').count(), 0)
           assert.ok(await unsaved.getByRole('button', { name: 'Nachprüfung starten' }).isEnabled())
         } finally {
@@ -364,10 +387,34 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await page.getByText(title, { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => performance.timeOrigin), navigation)
     const report = t.origin + '/api/v1/workspaces/' + workspaceId
-    assert.equal(
-      (await context.request.get(report + '/audits/' + firstAudit + '/details')).status(),
-      410,
+    // Retention tiers (ADR 0008): after four runs the first one keeps its pages.
+    // Whether it also keeps single links depends on its stored tier.
+    const kept = await context.request.get(report + '/audits/' + firstAudit + '/details')
+    assert.equal(kept.status(), 200)
+    assert.ok(AuditDetails.parse(await kept.json()).pages.length > 0)
+    // Run history and link lists are browser session reads.
+    const board = Dashboard.parse(
+      await (await context.request.get(t.origin + '/api/v1/dashboard')).json(),
     )
+    const session = {
+      'X-Crawl-Session': board.identity.session,
+      'X-Crawl-Access': board.sites.find((row) => row.workspaceId === workspaceId)?.accessRevision ?? '',
+    }
+    const series = AuditStats.parse(
+      await (
+        await context.request.get(report + '/audit-stats?part=series', { headers: session })
+      ).json(),
+    )
+    assert.ok(series.part === 'series')
+    const tier = series.runs.find((run) => run.auditId === firstAudit)?.retention
+    assert.ok(tier === 'full' || tier === 'reduced')
+    const links = await context.request.get(report + '/audits/' + firstAudit + '/insights?part=links', {
+      headers: session,
+    })
+    if (tier === 'reduced') {
+      assert.equal(links.status(), 410)
+      assert.equal(((await links.json()) as { error?: string }).error, 'detail_expired')
+    } else assert.equal(links.status(), 200)
     const current = WorkPackage.parse(
       await (await context.request.get(report + '/work-packages/' + original.packageId)).json(),
     )
@@ -396,11 +443,18 @@ await test('a manual edit, a separate decision and a verified comparison survive
     }
     await accessibility(page)
     await page.goto(t.origin + '/#/lauf?site=' + workspaceId + '&job=' + first)
-    await page.getByText('Detail abgelaufen', { exact: true }).waitFor()
-    await page.getByText(firstAudit, { exact: true }).waitFor()
+    // Within ten runs the first run keeps its details (ADR 0008).
+    await page.getByText(/^Prüflauf · /).waitFor()
+    assert.equal(await page.getByText('Detail abgelaufen', { exact: true }).count(), 0)
     assert.equal(await page.getByText(title).count(), 0)
-    await click('Action Center')
-    await page.getByRole('button', { name: /Behoben.*Seitentitel fehlt/ }).click()
+    // The fixed task waits in the Done lane and opens from its card.
+    await page.goto(taskLink.replace(/\/packages\/\d+$/, ''))
+    await page
+      .locator('.task-card')
+      .filter({ hasText: 'Seitentitel fehlt' })
+      .filter({ hasText: 'Behoben' })
+      .locator('.ac-open')
+      .click()
     await page.getByText(title, { exact: true }).waitFor()
     assert.deepEqual(issues, [])
   } catch (e) {
@@ -440,10 +494,10 @@ await test('a manual edit, a separate decision and a verified comparison survive
           document.documentElement.style.zoom = '2'
         })
         await verifyLayout(tab, 'Proof zoom')
-        await tab.goto(
-          t.origin + '/#/action?site=' + t.fixture.b + '&task=' + taskLink.split('task=')[1],
-        )
-        await tab.getByRole('status').filter({ hasText: 'unavailable' }).first().waitFor()
+        // The package of site A asked for under site B, which the reader cannot
+        // open, never shows. The address falls back to the start page.
+        await tab.goto(t.origin + '/#/action?site=' + t.fixture.b + '&task=' + packageId)
+        await tab.waitForURL((url) => url.pathname === '/' && url.hash === '', { timeout: 9000 })
         assert.equal(await tab.getByText('Gartenpflege im Juni').count(), 0)
       } finally {
         await instance.close()
@@ -482,13 +536,20 @@ await test('a manual edit, a separate decision and a verified comparison survive
         .locator('section')
         .filter({ has: board.getByRole('heading', { name: heading, exact: true }) })
     await column('Zu prüfen').locator('.task-card').waitFor()
-    assert.equal(await column('Erledigt').locator('.task-card').count(), 1)
+    // Done also lists finished crawl jobs, so the expired task adds one card.
+    const done = await column('Erledigt').locator('.task-card').count()
+    assert.equal(
+      await column('Erledigt').locator('.task-card').filter({ hasText: 'Seitentitel fehlt' }).count(),
+      1,
+    )
     await page.reload()
     await page.getByText('Gartenpflege im Juni', { exact: true }).waitFor()
-    await page.getByText('Detail abgelaufen', { exact: true }).waitFor()
+    // Once the evidence expires the task names the expiry instead of its proofs.
+    await page.getByText(/Die Aufbewahrungsfrist ist abgelaufen/).waitFor()
+    assert.equal(await page.getByText('Details zum Beleg').count(), 0)
     assert.doesNotMatch(await page.locator('main').innerText(), /gartenpflege|\/garten\//i)
     await column('Zu prüfen').locator('.task-card').waitFor({ state: 'detached' })
-    assert.equal(await column('Erledigt').locator('.task-card').count(), 2)
+    assert.equal(await column('Erledigt').locator('.task-card').count(), done + 1)
     assert.doesNotMatch(await board.locator('main').innerText(), /gartenpflege|\/garten\//i)
     await board.close()
   } finally {

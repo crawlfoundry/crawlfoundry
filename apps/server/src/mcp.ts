@@ -1,32 +1,61 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { classifyInboundRequest, createMcpHandler, McpServer } from '@modelcontextprotocol/server'
+import {
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+  classifyInboundRequest,
+  createMcpHandler,
+  McpServer,
+} from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { Fault, readerAccess } from '@crawlfoundry/core'
+import { proposerAccess } from '@crawlfoundry/core/tasks'
 import { readerTools } from './reader-tools.ts'
+import { writerTools } from './writer-tools.ts'
 import type { Principal } from '@crawlfoundry/database'
+import type { McpTool } from './mcp-tool.ts'
 import type { Services } from './services.ts'
 import { resolveMcpActor } from './auth.ts'
 import { HeaderMismatch, input, protocolProblem } from './transport.ts'
 
 export const legacy = '2025-11-25'
 export const modern = '2026-07-28'
+const supported = [legacy, modern]
+const Client = z.object({ name: z.string() })
+const Params = z.record(z.string(), z.unknown())
 const Rpc = z.strictObject({
   jsonrpc: z.literal('2.0'),
   id: z.union([z.int(), z.string().max(120)]).optional(),
   method: z.string().min(1).max(128),
-  params: z.record(z.string(), z.unknown()).optional(),
+  params: Params.optional(),
 })
+type Rpc = z.infer<typeof Rpc>
 
-function validate(
-  request: Request,
-  raw: unknown,
-  tools: ReturnType<typeof readerTools>,
-  isOAuth: boolean,
-) {
-  const body = input(Rpc, raw)
+// Reader tools for every key. A proposer key also gets the task tools.
+async function toolsFor(services: Services, actor: Principal): Promise<McpTool[]> {
+  const access = await readerAccess(services.db, actor)
+  const reader = readerTools(access)
+  if (!(await proposerAccess(services.db, actor, access.workspaceId))) return reader
+  return [...reader, ...writerTools(access.workspaceId)]
+}
+
+// Only the legacy handshake can supply the version in place of its header.
+function checkVersion(body: Rpc, version: string | null, claim: unknown, isModern: boolean) {
+  if (isModern) {
+    if (version !== modern || claim !== modern) throw new Fault('unsupported_version')
+    return
+  }
+  const requested = body.method === 'initialize' ? body.params?.protocolVersion : version
+  if (
+    requested !== legacy ||
+    (version !== null && version !== legacy) ||
+    claim !== undefined ||
+    body.method === 'server/discover'
+  )
+    throw new Fault('unsupported_version')
+}
+
+function checkRouting(request: Request, body: Rpc, claim: unknown) {
   const version = request.headers.get('mcp-protocol-version')
-  const meta = z.record(z.string(), z.unknown()).safeParse(body.params?._meta)
-  const claim = meta.success ? meta.data['io.modelcontextprotocol/protocolVersion'] : undefined
   const method = request.headers.get('mcp-method')
   const name = request.headers.get('mcp-name')
   const route = classifyInboundRequest({
@@ -41,50 +70,38 @@ function validate(
     if (route.code === -32020) throw new HeaderMismatch()
     throw new Fault(route.code === -32022 ? 'unsupported_version' : 'invalid_request')
   }
-  if (route.kind === 'modern') {
-    if (version === null || method === null || (body.method === 'tools/call' && name === null))
-      throw new HeaderMismatch()
-    if (version !== modern || claim !== modern) throw new Fault('unsupported_version')
-  } else if (body.method === 'initialize') {
-    if (
-      body.params?.protocolVersion !== legacy ||
-      (version !== null && version !== legacy) ||
-      claim !== undefined
-    )
-      throw new Fault('unsupported_version')
-  } else if (version !== legacy || claim !== undefined || body.method === 'server/discover') {
-    throw new Fault('unsupported_version')
-  }
-  if (
-    (method !== null && method !== body.method) ||
-    (name !== null && (body.method !== 'tools/call' || name !== body.params?.name))
-  ) {
-    if (route.kind === 'modern') throw new HeaderMismatch()
+  const isModern = route.kind === 'modern'
+  const call = body.method === 'tools/call'
+  if (isModern && (version === null || method === null || (call && name === null)))
+    throw new HeaderMismatch()
+  checkVersion(body, version, claim, isModern)
+  const expectedName = call ? body.params?.name : undefined
+  if ((method !== null && method !== body.method) || (name !== null && name !== expectedName)) {
+    if (isModern) throw new HeaderMismatch()
     throw new Fault('invalid_request')
   }
-  const client =
-    body.method === 'initialize'
-      ? body.params?.clientInfo
-      : meta.success
-        ? meta.data['io.modelcontextprotocol/clientInfo']
-        : undefined
+}
+
+const methods = new Set([
+  'initialize',
+  'notifications/initialized',
+  'server/discover',
+  'tools/list',
+  'tools/call',
+  'ping',
+])
+function validate(request: Request, raw: unknown, tools: McpTool[], isOAuth: boolean) {
+  const body = input(Rpc, raw)
+  const meta = Params.safeParse(body.params?._meta).data
+  checkRouting(request, body, meta?.[PROTOCOL_VERSION_META_KEY])
+  const client = body.method === 'initialize' ? body.params?.clientInfo : meta?.[CLIENT_INFO_META_KEY]
   if (
     !isOAuth &&
     client !== undefined &&
-    input(z.object({ name: z.string() }), client).name !== request.headers.get('x-crawl-client')
+    input(Client, client).name !== request.headers.get('x-crawl-client')
   )
     throw new Fault('invalid_request')
-  if (
-    ![
-      'initialize',
-      'notifications/initialized',
-      'server/discover',
-      'tools/list',
-      'tools/call',
-      'ping',
-    ].includes(body.method)
-  )
-    throw new Fault('not_found')
+  if (!methods.has(body.method)) throw new Fault('not_found')
   if (body.method === 'tools/call') {
     const tool = tools.find((t) => t.name === body.params?.name)
     if (!tool) throw new Fault('invalid_request')
@@ -99,14 +116,14 @@ export function mcp(
   release: string,
   guard: (actor: Principal) => Promise<Principal>,
 ) {
-  const caller = new AsyncLocalStorage<{ actor: Principal; tools: ReturnType<typeof readerTools> }>()
+  const caller = new AsyncLocalStorage<{ actor: Principal; tools: McpTool[] }>()
   const handler = createMcpHandler(
     () => {
       const current = caller.getStore()
       if (!current) throw new Fault('unauthorized')
       const server = new McpServer(
         { name: 'crawl-foundry', version: release },
-        { supportedProtocolVersions: [legacy, modern], capabilities: { tools: { listChanged: false } } },
+        { supportedProtocolVersions: supported, capabilities: { tools: { listChanged: false } } },
       )
       for (const tool of current.tools) tool.register(server, services.db, current.actor)
       return server
@@ -117,13 +134,13 @@ export function mcp(
     close: () => handler.close(),
     async post(request: Request, raw: unknown) {
       const actor = await guard(await resolveMcpActor(services.db, request, origin))
-      const tools = readerTools(await readerAccess(services.db, actor))
+      const tools = await toolsFor(services, actor)
       try {
         const isOAuth = actor.kind !== 'session' && actor.digest.startsWith('oauth:')
         const parsedBody = validate(request, raw, tools, isOAuth)
         return await caller.run({ actor, tools }, () => handler.fetch(request, { parsedBody }))
       } catch (error) {
-        return protocolProblem(raw, request.headers.get('mcp-protocol-version'), error, [legacy, modern])
+        return protocolProblem(raw, request.headers.get('mcp-protocol-version'), error, supported)
       }
     },
   }

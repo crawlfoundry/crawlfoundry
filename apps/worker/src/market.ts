@@ -1,8 +1,13 @@
-import { nativeMarket, type MarketFailure } from '@crawlfoundry/core/dataforseo'
+import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
+import { familyOf } from '@crawlfoundry/contracts/reasons'
+import { nativeMarket } from '@crawlfoundry/core/dataforseo'
+import { logError, logEvent, withLogContext } from '@crawlfoundry/core/log'
+import { noticeOperator } from '@crawlfoundry/core/worker'
 import { marketEntry, validateMarketPlan, unavailableMarket } from '@crawlfoundry/core/market-library'
 import { MarketSupplier, purchaseMarket, supplierScope } from '@crawlfoundry/core/market-supplier'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { marketOrders, marketQueue, type Database } from '@crawlfoundry/database'
+import { workJobs } from './job.ts'
 
 type MarketSource = { config: MarketSupplier; send?: Transport }
 // An installation account serves every workspace under one scope. Each order
@@ -11,23 +16,11 @@ export type MarketAccount = {
   scope: () => string | undefined
   resolve: (grantId: string) => Promise<MarketSupplier | undefined>
 }
-const failures = [
-  'unfunded',
-  'rejected',
-  'unreadable',
-  'oversized',
-  'late',
-  'tariff',
-  'balance',
-  'rates',
-  'account',
-  'busy',
-] as const
 // A gateway without its own reason counts as a refusal of the supplier.
-const reasonOf = (result: object): MarketFailure =>
-  'reason' in result && failures.includes(result.reason as MarketFailure)
-    ? (result.reason as MarketFailure)
-    : 'rejected'
+const reasonOf = (result: object): MarketFailure => {
+  const reason = MarketFailure.safeParse('reason' in result ? result.reason : undefined)
+  return reason.success ? reason.data : 'rejected'
+}
 type Identity = { workspaceId: string; organizationId: string }
 
 export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSource | MarketAccount) {
@@ -47,8 +40,18 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
     const { plan, sentAt, generation, lookup } = claim
     const fail = async (reason: MarketFailure) => {
       if (generation === null) return
-      if (await marketOrders.finish(db, id, generation, 'failed'))
-        await marketOrders.failure(db, id, reason)
+      if (await marketOrders.finish(db, id, generation, 'failed')) await recordFailure(reason)
+    }
+    // The reason is stored once. Its family decides who hears of it: the
+    // operator for supplier account, balance, rates and tariff.
+    const recordFailure = async (reason: MarketFailure) => {
+      if (!(await marketOrders.failure(db, id, reason))) return
+      const family = familyOf('market', reason)
+      logEvent(family === 'internal' ? 'error' : 'warn', 'market.failed', { code: reason, family })
+      if (family === 'operator')
+        await noticeOperator(db, id, reason).catch((error: unknown) =>
+          logError('operator.notice_failed', error, { code: reason }),
+        )
     }
     const resolved = fixed ?? (await (input as MarketAccount).resolve(plan.grantId))
     if (!resolved) {
@@ -97,11 +100,12 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
     const proof = item ? { ...cost, documentId: item.id, token: item.token, body: item.body } : cost
     if (generation === null) await marketOrders.reconcile(db, id, scope, proof)
     else await marketOrders.finish(db, id, generation, result.state, proof)
-    if (result.state === 'failed') await marketOrders.failure(db, id, reasonOf(result))
+    if (result.state === 'failed') await recordFailure(reasonOf(result))
   }
 
-  const processOrder = (id: string, expected?: Identity) => deliver(id, false, expected)
-  const reviewOrder = (id: string) => deliver(id, true)
+  const processOrder = (id: string, expected?: Identity) =>
+    withLogContext({ operationId: id }, () => deliver(id, false, expected))
+  const reviewOrder = (id: string) => withLogContext({ operationId: id }, () => deliver(id, true))
   let nextReview = 0
   async function tick() {
     if (stop.aborted) return
@@ -124,20 +128,18 @@ export async function marketWorker(
   const { tick, processOrder } = marketProcessor(db, stop, source)
   const fixed = 'config' in source ? MarketSupplier.parse(source.config) : undefined
   if (startup === 'reconcile') await tick()
-  await db.queue.work(
+  await workJobs(
+    db,
     marketQueue,
     { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-    async (jobs) => {
-      for (const entry of jobs) {
-        const job = marketOrders.Message.parse(entry.data)
-        if (
-          entry.id !== job.id ||
-          (fixed &&
-            (job.workspaceId !== fixed.workspaceId || job.organizationId !== fixed.organizationId))
-        )
-          throw new Error('Unexpected market delivery identity')
-        await processOrder(job.id, job)
-      }
+    async (entry) => {
+      const job = marketOrders.Message.parse(entry.data)
+      if (
+        entry.id !== job.id ||
+        (fixed && (job.workspaceId !== fixed.workspaceId || job.organizationId !== fixed.organizationId))
+      )
+        throw new Error('Unexpected market delivery identity')
+      await processOrder(job.id, job)
     },
   )
   return tick

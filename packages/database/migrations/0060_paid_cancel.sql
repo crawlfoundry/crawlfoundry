@@ -1,0 +1,14 @@
+ALTER TABLE "jobs"."keyword_order" DROP CONSTRAINT "keyword_order_state";--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" DROP CONSTRAINT "keyword_order_final";--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" DROP CONSTRAINT "market_phase";--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" DROP CONSTRAINT "market_final";--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" ADD COLUMN "cancelled_at" bigint;--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" ADD COLUMN "cancelled_by" text;--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" ADD COLUMN "cancelled_at" bigint;--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" ADD COLUMN "cancelled_by" text;--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" ADD CONSTRAINT "keyword_order_cancel" CHECK (("jobs"."keyword_order"."cancelled_at" is null)=("jobs"."keyword_order"."state"<>'cancelled') and ("jobs"."keyword_order"."cancelled_at" is null)=("jobs"."keyword_order"."cancelled_by" is null));--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" ADD CONSTRAINT "keyword_order_state" CHECK ("jobs"."keyword_order"."state" in ('quoted','queued','running','waiting','acceptance_unknown','completed','partial','blocked','failed','unresolved','cancelled'));--> statement-breakpoint
+ALTER TABLE "jobs"."keyword_order" ADD CONSTRAINT "keyword_order_final" CHECK (("jobs"."keyword_order"."settled_at" is null)=("jobs"."keyword_order"."charged" is null) and ("jobs"."keyword_order"."settled_at" is not null)=("jobs"."keyword_order"."state" in ('completed','partial','blocked','failed','unresolved','cancelled')) and ("jobs"."keyword_order"."sent_at" is null)=("jobs"."keyword_order"."tags" is null));--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" ADD CONSTRAINT "market_cancel" CHECK (("jobs"."market_order"."cancelled_at" is null)=("jobs"."market_order"."state"<>'cancelled') and ("jobs"."market_order"."cancelled_at" is null)=("jobs"."market_order"."cancelled_by" is null));--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" ADD CONSTRAINT "market_phase" CHECK ("jobs"."market_order"."kind" in ('domainSnapshot','marketLinks') and "jobs"."market_order"."state" in ('quoted','queued','checking','complete','failed','unresolved','cancelled') and ("jobs"."market_order"."accepted_at" is null)=("jobs"."market_order"."state"='quoted'));--> statement-breakpoint
+ALTER TABLE "jobs"."market_order" ADD CONSTRAINT "market_final" CHECK (("jobs"."market_order"."settled_at" is null)=("jobs"."market_order"."charged" is null) and ("jobs"."market_order"."settled_at" is not null)=("jobs"."market_order"."state" in ('complete','failed','unresolved','cancelled')) and ("jobs"."market_order"."document_id" is not null)=("jobs"."market_order"."state"='complete'));

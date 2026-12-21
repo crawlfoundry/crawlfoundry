@@ -29,15 +29,7 @@ export function AuditPresets({
   const [choice, choose] = useState('')
   const [pending, confirm] = useState<Pending>()
   const [saved, success] = useState<string>()
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   if (!settings) return null
   const { profiles, revision } = settings
   const target = profiles.find((row) => row.name === choice)

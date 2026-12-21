@@ -5,20 +5,22 @@ import {
   readFileSync,
   copyFileSync,
   renameSync,
-  cpSync,
   existsSync,
   statfsSync,
 } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { z } from 'zod'
+import { stageWeb } from './assets.ts'
 import { atomicFile, localFile } from './files.ts'
 import { PreviewOrigin, Slot, previewNetwork } from '@crawlfoundry/contracts/fetch'
 import { buildImages, templates, release, execute, localTag } from './docker.ts'
 
 import { ImageRef } from './attestation.ts'
-import { ProviderSet, providerTemplates } from './providers.ts'
-import { Tracking, trackingFiles } from './tracking.ts'
-import { RendererImage, rendererFiles, rendererReady, startRenderer } from './renderer.ts'
+import { checkConnectFile, ProviderSet, providerTemplates } from './providers.ts'
+import { MapProfile } from '@crawlfoundry/contracts/documents'
+import { Tracking } from './tracking.ts'
+import { RendererImage, rendererReady, startRenderer } from './renderer.ts'
+import { optionalFiles } from './optional-services.ts'
 import { proxyDefinition } from './proxy.ts'
 import { derivedMailKey, derivedProviderKey } from './mail.ts'
 const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
@@ -30,7 +32,10 @@ export const Instance = z.strictObject({
   port: z.int().min(1).max(65535),
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   epoch: z.uuid(),
+  agentKeyMode: z.literal('isolated').optional(),
+  disconnected: z.enum(['local', 'cloud']).optional(),
   providers: ProviderSet.optional(),
+  mapProfile: MapProfile.optional(),
   tracking: Tracking.optional(),
   renderer: RendererImage.optional(),
   // Site crawls of every workspace website through site-crawl.yaml (ADR 0008).
@@ -53,6 +58,15 @@ export const Instance = z.strictObject({
   }),
 })
 export type Installation = z.infer<typeof Instance> & { home: string }
+export function connectSide(config: z.infer<typeof Instance>) {
+  if (config.disconnected && (config.providers?.connect || config.providers?.external))
+    throw new Error('Review the disconnected Connect profile')
+  return config.providers?.connect?.side ?? config.disconnected
+}
+export function serviceMode(config: z.infer<typeof Instance>) {
+  const side = connectSide(config)
+  return side ? 'connect-' + side : 'selfhost'
+}
 export function address(input: string) {
   const url = new URL(input)
   if (
@@ -93,8 +107,16 @@ export function environment(config: z.infer<typeof Instance>) {
     ...(config.renderer ? { CF_RENDER_IMAGE: config.renderer } : {}),
     ...(config.siteCrawl ? { CF_CRAWL_CONTACT: config.siteCrawl.contact } : {}),
     CF_ORIGIN: origin,
+    ...(config.mapProfile && { CF_MAP_PROVIDER: config.mapProfile.provider }),
+    ...(config.mapProfile?.provider === 'google' && {
+      CF_MAP_BROWSER_KEY: config.mapProfile.browserKey,
+      CF_MAP_MAX_USD: config.mapProfile.maximumUsd,
+    }),
     CF_EPOCH: config.epoch,
+    ...(connectSide(config) && { CF_SERVICE_MODE: serviceMode(config) }),
+    ...(config.disconnected && { CF_CONNECT_DISABLED: '1' }),
     ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
+    ...(config.providers?.connect ? { CF_CONNECT_PROFILE: config.providers.connect.id } : {}),
     ...(config.providers?.direct ? { CF_SUGGESTION_SOURCE: config.providers.direct } : {}),
     ...(config.tracking?.state === 'enabled'
       ? { CF_TRACKING_ID: config.tracking.id, CF_UMAMI_IMAGE: localTag('umami') }
@@ -111,28 +133,29 @@ export function configure(home: string, config: z.infer<typeof Instance>) {
   atomicFile(join(home, '.env'), environment(config))
   atomicFile(join(home, 'instance.json'), JSON.stringify(config, null, 2) + '\n')
 }
-export function checkProviderFiles(i: Installation, prepare = false) {
-  const active = i.tracking?.state === 'enabled'
-  if (!i.providers && !active && !i.renderer) return
-  const overlays = [
-    ...providerTemplates(i.providers),
-    ...(active ? trackingFiles : []),
-    ...(i.renderer ? rendererFiles : []),
-  ]
+export function checkProviderFiles(i: Installation, mode: boolean | 'replace' | 'inspect' = false) {
+  // An expired agreement must prevent a restart, but never prevent removal.
+  if (mode !== 'replace') checkConnectFile(i)
+  const prepare = mode === true
+  const overlays = optionalFiles(i)
+  if (!i.providers && !overlays.length) return
   // The market worker of the installation account opens the provider
   // settings with a derived key. Older installations receive it here.
   const providerKey = join(i.home, 'secrets', 'providers-key')
-  if (providerTemplates(i.providers).includes('market-installation.yaml') && !existsSync(providerKey))
+  if (providerTemplates(i.providers).includes('market-installation.yaml') && !existsSync(providerKey)) {
+    if (mode === 'inspect') throw new Error('Review the missing provider key before continuing')
     localFile(
       providerKey,
       derivedProviderKey(readFileSync(join(i.home, 'secrets', 'signing'), 'utf8').trim(), i.epoch) +
         '\n',
       0o444,
     )
+  }
   for (const name of [
     'compose.yaml',
     i.mode + '.yaml',
     ...(i.preview ? ['preview.yaml'] : []),
+    ...(i.agentKeyMode && i.siteCrawl ? ['site-crawl.yaml'] : []),
     ...overlays,
   ]) {
     const file = join(i.home, name)
@@ -158,6 +181,8 @@ export function prepare(
   port: number,
   offline: boolean,
   initialize = false,
+  agentKeyMode?: 'isolated',
+  disconnected?: 'local' | 'cloud',
 ): Installation {
   const { port: publicPort } = address(origin)
   if (existsSync(home) || resolve(home) === resolve('.') || home.includes(',') || /[\r\n]/.test(home))
@@ -175,6 +200,10 @@ export function prepare(
     mode,
     port,
     epoch: randomUUID(),
+    agentKeyMode,
+    disconnected,
+    // Restores and offline installs need an explicit choice before contacting a tile service.
+    ...((!initialize || offline) && { mapProfile: { provider: 'off' } }),
     images,
   })
   const destination = home
@@ -182,9 +211,7 @@ export function prepare(
   mkdirSync(home, { mode: 0o700 })
   const secrets = join(home, 'secrets')
   mkdirSync(secrets, { mode: 0o700 })
-  cpSync(join(import.meta.dirname, 'images', 'app', 'web', 'assets'), join(home, 'web', 'assets'), {
-    recursive: true,
-  })
+  stageWeb(home)
   configure(home, config)
   for (const file of ['compose.yaml', 'preview.yaml', 'site-crawl.yaml', mode + '.yaml'])
     copyFileSync(join(templates, file), join(home, file))
@@ -205,6 +232,8 @@ export function prepare(
   }
   const proxy = proxyDefinition(mode, origin, port)
   localFile(join(home, proxy.name), proxy.content, proxy.mode)
+  if (config.mapProfile) copyFileSync(join(templates, 'maps.yaml'), join(home, 'maps.yaml'))
+  if (config.agentKeyMode) copyFileSync(join(templates, 'agent.yaml'), join(home, 'agent.yaml'))
   if (initialize) localFile(join(home, 'initializing'), config.id)
   if (existsSync(destination)) throw new Error('Installation directory already exists')
   renameSync(home, destination)
@@ -221,6 +250,7 @@ export function open(home: string): Installation {
       throw new Error('Protect the installation and secret directories with mode 0700')
   }
   const config = Instance.parse(JSON.parse(readFileSync(join(home, 'instance.json'), 'utf8')))
+  connectSide(config)
   address(config.origin)
   return { ...config, home }
 }
@@ -237,8 +267,10 @@ export const composeArgs = (i: Installation) => [
   ...providerTemplates(i.providers).flatMap((name) => ['-f', name]),
   ...(i.tracking?.state === 'enabled' ? ['-f', 'tracking.yaml'] : []),
   ...(i.renderer ? ['-f', 'renderer.yaml'] : []),
+  ...(i.mapProfile ? ['-f', 'maps.yaml'] : []),
   ...(i.preview ? ['-f', 'preview.yaml'] : []),
   ...(i.siteCrawl ? ['-f', 'site-crawl.yaml'] : []),
+  ...(i.agentKeyMode ? ['-f', 'agent.yaml'] : []),
 ]
 export function compose(i: Installation, args: string[], input?: string) {
   return execute([...composeArgs(i), ...args], {

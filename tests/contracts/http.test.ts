@@ -8,7 +8,7 @@ import { hc } from 'hono/client'
 import { z } from 'zod'
 import type { AuditApi } from '@crawlfoundry/server/audit'
 import { Accepted, AuditSummary, Dashboard, Operation } from '@crawlfoundry/contracts/audit'
-import { Signal } from '@crawlfoundry/contracts/access'
+import { Problem, Signal } from '@crawlfoundry/contracts/access'
 import { local } from '../../tools/local.ts'
 import { standard } from '../setup.ts'
 
@@ -223,6 +223,25 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
       'io.modelcontextprotocol/clientInfo': { name: 'audit-reader', version: '1.0.0' },
       'io.modelcontextprotocol/clientCapabilities': {},
     }
+    await suite.test('MCP checks the profile and routing headers before the named client', async () => {
+      const request = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+      const clientInfo = { name: 'internalTrace', version: '1.0.0' }
+      const _meta = { ...metadata, 'io.modelcontextprotocol/clientInfo': clientInfo }
+      const modernRequest = { ...request, params: { _meta } }
+      const headers = { 'MCP-Protocol-Version': modern, 'Mcp-Method': request.method }
+      await expectRpc(await postMcp(modernRequest, headers), -32602)
+      await expectRpc(await postMcp(modernRequest, { 'Mcp-Method': request.method }), -32020)
+      await expectRpc(await postMcp(modernRequest, { 'MCP-Protocol-Version': modern }), -32020)
+      await expectRpc(await postMcp(modernRequest, { ...headers, 'Mcp-Name': 'internalTrace' }), -32020)
+      const init = { ...request, method: 'initialize', params: { protocolVersion: legacy, clientInfo } }
+      await expectRpc(await postMcp(init), -32602)
+      await expectRpc(await postMcp(init, { 'MCP-Protocol-Version': '2024-11-05' }), -32022)
+      await expectRpc(await postMcp(request), -32022)
+      await expectRpc(
+        await postMcp({ ...request, method: 'server/discover' }, { 'MCP-Protocol-Version': legacy }),
+        -32022,
+      )
+    })
     const unsupported = 'tools/unavailable'
     await expectRpc(
       await postMcp(
@@ -341,6 +360,7 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
                 'audit_findings',
                 'url_evidence',
                 'compare_audits',
+                'seo_knowledge',
               ],
             )
             const [response, other, wrongA, wrongB] = await Promise.all([
@@ -363,7 +383,8 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
             ]) {
               assert.equal(invalid.isError, true)
               assert.ok(!JSON.stringify(invalid).includes(trace))
-              assert.equal(invalid.structuredContent, undefined)
+              // ADR 0013: the problem body without internals.
+              assert.ok(Problem.safeParse(invalid.structuredContent).success)
             }
             await active.close()
             const fresh = await connect(t, version, selected)
@@ -380,7 +401,7 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
               await fresh.close()
               await assert.rejects(
                 admin.query('UPDATE app.access_grant SET revoked=false WHERE id=$1', [selected.id]),
-                { code: '23514' },
+                { code: 'CF403' },
               )
             }
           } finally {
@@ -392,7 +413,7 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     }
     await assert.rejects(
       admin.query('UPDATE app.access_grant SET workspace_id=$1 WHERE id=$2', [a, grantB.id]),
-      { code: '23514' },
+      { code: 'CF403' },
     )
     await admin.query('UPDATE app.access_grant SET revoked=true WHERE id=$1', [apiKey.id])
     await expectProblem(await fetch(link, { headers: readHeaders(apiKey) }), 401)

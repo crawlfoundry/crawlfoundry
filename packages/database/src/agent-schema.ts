@@ -1,0 +1,452 @@
+import { sql } from 'drizzle-orm'
+import {
+  uuid,
+  text,
+  integer,
+  boolean,
+  jsonb,
+  primaryKey,
+  unique,
+  uniqueIndex,
+  index,
+  check,
+  foreignKey,
+} from 'drizzle-orm/pg-core'
+import type { WorkspaceId, PackageId } from '@crawlfoundry/contracts/access'
+import {
+  app,
+  organization,
+  workspaces,
+  millis,
+  workspace,
+  data,
+  jobs,
+  billing,
+  grants,
+} from './tenant-schema.ts'
+import { packages } from './evidence-schema.ts'
+import { counters } from './billing-schema.ts'
+
+// Action Center agents (ADR 0012, action_agents.sql). Every table is reached
+// only through definer functions. Times in UTC ms, money in EUR cents.
+const actorRef = (column: unknown) =>
+  sql`${column} ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$'`
+const grantBound = (id: unknown, client: unknown, kind: unknown) =>
+  sql`(${id} is null and ${client} is null and ${kind} is null) or (${id} is not null and ${kind} in ('mcp','api') and ${client} ~ '^[A-Za-z0-9._-]{1,80}$')`
+export const agentEnvironments = app
+  .table(
+    'agent_environment',
+    {
+      id: uuid().primaryKey().defaultRandom(),
+      organizationId: organization(),
+      workspaceId: uuid('workspace_id')
+        .$type<WorkspaceId>()
+        .references(() => workspaces.id),
+      kind: text().notNull(),
+      serverId: uuid('server_id'),
+      revision: integer().notNull().default(1),
+      changedBy: text('changed_by').notNull(),
+      changedAt: millis('changed_at').notNull(),
+    },
+    (t) => [
+      uniqueIndex('agent_environment_org')
+        .on(t.organizationId)
+        .where(sql`${t.workspaceId} is null`),
+      check(
+        'agent_environment_bound',
+        sql`${t.kind} in ('crawlfoundry','own_computer','own_server') and ${t.workspaceId} is null and ${t.revision}>0`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agents = app
+  .table(
+    'agent',
+    {
+      id: uuid().primaryKey(),
+      organizationId: organization(),
+      workspaceId: uuid('workspace_id')
+        .$type<WorkspaceId>()
+        .references(() => workspaces.id),
+      type: text().notNull(),
+      role: text().notNull(),
+      name: text(),
+      instructions: text().notNull().default(''),
+      workTypes: text('work_types')
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+      pace: text().notNull(),
+      state: text().notNull(),
+      pausedBy: text('paused_by'),
+      budgetCents: integer('budget_cents').notNull(),
+      modelPolicy: text('model_policy').notNull().default('auto'),
+      fixedProvider: text('fixed_provider'),
+      fixedModel: text('fixed_model'),
+      fixedConnection: uuid('fixed_connection'),
+      revision: integer().notNull().default(1),
+      createdBy: text('created_by').notNull(),
+      createdAt: millis('created_at').notNull(),
+      removedAt: millis('removed_at'),
+    },
+    (t) => [
+      uniqueIndex('one_strategist')
+        .on(
+          t.organizationId,
+          sql`coalesce(${t.workspaceId},'00000000-0000-0000-0000-000000000000'::uuid)`,
+        )
+        .where(sql`${t.role}='strategist' and ${t.state}<>'removed'`),
+      index('agent_by_organization').on(t.organizationId, t.state),
+      check(
+        'agent_kind',
+        sql`${t.type} ~ '^[a-z][a-z_]{1,40}$' and ${t.role} in ('strategist','watcher','maker','reviewer') and (${t.type}='strategist')=(${t.role}='strategist') and (${t.type}='custom')=(${t.name} is not null) and (${t.name} is null or length(${t.name}) between 20 and 60) and (${t.type}='custom' or cardinality(${t.workTypes})=0) and cardinality(${t.workTypes})<=20 and length(${t.instructions})<=4000`,
+      ),
+      check(
+        'agent_state',
+        sql`${t.pace} in ('twice_daily','daily','every_2_days','weekly') and ${t.state} in ('active','paused','removed') and (${t.state}='paused')=(${t.pausedBy} is not null) and ${t.pausedBy} in ('user','budget') and (${t.state}='removed')=(${t.removedAt} is not null) and ${t.budgetCents} between 0 and 1000000 and ${t.revision}>0`,
+      ),
+      check(
+        'agent_model',
+        sql`${t.modelPolicy} in ('auto','fixed') and (${t.modelPolicy}='fixed')=(${t.fixedProvider} is not null and ${t.fixedModel} is not null) and (${t.fixedConnection} is null or ${t.modelPolicy}='fixed') and ${t.fixedProvider} in ('crawlfoundry','anthropic','openai','google') and length(${t.fixedModel}) between 1 and 100 and (${t.role}<>'strategist' or ${t.modelPolicy}='fixed')`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentSiteCaps = app
+  .table(
+    'agent_site_cap',
+    {
+      organizationId: organization(),
+      workspaceId: workspace().primaryKey(),
+      monthlyCents: integer('monthly_cents').notNull(),
+      changedBy: text('changed_by').notNull(),
+      changedAt: millis('changed_at').notNull(),
+    },
+    (t) => [check('agent_site_cap_bound', sql`${t.monthlyCents} between 0 and 10000000`)],
+  )
+  .enableRLS()
+export const workBriefs = data
+  .table(
+    'work_brief',
+    {
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      version: integer().notNull(),
+      body: jsonb().notNull(),
+      reason: text().notNull(),
+      actor: text().notNull(),
+      agentId: uuid('agent_id').references(() => agents.id),
+      requester: text().notNull(),
+      createdAt: millis('created_at').notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.packageId, t.version] }),
+      foreignKey({
+        name: 'work_brief_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      check(
+        'work_brief_bound',
+        sql`${t.version}>0 and ${t.reason} in ('created','assigned','instruction','handed_back','replanned','woken','dismissed') and jsonb_typeof(${t.body})='object' and octet_length(${t.body}::text)<=65536 and ${actorRef(t.actor)} and ${actorRef(t.requester)}`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const taskSteps = data
+  .table(
+    'task_step',
+    {
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      seq: integer().notNull(),
+      at: millis('at').notNull(),
+      actor: text().notNull(),
+      provider: text(),
+      model: text(),
+      runId: uuid('run_id'),
+      kind: text().notNull(),
+      summary: text().notNull(),
+      result: text(),
+      toActor: text('to_actor'),
+      briefVersion: integer('brief_version').notNull(),
+      costCents: integer('cost_cents'),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.packageId, t.seq] }),
+      foreignKey({
+        name: 'task_step_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      check(
+        'task_step_bound',
+        sql`${t.seq} between 1 and 200 and ${t.kind} in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback') and length(${t.summary}) between 1 and 500 and length(${t.result})<=300 and ${t.briefVersion}>=0 and ${t.costCents}>=0 and ${actorRef(t.actor)} and (${t.toActor} is null or ${actorRef(t.toActor)}) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentRuns = jobs
+  .table(
+    'agent_run',
+    {
+      id: uuid().primaryKey(),
+      organizationId: organization(),
+      workspaceId: workspace(),
+      customerId: uuid('customer_id').notNull(),
+      agentId: uuid('agent_id')
+        .notNull()
+        .references(() => agents.id),
+      packageId: uuid('package_id').$type<PackageId>(),
+      wakeId: uuid('wake_id'),
+      environment: text().notNull(),
+      runner: text().notNull(),
+      provider: text().notNull(),
+      model: text().notNull(),
+      chosenBy: text('chosen_by').notNull(),
+      connectionId: uuid('connection_id'),
+      state: text().notNull(),
+      actor: text().notNull(),
+      grantId: uuid('grant_id'),
+      grantClient: text('grant_client'),
+      grantKind: text('grant_kind'),
+      request: uuid().notNull(),
+      generation: integer().notNull().default(0),
+      leaseUntil: millis('lease_until'),
+      playbookVersion: text('playbook_version').notNull(),
+      knowledgeVersion: text('knowledge_version').notNull(),
+      briefVersion: integer('brief_version'),
+      inputDigest: text('input_digest').notNull(),
+      maximumCents: integer('maximum_cents').notNull(),
+      chargedCents: integer('charged_cents'),
+      priceVersion: integer('price_version'),
+      tokensIn: integer('tokens_in'),
+      tokensOut: integer('tokens_out'),
+      failure: text(),
+      createdAt: millis('created_at').notNull(),
+      startedAt: millis('started_at'),
+      finishedAt: millis('finished_at'),
+      settledAt: millis('settled_at'),
+    },
+    (t) => [
+      unique('agent_run_request').on(t.workspaceId, t.request),
+      index('agent_run_recent').on(t.workspaceId, t.createdAt.desc()),
+      index('agent_run_by_agent').on(t.agentId, t.createdAt.desc()),
+      index('agent_run_by_package').on(t.workspaceId, t.packageId, t.createdAt.desc()),
+      index('agent_run_open')
+        .on(t.state, t.leaseUntil)
+        .where(sql`${t.state} in ('queued','running')`),
+      check(
+        'agent_run_kind',
+        sql`${t.environment} in ('crawlfoundry','own_computer','own_server') and ${t.runner} in ('platform','external_mcp') and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and ${t.chosenBy} in ('strategist','user','fixed','fallback') and ${t.inputDigest} ~ '^[0-9a-f]{64}$' and length(${t.playbookVersion}) between 1 and 80 and length(${t.knowledgeVersion}) between 1 and 80 and length(${t.failure})<=80`,
+      ),
+      check(
+        'agent_run_state',
+        sql`${t.state} in ('queued','running','completed','failed','timed_out','budget_exhausted','cancelled','revoked','claimed','released','expired') and ${t.generation}>=0 and (${t.state}<>'running' or ${t.leaseUntil} is not null) and (${t.settledAt} is null)=(${t.chargedCents} is null) and (${t.settledAt} is null or ${t.state} not in ('queued','running','claimed'))`,
+      ),
+      check(
+        'agent_run_money',
+        sql`${t.maximumCents} between 0 and 1000000 and (${t.chargedCents} is null or ${t.chargedCents} between 0 and ${t.maximumCents}) and (${t.priceVersion} is null or ${t.priceVersion}>0) and (${t.maximumCents}=0 or ${t.priceVersion} is not null) and ${t.tokensIn}>=0 and ${t.tokensOut}>=0`,
+      ),
+      check('agent_run_grant', grantBound(t.grantId, t.grantClient, t.grantKind)),
+    ],
+  )
+  .enableRLS()
+export const agentRunEvents = jobs
+  .table(
+    'agent_run_event',
+    {
+      runId: uuid('run_id')
+        .notNull()
+        .references(() => agentRuns.id, { onDelete: 'cascade' }),
+      seq: integer().notNull(),
+      at: millis('at').notNull(),
+      kind: text().notNull(),
+      detail: jsonb().notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.runId, t.seq] }),
+      index('agent_run_event_age').on(t.at),
+      check(
+        'agent_run_event_bound',
+        sql`${t.seq} between 1 and 500 and ${t.kind} in ('model','tool','note','policy') and jsonb_typeof(${t.detail})='object' and octet_length(${t.detail}::text)<=4096`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const taskWakes = jobs
+  .table(
+    'task_wake',
+    {
+      id: uuid().primaryKey(),
+      organizationId: organization(),
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>(),
+      targetAgent: uuid('target_agent')
+        .notNull()
+        .references(() => agents.id),
+      byActor: text('by_actor').notNull(),
+      reason: text().notNull(),
+      note: text(),
+      maximumCents: integer('maximum_cents'),
+      requestedAt: millis('requested_at').notNull(),
+      state: text().notNull().default('open'),
+      runId: uuid('run_id').references(() => agentRuns.id),
+      takenAt: millis('taken_at'),
+      finishedAt: millis('finished_at'),
+    },
+    (t) => [
+      foreignKey({
+        name: 'task_wake_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      uniqueIndex('one_open_task_wake')
+        .on(t.workspaceId, t.packageId, t.targetAgent)
+        .where(sql`${t.state}='open' and ${t.packageId} is not null`),
+      uniqueIndex('one_open_agent_wake')
+        .on(t.targetAgent)
+        .where(sql`${t.state}='open' and ${t.packageId} is null`),
+      index('task_wake_open').on(t.state, t.requestedAt),
+      check(
+        'task_wake_bound',
+        sql`${t.reason} in ('user_start_now','agent','schedule','handback') and ${t.state} in ('open','taken','done','cancelled') and length(${t.note})<=200 and ${t.maximumCents} between 0 and 1000000 and (${t.state}='open' or ${t.takenAt} is not null or ${t.state}='cancelled') and (${t.state} in ('done','cancelled'))=(${t.finishedAt} is not null) and ${actorRef(t.byActor)}`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const workDismissals = data
+  .table(
+    'work_dismissal',
+    {
+      workspaceId: workspace(),
+      fingerprint: text().notNull(),
+      // Kept without a foreign key: the lock outlives an erased package.
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      code: text().notNull(),
+      note: text(),
+      actor: text().notNull(),
+      at: millis('at').notNull(),
+      until: millis('until'),
+      source: text().notNull(),
+      sourceNotifiedAt: millis('source_notified_at'),
+      revokedAt: millis('revoked_at'),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.fingerprint] }),
+      index('work_dismissal_due')
+        .on(t.until)
+        .where(sql`${t.code}='not_now' and ${t.revokedAt} is null`),
+      check(
+        'work_dismissal_bound',
+        sql`${t.code} in ('not_relevant','already_done','wrong_finding','not_now') and (${t.code}='not_now')=(${t.until} is not null) and (${t.until} is null or ${t.until}=${t.at}+2592000000) and length(${t.note})<=500 and ${actorRef(t.actor)} and ${actorRef(t.source)} and (${t.sourceNotifiedAt} is null or ${t.code}='wrong_finding')`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const changeProposals = data
+  .table(
+    'change_proposal',
+    {
+      id: uuid().primaryKey(),
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      runId: uuid('run_id')
+        .notNull()
+        .references(() => agentRuns.id),
+      source: text().notNull(),
+      instruction: jsonb().notNull(),
+      summary: text().notNull(),
+      state: text().notNull(),
+      approvedBy: text('approved_by'),
+      approvedAt: millis('approved_at'),
+      actor: text().notNull(),
+      grantId: uuid('grant_id'),
+      grantClient: text('grant_client'),
+      grantKind: text('grant_kind'),
+      briefVersion: integer('brief_version').notNull(),
+      createdAt: millis('created_at').notNull(),
+      supersededBy: uuid('superseded_by'),
+    },
+    (t) => [
+      foreignKey({
+        name: 'change_proposal_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      uniqueIndex('one_live_proposal')
+        .on(t.workspaceId, t.packageId)
+        .where(sql`${t.state} in ('ready','approved')`),
+      check(
+        'change_proposal_bound',
+        sql`${t.source} in ('instruction') and ${t.state} in ('ready','approved','superseded','withdrawn') and jsonb_typeof(${t.instruction})='object' and octet_length(${t.instruction}::text)<=32768 and length(${t.summary})<=4000 and (${t.approvedBy} is null)=(${t.approvedAt} is null) and (${t.state}<>'approved' or ${t.approvedAt} is not null) and (${t.state}='superseded')=(${t.supersededBy} is not null) and ${t.briefVersion}>0 and ${actorRef(t.actor)}`,
+      ),
+      check('change_proposal_grant', grantBound(t.grantId, t.grantClient, t.grantKind)),
+    ],
+  )
+  .enableRLS()
+export const agentHolds = billing
+  .table(
+    'agent_hold',
+    {
+      runId: uuid('run_id')
+        .notNull()
+        .references(() => agentRuns.id, { onDelete: 'cascade' }),
+      budget: uuid().notNull(),
+      window: text().notNull(),
+      amount: integer().notNull(),
+      settled: boolean().notNull().default(false),
+    },
+    (t) => [
+      primaryKey({ columns: [t.runId, t.budget] }),
+      foreignKey({
+        name: 'agent_hold_counter',
+        columns: [t.budget, t.window],
+        foreignColumns: [counters.budget, counters.window],
+      }),
+      check('agent_hold_amount', sql`${t.amount}>=0`),
+    ],
+  )
+  .enableRLS()
+export const impactMeasurements = data
+  .table(
+    'impact_measurement',
+    {
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      liveAt: millis('live_at').notNull(),
+      pages: text().array().notNull(),
+      before: jsonb().notNull(),
+      after: jsonb(),
+      dueAt: millis('due_at').notNull(),
+      state: text().notNull(),
+      terms: jsonb(),
+      measuredAt: millis('measured_at'),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.packageId] }),
+      foreignKey({
+        name: 'impact_measurement_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      index('impact_measurement_due')
+        .on(t.dueAt)
+        .where(sql`${t.state}='measuring'`),
+      check(
+        'impact_measurement_bound',
+        sql`${t.state} in ('measuring','done','not_measurable') and cardinality(${t.pages}) between 1 and 50 and ${t.dueAt}=${t.liveAt}+2419200000 and jsonb_typeof(${t.before})='object' and (${t.state}='done')=(${t.after} is not null) and (${t.state}='measuring')=(${t.measuredAt} is null) and (${t.terms} is null or (jsonb_typeof(${t.terms})='array' and jsonb_array_length(${t.terms})<=100))`,
+      ),
+    ],
+  )
+  .enableRLS()
+// Writing MCP extension of one approved grant for "your own computer".
+export const workProposers = app
+  .table('work_proposer', {
+    grantId: uuid('grant_id')
+      .primaryKey()
+      .references(() => grants.id, { onDelete: 'cascade' }),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: millis('approved_at').notNull(),
+  })
+  .enableRLS()

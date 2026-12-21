@@ -1,45 +1,25 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { X509Certificate, randomUUID, randomBytes, createHash } from 'node:crypto'
+import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { Agent, createServer } from 'node:https'
 import { test } from 'node:test'
 import { connect, rootCertificates, type ConnectionOptions } from 'node:tls'
 import { pinnedRequest } from '../../apps/worker/src/gateway/http.ts'
-import { verificationPath, PublicHttpsProfile } from '@crawlfoundry/contracts/fetch'
+import {
+  pageHtmlBytes,
+  PageResponse,
+  verificationPath,
+  PublicHttpsProfile,
+} from '@crawlfoundry/contracts/fetch'
 import { publicHttpsGateway } from '@crawlfoundry/worker/gateway'
+import { temporaryCertificate } from './https-certificate.ts'
 
-// Use the release lab's OpenSSL. The temporary key never leaves memory.
 await test('pinned HTTPS checks both trust and hostname before sending static requests', async (t) => {
-  const generated = spawnSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:prime256v1',
-      '-nodes',
-      '-days',
-      '1',
-      '-subj',
-      '/CN=garden.example',
-      '-addext',
-      'subjectAltName=DNS:garden.example,DNS:garden.auditfixture',
-      '-keyout',
-      '-',
-      '-out',
-      '-',
-    ],
-    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
-  )
-  if (generated.status !== 0) throw new Error('OpenSSL could not create the temporary lab certificate')
-  const cert = new X509Certificate(generated.stdout).toString()
+  const { cert, key } = temporaryCertificate('garden.example', 'garden.auditfixture')
   const requests: string[] = []
   const file = randomBytes(32).toString('hex')
   let contents = file + '\r\n'
-  await using server = createServer({ cert, key: generated.stdout }, (req, res) => {
+  await using server = createServer({ cert, key }, (req, res) => {
     requests.push(req.headers.host + (req.url ?? ''))
     assert.equal(req.method, 'GET')
     assert.equal(req.headers.authorization, undefined)
@@ -58,8 +38,7 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     }
     if (req.url === '/encoded') res.setHeader('Content-Encoding', 'gzip')
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    if (req.url === '/large') res.write(Buffer.alloc(524288))
-    res.end('<title>Garden</title>')
+    res.end(req.url === '/large' ? Buffer.alloc(pageHtmlBytes + 1) : '<title>Garden</title>')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -92,8 +71,13 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
   await assert.rejects(send('foreign.example'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
   await assert.rejects(send('foreign.auditfixture'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' })
   assert.deepEqual(requests, [])
-  assert.deepEqual(await send('garden.example'), { status: 200, body: '<title>Garden</title>' })
-  assert.deepEqual(await send('garden.auditfixture'), { status: 200, body: '<title>Garden</title>' })
+  for (const host of ['garden.example', 'garden.auditfixture']) {
+    const { response, ...page } = await send(host)
+    assert.deepEqual(page, { status: 200, body: '<title>Garden</title>' })
+    const { ttfb, transferred } = PageResponse.parse(response)
+    assert.ok(transferred > Buffer.byteLength(page.body))
+    assert.deepEqual(response, { ttfb, transferred, type: 'text/html; charset=utf-8' })
+  }
   assert.deepEqual(requests, ['garden.example/news', 'garden.auditfixture/news'])
   await assert.rejects(send('garden.auditfixture', '/large'), { reason: 'oversize' })
   await assert.rejects(send('garden.auditfixture', '/encoded'), { reason: 'unsupported' })

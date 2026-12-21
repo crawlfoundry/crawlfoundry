@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { Keyword, normalize, type KeywordId } from '@crawlfoundry/contracts/keywords'
 import { apiRoot, locationCodes, products, resultRoot } from './dataforseo-products.ts'
+import { logEvent } from '../log.ts'
 import { ProviderError } from '../fault.ts'
 import { asJson, type Transport } from './provider-http.ts'
 import {
   encodePhrase,
+  hasOperator,
   matches,
   receiptData,
   rejected,
@@ -33,21 +35,6 @@ export type KeywordDataOutcome = Omit<Observation, 'state'> & {
 // POST price. Reconcile by task ID, never by summing tickets or repeated reads.
 // A null total always requires reconciliation and never means a free call.
 export type KeywordDataBatch = { costUsd: string | null; items: KeywordDataOutcome[] }
-
-// Search operators can change the purchase price. This adapter only orders
-// standard keyword searches without optional paid extensions.
-const operator =
-  /(?:allinanchor|allintext|allintitle|allinurl|cache|define|filetype|id|inanchor|info|intext|intitle|inurl|link|site)\s*:/iu
-
-function hasOperator(key: string) {
-  // Check encoded ASCII as well. A literal percent is escaped separately for transmission.
-  const clean = key.replace(/\p{Cf}/gu, '')
-  if (operator.test(clean)) return true
-  const decoded = clean.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  )
-  return operator.test(decoded)
-}
 
 // DataForSEO location names list the place, its region and its country,
 // separated by commas, for example "Munich,Bavaria,Germany".
@@ -127,17 +114,22 @@ function fetched(
   domain?: string | null,
 ): Observation | { state: 'pending' } {
   switch (t.status_code) {
+    case 20100:
     case 40601:
     case 40602:
       return { state: 'pending' }
     case 40102:
       return { state: 'empty' }
-    case 40106:
-      return { state: 'partial' }
-    case 20000:
-      return t.result_count ? readResults(t.result?.[0], target, depth, domain) : { state: 'empty' }
+    case 20000: {
+      if (!t.result_count) return { state: 'empty' }
+      const result = readResults(t.result?.[0], target, depth, domain)
+      if (!('code' in result)) return result
+      logEvent('warn', 'keyword.invalid_delivery', { code: result.code, count: result.count })
+      return { state: result.state }
+    }
     default:
-      return { state: 'failed' }
+      logEvent('warn', 'keyword.provider_status', { status: t.status_code })
+      return { state: t.status_code === 40106 ? 'partial' : 'failed' }
   }
 }
 
@@ -247,6 +239,7 @@ export function prepareKeywordData(input: KeywordDataRequest) {
     send: Transport,
     supplied: KeywordDataTicket,
     domain?: string | null,
+    mode?: 'settled',
   ): Promise<KeywordDataBatch> {
     const checked = ticket.safeParse(supplied)
     if (metrics || !checked.success) invalid()
@@ -257,8 +250,15 @@ export function prepareKeywordData(input: KeywordDataRequest) {
     try {
       const result = response(await send({ method: 'GET', url: resultRoot + saved.taskId }))
       const t = result.tasks.get(saved.tag)
-      if (!t || t.id !== saved.taskId || result.tasks.size !== 1 || !matches(t, [target], 'get', depth))
+      if (
+        !t ||
+        (mode === 'settled' && t.status_code !== 20000) ||
+        t.id !== saved.taskId ||
+        result.tasks.size !== 1 ||
+        !matches(t, [target], 'get', depth)
+      )
         return { costUsd: null, items: [{ ...base, state: 'failed' }] }
+
       return { costUsd: result.costUsd, items: [{ ...base, ...fetched(t, target, depth, domain) }] }
     } catch {
       return { costUsd: null, items: [{ ...base, state: 'pending' }] }

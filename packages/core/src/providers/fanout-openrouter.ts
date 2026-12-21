@@ -1,44 +1,94 @@
 import { z } from 'zod'
-import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
+import { decimal, units } from '../amount.ts'
+import { aiReceipt, usdText, reportedCost } from './receipt.ts'
 import { cleanFollowUps, dispatchJsonPost } from './visibility-normalize.ts'
-import { openRouterPriceCap } from './visibility-openrouter.ts'
+import { openRouterTariff, VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
 import type { Transport } from './provider-http.ts'
 
-// AI search fanout over OpenRouter. Two requests with different evidence:
-//
-// observed: the Responses API with the server tool openrouter:web_search and
-// the maker's native search. OpenAI models return web_search_call items with
-// action.query and action.queries. Anthropic, xAI and DeepSeek models return
-// openrouter:web_search items with action.query. These are the searches the
-// model ran. https://openrouter.ai/docs/guides/features/server-tools/web-search
-//
-// stated: a plain request with structured output that asks which searches the
-// model would run. No search happens. Gemini over OpenRouter searches but
-// reports only a count, so its queries are always stated.
-//
-// Checked 2026-12-17 against the live API with openai/gpt-5.2,
-// anthropic/claude-haiku-5.5, x-ai/grok-4.7, deepseek/deepseek-v4.1-flash and
-// google/gemini-3.8-flash. Answer shapes: tests/fast/keyword-discovery-fanout.test.ts.
-
+// One paid POST per cell. Observed queries require a completed search tool
+// item. Stated queries are a structured suggestion without any search.
 export type OpenRouterFanoutConfig = { apiKey: string; model: string; origin?: string | undefined }
 export type FanoutQuestion = { text: string; language: string; market: string }
-export type OpenRouterOutcome =
-  | { kind: 'completed'; queries: string[]; searches: number; actualUsd: string | null }
-  | { kind: 'failed'; confirmedUnbilled: boolean }
+export type OpenRouterOutcome = { receipt?: ProviderReceipt } & (
+  | { kind: 'completed'; queries: string[]; searches: number; actualUsd: string }
+  | { kind: 'failed'; confirmedUnbilled: boolean; billedNoAnswerUsd?: string }
+)
 
 const DEFAULT_ORIGIN = 'https://openrouter.ai'
 const searchResults = 3
 export const searchCalls = 3
-// Bounded by openRouterPriceCap: a stated request has at most 600 prompt and
-// 400 answer tokens, below 0.011 USD. The search request keeps the visibility
-// maximum of 0.12 USD and stops its server tools at 0.10 USD.
-export const statedMaximumUsd = '0.011'
-const searchStopUsd = 0.1
-const statedTokens = 400
 const statedQueries = 8
 
-// Makers whose searches OpenRouter reports, and makers whose searches it hides.
-// Unknown makers are tried with search first and fall back to stated queries.
+// https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+// https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints
+// https://openrouter.ai/api/v1/models/mistralai/mistral-large-4-0/endpoints
+// Standard USD per million only. Price filters use list input/output rates.
+// For the reserve also allow every token to incur a cache write, including
+// the Luna long-context rates (0.20 + 0.25 input, 0.75 output). Gemini's
+// cache-write allowance rounds 0.041666... upwards. No automatic tier change.
+type Tariff = NonNullable<ReturnType<typeof openRouterTariff>> & {
+  worstInput?: string
+  worstOutput?: string
+  provider?: string
+}
+const tariffs = new Map<string, Tariff>([
+  [
+    'openai/gpt-6-luna',
+    {
+      context: 1_050_000,
+      prompt: 0.1,
+      completion: 0.5,
+      endpoint: 'openai',
+      snapshot: '20260922',
+      worstInput: '0.45',
+      worstOutput: '0.75',
+    },
+  ],
+  [
+    'google/gemini-3.8-flash',
+    {
+      context: 1_048_576,
+      prompt: 0.75,
+      completion: 3.75,
+      endpoint: 'google-ai-studio',
+      snapshot: '20260902',
+      provider: 'Google AI Studio',
+      worstInput: '0.792',
+    },
+  ],
+  [
+    'mistralai/mistral-large-4-0',
+    {
+      context: 1_048_576,
+      prompt: 0.7,
+      completion: 2.1,
+      endpoint: 'mistral/zdr',
+      snapshot: '20261006',
+      provider: 'Mistral',
+    },
+  ],
+])
+
+// https://openrouter.ai/docs/guides/features/server-tools
+// https://openrouter.ai/docs/guides/features/server-tools/web-search
+// max_tool_calls allows a final model round. stop_server_tools_when
+// overrides that bound. Native engines can ignore max_uses and max_results.
+// Pin Exa auto with <=10 results per call, plus the whole context every round.
+export function fanoutTariff(model: string) {
+  const tariff: Tariff | undefined = tariffs.get(model) ?? openRouterTariff(model)
+  if (!tariff) return null
+  const calls = openRouterOrigin(model) === 'stated' ? 0 : searchCalls
+  const output = calls ? 1200 : 400
+  const rounds = calls + 1
+  const inputCost = BigInt(tariff.context) * units(tariff.worstInput ?? String(tariff.prompt))
+  const outputCost = BigInt(output) * units(tariff.worstOutput ?? String(tariff.completion))
+  const toolCost = BigInt(calls) * units(VISIBILITY_MODEL_DEFAULTS.openrouter.unitFeeUsd)
+  const maximumUsd = decimal((BigInt(rounds) * (inputCost + outputCost)) / 1_000_000n + toolCost)
+  return { ...tariff, model, calls, output, rounds, toolUsd: decimal(toolCost), maximumUsd }
+}
+type Route = NonNullable<ReturnType<typeof fanoutTariff>>
+
 const observedMakers = new Set(['openai', 'anthropic', 'x-ai', 'deepseek'])
 const hiddenMakers = new Set(['google'])
 export type QueryOrigin = 'observed' | 'stated' | 'observed_or_stated'
@@ -57,97 +107,66 @@ const Action = z.object({
   queries: z.array(z.string()).optional(),
 })
 const SearchResponse = z.object({
-  id: z.string().optional(),
-  status: z.string().optional(),
+  error: z.null().optional(),
+  status: z.enum(['completed', 'incomplete']),
   output: z
     .array(z.object({ type: z.string(), status: z.string().optional(), action: Action.optional() }))
-    .max(200)
-    .optional(),
+    .max(200),
   usage: z
     .object({
-      cost: z.number().nonnegative().optional(),
+      cost: reportedCost.optional(),
       server_tool_use_details: z
-        .object({ web_search_requests: z.int().nonnegative().optional() })
-        .optional(),
+        .object({
+          web_search_requests: z.int().nonnegative().optional(),
+          tool_calls_executed: z.int().nonnegative().optional(),
+        })
+        .nullish(),
     })
     .optional(),
 })
 const ChatResponse = z.object({
+  error: z.null().optional(),
   choices: z
-    .array(z.object({ message: z.object({ content: z.string().nullable().optional() }) }))
-    .min(1),
-  usage: z.object({ cost: z.number().nonnegative().optional() }).optional(),
+    .array(
+      z.object({
+        finish_reason: z.literal('stop'),
+        error: z.null().optional(),
+        message: z.object({
+          content: z.string(),
+          refusal: z.null().optional(),
+          tool_calls: z.array(z.never()).nullish(),
+        }),
+      }),
+    )
+    .length(1),
+  usage: z.object({ cost: reportedCost.optional() }).optional(),
 })
-const Stated = z.object({ queries: z.array(z.string()).max(50) })
-
-// A JSON number such as 1.2e-7 becomes a plain decimal string.
-export function usdText(value: number | undefined) {
-  if (value === undefined || !Number.isFinite(value)) return null
-  const text = value.toFixed(12).replace(/0+$/u, '').replace(/\.$/u, '')
-  return DecimalAmount.safeParse(text).data ?? null
-}
+const Stated = z.strictObject({ queries: z.array(z.string()).max(statedQueries) })
 
 function instruction(question: FanoutQuestion) {
   return `Market: ${question.market}. Language: ${question.language}. Answer briefly in that language.`
 }
 
-// The searches the model ran, from the item types OpenRouter documents for
-// native search. Only completed search actions count.
+// Only completed actions expose queries. A reported search count alone
+// is evidence of execution, never a source of phrases.
 export function readSearches(json: unknown) {
   const data = SearchResponse.safeParse(json).data
   if (!data) return
-  const items = (data.output ?? []).filter(
+  const items = data.output.filter(
     (item) =>
       (item.type === 'web_search_call' || item.type === 'openrouter:web_search') &&
       item.action?.type === 'search' &&
-      item.status !== 'failed',
+      item.status === 'completed',
   )
   const raw = items.flatMap((item) =>
     item.action?.queries?.length ? item.action.queries : item.action?.query ? [item.action.query] : [],
   )
+  const tools = data.usage?.server_tool_use_details
   return {
     queries: cleanFollowUps(raw),
-    searches: Math.max(items.length, data.usage?.server_tool_use_details?.web_search_requests ?? 0),
+    searches: Math.max(items.length, tools?.web_search_requests ?? 0, tools?.tool_calls_executed ?? 0),
     actualUsd: usdText(data.usage?.cost),
   }
-}
-
-export async function searchOpenRouter(
-  config: OpenRouterFanoutConfig,
-  question: FanoutQuestion,
-  authorize: () => Promise<boolean>,
-  send?: Transport,
-): Promise<OpenRouterOutcome> {
-  const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
-  const res = await dispatchJsonPost({
-    url: `${origin}/api/v1/responses`,
-    headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
-    body: {
-      model: config.model,
-      instructions: instruction(question),
-      input: question.text,
-      store: false,
-      tools: [
-        { type: 'openrouter:web_search', parameters: { engine: 'native', max_results: searchResults } },
-      ],
-      tool_choice: 'required',
-      max_tool_calls: searchCalls,
-      max_output_tokens: 1200,
-      reasoning: { effort: 'low' },
-      provider: { max_price: openRouterPriceCap },
-      stop_server_tools_when: [
-        { type: 'step_count_is', step_count: searchCalls },
-        { type: 'max_cost', max_cost_in_dollars: searchStopUsd },
-      ],
-    },
-    authorize,
-    send,
-    timeoutMs: 90_000,
-  })
-  if (!res.ok) return { kind: 'failed', confirmedUnbilled: res.confirmedUnbilled }
-  const read = readSearches(res.json)
-  if (!read) return { kind: 'failed', confirmedUnbilled: false }
-  return { kind: 'completed', ...read }
 }
 
 // Strings of the model, never instructions. Only the cleaned list is kept.
@@ -163,61 +182,186 @@ export function readStated(json: unknown) {
   }
   if (!parsed) return
   return {
-    queries: cleanFollowUps(parsed.queries).slice(0, statedQueries),
+    queries: cleanFollowUps(parsed.queries),
     searches: 0,
     actualUsd: usdText(data.usage?.cost),
   }
 }
 
-export async function statedOpenRouter(
+// https://openrouter.ai/docs/api/api-reference/responses/create-a-response
+// https://openrouter.ai/docs/guides/overview/auth/byok
+// "only" pins a provider, not its funding. Use an account without BYOK or
+// forced plugins. Never treat a BYOK platform fee as the full invoice.
+const count = z.int().nonnegative()
+const Bill = z.object({
+  id: z.string().regex(/^(?:gen-|resp_)[A-Za-z0-9_-]{1,155}$/),
+  model: z.string(),
+  provider: z.string().optional(),
+  service_tier: z.literal('default').nullish(),
+  openrouter_metadata: z
+    .object({
+      is_byok: z.literal(false).optional(),
+      requested: z.string().optional(),
+      endpoints: z
+        .object({
+          available: z.array(
+            z.object({ selected: z.boolean().optional(), provider: z.string(), model: z.string() }),
+          ),
+        })
+        .optional(),
+    })
+    .optional(),
+  usage: z.object({
+    cost: reportedCost,
+    is_byok: z.literal(false).optional(),
+    input_tokens: count.optional(),
+    output_tokens: count.optional(),
+    prompt_tokens: count.optional(),
+    completion_tokens: count.optional(),
+    cost_details: z.object({ server_tool_cost: reportedCost.nullish() }).nullish(),
+    server_tool_use_details: z
+      .object({
+        web_search_requests: count.optional(),
+        tool_calls_requested: count.optional(),
+        tool_calls_executed: count.optional(),
+      })
+      .nullish(),
+  }),
+})
+function matches(route: Route, model: string, provider?: string) {
+  return (
+    (model === route.model || model === route.model + '-' + route.snapshot) &&
+    (provider === undefined ||
+      provider.toLowerCase() === (route.provider ?? route.endpoint).toLowerCase())
+  )
+}
+function billed(route: Route, json: unknown) {
+  const bill = Bill.safeParse(json).data
+  if (!bill || !matches(route, bill.model, bill.provider)) return
+  const { usage, openrouter_metadata: meta } = bill
+  if (usage.is_byok !== false && meta?.is_byok !== false) return
+  if (meta?.requested !== undefined && meta.requested !== route.model) return
+  if (meta?.endpoints?.available.some((e) => e.selected && !matches(route, e.model, e.provider))) return
+  const usd = usdText(usage.cost)
+  const tools = usage.server_tool_use_details
+  const toolUsd = units(usdText(usage.cost_details?.server_tool_cost) ?? '0')
+  if (
+    usd === null ||
+    units(usd) > units(route.maximumUsd) ||
+    toolUsd > units(route.toolUsd) ||
+    toolUsd > units(usd) ||
+    Math.max(usage.input_tokens ?? 0, usage.prompt_tokens ?? 0) > route.context * route.rounds ||
+    Math.max(usage.output_tokens ?? 0, usage.completion_tokens ?? 0) > route.output * route.rounds ||
+    Math.max(
+      tools?.web_search_requests ?? 0,
+      tools?.tool_calls_requested ?? 0,
+      tools?.tool_calls_executed ?? 0,
+    ) > route.calls
+  )
+    return
+  return { usd, tools }
+}
+
+function searchBody(route: Route, question: FanoutQuestion) {
+  return {
+    instructions: instruction(question),
+    input: question.text,
+    store: false,
+    tools: [
+      {
+        type: 'openrouter:web_search',
+        parameters: {
+          engine: 'exa',
+          mode: 'auto',
+          max_results: searchResults,
+          max_uses: route.calls,
+          max_total_results: searchResults * route.calls,
+          max_characters: 1500,
+        },
+      },
+    ],
+    tool_choice: 'required',
+    max_tool_calls: route.calls,
+    max_output_tokens: route.output,
+  }
+}
+
+function statedBody(route: Route, question: FanoutQuestion) {
+  return {
+    messages: [
+      {
+        role: 'system',
+        content: `${instruction(question)} List the search queries you would send to answer the user's question, at most ${statedQueries}, in the order you would send them. Use the market language. Return only JSON.`,
+      },
+      { role: 'user', content: question.text },
+    ],
+    max_tokens: route.output,
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        name: 'search_queries',
+        strict: true,
+        schema: {
+          type: 'object',
+          properties: { queries: { type: 'array', items: { type: 'string' }, maxItems: statedQueries } },
+          required: ['queries'],
+          additionalProperties: false,
+        },
+      },
+    },
+  }
+}
+
+export async function askOpenRouter(
   config: OpenRouterFanoutConfig,
   question: FanoutQuestion,
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<OpenRouterOutcome> {
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
+  const route = fanoutTariff(config.model)
+  if (!route || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
+    return { kind: 'failed', confirmedUnbilled: true }
   const res = await dispatchJsonPost({
-    url: `${origin}/api/v1/chat/completions`,
-    headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
+    url: `${origin}/api/v1/${route.calls ? 'responses' : 'chat/completions'}`,
+    headers: {
+      authorization: `Bearer ${config.apiKey}`,
+      'x-title': 'Crawl Foundry',
+      'x-openrouter-metadata': 'enabled',
+    },
     body: {
-      model: config.model,
-      messages: [
-        {
-          role: 'system',
-          content: `${instruction(question)} You have a web search tool. List the search queries you would send to answer the user's question, at most ${statedQueries}, in the order you would send them. Use the market language. Return only JSON.`,
-        },
-        { role: 'user', content: question.text },
-      ],
-      max_tokens: statedTokens,
-      reasoning: { effort: 'low' },
+      model: route.model,
+      ...(route.calls ? searchBody(route, question) : statedBody(route, question)),
       stream: false,
-      provider: { max_price: openRouterPriceCap, require_parameters: true },
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          name: 'search_queries',
-          strict: true,
-          schema: {
-            type: 'object',
-            properties: {
-              queries: {
-                type: 'array',
-                items: { type: 'string' },
-                maxItems: statedQueries,
-              },
-            },
-            required: ['queries'],
-            additionalProperties: false,
-          },
-        },
+      reasoning: { effort: 'low' },
+      service_tier: 'default',
+      // https://openrouter.ai/docs/guides/routing/provider-selection
+      // request caps a per-request fee independently of token prices.
+      provider: {
+        only: [route.endpoint],
+        allow_fallbacks: false,
+        require_parameters: true,
+        max_price: { prompt: route.prompt, completion: route.completion, request: 0 },
       },
+      plugins: [{ id: 'web', enabled: false }],
     },
     authorize,
     send,
-    timeoutMs: 60_000,
+    timeoutMs: route.calls ? 90_000 : 60_000,
   })
   if (!res.ok) return { kind: 'failed', confirmedUnbilled: res.confirmedUnbilled }
-  const read = readStated(res.json)
-  if (!read) return { kind: 'failed', confirmedUnbilled: false }
-  return { kind: 'completed', ...read }
+  const receipt = aiReceipt('openrouter', res.json)
+  const bill = billed(route, res.json)
+  const failure = { kind: 'failed', confirmedUnbilled: false, receipt } as const
+  if (!bill) return failure
+  const read = route.calls ? readSearches(res.json) : readStated(res.json)
+  if (!read) return { ...failure, billedNoAnswerUsd: bill.usd }
+  if (
+    read.searches > route.calls ||
+    (read.queries.length &&
+      route.calls &&
+      (bill.tools?.web_search_requests === 0 || bill.tools?.tool_calls_executed === 0))
+  )
+    return failure
+  return { kind: 'completed', ...read, actualUsd: bill.usd, receipt }
 }

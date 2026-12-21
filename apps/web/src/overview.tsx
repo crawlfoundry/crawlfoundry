@@ -1,9 +1,20 @@
 import { previousAccount } from './source-measurement.ts'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
-import { Badge, Button, Loading, Notice, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
+import {
+  Button,
+  EmptyState,
+  GhostChart,
+  GhostGrid,
+  GhostKpis,
+  GhostTable,
+  Loading,
+  Notice,
+  PageHeader,
+  type HeaderTabs,
+} from '@crawlfoundry/ui'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
-import { exampleTraffic, exampleGoogle } from './analytics-examples.ts'
+import { useLocked } from './empty-state-owner.tsx'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
 import { VisibilityList } from './visibility.tsx'
@@ -43,29 +54,13 @@ function OverviewPeriod() {
 }
 
 type OverviewTabs = HeaderTabs<Tab>
-function Header({
-  sample = false,
-  actions,
-  tabs,
-}: {
-  sample?: boolean
-  actions?: ReactNode
-  tabs: OverviewTabs
-}) {
+function Header({ actions, tabs }: { actions?: ReactNode; tabs: OverviewTabs }) {
   const { t, go } = usePage()
   return (
     <PageHeader
       title={t('overview')}
       tabs={tabs}
-      context={
-        sample ? (
-          <Badge icon="eye" tone="blue">
-            {t('msExampleSite')}
-          </Badge>
-        ) : (
-          <OverviewPeriod />
-        )
-      }
+      context={<OverviewPeriod />}
       actions={
         <>
           <Button
@@ -92,7 +87,7 @@ function Board({ tabs }: { tabs: OverviewTabs }) {
   const problem = data.problem
   return (
     <div className="stack">
-      <Header sample={data.sample} tabs={tabs} />
+      <Header tabs={tabs} />
       {trafficWindow.controls}
       {searchWindow.controls}
       {problem && <LoadProblem error={problem.error} retry={data.retry} />}
@@ -110,14 +105,19 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   const [popup, set] = useState<Popup>()
   // A refresh emits a new site revision before the connect request may return.
   // Keep the dialog alive until the mutation settles, within this access grant.
-  const [returned, arrive] = useState<SourceState>()
-  const returning = search.google ? returned : undefined
+  const [returning, arrive] = useState<{ state: SourceState; consent: string }>()
+  // The consent return is taken from the address once. A reload, or a remount after
+  // the connection changed the access scope, then cannot open it again.
+  const consent = search.google
+  const data = query.data
   useLayoutEffect(() => {
-    if (search.google && query.data?.canManage && !returned) arrive(query.data)
-  }, [search.google, query.data, returned])
+    if (!consent || !data) return
+    if (data.canManage) arrive((open) => open ?? { state: data, consent })
+    go('/uebersicht', { site: site.workspaceId, tab: search.tab }, true)
+  }, [consent, data, go, site.workspaceId, search.tab])
   const close = () => {
     set(undefined)
-    if (search.google) go('/uebersicht', { site: site.workspaceId, tab: search.tab }, true)
+    arrive(undefined)
   }
   const state = query.isSuccess ? query.data : undefined
   const {
@@ -136,11 +136,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   const connected = state?.source
   const setup =
     state && !state.source && state.canManage && (google || state.providers.length > 0) ? (
-      <Button
-        variant={popup || returning || !state.providers.length ? 'plain' : 'primary'}
-        icon="link"
-        onClick={() => set({ kind: 'choose', state })}
-      >
+      <Button variant="primary" icon="link" onClick={() => set({ kind: 'choose', state })}>
         {t(google ? (state.providers.length ? 'msSearchSetup' : 'gcSetup') : 'msMonitorSetup')}
       </Button>
     ) : undefined
@@ -160,11 +156,11 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     ) : undefined
   return (
     <div className="stack">
-      <Header sample={state?.source === null} actions={connection ?? setup} tabs={tabs} />
+      <Header actions={connection} tabs={tabs} />
       <ResultPanel query={query}>
         {(state) => {
           const { source } = state
-          if (!source) return <MonitorReport data={google ? exampleGoogle : exampleTraffic} sample />
+          if (!source) return <SourceEmpty google={google} setup={setup} />
           const emptySearch = google && !source.snapshot && source.failure === 'empty'
           return (
             <>
@@ -206,7 +202,8 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
           provider={google ? 'gsc' : 'ga4'}
           close={close}
           complete={close}
-          state={returning}
+          state={returning.state}
+          consent={returning.consent}
         />
       )}
       {popup?.kind === 'connection' && state?.source && (
@@ -237,10 +234,51 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     </div>
   )
 }
+// No source yet: the report's shape with the connection as the one step.
+function SourceEmpty({ google, setup }: { google: boolean; setup: ReactNode }) {
+  const { t } = usePage()
+  const lock = useLocked(!setup, 'settings')
+  const values = google
+    ? [t('msClicks'), t('msImpressions'), t('dbCTR'), t('msPosition')]
+    : [t('msVisitors'), t('msViews'), t('dbBounce'), t('dbDuration')]
+  return (
+    <EmptyState
+      state={setup ? 'connect' : 'locked'}
+      height={460}
+      backdrop={
+        <>
+          <GhostKpis labels={values} />
+          <GhostChart label={google ? t('dbSearch') : t('msVisitors')} />
+          <GhostGrid columns="1fr 1fr">
+            <GhostTable
+              label={google ? t('ovGhostQueries') : t('ovGhostSources')}
+              columns={[google ? t('ovGhostQueries') : t('ovGhostSources'), values[0] ?? '']}
+              rows={4}
+            />
+            <GhostTable
+              label={t('ovGhostPages')}
+              columns={[t('ovGhostPages'), values[0] ?? '']}
+              rows={4}
+            />
+          </GhostGrid>
+        </>
+      }
+      title={t(google ? 'ovEsSearch' : 'ovEsTraffic')}
+      ask={lock.ask}
+      action={setup}
+      fine={setup ? t('esFree') : undefined}
+    />
+  )
+}
 type Tab = 'overview' | 'besucher' | 'google' | 'ki'
 export function Overview() {
-  const { t, site, openSite, search } = usePage()
-  const selected = search.tab === 'agenten' ? 'overview' : (search.tab ?? 'overview')
+  const { t, site, openSite, search, go } = usePage()
+  // The agents moved into the Action Center. An old link opens them there.
+  const agents = search.tab === 'agenten'
+  useLayoutEffect(() => {
+    if (agents) go('/action', { site: site.workspaceId, action: 'agenten' }, true)
+  }, [agents, go, site.workspaceId])
+  const selected: Tab = !search.tab || search.tab === 'agenten' ? 'overview' : search.tab
   const items: { id: Tab; label: string }[] = [{ id: 'overview', label: t('overviewTab') }]
   const visitors = site.modules?.includes('monitoring')
   const google = site.modules?.includes('googleSearch')
@@ -258,7 +296,7 @@ export function Overview() {
   if ((selected === 'google' && google) || (selected === 'besucher' && visitors)) {
     return (
       <Analysis
-        key={[selected, search.google, site.accessRevision].join('/')}
+        key={[selected, site.accessRevision].join('/')}
         kind={selected === 'google' ? 'search' : 'traffic'}
         tabs={tabs}
       />

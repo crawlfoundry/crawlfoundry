@@ -25,8 +25,9 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { AddKeywords } from './keyword-dialogs.tsx'
-import { regionParams } from './keyword-region.ts'
+import { importedTarget, regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
+import { formatDay } from './analytics-labels.ts'
 import { pagerText } from './overview-pager.ts'
 import { coarse, type Block, type CardStatus, type Tone } from './domain-view-data.ts'
 import { useProfileApi } from './domain-profile-api.ts'
@@ -182,6 +183,7 @@ export function StateCard({
   price,
   buy,
   what,
+  emptyDate,
 }: {
   shared: Shared
   title: string
@@ -191,6 +193,7 @@ export function StateCard({
   buy: () => void
   // What a fetch brings, such as the block name.
   what: string
+  emptyDate?: string | undefined
 }) {
   const { t, locale } = usePage()
   const text = useStateText()
@@ -208,6 +211,10 @@ export function StateCard({
           <span className="dv-state-text bad" title={text(status)}>
             <Icon name="warning" />
             {t('dvFailed')}
+          </span>
+        ) : emptyDate ? (
+          <span className="dv-state-text">
+            {t('dvEmpty')} · {t('dvStand', { date: formatDay(emptyDate, locale) })}
           </span>
         ) : (
           <span className="dv-state-text">{can ? t('dvMissing') + ' · ' + what : t('dvNoData')}</span>
@@ -249,6 +256,7 @@ export function Missing({
       price={shared.priceOf(status.due)}
       buy={() => shared.buy(status.due)}
       what={t(blockLabel[block])}
+      emptyDate={block === 'pages' ? shared.docs.pages?.date : undefined}
     />
   )
 }
@@ -559,14 +567,7 @@ function useServerPage<T>(
     column,
     descending,
     loading: answer.isFetching,
-    problem: answer.isError ? (
-      <LoadProblem
-        error={answer.error}
-        retry={() => {
-          answer.refetch().catch(() => undefined)
-        }}
-      />
-    ) : null,
+    problem: answer.isError ? <LoadProblem query={answer} /> : null,
   }
 }
 const isLinkKind = (kind: EntityKind) =>
@@ -726,12 +727,11 @@ export function useKeywordActions(chosen: Chosen, market: Market) {
       done={(website, _result, submitted) => {
         setDialog(undefined)
         chosen.clear()
-        openSite(website, submitted.tracked ? '/rankings' : '/datenbank', {
-          ...regionParams(submitted),
-          ...(submitted.tracked && { ansicht: 'keywords' }),
-          kwLocation: submitted.location ?? undefined,
-          zeit: search.zeit ?? '30',
-        })
+        openSite(
+          website,
+          submitted.tracked ? '/rankings' : '/datenbank',
+          importedTarget(submitted, search.zeit),
+        )
       }}
     />
   )

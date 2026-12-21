@@ -486,18 +486,7 @@ export function RankingsTable({
       {(!body || body.paged) && (
         <div className="rk-table-foot">
           {stamp && <span className="sub rk-stamp">{stamp}</span>}
-          <RankPager
-            page={table.page}
-            pageSize={table.pageSize}
-            total={table.total}
-            change={(next) =>
-              go(path, {
-                ...search,
-                page: next.page > 1 ? next.page : undefined,
-                rkSize: sizeAddress(next),
-              })
-            }
-          />
+          <RankPager page={table.page} pageSize={table.pageSize} total={table.total} />
         </div>
       )}
       {selected > 0 && (
@@ -865,14 +854,14 @@ export function RankPager({
   page,
   pageSize,
   total,
-  change,
+  replace,
 }: {
   page: number
   pageSize: number
   total: number
-  change: (next: { page: number; pageSize: number; auto?: boolean }) => void
+  replace?: boolean
 }) {
-  const { t, locale, search } = usePage()
+  const { t, locale, search, go, path } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   return (
     <Pager
@@ -881,7 +870,13 @@ export function RankPager({
       total={total}
       sizes={[...pageSizes]}
       auto={{ label: t('rkAutoSize'), on: search.rkSize === undefined }}
-      change={change}
+      change={(next) =>
+        go(
+          path,
+          { ...search, page: next.page > 1 ? next.page : undefined, rkSize: sizeAddress(next) },
+          replace,
+        )
+      }
       text={{
         label: t('rkPages'),
         range: (from, to, all) => t('rkRange', { from: n(from), to: n(to), total: n(all) }),

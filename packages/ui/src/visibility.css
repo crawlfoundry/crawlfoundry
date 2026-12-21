@@ -2,6 +2,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The toolbar search width would become a fixed height in a column. */
+.visibility-report .stack > .field.search {
+  flex: none;
+}
 .vis-attempts summary {
   cursor: pointer;
   padding-block: 8px;
@@ -229,9 +233,13 @@
   padding-inline: 9px 26px;
   padding-block: 5px;
 }
-.vis-hint.sub {
-  margin: 8px 4px 0;
+/* The privacy hint at the start of the query card's action row. */
+.actions > .vis-hint.sub {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
   font-size: 12.5px;
+  text-align: start;
 }
 .vis-ideas.data-columns {
   gap: 16px;

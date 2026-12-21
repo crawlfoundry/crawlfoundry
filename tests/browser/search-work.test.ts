@@ -33,32 +33,37 @@ await test('a Search Console loss enters the plan without an audit, requires app
   const table = page.locator('.measure-table')
   await table.getByRole('button', { name: 'Seiten', exact: true }).click()
   await table.getByRole('button', { name: url, exact: true }).click()
+  // The reload refreshes the connected property in the background. Count the
+  // Google calls once that refresh is over, so later steps must add none.
+  for (let seen = -1; seen !== calls.length;) {
+    seen = calls.length
+    await page.waitForTimeout(1500)
+  }
   const count = calls.length
   const receipt = page.waitForResponse((response) => response.url().endsWith('/work-packages/search'))
   await accept('Suchchance einplanen')
   const task = SearchWorkPackage.parse(await (await receipt).json())
   await visible('Klickverlust prüfen')
-  assert.ok(page.url().includes(task.packageId))
-  assert.doesNotMatch(page.url(), /rosen|garten/)
+  // The task opens by its number. Only the API names it by its ID.
+  await page.waitForURL(/\/actions\/packages\/\d+(\?|$)/)
+  assert.ok(!page.url().includes(task.packageId))
+  // The address names the site, never the page or the search term of the task.
+  const address = new URL(page.url())
+  assert.doesNotMatch(address.pathname.replace(/^.*\/actions\//, '') + address.search, /rosen|garten/)
   await visible('Freigabe steht aus')
   assert.equal(await page.getByRole('button', { name: 'Manuell umgesetzt' }).count(), 0)
   await screens('search-work-approval')
   await click('Zur Umsetzung freigeben')
   await click('Manuell umgesetzt')
   await visible('Nachprüfung steht aus')
-  await click('Suchentwicklung nachprüfen')
-  await page.getByText(/^Noch kein passender neuer Messwert/).waitFor()
-  await screens('search-work-missing')
   await page.goto(root)
   const card = page.locator('.task-card')
   await card.getByText('Klickverlust prüfen').waitFor()
   await card.getByText(url).waitFor()
   assert.equal(await page.getByText('Behoben', { exact: true }).count(), 0)
-  await card.click()
+  await card.locator('.ac-open').click()
   await visible('Nachprüfung steht aus')
-  await page.goto(root + '&action=agenten')
-  await visible('Suchanalyse-Agent')
-  await click('Zum Arbeitspaket')
+  // The measurement is approved once on the task page, with its target and price.
   const commands: string[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/decision'))
@@ -70,11 +75,30 @@ await test('a Search Console loss enters the plan without an audit, requires app
   await accept('Abbrechen')
   assert.equal(commands.length, 0)
   await click('Suchentwicklung nachprüfen')
+  await dialog.getByText('Kostenfrei', { exact: true }).waitFor()
   await accept('Einmalig freigeben')
   await page.getByText(/^Noch kein passender neuer Messwert/).waitFor()
+  await screens('search-work-missing')
   assert.equal(commands.length, 1)
   assert.match(commands[0] ?? '', /"action":"measure"/)
   assert.equal(await page.getByRole('button', { name: 'Nachprüfung im Bericht öffnen' }).count(), 0)
+  // Website reports cover complete days up to yesterday. The fixture moves this
+  // work back by one day, as if it had been done yesterday.
+  const shift = new Client({ connectionString: site.urls.migrate })
+  await shift.connect()
+  try {
+    const values = [task.workspaceId, task.packageId, 86_400_000]
+    await shift.query(
+      'UPDATE data.work_package SET created_at=created_at-$3, decided_at=decided_at-$3, approved_at=approved_at-$3 WHERE workspace_id=$1 AND id=$2',
+      values,
+    )
+    await shift.query(
+      'UPDATE data.search_evidence SET checked_at=checked_at-$3 WHERE workspace_id=$1 AND package_id=$2',
+      values,
+    )
+  } finally {
+    await shift.end()
+  }
   await checkReportEvidence(p, task)
   assert.equal(calls.length, count)
 })

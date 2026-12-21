@@ -5,23 +5,22 @@ import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
-await test('AI examples are scoped to empty sites and mobile details, editing and tracking only use real prompts', async () => {
+await test('draft questions stay in the explorer and only saved prompts enter tracking', async () => {
   await using p = await product()
   const { site, page, click, visible, dialog, accept, screens } = p
   const visit = async (path: string) => page.goto(site.origin + '/#/' + path + '?site=' + site.fixture.a)
-  const sample = 'Beispieldaten · alpenrad.de'
+  const sample = 'fahrradladen in bad tölz'
+  const empty = async () => {
+    await visible('Noch keine Prompts')
+    assert.equal(await page.getByText(sample).count(), 0)
+    assert.equal(await page.locator('.vis-prompts tbody tr').count(), 0)
+  }
   await visit('ki/prompts')
-  await visible(sample)
+  await empty()
   await screens('ai-template')
-  await page.setViewportSize({ width: 375, height: 900 })
-  const details = page.getByRole('button', { name: 'Mehr · fahrradladen bad tölz' })
-  await details.focus()
-  await page.keyboard.press('Enter')
-  assert.equal(await details.getAttribute('aria-expanded'), 'true')
-  await page.locator('.row-detail').getByText('4', { exact: true }).waitFor()
-  await page.setViewportSize({ width: 1440, height: 940 })
   await visit('ki/explorer')
-  await visible(sample)
+  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill(sample)
+  assert.equal(await page.getByRole('searchbox', { name: 'Frage eingeben' }).inputValue(), sample)
   await page.getByRole('combobox', { name: 'Markt und Sprache' }).selectOption('AT-en')
   await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Where can I buy roses?')
   await click('Prompt hinzufügen')
@@ -38,7 +37,7 @@ await test('AI examples are scoped to empty sites and mobile details, editing an
   await screens('ai-edit')
   await accept('Prompt speichern')
   await visible('Florist · AT · EN')
-  await click('Tracking')
+  await page.getByRole('link', { name: 'KI-Sichtbarkeit', exact: true }).click()
   await visible('Noch keine Fragen im Tracking')
   assert.equal(await page.getByText(sample).count(), 0)
   await click('Tracking erweitern')
@@ -47,8 +46,9 @@ await test('AI examples are scoped to empty sites and mobile details, editing an
   await dialog.getByText('Aus Tracking nehmen').waitFor()
   await screens('ai-manage')
   await page.keyboard.press('Escape')
-  await visible('Where can I buy roses?')
   await visible('Noch keine Antwort erfasst')
+  await click('Fragen')
+  await visible('Where can I buy roses?')
   const owner = await featureClient(site, 'owner')
   const data = Visibility.parse(await ok(await owner.call('documents/visibility', { page: 1 })))
   assert.equal(data.total, 1)
@@ -85,11 +85,11 @@ await test('AI examples are scoped to empty sites and mobile details, editing an
   await page.getByRole('button', { name: suggestion }).click()
   assert.equal(await page.getByRole('combobox', { name: 'Markt und Sprache' }).inputValue(), 'AT-en')
   assert.equal(await page.getByRole('searchbox', { name: 'Frage eingeben' }).inputValue(), suggestion)
-  assert.equal(await page.getByText(sample).count(), 0)
+  assert.equal(await page.locator('.vx-saved').getByText(sample).count(), 0)
   await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Where can I buy roses?')
   await visible('In deinen Prompts')
   await page.goto(site.origin + '/#/ki/prompts?site=' + site.fixture.b)
-  await visible(sample)
+  await empty()
   assert.equal(await page.getByText('Where can I buy roses?').count(), 0)
   p.clean()
 })
@@ -148,25 +148,22 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
   await visible('Gamma')
   const scope = page.getByRole('combobox', { name: 'Kampagne' })
   await scope.selectOption({ label: 'Garten · DE · DE' })
-  await visible('1 von 2 Assistenten')
   await visible('50 %')
-  const models = page.locator('.vis-models')
-  await models.getByText('+1', { exact: true }).waitFor()
-  const prompts = page.locator('.vis-prompts')
-  assert.deepEqual(
-    await prompts
-      .locator('tbody td')
-      .allTextContents()
-      .then((cells) => cells.slice(1)),
-    ['1 von 2 Assistenten', '2', '2'],
-  )
-  assert.doesNotMatch(
-    await page.getByRole('main').innerText(),
-    /Gamma|tulpen\.example|Beispieldaten|Wo gibt es Tulpen/,
-  )
-  await page.getByRole('slider').focus()
+  const report = page.locator('.vt-report')
+  await report.getByText('1 von 2 Antworten', { exact: true }).first().waitFor()
+  assert.equal(await report.locator('.vis-prompts').count(), 0)
+  await report.getByRole('slider').first().focus()
   await page.keyboard.press('Home')
   await screens('ai-campaign')
+  await click('Fragen')
+  await report.locator('.vt-track').first().waitFor()
+  assert.equal(await report.locator('.vt-track button').count(), 3)
+  assert.equal(await report.locator('.vt-cell').count(), 2)
+  await click('Veränderungen')
+  await report.locator('.vt-line').first().waitFor()
+  await click('Messläufe')
+  const models = page.locator('.vis-models')
+  await models.getByText('+1', { exact: true }).waitFor()
   await models.getByRole('button', { name: 'Alpha' }).click()
   await visible('100 %')
   await page.locator('.vis-domains').getByRole('button', { name: 'shop.example' }).click()
@@ -182,6 +179,31 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
     await page.getByRole('main').innerText(),
     /shop\.example|Alpha|Beta|Wo gibt es Rosen/,
   )
+  await click('Alle Prompts')
+  await scope.selectOption({ label: 'Garten · DE · DE' })
+  await visible('1 von 2 Assistenten')
+  const prompts = page.locator('.vis-prompts')
+  assert.deepEqual(
+    await prompts
+      .locator('tbody td')
+      .allTextContents()
+      .then((cells) => cells.slice(1)),
+    ['1 von 2 Assistenten', '2', '2'],
+  )
+  assert.doesNotMatch(
+    await page.getByRole('main').innerText(),
+    /Gamma|tulpen\.example|Beispieldaten|Wo gibt es Tulpen/,
+  )
+  // Mobile details use the ranks and sources of the selected campaign.
+  await page.setViewportSize({ width: 375, height: 900 })
+  const details = prompts.getByRole('button', { name: 'Mehr · Wo gibt es Rosen?' })
+  await details.focus()
+  await page.keyboard.press('Enter')
+  assert.equal(await details.getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(await prompts.locator('.row-detail strong').allTextContents(), ['2', '2'])
+  await page.keyboard.press('Enter')
+  assert.equal(await details.getAttribute('aria-expanded'), 'false')
+  await page.setViewportSize({ width: 1440, height: 940 })
   await page.goto(site.origin + '/#/uebersicht?tab=ki&site=' + site.fixture.a)
   await visible('Wo gibt es Rosen?')
   assert.equal(await page.locator('.vis-metric .figure').first().innerText(), '2')
@@ -190,11 +212,15 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
   await page.goto(site.origin)
   await page.getByRole('combobox', { name: 'Testzugang wählen' }).selectOption('reader')
   await click('Demo öffnen')
-  await click('garten.example')
+  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+  await page.goto(site.origin + '/#/einstellungen?site=' + site.fixture.a)
+  await page.getByText('Aktive Auswahl', { exact: true }).click()
+  await visible(site.fixture.a)
   await visible('Du hast Lesezugriff.')
   await page.goto(url)
   await visible('Gamma')
   assert.equal(await page.getByRole('button', { name: 'Tracking erweitern' }).count(), 0)
+  await click('Fragen')
   await click('Wo gibt es Rosen?')
   await page
     .locator('.vis-history')

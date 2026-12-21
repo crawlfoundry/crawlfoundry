@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { buyMarket, dashboard, marketOffers, ordersPage, policy, quoteMarket } from '@crawlfoundry/core'
 import { marketEntry } from '@crawlfoundry/core/market-library'
 import { supplierScope } from '@crawlfoundry/core/market-supplier'
@@ -12,6 +11,7 @@ import { restore, type Connections } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { disposablePostgres } from '../../tools/postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
+import { snapshotSelection } from '../contracts/market-snapshot.ts'
 
 async function connect(resources: AsyncDisposableStack, urls: Connections, epoch: string) {
   const admin = new Client({ connectionString: urls.migrate })
@@ -51,14 +51,7 @@ await test('market receipt recovery after restoring a pending invoice', async (s
   })
   const scope = supplierScope(config)
   const day = new Date().toISOString().slice(0, 10)
-  const selection = MarketSelection.parse({
-    kind: 'domainSnapshot',
-    domain: 'shop.example',
-    from: day,
-    to: day,
-    page: 1,
-    market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
-  })
+  const selection = snapshotSelection(day)
   const request = { selection, refresh: true }
   await using before = new AsyncDisposableStack()
   const db = await connect(before, source.urls, source.epoch)

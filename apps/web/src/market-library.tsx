@@ -40,27 +40,9 @@ function useOffers(selection: MarketSelection, enabled: boolean) {
   )
 }
 
-export function MarketLibrary({ target, saved, stored }: Props) {
-  const { t, locale, site, client, feed, generation, data, openSite, search } = usePage()
-  const [open, show] = useState(false)
-  const [page, changePage] = useState(1)
-  const [token, choose] = useState<string>()
-  const [warning, warn] = useState<'mlUnknown' | 'mlPairUnknown' | 'mlFetchUnknown' | 'mlNoMatch'>()
-  const { pending, run, problem, clear } = useCommand(token)
-  const recovery = useRef<AbortController | null>(null)
-  useLayoutEffect(() => {
-    const lifetime = new AbortController()
-    recovery.current = lifetime
-    return () => lifetime.abort()
-  }, [])
-  const selection = { ...target, page }
-  const offers = useOffers(selection, true)
-  const { kind, domain, market, from, to } = target
-  const domainData = kind === 'domainSnapshot'
-  const label = t(domainData ? 'mlDomain' : 'mlLinks')
+function useLibraryOrder(offers: ReturnType<typeof useOffers>, open: boolean) {
+  const { site, data, generation } = usePage()
   const list = offers.isSuccess ? offers.data : undefined
-  const gateway = token ? undefined : list?.gateway
-  const purchase = token || !list?.enabled ? undefined : list.purchase
   const order = list?.order
   const active = order?.state === 'queued' || order?.state === 'checking'
   const scope = JSON.stringify([
@@ -80,7 +62,12 @@ export function MarketLibrary({ target, saved, stored }: Props) {
     refetch({ cancelRefetch: false }).catch(() => undefined)
   }, [refetch])
   useOrderUpdates(open && active, check)
-  const item = list?.items.find((entry) => entry.token === token)
+  return { list, order, active, expected, expectOrder, remember, check }
+}
+function useCompanionOffer(target: Props['target'], item: MarketOffer | undefined) {
+  const { site } = usePage()
+  const { from, to } = target
+  const domainData = target.kind === 'domainSnapshot'
   const info = item?.info
   const [pair, setPair] = useState<string>()
   const [pairPage, setPairPage] = useState(1)
@@ -95,6 +82,34 @@ export function MarketLibrary({ target, saved, stored }: Props) {
   const matches = useOffers(second, !!canPair && !!item && pair !== undefined)
   const companion =
     matches.isSuccess && canPair ? matches.data.items.find((other) => other.token === pair) : undefined
+  return { pair, setPair, setPairPage, pairPage, second, canPair, matches, companion }
+}
+
+export function MarketLibrary({ target, saved, stored }: Props) {
+  const { t, locale, site, client, feed, generation, openSite, search } = usePage()
+  const [open, show] = useState(false)
+  const [page, changePage] = useState(1)
+  const [token, choose] = useState<string>()
+  const [warning, warn] = useState<'mlUnknown' | 'mlPairUnknown' | 'mlFetchUnknown' | 'mlNoMatch'>()
+  const { pending, run, problem, clear } = useCommand(token)
+  const recovery = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    const lifetime = new AbortController()
+    recovery.current = lifetime
+    return () => lifetime.abort()
+  }, [])
+  const selection = { ...target, page }
+  const offers = useOffers(selection, true)
+  const { kind, domain, market, from, to } = target
+  const domainData = kind === 'domainSnapshot'
+  const label = t(domainData ? 'mlDomain' : 'mlLinks')
+  const { list, order, active, expected, expectOrder, remember, check } = useLibraryOrder(offers, open)
+  const gateway = token ? undefined : list?.gateway
+  const purchase = token || !list?.enabled ? undefined : list.purchase
+  const item = list?.items.find((entry) => entry.token === token)
+  const info = item?.info
+  const { pair, setPair, pairPage, setPairPage, second, canPair, matches, companion } =
+    useCompanionOffer(target, item)
   if (!site.canStart || (offers.isSuccess && !offers.data.enabled && !order && !expected)) return null
   function resetPair() {
     setPair(undefined)
@@ -281,6 +296,144 @@ export function MarketLibrary({ target, saved, stored }: Props) {
     )
   }
 
+  function renderPurchase() {
+    return expected ? (
+      <RecoverPurchase
+        quote={expected}
+        purchase={active || order?.state === 'unresolved' ? undefined : purchase}
+        selection={selection}
+        busy={pending || offers.isFetching}
+        run={run}
+        check={check}
+        finish={finish}
+        clear={() => {
+          remember(undefined)
+          clear()
+          check()
+        }}
+      />
+    ) : (
+      purchase && !active && order?.state !== 'unresolved' && (
+        <MarketPurchase
+          key={JSON.stringify([page, purchase, order?.id, site.accessRevision, generation])}
+          freeOption={!!list?.total || !!gateway}
+          purchase={purchase}
+          selection={selection}
+          busy={pending || offers.isFetching}
+          run={run}
+          check={check}
+          accepted={expectOrder}
+          finish={finish}
+        />
+      )
+    )
+  }
+
+  function renderSnapshot() {
+    return (
+      item &&
+      info && (
+        <div className="stack compact">
+          <div className="feature-row">
+            {info.date < to && <Badge tone="amber">{t('mlOld')}</Badge>}
+            <Badge tone={info.partial ? 'amber' : 'neutral'}>
+              {t(info.partial ? 'mkPartial' : 'mkComplete')}
+            </Badge>
+            {item.documentId && <Badge tone="teal">{t('mlStored')}</Badge>}
+          </div>
+          <dl className="confirmation">
+            <dt>{t('mkSource')}</dt>
+            <dd>
+              <bdi>{source(item)}</bdi>
+            </dd>
+            <dt>{t('mkDate')}</dt>
+            <dd>{day(info.date)}</dd>
+            <dt>{t('mkOrigin')}</dt>
+            <dd>{t(info.origin === 'history' ? 'mkHistory' : 'mkSnapshot')}</dd>
+            {info.depth !== undefined && (
+              <>
+                <dt>{t('mlDepth')}</dt>
+                <dd>{info.depth}</dd>
+              </>
+            )}
+          </dl>
+          <strong>
+            {numberOf(item)}
+            {info.total !== undefined &&
+              info.total > item.count &&
+              ' ' + t('mlTotal', { total: info.total.toLocaleString(locale) })}
+          </strong>
+          {!item.documentId && <p className="sub">{t('mlLocation', { site: site.domain })}</p>}
+          {canPair &&
+            (pair === undefined ? (
+              <Button variant="ghost" disabled={pending} onClick={() => setPair('')}>
+                {t(domainData ? 'mlFindLinks' : 'mlFindDomain')}
+              </Button>
+            ) : (
+              <div className="stack compact">
+                <div className="feature-row split">
+                  <strong>{t(domainData ? 'mlAddLinks' : 'mlAddDomain')}</strong>
+                  <Button variant="ghost" disabled={pending} onClick={resetPair}>
+                    {t('mlSingle')}
+                  </Button>
+                </div>
+                {options(matches, true)}
+                {companion && (
+                  <>
+                    <span className="sub">
+                      {t('mlPairInfo', { date: day(info.date), site: site.domain })}
+                    </span>
+                    <strong>
+                      {t('mlPairCost', {
+                        stored: Number(!!item.documentId) + Number(!!companion.documentId),
+                        fresh: Number(!item.documentId) + Number(!companion.documentId),
+                      })}
+                    </strong>
+                  </>
+                )}
+              </div>
+            ))}
+        </div>
+      )
+    )
+  }
+
+  function renderActions() {
+    return (
+      <div className="feature-row split">
+        <Button variant="ghost" disabled={pending} onClick={close}>
+          {t('close')}
+        </Button>
+        {gateway && (
+          <Button
+            icon={pending ? 'loading' : 'check'}
+            disabled={pending || offers.isFetching}
+            onClick={fetchSnapshot}
+          >
+            {t(domainData ? 'mlFetchDomain' : 'mlFetchLinks')}
+          </Button>
+        )}
+        {!gateway && (!purchase || item) && list && list.items.length > 0 && (
+          <Button
+            icon={pending ? 'loading' : item?.documentId ? 'folder' : 'check'}
+            disabled={blocked}
+            onClick={take}
+          >
+            {t(
+              pair !== undefined
+                ? item?.documentId && companion?.documentId
+                  ? 'mlOpenPair'
+                  : 'mlSavePair'
+                : item?.documentId
+                  ? 'mlOpen'
+                  : 'mlSave',
+            )}
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   if (!open)
     return list || expected ? (
       <Button icon="folder" onClick={() => show(true)}>
@@ -337,38 +490,7 @@ export function MarketLibrary({ target, saved, stored }: Props) {
             locked={!!addition && !site.modules?.includes(reportOwner(addition.type))}
           />
         )}
-        {expected ? (
-          <RecoverPurchase
-            quote={expected}
-            purchase={active || order?.state === 'unresolved' ? undefined : purchase}
-            selection={selection}
-            busy={pending || offers.isFetching}
-            run={run}
-            check={check}
-            finish={finish}
-            clear={() => {
-              remember(undefined)
-              clear()
-              check()
-            }}
-          />
-        ) : (
-          purchase &&
-          !active &&
-          order?.state !== 'unresolved' && (
-            <MarketPurchase
-              key={JSON.stringify([page, purchase, order?.id, site.accessRevision, generation])}
-              freeOption={!!list?.total || !!gateway}
-              purchase={purchase}
-              selection={selection}
-              busy={pending || offers.isFetching}
-              run={run}
-              check={check}
-              accepted={expectOrder}
-              finish={finish}
-            />
-          )
-        )}
+        {renderPurchase()}
         {gateway && (
           <div className="stack compact">
             <p>
@@ -377,102 +499,10 @@ export function MarketLibrary({ target, saved, stored }: Props) {
             <div className="sub">{t('mlCoverage', { site: site.domain })}</div>
           </div>
         )}
-        {item && info && (
-          <div className="stack compact">
-            <div className="feature-row">
-              {info.date < to && <Badge tone="amber">{t('mlOld')}</Badge>}
-              <Badge tone={info.partial ? 'amber' : 'neutral'}>
-                {t(info.partial ? 'mkPartial' : 'mkComplete')}
-              </Badge>
-              {item.documentId && <Badge tone="teal">{t('mlStored')}</Badge>}
-            </div>
-            <dl className="confirmation">
-              <dt>{t('mkSource')}</dt>
-              <dd>
-                <bdi>{source(item)}</bdi>
-              </dd>
-              <dt>{t('mkDate')}</dt>
-              <dd>{day(info.date)}</dd>
-              <dt>{t('mkOrigin')}</dt>
-              <dd>{t(info.origin === 'history' ? 'mkHistory' : 'mkSnapshot')}</dd>
-              {info.depth !== undefined && (
-                <>
-                  <dt>{t('mlDepth')}</dt>
-                  <dd>{info.depth}</dd>
-                </>
-              )}
-            </dl>
-            <strong>
-              {numberOf(item)}
-              {info.total !== undefined &&
-                info.total > item.count &&
-                ' ' + t('mlTotal', { total: info.total.toLocaleString(locale) })}
-            </strong>
-            {!item.documentId && <p className="sub">{t('mlLocation', { site: site.domain })}</p>}
-            {canPair &&
-              (pair === undefined ? (
-                <Button variant="ghost" disabled={pending} onClick={() => setPair('')}>
-                  {t(domainData ? 'mlFindLinks' : 'mlFindDomain')}
-                </Button>
-              ) : (
-                <div className="stack compact">
-                  <div className="feature-row split">
-                    <strong>{t(domainData ? 'mlAddLinks' : 'mlAddDomain')}</strong>
-                    <Button variant="ghost" disabled={pending} onClick={resetPair}>
-                      {t('mlSingle')}
-                    </Button>
-                  </div>
-                  {options(matches, true)}
-                  {companion && (
-                    <>
-                      <span className="sub">
-                        {t('mlPairInfo', { date: day(info.date), site: site.domain })}
-                      </span>
-                      <strong>
-                        {t('mlPairCost', {
-                          stored: Number(!!item.documentId) + Number(!!companion.documentId),
-                          fresh: Number(!item.documentId) + Number(!companion.documentId),
-                        })}
-                      </strong>
-                    </>
-                  )}
-                </div>
-              ))}
-          </div>
-        )}
+        {renderSnapshot()}
         {warning && <Notice tone="amber" alert title={t(warning)} />}
         {problem}
-        <div className="feature-row split">
-          <Button variant="ghost" disabled={pending} onClick={close}>
-            {t('close')}
-          </Button>
-          {gateway && (
-            <Button
-              icon={pending ? 'loading' : 'check'}
-              disabled={pending || offers.isFetching}
-              onClick={fetchSnapshot}
-            >
-              {t(domainData ? 'mlFetchDomain' : 'mlFetchLinks')}
-            </Button>
-          )}
-          {!gateway && (!purchase || item) && list && list.items.length > 0 && (
-            <Button
-              icon={pending ? 'loading' : item?.documentId ? 'folder' : 'check'}
-              disabled={blocked}
-              onClick={take}
-            >
-              {t(
-                pair !== undefined
-                  ? item?.documentId && companion?.documentId
-                    ? 'mlOpenPair'
-                    : 'mlSavePair'
-                  : item?.documentId
-                    ? 'mlOpen'
-                    : 'mlSave',
-              )}
-            </Button>
-          )}
-        </div>
+        {renderActions()}
       </div>
     </Dialog>
   )

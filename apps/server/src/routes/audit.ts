@@ -14,7 +14,7 @@ import {
   JobPage,
   Operation,
   RequestKey,
-  StartInput,
+  AuditStart,
   SiteCrawl,
   SiteCrawlStatus,
   SiteImport,
@@ -347,7 +347,7 @@ export function auditRoutes(services: Services) {
     )
     .post(
       '/workspaces/:workspaceId/audits',
-      validator('json', (raw) => input(StartInput, raw)),
+      validator('json', (raw) => input(AuditStart, raw)),
       async (c) => {
         const site = input(WorkspaceId, c.req.param('workspaceId'))
         const key = input(RequestKey, c.req.header('Idempotency-Key'))

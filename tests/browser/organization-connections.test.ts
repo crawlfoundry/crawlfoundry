@@ -82,8 +82,13 @@ await test('the organization lists only authorized sites and receives a single l
   await click('Dark theme')
   await visible('Connections by website')
   await screens('organization-tracking-en')
-  await list.getByRole('button', { name: 'Manage connections for ' + host }).click()
-  assert.ok(page.url().includes('/einstellungen') && page.url().includes(a))
+  await list.getByRole('link', { name: 'Manage connections for ' + host }).click()
+  // The connections of exactly this website, addressed by its readable slug.
+  await page.waitForURL((u) => u.pathname.endsWith('/settings/connections'))
+  assert.match(
+    new URL(page.url()).pathname,
+    new RegExp('^/o/[^/]+/w/' + host.replaceAll('.', '-') + '/settings/connections$'),
+  )
   await visible('Organization connections')
   p.clean()
 })

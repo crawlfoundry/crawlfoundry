@@ -7,6 +7,14 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { publicGoogle, publicSite } from '../public-https.ts'
 import { product } from './product.ts'
 
+async function checkSource({ page, site }: Awaited<ReturnType<typeof product>>) {
+  await page.goto(site.origin + '/#/audit?site=' + site.fixture.a + '&ansicht=history')
+  await page
+    .getByRole('table', { name: 'Crawl-Verlauf' })
+    .getByText('Öffentliche Website über HTTPS', { exact: true })
+    .waitFor()
+}
+
 await test('Public HTTPS stays opt-in alongside HTML and shows its original source after revocation', async () => {
   const google = publicGoogle()
   await using p = await product(google.providers)
@@ -56,10 +64,7 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
     }),
     operationId,
   )
-  await page
-    .getByText(/Öffentliche Website über HTTPS ·/)
-    .first()
-    .waitFor()
+  await checkSource(p)
   await click('Sprache wechseln · EN')
   await click('Audit site over HTTPS')
   assert.ok(!(await dialog.getByRole('checkbox', { name: /I own this site/ }).isChecked()))
@@ -71,11 +76,13 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
   await visible('Approval was revoked.')
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   await dialog.getByText('Close', { exact: true }).click()
+  await page.reload()
   await page
-    .getByText(/Public site over HTTPS/)
-    .first()
+    .getByRole('table', { name: 'Crawl history' })
+    .getByText('Public site over HTTPS', { exact: true })
     .waitFor()
-  await click('Audit HTML export')
+  await click('New crawl')
+  await dialog.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('upload')
   assert.ok(await dialog.locator('input[type=file]').count())
   assert.doesNotMatch(await page.locator('body').innerText(), /private-gsc|fixture-access/)
   p.clean()
@@ -106,10 +113,7 @@ await test('The operator can verify the exact file and audit a site without a Go
   const { operationId } = Accepted.parse(await done.json())
   assert.deepEqual(grant.received, ['/robots.txt', verificationPath])
   await processAudit(worker, samples(undefined, grant.fetch), operationId)
-  await page
-    .getByText(/Öffentliche Website über HTTPS ·/)
-    .first()
-    .waitFor()
+  await checkSource(p)
   await click('Sprache wechseln · EN')
   await click('Audit site over HTTPS')
   await dialog.getByText(/Only a match with the current approval/).waitFor()

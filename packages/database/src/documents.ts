@@ -5,12 +5,14 @@ import {
   Question,
   type VisibilityQuery,
 } from '@crawlfoundry/contracts/visibility'
-import { and, desc, eq, sql, inArray, ne } from 'drizzle-orm'
+import { and, desc, eq, sql, inArray, ne, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   Stored,
   SnapshotInfo,
   Index,
+  KnowledgePage,
+  type KnowledgeSelection,
   documentPage,
   DocumentId,
   type Browse,
@@ -21,7 +23,7 @@ import {
 } from '@crawlfoundry/contracts/documents'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import { documents as d } from './schema.ts'
-import { areaProjection } from './area-measurements.ts'
+import { areaProjection, areaTrends } from './area-measurements.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { supported as visibilityRuns } from './visibility-runs.ts'
@@ -56,15 +58,111 @@ const moduleInfo = sql<unknown>`jsonb_strip_nulls(jsonb_build_object(
   'origin','snapshot','report',jsonb_build_object('type',${d.body}#>'{report,type}')
 )) || jsonb_build_object('market',${d.body}->'market')`
 
+const chamber = sql`CASE WHEN ${d.kind}='profile' THEN 'client' ELSE coalesce(${d.body}->>'chamber','unknown') END`
+const origin = sql`${d.body}->>'origin'`
+const today = sql`to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD')`
+const ready = sql`(${d.kind}='profile' OR (${d.kind}='note' AND ${d.body}->'reviewed'='true'::jsonb
+  AND coalesce(${d.body}->>'validFrom' <= ${today},true)
+  AND coalesce(${d.body}->>'validUntil' >= ${today},true)))`
+
+// Check every reference before returning a body. The caller never receives a
+// partial page, a replacement version or documents outside this website.
+export async function briefing(tx: Tx, s: Scope, selection: KnowledgeSelection) {
+  if (
+    selection.workspaceId !== s.site ||
+    (selection.revision !== undefined && selection.revision !== s.revision)
+  )
+    return
+  const entries = await tx
+    .select({ ...info, body: d.body })
+    .from(d)
+    .innerJoin(
+      sql`jsonb_array_elements(${JSON.stringify(selection.entries)}::jsonb) WITH ORDINALITY AS chosen(item, position)`,
+      sql`${d.id}=(chosen.item->>'id')::uuid AND ${d.kind}=chosen.item->>'kind'
+        AND ${d.version}=(chosen.item->>'version')::bigint AND ${chamber}=chosen.item->>'chamber'`,
+    )
+    .where(and(eq(d.workspaceId, s.site), ready))
+    .orderBy(sql`chosen.position`)
+  if (entries.length !== selection.entries.length) return
+  return KnowledgePage.parse({ workspaceId: s.site, revision: s.revision, entries })
+}
+
+function knowledgeFilter(q: NonNullable<Browse['knowledge']>) {
+  const states = {
+    ready,
+    open: sql`${d.kind}='note' AND ${d.body}->'reviewed'='false'::jsonb`,
+    missing: sql`${d.kind}='note' AND ${origin} IS NULL`,
+    upcoming: sql`${d.body}->>'validFrom' > ${today}`,
+    expired: sql`${d.body}->>'validUntil' < ${today}`,
+  }
+  const category = sql`CASE WHEN ${d.kind}='profile' THEN 'brand' ELSE coalesce(${d.body}->>'category','unknown') END`
+  const contains = (value: SQL) =>
+    sql`strpos(lower(normalize(${value}) COLLATE pg_catalog.pg_unicode_fast),lower(${q.meta?.normalize()}::text COLLATE pg_catalog.pg_unicode_fast))>0`
+  return and(
+    q.state && states[q.state],
+    q.category && eq(category, q.category),
+    q.chamber && eq(chamber, q.chamber),
+    q.origin === undefined ? undefined : sql`${origin} IS NOT DISTINCT FROM ${q.origin}::text`,
+    q.meta
+      ? sql`(${contains(origin)} OR EXISTS (
+      SELECT FROM jsonb_array_elements_text(${d.body}->'tags') AS tag WHERE ${contains(sql`tag`)}
+    ))`
+      : undefined,
+  )
+}
+
+async function sourceGroups(tx: Tx, s: Scope, where: SQL | undefined, page: number, noteTotal: number) {
+  const groups = tx
+    .select({
+      kind: d.kind,
+      chamber: chamber.as('chamber'),
+      origin: origin.as('origin'),
+      total: sql`count(*)::int`.as('total'),
+      ready: sql`(count(*) FILTER (WHERE ${ready}))::int`.as('ready'),
+      updatedAt: sql`max(${d.updatedAt})`.mapWith(Number).as('updated_at'),
+    })
+    .from(d)
+    .where(where)
+    .groupBy(d.kind, chamber, origin)
+    .as('sources')
+  const sources = await tx
+    .select()
+    .from(groups)
+    .orderBy(desc(groups.updatedAt), desc(groups.kind), groups.chamber, groups.origin)
+    .limit(documentPage)
+    .offset((page - 1) * documentPage)
+  const [count] = await tx.select({ n: sql`count(*)::int` }).from(groups)
+  return Index.parse({
+    workspaceId: s.site,
+    revision: s.revision,
+    items: [],
+    sources,
+    total: count?.n,
+    noteTotal,
+  })
+}
+
+function catalogScope(s: Scope, q: Browse) {
+  const search = q.latestPerArea ? sql`(${d.body}->>'phrase')` : d.title
+  const title = q.text
+    ? sql`strpos(lower(${search} COLLATE pg_catalog.pg_unicode_fast),lower(${q.text}::text COLLATE pg_catalog.pg_unicode_fast))>0`
+    : undefined
+  const site = and(eq(d.workspaceId, s.site), title)
+  const all = and(site, eq(d.kind, q.kind))
+  if (!q.knowledge) return { all, matching: all }
+  const kinds = q.knowledge.grouped ? and(site, inArray(d.kind, ['note', 'profile'])) : all
+  return { all, matching: and(kinds, knowledgeFilter(q.knowledge)) }
+}
+
 export async function list(tx: Tx, s: Scope, q: Browse) {
   const report = q.kind === 'domainReport' || q.kind === 'linkReport'
   const marketData = q.kind === 'domainSnapshot' || q.kind === 'marketLinks' || report
   const area = q.kind === 'areaMeasurement'
   const at = sql`(${d.body}->>'observedAt')::bigint`
   const date = sql`${d.body}->>'date'`
-  const where = and(
-    eq(d.workspaceId, s.site),
-    eq(d.kind, q.kind),
+  const catalog = catalogScope(s, q)
+  const filters = and(
+    catalog.matching,
     q.domain ? sql`${d.body}->>'domain'=${q.domain}` : undefined,
     // The link index is global. Any market selects a link module.
     q.market
@@ -88,10 +186,33 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
     q.reportStatus && q.reportStatus !== 'all'
       ? sql`coalesce(${d.body}->>'draft','false')=${q.reportStatus === 'draft' ? 'true' : 'false'}`
       : undefined,
-    q.text
-      ? sql`strpos(lower(${d.title} COLLATE pg_catalog.pg_unicode_fast),lower(${q.text}::text COLLATE pg_catalog.pg_unicode_fast))>0`
-      : undefined,
   )
+  let noteTotal: number | undefined
+  if (q.knowledge) {
+    const [all] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(d)
+      .where(catalog.all)
+    noteTotal = all?.n ?? 0
+    if (q.knowledge.grouped) return sourceGroups(tx, s, filters, q.page, noteTotal)
+  }
+  // Select a representative per comparable series before pagination. Keep
+  // the existing projection and use areaSeries on its id for the full history.
+  const scope = sql`data.area_scope(${d.body})`
+  const where = q.latestPerArea
+    ? and(
+        eq(d.workspaceId, s.site),
+        eq(d.kind, q.kind),
+        inArray(
+          d.id,
+          tx
+            .selectDistinctOn([scope], { id: d.id })
+            .from(d)
+            .where(filters)
+            .orderBy(scope, desc(at), desc(d.updatedAt), d.id),
+        ),
+      )
+    : filters
   const records = await tx
     .select({
       ...info,
@@ -135,9 +256,20 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
       listing.set(id, { ...(author && { author }), ...(released != null && { releasedAt: released }) })
     }
   }
+  const trends =
+    q.areaTrend && records.length
+      ? await areaTrends(
+          tx,
+          s,
+          records.map((r) => r.id),
+          filters,
+          scope,
+          at,
+        )
+      : undefined
   const items = records.map(({ metadata, style, ...item }) =>
     area
-      ? { ...item, area: metadata }
+      ? { ...item, area: metadata, ...(trends && { areaTrend: trends.get(item.id) }) }
       : report
         ? { ...item, ...reportFields.parse(metadata) }
         : marketData
@@ -148,7 +280,12 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
               ? { ...item, note: metadata }
               : item,
   )
-  return Index.parse({ workspaceId: s.site, items, total: count?.n })
+  return Index.parse({
+    workspaceId: s.site,
+    items,
+    total: count?.n,
+    ...(q.knowledge && { revision: s.revision, noteTotal }),
+  })
 }
 export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
   const [row] = await tx

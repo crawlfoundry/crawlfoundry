@@ -17,12 +17,14 @@
     "./run": "./src/run.ts",
     "./mail": "./src/mail.ts",
     "./discovery": "./src/discovery.ts",
-    "./limits": "./src/limits.ts"
+    "./limits": "./src/limits.ts",
+    "./agent": "./src/agent/index.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",
     "@crawlfoundry/core": "workspace:*",
     "@crawlfoundry/database": "workspace:*",
+    "@crawlfoundry/knowledge": "workspace:*",
     "@redis/client": "6.4.0",
     "@rgrove/parse-xml": "5.2.0",
     "zod": "4.6.7"

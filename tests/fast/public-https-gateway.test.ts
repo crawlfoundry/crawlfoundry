@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
 import {
   FetchJob,
@@ -17,6 +14,7 @@ import { checkBrowser, localFetch } from '@crawlfoundry/worker/fetch-client'
 import { publicHttpsGateway, verifyPublicIsolation } from '@crawlfoundry/worker/gateway'
 import { robots } from '@crawlfoundry/worker/robots'
 import { samples } from '@crawlfoundry/worker/sample'
+import { assertGatewayRefused, socket } from './gateway-startup.ts'
 
 // No public traffic. Synthetic DNS and HTTPS only, plus the private worker socket.
 const domain = 'garden.auditfixture'
@@ -44,11 +42,6 @@ const answer = () => Promise.resolve([ip, ipv6])
 const denied = { ok: false, reason: 'denied' }
 const never = () => assert.fail('Unexpected outbound request')
 const noTraffic = { isolated, resolve: never, send: never }
-async function socket() {
-  if (process.platform === 'win32') return '\\\\.\\pipe\\cf-' + randomUUID()
-  await mkdir('.agent-work/staging', { recursive: true })
-  return resolve('.agent-work/staging/' + randomUUID() + '.sock')
-}
 
 await test('only one canonical public HTTPS name and the matching operator network are eligible', () => {
   assert.ok(PublicHttpsOrigin.safeParse(origin).success)
@@ -140,15 +133,7 @@ await test('incomplete or conflicting public settings cannot start or disclose a
     { ...options, HTTPS_PROXY: 'forbidden' },
     { ...options, NODE_TLS_REJECT_UNAUTHORIZED: '0' },
   ]) {
-    const result = spawnSync(process.execPath, ['apps/worker/src/browser.ts'], {
-      env: { ...settings, CF_FETCH_SOCKET: route },
-      windowsHide: true,
-      encoding: 'utf8',
-      timeout: 5000,
-    })
-    assert.equal(result.status, 1)
-    assert.equal(result.stderr.trim(), 'Fetch socket or isolation policy could not start')
-    assert.equal(result.stdout, '')
+    assertGatewayRefused(route, settings)
   }
 })
 

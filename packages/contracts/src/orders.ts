@@ -7,7 +7,18 @@ import { BudgetUsage } from './order-money.ts'
 import { Measurement, OrderState } from './keyword-orders.ts'
 import { DocumentId, SnapshotInfo } from './documents.ts'
 import { MarketReport } from './market-reports.ts'
+import { reasonEnum } from './errors.ts'
 
+// Reasons of a visibility run with their family (visibility_providers.sql).
+export const visibilityFailureFamily = {
+  unavailable: 'transient',
+  invalid: 'internal',
+  interrupted: 'transient',
+  revoked: 'user',
+  unresolved: 'transient',
+} as const
+export const VisibilityFailure = reasonEnum(visibilityFailureFamily)
+export type VisibilityFailure = z.infer<typeof VisibilityFailure>
 export const OrderKind = z.enum([
   'audit',
   ...Measurement.options,
@@ -107,7 +118,7 @@ export const Order = z.discriminatedUnion('kind', [
     .strictObject({
       ...base,
       kind: z.enum(['domainSnapshot', 'marketLinks']),
-      status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved']),
+      status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved', 'cancelled']),
       detail: z.strictObject({
         ...purchase,
         channel: z.literal('market'),
@@ -141,7 +152,7 @@ export const Order = z.discriminatedUnion('kind', [
       answerId: z.uuid().nullable(),
       promptId: z.uuid().nullable(),
       model: z.string().max(100),
-      failure: z.enum(['unavailable', 'invalid', 'interrupted', 'revoked']).nullable(),
+      failure: VisibilityFailure.nullable(),
       finishedAt: instant.nullable(),
       maximumCents: z.literal(0),
       chargedCents: z.literal(0),

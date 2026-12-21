@@ -47,6 +47,87 @@ function Reading({ state, part, range }: { state: SourceState; part: Part | unde
   const comparable = details?.previous && part?.section.metrics?.some((m) => m.previous !== undefined)
   const search = feature === 'googleSearch'
   const first = awaitingTracking(source)
+  function readingDetails(source: NonNullable<SourceState['source']>) {
+    return (
+      <>
+        <div className="feature-row split">
+          <strong>{sourceName(t, source.provider)}</strong>
+          {source.loading && <span className="sub">{t('loading')}</span>}
+        </div>
+        {earlier ? (
+          <p>{t('rpFirstFetch')}</p>
+        ) : source.snapshot && source.fetchedAt ? (
+          <dl className="facts">
+            <dt>{t('rpLastValid')}</dt>
+            <dd>{displayDate(selected?.fetchedAt ?? source.fetchedAt, locale)}</dd>
+            {range.requested && (!part || snapshot?.current.availableFrom) && (
+              <>
+                <dt>{t('rpRequested')}</dt>
+                <dd>{periodLabel(range.requested, locale)}</dd>
+              </>
+            )}
+            {!part && (
+              <>
+                <dt>{t('rpSourcePeriod')}</dt>
+                <dd>{periodLabel(measuredWindow(source.snapshot.current), locale)}</dd>
+              </>
+            )}
+            {part && (
+              <>
+                <dt>{t('rpUsedWindow')}</dt>
+                <dd>{periodLabel(part.period, locale)}</dd>
+                <dt>{t('rpBeforeWindow')}</dt>
+                <dd>
+                  {comparable && details?.previous
+                    ? periodLabel(details.previous, locale)
+                    : t('msNoComparison')}
+                </dd>
+              </>
+            )}
+            {state.canManage &&
+              state.canRefresh &&
+              !source.restored &&
+              state.providers.includes(source.provider) && (
+                <>
+                  <dt>{t('drTitle')}</dt>
+                  <dd>
+                    <Schedule key={source.id} source={source} feature={feature} />
+                  </dd>
+                </>
+              )}
+          </dl>
+        ) : (
+          <p>{t('scWaiting')}</p>
+        )}
+        {part && (
+          <dl className="rp-facts">
+            {part.section.metrics?.map((metric) => (
+              <div key={metric.label}>
+                <dt>{metric.label}</dt>
+                <dd>{metric.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {range.note}
+        {details?.through && part && <p className="sub">{t('rpThrough', { time: details.through })}</p>}
+        {partial && <p>{t('rpPartial')}</p>}
+        {source && first && !source.failure && !source.restored && (
+          <p className="sub">{t(source.receivedAt ? 'rpAwaitFresh' : 'scPending')}</p>
+        )}
+        {source.restored ? (
+          <p>{t('scRestored')}</p>
+        ) : (
+          source.failure && (
+            <p>
+              {t(sourceIssue[source.failure])} {part && t('rpCheckSource')}
+            </p>
+          )
+        )}
+      </>
+    )
+  }
+
   return (
     <Panel
       className="rp-reading"
@@ -68,88 +149,7 @@ function Reading({ state, part, range }: { state: SourceState; part: Part | unde
       }
     >
       <div className="feature-pad stack compact">
-        {!source ? (
-          <p className="sub">{t('rpSampleFree')}</p>
-        ) : (
-          <>
-            <div className="feature-row split">
-              <strong>{sourceName(t, source.provider)}</strong>
-              {source.loading && <span className="sub">{t('loading')}</span>}
-            </div>
-            {earlier ? (
-              <p>{t('rpFirstFetch')}</p>
-            ) : source.snapshot && source.fetchedAt ? (
-              <dl className="facts">
-                <dt>{t('rpLastValid')}</dt>
-                <dd>{displayDate(selected?.fetchedAt ?? source.fetchedAt, locale)}</dd>
-                {range.requested && (!part || snapshot?.current.availableFrom) && (
-                  <>
-                    <dt>{t('rpRequested')}</dt>
-                    <dd>{periodLabel(range.requested, locale)}</dd>
-                  </>
-                )}
-                {!part && (
-                  <>
-                    <dt>{t('rpSourcePeriod')}</dt>
-                    <dd>{periodLabel(measuredWindow(source.snapshot.current), locale)}</dd>
-                  </>
-                )}
-                {part && (
-                  <>
-                    <dt>{t('rpUsedWindow')}</dt>
-                    <dd>{periodLabel(part.period, locale)}</dd>
-                    <dt>{t('rpBeforeWindow')}</dt>
-                    <dd>
-                      {comparable && details?.previous
-                        ? periodLabel(details.previous, locale)
-                        : t('msNoComparison')}
-                    </dd>
-                  </>
-                )}
-                {state.canManage &&
-                  state.canRefresh &&
-                  !source.restored &&
-                  state.providers.includes(source.provider) && (
-                    <>
-                      <dt>{t('drTitle')}</dt>
-                      <dd>
-                        <Schedule key={source.id} source={source} feature={feature} />
-                      </dd>
-                    </>
-                  )}
-              </dl>
-            ) : (
-              <p>{t('scWaiting')}</p>
-            )}
-            {part && (
-              <dl className="rp-facts">
-                {part.section.metrics?.map((metric) => (
-                  <div key={metric.label}>
-                    <dt>{metric.label}</dt>
-                    <dd>{metric.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            {range.note}
-            {details?.through && part && (
-              <p className="sub">{t('rpThrough', { time: details.through })}</p>
-            )}
-            {partial && <p>{t('rpPartial')}</p>}
-            {source && first && !source.failure && !source.restored && (
-              <p className="sub">{t(source.receivedAt ? 'rpAwaitFresh' : 'scPending')}</p>
-            )}
-            {source.restored ? (
-              <p>{t('scRestored')}</p>
-            ) : (
-              source.failure && (
-                <p>
-                  {t(sourceIssue[source.failure])} {part && t('rpCheckSource')}
-                </p>
-              )
-            )}
-          </>
-        )}
+        {!source ? <p className="sub">{t('rpOwnOnly')}</p> : readingDetails(source)}
         <div>
           <Button
             icon={search ? 'search' : 'activity'}

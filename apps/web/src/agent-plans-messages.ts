@@ -1,20 +1,4 @@
 export const agentPlanMessages = {
-  apRules: [
-    'Die Agenten schlagen anhand der gespeicherten Belege den nächsten Schritt vor. Du änderst die Website selbst und gibst jede Nachprüfung einzeln frei.',
-    'Agents use saved evidence to suggest the next step. You make the changes on your site and approve each recheck separately.',
-  ],
-  apSearch: ['Suchanalyse-Agent', 'Search analysis agent'],
-  apAuditRole: [
-    'Vergleicht denselben Befund mit einem neuen Site Audit.',
-    'Compares the original finding with a new site audit.',
-  ],
-  apSearchRole: [
-    'Vergleicht gespeicherte Suchwerte für dieselbe Zielseite und Suchanfrage.',
-    'Compares saved search measurements for the same landing page and query.',
-  ],
-  apSource: ['Gespeicherte Messwerte', 'Saved measurements'],
-  apFee: ['Je Nachprüfung', 'Per recheck'],
-  apUnassigned: ['Nicht zugewiesen', 'Unassigned'],
   apReview: [
     'Prüfe den Vorschlag und entscheide, wer ihn umsetzt.',
     'Review the suggestion and decide who will make the change.',

@@ -18,7 +18,7 @@ import {
   linkQuality,
   profile,
 } from '../../apps/web/src/backlinks-analysis.ts'
-import { sampleLinks } from '../../apps/web/src/backlinks-example.ts'
+import { sampleLinks } from '../backlinks-fixture.ts'
 import {
   linkTarget,
   linksFor,

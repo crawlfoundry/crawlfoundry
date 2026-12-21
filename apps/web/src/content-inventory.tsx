@@ -4,7 +4,21 @@ import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { ruleSeverity } from '@crawlfoundry/contracts/evidence'
 import { UrlKind, UrlOrder } from '@crawlfoundry/contracts/reader'
-import { Badge, Button, DataTable, Dialog, Field, Notice, Panel, Select } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Dialog,
+  EmptyState,
+  Field,
+  GhostTable,
+  Notice,
+  Panel,
+  Select,
+} from '@crawlfoundry/ui'
+import { AuditStart } from './first-audit-crawl.tsx'
+import { useStartState } from './start.tsx'
+import { useCrawlPrice, useLocked } from './empty-state-owner.tsx'
 import { RequestError } from './api.ts'
 import { firstIssue, sitePath } from './content-data.ts'
 import { contentKind, recommendation, type PageSearch } from './content-signals.ts'
@@ -13,75 +27,29 @@ import { usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 
-const examples = [
-  ['/magazin/gravelbike-test-2026/', 'ctGuide', 'ctCurrent', 'teal', 1960, 'ctNov12'],
-  ['/leasing/rechner/', 'ctTool', 'ctCurrent', 'teal', 1310, 'ctNov28'],
-  ['/werkstatt/inspektion/', 'ctService', 'ctFalling', 'red', 540, 'ctAug14'],
-  ['/e-bikes/trekking/', 'ctCategory', 'description_missing', 'amber', 412, 'ctOct2'],
-  ['/leasing/arbeitgeber/', 'ctGuide', 'ctCurrent', 'teal', 190, 'ctNov19'],
-  ['', 'ctGuide', 'ctDraft', 'teal', null, 'ctYesterday'],
-] as const
-
-export function Examples() {
-  const { t, locale, site, openSite } = usePage()
-  const rows = examples.map(([path, kind, status, tone, clicks, date]) => ({
-    path: path || t('ctExampleArticle'),
-    kind: t(kind),
-    status: t(status),
-    tone,
-    clicks: clicks?.toLocaleString(locale) ?? '–',
-    date: t(date),
-  }))
+// Nothing audited yet: the inventory as shape, starting the first crawl in place.
+export function ContentEmpty() {
+  const { t, site } = usePage()
+  const start = useStartState()
+  const lock = useLocked(!site.canStart)
+  const price = useCrawlPrice()
   return (
-    <Panel className="ct-inventory ct-example">
-      <div className="toolbar ct-toolbar">
-        <span className="ct-chip">
-          {t('ctAll')} <span>{rows.length}</span>
-        </span>
-        <span className="sub">{t('ctExample')}</span>
-      </div>
-      <DataTable
-        rows={rows}
-        identify={(row) => row.path}
-        caption={t('ctExample')}
-        empty={null}
-        columns={[
-          { id: 'name', title: t('ctContent'), mobile: true, display: (row) => <bdi>{row.path}</bdi> },
-          {
-            id: 'type',
-            title: t('ctType'),
-            mobile: true,
-            display: (row) => (
-              <>
-                <span className="ct-kind">{row.kind}</span>
-                <details className="ct-example-info">
-                  <summary aria-label={row.kind + ' · ' + row.path}>{row.kind}</summary>
-                  <span>{row.status}</span>
-                  <span>
-                    {t('ctClicks')} · {row.clicks}
-                  </span>
-                  <span>{row.date}</span>
-                </details>
-              </>
-            ),
-          },
-          {
-            id: 'state',
-            title: t('ctStatus'),
-            display: (row) => <Badge tone={row.tone}>{row.status}</Badge>,
-          },
-          { id: 'clicks', title: t('ctClicks'), display: (row) => row.clicks },
-          { id: 'date', title: t('ctChanged'), numeric: true, display: (row) => row.date },
-        ]}
-      />
-      <footer className="ct-empty">
-        <span className="ct-empty-copy">{t('ctEmptyNote', { domain: site.domain })}</span>
-        <span className="ct-short-copy">{t('ctEmpty')}</span>
-        <Button variant="link" onClick={() => openSite(site, '/audit')}>
-          {t('goAudit')}
-        </Button>
-      </footer>
-    </Panel>
+    <EmptyState
+      state={site.canStart ? 'start' : 'locked'}
+      height={440}
+      backdrop={
+        <GhostTable
+          label={t('ctTitle')}
+          columns={[t('ctContent'), t('ctType'), t('ctStatus'), t('ctClicks'), t('ctChanged')]}
+          rows={9}
+          marks
+        />
+      }
+      title={t('ctEmpty')}
+      ask={lock.ask}
+      action={site.canStart ? <AuditStart state={start} /> : undefined}
+      fine={site.canStart ? price : undefined}
+    />
   )
 }
 

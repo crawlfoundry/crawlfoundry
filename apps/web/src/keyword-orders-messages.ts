@@ -176,6 +176,9 @@ export const keywordOrderMessages = {
   koBlocked: ['Gesperrt', 'Blocked'],
   koFailed: ['Fehlgeschlagen', 'Failed'],
   koUnresolved: ['Klärung nötig', 'Needs review'],
+  koCancelled: ['Abgebrochen', 'Cancelled'],
+  koChargedAmount: ['Berechnet: {amount}', 'Charged: {amount}'],
+  koNothingCharged: ['Nichts berechnet', 'Nothing charged'],
   koAwait: [
     'Der Auftrag wird geprüft. Starte keinen weiteren Abruf für dieselben Keywords.',
     'The request is being checked. Avoid requesting the same keywords again.',

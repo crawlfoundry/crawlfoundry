@@ -1,0 +1,863 @@
+/* Bars with a label below each, used by the keyword detail charts. */
+.tone-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  height: 176px;
+  padding: 4px 18px 14px;
+}
+.tone-bar {
+  position: relative;
+  display: grid;
+  grid-template-rows: 18px minmax(0, 1fr) 20px;
+  min-width: 0;
+  border-radius: 6px;
+  outline-offset: 2px;
+}
+.tone-bar-value {
+  visibility: hidden;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tone-bar-track {
+  display: flex;
+  align-items: flex-end;
+}
+.tone-bar-track i {
+  width: 100%;
+  border-radius: 5px 5px 2px 2px;
+  background: color-mix(in srgb, var(--viz-info) 28%, transparent);
+  transition: background 0.15s;
+}
+.tone-bar:hover .tone-bar-track i,
+.tone-bar:focus-visible .tone-bar-track i {
+  background: color-mix(in srgb, var(--viz-info) 55%, transparent);
+}
+.tone-bar.on .tone-bar-track i {
+  background: var(--viz-info);
+}
+.tone-bar.own .tone-bar-track i {
+  background: var(--viz-source-rankings);
+}
+/* The value above a marked or hovered bar, the full reading in a tooltip. */
+.tone-bar.on .tone-bar-value,
+.tone-bar.own .tone-bar-value,
+.tone-bar:hover .tone-bar-value,
+.tone-bar:focus-visible .tone-bar-value {
+  visibility: visible;
+}
+.tone-bars:has(.tone-bar:hover, .tone-bar:focus-visible)
+  .tone-bar:not(:hover, :focus-visible)
+  .tone-bar-value {
+  visibility: hidden;
+}
+.tone-bar-tip {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: 16rem;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  pointer-events: none;
+  display: none;
+}
+.tone-bar:first-child .tone-bar-tip {
+  left: 0;
+  translate: 0 0;
+}
+.tone-bar:last-child .tone-bar-tip {
+  left: auto;
+  right: 0;
+  translate: 0 0;
+}
+.tone-bar:hover .tone-bar-tip,
+.tone-bar:focus-visible .tone-bar-tip {
+  display: block;
+}
+.tone-bar-label {
+  align-self: end;
+  color: var(--sub);
+  font-size: 0.8rem;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Keyword detail */
+.kp .page-head h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kp-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kp-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.kp-card.panel {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 8px;
+  padding: 16px 18px;
+  min-width: 0;
+}
+.kp-label {
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+/* A card with a course: figures left, the chart in the right half. */
+.kp-card.panel.charted {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  column-gap: 14px;
+}
+.kp-card.charted > .kp-label {
+  grid-column: 1 / -1;
+}
+.kp-card.charted > .kp-value,
+.kp-card.charted > .kp-foot {
+  grid-column: 1;
+}
+.kp-card-chart {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  align-self: end;
+  min-width: 0;
+}
+.kp-foot .sub {
+  white-space: nowrap;
+}
+.kp-card-chart .daily-plot {
+  display: block;
+  padding: 0;
+}
+.kp-card-chart .daily-scale {
+  display: none;
+}
+.kp-card-chart .daily-marks {
+  margin-top: 4px;
+  font-size: 0.72rem;
+}
+.kp-card-chart .daily-marks > span:not(:first-child):not(:last-child) {
+  display: none;
+}
+.kp-card-chart .daily-frame {
+  position: relative;
+}
+.kp-card-chart .monitor-tooltip {
+  z-index: 4;
+  width: max-content;
+  white-space: nowrap;
+}
+.kp-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.kp-value > strong {
+  font-size: 2rem;
+  font-weight: 650;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.kp-value > strong small {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--sub);
+}
+.kp-value .kt-spark {
+  width: 96px;
+  height: 32px;
+}
+.kp-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  min-width: 0;
+  font-size: 0.86rem;
+}
+.kp-foot .url-link {
+  min-width: 0;
+  overflow: hidden;
+}
+.kp-foot .tone-meter {
+  flex: 1;
+  max-width: 7rem;
+  height: 5px;
+}
+.kp-meter.easy {
+  color: var(--viz-good-text);
+}
+.kp-meter.mid {
+  color: var(--viz-warn-text);
+}
+.kp-meter.hard {
+  color: var(--viz-bad-text);
+}
+.kp-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.kp-chip.easy {
+  background: var(--viz-good-soft);
+  color: var(--viz-good-text);
+}
+.kp-chip.mid {
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
+}
+.kp-chip.hard {
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
+}
+.kp-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: stretch;
+}
+.kp-chart.panel,
+.kp-results.panel,
+.kp-history.panel,
+.kp-related.panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  min-width: 0;
+}
+.kp-chart-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.kp-chart-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 620;
+}
+.kp-chart-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.kp-chart .tone-bars {
+  flex: 1;
+  min-height: 176px;
+  height: auto;
+  margin-top: 10px;
+}
+.kp-none {
+  margin: 0;
+  padding: 28px 18px;
+  color: var(--sub);
+  font-size: 1.6rem;
+  text-align: center;
+}
+.kp-results .kl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.86rem;
+}
+.kp-table table {
+  table-layout: auto;
+}
+.kp-table :is(th, td):is(:first-child, :last-child) {
+  width: auto;
+}
+.kp-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kp-table tr.own td {
+  background: var(--viz-info-soft);
+}
+.kp-hit {
+  display: grid;
+  gap: 2px;
+  min-width: 14rem;
+}
+.kp-hit b {
+  font-weight: 560;
+}
+.kp-hit-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.86rem;
+}
+.kp-host {
+  white-space: nowrap;
+}
+.kp-pager {
+  margin-top: auto;
+  padding: 6px 14px;
+  border-top: 1px solid var(--line);
+}
+.kp-measure {
+  display: grid;
+  gap: 12px;
+}
+.kp-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+.kp-facts dt {
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+.kp-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.kp-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kp-chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+.kp-chips .btn {
+  min-height: 26px;
+  height: 26px;
+  width: 26px;
+}
+
+/* Search results as Google shows them, in a browser frame. */
+.kp-google {
+  margin: 14px 18px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface);
+}
+.kp-google-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--inset);
+  border-bottom: 1px solid var(--line);
+}
+.kp-google-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+.kp-google-dots i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--line);
+}
+.kp-google-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--sub);
+  font-size: 0.84rem;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kp-google-url svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.kp-google-page {
+  padding: 18px 24px 22px;
+}
+.kp-google-head {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.kp-google-logo {
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.kp-google-logo i {
+  font-style: normal;
+}
+.kp-google-logo i:nth-child(1),
+.kp-google-logo i:nth-child(4) {
+  color: #4285f4;
+}
+.kp-google-logo i:nth-child(2),
+.kp-google-logo i:nth-child(6) {
+  color: #ea4335;
+}
+.kp-google-logo i:nth-child(3) {
+  color: #fbbc05;
+}
+.kp-google-logo i:nth-child(5) {
+  color: #34a853;
+}
+.kp-google-query {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 1;
+  max-width: 40rem;
+  padding: 9px 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: 0 1px 6px rgb(32 33 36 / 12%);
+}
+.kp-google-query svg {
+  width: 16px;
+  height: 16px;
+  color: var(--sub);
+}
+.kp-google-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-width: none;
+}
+.kp-google-results li {
+  display: grid;
+  padding: 14px 12px;
+  border-radius: var(--control);
+  grid-template-columns: minmax(0, 650px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+.kp-google-results li.own {
+  background: var(--viz-info-soft);
+}
+.kp-google-site {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.kp-google-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex: none;
+}
+.kp-google-host {
+  display: grid;
+  min-width: 0;
+  font-size: 0.86rem;
+  line-height: 1.3;
+}
+.kp-google-host > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kp-google-rank {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.kp-google-title {
+  color: #1a0dab;
+  font-size: 1.15rem;
+  line-height: 1.35;
+  text-decoration: none;
+}
+:root[data-theme='dark'] .kp-google-title {
+  color: #8ab4f8;
+}
+.kp-google-title:hover {
+  text-decoration: underline;
+}
+.kp-google-figures {
+  font-size: 0.84rem;
+}
+@media (max-width: 1180px) {
+  .kp-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .kp-cards,
+  .kp-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kp-google-page {
+    padding: 14px;
+  }
+  .kp-google-head {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .tone-bars {
+    gap: 3px;
+    padding-inline: 10px;
+  }
+  .tone-bar-label {
+    font-size: 0.7rem;
+  }
+}
+.kp-table {
+  overflow-x: auto;
+}
+.kp-related td:first-child,
+.kp-related th:first-child {
+  min-width: 9rem;
+}
+.kp-related td:first-child .btn {
+  white-space: normal;
+  text-align: left;
+}
+
+/* The rail never scrolls sideways: names end with an ellipsis, counts stay. */
+.kr-scroll {
+  overflow-x: hidden;
+}
+.kr-scroll > *,
+.kr ul,
+.kr-item,
+.kr-item > .btn {
+  min-width: 0;
+  max-width: 100%;
+}
+.kr-item .kr-count,
+.kr-item .kr-icon,
+.kr-item .kr-add {
+  flex: none;
+}
+
+/* Price shown next to the data purchase, before any click. */
+.kl-priced {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.kl-price {
+  color: var(--sub);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kp-card .kl-priced {
+  flex-wrap: wrap;
+}
+
+/* SERP features as chips in the results head. */
+.kp-measured {
+  white-space: nowrap;
+}
+.kp-features {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kp-feature {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.kp-feature i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--viz-serp);
+}
+.kp-feature.own {
+  border-color: color-mix(in srgb, var(--viz-info) 40%, transparent);
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
+}
+.kp-feature.own i {
+  background: var(--viz-info);
+}
+.kp-feature.other i {
+  background: var(--sub);
+}
+
+/* Google view over the full width: hits left, competitor figures right. */
+.kp-google-sum {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  justify-content: start;
+  gap: 8px 36px;
+  margin: 0;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.kp-google-sum dt {
+  color: var(--sub);
+  font-size: 0.8rem;
+}
+.kp-google-sum dd {
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+}
+.kp-google-hit {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.kp-google-side {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-width: 26rem;
+  justify-self: end;
+  width: 100%;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kp-google-side dt {
+  color: var(--sub);
+  font-size: 0.74rem;
+}
+.kp-google-side dd {
+  margin: 0;
+  font-weight: 600;
+}
+.kp-google-text {
+  margin: 0;
+  color: var(--sub);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kp-google-results li.own .kp-google-side {
+  border-color: color-mix(in srgb, var(--viz-info) 40%, transparent);
+}
+@media (max-width: 1100px) {
+  .kp-google-results li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .kp-google-sum {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* History: source as a symbol, target page shortened. */
+.kp-source-col {
+  width: 2.5rem;
+  text-align: center;
+}
+.kp-source svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.kp-path-cell {
+  max-width: 0;
+  width: 40%;
+}
+.kp-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+.kp-history .kp-table {
+  overflow-x: visible;
+}
+.kp-history td,
+.kp-history th {
+  padding-inline: 10px;
+}
+
+/* The matrix never grows past its card. */
+.km {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.km-quads {
+  min-width: 0;
+  padding-right: 18px;
+}
+
+/* Result titles keep a readable width; narrow screens scroll the table. */
+.kp-hit-url .url-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Points of a table course: the value of each month on hover. */
+.kt-spark-point rect {
+  fill: transparent;
+}
+.kt-spark-point circle {
+  fill: currentColor;
+  opacity: 0;
+}
+.kt-spark-point:hover circle {
+  opacity: 1;
+}
+
+/* Table head: one size and weight for every title, a gap before the sort mark. */
+.kt thead tr:first-child th,
+.kt thead tr:first-child th .btn.ghost {
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.kt thead .kt-phrase > .btn.ghost.kt-sort {
+  display: inline-flex;
+  gap: 6px;
+  color: var(--sub);
+}
+.kt thead .kt-phrase > .btn.ghost.kt-sort.active {
+  color: var(--fg);
+}
+.kt .btn.ghost.kt-sort {
+  gap: 6px;
+}
+
+/* Matrix: grid lines on the volume ticks, the lane of keywords without
+   difficulty as hollow points, the enrich action at the end of the head, rows
+   behind the hovered point lit in the table. */
+.km-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.km-lane {
+  fill: var(--inset);
+  stroke: var(--line);
+  stroke-dasharray: 3 3;
+}
+.km-dot.hollow {
+  fill: var(--surface);
+  fill-opacity: 1;
+  stroke: var(--sub);
+  stroke-width: 1.5;
+}
+.km-dot.hollow.on,
+.km-dot.hollow:hover {
+  stroke: var(--fg);
+}
+.km-enrich {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.km-legend {
+  padding: 0 14px 6px;
+  font-size: 0.8rem;
+}
+.kt tbody tr.lit :is(td, th) {
+  background: color-mix(in srgb, var(--viz-info) 14%, transparent);
+}
+
+/* Board columns of the website: the head is the drag handle, a narrow slot at
+   the end adds a column. */
+.kb-board > .kb-column {
+  flex: 1 1 11rem;
+  min-width: 11rem;
+}
+.kb-board > .kb-add-slot {
+  flex: none;
+  display: flex;
+  width: 2.6rem;
+}
+.kb-add-slot .btn.ghost.kb-add {
+  width: 100%;
+  height: auto;
+  align-items: flex-start;
+  padding-top: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--control);
+  color: var(--sub);
+}
+.kb-add-slot .btn.ghost.kb-add:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+.kb-column-head.movable {
+  cursor: grab;
+}
+.kb-column-head .btn.ghost.kb-edit {
+  min-height: 0;
+  height: 22px;
+  width: 22px;
+  padding: 0;
+  opacity: 0.45;
+}
+.kb-column-head .btn.ghost.kb-edit svg {
+  width: 14px;
+  height: 14px;
+}
+.kb-column:hover .btn.ghost.kb-edit,
+.kb-column-head .btn.ghost.kb-edit:focus-visible {
+  opacity: 1;
+}

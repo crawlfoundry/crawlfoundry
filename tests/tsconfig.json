@@ -19,6 +19,9 @@
       "path": "../apps/server"
     },
     {
+      "path": "../apps/external-agent"
+    },
+    {
       "path": "../apps/worker"
     },
     {

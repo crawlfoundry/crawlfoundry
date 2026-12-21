@@ -3,6 +3,10 @@ import { BudgetUsage, DecimalAmount as usd } from './order-money.ts'
 import { DocumentId, SnapshotInfo } from './documents.ts'
 import { MarketReport, reportFits } from './market-reports.ts'
 
+// Price lists opt in so older strict response readers retain their original shape.
+export const marketPreviewHeader = 'X-Crawl-Preview'
+export const MarketPreviewId = z.string().regex(/^[a-f0-9]{64}$/)
+
 export const MarketPricing = z.strictObject({
   baseUsd: usd,
   rowUsd: usd,
@@ -35,6 +39,7 @@ export const MarketQuote = z
     expiresAt: z.int().positive(),
     rows: z.int().min(1).max(2000),
     pricing: MarketPricing.optional(),
+    matchesPreview: z.boolean().optional(),
     availableCents: z.int().nonnegative(),
     documentId: DocumentId.nullable(),
     pending: z.boolean(),
@@ -56,7 +61,7 @@ export const MarketOrder = z
   .strictObject({
     id: key.id,
     ...context,
-    state: z.enum(['queued', 'checking', 'failed', 'complete', 'unresolved']),
+    state: z.enum(['queued', 'checking', 'failed', 'complete', 'unresolved', 'cancelled']),
     maximumCents: key.maximumCents.positive(),
     chargedCents: key.maximumCents.nullable(),
     externalUsd: usd.optional(),
@@ -66,6 +71,8 @@ export const MarketOrder = z
     documentId: DocumentId.nullable(),
     acceptedAt: z.int().positive(),
     report: MarketReport.optional(),
+    // True while the request has not gone to the supplier and this person may stop it.
+    canCancel: z.boolean().optional(),
   })
   .refine(
     (o) =>

@@ -12,7 +12,12 @@ import {
   opportunity,
   questionOf,
 } from '../../packages/core/src/keyword-discovery-text.ts'
-import { body, maximumUsd, read } from '../../packages/core/src/providers/dataforseo-discovery.ts'
+import {
+  body,
+  discoveryOrder,
+  maximumUsd,
+  read,
+} from '../../packages/core/src/providers/dataforseo-discovery.ts'
 import {
   askFanout,
   fanoutModels,
@@ -156,16 +161,41 @@ await test('DataForSEO discovery requests are exact single tasks with a binding 
 })
 
 // Recorded response shapes (DataForSEO Labs live endpoints, trimmed).
+const relatedOrder = discoveryOrder(
+  { product: 'relatedKeywords', keyword: 'kaffee', limit: 10 },
+  market,
+  'de',
+  randomUUID(),
+)
+const rankedOrder = discoveryOrder(
+  { product: 'domainSnapshot', domain: 'rival.de', limit: 10 },
+  market,
+  'de',
+  randomUUID(),
+)
 const related = {
   status_code: 20000,
+  tasks_count: 1,
+  tasks_error: 0,
+  cost: 0.0103,
   tasks: [
     {
+      id: '08221812-1535-0387-0000-53d53d3e60c5',
+      data: {
+        api: 'dataforseo_labs',
+        function: 'related_keywords',
+        se_type: 'google',
+        ...relatedOrder.sent,
+      },
+      path: ['v3', 'dataforseo_labs', 'google', 'related_keywords', 'live'],
+      result_count: 1,
       status_code: 20000,
       cost: 0.0103,
       result: [
         {
           location_code: 2276,
           language_code: 'de',
+          items_count: 1,
           items: [
             {
               keyword_data: {
@@ -189,14 +219,27 @@ const related = {
 }
 const ranked = {
   status_code: 20000,
+  tasks_count: 1,
+  tasks_error: 0,
+  cost: 0.0102,
   tasks: [
     {
+      id: randomUUID(),
+      data: {
+        api: 'dataforseo_labs',
+        function: 'ranked_keywords',
+        se_type: 'google',
+        ...rankedOrder.sent,
+      },
+      path: ['v3', 'dataforseo_labs', 'google', 'ranked_keywords', 'live'],
+      result_count: 1,
       status_code: 20000,
       cost: 0.0102,
       result: [
         {
           location_code: 2276,
           language_code: 'de',
+          items_count: 1,
           items: [
             {
               keyword_data: { keyword: 'siebträger kaufen', keyword_info: { search_volume: 880 } },
@@ -209,16 +252,21 @@ const ranked = {
   ],
 }
 await test('DataForSEO discovery replies keep the exact cost and reject other markets', () => {
-  const a = read(JSON.stringify(related), market, 'de')
+  const a = read(JSON.stringify(related), relatedOrder)
   assert.equal(a.ok, true)
   assert.equal(a.costUsd, '0.0103')
   assert.equal(a.ok && a.rows[0]?.phrase, 'kaffeemaschine entkalken')
   assert.equal(a.ok && a.rows[0]?.stats?.volume, 12100)
-  const b = read(JSON.stringify(ranked), market, 'de')
+  const b = read(JSON.stringify(ranked), rankedOrder)
   assert.equal(b.ok && b.rows[0]?.rank, 4)
-  const foreign = read(JSON.stringify(related), { market: 'US' }, 'de')
-  assert.deepEqual(foreign, { ok: false, costUsd: '0.0103' })
-  assert.deepEqual(read('{"status_code":40100,"tasks":[]}', market, 'de'), { ok: false, costUsd: null })
+  const foreign = read(
+    JSON.stringify(related),
+    discoveryOrder(relatedOrder.request, { market: 'US' }, 'de', relatedOrder.tag),
+  )
+  assert.equal(foreign.ok, false)
+  assert.equal(foreign.costUsd, null)
+  assert.equal(foreign.receipt?.usd, null)
+  assert.deepEqual(read('{"status_code":40100,"tasks":[]}', relatedOrder), { ok: false, costUsd: null })
 })
 
 const profile = (kinds: ('openai' | 'gemini' | 'openrouter' | 'perplexity')[]): InstallationProfile => ({
@@ -227,13 +275,14 @@ const profile = (kinds: ('openai' | 'gemini' | 'openrouter' | 'perplexity')[]): 
       kind,
       {
         apiKey: 'secret-key-' + kind + '-1234567890',
+        grantId: '79f44970-4698-4f11-845f-b46640d0e8ba',
         version: 3,
         settings: {
           models:
             kind === 'openai'
               ? ['gpt-6-luna']
               : kind === 'gemini'
-                ? ['gemini-3.8-flash']
+                ? ['gemini-2.5-flash-lite']
                 : kind === 'perplexity'
                   ? ['perplexity/sonar']
                   : ['google/gemini-3.8-flash'],
@@ -248,16 +297,56 @@ const meter = () => {
   const calls: string[] = []
   return {
     calls,
+    current: () => Promise.resolve(true),
     reserve: (kind: string, _ref: string, max: number) => {
       calls.push(`reserve ${kind} ${max}`)
       return Promise.resolve('ok' as const)
     },
     settle: (_ref: string, cost: number) => {
       calls.push(`settle ${cost}`)
-      return Promise.resolve()
+      return Promise.resolve(true)
     },
   }
 }
+await test('fanout requires a fresh, enforceable search ceiling before reservation', async () => {
+  const active = profile(['openai', 'gemini', 'perplexity'])
+  const m = meter()
+  const question = {
+    text: 'Welche Sorten gibt es?',
+    seed: 'kaffee',
+    language: 'de' as const,
+    market: 'DE' as const,
+  }
+  assert.equal(fanoutTarget(active, 'gemini', 'gemini-3.8-flash'), null)
+  assert.equal(fanoutTarget(active, 'perplexity', 'perplexity/sonar'), null)
+  assert.equal(fanoutTarget(active, 'openai', 'gpt-unlisted'), null)
+  const selected = fanoutTarget(active, 'gemini', 'gemini-2.5-flash-lite')
+  assert.ok(selected)
+  assert.equal(selected.maximumCents, 13)
+  const changed = profile(['gemini'])
+  changed.ai.gemini!.settings.eurPerUsd = '0.92001'
+  const revised = fanoutTarget(changed, 'gemini', selected.model)
+  assert.ok(revised)
+  assert.equal(revised.maximumCents, selected.maximumCents)
+  assert.notEqual(revised.tariff, selected.tariff)
+  for (const target of [
+    { ...selected, maximumCents: 1 },
+    { ...selected, maximumCents: selected.maximumCents + 1 },
+    revised,
+  ]) {
+    const outcome = await askFanout(
+      active,
+      m,
+      target,
+      question,
+      randomUUID(),
+      () => assert.fail('stale preview cannot authorize'),
+      () => assert.fail('stale preview cannot send'),
+    )
+    assert.deepEqual(outcome, { state: 'failed', queries: [], costCents: 0, parts: [] })
+  }
+  assert.deepEqual(m.calls, [])
+})
 await test('fanout harvests the searches a model reports and marks named searches as stated', async () => {
   // Exactly one ChatGPT and one Gemini standard model, over OpenRouter only.
   const standard = fanoutModels(profile(['openai', 'gemini', 'openrouter']))
@@ -272,7 +361,11 @@ await test('fanout harvests the searches a model reports and marks named searche
   assert.ok(standard.every((m) => m.maximumCents > 0))
   const all = (['openai', 'gemini', 'openrouter'] as const).flatMap((p) => {
     const model =
-      p === 'openai' ? 'gpt-6-luna' : p === 'gemini' ? 'gemini-3.8-flash' : 'google/gemini-3.8-flash'
+      p === 'openai'
+        ? 'gpt-6-luna'
+        : p === 'gemini'
+          ? 'gemini-2.5-flash-lite'
+          : 'google/gemini-3.8-flash'
     return fanoutTarget(profile([p]), p, model) ?? []
   })
   assert.equal(all.length, 3)
@@ -351,7 +444,7 @@ await test('fanout harvests the searches a model reports and marks named searche
               },
             },
           ],
-          usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.0004 },
+          usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.0004, is_byok: false },
         }),
       )
     },
@@ -375,6 +468,79 @@ await test('fanout refuses models outside the allowed list without a reservation
   )
   assert.equal(result.state, 'failed')
   assert.deepEqual(m.calls, [])
+})
+
+await test('direct fanout rechecks its payer after intent and leaves unknown bills open', async () => {
+  const active = profile(['gemini'])
+  const selected = fanoutTarget(active, 'gemini', 'gemini-2.5-flash-lite')
+  assert.ok(selected)
+  const question = {
+    text: 'Welche Sorten gibt es?',
+    seed: 'kaffee',
+    language: 'de' as const,
+    market: 'DE' as const,
+  }
+  for (const mode of ['revoked', 'missing', 'lost', 'unsettled', 'delivered']) {
+    const calls: string[] = []
+    const result = await askFanout(
+      active,
+      {
+        reserve() {
+          calls.push('reserve')
+          return Promise.resolve('ok')
+        },
+        current() {
+          calls.push('current')
+          return Promise.resolve(mode !== 'revoked')
+        },
+        settle(_ref, cost) {
+          calls.push('settle ' + cost)
+          return Promise.resolve(mode !== 'unsettled')
+        },
+      },
+      selected,
+      question,
+      randomUUID(),
+      () => {
+        calls.push('intent')
+        return Promise.resolve(true)
+      },
+      () => {
+        calls.push('send')
+        if (mode === 'lost') return Promise.reject(new Error('connection lost'))
+        return Promise.resolve(
+          JSON.stringify({
+            responseId: 'gem_fanout',
+            modelVersion: selected.model,
+            candidates: [
+              {
+                content: { parts: [{ text: 'Arabica' }] },
+                groundingMetadata: { webSearchQueries: ['kaffee sorten'] },
+              },
+            ],
+            usageMetadata:
+              mode === 'missing' ? undefined : { promptTokenCount: 200, candidatesTokenCount: 100 },
+          }),
+        )
+      },
+    )
+    assert.deepEqual(calls.slice(0, 3), ['reserve', 'intent', 'current'])
+    assert.equal(result.state, mode === 'delivered' ? 'ok' : 'failed')
+    if (mode === 'revoked') {
+      assert.deepEqual(calls.slice(3), ['settle 0'])
+      assert.equal(result.parts[0]?.costEur, '0')
+    } else {
+      assert.deepEqual(
+        calls.slice(3),
+        mode === 'lost' || mode === 'missing' ? ['send'] : ['send', 'settle 4'],
+      )
+      assert.equal(result.parts[0]?.costEur, mode === 'delivered' ? '0.0322552' : null)
+      if (mode !== 'lost') {
+        assert.ok(result.parts[0]?.receipt?.hash)
+        assert.equal(result.parts[0]?.receipt?.usd, null)
+      }
+    }
+  }
 })
 
 await test('web suggestions for discovery send one phrase with market and language and validate the echo', async () => {

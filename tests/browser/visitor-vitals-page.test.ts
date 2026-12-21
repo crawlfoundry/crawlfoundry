@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import type { Page } from 'playwright'
 import {
   ConnectResult,
   SourceState,
@@ -15,6 +16,12 @@ import { accessibility, verifyLayout } from './checks.ts'
 const label = 'Website oder Seite auswählen'
 const fetchPage = 'Seitenwerte abrufen'
 const back = 'Zur Website-Ansicht'
+
+async function openConnected(page: Page, url: string) {
+  // Read the revision from the API setup before navigating within the same document.
+  await page.reload()
+  await page.goto(url)
+}
 
 async function connect(site: Awaited<ReturnType<typeof product>>['site']) {
   const owner = await featureClient(site, 'owner')
@@ -60,7 +67,7 @@ await test('the user explicitly requests one measured path, can inspect its metr
     if (req.url() === base + 'vitals') requests.push(VitalPageQuery.parse(req.postDataJSON()))
   })
   const before = calls.length
-  await page.goto(url)
+  await openConnected(page, url)
   const select = page.getByRole('combobox', { name: label })
   const summary = page.locator('.vv-summary')
   const detail = page.locator('.vv-detail')
@@ -144,7 +151,7 @@ await test('the path selector follows source scope, exact snapshot rows, restora
     if (mode === 'restored') source.restored = true
     await route.fulfill({ response, json: result })
   })
-  await page.goto(url)
+  await openConnected(page, url)
   await summary.waitFor()
   assert.deepEqual(await select.locator('option').allInnerTexts(), [
     'Gesamte Website',
@@ -195,7 +202,7 @@ await test('a busy source is explained, and late responses cannot replace anothe
   })
   const { site, page, click, visible } = p
   const { url, owner, base, pageQuery } = await connect(site)
-  await page.goto(url)
+  await openConnected(page, url)
   await page.getByRole('combobox', { name: label }).selectOption('/see')
   const delayed = owner.call('sources/vitals', pageQuery)
   try {

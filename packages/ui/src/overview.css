@@ -326,12 +326,6 @@
   gap: var(--space);
   align-items: stretch;
 }
-.mv-grid.gd-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-}
-.mv-grid.gi-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
-}
 .mv-grid > .panel,
 .mv-card.panel {
   display: flex;
@@ -340,17 +334,17 @@
   margin: 0;
 }
 .mv-card.panel > .panel-title {
-  flex-wrap: nowrap;
   min-height: 52px;
   padding-block: 9px;
 }
 .mv-card.panel > .panel-title h2 {
   white-space: nowrap;
 }
+/* The choice of a card never breaks into two lines: when the card is too
+   narrow it moves below the title as one row. */
 .mv-card .segment {
-  min-width: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  flex-wrap: nowrap;
+  margin-left: auto;
 }
 .mv-stack {
   display: flex;
@@ -426,9 +420,9 @@
 .mv-list {
   width: 100%;
   border-collapse: collapse;
-  table-layout: auto;
   font-size: 0.93rem;
   font-variant-numeric: tabular-nums;
+  table-layout: fixed;
 }
 .mv-list caption:not(.sr) {
   padding: 12px var(--pad) 4px;
@@ -463,8 +457,6 @@
   padding-inline-end: var(--pad);
 }
 .mv-list tbody th {
-  width: 100%;
-  max-width: 0;
   overflow: hidden;
   text-align: start;
   text-overflow: ellipsis;
@@ -579,16 +571,10 @@
   align-items: center;
   gap: 8px 10px;
 }
-.mv-list {
-  table-layout: fixed;
-}
 .mv-list :is(td, thead th) {
   width: 4.4rem;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.mv-list :is(td, thead th).wide {
-  width: 8.2rem;
 }
 .mv-list thead th:first-child,
 .mv-list tbody th {
@@ -617,11 +603,6 @@
 .gi-grid .gi-maps :is(th, .badge) {
   white-space: nowrap;
 }
-@media (min-width: 75rem) {
-  .mv-grid.gi-grid {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  }
-}
 .btn.ghost.gp-open {
   flex: none;
   width: 26px;
@@ -631,10 +612,6 @@
 }
 .btn.ghost.gp-open:hover {
   color: var(--fg);
-}
-/* Search dimensions sit two by two: a third column would squeeze the names away. */
-.mv-grid.gd-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
 }
 .mv-list :is(td, thead th).wide {
   width: 7rem;
@@ -686,7 +663,6 @@ div.gi-check > .feature-row {
   overflow: visible;
 }
 .gd-list.mv-list tbody th {
-  width: auto;
   max-width: 0;
 }
 .gd-card .mv-bar-track {
@@ -709,14 +685,10 @@ div.gi-check > .feature-row {
 .source-setup.panel {
   margin: 0;
 }
-/* Index check and sitemaps share a row only where both heads fit on one line. */
+/* Index check and sitemaps stack: side by side a site with one sitemap left
+   half a card empty. */
 .mv-grid.gi-grid {
   grid-template-columns: minmax(0, 1fr);
-}
-@media (min-width: 75rem) {
-  .mv-grid.gi-grid {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  }
 }
 @media (min-width: 44rem) {
   .gi-grid .gi-maps > .panel-title,

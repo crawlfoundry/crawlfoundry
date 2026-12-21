@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { Icon } from './index.tsx'
+import { Icon } from './primitives.tsx'
 
 // A search field with a list of suggestions below it (ARIA combobox). Arrow keys
 // move through the list, Enter takes the highlighted one, Escape closes it. Enter

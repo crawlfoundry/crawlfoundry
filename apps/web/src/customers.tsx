@@ -2,13 +2,23 @@ import { SpanPicker } from './period-header.tsx'
 import { periodStep } from './period.ts'
 import { OrganizationAudits } from './organization-audits.tsx'
 import { useState } from 'react'
-import { Button, Field, PageHeader, Icon, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import {
+  Button,
+  EmptyState,
+  Field,
+  GhostTable,
+  PageHeader,
+  Icon,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+} from '@crawlfoundry/ui'
 import { canWork } from '@crawlfoundry/contracts/organization'
 import type { OrganizationPage } from './organization-context.ts'
 import type { Search } from './context.ts'
 import { useEditor } from './customers-dialog.tsx'
 import { customerLabels, groups, indicator, matches, siteRows, websites } from './customers-data.ts'
-import { Example } from './customers-example.tsx'
 import { useDashboardPeriods } from './dashboard-periods.tsx'
 import { openJobs, SiteButton, SiteOverview, Views } from './customers-sites.tsx'
 
@@ -77,12 +87,15 @@ export function Customers(page: OrganizationPage) {
     selected,
     query,
   )
+  const empty = !customers.length && !query && !filter
   return (
     <div className="stack cu-root">
       <PageHeader
         title={t('cuTitle')}
+        // Without customers the empty state below carries the first step.
         actions={
-          editor.allowed && (
+          editor.allowed &&
+          !empty && (
             <Button
               icon="plus"
               variant={editor.active ? 'plain' : 'primary'}
@@ -94,14 +107,31 @@ export function Customers(page: OrganizationPage) {
         }
       />
       {(all.length > 0 || customers.length > 0) && controls}
-      {!customers.length && !query && !filter && (
-        <Panel>
-          <Notice
-            icon="org"
-            title={t('cuNoCustomers')}
-            description={editor.allowed ? t('cuNoCustomersHint') : undefined}
-          />
-        </Panel>
+      {empty && (
+        <EmptyState
+          state="empty"
+          height={300}
+          backdrop={
+            <GhostTable
+              label={t('cuTitle')}
+              columns={[t('cuTitle'), t('esColWebsites'), t('esColUpdated')]}
+              rows={5}
+            />
+          }
+          title={t('cuNoCustomers')}
+          note={editor.allowed ? t('cuNoCustomersHint') : undefined}
+          action={
+            editor.allowed ? (
+              <Button
+                variant="primary"
+                icon="plus"
+                onClick={() => editor.open({ action: 'addCustomer' })}
+              >
+                {t('cuAdd')}
+              </Button>
+            ) : undefined
+          }
+        />
       )}
       {!cards.length && (!!filter || !!query) && noHits}
       {cards.map(({ customer, sites }) => (
@@ -173,11 +203,9 @@ export function OrganizationSites(page: OrganizationPage) {
   const { organization } = view
   const { all, query, editor, filter, selected, change, controls, noHits, clearSearch } =
     useSelection(page)
-  const [preview, setPreview] = useState<string>()
   const [showFilters, setShowFilters] = useState(false)
   const hasTraffic = all.some((row) => indicator(row, 'b')?.current)
   const hasSearch = all.some((row) => indicator(row, 'g')?.current)
-  const showExample = !!all.length && !hasTraffic && !hasSearch
   const source =
     search.tab === 'besucher'
       ? 'b'
@@ -197,8 +225,6 @@ export function OrganizationSites(page: OrganizationPage) {
   )
   const history = useDashboardPeriods(page, jobs ? [] : rows.map((r) => r.site), period)
   if (!canWork(organization)) return <Notice icon="shield" title={t('cuNoAccess')} />
-  if (showExample && preview === organization.organizationId)
-    return <Example page={page} leave={() => setPreview(undefined)} />
   const { sites, visits } = siteRows(rows, period, Date.now(), history.readings)
   const review = search.status === 'attention'
   const shown = review ? sites.filter((row) => row.jobs.attention > 0) : sites
@@ -220,11 +246,6 @@ export function OrganizationSites(page: OrganizationPage) {
         }
         actions={
           <>
-            {showExample && (
-              <Button variant="ghost" onClick={() => setPreview(organization.organizationId)}>
-                {t('dbShow')}
-              </Button>
-            )}
             {editor.allowed && (
               <Button
                 icon="plus"
@@ -271,7 +292,6 @@ export function OrganizationSites(page: OrganizationPage) {
           board={{
             page,
             source,
-            example: false,
             visits,
             loads: (key) =>
               history.status(

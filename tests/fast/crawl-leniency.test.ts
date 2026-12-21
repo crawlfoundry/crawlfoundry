@@ -1,30 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
 import { test } from 'node:test'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
 import { auditRunBudget } from '@crawlfoundry/contracts/audit'
 import { localAsset, pageHtmlBytes, sitemapBytes, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { collect, failureStreakLimit, requestLimit } from '@crawlfoundry/core/worker'
 import { readResponse } from '@crawlfoundry/worker/gateway'
+import { message } from './gateway-message.ts'
 
 const origin = 'https://garten.auditfixture'
-function message(type: string, body: string | Buffer, fields: Record<string, string[]> = {}) {
-  const response = new IncomingMessage(new Socket())
-  response.statusCode = 200
-  const headers = { ...(type && { 'content-type': [type] }), ...fields }
-  Object.defineProperties(response, {
-    headersDistinct: { value: headers },
-    headers: {
-      value: Object.fromEntries(Object.entries(headers).map(([name, values]) => [name, values[0]])),
-    },
-  })
-  response.complete = true
-  response.push(typeof body === 'string' ? Buffer.from(body) : body)
-  response.push(null)
-  return response
-}
 
 await test('resource URLs are checked without their query, page URLs keep the query rule', () => {
   assert.equal(localAsset('/img/a.png?v=3#x', origin, '/'), '/img/a.png')
@@ -57,9 +41,9 @@ await test('pages may be compressed, use another charset, XHTML or no declared t
   ])
   assert.match((await readResponse(message('text/html', meta), false)).body, /€/)
   assert.equal((await readResponse(message('application/xhtml+xml', html), false)).body, html)
-  assert.equal((await readResponse(message('', html), false)).body, html)
+  assert.equal((await readResponse(message(undefined, html), false)).body, html)
   // Without a type only markup that starts like HTML is a page.
-  await assert.rejects(readResponse(message('', '%PDF-1.7'), false), { message: 'unsupported' })
+  await assert.rejects(readResponse(message(undefined, '%PDF-1.7'), false), { message: 'unsupported' })
   await assert.rejects(readResponse(message('application/pdf', html), false), { message: 'unsupported' })
   // The decompressed size is bounded, not only the transferred one.
   assert.equal(pageHtmlBytes, 8_388_608)

@@ -5,9 +5,12 @@ import { mkdir, mkdtemp, rm, realpath, lstat, readFile, writeFile } from 'node:f
 const root = resolve(import.meta.dirname, '..')
 process.chdir(root)
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', windowsHide: true })
+// The index still lists paths removed or renamed in the working tree. Only
+// skip confirmed deletions. A file disappearing during the scan must fail it.
+const deleted = new Set(git('ls-files', '--deleted', '-z').split('\0'))
 const files = git('ls-files', '--cached', '--others', '--exclude-standard', '-z')
   .split('\0')
-  .filter(Boolean)
+  .filter((name) => name && !deleted.has(name))
 if (!files.length || !files.includes('pnpm-lock.yaml')) throw new Error('Missing source or lockfile')
 const staging = join(root, '.agent-work', 'staging')
 await mkdir(staging, { recursive: true })

@@ -1,0 +1,441 @@
+/* The empty and first-fetch state (empty-state.tsx). Cheap by rule: the
+   backdrop is filtered once for the whole frame, its painting stays inside the
+   frame, and the running pulse only steps the opacity of a veil above it. */
+.empty-state {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: var(--es-height, 400px);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.es-backdrop {
+  /* Labels stay a shade lighter than text, so the blur hides their letters. */
+  --es-label: color-mix(in srgb, var(--sub) 65%, var(--surface));
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.55;
+  filter: grayscale(1) blur(2px);
+  contain: paint;
+}
+:root[data-theme='dark'] .es-backdrop {
+  opacity: 0.5;
+}
+.es-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  animation: es-veil 1.8s steps(6, jump-none) infinite;
+}
+@keyframes es-veil {
+  50% {
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .es-veil {
+    animation: none;
+  }
+}
+.es-front {
+  position: relative;
+  /* Own stacking context, so the plate below sits above the backdrop. */
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: min(520px, 100%);
+  padding: 24px 30px;
+  text-align: center;
+}
+/* A soft plate behind the front: it covers the backdrop under and next to the
+   content, so no backdrop label stays readable beside the title. Painted once,
+   it does not move. */
+.es-front::before {
+  --es-plate: color-mix(in srgb, var(--surface) 92%, transparent);
+  content: '';
+  position: absolute;
+  inset: 4px 0;
+  z-index: -1;
+  border-radius: 48px;
+  background: var(--es-plate);
+  box-shadow: 0 0 44px 34px var(--es-plate);
+}
+.es-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.es-title svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.es-failed .es-title svg {
+  color: var(--viz-bad-text);
+}
+.es-locked .es-title svg {
+  color: var(--sub);
+}
+.es-note,
+.es-fine {
+  margin: 0;
+  color: var(--sub);
+}
+.es-note {
+  font-size: 13px;
+  max-width: 52ch;
+}
+.es-fine {
+  font-size: 12px;
+}
+.es-action {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+.es-progress {
+  display: grid;
+  gap: 7px;
+  width: min(320px, 100%);
+}
+.es-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--viz-neutral-soft);
+  overflow: hidden;
+}
+.es-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.es-progress-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.es-cancel {
+  margin-left: auto;
+}
+.es-cancel button {
+  min-height: 0;
+  padding: 0;
+  font-size: 12.5px;
+}
+.es-code button {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: inherit;
+  cursor: copy;
+}
+.es-code button:hover,
+.es-code button:focus-visible {
+  background: var(--hover);
+}
+.es-code code {
+  font-size: 11.5px;
+}
+.es-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.es-progress-text strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.es-parts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--sub);
+}
+.es-parts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.es-parts svg {
+  width: 12px;
+  height: 12px;
+}
+.es-parts .ready {
+  color: var(--fg);
+}
+.es-parts .ready svg {
+  color: var(--viz-good-text);
+}
+.es-parts .failed {
+  color: var(--viz-bad-text);
+}
+
+/* Backdrop shapes */
+/* The small form inside a card with data (CardEmpty): no frame of its own, the
+   card is the frame. */
+.empty-state.es-card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.es-card .es-backdrop {
+  padding: 4px 0;
+}
+.es-card-text {
+  margin: 0;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--sub);
+}
+div.es-card-text {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+div.es-card-text > p {
+  margin: 0;
+}
+div.es-card-text > .es-card-note {
+  max-width: 34rem;
+  margin-top: -4px;
+  font-weight: 400;
+}
+.es-card-text::before {
+  inset: 0;
+  border-radius: 24px;
+  box-shadow: 0 0 28px 20px var(--es-plate);
+}
+.ghost-grid {
+  display: grid;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+/* A column of shapes fills the height of its cell. */
+.ghost-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.ghost-kpis {
+  display: grid;
+  gap: 12px;
+  flex: none;
+}
+.ghost-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.ghost-box.grow {
+  flex: 1;
+}
+.ghost-box.short {
+  flex: none;
+  height: 92px;
+}
+.ghost-box small {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--es-label);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ghost-box > b {
+  font-size: 22px;
+  font-weight: 680;
+  color: var(--viz-muted);
+}
+.ghost-chart {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+.ghost-chart line {
+  stroke: var(--line);
+  vector-effect: non-scaling-stroke;
+}
+.ghost-chart .trace {
+  fill: none;
+  stroke: var(--viz-muted);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.ghost-chart .area {
+  fill: color-mix(in srgb, var(--viz-muted) 14%, transparent);
+}
+.ghost-chart rect {
+  fill: var(--viz-unknown);
+}
+.ghost-head {
+  display: grid;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  height: 28px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--es-label);
+}
+.ghost-head span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ghost-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.ghost-rows i {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.ghost-rows i:last-child {
+  border-bottom: 0;
+}
+.ghost-rows b {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--strong);
+  border-radius: 50%;
+}
+.ghost-ring {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+}
+.ghost-ring svg {
+  width: min(120px, 100%);
+  max-height: 100%;
+}
+.ghost-ring circle {
+  fill: none;
+  stroke: var(--viz-neutral-soft);
+  stroke-width: 10;
+}
+.ghost-ring b {
+  position: absolute;
+  font-size: 24px;
+  font-weight: 680;
+  color: var(--viz-muted);
+}
+.ghost-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ghost-cards i {
+  height: 58px;
+  border: 1.5px dashed var(--strong);
+  border-radius: 10px;
+}
+.ghost-map {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  place-items: center;
+  min-height: 0;
+}
+.ghost-map i {
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--strong);
+  border-radius: 50%;
+}
+
+@media (max-width: 760px) {
+  .empty-state {
+    min-height: max(360px, min(var(--es-height, 400px), 420px));
+  }
+  /* The small form of a card keeps its own height on a phone. */
+  .empty-state.es-card {
+    min-height: var(--es-height);
+  }
+  .es-backdrop {
+    padding: 12px;
+    gap: 10px;
+  }
+  .es-front {
+    padding: 18px 16px;
+  }
+  .es-action > .btn {
+    max-width: 100%;
+  }
+  .ghost-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .ghost-kpis > :nth-child(n + 3) {
+    display: none;
+  }
+  .ghost-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .ghost-grid > :nth-child(n + 2) {
+    display: none;
+  }
+  .ghost-head {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  .ghost-head span:nth-child(n + 4) {
+    display: none;
+  }
+  .ghost-map {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .ghost-map i:nth-child(n + 36) {
+    display: none;
+  }
+}

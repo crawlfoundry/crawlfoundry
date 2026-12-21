@@ -292,24 +292,95 @@ function OrderDialog({
         saved={close}
       />
     )
-  const issue = uncertain
-    ? 'koUncertain'
-    : error instanceof RequestError && error.code === 'conflict'
-      ? 'koStale'
-      : error instanceof RequestError && error.code === 'limit_reached'
-        ? 'koLimit'
-        : errorLabel(error)
-  const title =
-    quote &&
-    (uncertain
-      ? t('koRetry')
-      : simulated
-        ? t('koConfirmTest')
-        : quote.maximumCents > 0
-          ? t('koCharge', { price: euro(quote.maximumCents, locale) })
-          : quote.channel === 'selfhost'
-            ? t('koConfirmExternal')
-            : t('koConfirmFree'))
+  function renderSummary() {
+    const issue = uncertain
+      ? 'koUncertain'
+      : error instanceof RequestError && error.code === 'conflict'
+        ? 'koStale'
+        : error instanceof RequestError && error.code === 'limit_reached'
+          ? 'koLimit'
+          : errorLabel(error)
+    return order ? (
+      <OrderSummary order={order} />
+    ) : (
+      <>
+        {!quote && (
+          <Options
+            busy={busy}
+            tracked={tracked}
+            value={options}
+            choose={(value) => {
+              dismiss()
+              choose(value)
+            }}
+          />
+        )}
+        <Selection kind={options.kind} rows={rows} {...(quote ? { quote } : {})} />
+        {invalid && <Notice tone="amber" title={t(invalid)} />}
+        {quote && counts && <Bounds quote={quote} counts={counts} />}
+        {planIssue && <p className="sub">{t(planIssue)}</p>}
+        {noNewUnits &&
+          (counts.pending ? (
+            <Notice icon="clock" tone="blue" title={t('koPendingOnly')} />
+          ) : (
+            <Notice icon="done" tone="teal" title={t('koAllCurrent')} />
+          ))}
+        {expired && !uncertain && <Notice alert tone="teal" title={t('koExpired')} />}
+        {!!error && <Notice alert tone="teal" title={t(issue)} />}
+      </>
+    )
+  }
+
+  function renderActions() {
+    const title =
+      quote &&
+      (uncertain
+        ? t('koRetry')
+        : simulated
+          ? t('koConfirmTest')
+          : quote.maximumCents > 0
+            ? t('koCharge', { price: euro(quote.maximumCents, locale) })
+            : quote.channel === 'selfhost'
+              ? t('koConfirmExternal')
+              : t('koConfirmFree'))
+    return (
+      <div className="actions end">
+        {order ? (
+          <Button onClick={close}>{t('close')}</Button>
+        ) : (
+          <>
+            {!uncertain && (
+              <Button disabled={busy} onClick={quote ? reset : close}>
+                {t(quote ? 'back' : 'cancel')}
+              </Button>
+            )}
+            {uncertain && (
+              <Button disabled={busy} onClick={check}>
+                {t('koCheck')}
+              </Button>
+            )}
+            {trackingQuote && !planIssue && validUntil && !expired && (
+              <Button disabled={busy} icon="clock" onClick={() => schedule(true)}>
+                {t('rcSchedule')}
+              </Button>
+            )}
+            {noNewUnits ? (
+              <Button onClick={close}>{t('close')}</Button>
+            ) : !quote || (!uncertain && (expired || !!error || !!quote.availability?.reason)) ? (
+              <Button key="review" variant="primary" disabled={busy || !!invalid} onClick={review}>
+                {t(busy ? 'loading' : 'koReview')}
+              </Button>
+            ) : (
+              <Button key="confirm" variant="primary" disabled={busy || expired} onClick={confirm}>
+                {busy ? t('loading') : title}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
   return (
     <Dialog title={t('koRequest')} closeLabel={t('close')} close={close}>
       <div className="ko-sheet stack">
@@ -320,69 +391,8 @@ function OrderDialog({
           {simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
         </div>
         {simulated && <p className="sub">{t('koSimulation')}</p>}
-        {order ? (
-          <OrderSummary order={order} />
-        ) : (
-          <>
-            {!quote && (
-              <Options
-                busy={busy}
-                tracked={tracked}
-                value={options}
-                choose={(value) => {
-                  dismiss()
-                  choose(value)
-                }}
-              />
-            )}
-            <Selection kind={options.kind} rows={rows} {...(quote ? { quote } : {})} />
-            {invalid && <Notice tone="amber" title={t(invalid)} />}
-            {quote && counts && <Bounds quote={quote} counts={counts} />}
-            {planIssue && <p className="sub">{t(planIssue)}</p>}
-            {noNewUnits &&
-              (counts.pending ? (
-                <Notice icon="clock" tone="blue" title={t('koPendingOnly')} />
-              ) : (
-                <Notice icon="done" tone="teal" title={t('koAllCurrent')} />
-              ))}
-            {expired && !uncertain && <Notice alert tone="teal" title={t('koExpired')} />}
-            {!!error && <Notice alert tone="teal" title={t(issue)} />}
-          </>
-        )}
-        <div className="actions end">
-          {order ? (
-            <Button onClick={close}>{t('close')}</Button>
-          ) : (
-            <>
-              {!uncertain && (
-                <Button disabled={busy} onClick={quote ? reset : close}>
-                  {t(quote ? 'back' : 'cancel')}
-                </Button>
-              )}
-              {uncertain && (
-                <Button disabled={busy} onClick={check}>
-                  {t('koCheck')}
-                </Button>
-              )}
-              {trackingQuote && !planIssue && validUntil && !expired && (
-                <Button disabled={busy} icon="clock" onClick={() => schedule(true)}>
-                  {t('rcSchedule')}
-                </Button>
-              )}
-              {noNewUnits ? (
-                <Button onClick={close}>{t('close')}</Button>
-              ) : !quote || (!uncertain && (expired || !!error || !!quote.availability?.reason)) ? (
-                <Button key="review" variant="primary" disabled={busy || !!invalid} onClick={review}>
-                  {t(busy ? 'loading' : 'koReview')}
-                </Button>
-              ) : (
-                <Button key="confirm" variant="primary" disabled={busy || expired} onClick={confirm}>
-                  {busy ? t('loading') : title}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
+        {renderSummary()}
+        {renderActions()}
       </div>
     </Dialog>
   )

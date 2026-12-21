@@ -123,20 +123,25 @@ export function VisitorMeasurements({
       )}
     </>
   )
-  const issue = page && result && (
-    <>
-      {!result.ok && result.issue === 'quota' && (
-        <Notice tone="blue" icon="clock" alert title={t('vvBusy')} />
-      )}
-      {!result.ok && result.issue !== 'quota' && result.issue !== 'empty' && (
-        <SourceError issue={result.issue} />
-      )}
-    </>
-  )
+  function pageIssue() {
+    return (
+      page &&
+      result && (
+        <>
+          {!result.ok && result.issue === 'quota' && (
+            <Notice tone="blue" icon="clock" alert title={t('vvBusy')} />
+          )}
+          {!result.ok && result.issue !== 'quota' && result.issue !== 'empty' && (
+            <SourceError issue={result.issue} />
+          )}
+        </>
+      )
+    )
+  }
   const none = page && result && (result.ok ? !result.vitals : result.issue === 'empty')
   return (
     <>
-      {issue}
+      {pageIssue()}
       {vitals ? (
         <VisitorVitals
           key={page}

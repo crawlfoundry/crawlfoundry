@@ -21,7 +21,7 @@ import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { Delta } from './rankings-cards.tsx'
 import { Bar } from './rankings-heatmap.tsx'
-import { listPageSize, sizeAddress, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
+import { listPageSize, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
 import { useConflicts, useGroups, type GroupSort } from './rankings-depth.ts'
 import { RankPager } from './rankings-table.tsx'
 import type { Label } from './messages.ts'
@@ -244,12 +244,7 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
           />
         </div>
         {groups.isError ? (
-          <LoadProblem
-            error={groups.error}
-            retry={() => {
-              groups.refetch().catch(() => undefined)
-            }}
-          />
+          <LoadProblem query={groups} />
         ) : !data ? (
           <Loading label={t('loading')} />
         ) : (
@@ -286,18 +281,7 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
             {data.total > 0 && (
               <div className="rk-table-foot">
                 <SpreadLegend />
-                <RankPager
-                  page={data.page}
-                  pageSize={data.pageSize}
-                  total={data.total}
-                  change={(next) =>
-                    go(path, {
-                      ...search,
-                      page: next.page > 1 ? next.page : undefined,
-                      rkSize: sizeAddress(next),
-                    })
-                  }
-                />
+                <RankPager page={data.page} pageSize={data.pageSize} total={data.total} />
               </div>
             )}
           </>

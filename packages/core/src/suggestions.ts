@@ -95,7 +95,8 @@ async function lookup(
         set,
         query,
       )
-      if (request.state === 'limited') throw new Fault('limit_reached')
+      // Per-minute pace or eight open lookups of the organization.
+      if (request.state === 'limited') throw new Fault('rate_limited', { retryAfter: 10 })
       admitted.push(request)
     }
     return admitted

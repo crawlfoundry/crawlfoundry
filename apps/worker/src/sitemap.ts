@@ -120,6 +120,19 @@ export function sitemapDiscovery(
     ]
     const pending = roots.map((path) => ({ path, root: true }))
     const seen = new Set<string>()
+    function recordUnreadable(path: string, root: boolean, result: Awaited<ReturnType<typeof read>>) {
+      // A declared file or a child that cannot be read cuts the list. A missing default
+      // or guessed file does not: no pages at all still count as unavailable below.
+      const expected = declared.includes(path) || !root
+      if (expected) limited = true
+      const answered =
+        result.ok || ['unsupported', 'oversize', 'redirect', 'robots'].includes(result.reason)
+      if (answered && (expected || (result.ok && result.status === 200 && path === rootPath))) {
+        files++
+        if (filePaths.length < 4) filePaths.push(path)
+      }
+    }
+
     for (let at = 0; at < pending.length; at++) {
       const { path, root } = pending[at]!
       signal.throwIfAborted()
@@ -149,18 +162,7 @@ export function sitemapDiscovery(
         }
       }
       if (!map) {
-        // A declared file or a child that cannot be read cuts the list. A missing default
-        // or guessed file does not: no pages at all still count as unavailable below.
-        if (declared.includes(path) || !root) limited = true
-        const answered =
-          result.ok || ['unsupported', 'oversize', 'redirect', 'robots'].includes(result.reason)
-        if (
-          answered &&
-          (declared.includes(path) || !root || (result.ok && result.status === 200 && path === rootPath))
-        ) {
-          files++
-          if (filePaths.length < 4) filePaths.push(path)
-        }
+        recordUnreadable(path, root, result)
         if (
           !result.ok &&
           (result.reason === 'unreachable' || result.reason === 'busy' || result.reason === 'throttled')

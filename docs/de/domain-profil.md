@@ -2,7 +2,9 @@
 
 [English](../domain-profile.md)
 
-Jeder gekaufte oder importierte Marktabruf einer Domain reichert ein Profil an. Das Profil gehört zur Organisation und zum Kunden. Alle Websites des Kunden lesen und füllen es. Andere Kunden und andere Organisationen sehen es nie.
+Jedes Domain-Profil gehört zu einer Organisation und einem Kunden. Im Eigenbetrieb können berechtigte Personen die Messungen ihrer Website in der App einsehen. Für kostenlose Importe und nachweisliche Beispieldaten gelten die üblichen Website-Rechte.
+
+Damit eine weitere Website desselben Kunden eingekaufte Daten verwenden darf, braucht sie eine gültige Anbieterfreigabe. Die Prüfung umfasst gespeicherte Kopien, Monatswerte und zusammengeführte Listen. Gemischte Listen berücksichtigen nur erlaubte Beobachtungen. Für externe API- und MCP-Zugriffe gilt die Freigabe je Lesezugang. Berichte und eingebaute Exporte benötigen eine eigene Freigabe für den Empfänger. Ein öffentlicher Link weist keinen berechtigten Empfänger nach. Der ursprüngliche Kaufbeleg bleibt für berechtigte Betreiber einsehbar.
 
 ## Was ein Abruf behält
 
@@ -26,7 +28,7 @@ Ein Modul wird erst wieder gekauft, wenn seine gespeicherte Kopie zu alt ist:
 | Tägliche Linkreihen            | denselben Tag   |
 | Monatsverläufe                 | denselben Monat |
 
-Eine frische Kopie von irgendeiner Website des Kunden beantwortet die Anfrage ohne neuen Kauf. Eine Aktualisierung am selben Tag liefert die an diesem Tag gekaufte Kopie. Beispiel: Wer die Backlinks einer Domain an einem Tag zweimal abruft, kauft einmal. Der zweite Abruf zeigt das erste Ergebnis und kostet nichts.
+Eine aktuelle, freigegebene Kopie beantwortet die Anfrage ohne neuen Kauf. Bei einer Aktualisierung auf derselben Website am selben Tag erscheint die an diesem Tag gekaufte Kopie.
 
 Ein veralteter Monatsverlauf kauft nur die Monate nach dem neuesten gespeicherten Monat. Die Vorschau zeigt die kleinere Zahl an Monaten und den Preis vor der Zustimmung. Der Verlauf liest danach alle gespeicherten Monate zusammen, der neueste Abruf eines Monats gewinnt. Zwei Websites eines Kunden kaufen dasselbe Modul nie gleichzeitig: Solange ein Auftrag offen ist oder eine Kopie vom selben Tag besteht, wird ein zweiter Kauf abgelehnt oder übersprungen und kostet nichts.
 

@@ -187,11 +187,7 @@ export function InstanceMail() {
             >
               {t('mailSend')}
             </Button>
-            <Button
-              icon="trash"
-              disabled={busy || !current.configured}
-              onClick={() => setConfirm(true)}
-            >
+            <Button icon="trash" disabled={busy || !current.configured} onClick={() => setConfirm(true)}>
               {t('mailRemove')}
             </Button>
           </div>

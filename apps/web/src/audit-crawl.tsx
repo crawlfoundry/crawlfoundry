@@ -962,7 +962,7 @@ export function RunCounter({ job }: { job: Operation }) {
         title={t('crOpenLive')}
         onClick={() => openSite(site, '/lauf', { job: job.operationId, from: 'history' })}
       >
-        {text}
+        {job.cancelRequested ? t('cancellingAudit') : text}
       </Button>
       {!job.cancelRequested && <CancelAuditAction key={job.operationId} job={job} compact />}
     </span>

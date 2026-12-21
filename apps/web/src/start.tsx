@@ -5,13 +5,14 @@ import { PublicAuditAction } from './public-audit.tsx'
 import { defaultPageLimit, PublicHttpsOrigin, unverifiedPageLimit } from '@crawlfoundry/contracts/fetch'
 import { auditSource } from './first-audit.tsx'
 import { recheckProblem, type ExportSelection } from './first-audit-files.ts'
-import type { Operation } from '@crawlfoundry/contracts/audit'
+import type { Accepted, Operation } from '@crawlfoundry/contracts/audit'
 import type { ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, Dialog, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
 import { useSiteOptions } from './site-options.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { jobCount, statusTone, underway, usePage } from './context.ts'
+import { crawlPriceChanged, useCrawlPrice } from './empty-state-owner.tsx'
 // Owned by the page so refetching a work package cannot reset the pending request key.
 export function useStartState() {
   const [key, setKey] = useState<string>()
@@ -19,32 +20,71 @@ export function useStartState() {
   const [error, setError] = useState<unknown>()
   return { key, setKey, busy, setBusy, error, setError }
 }
-export function Start({
-  state,
-  recheck,
-  disabled = false,
-}: {
-  state: ReturnType<typeof useStartState>
-  recheck?: { packageId: PackageId; baseline: ProofValue }
-  disabled?: boolean
-}) {
-  const { t, site, feed, generation, client, search } = usePage()
+
+// Keep selected files local to the dialog. Only the page owns an in-flight start.
+export function useStartDialog(state: ReturnType<typeof useStartState>) {
+  const { t, feed, generation } = usePage()
   const { key, setKey, busy, setBusy, error, setError } = state
-  const prefs = useSiteOptions()
   const [files, selectFiles] = useState<ExportSelection>()
-  // Starts without an owner check stay within the unverified page limit.
-  const [chosenLimit, setLimit] = useState(Math.min(site.pageLimit ?? 25, unverifiedPageLimit))
+  const changeFiles = (next: ExportSelection | undefined) => {
+    selectFiles(next)
+    setKey(crypto.randomUUID())
+    setError(undefined)
+  }
+  const close = () => {
+    if (busy) return
+    setKey(undefined)
+    selectFiles(undefined)
+    setError(undefined)
+  }
+  const start = (request: (key: string) => Promise<Accepted>) => {
+    if (!key || busy) return
+    setBusy(true)
+    setError(undefined)
+    request(key)
+      .then(() => {
+        if (feed.getSnapshot().generation !== generation) return
+        setKey(undefined)
+        selectFiles(undefined)
+        feed.refresh()
+      })
+      .catch((failure: unknown) => {
+        if (feed.getSnapshot().generation !== generation) return
+        if (
+          failure instanceof RequestError &&
+          ['unauthorized', 'forbidden', 'not_found'].includes(failure.code)
+        )
+          return feed.restart()
+        // A changed price needs a new confirmation. Other retries keep their key.
+        if (crawlPriceChanged(failure)) {
+          feed.refresh()
+          setKey(crypto.randomUUID())
+        }
+        setError(failure)
+      })
+      .finally(() => setBusy(false))
+  }
+  const changed = crawlPriceChanged(error)
+  const notice = error !== undefined && (
+    <Notice
+      tone={changed ? 'amber' : 'red'}
+      alert
+      title={t(changed ? 'crPriceChanged' : errorLabel(error))}
+    />
+  )
+  return { files, changeFiles, close, start, notice, retry: !!error && !changed }
+}
+
+type Recheck = { packageId: PackageId; baseline: ProofValue }
+
+// Keep the verified HTTPS service separate from the ordinary workspace crawl.
+export function usePublicStart(disabled: boolean, recheck?: Recheck) {
+  const { site } = usePage()
+  const prefs = useSiteOptions()
   const [publicOpen, setPublicOpen] = useState(false)
-  const packageId = recheck?.packageId
-  const approveOnce = packageId && search.action === 'agenten'
-  const pageLimit = recheck?.baseline.pageLimit ?? chosenLimit
-  const problem = site.offline && files && recheck ? recheckProblem(files, recheck.baseline) : undefined
-  const incomplete = Boolean(site.offline && (!files || problem))
-  const current = jobCount(site, underway) > 0
-  if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
-  const source = auditSource(site)
   const renderRequired = recheck?.baseline.source === 'rendered'
   const publicAction =
+    site.canStart &&
     site.offline &&
     prefs.data?.operator &&
     prefs.data.owner &&
@@ -53,12 +93,42 @@ export function Start({
       <PublicAuditAction
         open={publicOpen}
         setOpen={setPublicOpen}
-        disabled={disabled || busy || current}
+        disabled={disabled}
         pageLimit={recheck?.baseline.pageLimit ?? site.pageLimit ?? defaultPageLimit}
-        packageId={packageId}
+        packageId={recheck?.packageId}
         renderRequired={renderRequired}
       />
     ) : null
+  return { publicAction, publicOpen, renderRequired, prefs }
+}
+
+export function Start({
+  state,
+  recheck,
+  disabled = false,
+}: {
+  state: ReturnType<typeof useStartState>
+  recheck?: Recheck
+  disabled?: boolean
+}) {
+  const { t, site, client } = usePage()
+  const { key, setKey, busy } = state
+  const { files, changeFiles, close, start, notice, retry } = useStartDialog(state)
+  // Starts without an owner check stay within the unverified page limit.
+  const [chosenLimit, setLimit] = useState(Math.min(site.pageLimit ?? 25, unverifiedPageLimit))
+  const packageId = recheck?.packageId
+  const pageLimit = recheck?.baseline.pageLimit ?? chosenLimit
+  const problem = site.offline && files && recheck ? recheckProblem(files, recheck.baseline) : undefined
+  const incomplete = Boolean(site.offline && (!files || problem))
+  const current = jobCount(site, underway) > 0
+  const { publicAction, publicOpen, renderRequired, prefs } = usePublicStart(
+    disabled || busy || current,
+    recheck,
+  )
+  // Only a crawl of the live website is priced, imports and the local example are free.
+  const price = useCrawlPrice()
+  if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
+  const source = auditSource(site)
   if (renderRequired)
     return publicAction ?? <Notice tone="amber" title={t('faPublicRenderUnavailable')} />
   if (site.offline && recheck?.baseline.source === 'http')
@@ -73,42 +143,123 @@ export function Start({
         description={t(https ? 'faHttpsDisconnected' : 'faDisconnected')}
       />
     )
-  const close = () => {
-    if (!busy) {
-      setKey(undefined)
-      selectFiles(undefined)
-      setError(undefined)
-    }
-  }
   const submit = () => {
-    if (!key || busy || current || disabled || incomplete) return
-    setBusy(true)
-    setError(undefined)
+    if (current || disabled || incomplete) return
     const request = { pageLimit, ...(packageId ? { packageId } : {}) }
-    const pending =
+    // A crawl of the live website sends the price version the person saw.
+    start((key) =>
       site.offline && files
         ? client.importSite(key, { ...request, mode: 'export', ...files })
-        : client.start(key, { ...request, mode: site.origin ? 'http' : 'sample' })
-    pending
-      .then(() => {
-        if (feed.getSnapshot().generation !== generation) return
-        setKey(undefined)
-        selectFiles(undefined)
-        feed.refresh()
-      })
-      .catch((failure: unknown) => {
-        if (feed.getSnapshot().generation !== generation) return
-        if (
-          failure instanceof RequestError &&
-          ['unauthorized', 'forbidden', 'not_found'].includes(failure.code)
-        )
-          feed.restart()
-        else setError(failure)
-      })
-      .finally(() => setBusy(false))
+        : client.start(
+            key,
+            site.origin
+              ? {
+                  ...request,
+                  mode: 'http',
+                  ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
+                }
+              : { ...request, mode: 'sample' },
+          ),
+    )
   }
-  return (
-    <>
+  function confirmationDialog() {
+    return (
+      <>
+        {key && (
+          <Dialog title={t('confirmTitle')} close={close} closeLabel={t('close')}>
+            <div className="stack fa-confirm">
+              <div className="fa-target">
+                <SiteMark domain={site.domain} />
+                <div>
+                  <strong>
+                    <bdi>{site.origin ?? site.domain}</bdi>
+                  </strong>
+                  <span className="sub">
+                    <bdi>{site.organization}</bdi>
+                    {source && <> · {t(source)}</>}
+                  </span>
+                </div>
+              </div>
+              {recheck && (
+                <div className="stack compact">
+                  <strong>{t(recheck.baseline.rule)}</strong>
+                  <bdi className="url-path">
+                    {recheck.baseline.domain}
+                    {recheck.baseline.path}
+                  </bdi>
+                  <p className="sub">{t('apOneCheck')}</p>
+                </div>
+              )}
+              {site.offline && (
+                <>
+                  {packageId && <p>{t('exportAgain')}</p>}
+                  <FileSelection
+                    limit={pageLimit}
+                    packageId={packageId}
+                    disabled={busy}
+                    change={changeFiles}
+                  />
+                  {problem && recheck && (
+                    <Notice
+                      tone="amber"
+                      alert
+                      title={t(problem, { path: decodeURIComponent(recheck.baseline.path) })}
+                    />
+                  )}
+                </>
+              )}
+              <dl className="confirmation">
+                {packageId && (
+                  <>
+                    <dt>{t('packageId')}</dt>
+                    <dd>
+                      <code>{packageId}</code>
+                    </dd>
+                  </>
+                )}
+                <dt>{t('pageLimit')}</dt>
+                <dd>{pageLimit}</dd>
+                <dt>{t('rendering')}</dt>
+                <dd>{t('staticOnly')}</dd>
+                <dt>{t('duration')}</dt>
+                <dd>{t(site.origin ? 'httpDuration' : 'sampleDuration')}</dd>
+                <dt>{t('amount')}</dt>
+                <dd>{site.origin && !site.offline ? price : t('cost')}</dd>
+              </dl>
+              <p className="fa-info">
+                {t(
+                  site.offline
+                    ? 'exportInfo'
+                    : https
+                      ? 'faHttpsInfo'
+                      : site.origin
+                        ? 'httpInfo'
+                        : 'priceInfo',
+                )}
+              </p>
+              {notice}
+              <div className="actions end">
+                <Button disabled={busy} onClick={close}>
+                  {t('cancel')}
+                </Button>
+                <Button
+                  disabled={busy || Boolean(current) || disabled || incomplete}
+                  icon={busy ? 'loading' : 'play'}
+                  variant="primary"
+                  onClick={submit}
+                >
+                  {t(retry ? 'retry' : packageId ? 'recheck' : 'start')}
+                </Button>
+              </div>
+            </div>
+          </Dialog>
+        )}
+      </>
+    )
+  }
+
+  function startButton() {
+    return (
       <Button
         icon={current ? 'loading' : site.latest ? 'refresh' : 'play'}
         disabled={Boolean(current) || disabled || busy}
@@ -132,100 +283,14 @@ export function Start({
                     : 'startSample',
         )}
       </Button>
+    )
+  }
+
+  return (
+    <>
+      {startButton()}
       {publicAction}
-      {key && (
-        <Dialog title={t('confirmTitle')} close={close} closeLabel={t('close')}>
-          <div className="stack fa-confirm">
-            <div className="fa-target">
-              <SiteMark domain={site.domain} />
-              <div>
-                <strong>
-                  <bdi>{site.origin ?? site.domain}</bdi>
-                </strong>
-                <span className="sub">
-                  <bdi>{site.organization}</bdi>
-                  {source && <> · {t(source)}</>}
-                </span>
-              </div>
-            </div>
-            {recheck && (
-              <div className="stack compact">
-                <strong>{t(recheck.baseline.rule)}</strong>
-                <bdi className="url-path">
-                  {recheck.baseline.domain}
-                  {recheck.baseline.path}
-                </bdi>
-                <p className="sub">{t('apOneCheck')}</p>
-              </div>
-            )}
-            {site.offline && (
-              <>
-                {packageId && <p>{t('exportAgain')}</p>}
-                <FileSelection
-                  limit={pageLimit}
-                  packageId={packageId}
-                  disabled={busy}
-                  change={(next) => {
-                    selectFiles(next)
-                    setKey(crypto.randomUUID())
-                    setError(undefined)
-                  }}
-                />
-                {problem && recheck && (
-                  <Notice
-                    tone="amber"
-                    alert
-                    title={t(problem, { path: decodeURIComponent(recheck.baseline.path) })}
-                  />
-                )}
-              </>
-            )}
-            <dl className="confirmation">
-              {packageId && (
-                <>
-                  <dt>{t('packageId')}</dt>
-                  <dd>
-                    <code>{packageId}</code>
-                  </dd>
-                </>
-              )}
-              <dt>{t('pageLimit')}</dt>
-              <dd>{pageLimit}</dd>
-              <dt>{t('rendering')}</dt>
-              <dd>{t('staticOnly')}</dd>
-              <dt>{t('duration')}</dt>
-              <dd>{t(site.origin ? 'httpDuration' : 'sampleDuration')}</dd>
-              <dt>{t('amount')}</dt>
-              <dd>{t('cost')}</dd>
-            </dl>
-            <p className="fa-info">
-              {t(
-                site.offline
-                  ? 'exportInfo'
-                  : https
-                    ? 'faHttpsInfo'
-                    : site.origin
-                      ? 'httpInfo'
-                      : 'priceInfo',
-              )}
-            </p>
-            {error !== undefined && <Notice tone="red" alert title={t(errorLabel(error))} />}
-            <div className="actions end">
-              <Button disabled={busy} onClick={close}>
-                {t('cancel')}
-              </Button>
-              <Button
-                disabled={busy || Boolean(current) || disabled || incomplete}
-                icon={busy ? 'loading' : 'play'}
-                variant="primary"
-                onClick={submit}
-              >
-                {t(error ? 'retry' : approveOnce ? 'apOnce' : packageId ? 'recheck' : 'start')}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
+      {confirmationDialog()}
     </>
   )
 }

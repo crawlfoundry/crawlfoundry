@@ -23,6 +23,7 @@ import type { OrganizationPage } from './organization-context.ts'
 import { assignable, editable, scopes, websiteCount } from './team-access.ts'
 import { TeamDialog, type Intent } from './team-dialog.tsx'
 import { Role, area, roleLabel } from './team-permissions.tsx'
+import { AccessRequests } from './team-requests.tsx'
 
 type Props = OrganizationPage<TeamView>
 type ListProps = { page: Props; open: (intent: Intent) => void }
@@ -283,6 +284,7 @@ function TeamPage(page: Props) {
         }
       />
       {message && <Notice title={t(message)} icon="done" tone="teal" />}
+      <AccessRequests page={page} done={close} />
       <Members page={page} open={open} />
       <Invitations page={page} open={open} />
       {dialog && (

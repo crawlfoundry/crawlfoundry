@@ -62,7 +62,8 @@ function pipe(write: Writable, read: Readable): Cdp {
       else {
         const pending = waiting.get(message.id)
         waiting.delete(message.id)
-        if (message.error) pending?.reject(new Error(message.error.message))
+        // The browser's message may quote the page. Only the fact is kept.
+        if (message.error) pending?.reject(new Error('Lab browser command failed'))
         else pending?.resolve(message.result as never)
       }
     }
@@ -369,6 +370,20 @@ export function browserLaunchArgs(profile: string, hostname?: string, address?: 
   ]
 }
 
+function paintPhases(collected: Collected, ttfb: number | null): LabMeasurement['lcpPhases'] {
+  const { lab } = collected
+  if (!lab.lcp || ttfb === null) return null
+  const resource = lab.lcp.url ? collected.resources.find((r) => r[0] === lab.lcp?.url) : undefined
+  const loadStart = resource ? Math.max(ttfb, resource[3]) : ttfb
+  const loadEnd = resource ? Math.max(loadStart, resource[4]) : ttfb
+  return {
+    ttfb: clampMs(ttfb),
+    loadDelay: clampMs(loadStart - ttfb),
+    loadDuration: clampMs(loadEnd - loadStart),
+    renderDelay: clampMs(lab.lcp.t - loadEnd),
+  }
+}
+
 async function measurePage(
   cdp: Cdp,
   origin: string,
@@ -553,18 +568,7 @@ async function measurePage(
       transfer[r.type] += r.bytes
       transfer.total += r.bytes
     }
-    let lcpPhases: LabMeasurement['lcpPhases'] = null
-    if (lab.lcp && ttfb !== null) {
-      const resource = lab.lcp.url ? collected.resources.find((r) => r[0] === lab.lcp?.url) : undefined
-      const loadStart = resource ? Math.max(ttfb, resource[3]) : ttfb
-      const loadEnd = resource ? Math.max(loadStart, resource[4]) : ttfb
-      lcpPhases = {
-        ttfb: clampMs(ttfb),
-        loadDelay: clampMs(loadStart - ttfb),
-        loadDuration: clampMs(loadEnd - loadStart),
-        renderDelay: clampMs(lab.lcp.t - loadEnd),
-      }
-    }
+    const lcpPhases = paintPhases(collected, ttfb)
     const result: LabMeasurement = {
       state: 'measured',
       measuredAt: Date.now(),

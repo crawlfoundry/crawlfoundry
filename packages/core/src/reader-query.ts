@@ -17,7 +17,9 @@ import { Fault, workspaceQuery } from './access.ts'
 export async function readerQuery<S extends z.ZodType>(
   db: Database,
   actor: Principal,
-  input: { workspaceId: WorkspaceId } & ({ kind: MarketKind } | { feature: MeasurementFeature }),
+  input: { workspaceId: WorkspaceId } & (
+    { kind: MarketKind; ids: (value: z.output<S>) => string[] } | { feature: MeasurementFeature }
+  ),
   schema: S,
   load: (tx: Tx, s: Scope) => Promise<z.input<S> | undefined>,
 ) {
@@ -32,7 +34,7 @@ export async function readerQuery<S extends z.ZodType>(
   await workspaceQuery(db, actor, workspaceId, z.literal(true), async (tx, s) => {
     const permitted =
       'kind' in input
-        ? (await marketReader.kinds(tx, s)).includes(input.kind)
+        ? await marketReader.allowed(tx, s, input.kind, input.ids(result))
         : (await measurementReader.features(tx, s)).includes(input.feature)
     if (s.stamp !== stamp || !permitted) throw new Fault('forbidden')
     if (s.revision !== revision) throw new Fault('conflict')

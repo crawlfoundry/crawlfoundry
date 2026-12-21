@@ -1,0 +1,46 @@
+import { z } from 'zod'
+import type { FailureFamily } from './errors.ts'
+import { marketFailureFamily } from './backlinks.ts'
+import { moduleReasonFamily } from './domain-profile.ts'
+import { sourceFailureFamily } from './analytics.ts'
+import { mailFailureFamily } from './mail.ts'
+import { fetchFailureFamily } from './fetch.ts'
+import { renderFailureFamily } from './render.ts'
+import { labFailureFamily } from './audit-performance.ts'
+import { discoveryIssueFamily, sourceIssueFamily } from './keyword-discovery.ts'
+import { visibilityFailureFamily } from './orders.ts'
+import { blockedFamily } from './cancellation.ts'
+
+// Every stored failure reason by area, with its family (docs/adr/0013-errors.md).
+// Each enum is derived from its map where it is defined. This index lets the
+// worker, the operator notice and the database parity test read all of them.
+export const reasonFamilies = {
+  market: marketFailureFamily,
+  module: moduleReasonFamily,
+  source: sourceFailureFamily,
+  mail: mailFailureFamily,
+  fetch: fetchFailureFamily,
+  render: renderFailureFamily,
+  lab: labFailureFamily,
+  discovery: discoveryIssueFamily,
+  discoverySource: sourceIssueFamily,
+  visibility: visibilityFailureFamily,
+  blocked: blockedFamily,
+} as const satisfies Record<string, Readonly<Record<string, FailureFamily>>>
+export type ReasonArea = keyof typeof reasonFamilies
+export type Reason<A extends ReasonArea> = keyof (typeof reasonFamilies)[A] & string
+export type OperatorReason<A extends ReasonArea> = {
+  [R in Reason<A>]: (typeof reasonFamilies)[A][R] extends 'operator' ? R : never
+}[Reason<A>]
+export const ReasonArea = z.enum(Object.keys(reasonFamilies) as [ReasonArea, ...ReasonArea[]])
+
+export function familyOf<A extends ReasonArea>(area: A, reason: Reason<A>): FailureFamily {
+  const families: Readonly<Record<string, FailureFamily>> = reasonFamilies[area]
+  return families[reason] ?? 'internal'
+}
+
+// Reasons only the operator of the installation can fix, per area.
+export function operatorReasons<A extends ReasonArea>(area: A): OperatorReason<A>[] {
+  const families: Readonly<Record<string, FailureFamily>> = reasonFamilies[area]
+  return Object.keys(families).filter((r) => families[r] === 'operator') as OperatorReason<A>[]
+}

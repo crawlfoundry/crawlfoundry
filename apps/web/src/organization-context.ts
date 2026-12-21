@@ -17,7 +17,6 @@ export type OrganizationPage<T extends OrgView = OrgView> = Pick<
   | 'search'
   | 'path'
   | 'connected'
-  | 'sample'
 > & {
   view: T
   change: (command: OrganizationChange) => Promise<OrganizationResult>

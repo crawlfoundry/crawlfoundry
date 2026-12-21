@@ -14,7 +14,7 @@ import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
-import { auditRule, type IssueRow } from './audit-issues.tsx'
+import { auditRule, type IssueRow } from './audit-rule.ts'
 import type { Label } from './messages.ts'
 
 export type Stat<K extends AuditStats['part']> = Extract<AuditStats, { part: K }>
@@ -33,14 +33,7 @@ export function useAuditStats<Q extends AuditStatsQuery>(query: Q, enabled = tru
   )
   if (result.isError)
     return {
-      status: (
-        <LoadProblem
-          error={result.error}
-          retry={() => {
-            result.refetch().catch(() => undefined)
-          }}
-        />
-      ),
+      status: <LoadProblem query={result} />,
     }
   if (!result.data) return { loading: true as const, status: <Loading label={t('loading')} /> }
   return { data: result.data }

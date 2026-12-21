@@ -1,33 +1,43 @@
 import { randomUUID } from 'node:crypto'
-import type { Context, TypedResponse } from 'hono'
+import type { Context, MiddlewareHandler, TypedResponse } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { routePath } from 'hono/route'
 import { z } from 'zod'
-import { Problem, type ErrorCode } from '@crawlfoundry/contracts/access'
+import { Problem, errorRules, problemBody, type ErrorCode } from '@crawlfoundry/contracts/errors'
 import { imagePreviewBytes, sniffImage, type ImageType } from '@crawlfoundry/contracts/fetch'
 import { Fault } from '@crawlfoundry/core'
+import type { Services } from './services.ts'
+import { logContext, logError, logEvent, withLogContext, type LogFields } from '@crawlfoundry/core/log'
 import { StorageError } from '@crawlfoundry/database'
 
-const codes = {
-  invalid_request: 400,
-  unauthorized: 401,
-  forbidden: 403,
-  not_found: 404,
-  conflict: 409,
-  limit_reached: 429,
-  quotes_open: 429,
-  detail_expired: 410,
-  recovery_required: 503,
-  unavailable: 503,
-  internal_error: 500,
-  too_large: 413,
-  unsupported_version: 400,
-} as const satisfies Record<ErrorCode, number>
-export type FailureStatus = (typeof codes)[keyof typeof codes]
+export type { FailureStatus } from '@crawlfoundry/contracts/errors'
 export function input<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
   const result = schema.safeParse(raw)
   if (!result.success) throw new Fault('invalid_request')
   return result.data
 }
+// The first middleware: one ID per request, sent back as X-Request-Id on every
+// answer and carried by every log line written while the request runs. The
+// server always creates it. A client value is never taken over.
+export const requestContext: MiddlewareHandler = async (c, next) => {
+  const requestId = randomUUID()
+  await withLogContext({ requestId, method: c.req.method }, next)
+  try {
+    c.res.headers.set('X-Request-Id', requestId)
+  } catch {
+    // Headers of a passed-through response may be immutable. The body still names the ID.
+  }
+}
+// Account and operator endpoints accept only a session, with no URL parameters.
+export function sessionOnly(actor: Services['actor']) {
+  return function session(request: Request) {
+    if (new URL(request.url).search) throw new Fault('invalid_request')
+    if (!request.headers.get('X-Crawl-Session') || request.headers.has('Authorization'))
+      throw new Fault('forbidden')
+    return actor(request)
+  }
+}
+
 export function checked<T>(schema: z.ZodType<T>, raw: T): T {
   const value = schema.safeParse(raw)
   if (!value.success) throw new Fault('internal_error')
@@ -128,6 +138,8 @@ export function protocolProblem(
   const init = z.object({ params: z.object({ protocolVersion: version }) }).safeParse(raw)
   const requested = version.safeParse(init.success ? init.data.params.protocolVersion : header)
   const message = codeFor(cause)
+  const requestId = logContext().requestId ?? randomUUID()
+  if (message === 'internal_error') logError('protocol_failed', cause, { requestId, code: message })
   const code =
     cause instanceof HeaderMismatch
       ? -32020
@@ -151,11 +163,37 @@ export function protocolProblem(
   })
   return Response.json(body, {
     status: code === -32603 ? 500 : code === -32601 && header === '2026-07-28' ? 404 : 400,
+    headers: { 'X-Request-Id': requestId },
   })
 }
+// Answers every refused request with RFC 9457 problem details. A defect is
+// logged with its frames and an unavailable service with its code, both under
+// the same request ID, so a quoted reference leads to the cause. Clients that
+// ask for application/problem+json get that media type, the others
+// application/json until every client accepts it.
 export function problem(c: Context, error: unknown): Response {
   const code = codeFor(error)
-  const requestId = randomUUID()
-  if (code === 'internal_error') console.error('Response rejected', requestId)
-  return c.json(checked(Problem, { error: code, requestId }), codes[code])
+  const { status } = errorRules[code]
+  const requestId = logContext().requestId ?? randomUUID()
+  logFailure('request', error, { requestId, status, code, route: routePath(c) })
+  const body = checked(
+    Problem,
+    problemBody(code, requestId, error instanceof Fault ? error.details : {}),
+  )
+  const headers: Record<string, string> = { 'X-Request-Id': requestId }
+  if (body.retryAfter) headers['Retry-After'] = String(body.retryAfter)
+  if (c.req.header('Accept')?.includes('application/problem+json'))
+    headers['Content-Type'] = 'application/problem+json'
+  return c.json(body, status, headers)
+}
+// Shared by HTTP and MCP answers. Refusals (4xx) are no defects and stay out of the log.
+export function logFailure(
+  kind: 'request' | 'tool',
+  error: unknown,
+  fields: LogFields & { status: number; code: ErrorCode },
+) {
+  if (fields.code === 'internal_error')
+    logError(kind === 'request' ? 'request_failed' : 'tool_failed', error, fields)
+  else if (fields.status >= 500)
+    logEvent('warn', kind === 'request' ? 'request_unavailable' : 'tool_unavailable', fields)
 }

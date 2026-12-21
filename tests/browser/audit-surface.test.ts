@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { chromium, type Page } from 'playwright'
+import { chromium, type Locator, type Page } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
@@ -17,10 +17,15 @@ import { featureClient, ok } from '../features.ts'
 import { ConnectResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 
-async function auditCsv(page: Page, choice: string) {
-  await page.getByRole('button', { name: 'Exportieren', exact: true }).first().click()
+// The export dialog names what to export as a choice, then downloads it as CSV.
+async function auditCsv(page: Page, choice: string, trigger?: Locator) {
+  await (trigger ?? page.getByRole('button', { name: 'Exportieren', exact: true }).first()).click()
+  const dialog = page.getByRole('dialog')
+  await dialog
+    .getByRole('radio', { name: choice.replace(/ (als|as) CSV$| exportieren$/, ''), exact: true })
+    .check()
   const file = page.waitForEvent('download')
-  await page.getByRole('dialog').getByRole('button', { name: choice, exact: true }).click()
+  await dialog.getByRole('button', { name: 'Herunterladen', exact: true }).click()
   const download = await file
   const text = await readFile(await download.path(), 'utf8')
   await download.delete()
@@ -51,10 +56,23 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
       .getByRole('navigation', { name: 'Bereiche der URL' })
       .getByRole('button', { name, exact: true })
       .click()
+  // The trail above a detail leads back to the list it came from.
+  const back = (name: string) =>
+    page
+      .getByRole('navigation', { name: 'Pfad im Site Audit' })
+      .getByRole('button', { name, exact: true })
+      .click()
   const tab = async (name: string) => {
-    const root = page.locator('.audit-crumb-root')
+    // A detail leaves through the start of its trail.
+    const root = page.locator('nav.audit-crumbs').getByRole('button').first()
     if (await root.isVisible()) await root.click()
-    await page.locator('.audit-screen > nav').getByRole('button', { name, exact: true }).click()
+    // Tabs without room fold behind the last button of the row.
+    const tabs = page.locator('.audit-screen nav.tabs')
+    await tabs.getByRole('button').first().waitFor()
+    const direct = tabs.getByRole('button', { name, exact: true })
+    if (await direct.isVisible()) return direct.click()
+    await tabs.locator('.tabs-more').click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
   }
   const show = (text: string) =>
     page.getByText(text, { exact: true }).filter({ visible: true }).first().waitFor()
@@ -70,40 +88,16 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   const route = t.origin + '/#/audit?site=' + t.fixture.a
   await page.goto(route)
   await click('Demo öffnen')
-  await show('Beispieldaten · alpenrad.de')
-  const grid = page.locator('.audit-grid')
-  await grid.waitFor()
-  assert.equal(await page.locator('.audit-screen > nav button').count(), 7)
-  assert.equal(await grid.locator('tbody tr').count(), 5)
-  await sizes('sample audit')
-  await tab('Befunde')
-  await page
-    .getByRole('button', { name: /Fehler\s+3/ })
-    .first()
-    .click()
-  assert.equal(await page.locator('.audit-groups tbody tr').count(), 3)
-  await page.locator('.audit-groups tbody tr').first().getByRole('button').first().click()
-  await show('Warum wichtig')
-  await show('So beheben')
-  assert.equal(await page.getByRole('button', { name: /Arbeitspaket anlegen/ }).count(), 0)
-  await tab('Seiten')
-  await click('Beleg ansehen · /e-bikes/')
-  await show('Befunde auf dieser Seite · 3')
-  await sizes('sample URL overview')
-  await detail('Leistung')
-  await page.locator('.audit-facts').getByText(/\/100/).waitFor()
-  await click('Zurück zur URL-Liste')
-  await tab('Leistung')
-  await show('Messwerte pro URL')
-  await tab('Strukturierte Daten')
-  await show('Fehlende Produkt-Auszeichnung')
-  await tab('Links')
-  await show('Interne Links')
-  await tab('Crawls')
-  await show('Beispielverlauf')
-  const sample = await csv('Seiten als CSV')
-  assert.match(sample, /alpenrad\.de/)
-  assert.equal(sample.trimEnd().split('\r\n').length, 13)
+  // Before the first audit every view shows the same start state over the shape of
+  // its content, and no view shows sample data.
+  const empty = page.locator('main .empty-state')
+  await empty.getByRole('button', { name: 'Beispiel prüfen' }).waitFor()
+  await sizes('audit before the first run')
+  for (const name of ['Befunde', 'Seiten', 'Strukturierte Daten', 'Links']) {
+    await tab(name)
+    await empty.getByRole('button', { name: 'Beispiel prüfen' }).waitFor()
+    assert.doesNotMatch(await page.locator('main').innerText(), /alpenrad|Beispieldaten/i)
+  }
   assert.equal(started, 0)
   await tab('Übersicht')
   async function start(label: string) {
@@ -114,67 +108,75 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
     await dialog.waitFor({ state: 'hidden' })
   }
   await start('Beispiel prüfen')
-  await page.locator('.audit-receipt > summary').click()
-  await page.getByRole('heading', { name: 'Seitentitel fehlt' }).waitFor()
-  const first = await page.locator('code').first().innerText()
-  await grid.getByText('67%', { exact: true }).waitFor()
-  await grid.getByRole('button', { name: 'Zuerst prüfen · Seitentitel fehlt' }).click()
-  await show('Im geprüften HTML fehlt ein ausgefülltes title-Element.')
+  const runs = '/o/studio-nord/w/garten-example/audit/runs/'
+  // A finding opens from its severity and name, in the grouped list or the table.
+  const finding = (rule: string) =>
+    page.getByRole('button', { name: new RegExp('^(Fehler|Warnung|Hinweis) · ' + rule + '( |$)') })
+  // The overview puts the most urgent finding first and opens it in place.
+  await page.getByRole('heading', { name: 'Health Score' }).waitFor()
+  const clean = page.getByRole('listitem').filter({ hasText: /^Ohne Fehler/ })
+  await clean.waitFor()
+  assert.match(await clean.innerText(), /^Ohne Fehler\s+67\s%/)
   assert.doesNotMatch(await page.locator('.audit-screen').innerText(), /alpenrad|1\.284|78 von 100/i)
   assert.equal(started, 1)
-  await tab('Befunde')
-  const titleGroup = page.locator('.audit-groups tbody tr').filter({ hasText: 'Seitentitel fehlt' })
-  await titleGroup.getByText('Rang 1', { exact: true }).waitFor()
-  await page
-    .locator('.audit-groups tbody tr')
-    .filter({ hasText: 'Meta-Beschreibung fehlt' })
-    .getByText('Rang 2', { exact: true })
-    .waitFor()
-  await titleGroup.getByRole('button').first().click()
+  await click('Priorität 1 Seitentitel fehlt · 1 Seite Jetzt prüfen')
+  await page.waitForURL(new RegExp(runs + '1/findings/title_missing$'))
   await show('Im geprüften HTML fehlt ein ausgefülltes title-Element.')
-  await click('Befund hier ausblenden')
-  await click('Befunde · Zurück zu den Befunden')
-  await show('Ausgeblendete einblenden (1)')
-  assert.equal(await titleGroup.count(), 0)
-  await click('Ausgeblendete einblenden (1)')
-  await titleGroup.getByRole('button').first().click()
-  await click('Befund wieder anzeigen')
+  const rank = (name: string) =>
+    page.locator('dt', { hasText: name }).locator('xpath=following-sibling::dd[1]')
+  assert.equal(await rank('Priorität').innerText(), 'Rang 1')
+  // The findings rank every rule. The table names the rank, the missing title first.
+  await tab('Befunde')
+  await click('Tabelle')
+  const rows = page.getByRole('table').getByRole('row')
+  await rows
+    .filter({ has: finding('Seitentitel fehlt') })
+    .getByRole('cell', { name: 'Rang 1', exact: true })
+    .waitFor()
+  // The viewport check counts three pages, so it ranks before the single missing description.
+  await rows
+    .filter({ has: finding('Viewport fehlt') })
+    .getByRole('cell', { name: 'Rang 2', exact: true })
+    .waitFor()
+  await rows
+    .filter({ has: finding('Meta-Beschreibung fehlt') })
+    .getByRole('cell', { name: 'Rang 3', exact: true })
+    .waitFor()
+  await sizes('findings table')
+  await finding('Seitentitel fehlt').click()
+  await show('So beheben')
+  // Hiding findings is no longer offered: the detail has no hide button.
+  assert.equal(await page.getByRole('button', { name: 'Befund hier ausblenden' }).count(), 0)
   await click('Betroffene URLs anzeigen')
-  await show('Betroffene URLs · 1')
+  await page.waitForURL(new RegExp(runs + '1/pages\\?rule=title_missing$'))
+  await page.getByRole('heading', { name: 'Betroffene URLs · 1' }).waitFor()
   await sizes('affected URLs')
-  const affected = await csv('Betroffene URLs exportieren')
+  const affected = await csv('Dieser Befund · Seitentitel fehlt')
   assert.match(affected, /\/garten\//)
   assert.doesNotMatch(affected, /\/kontakt\//)
   await click('Beleg ansehen · /garten/')
-  await show('Wichtigste Angaben')
+  await page.getByRole('heading', { name: '/garten/', level: 1 }).waitFor()
   assert.equal(
     await page.getByRole('navigation', { name: 'Bereiche der URL' }).getByRole('button').count(),
     7,
   )
   await detail('Befunde')
-  await page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ }).waitFor()
+  await page
+    .getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ })
+    .first()
+    .waitFor()
   await detail('Links')
   await show('Kürzester Klickpfad')
-  await detail('Inhalt')
-  await show('Text und Gliederung')
-  await show('Sprache und Zielregion')
-  await detail('Leistung')
-  await show('Bilder und Ressourcen')
-  await detail('Verlauf')
-  await show('Für diese URL liegt noch kein vergleichbarer früherer Crawl vor.')
-  await click('Zurück zu den betroffenen URLs')
-  await show('Betroffene URLs · 1')
-  await click('Zurück zum Befund')
+  await detail('Bilder und Ressourcen')
+  await detail('Änderungen')
+  await detail('Technik')
+  // The trail leads back to the finding and from there to its explanation.
+  await back('Seitentitel fehlt')
   await show('So beheben')
   await tab('Seiten')
-  await click('Inhalt')
-  await click('Passende Seiten zeigen · Ohne Titel · 1')
+  await page.getByRole('button', { name: '1 Ohne Titel' }).click()
   await show('Seite 1 von 1 · 1 URL')
   assert.equal(await page.getByLabel('Prüfmerkmal').inputValue(), 'no_title')
-  assert.equal(await page.locator('.audit-inventory-stats button').count(), 0)
-  await click('Technik')
-  await page.getByLabel('Prüfmerkmal').selectOption('no_title')
-  await show('Seite 1 von 1 · 1 URL')
   await sizes('technical inventory')
   await click('Ansicht speichern')
   const saved = page.getByRole('dialog')
@@ -189,10 +191,14 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   await click('Ansicht entfernen · Meine Titelprüfung')
   await page.keyboard.press('Escape')
   await page.getByLabel('Prüfmerkmal').selectOption('')
-  await click('Verzeichnisse')
-  await show('Seite 1 von 1 · 3 Verzeichnisse')
-  await sizes('directories')
-  await click('/garten/')
+  await show('Seite 1 von 1 · 3 URLs')
+  // The page structure groups URLs by directory and filters the list by one.
+  await click('Seitenstruktur')
+  const structure = page.getByRole('list', { name: 'Seitenstruktur' })
+  await structure.getByRole('button', { name: 'kontakt/', exact: true }).waitFor()
+  assert.equal(await structure.getByRole('listitem').count(), 3)
+  await sizes('page structure')
+  await structure.getByRole('button', { name: 'garten/', exact: true }).click()
   await show('Seite 1 von 1 · 1 URL')
   const inFolder = await csv('Gefilterte Seiten als CSV')
   assert.match(inFolder, /\/garten\//)
@@ -200,126 +206,161 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   assert.equal(inFolder.trim().split(/\r?\n/).length, 2)
   await click('Verzeichnisfilter entfernen · /garten/')
   await show('Seite 1 von 1 · 3 URLs')
-  await click('Inhalt')
-  await show('Sprachangabe')
-  await page.getByRole('searchbox', { name: 'URL durchsuchen' }).fill('GARTEN')
+  await page.getByRole('searchbox', { name: 'URL oder Titel suchen' }).fill('GARTEN')
   await click('Suchen')
   await show('Seite 1 von 1 · 1 URL')
   const list = page.url()
   await click('Beleg ansehen · /garten/')
-  await show('Wichtigste Angaben')
+  await page.getByRole('heading', { name: '/garten/', level: 1 }).waitFor()
   await sizes('URL overview')
   await detail('Links')
-  await show('Andere Quellseiten')
   await sizes('URL evidence')
-  await click('Zurück zur URL-Liste')
+  await back('Seiten')
   await page.waitForURL(list)
   await tab('Strukturierte Daten')
-  await show('JSON-LD')
+  await page.getByRole('table', { name: 'JSON-LD' }).waitFor()
   await page.getByLabel('Auszeichnung filtern').selectOption('without')
   await show('Seite 1 von 1 · 3 URLs')
   await page.getByLabel('Auszeichnung filtern').selectOption('attention')
   await show('Keine Treffer')
+  // An empty filter exports nothing and says so.
   await click('Exportieren')
-  await click('Gefilterte Seiten als CSV')
-  await page.getByRole('dialog').getByText('Keine Treffer', { exact: true }).waitFor()
+  const exporting = page.getByRole('dialog')
+  await exporting.getByRole('radio', { name: 'Gefilterte Seiten', exact: true }).check()
+  await exporting.getByRole('button', { name: 'Herunterladen', exact: true }).click()
+  await exporting.getByText('Keine Treffer', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await tab('Links')
-  await show('Seite 1 von 1 · 4 Verweise')
-  await click('Linkgraph')
-  await page.locator('.audit-map').waitFor()
-  assert.equal(await page.locator('.audit-map-connection').count(), 4)
-  await click('Linkgraph vergrößern')
-  await sizes('zoomed link graph')
-  await click('Zoom zurücksetzen · 125%')
-  await page.getByRole('button', { name: 'Ziel /garten/ · 1 Verweis', exact: true }).click()
-  await show('Alle URLs anzeigen')
-  await click('Alle URLs anzeigen')
-  await click('Tabelle')
-  await page.getByLabel('Platzierung').selectOption('navigation')
-  await show('Garden')
-  await click('Eingehende Links zu /garten/')
-  await show('Alle URLs anzeigen')
-  await page.getByLabel('Platzierung').selectOption('')
-  await click('Ausgehende Links')
+  // The link statistics name every count and open the matching links.
+  await page.getByRole('button', { name: 'Interne Links 4' }).waitFor()
+  await page.getByRole('button', { name: 'nofollow-Links 0' }).waitFor()
+  await click('Navigation: 1 Links öffnen')
   await page
-    .locator('.audit-links tbody')
-    .getByText('Home', { exact: true })
-    .filter({ visible: true })
-    .first()
+    .getByRole('group', { name: 'Linkansicht' })
+    .getByRole('button', { name: 'Alle Links', pressed: true })
     .waitFor()
+  assert.equal(await page.getByLabel('Platzierung').inputValue(), 'navigation')
+  await show('Seite 1 von 1 · 1 Verweis')
+  await page.getByRole('table', { name: 'Links' }).getByText('Garden', { exact: true }).waitFor()
+  const navigation = await csv('Gefilterte Links als CSV')
+  assert.match(navigation, /Garden/)
+  assert.doesNotMatch(navigation, /Contact/)
+  await page.getByLabel('Platzierung').selectOption('')
+  await show('Seite 1 von 1 · 4 Verweise')
   await sizes('link explorer')
-  const outgoing = await csv('Gefilterte Links als CSV')
-  assert.match(outgoing, /Home/)
-  assert.doesNotMatch(outgoing, /Garden|Contact/)
-  assert.equal(outgoing.trim().split(/\r?\n/).length, 2)
   const links = await csv('Interne Links als CSV')
   assert.match(links, /Garden/)
   assert.match(links, /Contact/)
-  assert.ok(links.includes(first))
   assert.doesNotMatch(links, /alpenrad/i)
+  // The explorer starts from one page and shows its incoming links.
+  await page
+    .getByRole('group', { name: 'Linkansicht' })
+    .getByRole('button', { name: 'Explorer' })
+    .click()
+  await page
+    .getByRole('table', { name: 'Seite wählen' })
+    .getByRole('button', { name: '/garten/', exact: true })
+    .click()
+  const sides = page.getByRole('table', { name: 'Links' })
+  await page.getByRole('heading', { name: 'Eingehende Links' }).waitFor()
+  await sides
+    .first()
+    .getByRole('row')
+    .filter({ hasText: 'Garden' })
+    .getByRole('button', { name: '/ im Link-Explorer öffnen' })
+    .waitFor()
+  await sides.last().getByRole('cell', { name: 'Home', exact: true }).waitFor()
+  await page.getByText('Linkgraph', { exact: true }).click()
+  await page.locator('.audit-map').waitFor()
+  // One incoming and one outgoing connection of /garten/.
+  assert.equal(await page.locator('.audit-map-connection').count(), 2)
+  await sizes('link explorer page')
+  // Each linked page opens in the explorer in place.
+  await sides.first().getByRole('button', { name: '/ im Link-Explorer öffnen' }).click()
+  await page.getByRole('region', { name: 'Seite wählen' }).getByText('/', { exact: true }).waitFor()
+  await sides.first().getByRole('row').filter({ hasText: 'Contact' }).waitFor()
   await tab('Leistung')
-  await show('Noch keine Messwerte')
-  await show('Ressourcen im HTML')
+  await show('Für diesen Lauf gibt es keine Leistungsdaten.')
   await sizes('static resources without field metrics')
   assert.equal(await page.locator('.audit-vitals').count(), 0)
   assert.doesNotMatch(await page.locator('.audit-screen').innerText(), /alpenrad|Messwerte pro URL/i)
+  // A second crawl compares with the first.
   await tab('Übersicht')
   await start('Erneut prüfen')
-  await page.waitForFunction((old) => {
-    const code = document.querySelector('code')
-    return !!code && code.textContent !== old
-  }, first)
-  await page.locator('.audit-top').getByText('Zum Vorlauf', { exact: true }).waitFor()
-  assert.equal(await page.locator('.audit-top .audit-delta').count(), 2)
-  await grid
-    .getByRole('button', { name: /Seiten ohne Fehler im Vergleich zum .* von 67 % auf 67 %/ })
-    .click()
-  await page.locator('.audit-comparison').waitFor()
+  await page
+    .getByRole('combobox', { name: /Angezeigter Lauf/ })
+    .getByRole('option', { name: /^Lauf 2 / })
+    .waitFor({ state: 'attached' })
+  await show('±0 zum Vorlauf')
   await tab('Befunde')
-  await titleGroup.getByRole('button').first().click()
+  await finding('Seitentitel fehlt').click()
   await show('Befund im Verlauf')
-  const earlier = page
-    .locator('.audit-rule-trend')
-    .getByRole('button', { name: /Befund vom .* · 1 von 3 URLs/ })
+  const earlier = page.getByRole('button', { name: /Befund vom .* öffnen · 1 von 3 URLs/ })
   await earlier.waitFor()
   await sizes('rule history')
   await earlier.click()
-  await page.waitForURL(new RegExp(first))
+  await page.waitForURL(new RegExp(runs + '1/findings/title_missing$'))
   await show('So beheben')
   await click('Zum neuesten Crawl')
+  await page.waitForURL(/\/audit$/)
   await tab('Seiten')
   await click('Beleg ansehen · /garten/')
-  await detail('Verlauf')
+  await detail('Änderungen')
   await show('Frühere Prüfungen dieser URL')
   await sizes('URL timeline')
   await tab('Crawls')
-  await page.locator('.audit-runs .audit-run-id').first().waitFor()
-  await show('Dauer')
+  const history = page.getByRole('table', { name: 'Crawl-Verlauf' })
+  await history.getByRole('button', { name: 'Lauf öffnen' }).nth(1).waitFor()
+  assert.equal(
+    await page
+      .getByRole('table', { name: 'Crawl-Verlauf' })
+      .getByRole('button', { name: 'Lauf öffnen' })
+      .count(),
+    2,
+  )
   await sizes('capture history')
-  await click('Lauf öffnen')
-  await show('Laufdetails')
-  await show('Bis zum Ergebnis')
+  // A run opens as its job with the crawl record and leads back to the history.
+  await history.getByRole('button', { name: 'Lauf öffnen' }).last().click()
+  await page.waitForURL(/\/jobs\/\d+\?from=history$/)
+  await page.getByRole('heading', { name: /^Prüflauf · /, level: 1 }).waitFor()
   await click('Zurück zu den Prüfläufen')
+  await page.waitForURL(/\/audit\/history$/)
+  // The comparison puts two runs side by side, all rows or only the changes.
+  await tab('Vergleich')
+  await page.getByRole('heading', { name: 'Läufe vergleichen', level: 2 }).waitFor()
+  await page
+    .getByRole('table', { name: 'Allgemein' })
+    .getByRole('row', { name: 'Health Score 19 19 0' })
+    .waitFor()
+  await page
+    .getByRole('table', { name: 'Allgemein' })
+    .getByRole('row', { name: 'Gecrawlte Seiten 3 3 0' })
+    .waitFor()
+  await page
+    .getByRole('group', { name: 'Nur Änderungen' })
+    .getByRole('button', { name: 'Nur Änderungen' })
+    .click()
+  await sizes('run comparison')
+  // From a finding, the comparison of the latest two runs shows its findings and link changes.
+  await tab('Befunde')
+  await finding('Seitentitel fehlt').click()
   await click('Läufe vergleichen')
   await show('Veränderte und bestehende Befunde')
-  await page.locator('.audit-comparison tbody tr').first().waitFor()
   await page.getByLabel('Prüfregel auswählen').selectOption('description_missing')
   await show('Meta-Beschreibung fehlt')
   await click('Linkänderungen')
   await show('Keine Linkänderungen in dieser Auswahl')
-  await click('Befunde vergleichen')
-  await show('Meta-Beschreibung fehlt')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await show('Changed and existing findings')
+  await show('No link changes in this selection')
   await sizes('comparison EN dark')
   await tab('Overview')
-  await grid.waitFor()
+  await page.getByRole('heading', { name: 'Health Score' }).waitFor()
   await accessibility(page)
-  await page.goto(route + '&report=invalid')
-  await page.locator('.audit-screen .notice').waitFor()
-  assert.doesNotMatch(await page.locator('.audit-screen').innerText(), /alpenrad|\/garten\//i)
+  // An unknown run number never falls back to another run.
+  await page.goto(t.origin + runs + '99/findings')
+  await show('This destination is unavailable')
+  assert.doesNotMatch(await page.locator('main').innerText(), /alpenrad|\/garten\//i)
   // A rolling update may still serve the original inventory without the extended facts.
   const legacy = new Set<string>()
   await page.route('**/audits/*/insights**', async (intercept) => {
@@ -330,13 +371,7 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
       assert.ok(value.stats)
       const rows = value.rows.map((row) => ({
         ...row,
-        facts: row.facts
-          ? {
-              ...row.facts,
-              technical: undefined,
-              content: undefined,
-            }
-          : null,
+        facts: row.facts ? { ...row.facts, technical: undefined, content: undefined } : null,
       }))
       return intercept.fulfill({ response, json: { ...value, stats: undefined, rows } })
     }
@@ -348,22 +383,31 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
       })
     return intercept.fulfill({ response })
   })
-  await page.goto(route + '&ansicht=urls&auditLens=technical')
+  await page.goto(t.origin + runs + '2/pages')
   await show('Page 1 of 1 · 3 URLs')
   assert.ok(legacy.has('inventory'))
-  assert.equal(await page.locator('.audit-inventory-stats').count(), 0)
-  assert.match(await page.locator('.audit-inventory tbody').innerText(), /\/garten\//)
-  await click('Directories')
-  await show(
-    'Check the selected crawls and server version. Older versions do not provide this analysis yet.',
-  )
+  assert.match(await page.getByRole('table', { name: 'Pages' }).innerText(), /\/garten\//)
+  // Without the extended facts the page counts stay hidden instead of showing zeros.
+  assert.equal(await page.getByRole('button', { name: /^\d+ All URLs$/ }).count(), 0)
+  await page
+    .getByRole('group', { name: 'Page view' })
+    .getByRole('button', { name: 'Site structure' })
+    .click()
+  // The site structure is built from the pages and needs no separate directory analysis.
+  await page
+    .getByRole('list', { name: 'Site structure' })
+    .getByRole('button', { name: 'garten/', exact: true })
+    .waitFor()
   const rejected = page.waitForResponse((r) => r.url().includes('part=runs') && r.status() === 400)
   await tab('Crawls')
   await rejected
   await show('View run')
   assert.ok(legacy.has('runs'))
-  assert.equal(await page.locator('.audit-runs .audit-run-id').count(), 0)
-  assert.equal(await page.locator('.audit-runs tbody tr').count(), 2)
+  // Without the run analysis the history falls back to the plain job list.
+  assert.equal(
+    await page.getByRole('table', { name: 'Jobs' }).getByRole('link', { name: 'View run' }).count(),
+    2,
+  )
   assert.doesNotMatch(await page.locator('.audit-screen').innerText(), /alpenrad/i)
   assert.equal(started, 2)
   assert.deepEqual(errors, [])
@@ -439,10 +483,23 @@ await test('captured HTML drives the technical inventory, structured history, di
       .getByRole('navigation', { name: 'Bereiche der URL' })
       .getByRole('button', { name, exact: true })
       .click()
+  // The trail above a detail leads back to the list it came from.
+  const back = (name: string) =>
+    page
+      .getByRole('navigation', { name: 'Pfad im Site Audit' })
+      .getByRole('button', { name, exact: true })
+      .click()
   const tab = async (name: string) => {
-    const root = page.locator('.audit-crumb-root')
+    // A detail leaves through the start of its trail.
+    const root = page.locator('nav.audit-crumbs').getByRole('button').first()
     if (await root.isVisible()) await root.click()
-    await page.locator('.audit-screen > nav').getByRole('button', { name, exact: true }).click()
+    // Tabs without room fold behind the last button of the row.
+    const tabs = page.locator('.audit-screen nav.tabs')
+    await tabs.getByRole('button').first().waitFor()
+    const direct = tabs.getByRole('button', { name, exact: true })
+    if (await direct.isVisible()) return direct.click()
+    await tabs.locator('.tabs-more').click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
   }
   const show = (label: string) =>
     page.getByText(label, { exact: true }).filter({ visible: true }).first().waitFor()
@@ -467,11 +524,11 @@ await test('captured HTML drives the technical inventory, structured history, di
   await show('Seite 1 von 1 · 1 URL')
   await click('Beleg ansehen · /news/')
   await inspect('URL summary')
-  await detail('Strukturierte Daten')
+  await detail('Schema')
   await show('Article')
-  await detail('Verlauf')
+  await detail('Änderungen')
   await show('WebPage')
-  await detail('Inhalt')
+  await detail('Technik')
   await show('Andere interne URL')
   await inspect('detailed URL evidence')
   await click('Canonical-Ziel im Inventar suchen · /shop/')
@@ -493,50 +550,46 @@ await test('captured HTML drives the technical inventory, structured history, di
   await show('Product.offers.priceCurrency')
   await show('Ergänze den dreistelligen Währungscode beim zugehörigen Preis.')
   await inspect('product field advice')
-  await detail('Verlauf')
+  await detail('Änderungen')
   await page
     .locator('.audit-timeline tbody')
     .getByText(/0\s*→\s*1/)
     .first()
     .waitFor()
-  await click('Zurück zur URL-Liste')
+  await back('Strukturierte Daten')
   await page.waitForURL(fieldPage)
   await show('Seite 1 von 1 · 1 URL')
+  // The broken JSON-LD finding lists its affected URLs with the measured value.
+  const finding = (rule: string) =>
+    page.getByRole('button', { name: new RegExp('^(Fehler|Warnung|Hinweis) · ' + rule + '( |$)') })
   await tab('Befunde')
-  await page
-    .locator('.audit-groups tbody tr')
-    .filter({ hasText: 'Fehlerhaftes JSON-LD' })
-    .getByRole('button')
-    .first()
-    .click()
-  await page
-    .locator('.audit-affected th')
-    .getByText('Ungültige JSON-LD-Blöcke', { exact: true })
-    .first()
-    .waitFor()
-  await page.locator('.audit-affected .audit-measure').filter({ hasText: /^1$/ }).first().waitFor()
-  await page.locator('.audit-affected').getByText('Shop', { exact: true }).first().waitFor()
-  await page.locator('.audit-affected').getByLabel('Auswählen · /shop/').check()
+  await finding('Fehlerhaftes JSON-LD').click()
+  const affected = page.getByRole('table', { name: 'Betroffene URLs' })
+  await affected.getByRole('columnheader', { name: 'Ungültige JSON-LD-Blöcke' }).waitFor()
+  const shop = affected
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: 'Beleg ansehen · /shop/' }) })
+  await shop.getByRole('cell', { name: '1', exact: true }).waitFor()
+  await affected.getByLabel('Auswählen · /shop/').check()
   await show('1 ausgewählt')
-  const download = page.waitForEvent('download')
-  await page
-    .locator('.audit-affected')
-    .getByRole('button', { name: 'Auswahl exportieren', exact: true })
-    .click()
-  const file = await download
-  const scoped = await readFile(await file.path(), 'utf8')
-  await file.delete()
+  const scoped = await auditCsv(
+    page,
+    'Auswahl exportieren',
+    page.getByRole('button', { name: 'Exportieren' }).last(),
+  )
   assert.match(scoped, /Fehlerhaftes JSON-LD/)
   assert.match(scoped, /\/shop\//)
   assert.doesNotMatch(scoped, /private-value|\/news\//)
   await page.getByText('Übersprungene Blöcke bleiben ungeprüft.', { exact: false }).first().waitFor()
   await show('Befund im Verlauf')
   await inspect('JSON-LD finding')
+  // The link statistics filter all links by their state.
   await tab('Links')
-  const linkStats = page.locator('.audit-link-stats')
-  await linkStats.getByRole('button', { name: /Anderes Canonical\s*2/ }).click()
+  const view = (name: string) =>
+    page.getByRole('group', { name: 'Linkansicht' }).getByRole('button', { name, exact: true }).click()
+  await view('Alle Links')
+  await page.getByRole('button', { name: '2 Anderes Canonical' }).click()
   await show('Seite 1 von 1 · 2 Verweise')
-  await page.getByText('Das Ziel nennt eine andere URL', { exact: false }).first().waitFor()
   await inspect('canonical targets')
   const exported = await auditCsv(page, 'Gefilterte Links als CSV')
   assert.equal(exported.trim().split(/\r?\n/).length, 3)
@@ -545,20 +598,26 @@ await test('captured HTML drives the technical inventory, structured history, di
   assert.match(exported, /\/shop\//)
   assert.match(exported, /\/jump\//)
   assert.doesNotMatch(exported, /private-value|Unveröffentlicht|Angebote|\/gone\//)
-  await linkStats.getByRole('button', { name: /nofollow\s*1/ }).click()
+  await page.getByRole('button', { name: '1 nofollow' }).click()
   await show('Seite 1 von 1 · 1 Verweis')
   await page
-    .locator('.audit-links tbody')
+    .getByRole('table', { name: 'Links' })
     .getByText('Angebote', { exact: true })
-    .filter({ visible: true })
     .first()
     .waitFor()
-  await linkStats.getByRole('button', { name: /Vorkommen\s*5/ }).click()
-  await click('Linkgraph')
+  await page.getByRole('button', { name: /^\d+ Interne Links$/ }).click()
+  await show('Seite 1 von 1 · 5 Verweise')
+  // The explorer shows the page's graph with broken and redirecting targets.
+  await view('Explorer')
+  await page
+    .getByRole('table', { name: 'Seite wählen' })
+    .getByRole('button', { name: '/shop/', exact: true })
+    .click()
+  await page.getByText('Linkgraph', { exact: true }).click()
   await show('Fehlerziel')
   await show('Enthält Weiterleitung')
   await inspect('link graph')
-  await click('Klicktiefe')
+  await view('Klicktiefe')
   await show('Verteilung der Klicktiefe')
   await show('Seite 1 von 1 · 4 URLs')
   await inspect('click depth')
@@ -568,7 +627,7 @@ await test('captured HTML drives the technical inventory, structured history, di
   await click('Beleg ansehen · /gone/')
   await detail('Links')
   await show('Kürzester Klickpfad')
-  await click('Zurück zur Klicktiefe')
+  await back('Klicktiefe')
   await page.waitForURL(depth)
   await show('Seite 1 von 1 · 1 URL')
   await click('Alle Tiefen')
@@ -576,34 +635,34 @@ await test('captured HTML drives the technical inventory, structured history, di
   await click('1 URL ohne andere Quellseite')
   await show('Seite 1 von 1 · 1 URL')
   assert.equal(await page.getByLabel('Prüfmerkmal').inputValue(), 'no_sources')
+  // The overview splits the checked URLs by HTTP status and opens the failed one.
   await page.goto(route)
-  const httpMix = page.locator('.audit-http')
-  await httpMix.getByText('Ohne Messung', { exact: true }).waitFor()
+  const httpMix = page
+    .getByRole('heading', { name: 'HTTP-Status der geprüften URLs' })
+    .locator('xpath=following-sibling::ul[1]')
+  await httpMix.waitFor()
   assert.match(
     await httpMix.innerText(),
-    /2xx · erreichbar\s*3\s*3xx · Weiterleitung\s*0\s*4xx · Clientfehler\s*1\s*5xx · Serverfehler\s*0\s*Ohne Messung\s*0/,
+    /2xx · erreichbar\s*75\s%\s*3\s*3xx · Weiterleitung\s*0\s%\s*0\s*4xx · Clientfehler\s*25\s%\s*1\s*5xx · Serverfehler\s*0\s%\s*0/,
   )
   assert.equal(await httpMix.getByRole('button').count(), 1)
   await inspect('HTTP status mix')
-  await httpMix.getByRole('button', { name: 'Passende Seiten zeigen · 4xx · Clientfehler · 1' }).click()
-  await page.waitForURL(
-    (url) =>
-      url.hash.includes('report=' + after) &&
-      url.hash.includes('auditLens=issues') &&
-      url.hash.includes('auditCriterion=http_4xx'),
-  )
+  await httpMix.getByRole('button', { name: '4xx · Clientfehler: 1 Seiten öffnen' }).click()
+  await page.waitForURL(/\/runs\/2\/pages\?.*http_4xx/)
   await show('Seite 1 von 1 · 1 URL')
   assert.equal(await page.getByLabel('Prüfmerkmal').inputValue(), 'http_4xx')
   const failed = page.url()
   await click('Beleg ansehen · /gone/')
-  await click('Zurück zur URL-Liste')
+  await back('Seiten')
   await page.waitForURL(failed)
   await show('Seite 1 von 1 · 1 URL')
   await tab('Übersicht')
-  await httpMix.getByText('Ohne Messung', { exact: true }).waitFor()
+  await httpMix.waitFor()
+  // The history compares the structured data of two runs.
   await page.goto(route + '&ansicht=history&entry=' + before)
   const trend = page.locator('.audit-markup-trend')
   await trend.locator('summary').waitFor()
+  await page.waitForURL(/\/runs\/2\/history\?entry=1$/)
   assert.equal(await trend.locator('table').count(), 0)
   await trend.locator('summary').click()
   await trend.getByText('Veränderung', { exact: true }).first().waitFor()
@@ -618,32 +677,28 @@ await test('captured HTML drives the technical inventory, structured history, di
     .getByRole('button', { name: /^Prüfbedarf · Nachher · / })
     .first()
     .click()
-  await page.waitForURL(
-    (url) =>
-      url.hash.includes('ansicht=daten') &&
-      url.hash.includes('report=' + after) &&
-      url.hash.includes('filter=attention'),
-  )
+  await page.waitForURL(/\/runs\/2\/data\?.*filter=attention/)
   await show('Seite 1 von 1 · 2 URLs')
-  await page.goto(route + '&ansicht=history&entry=' + before + '&auditLens=links')
-  await show('Angebote')
-  await show('Zum Shop')
+  // Link changes between the two runs, filtered to the changed link.
+  await page.goBack()
   await page
-    .locator('.audit-link-changes tbody')
-    .getByText('nofollow', { exact: true })
-    .filter({ visible: true })
-    .first()
-    .waitFor()
-  assert.equal(await page.locator('.audit-link-changes tbody tr').count(), 3)
+    .getByRole('group', { name: 'Vergleichsansicht' })
+    .getByRole('button', { name: 'Linkänderungen' })
+    .click()
+  const changes = page.getByRole('table', { name: 'Linkänderungen' })
+  await changes.getByText('Angebote', { exact: true }).filter({ visible: true }).first().waitFor()
+  await changes.getByText('Zum Shop', { exact: true }).filter({ visible: true }).first().waitFor()
+  await changes.getByText('nofollow', { exact: true }).filter({ visible: true }).first().waitFor()
+  assert.equal(await changes.locator('tbody tr').count(), 3)
   await inspect('link changes')
   await page
     .getByRole('button', { name: /Geändert\s*1/ })
     .first()
     .click()
   await page.waitForURL(/filter=changed/)
-  await page.locator('.audit-link-changes tbody tr').nth(1).waitFor({ state: 'detached' })
-  await show('Angebote')
-  assert.equal(await page.locator('.audit-link-changes tbody tr').count(), 1)
+  await changes.locator('tbody tr').nth(1).waitFor({ state: 'detached' })
+  await changes.getByText('Angebote', { exact: true }).filter({ visible: true }).first().waitFor()
+  assert.equal(await changes.locator('tbody tr').count(), 1)
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   await show('Link changes')
@@ -676,18 +731,31 @@ await test('field metrics use the connected website and stored period without tr
   await visible('0,02')
   await visible('0,93 s')
   await visible('410 ms')
-  await visible('Bis zu 18 Messungen je Kennzahl.')
   const audit = page.locator('.audit-screen')
   const values = audit.locator('.audit-vitals')
   assert.equal(await values.getByText('Gut', { exact: true }).count(), 5)
-  for (const sample of [18, 7, 12, 15, 17])
-    await values.getByText(sample + ' Messungen', { exact: true }).waitFor()
   const details = audit.locator('.vv-detail')
+  // Every metric names its own sample size once it is selected.
+  for (const [metric, sample] of [
+    ['INP', 7],
+    ['CLS', 12],
+    ['FCP', 15],
+    ['TTFB', 17],
+    ['LCP', 18],
+  ] as const) {
+    await values.getByRole('button', { name: new RegExp('^' + metric) }).click()
+    await details.getByText(new RegExp('· ' + sample + ' Messungen$')).waitFor()
+  }
   await details.getByText('LCP · Laden', { exact: true }).waitFor()
-  await details.locator('.monitor-days summary').click()
-  await details.getByText('1,2 s', { exact: true }).first().waitFor()
-  await details.getByText('–', { exact: true }).first().waitFor()
-  await details.locator('.monitor-days summary').click()
+  // The daily values are read day by day with the keyboard. A day without enough
+  // measurements says so instead of showing a value.
+  const day = details.getByRole('slider', { name: 'LCP je Tag · P75' })
+  await day.focus()
+  await page.keyboard.press('Home')
+  assert.match((await day.getAttribute('aria-valuetext')) ?? '', /· 1,2 s$/)
+  await page.keyboard.press('ArrowRight')
+  assert.match((await day.getAttribute('aria-valuetext')) ?? '', /· Nicht messbar$/)
+  await page.keyboard.press('End')
   assert.doesNotMatch(
     await audit.innerText(),
     /alpenrad|Beispielmessungen|Ressourcen im HTML|nicht gemessen/i,
@@ -717,7 +785,6 @@ await test('field metrics use the connected website and stored period without tr
   await click('Dark theme')
   await visible('1.32 s')
   await visible('0.02')
-  await visible('Up to 18 measurements per metric.')
   await details.getByText('TTFB · First byte', { exact: true }).waitFor()
   await click('Daily trend')
   await inspect('field measurements EN dark')
@@ -799,9 +866,8 @@ await test('URL performance requests only a matching tracked path and never subs
     await click('Beleg ansehen · ' + path)
     await page
       .getByRole('navigation', { name: 'Bereiche der URL' })
-      .getByRole('button', { name: 'Leistung' })
+      .getByRole('button', { name: 'Bilder und Ressourcen', exact: true })
       .click()
-    await visible('Bilder und Ressourcen')
   }
   await page.getByRole('button', { name: 'Beleg ansehen · /see', exact: true }).waitFor()
   const inventory = Object.fromEntries(new URLSearchParams(page.url().split('?')[1]))
@@ -816,13 +882,20 @@ await test('URL performance requests only a matching tracked path and never subs
   assert.ok(filters.length > 0 && filters.every((path) => path === 'eq./see'))
   const loaded = calls.length
   await accessibility(page)
-  await click('Zurück zur URL-Liste')
+  // The trail above the page leads back to the page list it came from.
+  await page
+    .getByRole('navigation', { name: 'Pfad im Site Audit' })
+    .getByRole('button', { name: 'Seiten', exact: true })
+    .click()
   await page.getByRole('button', { name: 'Beleg ansehen · /seen', exact: true }).waitFor()
   assert.deepEqual(Object.fromEntries(new URLSearchParams(page.url().split('?')[1])), inventory)
   const response = page.waitForResponse((item) => item.url().endsWith('/sources/monitoring'))
   await open('/seen')
   assert.equal((await response).status(), 200)
-  await visible('Bilder und Ressourcen')
+  await page
+    .getByRole('navigation', { name: 'Bereiche der URL' })
+    .locator('[aria-current="page"]', { hasText: 'Bilder und Ressourcen' })
+    .waitFor()
   assert.equal(await trigger.count(), 0)
   assert.equal(await page.locator('.vv-summary').count(), 0)
   assert.equal(await page.locator('.vv-detail').count(), 0)
@@ -831,7 +904,7 @@ await test('URL performance requests only a matching tracked path and never subs
   await page.goto(site.origin + '/#/audit?site=' + a + '&ansicht=leistung&report=' + auditId)
   await visible('Performance nach URL-Gruppe')
   await click('URL-Muster')
-  await page.getByText('Das Muster stammt nur aus der URL').waitFor()
+  await page.getByRole('button', { name: 'URL-Muster', exact: true, pressed: true }).waitFor()
   await page.getByRole('button', { name: '/see', exact: true }).click()
   await page.getByRole('button', { name: '/see', exact: true, pressed: true }).waitFor()
   await page.getByText('2,84 s', { exact: true }).first().waitFor()

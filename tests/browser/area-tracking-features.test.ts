@@ -1,86 +1,20 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { build } from 'esbuild'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { areaFixture } from '../area-fixture.ts'
 import { featureClient, ok } from '../features.ts'
 
-async function inMemoryWebAssets() {
-  const root = resolve(import.meta.dirname, '../..')
-  const webDir = resolve(root, 'apps/web')
-  const fakeOut = resolve(webDir, 'mem-out')
-  const result = await build({
-    entryPoints: [resolve(webDir, 'src/main.tsx')],
-    bundle: true,
-    splitting: true,
-    format: 'esm',
-    platform: 'browser',
-    target: ['es2022'],
-    jsx: 'automatic',
-    outdir: fakeOut,
-    write: false,
-    loader: { '.woff2': 'file', '.woff': 'file', '.svg': 'file', '.png': 'file' },
-    publicPath: '/assets/',
-  })
-  const assets = new Map<string, { body: Buffer; type: string }>()
-  for (const file of result.outputFiles) {
-    const name = file.path.slice(fakeOut.length).replaceAll('\\', '/')
-    const urlPath = name.startsWith('/assets/') ? name : '/assets' + name
-    const type = name.endsWith('.css')
-      ? 'text/css; charset=utf-8'
-      : name.endsWith('.js')
-        ? 'application/javascript; charset=utf-8'
-        : name.endsWith('.woff2')
-          ? 'font/woff2'
-          : name.endsWith('.svg')
-            ? 'image/svg+xml'
-            : 'application/octet-stream'
-    assets.set(urlPath, { body: Buffer.from(file.contents), type })
-  }
-  const indexRaw = await readFile(resolve(webDir, 'index.html'), 'utf8')
-  const html = indexRaw.replace(
-    '<script type="module" src="/src/main.tsx"></script>',
-    '<link rel="stylesheet" href="/assets/main.css" /><script type="module" src="/assets/main.js"></script>',
-  )
-  return { html, assets }
-}
-
 await test('local tracking supports grid setup/edit, table alternative, average rank, free competitors, 2-run comparison and CSV export', async () => {
-  const web = await inMemoryWebAssets()
   await using p = await product()
   const { site, page, visible, dialog, click } = p
+  const serverErrors: number[] = []
+  page.on('response', (response) => {
+    if (response.status() >= 500) serverErrors.push(response.status())
+  })
   const owner = await featureClient(site, 'owner')
   const now = Date.now() - 60000
-
-  await page.route(site.origin + '/**', async (route) => {
-    const pathname = new URL(route.request().url()).pathname
-    if (pathname === '/' || pathname === '/index.html') {
-      await route.fulfill({
-        status: 200,
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'Content-Security-Policy':
-            "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; img-src 'self' data:",
-        },
-        body: web.html,
-      })
-      return
-    }
-    const asset = web.assets.get(pathname)
-    if (asset) {
-      await route.fulfill({
-        status: 200,
-        headers: { 'content-type': asset.type },
-        body: asset.body,
-      })
-      return
-    }
-    await route.continue()
-  })
 
   // Seed 3 historical snapshots on same scope with discovered third-party domains & a gap
   const t1 = areaFixture(now - 20 * 86400000)
@@ -96,6 +30,11 @@ await test('local tracking supports grid setup/edit, table alternative, average 
       'https://third.example/a',
     ],
   }
+  const baseline = t2.points[0]!.urls!
+  ;[baseline[0], baseline[2]] = [baseline[2]!, baseline[0]!]
+  const atCutoff = t2.points[5]!.urls
+  t2.points[5]!.urls = t2.points[6]!.urls
+  t2.points[6]!.urls = atCutoff
   t3.points[0] = {
     ...t3.points[0]!,
     urls: ['https://shop.garten.example/blumen/', 'https://other.example/a', 'https://third.example/b'],
@@ -110,10 +49,13 @@ await test('local tracking supports grid setup/edit, table alternative, average 
     ],
   }
 
+  const previous = new Set<string>()
   for (const body of [t1, t2, t3]) {
+    const id = randomUUID()
+    if (body !== t3) previous.add('/documents/areaMeasurement/' + id)
     await ok(
       await owner.call('documents/save', {
-        id: randomUUID(),
+        id,
         version: null,
         maximumCents: 0,
         title: 'Mitte',
@@ -125,9 +67,15 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
   await page.reload()
   await visible('8/10')
+  await page.locator('.ar-summary').getByText('6/10', { exact: true }).waitFor()
 
   // Priority (2): Average position shown alongside Top 3 and Coverage, accessible table alternative, zero external tiles
   await page.getByText('Ø Position:', { exact: false }).first().waitFor()
+  await page.locator('.ar-track button').nth(2).waitFor()
+  assert.equal(await page.locator('.ar-canvas .ar-marker.ar-first').first().textContent(), '+2')
+  assert.equal(await page.locator('.ar-canvas .ar-marker.ar-other').first().textContent(), '-2')
+  assert.equal(await page.locator('.ar-marker').nth(5).textContent(), 'Neu')
+  assert.equal(await page.locator('.ar-marker').nth(6).textContent(), 'Raus')
   await click('Tabelle')
   await page.locator('.ar-layout table tbody tr').first().waitFor()
   assert.equal(await page.locator('.ar-layout table tbody tr').count(), 10)
@@ -137,8 +85,15 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   assert.equal(await page.locator('.ar-marker').count(), 10)
 
   // Priority (4): Extracted competitors from stored URLs without extra purchase
+  await page.locator('.ar-point-table tbody tr').first().click()
+  await dialog.getByText('Organische Treffer').waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
   await click('third.example auf der Karte anzeigen')
+  await click('Treffer anzeigen')
   await page.locator('.ar-info').getByText('https://third.example/').first().waitFor()
+  await dialog.getByRole('button', { name: 'Schließen' }).click()
+  await dialog.waitFor({ state: 'hidden' })
   await click('garten.example auf der Karte anzeigen')
 
   // Priority (3): Multi-run history and comparison of ANY two chosen measurements with gap preservation
@@ -182,7 +137,7 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   assert.ok(lines[9]?.includes(',"0",,'), `Expected gap row in: ${lines[9]}`)
 
   // Priority (1) & (5): Create, preview pricing, save draft, edit, and delete Location + Grid schedule
-  await click('Standort & Raster anlegen')
+  await click('Messung planen')
   await dialog.getByLabel('Standort').fill('Berlin Kreuzberg')
   await dialog.getByLabel('Breitengrad').fill('52.498')
   await dialog.getByLabel('Längengrad').fill('13.403')
@@ -201,7 +156,9 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   await page.getByText('2.500 m · 2 Keywords', { exact: false }).first().waitFor()
 
   // Edit saved location & grid size to 5x5
-  await page.getByRole('button', { name: 'Bearbeiten', exact: true }).first().click()
+  const schedules = page.locator('.panel.table-panel')
+  const kreuzberg = () => schedules.getByRole('row').filter({ hasText: 'Berlin Kreuzberg' })
+  await kreuzberg().getByRole('button', { name: 'Bearbeiten', exact: true }).click()
   await dialog.getByLabel('Radius (m)').fill('4000')
   await dialog.getByRole('combobox', { name: 'Rastergröße', exact: true }).selectOption('5x5')
   assert.equal(await dialog.locator('svg circle').count(), 27)
@@ -209,9 +166,22 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText('5x5 (25 Punkte) · 4.000 m · 2 Keywords', { exact: false }).first().waitFor()
 
-  // Delete saved draft cleanly
-  await page.getByRole('button', { name: 'Löschen', exact: true }).first().click()
+  // Delete saved draft cleanly: the delete of exactly this row is answered, then the row goes.
+  const remove = kreuzberg().getByRole('button', { name: 'Löschen', exact: true })
+  await remove.waitFor()
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/change-area-schedule') && response.request().method() === 'POST',
+  )
+  await remove.click()
+  assert.equal((await deleted).status(), 200)
+  // The new site revision reloads the keyword index, current series and
+  // comparison in sequence. The document may already have reached networkidle.
+  const comparison = page.waitForResponse((response) =>
+    [...previous].some((path) => response.url().endsWith(path)),
+  )
   await page.getByText('Berlin Kreuzberg').waitFor({ state: 'hidden' })
-
+  assert.equal((await comparison).status(), 200)
+  assert.deepEqual(serverErrors, [])
   p.clean()
 })

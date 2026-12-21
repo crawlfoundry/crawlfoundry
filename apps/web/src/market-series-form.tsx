@@ -98,12 +98,7 @@ export function SeriesForm({
     <>
       <SeriesTarget {...target} />
       {offers.isError ? (
-        <LoadProblem
-          error={offers.error}
-          retry={() => {
-            offers.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={offers} />
       ) : !offers.data ? (
         <Loading label={t('loading')} />
       ) : !source || source.unavailable ? (

@@ -35,12 +35,14 @@ import { ImportKeywords, Intent, Phrase, importLimit } from '@crawlfoundry/contr
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
   keywordDiscovery as store,
+  keywords,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { checkQuietPurchase } from './account.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { importKeywords } from './keywords.ts'
 import type { AutocompleteConfig } from './providers/autocomplete.ts'
@@ -78,6 +80,7 @@ import {
   toCandidate,
 } from './keyword-discovery-enrich.ts'
 import { applyRows, budgetOf, discoveryQuotes } from './keyword-discovery-quote.ts'
+import { logEvent } from './log.ts'
 
 export { metricInput, purchasedReading, csv } from './keyword-discovery-enrich.ts'
 export { discoveryPrice } from './keyword-discovery-quote.ts'
@@ -198,6 +201,7 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
     acceptedAt: t.accepted_at,
     finishedAt: t.finished_at,
     issue: t.issue,
+    canCancel: t.can_cancel,
   })
 }
 
@@ -576,7 +580,14 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     })
   }
 
-  function confirm(actor: Principal, site: WorkspaceId, number: number, key: string, raw: unknown) {
+  function confirm(
+    actor: Principal,
+    site: WorkspaceId,
+    number: number,
+    key: string,
+    raw: unknown,
+    quietCents?: number,
+  ) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const consent = ConfirmDiscovery.parse(raw)
     const idem = z.uuid().parse(key)
@@ -584,6 +595,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       const run = await findRun(tx, s, number)
       const t = await store.task(tx, s.site, consent.id)
       if (!t || t.run_id !== run.id || t.kind === 'collect') throw new Fault('not_found')
+      if (t.state === 'quoted' && quietCents !== undefined) {
+        if (quietCents !== t.maximum_cents) throw new Fault('conflict')
+        await checkQuietPurchase(tx, quietCents, t.maximum_cents)
+      }
       // A changed tariff since the quote never buys at the old price.
       const tariff = quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai')
       if (t.state === 'quoted' && (!tariff || tariff.priceVersion !== t.plan.priceVersion))
@@ -694,9 +709,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     const hit = await moduleCommand('keywords', db, actor, site, async (tx, s) => {
       const found = await store.cached(tx, key, now() - cacheDays * day)
       if (found) return { found }
-      if (!(await store.takeUsage(tx, s, livePerMinute, 'live'))) throw new Fault('limit_reached')
+      if (!(await store.takeUsage(tx, s, livePerMinute, 'live')))
+        throw new Fault('rate_limited', { retryAfter: 60 })
       const wait = await store.takeSlot(tx, suggestionGap, livePatience)
-      if (wait === null) throw new Fault('limit_reached')
+      if (wait === null) throw new Fault('rate_limited', { retryAfter: 1 })
       return { wait }
     })
     if ('found' in hit) return { suggestions: hit.found.slice(0, 20), cached: true }
@@ -711,8 +727,8 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         deps.send?.autocomplete,
       )
     } catch {
-      // The lookup error can carry the address of a gateway. Only a label is logged.
-      console.error('Keyword discovery: live suggestion lookup failed')
+      // The lookup error can carry the address of a gateway. Only the event is logged.
+      logEvent('warn', 'discovery.live_lookup_failed')
       throw new Fault('unavailable')
     }
     await db.entry((tx) => store.cache(tx, key, suggestions, now()))
@@ -808,7 +824,16 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       site,
       number,
       z.array(z.custom<store.CandidateRow>()),
-      (tx, s, run) => store.candidateList(tx, s.site, run, query),
+      async (tx, s, run) => {
+        const selected = await store.candidateList(tx, s.site, run, query)
+        const allowed = await keywords.discoveryExportKeys(
+          tx,
+          s,
+          run.id,
+          selected.map((row) => row.key),
+        )
+        return selected.filter((row) => allowed.has(row.key))
+      },
     )
     return csv(rows.map(toCandidate))
   }
@@ -825,6 +850,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     fanout,
     orders,
     quote: quotes.quote,
+    preview: quotes.preview,
     price: quotes.price,
     receipt,
     confirm,

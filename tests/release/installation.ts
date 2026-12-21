@@ -1,12 +1,17 @@
+import { call, docker, checkEntrypoints, checkOperatorSlot } from './commands.ts'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { spawnSync } from 'node:child_process'
+import { interruptAfterMigration, interruptUpdate } from './interrupt.ts'
+import { channelRequest, exerciseChannel } from './channel.ts'
+import { recover } from './recover.ts'
+import { releaseChannel } from '../../tools/release-update.ts'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync,
@@ -20,7 +25,9 @@ import { setDefaultResultOrder } from 'node:dns'
 import { setTimeout as wait } from 'node:timers/promises'
 import { RegisteredSite } from '@crawlfoundry/contracts/settings'
 import { Accepted, AuditSummary, Dashboard, Operation } from '@crawlfoundry/contracts/audit'
+import { AuditCrawlLog } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditDetails, WorkPackage } from '@crawlfoundry/contracts/evidence'
+import { withControlledSite } from './controlled-site.ts'
 import { Capabilities, OperatorStatus, OperatorDiagnostics } from '@crawlfoundry/contracts/session'
 import { z } from 'zod'
 import { checkClientHost, readWithClient } from './agent.ts'
@@ -30,15 +37,23 @@ import { openTabs } from './browser.ts'
 if (process.platform !== 'linux' || process.env.CF_ISOLATED_INSTALL_TEST !== 'yes')
   throw new Error('Requires a disposable Linux host and CF_ISOLATED_INSTALL_TEST=yes')
 const fresh = process.argv.includes('--fresh')
+const rollback = process.argv[2] === '--rollback'
+const lab = releaseChannel(fresh ? [] : process.argv.slice(rollback ? 3 : 2))
 const tabsEnabled = process.env.CF_TEST_TABS === 'yes'
 if (fresh && tabsEnabled) throw new Error('Fresh installation and old-tab upgrade require separate runs')
 const proxy = z.enum(['caddy', 'nginx']).parse(process.env.CF_TEST_PROXY ?? 'caddy')
-if (proxy === 'nginx' && !tabsEnabled)
+if (rollback && (fresh || tabsEnabled || proxy !== 'caddy'))
+  throw new Error('Use a separate Caddy source for rollback')
+if (proxy === 'nginx' && !tabsEnabled && !fresh)
   throw new Error('The Nginx upgrade case requires the browser fixture')
 const binary = process.env.CF_TEST_CLAUDE
 if (binary) checkClientHost(binary)
 setDefaultResultOrder('ipv4first')
-const tool = resolve('dist/cf.mjs')
+let tool = lab?.controller ?? resolve('dist/cf.mjs')
+if (lab) {
+  if (!rollback && !tabsEnabled) throw new Error('Require open browser contexts in the signed lab')
+  process.env.CF_RELEASE_EVIDENCE = lab.proof
+}
 const image = z
   .object({ nginx: z.object({ id: z.string().regex(/^sha256:[0-9a-f]{64}$/) }) })
   .parse(JSON.parse(readFileSync('dist/templates/images.json', 'utf8'))).nginx.id
@@ -58,39 +73,12 @@ const changed = password()
 const nginx = 'cf-nginx-' + randomUUID()
 const checkTime = Date.now()
 const step = (name: string) => console.log(Math.round((Date.now() - checkTime) / 1000) + 's ' + name)
-function call(
-  bin: string,
-  args: string[],
-  options: { status?: number; input?: string; cwd?: string } = {},
-) {
-  const run = spawnSync(bin, args, {
-    encoding: 'utf8',
-    timeout: 1200000,
-    ...(options.input ? { input: options.input } : {}),
-    cwd: options.cwd ?? process.cwd(),
-  })
-  if (run.status !== (options.status ?? 0)) {
-    const name = bin === process.execPath ? args[1] : bin + ' ' + (args[0] ?? '')
-    // Only print the CLI's sanitized error. Never dump a subprocess transcript.
-    if (bin === process.execPath)
-      console.error(
-        run.stderr
-          .split('\n')
-          .at(0)
-          ?.replace(/[A-Za-z0-9_-]{30,}/g, '[omitted]')
-          .slice(0, 120),
-      )
-    throw new Error('Unexpected exit for ' + name + ': ' + String(run.status))
-  }
-  return run.stdout.trim()
-}
 const cli = (
   dir: string,
   action: string,
   args: string[] = [],
   options: { status?: number; input?: string } = {},
 ) => call(process.execPath, [tool, action, '--home', dir, ...args], options)
-const docker = (...args: string[]) => call('docker', args)
 const config = (dir: string) =>
   z
     .object({
@@ -100,7 +88,7 @@ const config = (dir: string) =>
       preview: z.object({ slot: z.int() }).optional(),
     })
     .parse(JSON.parse(readFileSync(join(dir, 'instance.json'), 'utf8')))
-function cleanup(dir: string) {
+function removeContainers(dir: string, volumes: 'keep' | 'discard') {
   if (dirname(dir) !== home || !existsSync(join(dir, 'instance.json'))) return
   const i = config(dir)
   call(
@@ -117,7 +105,7 @@ function cleanup(dir: string) {
       i.mode + '.yaml',
       ...(i.preview ? ['-f', 'preview.yaml'] : []),
       'down',
-      '--volumes',
+      ...(volumes === 'discard' ? ['--volumes'] : []),
     ],
     { cwd: dir },
   )
@@ -188,12 +176,17 @@ async function watch(cookie: string) {
     await reader.cancel()
   }
 }
-async function localFolder(cookie: string, workspace: string) {
-  const read = async () => Dashboard.parse(await body(await get(root + '/dashboard', { cookie })))
-  const data = await read()
+const readDashboard = async (cookie: string) =>
+  Dashboard.parse(await body(await get(root + '/dashboard', { cookie })))
+async function sessionHeaders(cookie: string, workspace: string) {
+  const data = await readDashboard(cookie)
   const current = data.sites.find((s) => s.workspaceId === workspace)
   assert.ok(current)
   const headers = { 'X-Crawl-Session': data.identity.session, 'X-Crawl-Access': current.accessRevision }
+  return { headers, current }
+}
+async function localFolder(cookie: string, workspace: string) {
+  const { headers, current } = await sessionHeaders(cookie, workspace)
   const create = '/workspaces/' + workspace + '/settings/sites'
   const domain = 'export.test'
   const target = RegisteredSite.parse(
@@ -206,7 +199,7 @@ async function localFolder(cookie: string, workspace: string) {
       ),
     ),
   )
-  const site = (await read()).sites.find((s) => s.workspaceId === target.workspaceId)
+  const site = (await readDashboard(cookie)).sites.find((s) => s.workspaceId === target.workspaceId)
   assert.ok(site && site.offline && !site.latest)
   const url = '/workspaces/' + site.workspaceId + '/imports'
   const files = ['/', '/books/', '/shop/'].map((path) => ({
@@ -263,8 +256,11 @@ async function audit(cookie: string, workspace: string) {
       assert.ok(operation.auditId)
       const url = root + route + '/' + operation.auditId
       const result = AuditSummary.parse(await body(await get(url, { cookie })))
-      assert.equal(result.warningCount, 1)
-      assert.equal(result.findingCount, 2)
+      // The three sample pages also exercise the current on-page warning rules.
+      assert.equal(result.source, 'sample')
+      assert.equal(result.pagesChecked, 3)
+      assert.equal(result.warningCount, 20)
+      assert.equal(result.findingCount, 21)
       return { url, result }
     }
     assert.ok(
@@ -327,46 +323,6 @@ function installNginx(dir: string) {
   )
   setDefaultCACertificates([readFileSync(crt, 'utf8')])
   return crt
-}
-async function interruptUpdate(args: string[]) {
-  const state = join(source, 'update.json')
-  const child = spawn(process.execPath, [tool, 'update', '--home', source, ...args], {
-    stdio: 'ignore',
-    timeout: 1200000,
-  })
-  const stopped = once(child, 'exit')
-  const deadline = Date.now() + 1000 * 1000
-  try {
-    let tested = false
-    for (;;) {
-      if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline)
-        throw new Error('Interrupted upgrade checkpoint not reached')
-      if (existsSync(state)) {
-        const { phase } = z.object({ phase: z.string() }).parse(JSON.parse(readFileSync(state, 'utf8')))
-        if (phase === 'prepare' && !tested) {
-          cli(source, 'update', args, { status: 1 })
-          tested = true
-        }
-        if (phase === 'migrate') {
-          assert.ok(tested)
-          child.kill('SIGKILL')
-          await stopped
-          assert.ok(existsSync(state))
-          const wrong = join(home, 'wrong.key')
-          writeFileSync(wrong, randomBytes(32).toString('hex'), { mode: 0o600 })
-          cli(source, 'update', [...args, '--key', wrong], { status: 1 })
-          assert.ok(existsSync(state))
-          cli(source, 'start', [], { status: 1 })
-          step('exclusive upgrade, interrupted process and replacement key refusal passed')
-          return
-        }
-      }
-      await wait(10)
-    }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await stopped
-  }
 }
 const exported = join(home, 'export')
 const address = 'http://studio.example'
@@ -445,40 +401,7 @@ async function readAudit(cookie: string, id: string, packageId?: string) {
 async function controlledCases(cookie: string, id: string) {
   const settings = config(source)
   assert.ok(settings.preview)
-  const base = [
-    'compose',
-    '--project-name',
-    settings.id,
-    '--env-file',
-    '.env',
-    '-f',
-    'compose.yaml',
-    '-f',
-    settings.mode + '.yaml',
-    '-f',
-    'preview.yaml',
-  ]
-  const up = ['up', '-d', '--wait', '--no-deps', 'preview-dns', 'preview-site']
-  const fixtures = join(source, 'fixtures')
-  mkdirSync(fixtures, { mode: 0o755 })
-  const mode = (test: string) => writeFileSync(join(fixtures, 'mode'), test, { mode: 0o644 })
-  writeFileSync(join(fixtures, 'origin.mjs'), readFileSync('tests/release/controlled-origin.mjs'), {
-    mode: 0o644,
-  })
-  writeFileSync(
-    join(source, 'controlled.yaml'),
-    `services:
-  preview-dns:
-    command: [/lab/origin.mjs, dns]
-    volumes: ['./fixtures:/lab:ro']
-  preview-site:
-    command: [/lab/origin.mjs, site]
-    volumes: ['./fixtures:/lab:ro']
-`,
-  )
-  mode('redirect')
-  call('docker', [...base, '-f', 'controlled.yaml', ...up], { cwd: source })
-  try {
+  await withControlledSite(source, settings, async (mode) => {
     for (const [name, reason] of [
       ['redirect', 'fetch_denied'],
       ['metadata', 'fetch_denied'],
@@ -495,23 +418,24 @@ async function controlledCases(cookie: string, id: string) {
     }
     mode('allowed')
     const { report } = await readAudit(cookie, id)
-    assert.equal(report.summary.coverage, 'partial')
+    // The accessible site is complete. A robots exclusion must still be recorded.
+    assert.equal(report.summary.coverage, 'complete')
+    const query = new URLSearchParams({ part: 'timeline', auditId: report.summary.auditId })
+    const logUrl = root + '/workspaces/' + id + '/audit-crawl-log?' + query.toString()
+    assert.equal((await get(logUrl, { cookie })).status, 403)
+    const { headers } = await sessionHeaders(cookie, id)
+    const log = AuditCrawlLog.parse(await body(await get(logUrl, { cookie, ...headers })))
+    assert.equal(log.part, 'timeline')
+    assert.equal(log.auditId, report.summary.auditId)
+    assert.equal(log.crawl?.stop, 'skipped')
+    assert.equal(log.crawl.blocked, 1)
+    assert.deepEqual(log.crawl.blockedPaths, ['/closed'])
     assert.deepEqual(
       report.pages.map((p) => p.path),
       ['/next'],
     )
-    const logs = (name: string) => docker('logs', settings.id + '-preview-' + name + '-1')
-    const dns = logs('dns')
-    const site = logs('site')
-    assert.match(dns, /CHANGED_DNS/)
-    assert.match(dns, /MAPPED_DNS/)
-    assert.doesNotMatch(dns, /PROTECTED_CONNECTION/)
-    assert.match(site, /ALLOWED_REDIRECT/)
-    assert.doesNotMatch(site, /BAD_REQUEST/)
-    step('isolated DNS change, redirects, mixed answers, robots, size and MIME checks passed')
-  } finally {
-    call('docker', [...base, ...up], { cwd: source })
-  }
+  })
+  step('isolated DNS change, redirects, mixed answers, robots, size and MIME checks passed')
 }
 const grant = (client: string, workspace: string, kind: 'mcp' | 'api' = 'mcp') =>
   cli(source, 'grant', ['--kind', kind, '--email', email, '--workspace', workspace, '--client', client])
@@ -609,19 +533,33 @@ async function measureHttp(cookie: string, id: string) {
     writeFileSync(html, original)
   }
 }
+function checkNews({ summary, pages }: AuditDetails, fixed: boolean) {
+  // The title repair removes the only error. Both short pages still have six warnings.
+  assert.equal(summary.source, 'http')
+  assert.equal(summary.pagesChecked, 2)
+  assert.equal(summary.warningCount, 12)
+  assert.equal(summary.findingCount, fixed ? 12 : 13)
+  assert.deepEqual(pages.map((page) => page.path).sort(), ['/', '/news/'])
+  const findings = pages.flatMap((page) => page.findings)
+  const errors = findings.filter((f) => f.severity === 'error').map((f) => [f.path, f.rule])
+  assert.deepEqual(errors, fixed ? [] : [['/news/', 'title_missing']])
+  for (const page of pages) assert.equal(page.findings.filter((f) => f.severity === 'warning').length, 6)
+}
 async function exerciseSite(cookie: string, organization: string, sample: AuditSummary, ca: string) {
   makeExport()
   const id = await connect(source, cookie, organization)
   step('isolated HTTP connected. Checking manual correction')
   const first = await readAudit(cookie, id)
-  assert.equal(first.report.summary.pagesChecked, 2)
-  assert.equal(first.report.summary.findingCount, 1)
+  checkNews(first.report, false)
   const task = await makePackage(cookie, first.report)
   const link = packageRoute(task)
   const readTask = async () => WorkPackage.parse(await body(await get(root + link, { cookie })))
   await body(await post(link + '/decision', { decision: 'applied' }, cookie))
+  let later = 0
   for (let n = 0; n < 2; n++) {
-    await readAudit(cookie, id, task.packageId)
+    const { report } = await readAudit(cookie, id, task.packageId)
+    checkNews(report, false)
+    if (report.summary.coverage === 'complete') later++
     assert.equal((await readTask()).state, 'still_present')
   }
   writeFileSync(
@@ -629,7 +567,18 @@ async function exerciseSite(cookie: string, organization: string, sample: AuditS
     '<html lang="en"><title>Local news</title><h1>News</h1><meta name="description" content="New">',
   )
   const last = await readAudit(cookie, id, task.packageId)
-  assert.equal(last.report.summary.findingCount, 0)
+  checkNews(last.report, true)
+  // ADR 0008 retains ten whole-site runs. Partial rechecks use a separate slot.
+  if (last.report.summary.coverage === 'complete') later++
+  for (; later < 10; later++) {
+    if (later === 3 || later === 9) {
+      const retained = AuditDetails.parse(await body(await get(first.url, { cookie })))
+      checkNews(retained, false)
+    }
+    const { report } = await readAudit(cookie, id)
+    assert.equal(report.summary.coverage, 'complete')
+    checkNews(report, true)
+  }
   assert.equal((await get(first.url, { cookie })).status, 410)
   const fixed = await readTask()
   assert.equal(fixed.state, 'fixed')
@@ -637,7 +586,7 @@ async function exerciseSite(cookie: string, organization: string, sample: AuditS
   assert.equal(fixed.after?.state, 'retained')
   assert.equal(fixed.after.snapshot?.excerpt, 'Local news')
   await compareMcp(fixed, readTask)
-  step('four HTTP runs, raw detail expiry, immutable proof and MCP passed')
+  step('ten whole-site runs retained, older details expired, immutable proof and MCP passed')
   if (binary)
     await readWithClient({
       binary,
@@ -674,12 +623,12 @@ async function afterRecovery(
   assert.deepEqual(current.before, proof.before)
   assert.deepEqual(current.after, proof.after)
   assert.equal(current.state, 'fixed')
-  const dashboard = Dashboard.parse(await body(await get(root + '/dashboard', { cookie })))
+  const dashboard = await readDashboard(cookie)
   assert.equal(dashboard.sites.find((w) => w.workspaceId === id)?.httpReady, false)
   assert.equal((await post(audits(id), httpInput, cookie)).status, 503)
   assert.equal(await connect(restored, cookie, organization), id)
   const fresh = await readAudit(cookie, id, proof.packageId)
-  assert.equal(fresh.report.summary.findingCount, 0)
+  checkNews(fresh.report, true)
   step('post-backup erasure replayed. Restored evidence and explicit HTTP reconnection passed')
 }
 async function exercise() {
@@ -689,7 +638,7 @@ async function exercise() {
     .object({ version: z.string() })
     .parse(JSON.parse(readFileSync('dist/images/release.json', 'utf8'))).version
   step((fresh ? 'clean current installation via ' : 'empty predecessor installation via ') + proxy)
-  const older = resolve('.agent-work/staging/test-predecessor/cf.mjs')
+  const older = lab?.controller ?? resolve('.agent-work/staging/test-predecessor/cf.mjs')
   const setup = call(process.execPath, [
     fresh ? tool : older,
     'install',
@@ -704,6 +653,7 @@ async function exercise() {
   ])
   const code = z.string().length(32).parse(setup.split('\n').at(-1))
   const old = config(source)
+  checkEntrypoints(old.id, fresh ? tool : older)
   const container = (name: string) => old.id + '-' + name + '-1'
   const ca = proxy === 'nginx' ? installNginx(source) : join(home, 'ca.crt')
   if (proxy === 'caddy') {
@@ -726,13 +676,21 @@ async function exercise() {
   }
   const caps = await ready()
   assert.ok(caps.setup && !caps.sample)
-  assert.equal(caps.release, fresh ? activeVersion : '0.0.0')
-  const priorAsset = 'previous-' + randomUUID() + '.js'
-  writeFileSync(join(source, 'web', 'assets', priorAsset), 'export const previous=true')
+  assert.equal(caps.release, fresh ? activeVersion : (lab?.previous ?? '0.0.0'))
+  const assetsDir = join(source, 'web', 'assets')
+  const priorAsset =
+    lab && !rollback
+      ? readdirSync(assetsDir).find((name) => name.endsWith('.js'))
+      : 'previous-' + randomUUID() + '.js'
+  assert.ok(priorAsset)
+  // An extra retained asset can only return from the archive, never from a clean image.
+  if (!lab || rollback)
+    writeFileSync(join(assetsDir, priorAsset), 'export const previous=true', { flag: 'wx' })
+  const original = readFileSync(join(assetsDir, priorAsset))
   async function checkPrior() {
     const response = await get(origin + '/assets/' + priorAsset)
     assert.equal(response.status, 200)
-    assert.equal(await response.text(), 'export const previous=true')
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), original)
     assert.equal((await get(origin + '/assets/absent-' + randomUUID() + '.js')).status, 404)
   }
   await assets()
@@ -765,7 +723,7 @@ async function exercise() {
   assert.equal(claimed.status, 200)
   const cookie = cookies(claimed)
   assert.equal((await post('/setup', user)).status, 403)
-  const dashboard = Dashboard.parse(await body(await get(root + '/dashboard', { cookie })))
+  const dashboard = await readDashboard(cookie)
   const site = dashboard.sites[0]
   assert.ok(site && !site.latest && !site.operations.length && dashboard.sites.length === 1)
   const status = OperatorStatus.parse(await body(await get(root + '/operator', { cookie })))
@@ -784,7 +742,7 @@ async function exercise() {
   assert.deepEqual(await body(await get(url, auth)), result)
   if (fresh) {
     await localFolder(cookie, site.workspaceId)
-    cli(source, 'revoke', ['--grant', key.id])
+    checkOperatorSlot(old, (status) => cli(source, 'revoke', ['--grant', key.id], { status }))
     assert.equal((await get(url, auth)).status, 401)
     cli(source, 'backup', ['--archive', archive])
     cli(source, 'verify-backup', ['--archive', archive])
@@ -801,16 +759,125 @@ async function exercise() {
     step('fresh installation, verified backup, restart, evidence and revocation passed')
     return
   }
-  step('cache outage and scoped key passed. Updating the test predecessor')
-  const update = ['--archive', join(home, 'archives', 'previous.cfb'), '--offline']
-  cli(source, 'update', ['--archive', join(home, 'source/instance.json'), '--offline'], { status: 1 })
+  step('cache outage and scoped key passed. Updating the predecessor')
+  const previousArchive = join(home, 'archives', 'previous.cfb')
+  const update = ['--archive', previousArchive, '--offline']
+  const keyFile = join(home, 'recovery', old.id + '.key')
+  const channel = (args: string[], status: number, env: NodeJS.ProcessEnv) =>
+    call(process.execPath, [tool, ...args, '--home', source], { status, env })
+  const restoreAndCheck = async (file: string, lastReceipt: string, fingerprint?: string) => {
+    const release = z
+      .object({ version: z.string(), schema: z.int().positive() })
+      .parse(JSON.parse(readFileSync(join(dirname(tool), 'images/release.json'), 'utf8')))
+    assert.equal(release.version, rollback ? caps.release : activeVersion)
+    step('checking live-source refusal, quarantine and reconciliation in a separate installation')
+    recover(
+      cli,
+      {
+        source,
+        restored,
+        old,
+        origin,
+        archive: file,
+        key: keyFile,
+        ...release,
+        ...(fingerprint && { fingerprint }),
+        email,
+        organization: site.organizationId,
+        password: changed,
+        receipts: [...Array.from({ length: 32 }, () => randomBytes(32).toString('hex')), lastReceipt],
+      },
+      () => removeContainers(source, 'keep'),
+    )
+    step('source retired. Checking the existing Nginx path')
+    installNginx(restored)
+    const online = await ready()
+    assert.equal(online.setup, false)
+    assert.equal(online.release, release.version)
+    await checkPrior()
+    await assets()
+    assert.equal((await get(url, { cookie })).status, 401)
+    assert.equal((await get(url, auth)).status, 401)
+    assert.equal((await post('/login', { email, password: initial })).status, 401)
+    const login = await post('/login', { email, password: changed })
+    assert.equal(login.status, 200)
+    const active = cookies(login)
+    const recovered = OperatorStatus.parse(await body(await get(root + '/operator', { cookie: active })))
+    assert.equal(recovered.backupAt, null)
+    assert.equal(recovered.verifiedAt, null)
+    const { diagnostics } = OperatorDiagnostics.parse(
+      await body(await get(root + '/operator', { cookie: active, 'X-Crawl-Diagnostics': '1' })),
+    )
+    assert.ok(
+      diagnostics?.recoveredAt &&
+        diagnostics.sourceBackupAt &&
+        diagnostics.recoveredAt >= diagnostics.sourceBackupAt,
+    )
+    cli(restored, 'status', [], { status: 2 })
+    await watch(active)
+    assert.deepEqual(await body(await get(url, { cookie: active })), result)
+    await audit(active, site.workspaceId)
+    step('verified Nginx, restore, revoked access, stable result and new work')
+    return active
+  }
+  const erasedByReceipt = async () => {
+    const externallyErased = await makePackage(
+      cookie,
+      AuditDetails.parse(await body(await get(firstExample.url + '/details', { cookie }))),
+    )
+    const lastReceipt = createHash('sha256')
+      .update(externallyErased.workspaceId + ':' + externallyErased.packageId)
+      .digest('hex')
+
+    return { externallyErased, lastReceipt }
+  }
+  if (rollback) {
+    const { externallyErased, lastReceipt } = await erasedByReceipt()
+    const retained = await makePackage(
+      cookie,
+      AuditDetails.parse(await body(await get(url + '/details', { cookie }))),
+    )
+    const request = lab
+      ? channelRequest(lab, previousArchive, channel)
+      : { args: ['update', ...update], env: {} }
+    const fingerprint = await interruptAfterMigration(
+      tool,
+      source,
+      request,
+      previousArchive,
+      keyFile,
+      activeVersion,
+    )
+    cli(source, 'start', [], { status: 1 })
+    tool = older
+    const active = await restoreAndCheck(previousArchive, lastReceipt, fingerprint)
+    assert.equal((await get(root + packageRoute(externallyErased), { cookie: active })).status, 404)
+    const recovered = WorkPackage.parse(
+      await body(await get(root + packageRoute(retained), { cookie: active })),
+    )
+    assert.deepEqual(recovered.before, retained.before)
+    step(
+      'interrupted upgrade restored the predecessor, matching archive, file, work package and erasure',
+    )
+    return
+  }
+  if (!lab)
+    cli(source, 'update', ['--archive', join(home, 'source/instance.json'), '--offline'], { status: 1 })
   assert.equal((await ready()).release, caps.release)
   assert.deepEqual(await body(await get(url, auth)), result)
-  await using tabs = tabsEnabled ? await openTabs(email, initial, source) : null
+  await using tabs = tabsEnabled ? await openTabs(email, initial, source, lab?.previous) : null
   if (tabs) step('two isolated browser contexts ready for the upgrade')
-  await interruptUpdate(update)
-  cli(source, 'update', update)
+  if (lab) {
+    exerciseChannel(lab, previousArchive, channel)
+    tool = join(source, 'updates', activeVersion, 'dist', 'cf.mjs')
+    process.env.CF_RELEASE_EVIDENCE = join(source, 'updates', activeVersion, 'evidence')
+  } else {
+    await interruptUpdate(tool, source, update, cli)
+    step('exclusive upgrade, interrupted process and replacement key refusal passed')
+    cli(source, 'update', update)
+  }
   step('update completed. Checking previous files and versions')
+  checkEntrypoints(old.id, tool)
   assert.notEqual(activeVersion, caps.release)
   assert.equal((await ready()).release, activeVersion)
   const updated = await get(url, { cookie })
@@ -820,6 +887,16 @@ async function exercise() {
   assert.deepEqual(await body(await get(url, auth)), result)
   if (tabs) {
     await tabs.upgrade(activeVersion)
+    if (lab) {
+      await assets()
+      await watch(cookie)
+      cli(source, 'revoke', ['--grant', key.id])
+      assert.equal((await get(url, auth)).status, 401)
+      step(
+        'signed ' + lab.index.automation + ' channel, backup, tabs and revocation passed via ' + proxy,
+      )
+      return
+    }
     step(
       'retained old lazy module, real 404 after withdrawal and a single manual reload passed via ' +
         proxy,
@@ -837,17 +914,7 @@ async function exercise() {
     cookie,
     AuditDetails.parse(await body(await get(url + '/details', { cookie }))),
   )
-  const externallyErased = await makePackage(
-    cookie,
-    AuditDetails.parse(await body(await get(firstExample.url + '/details', { cookie }))),
-  )
-  const lastReceipt = createHash('sha256')
-    .update(externallyErased.workspaceId + ':' + externallyErased.packageId)
-    .digest('hex')
-  const boundaries = Array.from({ length: 32 }, () => [
-    '--receipt',
-    randomBytes(32).toString('hex'),
-  ]).flat()
+  const { externallyErased, lastReceipt } = await erasedByReceipt()
   step('backing up including packages')
   cli(source, 'backup', ['--archive', archive])
   step('archive bytes ' + statSync(archive).size)
@@ -877,95 +944,7 @@ async function exercise() {
   assert.equal((await get(root + packageRoute(erased), { cookie })).status, 404)
   cli(source, 'revoke', ['--grant', key.id])
   assert.equal((await get(url, auth)).status, 401)
-  const restore = [
-    '--origin',
-    origin,
-    '--mode',
-    'nginx',
-    '--upstream',
-    '3411',
-    '--archive',
-    archive,
-    '--key',
-    join(home, 'recovery', old.id + '.key'),
-    '--offline',
-  ]
-  cli(restored, 'restore', restore, { status: 1 })
-  assert.ok(!existsSync(restored))
-  step('refused live source. Restoring to a new installation')
-  cli(source, 'stop')
-  cli(restored, 'restore', restore)
-  assert.ok(config(restored).epoch !== old.epoch)
-  cli(restored, 'start', [], { status: 1 })
-  cli(restored, 'stop')
-  const owners = z
-    .object({ organizations: z.array(z.object({ id: z.uuid() })) })
-    .parse(JSON.parse(cli(restored, 'candidates', ['--email', email])))
-  assert.equal(owners.organizations[0]?.id, site.organizationId)
-  const resume = ['--from', source, '--email', email, '--organization', site.organizationId]
-  cli(restored, 'resume', resume, { input: changed, status: 1 })
-  call(
-    'docker',
-    [
-      'compose',
-      '--project-name',
-      old.id,
-      '--env-file',
-      '.env',
-      '-f',
-      'compose.yaml',
-      '-f',
-      old.mode + '.yaml',
-      '-f',
-      'preview.yaml',
-      'down',
-    ],
-    { cwd: source },
-  )
-  cli(
-    restored,
-    'resume',
-    ['--source-lost', '--email', email, '--organization', site.organizationId, '--reconciled'],
-    { status: 1, input: changed },
-  )
-  step('quarantine and source volume checks passed. Reconciling with an explicit replacement credential')
-  cli(restored, 'resume', [...resume, '--reconciled', ...boundaries, '--receipt', lastReceipt], {
-    input: changed,
-  })
-  cli(restored, 'stop')
-  // Recreate a stop after approval committed and before the marker was persisted.
-  unlinkSync(join(restored, 'approved'))
-  cli(restored, 'resume', [...resume, '--reconciled'], { status: 1, input: password() })
-  cli(restored, 'start')
-  cli(restored, 'resume', [...resume, '--reconciled'], { status: 1, input: changed })
-  cli(source, 'start', [], { status: 1 })
-  step('source retired. Checking the existing Nginx path')
-  installNginx(restored)
-  assert.equal((await ready()).setup, false)
-  await checkPrior()
-  await assets()
-  assert.equal((await get(url, { cookie })).status, 401)
-  assert.equal((await get(url, auth)).status, 401)
-  assert.equal((await post('/login', { email, password: initial })).status, 401)
-  const login = await post('/login', { email, password: changed })
-  assert.equal(login.status, 200)
-  const active = cookies(login)
-  const recovered = OperatorStatus.parse(await body(await get(root + '/operator', { cookie: active })))
-  assert.equal(recovered.backupAt, null)
-  assert.equal(recovered.verifiedAt, null)
-  const { diagnostics } = OperatorDiagnostics.parse(
-    await body(await get(root + '/operator', { cookie: active, 'X-Crawl-Diagnostics': '1' })),
-  )
-  assert.ok(
-    diagnostics?.recoveredAt &&
-      diagnostics.sourceBackupAt &&
-      diagnostics.recoveredAt >= diagnostics.sourceBackupAt,
-  )
-  cli(restored, 'status', [], { status: 2 })
-  await watch(active)
-  assert.deepEqual(await body(await get(url, { cookie: active })), result)
-  await audit(active, site.workspaceId)
-  step('verified Nginx, restore, revoked access, stable result and new work')
+  const active = await restoreAndCheck(archive, lastReceipt)
   assert.equal((await get(root + packageRoute(externallyErased), { cookie: active })).status, 404)
   await afterRecovery(active, site.organizationId, proof, erased)
 }
@@ -977,7 +956,7 @@ try {
     docker('ps', '-aq', '--filter', 'name=^/' + nginx + '$')
   )
     docker('rm', '-f', nginx)
-  cleanup(restored)
-  cleanup(source)
+  removeContainers(restored, 'discard')
+  removeContainers(source, 'discard')
   if (dirname(home) === parent && realpathSync(home) === home) rmSync(home, { recursive: true })
 }

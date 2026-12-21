@@ -3,6 +3,7 @@ import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Intent, ListName, Phrase, Statistics } from './keywords.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
+import { reasonEnum } from './errors.ts'
 
 // Keyword discovery: one saved research run per workspace with candidate rows,
 // free sources that start immediately and paid expansions bought one by one.
@@ -53,6 +54,17 @@ export const SourceState = z.enum([
   'skipped',
 ])
 export type SourceState = z.infer<typeof SourceState>
+// Reasons of a source in a run with their family (docs/adr/0013-errors.md).
+// busy was provider before paid_cancel.sql.
+export const sourceIssueFamily = {
+  not_configured: 'operator',
+  not_stored: 'user',
+  rate_limited: 'transient',
+  busy: 'transient',
+  module_off: 'user',
+} as const
+export const SourceIssue = reasonEnum(sourceIssueFamily)
+export type SourceIssue = z.infer<typeof SourceIssue>
 export const SourceProgress = z.strictObject({
   source: DiscoverySource,
   state: SourceState,
@@ -60,7 +72,7 @@ export const SourceProgress = z.strictObject({
   done: z.int().min(0).max(100000),
   total: z.int().min(0).max(100000),
   // Neutral reason code, never a provider message.
-  issue: z.enum(['not_configured', 'not_stored', 'rate_limited', 'provider', 'module_off']).nullable(),
+  issue: SourceIssue.nullable(),
 })
 export type SourceProgress = z.infer<typeof SourceProgress>
 
@@ -395,8 +407,9 @@ export type FanoutModels = z.infer<typeof FanoutModels>
 export const QuoteDiscovery = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('metrics'),
-    // Without keys every cleaned candidate without a fresh reading is priced.
+    // Chosen keys or every filtered result. Without either, the entire run.
     keys: z.array(CandidateKey).min(1).max(runLimits.metricsPerOrder).optional(),
+    filter: CandidateQuery.optional(),
     fresh: z.boolean().default(false),
   }),
   z.strictObject({
@@ -458,8 +471,11 @@ export const DiscoveryBudget = z.strictObject({
   limits: z.array(DiscoveryLimit).max(24),
 })
 export type DiscoveryBudget = z.infer<typeof DiscoveryBudget>
+export const discoveryPreviewHeader = 'X-Crawl-Discovery-Preview'
+export const DiscoveryPreviewId = z.string().regex(/^[a-f0-9]{64}$/)
 export const DiscoveryQuote = z.strictObject({
   id: DiscoveryOrderId,
+  previewId: DiscoveryPreviewId.optional(),
   run: RunNumber,
   kind: DiscoveryKind,
   // What is already present for free and what is bought.
@@ -494,6 +510,9 @@ export const DiscoveryQuote = z.strictObject({
   blocking: DiscoveryLimit.nullable(),
 })
 export type DiscoveryQuote = z.infer<typeof DiscoveryQuote>
+// A read-only price has no order ID. Only a fresh quote can be confirmed.
+export const DiscoveryPreview = DiscoveryQuote.omit({ id: true }).required({ previewId: true })
+export type DiscoveryPreview = z.infer<typeof DiscoveryPreview>
 export const DiscoveryPrice = z.strictObject({
   kind: z.literal('competitor'),
   maximumCents: Cents,
@@ -522,7 +541,18 @@ export const DiscoveryOrderState = z.enum([
   'failed',
   'unresolved',
   'expired',
+  // A person stopped it (paid_cancel.sql). Answered requests are charged.
+  'cancelled',
 ])
+// Reasons of an order with their family. busy was provider before paid_cancel.sql.
+export const discoveryIssueFamily = {
+  unavailable: 'user',
+  busy: 'transient',
+  limit: 'user',
+  not_exposed: 'user',
+} as const
+export const DiscoveryIssue = reasonEnum(discoveryIssueFamily)
+export type DiscoveryIssue = z.infer<typeof DiscoveryIssue>
 export const DiscoveryOrder = z.strictObject({
   id: DiscoveryOrderId,
   run: RunNumber,
@@ -537,7 +567,9 @@ export const DiscoveryOrder = z.strictObject({
   createdAt: instant,
   acceptedAt: instant.nullable(),
   finishedAt: instant.nullable(),
-  issue: z.enum(['unavailable', 'provider', 'limit', 'not_exposed']).nullable(),
+  issue: DiscoveryIssue.nullable(),
+  // True while the task runs and this person may stop it. Answered requests stay charged.
+  canCancel: z.boolean().optional(),
 })
 export type DiscoveryOrder = z.infer<typeof DiscoveryOrder>
 export const DiscoveryOrders = z.strictObject({

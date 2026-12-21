@@ -39,6 +39,7 @@ import { useWorkPackage } from './agent-plans-package.ts'
 import { deadline } from './action-data.ts'
 import { useExpired } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
+import { iso } from './reports-period.ts'
 
 type Layout = NonNullable<Report['layout']>
 type Sources = ReturnType<typeof useReportReadings>
@@ -149,8 +150,17 @@ function TaskReport() {
     span: search.zeit ?? '30',
     work: task && !expired && !query.isError ? [task] : [],
   }
-  const part = reportWork(site, data)[0]?.checked
-    ? reportParts({ ...site, latest: null }, data, language, '').find((part) => part.key === 'work')
+  // A task report covers its own work, from the decision to the recheck. The
+  // period of complete days belongs to source readings and would hide a recheck
+  // finished today or a decision older than the chosen span.
+  const period =
+    task?.decidedAt != null && task.after?.state === 'retained'
+      ? { from: iso(task.decidedAt), to: iso(Math.max(task.decidedAt, task.after.checkedAt)) }
+      : undefined
+  const part = reportWork(site, data, period)[0]?.checked
+    ? reportParts({ ...site, latest: null }, data, language, '', { period }).find(
+        (part) => part.key === 'work',
+      )
     : undefined
   const [started, start] = useState(false)
   if (!started && part) start(true)

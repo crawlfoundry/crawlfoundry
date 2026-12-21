@@ -4,7 +4,7 @@ import { usePage } from './context.ts'
 import { serpLabel } from './rankings-serp-types.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { rankingFilter } from './ranking-data.ts'
-import { regionParams } from './keyword-region.ts'
+import { rankingTarget } from './keyword-region.ts'
 import {
   buckets,
   depthSplit,
@@ -25,7 +25,8 @@ import {
 import { BarList, Columns, Diverge, Swatch, TimeChart } from './domain-view-charts.tsx'
 import { Card, Missing, Num, Renew, Row, Table, useListQuery } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
-import { Distribution, KeywordList, TopPages, keywordColumns } from './domain-view-overview.tsx'
+import { Distribution, TopPages } from './domain-view-overview.tsx'
+import { KeywordList, keywordColumns } from './domain-view-keywords.tsx'
 
 type Show = 'all' | 'top3' | 'top10' | 'new' | 'up' | 'down'
 const shows: Record<Show, (r: Ranked) => boolean> = {
@@ -457,12 +458,7 @@ function Tracking({ shared, span }: { shared: Shared; span: 3 | 4 }) {
     device: shared.market.device,
   })
   const data = tracking.data
-  const open = () =>
-    openSite(site, '/rankings', {
-      ...regionParams(shared.market),
-      kwLocation: shared.market.location ?? undefined,
-      zeit: search.zeit ?? '30',
-    })
+  const open = () => openSite(site, '/rankings', rankingTarget(shared.market, search.zeit))
   if (!data?.total)
     return (
       <Card title={t('dvTracking')} span={span}>

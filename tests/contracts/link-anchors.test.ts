@@ -1,27 +1,15 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
-import { policy, startAudit, getOperation } from '@crawlfoundry/core'
-import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
-import { openDatabase } from '@crawlfoundry/database'
-import { authorizedHttps } from '@crawlfoundry/database/testing'
-import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 import { local } from '../../tools/local.ts'
-import { login, expectProblem } from '../client.ts'
+import { expectProblem } from '../client.ts'
+import { auditInsights } from './audit-insights-fixture.ts'
 
 await test('link labels summarize the complete filtered selection without leaking hidden text', async (suite) => {
   await using t = await local({ worker: false })
-  const { a, b, owner } = t.fixture
-  const admin = new Client({ connectionString: t.urls.migrate })
-  await admin.connect()
-  await using cleanup = new AsyncDisposableStack()
-  cleanup.defer(() => admin.end())
-  const worker = await openDatabase({ url: t.urls.worker, role: 'worker', epoch: t.epoch, policy })
-  cleanup.defer(() => worker.close())
-  await authorizedHttps(t, admin, worker)
+  const { a, b } = t.fixture
+
   // Every page repeats the same menu, so all but one source are stored as templates.
   const nav = '<nav><a href="/">Start</a><a href="/kontakt/">Kontakt</a></nav>'
   const page = (title: string, body: string) =>
@@ -53,33 +41,9 @@ await test('link labels summarize the complete filtered selection without leakin
       redirects: 0,
     }),
   )
-  const run = async () => {
-    const { operationId } = await startAudit(t.db, owner, a, randomUUID(), {
-      mode: 'http',
-      pageLimit: 25,
-    })
-    await processAudit(worker, adapter, operationId)
-    const result = await getOperation(t.db, owner, a, operationId)
-    assert.ok(result.auditId)
-    return result.auditId
-  }
+  await using cleanup = new AsyncDisposableStack()
+  const { admin, run, path, headersFor } = await auditInsights(t, cleanup, adapter)
   const auditId = await run()
-  const root = t.origin + '/api/v1'
-  const headersFor = async (profile: string, id: string) => {
-    const cookie = await login(t, profile)
-    const dashboard = Dashboard.parse(
-      await (await fetch(root + '/dashboard', { headers: { cookie } })).json(),
-    )
-    const site = dashboard.sites.find((s) => s.workspaceId === id)
-    assert.ok(site)
-    return {
-      cookie,
-      'X-Crawl-Session': dashboard.identity.session,
-      'X-Crawl-Access': site.accessRevision,
-    }
-  }
-  const path = (site: string, id: string) =>
-    root + '/workspaces/' + site + '/audits/' + id + '/insights?'
   const headers = await headersFor('owner', a)
   const links = async (query = '', id = auditId) => {
     const response = await fetch(path(a, id) + 'part=links' + query, { headers })

@@ -1,15 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium, type Locator } from 'playwright'
-import { Client } from 'pg'
-import { openDatabase } from '@crawlfoundry/database'
-import { authorizedHttps } from '@crawlfoundry/database/testing'
-import { getOperation, policy, startAudit } from '@crawlfoundry/core'
-import { processAudit } from '@crawlfoundry/core/worker'
-import { samples } from '@crawlfoundry/worker/sample'
+import type { Locator } from 'playwright'
 import { local } from '../../tools/local.ts'
+import { auditPage } from './audit-page.ts'
 import { accessibility } from './checks.ts'
 
 const html = (title: string, body: string) =>
@@ -35,34 +29,8 @@ const target = '/rosen-pflege/'
 
 await test('a weakly linked page suggests matching source pages from the same audit', async () => {
   await using t = await local({ worker: false, web: true })
-  const { a, owner } = t.fixture
   await using cleanup = new AsyncDisposableStack()
-  const admin = new Client({ connectionString: t.urls.migrate })
-  await admin.connect()
-  cleanup.defer(() => admin.end())
-  const worker = await openDatabase({ url: t.urls.worker, role: 'worker', epoch: t.epoch, policy })
-  cleanup.defer(() => worker.close())
-  await authorizedHttps(t, admin, worker)
-  const sample = samples(undefined, ({ path }) =>
-    Promise.resolve({
-      ok: true as const,
-      path,
-      html: pages[path] ?? '',
-      status: pages[path] ? 200 : 404,
-      redirects: 0,
-    }),
-  )
-  const { operationId } = await startAudit(t.db, owner, a, randomUUID(), { mode: 'http', pageLimit: 25 })
-  await processAudit(worker, sample, operationId)
-  const { auditId } = await getOperation(t.db, owner, a, operationId)
-  assert.ok(auditId)
-
-  const browser = await chromium.launch()
-  cleanup.defer(() => browser.close())
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 940 } })).newPage()
-  page.setDefaultTimeout(10000)
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  const { a, auditId, page, errors } = await auditPage(t, cleanup, pages)
   // Requests are only observed. Inventory pages must wait until the suggestions are opened.
   let inventory = 0
   page.on('request', (request) => {
@@ -110,7 +78,9 @@ await test('a weakly linked page suggests matching source pages from the same au
   inventory = 0
   await button('Beleg ansehen · ' + target).click()
   await page.waitForURL(/[?&]detail=links/)
-  await page.getByRole('heading', { level: 1, name: target }).waitFor()
+  const heading = page.getByRole('heading', { level: 1, name: 'Rosen pflegen', exact: true })
+  await heading.waitFor()
+  assert.ok((await heading.locator('span[title]').getAttribute('title'))?.endsWith(target))
   const run = address().run
   assert.ok(run, 'the run number of ' + auditId + ' is in the path')
   const targetId = address().page

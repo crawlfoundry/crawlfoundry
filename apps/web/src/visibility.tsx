@@ -1,9 +1,13 @@
+import { Tracking } from './visibility-tracking-report.tsx'
 import { useState } from 'react'
 import {
   Badge,
   Button,
   Dialog,
+  EmptyState,
   Field,
+  GhostKpis,
+  GhostTable,
   PageHeader,
   Notice,
   Panel,
@@ -18,11 +22,12 @@ import {
   type VisibilityQuery,
 } from '@crawlfoundry/contracts/visibility'
 import { usePage } from './context.ts'
+import { useLocked } from './empty-state-owner.tsx'
 import { Pages, RemoveDocument, useSave } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 import { PromptExplorer } from './visibility-explorer.tsx'
-import { campaignKey, sameModel, type Campaign } from './visibility-data.ts'
+import { campaignKey, type Campaign } from './visibility-data.ts'
 import { History } from './visibility-history.tsx'
 import { useVisibility } from './visibility-query.ts'
 import { VisibilityRuns } from './visibility-runs.tsx'
@@ -57,6 +62,9 @@ function Notes({ tracking = false }: { tracking?: boolean }) {
       <summary>{t('visNotes')}</summary>
       <div className="stack compact sub">
         <p>{t('visLogic')}</p>
+        {tracking && <p>{t('visBase')}</p>}
+        <p>{t('visNoCalls')}</p>
+        <p>{t('visTrackInfo')}</p>
         <p>{t('visPromptHelp')}</p>
         <p>{t('visPlaceHelp')}</p>
         {tracking && <p>{t('visWeekHelp')}</p>}
@@ -231,11 +239,37 @@ function CampaignEditor({ close, create }: { close: () => void; create: () => vo
   )
 }
 
-function EmptyPreview({ tracking, overview }: { tracking: boolean; overview: boolean }) {
-  if (overview) return <VisibilityOverview />
-  return tracking ? <ModelTable /> : <PromptTable />
+// No prompt yet: the report's shape, adding the first prompt or tracking in place.
+function EmptyPreview({ tracking, start }: { tracking: boolean; start: () => void }) {
+  const { t, site } = usePage()
+  const lock = useLocked(!site.canStart)
+  return (
+    <EmptyState
+      state={site.canStart ? 'start' : 'locked'}
+      height={420}
+      backdrop={
+        <>
+          <GhostKpis labels={[t('visFound'), 'ChatGPT', 'Gemini', 'Perplexity']} />
+          <GhostTable
+            label={t('aiPrompts')}
+            columns={[t('visQuestion'), t('visMention'), t('visPlace'), t('visSourceTitle')]}
+            rows={6}
+          />
+        </>
+      }
+      title={t(tracking ? 'visNoTracking' : 'visNone')}
+      ask={lock.ask}
+      action={
+        site.canStart ? (
+          <Button variant="primary" icon={tracking ? 'eye' : 'plus'} onClick={start}>
+            {t(tracking ? 'visStartTracking' : 'visAdd')}
+          </Button>
+        ) : undefined
+      }
+    />
+  )
 }
-function NoTracking({ overview, manage }: { overview: boolean; manage: () => void }) {
+function NoTracking({ manage }: { manage: () => void }) {
   const { t, site } = usePage()
   const all = useVisibility({ page: 1 })
   return (
@@ -257,7 +291,7 @@ function NoTracking({ overview, manage }: { overview: boolean; manage: () => voi
             />
           </Panel>
         ) : (
-          <EmptyPreview tracking overview={overview} />
+          <EmptyPreview tracking start={manage} />
         )
       }
     </ResultPanel>
@@ -287,6 +321,9 @@ function Entries({
   choose,
   selected,
   changePage,
+  viewTab,
+  changeTab,
+  searchField,
 }: {
   data: Data
   query: VisibilityQuery
@@ -295,6 +332,9 @@ function Entries({
   choose: (value: string) => void
   selected: string
   changePage: (n: number) => void
+  viewTab: string
+  changeTab: (next: string) => void
+  searchField: React.ReactNode
 }) {
   const { t } = usePage()
   const [model, select] = useState('')
@@ -311,51 +351,66 @@ function Entries({
         <Notes tracking />
       </>
     )
+  const campaignControl = !!campaigns.size && (
+    <div className="feature-row split vis-campaign">
+      <div className="feature-row">
+        <strong>{t('visCampaign')}</strong>
+        {campaigns.size === 1 && view.questions[0] ? (
+          <bdi>{label(view.questions[0].body)}</bdi>
+        ) : (
+          <Select
+            label={t('visCampaign')}
+            options={[
+              { value: '', label: t('visCampaigns') },
+              ...[...campaigns].map(([value, body]) => ({ value, label: label(body) })),
+            ]}
+            value={key}
+            change={(value) => {
+              choose(value)
+              select('')
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
   return (
     <>
-      {!!campaigns.size && (
-        <div className="feature-row split vis-campaign">
-          <div className="feature-row">
-            <strong>{t('visCampaign')}</strong>
-            {campaigns.size === 1 && view.questions[0] ? (
-              <bdi>{label(view.questions[0].body)}</bdi>
-            ) : (
-              <Select
-                label={t('visCampaign')}
-                options={[
-                  { value: '', label: t('visCampaigns') },
-                  ...[...campaigns].map(([value, body]) => ({ value, label: label(body) })),
-                ]}
-                value={key}
-                change={(value) => {
-                  choose(value)
-                  select('')
-                }}
+      {!tracking && campaignControl}
+      <Limit data={data} />
+      {tracking ? (
+        <>
+          <Tracking
+            key={key}
+            data={view}
+            view={viewTab}
+            change={changeTab}
+            controls={campaignControl}
+            search={searchField}
+          >
+            {!!view.observations.length && (
+              <ModelTable
+                data={view}
+                selected={model}
+                choose={(name) => select(name === model ? '' : name)}
               />
             )}
-          </div>
-          <span className="sub">{t('visNoCalls')}</span>
-        </div>
-      )}
-      <Limit data={data} />
-      {tracking && !!view.observations.length && (
-        <ModelTable data={view} selected={model} choose={(name) => select(name === model ? '' : name)} />
-      )}
-      <PromptTable
-        data={
-          model
-            ? { ...view, observations: view.observations.filter((o) => sameModel(model, o.model)) }
-            : view
-        }
-        footer={pages}
-        tools={
-          <TableTools count={view.questions.length}>
-            <span className="sub">{model || t('visByPrompt')}</span>
-          </TableTools>
-        }
-      />
-      {tracking && !!view.questions.length && (
-        <History key={key} data={view} query={query} model={model} select={select} />
+            {!!view.questions.length && (
+              <History data={view} query={query} model={model} select={select} />
+            )}
+          </Tracking>
+          {pages}
+        </>
+      ) : (
+        <PromptTable
+          data={view}
+          footer={pages}
+          tools={
+            <TableTools count={view.questions.length}>
+              <span className="sub">{t('visByPrompt')}</span>
+            </TableTools>
+          }
+        />
       )}
       <Notes tracking={tracking} />
     </>
@@ -363,11 +418,12 @@ function Entries({
 }
 
 export function VisibilityList({ overview = false }: { overview?: boolean }) {
-  const { site, t, path } = usePage()
+  const { site, t, path, openSite } = usePage()
   const tracking = path === '/ki/tracking'
   const [mode, setMode] = useState<'all' | 'tracked'>(tracking ? 'tracked' : 'all')
   const [page, setPage] = useState(1)
   const [filter, search] = useState('')
+  const [viewTab, changeTab] = useState('overview')
   const [campaign, choose] = useState('')
   const [dialog, setDialog] = useState<'create' | 'manage'>()
   const query = {
@@ -386,6 +442,25 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
     setPage(page)
     choose('')
   }
+  const searchField = (
+    <Field
+      label={t('visSearch')}
+      value={filter}
+      maxLength={200}
+      change={(text) => {
+        search(text)
+        reset()
+      }}
+    />
+  )
+
+  const switchTab = (next: string) => {
+    if (filter) {
+      search('')
+      reset()
+    }
+    changeTab(next)
+  }
   const manage = () => setDialog('manage')
   const create = () => setDialog('create')
   const close = () => setDialog(undefined)
@@ -394,59 +469,69 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
       {!overview && (
         <PageHeader
           title={t(tracking ? 'aiTracking' : 'aiPrompts')}
+          tabs={
+            tracking
+              ? {
+                  label: t('aiTracking'),
+                  selected: viewTab,
+                  change: switchTab,
+                  items: [
+                    { id: 'overview', label: t('vtOverview') },
+                    { id: 'matrix', label: t('vtQuestions'), count: String(result.data?.total ?? 0) },
+                    { id: 'changes', label: t('vtChanges') },
+                    { id: 'runs', label: t('vtRuns') },
+                  ],
+                }
+              : undefined
+          }
           actions={
-            site.canStart && (
-              <Button
-                variant={dialog ? 'plain' : 'primary'}
-                icon="plus"
-                onClick={tracking ? manage : create}
-              >
-                {t(tracking ? 'visAddTracking' : 'visAdd')}
-              </Button>
-            )
+            <>
+              {tracking && (
+                <Button onClick={() => openSite(site, '/ki/prompts')}>{t('visFilterAll')}</Button>
+              )}
+              {site.canStart && (
+                <Button
+                  variant={dialog || (empty && mode !== 'tracked') ? 'plain' : 'primary'}
+                  icon="plus"
+                  onClick={tracking ? manage : create}
+                >
+                  {t(tracking ? 'visAddTracking' : 'visAdd')}
+                </Button>
+              )}
+            </>
           }
         />
       )}
-      {!overview && (!empty || (!tracking && mode === 'tracked')) && (
-        <div className="feature-row split vis-filters">
-          {tracking ? (
-            <span className="sub">{t('visTrackInfo')}</span>
-          ) : (
-            <Segments
-              label={t('aiPrompts')}
-              value={mode}
-              options={[
-                { value: 'all', label: t('visFilterAll') },
-                { value: 'tracked', label: t('visTracked') },
-              ]}
-              change={(value) => {
-                setMode(value)
-                reset()
-              }}
-            />
-          )}
-          <Field
-            label={t('visSearch')}
-            value={filter}
-            maxLength={200}
-            change={(text) => {
-              search(text)
+      {!overview && !tracking && (!empty || mode === 'tracked') && (
+        <div className="feature-row vis-filters split">
+          <Segments
+            label={t('aiPrompts')}
+            value={mode}
+            options={[
+              { value: 'all', label: t('visFilterAll') },
+              { value: 'tracked', label: t('visTracked') },
+            ]}
+            change={(value) => {
+              setMode(value)
               reset()
             }}
           />
+          {searchField}
         </div>
       )}
       <ResultPanel query={result}>
         {(data) =>
           empty ? (
             mode === 'tracked' ? (
-              <NoTracking overview={overview} manage={manage} />
+              <Tracking data={data} view={viewTab} change={switchTab}>
+                <NoTracking manage={manage} />
+              </Tracking>
             ) : (
-              <EmptyPreview tracking={tracking} overview={overview} />
+              <EmptyPreview tracking={tracking} start={tracking ? manage : create} />
             )
           ) : (
             <Entries
-              key={JSON.stringify([mode, filter, page])}
+              key={JSON.stringify([mode, page])}
               data={data}
               query={query}
               tracking={tracking}
@@ -454,6 +539,9 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
               selected={campaign}
               choose={choose}
               changePage={reset}
+              viewTab={viewTab}
+              changeTab={switchTab}
+              searchField={searchField}
             />
           )
         }
@@ -473,5 +561,5 @@ export function Visibility() {
     const id = DocumentId.safeParse(search.entry)
     return id.success ? <Detail id={id.data} /> : <Notice title={t('notAvailable')} />
   }
-  return <VisibilityList />
+  return <VisibilityList key={path} />
 }

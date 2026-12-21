@@ -10,7 +10,7 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { Accepted, Operation } from '@crawlfoundry/contracts/audit'
 import { AuditDetails, WorkPackage, WorkList } from '@crawlfoundry/contracts/evidence'
-import type { PackageId } from '@crawlfoundry/contracts/access'
+import { Problem, type PackageId } from '@crawlfoundry/contracts/access'
 import { local } from '../../tools/local.ts'
 import { standard } from '../setup.ts'
 import { legacy, modern, connect, expectProblem, login, readHeaders } from '../client.ts'
@@ -142,7 +142,8 @@ await test('four dated audits expose the same authorized after-image via REST an
           await reader.callTool({ ...tool, arguments: { ...args, workspaceId: b } }),
         ]) {
           assert.equal(denied.isError, true)
-          assert.equal(denied.structuredContent, undefined)
+          // ADR 0013: the problem body without internals.
+          assert.ok(Problem.safeParse(denied.structuredContent).success)
           assert.ok(!JSON.stringify(denied).includes('/garten/'))
         }
         await assert.rejects(

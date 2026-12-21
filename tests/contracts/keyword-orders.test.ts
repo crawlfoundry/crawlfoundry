@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Timeline } from '@crawlfoundry/contracts/activity'
+import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { KeywordOrders, KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
@@ -95,6 +96,27 @@ await test('only authorized, confirmed, current keyword quotes reserve a shared 
     [org],
   )
   assert.deepEqual(balance.rows, [{ balance: 1000, reserved: 3 }])
+
+  // Stopping the order: only its workspace, not for a reader, idempotent, nothing charged.
+  const stop = 'keywords/orders/' + q.id + '/cancel'
+  await expectProblem(await (await featureClient(site, 'reader')).call(stop, {}), 403)
+  await expectProblem(await user.call(stop, {}, b), 404)
+  await expectProblem(await user.call('keywords/orders/' + randomUUID() + '/cancel', {}), 404)
+  const stopped = Cancellation.parse(await ok(await user.call(stop, {})))
+  assert.deepEqual(stopped, {
+    kind: 'keywords',
+    id: q.id,
+    state: 'cancelled',
+    cancelled: true,
+    chargedCents: 0,
+    releasedCents: 3,
+    heldCents: 0,
+  })
+  assert.deepEqual(Cancellation.parse(await ok(await user.call(stop, {}))), stopped)
+  assert.deepEqual(
+    (await db.query('SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1', [org])).rows,
+    [{ balance: 1000, reserved: 0 }],
+  )
 })
 
 await test('concurrent quotes deduplicate a metric across devices without blocking device-specific ranks', async () => {

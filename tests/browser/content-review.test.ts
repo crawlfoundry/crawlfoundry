@@ -356,6 +356,9 @@ await test('content links observed HTML, query and page evidence and saved ranki
   const history = (await accountClient.dashboard()).sites.find((row) => row.workspaceId === workspaceId)
     ?.indicators?.search?.history
   assert.ok(history?.canRefresh)
+  // Saved periods end yesterday. Google delivered the same 178 days in each window.
+  const currentWindow = { from: '2026-05-22', to: '2026-11-17' }
+  const previousWindow = { from: '2025-11-23', to: '2026-05-21' }
   const periods = [
     [7, 7],
     [90, 13],
@@ -383,6 +386,12 @@ await test('content links observed HTML, query and page evidence and saved ranki
     assert.equal(stored.issue, null)
     assert.ok(stored.series?.kind === 'search')
     assert.equal(stored.series.breakdown?.groups.page?.[0]?.clicks, clicks)
+    if (span === 180) {
+      assert.deepEqual(stored.series.current.period, currentWindow)
+      assert.deepEqual(stored.series.previous?.period, previousWindow)
+      assert.equal(stored.series.current.availableTo, '2026-11-15')
+      assert.equal(stored.series.previous?.availableTo, '2026-05-19')
+    }
   }
   const fetched = calls.length
   const inventory = site.origin + '/#/content?site=' + workspaceId
@@ -662,19 +671,29 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await visible('Nachprüfung starten')
   // Put the decision in the saved reporting period. Neither the system date
   // nor the original evidence is changed by the historical chart fixture.
-  const day = connected.current.period.from
+  let decidedAt = Date.parse(connected.current.period.from + 'T15:00:00Z')
   await page.route('**/workspaces/' + workspaceId + '/work-packages', async (route) => {
     const response = await route.fetch()
     const list = ActionList.parse(await response.json())
     const applied = list.packages.find((row) => row.packageId === task.packageId)
     assert.ok(applied && applied.decision === 'applied')
-    applied.decidedAt = Date.parse(day + 'T15:00:00Z')
+    applied.decidedAt = decidedAt
     await route.fulfill({ response, json: list })
   })
   await page.goto(site.origin + '/#/action?site=' + workspaceId + '&action=wirkung')
   await page.reload()
   const chart = page.locator('.monitor-plot')
   await chart.locator('svg .monitor-event').waitFor()
+  // The current total covers exactly 28 delivered days. The earlier series has a gap.
+  const tiles = page.locator('.ac-tiles')
+  assert.equal(
+    await tiles
+      .getByRole('button', { name: /Klicks/ })
+      .locator('strong')
+      .innerText(),
+    '19',
+  )
+  assert.equal(await tiles.locator('.ac-kpi-note b').count(), 0)
   assert.equal(await chart.locator('svg .monitor-event').count(), 1)
   const slider = chart.getByRole('slider')
   await slider.press('Home')
@@ -685,8 +704,26 @@ await test('content links observed HTML, query and page evidence and saved ranki
     .locator('.monitor-days tbody')
     .getByText('Als umgesetzt markiert · 1', { exact: true })
     .waitFor()
+  await chart.locator('.monitor-days tbody .col-previous').filter({ hasText: /^38$/ }).waitFor()
   await screens('impact-markers')
-  await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
+  await page.setViewportSize({ width: 375, height: 900 })
+  const columns = await chart
+    .locator('.monitor-days th')
+    .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width))
+  assert.ok(columns.length === 3 && columns.every((width) => width >= 80))
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await click('Alle vier')
+  assert.equal(await page.locator('.ac-tiles .ac-tile').count(), 4)
+  assert.equal(await chart.count(), 0)
+  await click('Eine groß')
+  await page
+    .locator('.ac-tiles')
+    .getByRole('button', { name: /Ø Position/ })
+    .click()
+  await chart.getByRole('slider', { name: /Ø Position/ }).press('Home')
+  await chart.getByRole('tooltip').getByText('Als umgesetzt markiert · 1', { exact: true }).waitFor()
+  // The report covers complete UTC days up to yesterday, independent of Google's fixture clock.
+  decidedAt = Date.now() - 86400000
   await page.goto(site.origin + '/#/berichte?site=' + workspaceId + '&entry=new')
   await page.reload()
   const work = page.getByRole('checkbox', { name: 'Erledigte Arbeiten' })
@@ -706,6 +743,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
     /\/kontakt\/|Nachgeprüft|Behebung bestätigt|title_missing/,
   )
   await screens('reports-work')
+  await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
   for (const [section, query] of [
     ['.ct-queries', 'rosen 180'],
     ['.ct-empty', null],
@@ -725,7 +763,8 @@ await test('content links observed HTML, query and page evidence and saved ranki
     assert.equal(work.before.snapshot.url, origin + '/rosen/')
     assert.equal(work.before.snapshot.query, query)
     assert.equal(work.before.snapshot.span, 180)
-    assert.deepEqual(work.before.snapshot.period, { from: '2026-05-20', to: '2026-11-15' })
+    assert.deepEqual(work.before.snapshot.period, currentWindow)
+    assert.deepEqual(work.before.snapshot.previous?.period, previousWindow)
     assert.equal(work.before.snapshot.values.clicks, 14)
     assert.equal(work.before.snapshot.previous?.values.clicks, 38)
     await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))

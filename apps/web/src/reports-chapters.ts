@@ -383,7 +383,8 @@ function enrich(
 ): Chapter[] {
   const t = translator(language)
   const { section } = chapter
-  if (chapter.chapter === 'search') {
+  if (chapter.chapter === 'search') return searchChapters()
+  function searchChapters(): Chapter[] {
     const snapshot = data.googleSearch?.source?.snapshot
     if (snapshot?.kind !== 'search') return [chapter]
     const report: GoogleReport = snapshot

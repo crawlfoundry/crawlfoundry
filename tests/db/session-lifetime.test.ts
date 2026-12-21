@@ -110,14 +110,14 @@ await test('a session slides with use, ends after seven idle days and never outl
       t.admin.query(`UPDATE auth.session SET "expiresAt"=now()+interval '7 days' WHERE id=$1`, [
         ended.sessionId,
       ]),
-      { code: '23514' },
+      { code: 'CF403' },
     )
     await assert.rejects(
       t.admin.query(
         `UPDATE auth.session SET "expiresAt"="expiresAt"+interval '1 millisecond',"updatedAt"=now() WHERE id=$1`,
         [ended.sessionId],
       ),
-      { code: '23514' },
+      { code: 'CF403' },
     )
     assert.deepEqual(await expiry(ended.sessionId), stopped)
     // Other columns and an earlier end stay writable.

@@ -374,7 +374,6 @@ export const messages = {
   heading: ['Willkommen bei Crawl Foundry', 'Welcome to Crawl Foundry'],
   chooseRole: ['Testzugang wählen', 'Select a sample profile'],
   demo: ['Lokale Demo', 'Local demo'],
-  sampleData: ['Beispieldaten', 'Sample data'],
   demoIntro: [
     'Prüfe drei Beispielseiten. Die Dateien liegen auf diesem Rechner. Es werden keine Websites aufgerufen.',
     'Audit three sample pages stored on this device. No websites will be contacted.',
@@ -429,10 +428,18 @@ export const messages = {
   ],
   offline: ['Verbindung wird wiederhergestellt', 'Reconnecting'],
   conflict: [
-    'Die Anfrage hat sich geändert. Bitte öffne die Website erneut.',
-    'The request changed. Reopen this website.',
+    'Die Daten haben sich inzwischen geändert. Lade neu und versuche es noch einmal.',
+    'The data changed in the meantime. Reload and try again.',
   ],
-  limit: ['Die Grenze für neue Aufträge ist erreicht.', 'The limit for new jobs has been reached.'],
+  duplicate: [
+    'Das gibt es schon. Wähle einen anderen Namen.',
+    'This already exists. Choose another name.',
+  ],
+  limit: [
+    'Die Grenze ist erreicht. Entferne Einträge oder erhöhe die Grenze.',
+    'The limit is reached. Remove entries or raise the limit.',
+  ],
+  rateLimited: ['Zu viele Anfragen in kurzer Zeit.', 'Too many requests in a short time.'],
   quotesOpen: [
     'Zu viele Preisangebote sind noch offen. Sie verfallen nach spätestens 5 Minuten, danach geht es weiter.',
     'Too many price quotes are still open. They expire within 5 minutes at the latest, then you can continue.',

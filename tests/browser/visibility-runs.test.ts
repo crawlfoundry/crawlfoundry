@@ -1,9 +1,89 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Stored } from '@crawlfoundry/contracts/documents'
+import { Client } from 'pg'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
 import { featureClient, ok } from '../features.ts'
 import { visibilityModel } from '../visibility-model.ts'
 import { product } from './product.ts'
+
+await test('operator-paid requests show the direct maximum per run and across the schedule', async () => {
+  const sent: string[] = []
+  const providers: Record<string, unknown> = {
+    visibility: {
+      transports: {
+        openrouter: () => {
+          sent.push('openrouter')
+          return Promise.resolve(
+            JSON.stringify({
+              id: 'gen-local-quote',
+              model: 'openai/gpt-5.2',
+              choices: [{ finish_reason: 'stop', message: { content: 'Florist verkauft Rosen.' } }],
+              usage: {
+                prompt_tokens: 12000,
+                completion_tokens: 500,
+                cost: 0.035,
+                is_byok: false,
+                cost_details: { server_tool_cost: 0.007 },
+              },
+            }),
+          )
+        },
+      },
+    },
+  }
+  await using p = await product(providers)
+  const { site, page, dialog, click, accept } = p
+  const pg = new Client({ connectionString: site.urls.migrate })
+  await pg.connect()
+  try {
+    await pg.query('UPDATE app.installation SET operator_id=$1', [site.fixture.owner.subject])
+  } finally {
+    await pg.end()
+  }
+  const { identity } = Dashboard.parse(
+    await (await page.request.get(site.origin + '/api/v1/dashboard')).json(),
+  )
+  const response = await page.request.post(site.origin + '/api/v1/operator/providers', {
+    headers: { origin: site.origin, 'X-Crawl-Session': identity.session },
+    data: {
+      kind: 'openrouter',
+      version: 0,
+      secret: 'local-fake-router-credential',
+      settings: {
+        models: ['openai/gpt-5.2'],
+        eurPerUsd: '1',
+        monthlyLimitCents: 500,
+      },
+    },
+  })
+  assert.ok(ProviderResult.parse(await response.json()).ok)
+  await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
+  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Wer verkauft Rosen?')
+  await click('Prompt hinzufügen')
+  await dialog.getByLabel('Markenname').fill('Florist')
+  await dialog.getByLabel('Für die Auswertung vormerken').check()
+  await accept('Prompt speichern')
+  await click('Modell abfragen')
+  await dialog.getByText('Betreiber zahlt direkt').waitFor()
+  await dialog.getByRole('button', { name: 'Verbindlich abfragen · max. 0,74 €' }).waitFor()
+  assert.equal(await dialog.getByText('Verfügbares Guthaben').count(), 0)
+  await dialog.getByText('Gültig bis').waitFor()
+  assert.equal(sent.length, 0)
+  await accept('Verbindlich abfragen · max. 0,74 €')
+  await page.getByText(/^Letzte Abfragen/u).click()
+  await page.getByText(/Einmalige Modellabfrage · 0,035 USD/u).waitFor()
+  assert.deepEqual(sent, ['openrouter'])
+  await click('Abfragen planen')
+  await dialog.getByRole('combobox', { name: 'Anzahl der Abfragen' }).selectOption('3')
+  await dialog.getByText('0,74 €', { exact: true }).waitFor()
+  await dialog.getByText('2,22 €', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Zeitplan aktivieren · max. 2,22 €' }).waitFor()
+  assert.equal(sent.length, 1)
+  p.clean()
+})
 
 await test('from the explorer through explicit local consent to a dated answer, source and paused plan', async () => {
   await using model = await visibilityModel()
@@ -16,11 +96,15 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await click('Prompt hinzufügen')
   await dialog.getByLabel('Markenname').fill('Foundry')
   await dialog.getByLabel('Für die Auswertung vormerken').check()
+  const saved = page.waitForResponse((response) => response.url().endsWith('/documents/save'))
   await accept('Prompt speichern')
   await visible('Modell abfragen')
   assert.equal(model.calls.length, 0)
-  const prompt = new URLSearchParams(page.url().split('?').at(-1)).get('entry')
-  assert.ok(prompt)
+  const { id: prompt, kind, workspaceId } = Stored.parse(await (await saved).json())
+  assert.equal(kind, 'prompt')
+  assert.equal(workspaceId, site.fixture.a)
+  assert.match(new URL(page.url()).pathname, /\/ai\/prompts\/\d+$/)
+  assert.ok(!page.url().includes(prompt))
   const owner = await featureClient(site, 'owner')
   const yesterday = Date.now() - 86400000
   await ok(

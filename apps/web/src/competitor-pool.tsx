@@ -212,12 +212,7 @@ export function CompetitorPool({
         />
       )}
       {list.isError ? (
-        <LoadProblem
-          error={list.error}
-          retry={() => {
-            list.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={list} />
       ) : !pool ? (
         <Loading label={t('loading')} />
       ) : !pool.items.length ? (

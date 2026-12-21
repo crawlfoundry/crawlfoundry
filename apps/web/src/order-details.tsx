@@ -259,6 +259,7 @@ function hint({ detail: d, status }: Order): Label | null {
           invalid: 'visRunInvalid',
           interrupted: 'visRunInterrupted',
           revoked: 'visRunRevoked',
+          unresolved: 'visRunUnresolved',
         } as const
       )[d.failure]
     return status === 'completed' && !d.answerId ? 'visRunRemoved' : null

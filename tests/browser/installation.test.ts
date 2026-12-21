@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
+import { AuditId } from '@crawlfoundry/contracts/access'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
@@ -40,6 +41,7 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
     assert.ok(!storage.includes(code) && !storage.includes(password))
     assert.ok(!urls.some((url) => url.endsWith('/audits')))
     await page.getByRole('button', { name: 'garten.example', exact: true }).first().click()
+    await page.getByRole('button', { name: 'Zum Site Audit', exact: true }).click()
     await page.getByRole('button', { name: 'Beispiel prüfen', exact: true }).click()
     const dialog = page.getByRole('dialog')
     for (const text of ['Seitenlimit', '25', 'Aus · nur HTML', 'Einige Sekunden', 'Kostenfrei'])
@@ -48,10 +50,19 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
     assert.ok(!urls.some((url) => url.endsWith('/audits')))
     await page.getByRole('button', { name: 'Beispiel prüfen', exact: true }).click()
     await page.getByRole('button', { name: 'Prüfung starten' }).click()
-    await page.getByText('Ergebnis-ID').waitFor()
+    await page.getByRole('heading', { name: 'Health Score', exact: true }).waitFor()
+    assert.equal(urls.filter((url) => url.endsWith('/audits')).length, 1)
+    const run = page.getByRole('combobox', { name: /^Angezeigter Lauf/ })
+    const auditId = AuditId.parse(await run.inputValue())
+    assert.ok(
+      urls.some((url) => {
+        const { pathname, searchParams } = new URL(url)
+        return pathname.endsWith('/audit-stats') && searchParams.get('auditId') === auditId
+      }),
+    )
     await page.setViewportSize({ width: 1440, height: 940 })
-    await page.getByRole('button', { name: 'Einstellungen', exact: true }).click()
-    await page.getByRole('button', { name: 'Betreiber', exact: true }).click()
+    await page.getByRole('link', { name: 'Einstellungen', exact: true }).click()
+    await page.getByRole('link', { name: 'Betreiber', exact: true }).click()
     await page.getByText('Inhaberkonto erstellt').waitFor()
     await page.getByText('Letzte erfolgreiche Wiederherstellungsprüfung').waitFor()
     await page.getByText('Bereit', { exact: true }).first().waitFor()

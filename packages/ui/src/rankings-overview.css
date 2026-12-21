@@ -1,0 +1,726 @@
+/* Overview (round 5): six small histories on one grid. */
+.rk-histories.panel {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 0;
+}
+.rk-history {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px var(--pad) 10px;
+}
+.rk-history:nth-child(n + 4) {
+  border-top: 1px solid var(--line);
+}
+.rk-history:not(:nth-child(3n + 1)) {
+  border-inline-start: 1px solid var(--line);
+}
+.rk-history header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+}
+.rk-history-name {
+  display: grid;
+  min-width: 0;
+  font-weight: 560;
+}
+.rk-history-name .sub {
+  overflow: hidden;
+  font-size: 0.8rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-history header > b {
+  font-size: 1.35rem;
+  font-weight: 620;
+}
+.rk-history .daily-plot {
+  min-width: 0;
+}
+.rk-ov-row {
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+.rk-ov-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: stretch;
+}
+.rk-ov-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.rk-ov-scatter .rk-scatter {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* Distribution over every measurement: stacked columns joined class by class. */
+.rk-dist-chart {
+  position: relative;
+  flex: 1;
+  padding: 12px var(--pad) 0;
+}
+.rk-dist-chart svg {
+  display: block;
+}
+.rk-dist-bar {
+  cursor: pointer;
+}
+.rk-dist-bar.on {
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.rk-flow {
+  opacity: 0.42;
+}
+.rk-dist-day {
+  fill: var(--sub);
+  font-size: 12px;
+}
+.rk-dist-count {
+  pointer-events: none;
+  fill: var(--fg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.rk-dist-count:is(.heat-top3, .heat-top10, .heat-top20, .heat-top50) {
+  fill: var(--viz-ink);
+}
+.rk-dist-bar.heat-top3,
+.rk-flow.heat-top3 {
+  fill: var(--viz-rank-1);
+}
+.rk-dist-bar.heat-top10,
+.rk-flow.heat-top10 {
+  fill: var(--viz-rank-2);
+}
+.rk-dist-bar.heat-top20,
+.rk-flow.heat-top20 {
+  fill: var(--viz-rank-3);
+}
+.rk-dist-bar.heat-top50,
+.rk-flow.heat-top50 {
+  fill: var(--viz-rank-4);
+}
+.rk-dist-bar.heat-notFound,
+.rk-flow.heat-notFound {
+  fill: var(--viz-rank-none);
+  stroke: var(--viz-rank-none-line);
+}
+.rk-dist-bar.heat-none,
+.rk-flow.heat-none {
+  fill: color-mix(in srgb, var(--viz-rank-unmeasured) 28%, var(--surface));
+}
+svg .heat-top3,
+svg .heat-top10,
+svg .heat-top20,
+svg .heat-top50,
+svg .heat-top100,
+svg .heat-notFound,
+svg .heat-none {
+  background: none;
+  box-shadow: none;
+}
+.rk-dist-tip,
+.rk-scatter-tip {
+  position: absolute;
+  top: 12px;
+  right: var(--pad);
+  z-index: 2;
+  display: grid;
+  gap: 3px;
+  min-width: 12rem;
+  max-width: 18rem;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+.rk-dist-tip {
+  left: auto;
+  right: var(--pad);
+}
+.rk-dist-tip.left,
+.rk-scatter-tip.left {
+  right: auto;
+  left: calc(var(--pad) + 48px);
+}
+.rk-dist-tip span,
+.rk-scatter-tip span {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.rk-scatter-tip span {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.rk-scatter-tip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-dist-tip span.on {
+  font-weight: 620;
+}
+.rk-dist-tip i,
+.rk-dist-field i,
+.rk-demand-list i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.rk-dist-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+.rk .btn.rk-dist-field {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  height: auto;
+  padding: 8px var(--pad);
+  border-radius: 0;
+}
+.rk .btn.rk-dist-field:nth-child(n + 4) {
+  border-top: 1px solid var(--line);
+}
+.rk .btn.rk-dist-field:not(:nth-child(3n + 1)) {
+  border-inline-start: 1px solid var(--line);
+}
+.rk-dist-field .rk-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.8rem;
+}
+.rk-dist-field .rk-line b {
+  font-size: 1.1rem;
+}
+
+/* Search demand by position as a ring. */
+.rk-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 16px var(--pad) 8px;
+}
+.rk-ring svg {
+  width: min(100%, 13rem);
+  transform: rotate(-90deg);
+}
+.rk-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--line) 70%, transparent);
+  stroke-width: 6;
+}
+.rk-ring-part {
+  fill: none;
+  stroke-width: 6;
+}
+.rk-ring-part.heat-top3 {
+  stroke: var(--viz-rank-1);
+}
+.rk-ring-part.heat-top10 {
+  stroke: var(--viz-rank-2);
+}
+.rk-ring-part.heat-top20 {
+  stroke: var(--viz-rank-3);
+}
+.rk-ring-part.heat-top50 {
+  stroke: var(--viz-rank-4);
+}
+.rk-ring-part.heat-notFound {
+  stroke: var(--viz-rank-none-line);
+}
+.rk-ring-total {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+}
+.rk-ring-total b {
+  font-size: 1.3rem;
+}
+.rk-ring-total .sub {
+  font-size: 0.75rem;
+}
+.rk-demand-list {
+  display: grid;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+}
+.rk-demand-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto 3rem;
+  align-items: center;
+  gap: 8px;
+  padding: 5px var(--pad);
+  font-size: 0.85rem;
+}
+.rk-demand-list li .sub {
+  text-align: end;
+}
+.rk-demand-note {
+  margin: 0;
+  padding: 0 var(--pad) 10px;
+  font-size: 0.8rem;
+}
+
+/* Scatter: hover, cells with counts. */
+.rk-scatter {
+  position: relative;
+}
+.rk-scatter .rk-dot circle {
+  cursor: default;
+}
+.rk-scatter .rk-dot.on circle {
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+.rk-dot-count {
+  pointer-events: none;
+  fill: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+.rk-scatter.compact .rk-scatter-grid text,
+.rk-scatter.compact .rk-scatter-axis {
+  font-size: 18px;
+}
+.rk-scatter.compact .rk-dot-count {
+  font-size: 15px;
+}
+
+@media (max-width: 1180px) {
+  .rk-ov-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rk-ov-row > :first-child {
+    grid-column: 1 / -1;
+  }
+  .rk-ov-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .rk-histories.panel,
+  .rk-dist-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rk-history:nth-child(n + 3),
+  .rk .btn.rk-dist-field:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .rk-history:not(:nth-child(3n + 1)),
+  .rk .btn.rk-dist-field:not(:nth-child(3n + 1)) {
+    border-inline-start: 0;
+  }
+  .rk-history:nth-child(2n),
+  .rk .btn.rk-dist-field:nth-child(2n) {
+    border-inline-start: 1px solid var(--line);
+  }
+  .rk-ov-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.rk-ov-head > .segment {
+  margin-inline-start: auto;
+}
+.rk-ov-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding: 6px var(--pad);
+  border-top: 1px solid var(--line);
+}
+/* Top keywords and pages: the name column takes the rest and shortens, the
+   figures keep their width, nothing leaves the card. */
+.rk-ov-table table {
+  width: 100%;
+  table-layout: auto;
+}
+.rk-ov-table :is(th, td) {
+  width: 1%;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.rk-ov-table :is(th, td):first-child {
+  width: 100%;
+  max-width: 0;
+  padding-inline-start: var(--pad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rk-ov-table :is(th, td):last-child {
+  padding-inline-end: var(--pad);
+}
+.rk-ov-table .btn.rk-phrase,
+.rk-ov-table .url-link {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.rk-ov-table .rk-traffic {
+  min-width: 0;
+}
+.rk-ov-table .rk-traffic .rk-bar {
+  flex: 0 0 4rem;
+  min-width: 0;
+}
+.rk-ov-table .rk-spread {
+  width: 6rem;
+}
+
+/* A tight head keeps one row: measuring and adding show their icons, the
+   device switch shows the chosen device and switches to the other. */
+@media (max-width: 1400px) {
+  .rk .page-actions .btn {
+    position: relative;
+  }
+  .rk .page-actions .rk-head-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .rk .page-actions .btn:has(> .rk-head-label) {
+    gap: 0;
+  }
+  .rk .rk-device .btn[aria-pressed='false'] {
+    display: none;
+  }
+}
+@media (max-width: 1400px) {
+  .rk .page-bar[data-fit='compact'] > .tabs {
+    gap: 0 9px;
+  }
+  .rk .page-actions {
+    gap: 6px;
+  }
+}
+/* The folded period names "12 W", so the select needs no fixed width. */
+.rk .period-picker .select {
+  min-width: 0;
+}
+/* Phones: the tools wrap below the search, the row stays in the screen. */
+@container (max-width: 36rem) {
+  .rk .table-filters.compact .table-filter-row,
+  .rk .table-filters.compact .table-quick,
+  .rk .table-filters.compact .table-filter-end {
+    flex-wrap: wrap;
+  }
+  .rk .table-filters.compact .table-filter-row > .field {
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 720px) {
+  .rk-history header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rk-history-name {
+    grid-column: 1 / -1;
+  }
+  .rk-history header > b {
+    font-size: 1.1rem;
+  }
+}
+
+/* A column without a value on this page keeps a short head. */
+.rk-col-empty {
+  display: inline-block;
+  max-width: 3.2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  font-weight: 400;
+}
+
+/* Pages: every row one line high, average and distribution in one cell. */
+.rk-spread {
+  align-items: center;
+  gap: 8px;
+}
+.rk-spread > b {
+  flex: none;
+  min-width: 3.4ch;
+  text-align: end;
+}
+.rk-group-table td {
+  height: 46px;
+}
+.rk-group-table .rk-chips {
+  flex-wrap: nowrap;
+}
+.rk-group-table .rk-spread {
+  width: 10.5rem;
+}
+
+.rk-serp-table.bare :is(th, td):first-child {
+  width: 100%;
+}
+
+/* Add keywords: even choices, the keywords of a saved list in a fixed box. */
+.rk-even .segment,
+.rk-depth.segment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.rk-even .segment .btn {
+  justify-content: center;
+}
+.rk-depth.segment .btn.ghost {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  height: auto;
+  padding-block: 5px;
+  line-height: 1.25;
+}
+.rk-depth small {
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--sub);
+}
+.rk-add-list {
+  display: flex;
+  flex-direction: column;
+  height: 15.5rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rk-add-list.empty {
+  align-items: center;
+  justify-content: center;
+  padding: var(--pad);
+  background: var(--inset);
+  text-align: center;
+}
+.rk-add-list ul {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.rk-add-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 4.5rem;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 12px;
+}
+.rk-add-list li + li {
+  border-top: 1px solid var(--line);
+}
+.rk-add-list li > .rk-num {
+  grid-column: 3;
+  text-align: end;
+}
+.rk-add-summary {
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+  font-size: 0.8rem;
+}
+.rk-add-list li.tracked {
+  color: var(--sub);
+  background: var(--inset);
+}
+.rk-add-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rk-add-done > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-add-done svg {
+  flex: none;
+  color: var(--teal, currentColor);
+}
+.rk-add-mark {
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+.rk-add-pages {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--line);
+}
+.rk-add-side {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+}
+.rk-add-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(34px, 1fr);
+  align-items: stretch;
+  gap: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.rk-add-facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+}
+.rk-add-facts > div + div {
+  border-top: 1px solid var(--line);
+}
+.rk-add-facts dt {
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.rk-add-facts dd {
+  margin: 0;
+  font-weight: 560;
+}
+.rk-list-save .segment {
+  align-self: start;
+}
+
+/* Measurements: the history button of the head with its dot, runs and their keywords. */
+.btn.rk-runs-button {
+  position: relative;
+}
+.rk-runs-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.rk-runs-dot.amber {
+  --tone: var(--viz-warn);
+}
+.rk-runs-dot.red {
+  --tone: var(--viz-bad);
+}
+dialog:has(.rk-runs) {
+  width: min(1000px, calc(100vw - 28px));
+}
+.rk-runs-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  height: min(24rem, 56dvh);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.rk-runs-list {
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--line);
+}
+.rk-runs .rk-table :is(th, td):nth-child(2) {
+  width: 1%;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rk-runs .rk-table :is(th, td):first-child {
+  padding-inline: 12px 8px;
+}
+.rk-runs .rk-table tr.row-marked > td {
+  background: var(--inset);
+}
+.rk-run-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rk-run-keywords {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.rk-run-keywords > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rk-run-keywords > header > strong {
+  min-width: 0;
+  font-weight: 560;
+}
+.rk-run-keywords > header > .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.rk-run-keywords .rk-order-list {
+  overflow-y: auto;
+}
+.rk-run-keywords .rk-order-list :is(th, td):first-child {
+  width: 100%;
+  white-space: normal;
+}
+.rk-runs-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+@media (max-width: 720px) {
+  .rk-runs-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    height: 70dvh;
+  }
+  .rk-runs-list {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+/* The choice of the top keywords keeps one row. On a phone it scrolls sideways
+   instead of breaking inside. */
+.rk-ov-head .segment {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rk-ov-head .segment .btn {
+  flex: none;
+  white-space: nowrap;
+}

@@ -43,7 +43,6 @@ await test('the window-end upgrade keeps saved reports and checks evidence again
     const { pending } = await validateHistory(db)
     const cut = pending.findIndex(({ id }) => files[id - 1] === 'source_window_end.sql')
     assert.ok(cut > 0)
-    assert.equal(files.at(-1), 'source_window_end.sql')
     assert.equal(schemaLevel, files.length)
     await db.query('BEGIN')
     for (const { id, source: text, digest } of pending.slice(0, cut)) {
@@ -65,12 +64,12 @@ await test('the window-end upgrade keeps saved reports and checks evidence again
     await db.query('COMMIT')
     assert.equal(day.exec(await check())?.[1], 'America/Los_Angeles')
 
-    const mine = pending[cut]
-    assert.ok(mine)
-    assert.equal(pending.length, cut + 1)
+    // The upgrade and every later migration run on the stored report.
     await db.query('BEGIN')
-    await db.query(mine.source)
-    await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [mine.id, mine.digest])
+    for (const { id, source: text, digest } of pending.slice(cut)) {
+      await db.query(text)
+      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
+    }
     await db.query('COMMIT')
 
     assert.equal(day.exec(await check())?.[1], 'UTC')

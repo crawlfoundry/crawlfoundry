@@ -1,7 +1,10 @@
 import { z } from 'zod'
-import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { locationCodes } from './dataforseo-products.ts'
+import { units } from '../amount.ts'
+import { apiOrigin, locationCodes } from './dataforseo-products.ts'
+import { coversLiveSearch } from './dataforseo-client.ts'
+import { listedAmountMatches, listedStatus } from './dataforseo-lookup.ts'
+import { externalId, providerReceipt, usdText } from './receipt.ts'
 import { VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
 import {
   cleanFollowUps,
@@ -25,56 +28,46 @@ export const DataForSeoVisibilityConfig = z.strictObject({
 })
 export type DataForSeoVisibilityConfig = z.infer<typeof DataForSeoVisibilityConfig>
 
-const DEFAULT_ORIGIN = 'https://api.dataforseo.com'
-
-const RefSchema = z.object({
-  url: z.string().optional(),
-  title: z.string().optional(),
-  domain: z.string().optional(),
-  text: z.string().optional(),
-})
+const DEFAULT_ORIGIN = apiOrigin
 
 const NestedAiComponent = z.object({
-  type: z.string().optional(),
-  text: z.string().optional(),
-  markdown: z.string().optional(),
-  references: z.array(RefSchema).optional(),
+  text: z.string().nullish(),
+  markdown: z.string().nullish(),
+  references: z.array(z.object({ url: z.string().nullish() })).nullish(),
 })
 
-const SerpItem = z.object({
+type AiPart = z.infer<typeof NestedAiComponent> & {
+  items?: (AiPart | string)[] | null | undefined
+  components?: AiPart[] | null | undefined
+}
+
+function children<T extends z.ZodType<AiPart>>(child: T) {
+  return {
+    items: z.array(z.union([z.string(), child])).nullish(),
+    components: z.array(child).nullish(),
+  }
+}
+
+// Bound parsing to the result, its items, their subitems and leaf components.
+const element = NestedAiComponent.extend(children(NestedAiComponent))
+const detail = NestedAiComponent.extend({ title: z.string().nullish(), ...children(element) })
+const SerpItem = NestedAiComponent.extend({
   type: z.string().optional(),
-  title: z.string().optional(),
-  url: z.string().optional(),
-  text: z.string().optional(),
-  markdown: z.string().optional(),
-  asynchronous_ai_overview: z.boolean().optional(),
-  references: z.array(RefSchema).optional(),
-  items: z
-    .array(
-      z.object({
-        type: z.string().optional(),
-        title: z.string().optional(),
-        text: z.string().optional(),
-        markdown: z.string().optional(),
-        url: z.string().optional(),
-        references: z.array(RefSchema).optional(),
-        components: z.array(NestedAiComponent).optional(),
-      }),
-    )
-    .optional(),
+  url: z.string().nullish(),
+  ...children(detail),
 })
 
 const TaskSchema = z.object({
-  id: z.string().optional(),
+  id: externalId,
   status_code: z.int(),
   status_message: z.string().optional(),
   cost: z.union([z.number(), z.string()]).optional(),
-  data: z.object({ tag: z.string().optional() }).optional(),
+  data: z.object({ tag: z.string() }),
   result: z
     .array(
       z.object({
         keyword: z.string().optional(),
-        items: z.array(SerpItem).optional(),
+        items: z.array(SerpItem).nullish(),
       }),
     )
     .nullable()
@@ -83,8 +76,19 @@ const TaskSchema = z.object({
 
 const ApiResponse = z.object({
   status_code: z.int(),
-  tasks: z.array(TaskSchema).optional(),
+  cost: z.union([z.number(), z.string()]).optional(),
+  tasks_count: z.literal(1).optional(),
+  tasks_error: z.int().optional(),
+  tasks: z.tuple([TaskSchema]).optional(),
 })
+
+function consistentCharge(envelope: z.infer<typeof ApiResponse>, task: z.infer<typeof TaskSchema>) {
+  if (task.status_code === 20000 && envelope.tasks_error) return false
+  if (envelope.cost === undefined) return true
+  const total = usdText(envelope.cost)
+  const cost = usdText(task.cost)
+  return total !== null && cost !== null && units(total) === units(cost)
+}
 
 const IdListResponse = z.object({
   status_code: z.int(),
@@ -95,11 +99,15 @@ const IdListResponse = z.object({
         result: z
           .array(
             z.object({
-              id: z.string(),
+              id: externalId,
               tag: z.string().optional(),
+              url: z.string().optional(),
+              status: listedStatus.optional(),
               status_code: z.int().optional(),
               cost: z.union([z.number(), z.string()]).optional(),
-              metadata: z.object({ tag: z.string().optional() }).optional(),
+              metadata: z
+                .object({ tag: z.string().optional(), function: z.string().optional() })
+                .optional(),
             }),
           )
           .nullable()
@@ -113,20 +121,229 @@ function basicHeader(config: Pick<DataForSeoVisibilityConfig, 'login' | 'passwor
   return 'Basic ' + Buffer.from(`${config.login}:${config.password}`).toString('base64')
 }
 
+// A parser that found no text is not proof of an empty answer. Only a
+// complete Live result with a matching census of non-AI items qualifies.
+const searchFields = {
+  keyword: z.string(),
+  location_code: z.int(),
+  language_code: z.string(),
+}
+const liveEvidence = z.object({
+  status_code: z.literal(20000),
+  tasks_count: z.literal(1),
+  tasks_error: z.literal(0),
+  cost: z.unknown(),
+  tasks: z.tuple([
+    z.object({
+      id: z.guid(),
+      result_count: z.literal(1),
+      path: z.array(z.string()),
+      data: z.object({
+        ...searchFields,
+        api: z.literal('serp'),
+        function: z.literal('live'),
+        se: z.literal('google'),
+        se_type: z.string(),
+      }),
+      result: z.tuple([
+        z.object({
+          ...searchFields,
+          type: z.string(),
+          item_types: z.array(z.string()),
+          items_count: z.int(),
+          items: z.array(z.object({ type: z.string() })),
+        }),
+      ]),
+    }),
+  ]),
+})
+// Unknown or nested result formats may contain AI text we cannot read yet.
+const nonAiItems = new Set([
+  'answer_box',
+  'app',
+  'carousel',
+  'multi_carousel',
+  'featured_snippet',
+  'google_flights',
+  'google_reviews',
+  'third_party_reviews',
+  'images',
+  'jobs',
+  'knowledge_graph',
+  'local_pack',
+  'hotels_pack',
+  'map',
+  'organic',
+  'paid',
+  'people_also_ask',
+  'related_searches',
+  'people_also_search',
+  'shopping',
+  'top_stories',
+  'twitter',
+  'video',
+  'events',
+  'recipes',
+  'top_sights',
+  'scholarly_articles',
+  'popular_products',
+  'questions_and_answers',
+  'find_results_on',
+  'stocks_box',
+  'commercial_units',
+  'local_services',
+  'google_hotels',
+  'math_solver',
+  'currency_box',
+  'product_considerations',
+  'short_videos',
+  'refine_products',
+  'perspectives',
+  'discussions_and_forums',
+  'compare_sites',
+])
+
+function verifiedEmptyLive(raw: unknown, prompt: Prompt, endpoint: 'organic' | 'ai_mode', usd: string) {
+  const parsed = liveEvidence.safeParse(raw)
+  if (!parsed.success) return false
+  const total = usdText(parsed.data.cost)
+  if (total === null || units(total) !== units(usd)) return false
+  const [task] = parsed.data.tasks
+  const [result] = task.result
+  const path = task.path.join('/')
+  // Both permutations occur in the documented Google Organic examples.
+  if (
+    task.path.length !== 6 ||
+    (path !== `v3/serp/google/${endpoint}/live/advanced` &&
+      !(endpoint === 'organic' && path === 'v3/serp/google/organic/advanced/live'))
+  )
+    return false
+  if (
+    task.data.se_type !== endpoint ||
+    result.type !== endpoint ||
+    ![task.data, result].every(
+      (row) =>
+        row.keyword === prompt.text &&
+        row.location_code === locationCodes[prompt.market] &&
+        row.language_code === prompt.language,
+    )
+  )
+    return false
+  const types = new Set(result.items.map((item) => item.type))
+  return (
+    result.items_count === result.items.length &&
+    (endpoint === 'organic' || result.items_count === 0) &&
+    types.size === result.item_types.length &&
+    types.size === new Set(result.item_types).size &&
+    result.item_types.every((type) => nonAiItems.has(type) && types.has(type))
+  )
+}
+
+const heading = /^\s*#{1,6}\s/u
+
+// Older Explorer rows stored the Markdown followed by its flattened items.
+// Without a component tree, only collapse a complete, exact second rendering
+// missing the headings. A repeated paragraph alone is not sufficient.
+export function googleAnswerText(response: string) {
+  if (!response.includes('#')) return response
+  const lines = [...response.matchAll(/[^\r\n]+/gu)].filter((line) => line[0].trim())
+  const body = lines.filter((line) => !heading.test(line[0]))
+  const half = body.length / 2
+  if (lines.length === body.length || !Number.isInteger(half) || half < 3) return response
+  const copy = lines.slice(-half)
+  const start = copy[0]!.index
+  if (
+    !/\r?\n\r?\n$/u.test(response.slice(0, start)) ||
+    !copy.every((line, i) => line[0] === body[i]![0]) ||
+    !copy.some((line) => /^\s*[-+*]\s/u.test(line[0]))
+  )
+    return response
+  return response.slice(0, start).trimEnd()
+}
+
+// Compare the text of the two representations only. Keep the chosen document
+// intact, including its Markdown, citations and repeated passages.
+function content(value: string) {
+  return value
+    .replace(/^[ \t]*[-+*][ \t]+/gmu, '')
+    .replace(/\[([^\][\n]+)\]\(https?:\/\/[^)\n]+\)/gu, '$1')
+    .replace(/\*\*|__/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+function paragraphs(value: string) {
+  return value.split(/\r?\n/u).filter((line) => !heading.test(line))
+}
+
+function combine(component: AiPart, parts: string[]) {
+  const markdown = component.markdown?.trim()
+  const parent = markdown || component.text?.trim() || ''
+  if (!parent || !parts.length) return parent || parts.join('\n\n')
+  const lines = paragraphs(parent)
+  const nested = parts.join('\n\n')
+  const joined = content(nested)
+  const overview = content(parent)
+  if (joined === overview)
+    return !markdown && /(?:\*\*|__|\]\(https?:\/\/)/u.test(nested) ? nested : parent
+  if (joined === content(lines.join('\n'))) return parent
+  if (nested.includes('#') && content(paragraphs(nested).join('\n')) === overview) return nested
+
+  // A partial overview may only contain some of the child paragraphs. Consume
+  // each matching line once. Never deduplicate siblings against one another.
+  const remaining = new Map<string, number>()
+  for (const line of lines) {
+    const key = content(line)
+    remaining.set(key, (remaining.get(key) ?? 0) + 1)
+  }
+  const result = [parent]
+  for (const part of parts) {
+    const key = content(part)
+    const copies = remaining.get(key) ?? 0
+    if (copies) remaining.set(key, copies - 1)
+    else result.push(part)
+  }
+  return result.join('\n\n')
+}
+
+function aiText(part: AiPart, citations: string[]): string {
+  for (const ref of part.references ?? []) if (ref.url) citations.push(ref.url)
+  const nested = [...(part.items ?? []), ...(part.components ?? [])]
+  const parts: string[] = []
+  for (const child of nested) {
+    if (typeof child === 'string') continue
+    const text = aiText(child, citations)
+    if (text) parts.push(text)
+  }
+  return combine(part, parts)
+}
+
 function parseSerpTask(
   kind: 'google_ai_overview' | 'google_ai_mode',
   model: string,
   task: z.infer<typeof TaskSchema>,
   prompt: Prompt,
   requestId: string,
+  live?: unknown,
 ): ProviderOutcome {
+  const actualUsd = [20100, 40601, 40602].includes(task.status_code) ? null : usdText(task.cost)
+  const free = actualUsd !== null && units(actualUsd) === 0n
+  const receipt = {
+    provider: kind,
+    requestId,
+    taskId: task.id,
+    tag: task.data.tag,
+    supplier: providerReceipt('dataforseo', task.id, actualUsd),
+    statusCode: task.status_code,
+    costUsd: actualUsd,
+  }
   if (task.status_code !== 20000) {
     const prebill = task.status_code >= 40000 && task.status_code < 50000 && task.status_code !== 40102
     return {
       kind: 'failed',
       issue: task.status_code === 40102 ? 'invalid' : 'unavailable',
-      confirmedUnbilled: prebill,
-      receipt: { provider: kind, requestId, taskId: task.id, statusCode: task.status_code },
+      confirmedUnbilled: prebill && free,
+      receipt,
     }
   }
 
@@ -135,55 +352,40 @@ function parseSerpTask(
   const rawCitations: string[] = []
   const rawSources: string[] = []
   const rawFollowUps: string[] = []
-  const extraBrands: string[] = []
 
   for (const item of items) {
     if (item.type === 'ai_overview') {
-      if (item.markdown) textChunks.push(item.markdown)
-      else if (item.text) textChunks.push(item.text)
-      for (const ref of item.references ?? []) {
-        if (ref.url) rawCitations.push(ref.url)
-      }
-      for (const sub of item.items ?? []) {
-        if (sub.markdown) textChunks.push(sub.markdown)
-        else if (sub.text) textChunks.push(sub.text)
-        for (const ref of sub.references ?? []) {
-          if (ref.url) rawCitations.push(ref.url)
-        }
-        for (const comp of sub.components ?? []) {
-          if (comp.markdown) textChunks.push(comp.markdown)
-          else if (comp.text) textChunks.push(comp.text)
-          for (const ref of comp.references ?? []) {
-            if (ref.url) rawCitations.push(ref.url)
-          }
-        }
-      }
+      const text = aiText(item, rawCitations)
+      if (text) textChunks.push(text)
     } else if (item.type === 'organic') {
       if (item.url) rawSources.push(item.url)
-      if (item.title && kind === 'google_ai_mode') extraBrands.push(item.title)
     } else if (item.type === 'people_also_ask' || item.type === 'related_searches') {
       for (const sub of item.items ?? []) {
-        if (sub.title) rawFollowUps.push(sub.title)
+        if (typeof sub === 'string') rawFollowUps.push(sub)
+        else if (sub.title) rawFollowUps.push(sub.title)
         else if (sub.text) rawFollowUps.push(sub.text)
       }
     }
   }
 
-  const rawText =
-    textChunks.join('\n\n').trim() ||
-    items
-      .filter((i) => i.type === 'organic' && i.title)
-      .slice(0, 5)
-      .map((i) => `${i.title ?? ''} (${i.url ?? ''})`)
-      .join('\n')
-      .trim()
-
-  if (!rawText) {
+  // An organic SERP may be billable even when Google shows no AI answer.
+  const rawText = textChunks.join('\n\n').trim()
+  if (!rawText || actualUsd === null) {
+    const liveNoAnswer =
+      !rawText &&
+      actualUsd !== null &&
+      !free &&
+      live !== undefined &&
+      verifiedEmptyLive(live, prompt, kind === 'google_ai_overview' ? 'organic' : 'ai_mode', actualUsd)
     return {
       kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: kind, requestId, taskId: task.id ?? null },
+      issue: 'unavailable',
+      confirmedUnbilled: free,
+      receipt: {
+        ...receipt,
+        missing: !rawText ? 'ai_answer' : 'cost',
+        ...(liveNoAnswer && { liveNoAnswer }),
+      },
     }
   }
 
@@ -194,16 +396,12 @@ function parseSerpTask(
     return {
       kind: 'failed',
       issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: kind, requestId, taskId: task.id ?? null },
+      confirmedUnbilled: free,
+      receipt,
     }
   }
 
   const { citations, sources } = partitionLinks(rawCitations, rawSources)
-  const costParsed = task.cost !== undefined ? DecimalAmount.safeParse(String(task.cost)) : null
-  const actualUsd = costParsed?.success
-    ? costParsed.data
-    : (VISIBILITY_MODEL_DEFAULTS[kind].unitFeeUsd ?? '0.004')
 
   return {
     kind: 'completed',
@@ -213,15 +411,9 @@ function parseSerpTask(
     citations,
     sources,
     followUps: cleanFollowUps(rawFollowUps),
-    brands: extractBrands(response, prompt.brand, extraBrands),
+    brands: extractBrands(response, prompt.brand),
     actualUsd,
-    receipt: {
-      provider: kind,
-      requestId,
-      taskId: task.id ?? null,
-      tag: task.data?.tag ?? requestId,
-      costUsd: actualUsd,
-    },
+    receipt,
   }
 }
 
@@ -265,6 +457,13 @@ export async function askDataForSeoVisibility(
   }
 
   const locationCode = locationCodes[prompt.market]
+  if (!locationCode || origin !== apiOrigin || !(await authorize().catch(() => false))) {
+    return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
+  }
+  const authorization = basicHeader(config)
+  if (!(await coversLiveSearch(config.login, authorization, spec.maximumUsd, authorize, send))) {
+    return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
+  }
   const endpoint =
     kind === 'google_ai_overview'
       ? `${origin}/v3/serp/google/organic/live/advanced`
@@ -293,7 +492,7 @@ export async function askDataForSeoVisibility(
 
   const res = await dispatchJsonPost({
     url: endpoint,
-    headers: { authorization: basicHeader(config) },
+    headers: { authorization },
     body: taskPayload,
     authorize,
     send,
@@ -303,15 +502,53 @@ export async function askDataForSeoVisibility(
 
   const parsed = ApiResponse.safeParse(res.json)
   const task = parsed.success ? parsed.data.tasks?.[0] : undefined
-  if (!parsed.success || parsed.data.status_code !== 20000 || !task) {
+  if (
+    !parsed.success ||
+    parsed.data.status_code !== 20000 ||
+    !task ||
+    task.data.tag !== requestId ||
+    !consistentCharge(parsed.data, task)
+  ) {
     return {
       kind: 'failed',
       issue: 'unavailable',
       confirmedUnbilled: false,
-      receipt: { provider: kind, requestId, tag: requestId },
+      receipt: { provider: kind, requestId },
     }
   }
-  return parseSerpTask(kind, model, task, prompt, requestId)
+  return parseSerpTask(kind, model, task, prompt, requestId, res.json)
+}
+
+function lookupStandardTask(json: unknown, requestId: string) {
+  const listParsed = IdListResponse.safeParse(json)
+  if (!listParsed.success || listParsed.data.status_code !== 20000) return null
+  // A bounded id_list is neither exhaustive nor necessarily up to date.
+  const list = listParsed.data.tasks?.[0]
+  if (
+    listParsed.data.tasks?.length !== 1 ||
+    list?.status_code !== 20000 ||
+    !list.result ||
+    list.result.length >= 100
+  )
+    return null
+  const matches = list.result.filter(
+    (item) => item.metadata?.tag === requestId || item.tag === requestId,
+  )
+  if (matches.length !== 1) return null
+  const match = matches[0]!
+  // Live delivers the result synchronously. An ID-list entry alone cannot
+  // prove what was returned, and task_get belongs to the Standard workflow.
+  if (
+    match.metadata?.function === 'live' ||
+    match.url?.split('/').includes('live') ||
+    (match.status !== undefined && match.status !== '20000') ||
+    (match.status_code !== undefined && match.status_code !== 20000) ||
+    list.result.filter((item) => item.id === match.id).length !== 1 ||
+    (match.tag !== undefined && match.tag !== requestId) ||
+    (match.metadata?.tag !== undefined && match.metadata.tag !== requestId)
+  )
+    return null
+  return match
 }
 
 // Reconcile an interrupted/unresolved DataForSEO call using read-only id_list +
@@ -345,24 +582,13 @@ export async function reconcileDataForSeoVisibility(
   const idList = await dispatchJsonPost({
     url: `${origin}/v3/serp/id_list`,
     headers: { authorization: basicHeader(config) },
-    body: [{ datetime_from: from, datetime_to: to, limit: 100 }],
+    body: [{ datetime_from: from, datetime_to: to, limit: 100, include_metadata: true }],
     authorize,
     send,
   })
   if (!idList.ok) return 'pending'
-  const listParsed = IdListResponse.safeParse(idList.json)
-  if (!listParsed.success || listParsed.data.status_code !== 20000) return 'pending'
-  const entries = listParsed.data.tasks?.[0]?.result ?? []
-  const match = entries.find((item) => (item.metadata?.tag ?? item.tag) === requestId)
-  if (!match) {
-    return {
-      kind: 'failed',
-      issue: 'unavailable',
-      confirmedUnbilled: true,
-      receipt: { provider: kind, requestId, tag: requestId, notFoundInIdList: true },
-    }
-  }
-
+  const match = lookupStandardTask(idList.json, requestId)
+  if (!match) return 'pending'
   const getPath =
     kind === 'google_ai_overview'
       ? `${origin}/v3/serp/google/organic/task_get/advanced/${encodeURIComponent(match.id)}`
@@ -375,7 +601,16 @@ export async function reconcileDataForSeoVisibility(
   })
   if (!taskGet.ok) return 'pending'
   const getParsed = ApiResponse.safeParse(taskGet.json)
-  const task = getParsed.success ? getParsed.data.tasks?.[0] : undefined
-  if (!task) return 'pending'
-  return parseSerpTask(kind, model, task, prompt, requestId)
+  const task =
+    getParsed.success && getParsed.data.status_code === 20000 ? getParsed.data.tasks?.[0] : undefined
+  if (!task || task.id !== match.id || task.data.tag !== requestId) return 'pending'
+  // A fallback list price is not evidence of this particular charge.
+  const cost = usdText(task.cost)
+  if (cost === null) return 'pending'
+  if (match.cost !== undefined) {
+    if (!listedAmountMatches(String(match.cost), cost)) return 'pending'
+  }
+  const outcome = parseSerpTask(kind, model, task, prompt, requestId)
+  if (outcome.kind === 'failed' && (!outcome.confirmedUnbilled || units(cost) !== 0n)) return 'pending'
+  return outcome
 }

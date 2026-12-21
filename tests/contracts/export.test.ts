@@ -164,7 +164,8 @@ await test('a local folder stays bound to its registered site, queue, evidence a
     await post(send, { ...input, files: [{ path: '/', html: '<title>Changed</title>' }] }, key),
     409,
   )
-  await expectProblem(await post(send, input), 429)
+  // One running import per site: a full capacity, not a pace.
+  await expectProblem(await post(send, input), 409, 'limit_reached')
   const stage = await admin.query<{ result: unknown }>(
     'SELECT result FROM data.local_import WHERE operation_id=$1',
     [accepted.operationId],

@@ -1,3 +1,7 @@
+import './visibility-explorer-layout.css'
+import { Pages } from './documents.tsx'
+import { Comparison, copy, modelTitle } from './visibility-explorer-comparison.tsx'
+import { promptLimit } from '@crawlfoundry/contracts/visibility'
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
@@ -5,13 +9,15 @@ import { Prompt } from '@crawlfoundry/contracts/documents'
 import type {
   Exploration,
   ExplorationQuote,
+  VisibilityState,
   VisibilityOffer,
   VisibilityProvider,
 } from '@crawlfoundry/contracts/visibility'
-import { usePage, useSessionPage } from './context.ts'
+import { displayDate, usePage, useSessionPage } from './context.ts'
 import { translator } from './messages.ts'
 import { marketNames } from './keyword-dialogs.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
+import { useExpired } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { decimal, euro, usd } from './order-money.tsx'
 import { RequestError, workspaceApi } from './api.ts'
@@ -29,7 +35,7 @@ function LocaleSelect({
   value: LocaleChoice
   change: (value: LocaleChoice) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale } = useSessionPage()
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
   const options = marketNames(locale).flatMap(({ value: market, label }) =>
     Prompt.shape.language.options.map((language) => ({
@@ -52,19 +58,9 @@ function LocaleSelect({
   )
 }
 
-function Idea({
-  text,
-  choose,
-  children,
-  example = false,
-}: {
-  text: string
-  choose: () => void
-  children: ReactNode
-  example?: boolean
-}) {
+function Idea({ text, choose, children }: { text: string; choose: () => void; children: ReactNode }) {
   return (
-    <Button variant="row" icon={example ? 'search' : undefined} onClick={choose}>
+    <Button variant="row" onClick={choose}>
       <span>
         <bdi>{text}</bdi>
         <span className="sub">{children}</span>
@@ -73,58 +69,9 @@ function Idea({
     </Button>
   )
 }
-function Examples({ choose }: { choose: Choose }) {
-  const { t } = useSessionPage()
-  return (
-    <Panel title={t('visTry')} tools={<span className="sub">{t('visExample')}</span>}>
-      <div className="feature-list">
-        <Idea example text={t('visBike')} choose={() => choose(t('visBike'))}>
-          {t('visAdvice')}
-        </Idea>
-        <Idea example text={t('visShop')} choose={() => choose(t('visShop'))}>
-          {t('visLocal')}
-        </Idea>
-        <Idea example text={t('visLease')} choose={() => choose(t('visLease'))}>
-          {t('visTopic')}
-        </Idea>
-      </div>
-    </Panel>
-  )
-}
-
-function SampleSuggestions({ choose }: { choose: Choose }) {
-  const { t } = useSessionPage()
-  return (
-    <Panel
-      title={t('visWebsiteIdeas')}
-      tools={
-        <Badge icon="eye" tone="blue">
-          {t('msExampleSite')}
-        </Badge>
-      }
-    >
-      <div className="feature-list">
-        <Idea text={t('visTestBike')} choose={() => choose(t('visTestBike'))}>
-          <Badge tone="teal">{t('visTop', { rank: 1 })}</Badge>
-          {t('visRankings')}
-        </Idea>
-        <Idea text={t('visDealer')} choose={() => choose(t('visDealer'))}>
-          <Badge tone="neutral">{t('visCompetitor')}</Badge>
-          {t('visDatabase')}
-        </Idea>
-        <Idea text={t('visGravel')} choose={() => choose(t('visGravel'))}>
-          <Badge tone="neutral">{t('visTestSource')}</Badge>
-          {t('visMagazine')}
-        </Idea>
-      </div>
-    </Panel>
-  )
-}
-
 const ideas = { order: 'volume', desc: true, page: 1 } as const
 function Suggestions({ choose }: { choose: Choose }) {
   const { t, client, site } = usePage()
-  const prompts = useVisibility({ page: 1 })
   const terms = useSiteQuery(['library', ideas], async (signal) => {
     const report = await client.library(ideas, signal)
     if (report.workspaceId !== site.workspaceId) throw new RequestError('proxy')
@@ -158,181 +105,50 @@ function Suggestions({ choose }: { choose: Choose }) {
             </div>
           </Panel>
         ) : (
-          <ResultPanel query={prompts}>
-            {(report) =>
-              report.total || data.total ? (
-                <Panel title={t('visWebsiteIdeas')}>
-                  <Notice title={t('visEmptyIdeas')} icon="search" />
-                </Panel>
-              ) : (
-                <SampleSuggestions choose={choose} />
-              )
-            }
-          </ResultPanel>
+          // Without saved keywords there are no ideas from the website yet.
+          <Panel title={t('visWebsiteIdeas')}>
+            <Notice title={t('visEmptyIdeas')} icon="search" />
+          </Panel>
         )
       }
     </ResultPanel>
   )
 }
 
-function MatchingPrompts({ text }: { text: string }) {
-  const { t, site, openSite } = usePage()
-  const query = useVisibility({ page: 1, text })
+function Library({ text, choose }: { text: string; choose: (body: Prompt) => void }) {
+  const { t, locale, site, openSite } = usePage()
+  const [page, setPage] = useState(1)
+  const query = useVisibility({ page, ...(text ? { text } : {}) })
   return (
     <ResultPanel query={query}>
-      {(report) =>
-        report.questions.length ? (
-          <Panel title={t('visStoredMatches')}>
-            <div className="feature-list">
-              {report.questions.slice(0, 5).map((q) => {
-                const stats = summary(report.observations.filter((o) => o.prompt === q.id))
-                return (
-                  <Idea
-                    key={q.id}
-                    text={q.body.text}
-                    choose={() => openSite(site, '/ki/prompts', { entry: q.id, origin: 'research' })}
-                  >
-                    {q.body.brand} · {q.body.market} · {q.body.language.toUpperCase()} ·{' '}
+      {(report) => (
+        <Panel title={t('visStoredMatches')} tools={<Badge>{report.total}</Badge>}>
+          <div className="feature-list">
+            {report.questions.map((q) => {
+              const stats = summary(report.observations.filter((o) => o.prompt === q.id))
+              return (
+                <div key={q.id} className="vx-saved">
+                  <Idea text={q.body.text} choose={() => choose(q.body)}>
+                    {q.body.brand} · {q.body.market} ·{' '}
                     {stats.total
                       ? t('visHits', { shown: stats.mentions, total: stats.total })
                       : t('visEmptyAnswers')}
                   </Idea>
-                )
-              })}
-            </div>
-          </Panel>
-        ) : null
-      }
-    </ResultPanel>
-  )
-}
-
-function ExplorationResultPanel({
-  exploration,
-  busy,
-  onSave,
-  onOpenSaved,
-}: {
-  exploration: Exploration
-  busy: boolean
-  onSave: (exploration: Exploration) => void
-  onOpenSaved: (promptId: string) => void
-}) {
-  const { t, locale } = usePage()
-  return (
-    <Panel
-      title={t('visExploreResults')}
-      tools={
-        <div className="feature-row">
-          <Badge tone={exploration.state === 'completed' ? 'teal' : 'amber'}>
-            {exploration.chargedCents !== null
-              ? `${t('visChargedAmount')}: ${euro(exploration.chargedCents, locale)}`
-              : t('visPendingAmount', { amount: euro(exploration.maximumCents, locale) })}
-          </Badge>
-          {exploration.savedPromptId ? (
-            <Button onClick={() => onOpenSaved(exploration.savedPromptId!)}>
-              {t('visSavedToPrompt')}
-            </Button>
-          ) : (
-            <Button
-              disabled={busy || !exploration.results.some((r) => r.state === 'completed')}
-              onClick={() => onSave(exploration)}
-            >
-              {t('visSaveToPrompt')}
-            </Button>
-          )}
-        </div>
-      }
-    >
-      <div className="feature-pad stack">
-        <div>
-          <strong>
-            <bdi>{exploration.text}</bdi>
-          </strong>
-          <div className="sub">
-            {exploration.brand} · {exploration.market} · {exploration.language.toUpperCase()}
-          </div>
-        </div>
-        <div className="data-columns">
-          {exploration.results.map((item) => (
-            <Panel
-              key={item.provider}
-              title={`${item.label} · ${item.model}`}
-              tools={
-                <Badge tone={item.mentioned ? 'teal' : item.state === 'completed' ? 'blue' : 'amber'}>
-                  {item.state === 'completed'
-                    ? t(item.mentioned ? 'visYes' : 'visNo')
-                    : t(item.state === 'unresolved' ? 'visRunUnresolved' : 'visRunUnavailable')}
-                </Badge>
-              }
-            >
-              <div className="feature-pad stack compact">
-                <div className="feature-row">
-                  <Badge tone={item.cited ? 'teal' : 'amber'}>
-                    {t(item.cited ? 'visCited' : 'visNotCited')}
-                  </Badge>
-                  <span className="sub">
-                    {item.chargedCents !== null
-                      ? euro(item.chargedCents, locale)
-                      : t('visPendingAmount', { amount: euro(item.maximumCents, locale) })}
-                  </span>
+                  <Button
+                    variant="plain"
+                    icon="next"
+                    aria-label={q.title}
+                    onClick={() => openSite(site, '/ki/prompts', { entry: q.id, origin: 'research' })}
+                  />
                 </div>
-                {item.response && (
-                  <p>
-                    <bdi>{item.response}</bdi>
-                  </p>
-                )}
-                {item.brands.length > 0 && (
-                  <div className="stack compact">
-                    <strong className="sub">{t('visBrandsDetected')}</strong>
-                    <div className="actions">
-                      {item.brands.map((b) => (
-                        <Badge
-                          key={b}
-                          tone={b.toLowerCase() === exploration.brand.toLowerCase() ? 'teal' : 'blue'}
-                        >
-                          {b}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {item.citations.length > 0 && (
-                  <div className="stack compact">
-                    <strong className="sub">{t('visCitations')}</strong>
-                    {item.citations.map((u) => (
-                      <span className="sub" key={u}>
-                        {u}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {item.sources.length > 0 && (
-                  <div className="stack compact">
-                    <strong className="sub">{t('visSources')}</strong>
-                    {item.sources.map((u) => (
-                      <span className="sub" key={u}>
-                        {u}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {item.followUps.length > 0 && (
-                  <div className="stack compact">
-                    <strong className="sub">{t('visFollow')}</strong>
-                    {item.followUps.map((f) => (
-                      <span className="sub" key={f}>
-                        {f}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </Panel>
-          ))}
-        </div>
-      </div>
-    </Panel>
+              )
+            })}
+            {!report.questions.length && <p className="feature-pad sub">{copy[locale].empty}</p>}
+            <Pages page={page} total={report.total} limit={promptLimit} change={setPage} />
+          </div>
+        </Panel>
+      )}
+    </ResultPanel>
   )
 }
 
@@ -342,17 +158,51 @@ function defaultProviders(offers: readonly VisibilityOffer[]): VisibilityProvide
   return offers.slice(0, 1).map((o) => o.provider)
 }
 
-function Explorer({ initial }: { initial?: LocaleChoice }) {
+function selectedExploration(
+  explorations: readonly Exploration[],
+  activeExploration: Exploration | null,
+  position: number,
+) {
+  return (
+    explorations.find(
+      (e) => e.id === activeExploration?.id && (!activeExploration.savedPromptId || e.savedPromptId),
+    ) ??
+    activeExploration ??
+    explorations[position] ??
+    explorations[0] ??
+    null
+  )
+}
+
+function useExplorerQuote() {
+  const [quote, setQuote] = useState<ExplorationQuote | null>(null)
+  const direct = quote?.approval.externalMaximumCents ?? 0
+  const expired = useExpired(quote?.approval.expiresAt ?? 0)
+  return { quote, setQuote, direct, expired }
+}
+
+function Explorer({
+  initial,
+  destId,
+  setDestId,
+}: {
+  initial?: LocaleChoice
+  destId: string
+  setDestId: (id: string) => void
+}) {
   const { site, t, data, locale, generation, openSite } = useSessionPage()
   const queryClient = useQueryClient()
   const [choice, change] = useState<LocaleChoice | undefined>(initial)
   const [value, setValue] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [position, setPosition] = useState(0)
   const [adding, setAdding] = useState(false)
   const global = !initial
   const writableSites = data.sites.filter(
     (target) => target.canStart && target.modules?.includes('visibility'),
   )
-  const [destId, setDestId] = useState('')
+  const [filter, setFilter] = useState('')
+  const c = copy[locale]
   const targetSite = global
     ? (writableSites.find((s) => s.workspaceId === destId) ?? writableSites[0])
     : site?.canStart
@@ -364,15 +214,32 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
   const [brandInput, setBrandInput] = useState(defaultBrand)
   const brand = (brandInput || defaultBrand).trim()
 
-  const statusQuery = useQuery({
-    queryKey: ['visibility-explorer', generation, targetSite?.workspaceId, targetSite?.revision],
+  const [historyPage, setHistoryPage] = useState(1)
+  const search = filter.trim()
+  const statusQuery = useQuery<VisibilityState>({
+    queryKey: [
+      'visibility-explorer',
+      generation,
+      targetSite?.workspaceId,
+      targetSite?.revision,
+      historyPage,
+      search,
+    ],
     enabled: Boolean(targetSite),
+    refetchInterval: (query) =>
+      query.state.data?.explorations?.some((e) => e.state === 'running') ? 5000 : false,
     queryFn: async ({ signal }) => {
       if (!targetSite) throw new RequestError('proxy')
-      return workspaceApi(data.identity.session, targetSite).visibilityRuns(
-        { action: 'explorer-status' },
+      const result = await workspaceApi(data.identity.session, targetSite).visibilityRuns(
+        { action: 'explorer-status', page: historyPage, ...(search ? { search } : {}) },
         signal,
       )
+      if (
+        result.workspaceId !== targetSite.workspaceId ||
+        result.explorations?.some((e) => e.workspaceId !== targetSite.workspaceId)
+      )
+        throw new RequestError('proxy')
+      return result
     },
   })
 
@@ -383,8 +250,7 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
     offers.some((o) => o.provider === p),
   )
 
-  const [quote, setQuote] = useState<ExplorationQuote | null>(null)
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID())
+  const { quote, setQuote, direct, expired } = useExplorerQuote()
   const [activeExploration, setActiveExploration] = useState<Exploration | null>(null)
   const command = useCommand()
 
@@ -395,7 +261,13 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
   }
   const text = value.trim()
   const suggestions = !global && site?.modules?.includes('keywords')
-  const shownExploration = activeExploration ?? explorations[0] ?? null
+  const shownExploration = selectedExploration(explorations, activeExploration, position)
+  const total = statusQuery.data?.explorationTotal ?? explorations.length
+  function edit(body: Pick<Prompt, 'text' | 'brand' | 'market' | 'language'>) {
+    setEditing(true)
+    choose(body.text, { market: body.market, language: body.language })
+    setBrandInput(body.brand)
+  }
   const busy = command.pending || command.retryable
 
   function toggleProvider(provider: VisibilityProvider) {
@@ -420,22 +292,21 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
           providers: activeProviders,
         }),
       (reply) => {
-        if (reply.explorationQuote) {
-          setRequestId(crypto.randomUUID())
+        if (reply.workspaceId === targetSite.workspaceId && reply.explorationQuote)
           setQuote(reply.explorationQuote)
-        }
       },
     )
   }
 
   function confirmExploration() {
-    if (!targetSite || !quote || !quote.affordable) return
+    if (!targetSite || !quote || !quote.affordable || expired) return
     const api = workspaceApi(data.identity.session, targetSite)
     command.run(
       () =>
         api.visibilityRuns({
           action: 'explorer-run',
-          request: requestId,
+          request: quote.approval.request,
+          approval: quote.approval,
           text: quote.text,
           brand: quote.brand,
           market: quote.market,
@@ -448,8 +319,24 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
         }),
       (reply) => {
         setQuote(null)
-        setRequestId(crypto.randomUUID())
+        setEditing(false)
+        setPosition(0)
+        setFilter('')
+        setHistoryPage(1)
         if (reply.exploration) setActiveExploration(reply.exploration)
+        queryClient.invalidateQueries({ queryKey: ['visibility-explorer'] }).catch(() => undefined)
+      },
+    )
+  }
+
+  function reconcile(exp: Exploration) {
+    if (!targetSite || exp.workspaceId !== targetSite.workspaceId) return
+    const api = workspaceApi(data.identity.session, targetSite)
+    command.run(
+      () => api.visibilityRuns({ action: 'reconcile', explorationId: exp.id }),
+      (reply) => {
+        const result = reply.explorations?.find((row) => row.id === exp.id)
+        if (result) setActiveExploration(result)
         queryClient.invalidateQueries({ queryKey: ['visibility-explorer'] }).catch(() => undefined)
       },
     )
@@ -475,136 +362,206 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
     )
   }
 
-  return (
-    <div className="stack visibility-report">
-      {!global && <PageHeader title={t('aiExplorer')} />}
-      <div>
-        <Panel className="query-box vis-explorer">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (writable) setAdding(true)
-            }}
+  const current = editing ? null : shownExploration
+  function renderCost(row: Exploration) {
+    const direct = row.maximumCents === 0 && row.results.some((line) => line.provider !== 'local')
+    const checkable = row.results.some(
+      (r) =>
+        r.state === 'unresolved' &&
+        (r.provider === 'google_ai_overview' || r.provider === 'google_ai_mode'),
+    )
+    return (
+      <>
+        {direct
+          ? t('visOperatorPays')
+          : row.chargedCents === null
+            ? t('visPendingAmount', { amount: euro(row.maximumCents, locale) })
+            : euro(row.chargedCents, locale)}{' '}
+        {statusQuery.data?.canManage && checkable && (
+          <Button variant="link" disabled={busy} onClick={() => reconcile(row)}>
+            {t('visReconcile')}
+          </Button>
+        )}
+      </>
+    )
+  }
+  const regions = new Intl.DisplayNames(locale, { type: 'region' })
+  const completed = current?.results.filter((item) => item.state === 'completed') ?? []
+  const index = explorations.findIndex((e) => e.id === current?.id)
+  const rank = (historyPage - 1) * 20 + index + 1
+  function navigate(n: number) {
+    setEditing(false)
+    setActiveExploration(null)
+    setPosition((n - 1) % 20)
+    setHistoryPage(Math.ceil(n / 20))
+  }
+  function renderActions() {
+    return current ? (
+      <div className="actions">
+        {current.savedPromptId ? (
+          <Button
+            onClick={() =>
+              targetSite &&
+              openSite(targetSite, '/ki/prompts', { entry: current.savedPromptId!, origin: 'research' })
+            }
           >
-            <Field
-              label={t('visInput')}
-              placeholder={t('visInputHint')}
-              maxLength={1200}
-              value={value}
-              change={setValue}
-            />
-            {offers.length > 0 && writable && (
-              <div className="feature-row">
-                {global && writableSites.length > 1 && targetSite && (
-                  <Select
-                    label={t('visExploreChooseSite')}
-                    value={targetSite.workspaceId}
-                    change={(id) => {
-                      setDestId(id)
-                      setQuote(null)
-                    }}
-                    options={writableSites.map((s) => ({ value: s.workspaceId, label: s.domain }))}
-                  />
-                )}
-                <Field label={t('visBrand')} maxLength={120} value={brandInput} change={setBrandInput} />
-              </div>
-            )}
-            {offers.length > 0 && writable && (
-              <div className="actions">
-                {offers.map((item) => {
-                  const selected = activeProviders.includes(item.provider)
-                  return (
-                    <Button
-                      key={item.provider}
-                      type="button"
-                      variant={selected ? 'primary' : 'plain'}
-                      aria-pressed={selected}
-                      onClick={() => toggleProvider(item.provider)}
-                    >
-                      {item.label} · {item.model}
-                    </Button>
-                  )
-                })}
-              </div>
-            )}
-            <div className="actions end">
-              {choice && <LocaleSelect value={choice} change={change} />}
-              {offers.length > 0 && writable && text && brand && (
-                <Button
-                  type="button"
-                  variant="primary"
-                  disabled={busy || !activeProviders.length}
-                  onClick={requestQuote}
-                >
-                  {offers.some((o) => activeProviders.includes(o.provider) && o.paid)
-                    ? t('visPreviewCost')
-                    : t('visAskAssistants')}
-                </Button>
-              )}
+            {t('visSavedToPrompt')}
+          </Button>
+        ) : (
+          <Button
+            icon="plus"
+            disabled={busy || !current.results.some((r) => r.state === 'completed')}
+            onClick={() => saveExplorationPrompt(current)}
+          >
+            {c.track}
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          icon="plus"
+          onClick={() => {
+            setValue('')
+            setEditing(true)
+          }}
+        >
+          {c.newQuestion}
+        </Button>
+      </div>
+    ) : editing && shownExploration ? (
+      <Button icon="left" onClick={() => setEditing(false)}>
+        {c.back}
+      </Button>
+    ) : null
+  }
+  const actions = renderActions()
+  function renderEditor() {
+    return (
+      <>
+        <div>
+          <Panel className="query-box vis-explorer">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (writable) setAdding(true)
+              }}
+            >
+              <Field
+                label={t('visInput')}
+                placeholder={t('visInputHint')}
+                maxLength={1200}
+                value={value}
+                change={(value) => {
+                  setEditing(true)
+                  setValue(value)
+                }}
+              />
               {writable && (
-                <Button
-                  variant={adding ? 'plain' : offers.length > 0 && text ? 'plain' : 'primary'}
-                  type="submit"
-                >
-                  {t('visAdd')}
-                </Button>
+                <div className="feature-row">
+                  {global && writableSites.length > 1 && targetSite && (
+                    <Select
+                      label={t('visExploreChooseSite')}
+                      value={targetSite.workspaceId}
+                      change={(id) => {
+                        setDestId(id)
+                        setQuote(null)
+                      }}
+                      options={writableSites.map((s) => ({
+                        value: s.workspaceId,
+                        label: s.domain,
+                      }))}
+                    />
+                  )}
+                  <Field
+                    type="text"
+                    optional
+                    label={t('visBrand')}
+                    maxLength={120}
+                    value={brandInput}
+                    change={setBrandInput}
+                  />
+                </div>
               )}
+              {offers.length > 0 && writable && (
+                <div className="actions">
+                  {offers.map((item) => {
+                    const selected = activeProviders.includes(item.provider)
+                    return (
+                      <Button
+                        key={item.provider}
+                        type="button"
+                        variant="plain"
+                        aria-pressed={selected}
+                        onClick={() => toggleProvider(item.provider)}
+                      >
+                        {modelTitle(item)} · {item.payer && c.operator} max.{' '}
+                        {euro(item.externalMaximumCents ?? item.maximumCents, locale)}
+                      </Button>
+                    )
+                  })}
+                </div>
+              )}
+              <div className="actions end">
+                <p className="sub vis-hint">
+                  {offers.length
+                    ? c.hint
+                    : statusQuery.data
+                      ? t('visLocalOff')
+                      : writable
+                        ? t('loading')
+                        : t('visNoCalls')}
+                </p>
+                {choice && <LocaleSelect value={choice} change={change} />}
+                {offers.length > 0 && writable && text && brand && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={busy || !activeProviders.length}
+                    onClick={requestQuote}
+                  >
+                    {offers.some((o) => activeProviders.includes(o.provider) && o.paid)
+                      ? t('visPreviewCost')
+                      : t('visAskAssistants')}
+                  </Button>
+                )}
+                {writable && (
+                  <Button
+                    variant={adding ? 'plain' : offers.length > 0 && text ? 'plain' : 'primary'}
+                    type="submit"
+                  >
+                    {t('visAdd')}
+                  </Button>
+                )}
+              </div>
+            </form>
+          </Panel>
+        </div>
+        {suggestions && (
+          <div className="vis-ideas">
+            <Suggestions choose={choose} />
+          </div>
+        )}
+        {text && text.length < 250 && !text.includes('?') && (
+          <Panel title={t('visQuestionIdeas')} tools={<Badge>{t('visTemplate')}</Badge>}>
+            <div className="feature-list">
+              {(['visQuestionAdvice', 'visQuestionPrice', 'visQuestionCompare'] as const).map((key) => {
+                const question = phrasing(key, { topic: text })
+                return (
+                  <Button key={key} variant="row" icon="plus" onClick={() => setValue(question)}>
+                    {question}
+                  </Button>
+                )
+              })}
             </div>
-          </form>
-        </Panel>
-        <p className="sub vis-hint">{t(global ? 'visPrivacy' : 'visNoCalls')}</p>
-      </div>
-      {command.problem}
-      {shownExploration && (
-        <ExplorationResultPanel
-          exploration={shownExploration}
-          busy={busy}
-          onSave={saveExplorationPrompt}
-          onOpenSaved={(promptId) =>
-            targetSite && openSite(targetSite, '/ki/prompts', { entry: promptId, origin: 'research' })
-          }
-        />
-      )}
-      {explorations.length > 1 && (
-        <Panel title={t('visRecentExplorations')}>
-          <div className="feature-list">
-            {explorations.slice(0, 5).map((item) => (
-              <Button key={item.id} variant="row" onClick={() => setActiveExploration(item)}>
-                <span>
-                  <bdi>{item.text}</bdi>
-                  <span className="sub">
-                    {item.brand} · {item.results.length} {t('visModels')} ·{' '}
-                    {item.chargedCents !== null
-                      ? euro(item.chargedCents, locale)
-                      : euro(item.maximumCents, locale)}
-                  </span>
-                </span>
-                <Icon name="next" />
-              </Button>
-            ))}
-          </div>
-        </Panel>
-      )}
-      <div className={'vis-ideas' + (suggestions ? ' data-columns' : '')}>
-        <Examples choose={choose} />
-        {suggestions && <Suggestions choose={choose} />}
-      </div>
-      {text && !global && text.length <= 200 && <MatchingPrompts text={text} />}
-      {text && text.length < 250 && !text.includes('?') && (
-        <Panel title={t('visQuestionIdeas')} tools={<Badge>{t('visTemplate')}</Badge>}>
-          <div className="feature-list">
-            {(['visQuestionAdvice', 'visQuestionPrice', 'visQuestionCompare'] as const).map((key) => {
-              const question = phrasing(key, { topic: text })
-              return (
-                <Button key={key} variant="row" icon="plus" onClick={() => setValue(question)}>
-                  {question}
-                </Button>
-              )
-            })}
-          </div>
-        </Panel>
-      )}
-      {quote && targetSite && (
+          </Panel>
+        )}
+      </>
+    )
+  }
+
+  function renderQuote() {
+    return (
+      quote &&
+      targetSite && (
         <Dialog
           title={t('visAskAssistants')}
           closeLabel={t('close')}
@@ -620,16 +577,33 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
             <span>
               {quote.brand} · {quote.market} · {quote.language.toUpperCase()} · {targetSite.domain}
             </span>
+            {quote.totalMaximumCents > 0 && <span>{c.payer}</span>}
             <dl className="details">
+              <dt>{t('validUntil')}</dt>
+              <dd>{displayDate(quote.approval.expiresAt, locale)}</dd>
               {quote.lines.map((line) => (
                 <div key={line.provider} className="feature-row split">
                   <dt>
-                    {line.label} ({line.model}){' '}
+                    1 × {modelTitle(line)}{' '}
+                    {line.unitFeeUsd && (
+                      <span>
+                        {c.fee} {usd(line.unitFeeUsd, locale)}
+                      </span>
+                    )}{' '}
                     <Badge tone={line.webSearch ? 'teal' : 'amber'}>
                       {t(line.webSearch ? 'visWebSearchOn' : 'visWebSearchOff')}
                     </Badge>
                   </dt>
-                  <dd>{line.paid ? `max. ${euro(line.maximumCents, locale)}` : euro(0, locale)}</dd>
+                  <dd>
+                    {line.externalMaximumCents
+                      ? c.operator + ' · max. ' + euro(line.externalMaximumCents, locale)
+                      : line.paid
+                        ? `max. ${euro(line.maximumCents, locale)}`
+                        : euro(0, locale)}
+                    {line.eurPerUsd && !quote.eurPerUsd && (
+                      <span className="sub"> · 1 USD = {decimal(line.eurPerUsd, locale)} EUR</span>
+                    )}
+                  </dd>
                 </div>
               ))}
               {quote.totalEstimatedUsd && (
@@ -644,7 +618,16 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
                   <dd>1 USD = {decimal(quote.eurPerUsd, locale)} EUR</dd>
                 </>
               )}
-              <dt>{t('visMaxTotal')}</dt>
+              {direct > 0 && (
+                <>
+                  <dt>{c.operator}</dt>
+                  <dd>max. {euro(direct, locale)}</dd>
+                </>
+              )}
+              <dt>
+                {t('visMaxTotal')}
+                {direct > 0 && ' · ' + c.payer}
+              </dt>
               <dd>
                 <strong>{euro(quote.totalMaximumCents, locale)}</strong>
               </dd>
@@ -658,6 +641,7 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
               )}
             </dl>
             <span className="sub">{t('visRunLimits')}</span>
+            {expired && <Notice tone="amber" title={t('visQuoteExpired')} />}
             {!quote.affordable && (
               <Notice
                 tone="amber"
@@ -671,17 +655,133 @@ function Explorer({ initial }: { initial?: LocaleChoice }) {
               <Button
                 variant="primary"
                 icon={command.pending ? 'loading' : 'check'}
-                disabled={busy || !quote.affordable}
+                disabled={busy || !quote.affordable || expired}
                 onClick={confirmExploration}
               >
-                {quote.totalMaximumCents > 0
-                  ? t('visRunConfirmPaid', { amount: euro(quote.totalMaximumCents, locale) })
+                {quote.totalMaximumCents + direct > 0
+                  ? t('visRunConfirmPaid', { amount: euro(quote.totalMaximumCents + direct, locale) })
                   : t('visRunConfirm')}
               </Button>
             </div>
           </div>
         </Dialog>
+      )
+    )
+  }
+
+  return (
+    <div className="stack visibility-report">
+      {global ? (
+        <div className="actions end">{actions}</div>
+      ) : (
+        <PageHeader title={t('aiExplorer')} actions={actions} />
       )}
+      <div className="vx-layout">
+        <section aria-label={c.search} className="vx-side">
+          <div className="vx-search">
+            <div className="feature-row split">
+              <strong>{c.history}</strong>
+              <span className="sub">{total}</span>
+            </div>
+            <Field
+              label={c.search}
+              placeholder={c.search}
+              maxLength={200}
+              value={filter}
+              change={(value) => {
+                setActiveExploration(shownExploration)
+                setPosition(0)
+                setFilter(value)
+                setHistoryPage(1)
+              }}
+            />
+          </div>
+          <div
+            className="vx-scroll stack compact"
+            tabIndex={0}
+            role="region"
+            aria-label={t('visRecentExplorations')}
+          >
+            {targetSite && (
+              <ResultPanel query={statusQuery}>
+                {() => (
+                  <div className="feature-list">
+                    <Pages
+                      page={historyPage}
+                      total={Math.min(total, 5000 * 20)}
+                      limit={20}
+                      change={(page) => navigate((page - 1) * 20 + 1)}
+                    />
+                    {explorations.map((item) => (
+                      <Button
+                        variant="row"
+                        key={item.id}
+                        aria-pressed={shownExploration?.id === item.id}
+                        onClick={() => {
+                          setActiveExploration(item)
+                          setEditing(false)
+                        }}
+                      >
+                        <span>
+                          <bdi>{item.text}</bdi>
+                          <span className="sub">
+                            {displayDate(item.createdAt, locale)} · {regions.of(item.market)}
+                          </span>
+                        </span>
+                      </Button>
+                    ))}
+                    {!explorations.length && <p className="feature-pad sub">{c.empty}</p>}
+                  </div>
+                )}
+              </ResultPanel>
+            )}
+            {!global && <Library key={search} text={search} choose={edit} />}
+          </div>
+        </section>
+        <div className="vx-main stack">
+          {command.problem}
+          {current ? (
+            <>
+              <div className="vx-question">
+                <div>
+                  <h2>
+                    <bdi>{current.text}</bdi>
+                  </h2>
+                  <div className="sub">
+                    {current.brand} · {regions.of(current.market)} ·{' '}
+                    {new Intl.DisplayNames(locale, { type: 'language' }).of(current.language)} ·{' '}
+                    {displayDate(current.createdAt, locale)} · {renderCost(current)}
+                    <Button variant="link" onClick={() => edit(current)}>
+                      {c.edit}
+                    </Button>
+                  </div>
+                </div>
+                {completed.length > 0 && (
+                  <div className="vx-totals sub">
+                    <span>
+                      {completed.filter((r) => r.mentioned).length}/{completed.length}{' '}
+                      {t('visYes').toLowerCase()}
+                    </span>
+                    <span>
+                      {completed.filter((r) => r.cited).length}/{completed.length}{' '}
+                      {t('visCited').toLowerCase()}
+                    </span>
+                  </div>
+                )}
+                {index >= 0 && (
+                  <Pages page={rank} total={Math.min(total, 100000)} limit={1} change={navigate} />
+                )}
+              </div>
+              <Comparison key={current.id} exploration={current} />
+            </>
+          ) : targetSite && statusQuery.isPending && !editing ? (
+            <span className="sub">{t('loading')}</span>
+          ) : (
+            renderEditor()
+          )}{' '}
+        </div>
+      </div>
+      {renderQuote()}
       {adding && writable && (
         <AddPrompt global={global} text={text} preset={choice} close={() => setAdding(false)} />
       )}
@@ -693,10 +793,15 @@ function SiteExplorer() {
   const { site, t } = usePage()
   const query = useSiteOptions()
   return (
-    <ResultPanel query={query}>
+    <ResultPanel query={query} head={<PageHeader title={t('aiExplorer')} />}>
       {(settings) =>
         settings.workspaceId === site.workspaceId ? (
-          <Explorer initial={{ market: settings.market, language: settings.language }} />
+          <Explorer
+            key={site.workspaceId}
+            destId=""
+            setDestId={() => {}}
+            initial={{ market: settings.market, language: settings.language }}
+          />
         ) : (
           <Notice title={t('notAvailable')} />
         )
@@ -705,5 +810,13 @@ function SiteExplorer() {
   )
 }
 export function PromptExplorer({ global = false }: { global?: boolean }) {
-  return global ? <Explorer /> : <SiteExplorer />
+  const [destId, setDestId] = useState('')
+  const { generation, data } = useSessionPage()
+  const id =
+    destId || data.sites.find((s) => s.canStart && s.modules?.includes('visibility'))?.workspaceId
+  return global ? (
+    <Explorer key={generation + '-' + id} destId={destId} setDestId={setDestId} />
+  ) : (
+    <SiteExplorer />
+  )
 }

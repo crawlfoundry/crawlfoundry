@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import { ProviderResponse, type ProviderRequest } from '@crawlfoundry/core/providers'
 import { probeProvider, type InstallationProfile } from '@crawlfoundry/core/provider-settings'
 
-const apiKey = 'sk-test-0123456789abcdef'
+const apiKey = 'sk-test-' + '0'.repeat(16)
 const ai = (models: string[]) => ({
   apiKey,
+  grantId: '79f44970-4698-4f11-845f-b46640d0e8ba',
   version: 1,
   settings: { models, eurPerUsd: '0.92', monthlyLimitCents: 2000 },
 })
@@ -84,7 +85,7 @@ const recorded = {
         supportedGenerationMethods: ['generateContent', 'countTokens'],
       },
     ],
-    nextPageToken: 'Ch5tb2RlbHMvZ2VtaW5p',
+    nextPageToken: 'page-two',
   },
   anthropic: {
     data: [

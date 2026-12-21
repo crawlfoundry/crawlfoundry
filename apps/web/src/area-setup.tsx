@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Badge,
   Button,
@@ -12,7 +12,7 @@ import {
   Select,
   TextArea,
 } from '@crawlfoundry/ui'
-import { Cents } from '@crawlfoundry/contracts/access'
+import type { Cents } from '@crawlfoundry/contracts/access'
 import {
   AreaGridConfig,
   areaGridSizes,
@@ -34,8 +34,9 @@ import { parseAreaKeywords } from './area-data.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { localTime } from './delimited.ts'
+import { useExpired } from './evidence.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { euro, usd } from './order-money.tsx'
+import { euro, parseEurCents, usd } from './order-money.tsx'
 import { intervals, utc } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -51,18 +52,8 @@ const stateBadge = {
   ended: ['rcEnded', 'neutral'],
 } as const
 
-function parseEurCents(text: string): Cents | null {
-  const clean = text.trim().replaceAll(',', '.')
-  if (!clean) return null
-  if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(clean)) return null
-  const [whole = '0', fraction = ''] = clean.split('.')
-  const parsed = Cents.safeParse(Number(whole) * 100 + Number(fraction.padEnd(2, '0')))
-  return parsed.success ? parsed.data : null
-}
-
-function validCapInput(text: string) {
-  return !text.trim() || parseEurCents(text) !== null
-}
+// Area schedules accept up to seven digits before the decimal separator.
+const areaCapCents = 999_999_999
 
 function formatCentsInput(cents: number | null) {
   if (cents === null) return ''
@@ -84,7 +75,7 @@ type FormState = {
   keywords: string
   mobile: boolean
   desktop: boolean
-  depth: 10 | 100
+  depth: 10 | 20 | 30 | 100
   cadence: Cadence
   runs: string
   start: string | null
@@ -133,7 +124,7 @@ function initialForm(
       keywords: body.phrase,
       mobile: body.market.device === 'mobile',
       desktop: body.market.device === 'desktop',
-      depth: body.depth === 100 ? 100 : 10,
+      depth: body.depth === 20 || body.depth === 30 ? body.depth : 10,
       cadence: 'weekly',
       runs: '4',
       start: null,
@@ -205,6 +196,15 @@ function GridPreview({
   )
 }
 
+function useAreaConsent(quote: AreaQuote | undefined) {
+  const [accepted, accept] = useState<string>()
+  const expired = useExpired(quote?.validUntil ?? Infinity)
+  return {
+    confirmed: Boolean(accepted && accepted === quote?.offerId && !expired),
+    setConfirmed: (checked: boolean) => accept(checked && !expired ? quote?.offerId : undefined),
+  }
+}
+
 function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
   const { t } = usePage()
   if (!quote.priced) {
@@ -272,7 +272,7 @@ export function AreaSetupDialog({
     initialForm(defaults?.market ?? 'DE', defaults?.language ?? 'de', schedule, fromBody),
   )
   const [quote, setQuote] = useState<AreaQuote>()
-  const [confirmed, setConfirmed] = useState(false)
+  const { confirmed, setConfirmed } = useAreaConsent(quote)
   const [validationError, setValidationError] = useState<string>()
   const [quoting, setQuoting] = useState(false)
   const { pending, run, problem, clear, retryable } = useCommand()
@@ -313,11 +313,11 @@ export function AreaSetupDialog({
     if (!cfg.success || !Number.isInteger(runs) || runs < 1 || runs > areaMaxRuns) {
       return { ok: false, message: t('arInvalidGridInput') }
     }
-    const capPerRunCents = parseEurCents(form.capPerRun)
-    const capTotalCents = parseEurCents(form.capTotal)
+    const capPerRunCents = parseEurCents(form.capPerRun, areaCapCents)
+    const capTotalCents = parseEurCents(form.capTotal, areaCapCents)
     if (
-      !validCapInput(form.capPerRun) ||
-      !validCapInput(form.capTotal) ||
+      (form.capPerRun.trim() && capPerRunCents === null) ||
+      (form.capTotal.trim() && capTotalCents === null) ||
       (capPerRunCents !== null && capTotalCents !== null && capTotalCents < capPerRunCents)
     ) {
       return { ok: false, message: t('arInvalidCaps') }
@@ -387,6 +387,7 @@ export function AreaSetupDialog({
         config: built.config,
         cadence: built.cadence,
         maximumRuns: built.maximumRuns,
+        firstAt: built.firstAt,
         capPerRunCents: built.capPerRunCents,
         capTotalCents: built.capTotalCents,
       })
@@ -408,6 +409,9 @@ export function AreaSetupDialog({
       activate &&
       (!quote ||
         !quote.priced ||
+        !quote.offerId ||
+        !quote.validUntil ||
+        quote.validUntil <= Date.now() ||
         quote.reason !== null ||
         quote.priceVersion === null ||
         quote.maximumCents === null ||
@@ -441,6 +445,7 @@ export function AreaSetupDialog({
       ) {
         const activated = await client.changeAreaSchedule({
           action: 'activate',
+          offerId: quote.offerId,
           id: current.id,
           version: current.version,
           maximumRuns: built.maximumRuns,
@@ -548,9 +553,11 @@ export function AreaSetupDialog({
               value={String(form.depth)}
               options={[
                 { value: '10', label: t('arDepthTop10') },
-                { value: '100', label: t('arDepthTop100') },
+                { value: '20', label: 'Top 20' },
+                { value: '30', label: 'Top 30' },
+                ...(schedule?.config.depth === 100 ? [{ value: '100', label: t('arDepthTop100') }] : []),
               ]}
-              change={(val) => mutateForm({ depth: val === '100' ? 100 : 10 })}
+              change={(val) => mutateForm({ depth: Number(val) as FormState['depth'] })}
             />
           </div>
           <TextArea
@@ -677,26 +684,44 @@ function ResumeAreaDialog({
   close: () => void
   updated: () => void
 }) {
-  const { t, locale, client } = usePage()
-  const quoteQuery = useSiteQuery(
-    ['area-resume-quote', schedule.id, schedule.version],
-    () =>
+  const { t, locale, client, generation, site } = usePage()
+  // Only reopening the dialog may request another offer. Site revision changes
+  // must not replace the terms while the operator is reviewing them.
+  const quoteQuery = useQuery({
+    queryKey: [
+      'area-resume-quote',
+      generation,
+      site.workspaceId,
+      site.accessRevision,
+      schedule.id,
+      schedule.version,
+    ],
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: () =>
       client.previewAreaSchedule({
+        resume: { id: schedule.id, version: schedule.version },
         config: schedule.config,
         cadence: schedule.cadence,
         maximumRuns: schedule.maximumRuns,
         capPerRunCents: schedule.capPerRunCents,
         capTotalCents: schedule.capTotalCents,
       }),
-    true,
-  )
-  const [confirmed, setConfirmed] = useState(false)
+  })
+  const { confirmed, setConfirmed } = useAreaConsent(quoteQuery.data)
   const { pending, run, problem } = useCommand()
 
   function resume() {
     const q = quoteQuery.data
     if (
       !q?.priced ||
+      !q.offerId ||
+      !q.validUntil ||
+      q.validUntil <= Date.now() ||
+      q.reason !== null ||
       q.priceVersion === null ||
       q.maximumCents === null ||
       q.totalCents === null ||
@@ -726,6 +751,7 @@ function ResumeAreaDialog({
     run(async () => {
       await client.changeAreaSchedule({
         action: 'resume',
+        offerId: q.offerId,
         id: schedule.id,
         version: schedule.version,
         resumeAt,

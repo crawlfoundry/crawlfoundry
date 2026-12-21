@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { AuditStatsQuery } from '@crawlfoundry/contracts/audit-stats'
+import { AuditStatsQuery, ruleComparable } from '@crawlfoundry/contracts/audit-stats'
+import { Rule, ruleVersion } from '@crawlfoundry/contracts/evidence'
 import { automationService, getAuditStats, getOperation, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
@@ -9,8 +10,25 @@ import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
 
-await test('a page that turned noindex is not fixed and the series carries rule sets', async () => {
+await test('a page that turned noindex is not fixed and the series carries rule sets', async (suite) => {
   await using t = await setup()
+  await suite.test('PostgreSQL and the contract agree on every rule and version pair', async () => {
+    const versions = [null, ...Array.from({ length: ruleVersion }, (_, i) => i + 1)]
+    const result = await t.admin.query<{
+      rule: string
+      earlier: number | null
+      later: number | null
+      matches: boolean
+    }>(
+      `SELECT rule,earlier,later,data.rule_matches(earlier,later,rule) AS matches
+       FROM unnest($1::text[]) rule CROSS JOIN unnest($2::int[]) earlier CROSS JOIN unnest($2::int[]) later`,
+      [Rule.options, versions],
+    )
+    assert.equal(result.rowCount, Rule.options.length * versions.length ** 2)
+    for (const { rule, earlier, later, matches } of result.rows)
+      assert.equal(matches, ruleComparable(earlier, later, rule), `${rule} ${earlier}→${later}`)
+  })
+
   const { a, owner } = t.fixture
   await using resources = new AsyncDisposableStack()
   const worker = await t.worker()

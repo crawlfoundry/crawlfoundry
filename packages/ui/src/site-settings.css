@@ -42,9 +42,9 @@
 .site-settings .settings-nav .btn:not(.active, :hover) svg {
   color: var(--sub);
 }
+/* The column uses the width of the page like every other area. */
 .site-settings .site-settings-main {
   gap: 16px;
-  max-width: 760px;
 }
 .site-settings-main > .panel {
   border-radius: 14px;

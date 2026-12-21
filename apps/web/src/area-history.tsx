@@ -101,7 +101,7 @@ export function DomainComparison({
   )
 }
 
-function useOptionalAreaBody(
+export function useOptionalAreaBody(
   id: string | undefined,
   _loaded: AreaMeasurement | undefined,
   enabled: boolean,
@@ -124,12 +124,12 @@ function useOptionalAreaBody(
   )
 }
 
-function deltaLabel(row: ComparisonPointRow, t: ReturnType<typeof usePage>['t']) {
+export function deltaLabel(row: ComparisonPointRow, t: ReturnType<typeof usePage>['t']) {
   if (row.status === 'gap') return t('arDeltaGap')
   if (row.status === 'outside') return '–'
   if (row.status === 'same') return t('arDeltaSame')
   if (row.delta !== null) return row.delta > 0 ? `+${row.delta}` : String(row.delta)
-  return row.status === 'improved' ? '+' : '−'
+  return row.status === 'improved' ? t('arEntered') : t('arExited')
 }
 
 function PairedBadges({

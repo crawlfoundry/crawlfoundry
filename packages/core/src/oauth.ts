@@ -300,7 +300,8 @@ export async function previewRequest(db: Database, actor: Principal, raw: OAuthR
     if (!preview) throw new Fault('forbidden')
     if ('error' in preview) throw new Fault(preview.error === 'expired' ? 'detail_expired' : 'not_found')
 
-    const [ownerRows, scopes] = await Promise.all([oauth.ownerSites(tx), listScopes(tx)])
+    const ownerRows = await oauth.ownerSites(tx)
+    const scopes = await listScopes(tx)
     const displayNames = new Map(ownerRows.map((row) => [row.site, row.displayName]))
     const byOrg = new Map<string, OAuthConsentOrganization>()
 

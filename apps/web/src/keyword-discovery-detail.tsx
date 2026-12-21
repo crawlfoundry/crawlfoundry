@@ -1,6 +1,11 @@
 import { useEffect, type ReactNode } from 'react'
 import { Button, Dialog, Icon, Loading, Notice, UrlLink } from '@crawlfoundry/ui'
-import type { CandidateDetail, RunSummary, Topics } from '@crawlfoundry/contracts/keyword-discovery'
+import type {
+  CandidateDetail,
+  DiscoveryPreview,
+  RunSummary,
+  Topics,
+} from '@crawlfoundry/contracts/keyword-discovery'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useDetail, usePrice, type Discovery } from './keyword-discovery-data.ts'
@@ -75,7 +80,7 @@ export function KeywordDetail({
   // -1 or 1: the previous or next row of the current page, if there is one.
   move: ((step: -1 | 1) => void) | undefined
   close: () => void
-  buy: (key: string) => void
+  buy: (key: string, preview: DiscoveryPreview | undefined) => void
   save: (key: string) => void
   track: (key: string) => void
   show: (key: string) => void
@@ -143,7 +148,7 @@ function Details({
   topics: Topics | undefined
   move: ((step: -1 | 1) => void) | undefined
   close: () => void
-  buy: (key: string) => void
+  buy: (key: string, preview: DiscoveryPreview | undefined) => void
   save: (key: string) => void
   track: (key: string) => void
   show: (key: string) => void
@@ -211,7 +216,7 @@ function Details({
                 <p className="kd-big muted">–</p>
                 <span className="sub">{t(metrics ? 'kdNoVolume' : 'kdNotLoaded')}</span>
                 {!metrics && site.canStart && (
-                  <Button icon="chart" onClick={() => buy(row.key)}>
+                  <Button icon="chart" onClick={() => buy(row.key, price.data)}>
                     {price.data
                       ? t('kdLoadOne', { price: euro(price.data.maximumCents, locale) })
                       : t('kdLoadMetrics')}

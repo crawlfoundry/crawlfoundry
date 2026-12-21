@@ -1,33 +1,88 @@
 import { readFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
-import { connectQueue, deliveryQueues } from './queue.ts'
+import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
+import { connectQueue, deliveryOptions, deliveryQueues } from './queue.ts'
+import { reportDatabase } from './log.ts'
+import {
+  cleanBootstrap,
+  compactFile,
+  compactHistory,
+  compactLevel,
+  expandCompact,
+  historyDigest,
+  packagedPlanMatches,
+  verifiedCompact,
+} from './compact.ts'
+import { files, schemaLevel, queueSchema } from './history.ts'
 
 export type Connections = { app: string; auth: string; worker: string; migrate: string }
-import { files, schemaLevel, queueSchema } from './history.ts'
 export { schemaLevel }
+type Options = {
+  baseline?: boolean
+  restore?: boolean
+  requireActive?: boolean
+  serviceMode?: ServiceMode
+}
+type Target = { epoch: string; policy: string; mode: ServiceMode }
+type Step = { id: number; name: string; source: string; digest: string }
+type Plan = { pending: Step[]; compact?: { schema: string; grants: string } }
+const createInstallation = 'INSERT INTO app.installation(epoch,policy) VALUES ($1,$2)'
+const serviceModeMigration = '0069_service_mode.sql'
+// Also works on predecessors without an operator or setup code column.
+const emptyInstallation = `SELECT FROM app.installation i WHERE (to_jsonb(i)->>'operator_id') IS NULL
+  AND (to_jsonb(i)->>'setup_hash') IS NULL AND NOT EXISTS(SELECT FROM auth."user")
+  AND NOT EXISTS(SELECT FROM app.workspace) AND NOT EXISTS(SELECT FROM jobs.operation)`
+// The changed file is named in a field, never in the message (docs/adr/0013-errors.md).
+export class MigrationDrift extends Error {
+  readonly migration: string
+  constructor(migration: string) {
+    super('Unexpected migration history')
+    this.name = 'MigrationDrift'
+    this.migration = migration
+  }
+}
+
+const readSql = async (name: string) =>
+  (await readFile(new URL('../migrations/' + name, import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
+
+// Bound file handles, retain manifest order and read again before commit.
+async function readPlan(names: string[]) {
+  const history: Step[] = []
+  const batch = 16
+  for (let first = 0; first < names.length; first += batch) {
+    const group = names.slice(first, first + batch)
+    const steps = await Promise.all(
+      group.map(async (name, index) => {
+        const source = await readSql(name)
+        const digest = createHash('sha256').update(source).digest('hex')
+        return { id: first + index + 1, name, source, digest }
+      }),
+    )
+    history.push(...steps)
+  }
+  return history
+}
+
 export async function validateHistory(
   db: Client,
   options: { baseline?: boolean; exact?: boolean } = {},
 ) {
-  const previous = await db.query<{ id: number; digest: string }>(
+  const { rows } = await db.query<{ id: number; digest: string }>(
     'SELECT id,digest FROM cf_schema.change ORDER BY id',
   )
+  const existing = rows.length
   const selected = options.baseline ? files.slice(0, 1) : files
-  if (previous.rows.length > selected.length) throw new Error('Downgrade refused')
-  if (options.exact && previous.rows.length !== selected.length) throw new Error('Incomplete schema')
-  const pending = []
-  for (const [index, name] of selected.entries()) {
-    const source = (
-      await readFile(new URL('../migrations/' + name, import.meta.url), 'utf8')
-    ).replaceAll('\r\n', '\n')
-    const digest = createHash('sha256').update(source).digest('hex')
-    const current = previous.rows[index]
-    if (current) {
-      if (current.id !== index + 1 || current.digest !== digest)
-        throw new Error('Unexpected migration history at ' + name)
-    } else pending.push({ id: index + 1, source, digest })
+  if (existing > selected.length) throw new Error('Downgrade refused')
+  if (options.exact && existing !== selected.length) throw new Error('Incomplete schema')
+  const history = await readPlan(selected)
+  for (const [index, row] of rows.entries()) {
+    const step = history[index]!
+    if (row.id !== step.id || row.digest !== step.digest) throw new MigrationDrift(step.name)
   }
+  if (history.length >= compactLevel && historyDigest(history) !== compactHistory)
+    throw new MigrationDrift(compactFile)
+  if (!options.baseline && !(await packagedPlanMatches(history))) throw new MigrationDrift('history.ts')
   if (options.exact) {
     const queue = await db.query(
       `SELECT FROM pgboss.version v WHERE v.version=$1 AND
@@ -36,75 +91,81 @@ export async function validateHistory(
     )
     if (queue.rowCount !== 1) throw new Error('Unsupported delivery schema')
   }
-  return { pending, existing: previous.rows.length }
+  return { pending: history.slice(existing), existing }
 }
 
-export async function migrate(
-  url: string,
-  epoch: string,
-  policy: string,
-  options: { baseline?: boolean; restore?: boolean; requireActive?: boolean } = {},
-) {
-  const conn = new Client({ connectionString: url })
-  await conn.connect()
-  let priorOperator: string | null = null
-  try {
-    await conn.query("SELECT pg_advisory_lock(hashtext('cf.schema'))")
-    const who = await conn.query<{ ok: boolean }>("SELECT current_user='cf_migrate' AS ok")
-    if (!who.rows[0]?.ok) throw new Error('Use the separate migration role')
-    if (options.restore) {
-      // Quarantine an offline copy before queue setup or any other schema work.
-      await conn.query('BEGIN')
-      const rotated = await conn.query<{ operator: string | null }>(
-        `UPDATE app.installation i SET paused=true,epoch=$1,policy=$2 WHERE epoch<>$1
-         RETURNING to_jsonb(i)->>'operator_id' AS operator`,
-        [epoch, policy],
-      )
-      if (rotated.rowCount !== 1) throw new Error('Restore requires a fresh epoch')
-      priorOperator = rotated.rows[0]?.operator ?? null
-      if (
-        (
-          await conn.query(
-            "SELECT FROM pg_attribute WHERE attrelid='app.installation'::regclass AND attname='setup_hash' AND NOT attisdropped",
-          )
-        ).rowCount
-      ) {
-        await conn.query('UPDATE app.installation SET setup_hash=NULL,setup_until=NULL,operator_id=NULL')
-      }
-      await conn.query(`
-     DELETE FROM auth.session; DELETE FROM auth.verification;
-     DO $restore$ BEGIN
-       IF to_regclass('app.invitation') IS NOT NULL THEN DELETE FROM app.invitation; END IF;
-       IF to_regclass('app.report_release') IS NOT NULL THEN DELETE FROM app.report_release; END IF;
-       IF to_regclass('jobs.keyword_order') IS NOT NULL THEN
-         DELETE FROM jobs.keyword_order WHERE state='quoted';
-         UPDATE jobs.keyword_order SET generation=generation+1,lease_until=NULL
-           WHERE settled_at IS NULL;
-       END IF;
-       IF to_regclass('jobs.market_order') IS NOT NULL THEN
-         DELETE FROM jobs.market_order WHERE state='quoted';
-         UPDATE jobs.market_order SET generation=generation+1,lease_until=NULL
-           WHERE settled_at IS NULL;
-       END IF;
-       IF to_regclass('jobs.suggestion_usage') IS NOT NULL THEN DELETE FROM jobs.suggestion_usage; END IF;
-       IF to_regclass('jobs.suggestion') IS NOT NULL THEN DELETE FROM jobs.suggestion; END IF;
-       IF to_regclass('data.daily_report') IS NOT NULL THEN DELETE FROM data.daily_report; END IF;
-       IF to_regclass('data.inspection_history') IS NOT NULL THEN DELETE FROM data.inspection_history; END IF;
-       IF to_regclass('app.google_account') IS NOT NULL THEN
-         DELETE FROM data.google_binding;
-         DELETE FROM app.google_request;
-         DELETE FROM app.google_account;
-       END IF;
-     END $restore$;
-     UPDATE auth.account SET password=NULL,"accessToken"=NULL,"refreshToken"=NULL,"idToken"=NULL;
-     UPDATE app.access_grant SET revoked=true;
-     UPDATE app.membership SET active=false;
-     UPDATE jobs.operation SET generation=generation+1,lease_until=NULL
-       WHERE status IN ('queued','running','acceptance_unknown')
-   `)
-      await conn.query('COMMIT')
-    }
-    await conn.query(`
+// Commit quarantine independently. An interrupted upgrade must leave
+// the copy paused, fenced and without its former credentials.
+async function quarantine(conn: Client, { mode, epoch, policy }: Target) {
+  // Check the archived binding before rotating credentials or pausing the copy.
+  const compatible = await conn.query(
+    "SELECT FROM app.installation i WHERE coalesce(to_jsonb(i)->>'service_mode','selfhost')=$1",
+    [mode],
+  )
+  if (compatible.rowCount !== 1) throw new Error('Installation mode mismatch')
+  await conn.query('BEGIN')
+  const rotated = await conn.query<{ operator: string | null }>(
+    `UPDATE app.installation i SET paused=true,epoch=$1,policy=$2 WHERE epoch<>$1
+     RETURNING to_jsonb(i)->>'operator_id' AS operator`,
+    [epoch, policy],
+  )
+  if (rotated.rowCount !== 1) throw new Error('Restore requires a fresh epoch')
+  await conn.query(`
+    DO $restore$ BEGIN
+      IF EXISTS(SELECT FROM pg_attribute WHERE attrelid='app.installation'::regclass
+        AND attname='setup_hash' AND NOT attisdropped) THEN
+        UPDATE app.installation SET setup_hash=NULL,setup_until=NULL,operator_id=NULL;
+      END IF;
+      DELETE FROM auth.session; DELETE FROM auth.verification;
+      IF to_regclass('app.invitation') IS NOT NULL THEN DELETE FROM app.invitation; END IF;
+      IF to_regclass('app.report_release') IS NOT NULL THEN DELETE FROM app.report_release; END IF;
+      IF to_regclass('jobs.keyword_order') IS NOT NULL THEN
+        DELETE FROM jobs.keyword_order WHERE state='quoted';
+        UPDATE jobs.keyword_order SET generation=generation+1,lease_until=NULL
+          WHERE settled_at IS NULL;
+      END IF;
+      IF to_regclass('jobs.market_order') IS NOT NULL THEN
+        DELETE FROM jobs.market_order WHERE state='quoted';
+        UPDATE jobs.market_order SET generation=generation+1,lease_until=NULL
+          WHERE settled_at IS NULL;
+      END IF;
+      IF to_regclass('billing.agent_dispatch') IS NOT NULL THEN
+        -- Fence an in-flight call exactly once. Receipt matching requires dispatch generation + 1.
+        UPDATE jobs.agent_run r SET failure='acceptance_unknown',generation=r.generation+1
+          FROM billing.agent_dispatch d JOIN app.provider_usage u ON u.id=d.ref
+          WHERE r.id=d.run_id AND r.generation=d.generation AND u.cost_cents IS NULL
+            AND r.runner='platform' AND r.state='running' AND r.failure IS NULL;
+      END IF;
+      IF to_regclass('jobs.repository_read') IS NOT NULL THEN
+        UPDATE jobs.repository_read SET revoked_at=floor(extract(epoch FROM clock_timestamp())*1000)
+          WHERE revoked_at IS NULL;
+      END IF;
+      IF to_regclass('billing.agent_direct') IS NOT NULL THEN
+        UPDATE jobs.task_wake k SET state='cancelled',finished_at=floor(extract(epoch FROM clock_timestamp())*1000)
+          FROM billing.agent_direct d WHERE k.id=d.wake_id AND k.state='open' AND d.terms ? 'repositoryCheck';
+      END IF;
+      IF to_regclass('jobs.suggestion_usage') IS NOT NULL THEN DELETE FROM jobs.suggestion_usage; END IF;
+      IF to_regclass('jobs.suggestion') IS NOT NULL THEN DELETE FROM jobs.suggestion; END IF;
+      IF to_regclass('data.daily_report') IS NOT NULL THEN DELETE FROM data.daily_report; END IF;
+      IF to_regclass('data.inspection_history') IS NOT NULL THEN DELETE FROM data.inspection_history; END IF;
+      IF to_regclass('app.google_account') IS NOT NULL THEN
+        DELETE FROM data.google_binding;
+        DELETE FROM app.google_request;
+        DELETE FROM app.google_account;
+      END IF;
+    END $restore$;
+    UPDATE auth.account SET password=NULL,"accessToken"=NULL,"refreshToken"=NULL,"idToken"=NULL;
+    UPDATE app.access_grant SET revoked=true;
+    UPDATE app.membership SET active=false;
+    UPDATE jobs.operation SET generation=generation+1,lease_until=NULL
+      WHERE status IN ('queued','running','acceptance_unknown')
+  `)
+  await conn.query('COMMIT')
+  return rotated.rows[0]?.operator ?? null
+}
+
+async function prepare(conn: Client, { mode, epoch, policy }: Target, options: Options): Promise<Plan> {
+  await conn.query(`
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
     ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
     CREATE SCHEMA IF NOT EXISTS cf_schema;
@@ -112,58 +173,116 @@ export async function migrate(
     GRANT USAGE ON SCHEMA cf_schema TO cf_app, cf_worker;
     GRANT SELECT ON cf_schema.change TO cf_app, cf_worker
   `)
-    const { pending, existing } = await validateHistory(conn, options)
-    if (existing > 0) {
-      const checked = await conn.query<{ paused: boolean; policy: string }>(
-        'SELECT paused,policy FROM app.installation WHERE epoch=$1',
-        [epoch],
-      )
-      const state = checked.rows[0]
-      if (!state) throw new Error('Epoch mismatch')
-      if (options.requireActive && state.paused) throw new Error('Installation paused')
-      if (!state.paused && (pending.length || state.policy !== policy)) {
-        const empty =
-          await conn.query(`SELECT FROM app.installation i WHERE (to_jsonb(i)->>'operator_id') IS NULL
-          AND (to_jsonb(i)->>'setup_hash') IS NULL AND NOT EXISTS(SELECT FROM auth."user")
-          AND NOT EXISTS(SELECT FROM app.workspace) AND NOT EXISTS(SELECT FROM jobs.operation)`)
-        if (state.policy !== policy || empty.rowCount !== 1)
-          throw new Error('Pause the installation before updating')
-      }
+  const { pending, existing } = await validateHistory(conn, options)
+  if (existing) {
+    const checked = await conn.query<{ paused: boolean; policy: string; mode: string | null }>(
+      "SELECT paused,policy,to_jsonb(i)->>'service_mode' AS mode FROM app.installation i WHERE epoch=$1",
+      [epoch],
+    )
+    const state = checked.rows[0]
+    if (!state) throw new Error('Epoch mismatch')
+    if (state.mode !== null && state.mode !== mode) throw new Error('Installation mode mismatch')
+    if (state.paused) {
+      if (options.requireActive) throw new Error('Installation paused')
+    } else if (
+      state.policy !== policy ||
+      (pending.length && (await conn.query(emptyInstallation)).rowCount !== 1)
+    )
+      throw new Error('Pause the installation before updating')
+    return { pending }
+  }
+  if (options.restore || pending.length < compactLevel) return { pending }
+  return bootstrap(conn, pending)
+}
+
+async function bootstrap(conn: Client, pending: Step[]): Promise<Plan> {
+  if (!(await cleanBootstrap(conn, deliveryOptions, queueSchema)))
+    throw new Error('Unexpected nonempty installation')
+  const compact = await readSql(compactFile)
+  if (!verifiedCompact(compact, pending)) throw new MigrationDrift(compactFile)
+  const [schema, grants] = compact.split('-- @installation\n')
+  if (!schema || !grants) throw new MigrationDrift(compactFile)
+  return { pending, compact: { schema: expandCompact(schema, pending.slice(0, compactLevel)), grants } }
+}
+
+async function apply(conn: Client, { mode, epoch, policy }: Target, { pending, compact }: Plan) {
+  if (!pending.length) return
+  if (compact) {
+    await conn.query(compact.schema)
+    await conn.query(createInstallation, [epoch, policy])
+    await conn.query(compact.grants)
+  }
+  for (const { id, name, source } of compact ? pending.slice(compactLevel) : pending) {
+    // The opening balances and holds written by wallet_posting.sql still
+    // have deferred checks. Validate them before market orders alter the
+    // ledger, keeping the entire upgrade in one rollback boundary.
+    if (name === '0049_market_orders.sql') {
+      await conn.query(`
+        SET CONSTRAINTS billing.complete_posting, billing.balanced_posting IMMEDIATE;
+        SET CONSTRAINTS billing.complete_posting, billing.balanced_posting DEFERRED
+      `)
     }
-    const boss = await connectQueue(url, 'migrate', () => console.error('Delivery schema setup failed'))
+    await conn.query(source)
+    if (name === serviceModeMigration && mode !== 'selfhost') {
+      const initialized = await conn.query(
+        `UPDATE app.installation SET service_mode=$1 WHERE epoch=$2
+        AND NOT EXISTS(SELECT FROM app.provider_setting WHERE kind='dataforseo')
+        AND (EXISTS(${emptyInstallation}) OR ($1 IN ('connect-local','connect-cloud') AND EXISTS(
+          SELECT FROM billing.connect_grant g WHERE g.price_version>1 AND 'connect-'||g.side=$1
+          AND g.epoch=app.installation.epoch)))`,
+        [mode, epoch],
+      )
+      if (initialized.rowCount !== 1) throw new Error('Installation mode mismatch')
+    }
+    if (id === 1) await conn.query(createInstallation, [epoch, policy])
+  }
+  // The compact prefix and its remaining steps form one atomic upgrade.
+  await conn.query(
+    'INSERT INTO cf_schema.change(id,digest) SELECT * FROM unnest($1::int[],$2::text[])',
+    [pending.map((step) => step.id), pending.map((step) => step.digest)],
+  )
+}
+
+export async function migrate(url: string, epoch: string, policy: string, options: Options = {}) {
+  const mode = ServiceMode.parse(options.serviceMode ?? 'selfhost')
+  const target = { mode, epoch, policy }
+  const conn = new Client({ connectionString: url })
+  await conn.connect()
+  try {
+    await conn.query("SELECT pg_advisory_lock(hashtext('cf.schema'))")
+    const who = await conn.query<{ ok: boolean }>("SELECT current_user='cf_migrate' AS ok")
+    if (!who.rows[0]?.ok) throw new Error('Use the separate migration role')
+    const priorOperator = options.restore ? await quarantine(conn, target) : null
+    const plan = await prepare(conn, target, options)
+    const boss = await connectQueue(url, 'migrate', (error) =>
+      reportDatabase('migration.queue_failed', error),
+    )
     await boss.stop()
     await conn.query('BEGIN')
-    for (const { id, source, digest } of pending) {
-      // The opening balances and holds written by wallet_posting.sql still
-      // have deferred checks. Validate them before market orders alter the
-      // ledger, keeping the entire upgrade in one rollback boundary.
-      if (files[id - 1] === '0049_market_orders.sql') {
-        await conn.query(`
-          SET CONSTRAINTS billing.complete_posting, billing.balanced_posting IMMEDIATE;
-          SET CONSTRAINTS billing.complete_posting, billing.balanced_posting DEFERRED
-        `)
-      }
-      await conn.query(source)
-      await conn.query('INSERT INTO cf_schema.change VALUES ($1,$2)', [id, digest])
-      if (id === 1)
-        await conn.query('INSERT INTO app.installation(epoch,policy) VALUES ($1,$2)', [epoch, policy])
-    }
+    await apply(conn, target, plan)
     await validateHistory(conn, { ...options, exact: true })
     if (!options.baseline) {
+      const compatible = await conn.query(
+        // The reproducible prefix predates service modes. Only that prefix is
+        // implicitly self-hosted. A missing column on a current database is fatal.
+        files.includes(serviceModeMigration)
+          ? 'SELECT FROM app.installation WHERE epoch=$1 AND service_mode=$2'
+          : "SELECT FROM app.installation WHERE epoch=$1 AND $2::text='selfhost'",
+        [epoch, mode],
+      )
+      if (compatible.rowCount !== 1) throw new Error('Installation mode mismatch')
       await conn.query(
         'UPDATE app.installation SET policy=$2 WHERE epoch=$1 AND paused AND policy<>$2',
         [epoch, policy],
       )
     }
     if (options.restore) {
-      await conn.query('DELETE FROM app.service_check')
+      await conn.query(`
+        DELETE FROM app.service_check;
+        UPDATE app.installation SET recovered_at=NULL,source_backup_at=NULL,verified_at=NULL,backup_at=NULL`)
       await conn.query(
-        'UPDATE app.installation SET recovered_at=NULL,source_backup_at=NULL,verified_at=NULL,backup_at=NULL',
-      )
-      await conn.query(
-        `
-        INSERT INTO app.system_event(at,event,target,actor) VALUES(floor(extract(epoch FROM clock_timestamp())*1000),'restore_paused',$1,$2);
-        `,
+        `INSERT INTO app.system_event(at,event,target,actor)
+         VALUES(floor(extract(epoch FROM clock_timestamp())*1000),'restore_paused',$1,$2)`,
         [epoch, priorOperator],
       )
     }
@@ -172,8 +291,8 @@ export async function migrate(
     await conn.end()
   }
 }
-export async function restore(url: string, policy: string) {
+export async function restore(url: string, policy: string, serviceMode: ServiceMode = 'selfhost') {
   const epoch = randomUUID()
-  await migrate(url, epoch, policy, { restore: true })
+  await migrate(url, epoch, policy, { restore: true, serviceMode })
   return epoch
 }

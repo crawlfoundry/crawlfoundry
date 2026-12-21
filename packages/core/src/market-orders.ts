@@ -1,9 +1,17 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { directStartCents } from '@crawlfoundry/contracts/backlinks'
+import { directPurchaseCents } from '@crawlfoundry/contracts/competitors'
 import { ownerOf } from '@crawlfoundry/contracts/documents'
-import { QuoteMarket, type MarketSelection } from '@crawlfoundry/contracts/market-library'
+import {
+  QuoteMarket,
+  type MarketPlan,
+  type MarketSelection,
+} from '@crawlfoundry/contracts/market-library'
 import { ConfirmMarket, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import { marketKey } from '@crawlfoundry/contracts/domain-profile'
+import type { Blocked } from '@crawlfoundry/contracts/cancellation'
 import {
   admissions,
   domainProfile,
@@ -16,6 +24,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault, workspaceCommand, resolveScope } from './access.ts'
+import { checkQuietPurchase } from './account.ts'
 import { moduleCommand } from './modules.ts'
 import {
   canVary,
@@ -37,6 +46,37 @@ function current(s: Scope, selection: MarketSelection, source?: SupplierSource) 
     c[selection.kind]
     ? c
     : undefined
+}
+// A data provider is set up for this website and kind of purchase.
+export function supplierReady(s: Scope, kind: MarketSelection['kind'], supplier?: SupplierSource) {
+  const c = supplierFor(supplier, s)
+  return (
+    !!c &&
+    c.organizationId === s.org &&
+    c.customerId === s.customer &&
+    c.workspaceId === s.site &&
+    c.validUntil > Date.now() &&
+    !!c[kind]
+  )
+}
+// Why the person cannot buy here. Without a data provider only the operator of
+// the installation can help: it may set it up in place, everyone else asks it.
+export async function blockedState(
+  tx: Tx,
+  s: Scope,
+  canManage: boolean,
+  ready: boolean,
+): Promise<Blocked | null> {
+  if (!ready) {
+    const { operator } = await settings.providerContact(tx, s)
+    return {
+      reason: 'provider',
+      canSetUp: operator,
+      contact: operator ? null : await settings.blockedContact(tx, s, 'provider'),
+    }
+  }
+  if (canManage) return null
+  return { reason: 'rights', canSetUp: false, contact: await settings.blockedContact(tx, s, 'rights') }
 }
 export async function purchasing(
   tx: Tx,
@@ -77,6 +117,12 @@ export async function storedMonths(
   const market = type === 'linkHistory' ? 'global' : marketKey(input.selection.market)
   return domainProfile.months(tx, s, input.selection.domain, type, market, config.simulated)
 }
+// Compare the entire normalized plan, including the exact USD ceiling, FX rate,
+// supplier account, simulation mode and daily limit. This never grants consent.
+function previewId(s: Scope, plan: MarketPlan) {
+  return digest(JSON.stringify([s.site, s.org, s.customer, s.binding, s.stamp, plan]))
+}
+
 // The binding maximum and rows of one module as a fresh quote would state them,
 // without creating an offer. Undefined when nothing can be bought.
 export function previewMarket(
@@ -95,10 +141,36 @@ export function previewMarket(
   const rows = request.rows === undefined || !canVary(config) ? undefined : Math.min(request.rows, limit)
   try {
     const plan = terms({ ...request, rows }, config, day, stored)
-    return { rows: plan.rows, maximumCents: plan.maximumCents, direct: !!config.dataforseo }
+    return {
+      rows: plan.rows,
+      maximumCents: plan.maximumCents,
+      direct: !!config.dataforseo,
+      previewId: previewId(s, plan),
+    }
   } catch {
     return undefined
   }
+}
+export function marketOffer(s: Scope, plan: MarketPlan, offer: MarketQuote, preview?: string) {
+  if (!offer.maximumCents) return offer
+  // Only attest the plan if the database returned that exact paid offer.
+  if (
+    offer.kind !== plan.selection.kind ||
+    offer.domain !== plan.selection.domain ||
+    !isDeepStrictEqual(offer.report, plan.report) ||
+    offer.host !== plan.host ||
+    offer.simulated !== plan.simulated ||
+    offer.priceVersion !== plan.priceVersion ||
+    offer.maximumCents !== plan.maximumCents ||
+    offer.rows !== plan.rows ||
+    (offer.pricing && !isDeepStrictEqual(offer.pricing, plan.pricing))
+  )
+    throw new Fault('conflict')
+  return MarketQuote.parse({
+    ...offer,
+    ...(plan.pricing && { pricing: plan.pricing }),
+    ...(preview && { matchesPreview: preview === previewId(s, plan) }),
+  })
 }
 export function quoteMarket(
   db: Database,
@@ -117,9 +189,7 @@ export function quoteMarket(
     const offer = await orders.offer(tx, s, plan)
     if (offer === 'quotes_open') throw new Fault('quotes_open')
     if (!offer) throw new Fault('limit_reached')
-    return plan.pricing && offer.maximumCents
-      ? MarketQuote.parse({ ...offer, pricing: plan.pricing })
-      : offer
+    return marketOffer(s, plan, offer, request.previewId)
   })
 }
 export async function buyMarket(
@@ -128,6 +198,7 @@ export async function buyMarket(
   site: WorkspaceId,
   input: ConfirmMarket,
   supplier?: SupplierSource,
+  quietCents?: number,
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const consent = ConfirmMarket.parse(input)
@@ -137,6 +208,13 @@ export async function buyMarket(
     if (!prior) throw new Fault('conflict')
     if (prior.denied) return null
     const { plan } = prior
+    if (!prior.replay && quietCents !== undefined)
+      await checkQuietPurchase(
+        tx,
+        quietCents,
+        plan.maximumCents,
+        Math.min(directStartCents, directPurchaseCents),
+      )
     if (!prior.replay) await admissions.lockResources(tx, s, Date.now)
     await modules.lock(tx, s, ownerOf[plan.selection.kind])
     const scope = await resolveScope(tx, site, 'start')

@@ -267,43 +267,52 @@ export function serpPhrases(rows: readonly { type: string; items?: unknown }[], 
   return out
 }
 
-export function readResults(
-  result: unknown,
-  target: Target,
-  depth: number,
-  domain?: string | null,
-): Observation {
-  const group = search.safeParse(result)
-  if (!group.success) return { state: 'failed' }
-  const data = group.data
-  if (
-    normalize(data.keyword) !== normalize(target.phrase) ||
-    data.language_code !== target.language ||
-    // A local search resolves the named place to its own location code.
-    (target.locationName === undefined && data.location_code !== target.locationCode) ||
-    (data.device !== undefined && data.device !== target.device)
-  )
-    return { state: 'failed' }
+// Keep the rejection local to the adapter. Never include a URL, phrase,
+// provider message or untrusted value in a diagnostic or a receipt.
+const reject = (code: string, count = 0, state: 'failed' | 'partial' = 'partial') =>
+  ({ code, count, state }) as const
+
+function readOrganic(data: z.infer<typeof search>, depth: number) {
   const rows = data.items ?? []
-  if (rows.length !== data.items_count) return { state: 'partial' }
-  if (!rows.length) return { state: 'empty' }
+  if (rows.length !== data.items_count) return reject('item_count', rows.length)
+  if (!rows.length) return { state: 'empty' } as const
   const results = []
   const verified = []
   let reduced = false
   let lastPage = 0
   for (const row of rows) {
     const parsed = entry.safeParse(row)
-    if (!parsed.success) return { state: 'partial' }
+    if (!parsed.success) return reject('item_shape', verified.length)
     const item = parsed.data
     if (data.pages_count !== undefined) {
       if (!item.page || item.page < lastPage || item.page > lastPage + 1 || item.page > data.pages_count)
-        return { state: 'partial' }
+        return reject('page_sequence', verified.length)
       lastPage = item.page
     }
     verified.push(item)
     if (item.type !== 'organic') continue
+    if (item.rank_group !== results.length + 1) return reject('rank_sequence', results.length)
     const page = publicUrl(item.url, item.domain)
-    if (!page || item.rank_group !== results.length + 1) return { state: 'partial' }
+    if (!page) {
+      // Only a contiguous, verified prefix counts. Never renumber later hits,
+      // infer the end of the list, or publish features from an incomplete page.
+      if (
+        data.pages_count &&
+        data.pages_count <= depth / 10 &&
+        results.length > 0 &&
+        results.length < depth
+      ) {
+        const prefix = Results.safeParse({ depth: results.length, results })
+        if (prefix.success)
+          return {
+            state: 'partial',
+            serp: prefix.data,
+            observedAt: data.datetime,
+            urlsReduced: true,
+          } satisfies Observation
+      }
+      return reject('result_url', results.length)
+    }
     reduced ||= page.reduced
     // Keep absolute positions even when a non-organic feature precedes them.
     // Never project untrusted snippets, titles or provider tracking links.
@@ -315,6 +324,29 @@ export function readResults(
       title: item.rank_group <= titled ? line(item.title, 200) : null,
     })
   }
+  return { results, verified, reduced, lastPage }
+}
+
+export function readResults(result: unknown, target: Target, depth: number, domain?: string | null) {
+  const group = search.safeParse(result)
+  if (!group.success)
+    return reject(
+      group.error.issues[0]?.path[0] === 'spell' ? 'corrected_query' : 'invalid_response',
+      0,
+      'failed',
+    )
+  const data = group.data
+  if (
+    normalize(data.keyword) !== normalize(target.phrase) ||
+    data.language_code !== target.language ||
+    // A local search resolves the named place to its own location code.
+    (target.locationName === undefined && data.location_code !== target.locationCode) ||
+    (data.device !== undefined && data.device !== target.device)
+  )
+    return reject('target_mismatch', 0, 'failed')
+  const organic = readOrganic(data, depth)
+  if ('state' in organic) return organic
+  const { results, verified, reduced, lastPage } = organic
   // Page limits cap the charge. Features can leave fewer organic rows on a
   // fully delivered page. Never convert a gap or an unverified short list
   // into a negative ranking at the purchased depth.
@@ -332,7 +364,7 @@ export function readResults(
     (short && !data.pages_count) ||
     (data.pages_count !== undefined && (lastPage !== data.pages_count || lastPage > depth / 10))
   )
-    return { state: 'partial' }
+    return reject('page_coverage', results.length)
   const features = readFeatures(verified, data.item_types, domain)
   const questions = serpPhrases(verified, 'people_also_ask')
   const related = serpPhrases(verified, 'related_searches')
@@ -350,11 +382,11 @@ export function readResults(
     ...(Object.keys(hosts).length && { hosts }),
     ...(page.length && { page }),
   })
-  if (!value.success) return { state: 'partial' }
+  if (!value.success) return reject('result_shape', results.length)
   return {
     state: short && !ended ? 'partial' : 'complete',
     serp: value.data,
     observedAt: data.datetime,
     ...(reduced ? { urlsReduced: true } : {}),
-  }
+  } satisfies Observation
 }

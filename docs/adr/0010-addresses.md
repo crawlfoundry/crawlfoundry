@@ -24,18 +24,18 @@ The app uses hash addresses such as `#/audit?site=<uuid>&report=<uuid>&ansicht=l
 
 ### Consequences
 
-* Migrations add slugs, slug history and counters additively with backfill before uniqueness constraints. Contracts expose slugs and numbers. APIs and MCP stay on UUIDs and the existing access helpers, so tenant isolation does not change.
-* Budget: route matching plus slug and number resolution under 1 ms per navigation (measured 3.9 µs with 77 routes, 500 organizations and 40 workspaces each), zero extra requests between views, a deep link costs the same requests as `/` plus the area chunk. The shell is sent with `no-cache` and an ETag. Hashed assets are sent with `public, max-age=31536000, immutable` and compression.
-* Tests before the change: complete cross-tenant HTTP coverage including `crawls`, `crawl`, `sample`, `balance` and `report-schedules`, a header contract and a permanent cross-tenant matrix. With the change: identical answers for unknown and foreign slugs, redirects only for authorized callers, no slug reuse, transfers, return paths (`//host`, `/\host`, `javascript:`, double encoding), public links, hash translation without tokens in path or query and JSON for `/api/*`.
-* A guard test compares the route table in `paths.ts` with the scheme and fails on hand-built `#/` or `/o/` strings outside the address module and on UUID path segments in visible addresses.
+- Migrations add slugs, slug history and counters additively with backfill before uniqueness constraints. Contracts expose slugs and numbers. APIs and MCP stay on UUIDs and the existing access helpers, so tenant isolation does not change.
+- Budget: route matching plus slug and number resolution under 1 ms per navigation (measured 3.9 µs with 77 routes, 500 organizations and 40 workspaces each), zero extra requests between views, a deep link costs the same requests as `/` plus the area chunk. The shell is sent with `no-cache` and an ETag. Hashed assets are sent with `public, max-age=31536000, immutable` and compression.
+- Tests before the change: complete cross-tenant HTTP coverage including `crawls`, `crawl`, `sample`, `balance` and `report-schedules`, a header contract and a permanent cross-tenant matrix. With the change: identical answers for unknown and foreign slugs, redirects only for authorized callers, no slug reuse, transfers, return paths (`//host`, `/\host`, `javascript:`, double encoding), public links, hash translation without tokens in path or query and JSON for `/api/*`.
+- A guard test compares the route table in `paths.ts` with the scheme and fails on hand-built `#/` or `/o/` strings outside the address module and on UUID path segments in visible addresses.
 
 ### Implementation notes (2026-12-17)
 
-* `address_slugs.sql` adds the slugs, `app.slug_history`, `app.address_counter` and number columns for runs, jobs, schedules, work packages and documents. Triggers assign them, so no writer changes. `public_report_links.sql` adds `app.public_report_link`.
-* A page inside a run always uses `~<urlId>`. Path-encoded page addresses are left for later.
-* `/tools/<tool>` stays a personal page. Workspace schedules open as `/o/<org>/schedules?site=<workspace>`.
-* `GET /api/v1/resolve` also accepts `operation=<uuid>` so that a job opened from a list gets its number without a list contract change.
-* A public link freezes the report body when it is created. It does not require a customer release.
+- `address_slugs.sql` adds the slugs, `app.slug_history`, `app.address_counter` and number columns for runs, jobs, schedules, work packages and documents. Triggers assign them, so no writer changes. `public_report_links.sql` adds `app.public_report_link`.
+- A page inside a run always uses `~<urlId>`. Path-encoded page addresses are left for later.
+- `/tools/<tool>` stays a personal page. Workspace schedules open as `/o/<org>/schedules?site=<workspace>`.
+- `GET /api/v1/resolve` also accepts `operation=<uuid>` so that a job opened from a list gets its number without a list contract change.
+- A public link freezes the report body when it is created. It does not require a customer release.
 
 ## Deutsch
 
@@ -59,15 +59,15 @@ Die App nutzt Hash-Adressen wie `#/audit?site=<uuid>&report=<uuid>&ansicht=links
 
 ### Folgen
 
-* Migrationen ergänzen Slugs, Slug-Historie und Zähler additiv mit Backfill vor eindeutigen Constraints. Verträge liefern Slugs und Nummern. API und MCP bleiben bei UUIDs und den bestehenden Zugriffshelfern, die Mandantentrennung ändert sich nicht.
-* Budget: Routenabgleich plus Auflösung von Slugs und Nummern unter 1 ms je Navigation (gemessen 3,9 µs mit 77 Routen, 500 Organisationen und je 40 Workspaces), kein zusätzlicher Request zwischen Ansichten, ein Deep Link kostet dieselben Requests wie `/` plus den Chunk des Bereichs. Die Hülle geht mit `no-cache` und ETag hinaus, gehashte Dateien mit `public, max-age=31536000, immutable` und Kompression.
-* Tests vor dem Umbau: vollständige HTTP-Abdeckung für fremden Zugriff einschließlich `crawls`, `crawl`, `sample`, `balance` und `report-schedules`, ein Header-Vertrag und eine dauerhafte Matrix für fremden Zugriff. Mit dem Umbau: gleiche Antworten für unbekannte und fremde Slugs, Weiterleitung nur für Berechtigte, keine Wiederverwendung von Slugs, Übertragungen, Rücksprungpfade (`//host`, `/\host`, `javascript:`, doppelte Kodierung), öffentliche Links, Übersetzung der Hash-Adressen ohne Token in Pfad oder Query und JSON für `/api/*`.
-* Ein Wächtertest vergleicht die Routentabelle in `paths.ts` mit dem Schema und schlägt bei handgebauten `#/`- oder `/o/`-Zeichenketten außerhalb des Adressbausteins sowie bei UUID-Segmenten in sichtbaren Adressen fehl.
+- Migrationen ergänzen Slugs, Slug-Historie und Zähler additiv mit Backfill vor eindeutigen Constraints. Verträge liefern Slugs und Nummern. API und MCP bleiben bei UUIDs und den bestehenden Zugriffshelfern, die Mandantentrennung ändert sich nicht.
+- Budget: Routenabgleich plus Auflösung von Slugs und Nummern unter 1 ms je Navigation (gemessen 3,9 µs mit 77 Routen, 500 Organisationen und je 40 Workspaces), kein zusätzlicher Request zwischen Ansichten, ein Deep Link kostet dieselben Requests wie `/` plus den Chunk des Bereichs. Die Hülle geht mit `no-cache` und ETag hinaus, gehashte Dateien mit `public, max-age=31536000, immutable` und Kompression.
+- Tests vor dem Umbau: vollständige HTTP-Abdeckung für fremden Zugriff einschließlich `crawls`, `crawl`, `sample`, `balance` und `report-schedules`, ein Header-Vertrag und eine dauerhafte Matrix für fremden Zugriff. Mit dem Umbau: gleiche Antworten für unbekannte und fremde Slugs, Weiterleitung nur für Berechtigte, keine Wiederverwendung von Slugs, Übertragungen, Rücksprungpfade (`//host`, `/\host`, `javascript:`, doppelte Kodierung), öffentliche Links, Übersetzung der Hash-Adressen ohne Token in Pfad oder Query und JSON für `/api/*`.
+- Ein Wächtertest vergleicht die Routentabelle in `paths.ts` mit dem Schema und schlägt bei handgebauten `#/`- oder `/o/`-Zeichenketten außerhalb des Adressbausteins sowie bei UUID-Segmenten in sichtbaren Adressen fehl.
 
 ### Umsetzungshinweise (17.12.2026)
 
-* `address_slugs.sql` ergänzt die Slugs, `app.slug_history`, `app.address_counter` und Nummernspalten für Läufe, Aufträge, Zeitpläne, Arbeitspakete und Dokumente. Trigger vergeben sie, kein Schreiber ändert sich. `public_report_links.sql` ergänzt `app.public_report_link`.
-* Eine Seite innerhalb eines Laufs nutzt immer `~<urlId>`. Seitenadressen aus dem kodierten Pfad folgen später.
-* `/tools/<werkzeug>` bleibt eine persönliche Seite. Zeitpläne eines Workspace öffnen als `/o/<org>/schedules?site=<workspace>`.
-* `GET /api/v1/resolve` nimmt zusätzlich `operation=<uuid>`, damit ein aus einer Liste geöffneter Auftrag seine Nummer ohne Änderung des Listenvertrags erhält.
-* Ein öffentlicher Link friert den Berichtsinhalt beim Erzeugen ein. Eine Kundenfreigabe ist nicht nötig.
+- `address_slugs.sql` ergänzt die Slugs, `app.slug_history`, `app.address_counter` und Nummernspalten für Läufe, Aufträge, Zeitpläne, Arbeitspakete und Dokumente. Trigger vergeben sie, kein Schreiber ändert sich. `public_report_links.sql` ergänzt `app.public_report_link`.
+- Eine Seite innerhalb eines Laufs nutzt immer `~<urlId>`. Seitenadressen aus dem kodierten Pfad folgen später.
+- `/tools/<werkzeug>` bleibt eine persönliche Seite. Zeitpläne eines Workspace öffnen als `/o/<org>/schedules?site=<workspace>`.
+- `GET /api/v1/resolve` nimmt zusätzlich `operation=<uuid>`, damit ein aus einer Liste geöffneter Auftrag seine Nummer ohne Änderung des Listenvertrags erhält.
+- Ein öffentlicher Link friert den Berichtsinhalt beim Erzeugen ein. Eine Kundenfreigabe ist nicht nötig.

@@ -187,6 +187,23 @@ export function fieldChecks(nodes: ProfileNode[], incomplete: boolean): FieldChe
         hints.add('BreadcrumbList.name')
     }
   }
+  function inspectProduct(data: Item, hints: Set<FieldHint>) {
+    let limited = false
+    const offers = list(data.offers)
+    if (!offers.length && !exists(data.review) && !exists(data.aggregateRating))
+      hints.add('Product.offers')
+    for (const offer of offers) {
+      try {
+        inspectOffer(offer, hints)
+      } catch (error) {
+        if (error !== deferred) throw error
+        limited = true
+        if (remaining < 0) break
+      }
+    }
+    return limited
+  }
+
   for (const entity of new Set(index.values())) {
     const { data, classes, certain } = entity
     root = data
@@ -198,21 +215,9 @@ export function fieldChecks(nodes: ProfileNode[], incomplete: boolean): FieldChe
         if (incomplete || !certain || (entity.named && !described(data))) throw deferred
         if (profile !== 'BreadcrumbList' && !named(data.name)) hints.add(`${profile}.name`)
         switch (profile) {
-          case 'Product': {
-            const offers = list(data.offers)
-            if (!offers.length && !exists(data.review) && !exists(data.aggregateRating))
-              hints.add('Product.offers')
-            for (const offer of offers) {
-              try {
-                inspectOffer(offer, hints)
-              } catch (error) {
-                if (error !== deferred) throw error
-                limited = true
-                if (remaining < 0) break
-              }
-            }
+          case 'Product':
+            limited = inspectProduct(data, hints)
             break
-          }
           case 'BreadcrumbList':
             inspectTrail(data.itemListElement, hints)
             break

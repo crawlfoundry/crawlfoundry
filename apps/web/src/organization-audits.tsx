@@ -22,15 +22,7 @@ export function OrganizationAudits({ page }: { page: OrganizationPage }) {
     gcTime: 0,
     retry: false,
   })
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   const rows = (query.data?.rows ?? []).filter((row) => row.latest)
   if (!rows.length) return null
   const open = (row: Row) => {

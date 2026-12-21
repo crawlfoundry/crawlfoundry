@@ -205,6 +205,6 @@ await test('a chosen period loads its Google report once, a query trend only on 
     await owner.call('sources/disconnect', { feature: 'googleSearch', id: connected.state.source.id }),
   )
   await dialog.waitFor({ state: 'hidden' })
-  await visible('Beispieldaten · alpenrad.de')
+  await visible('Noch keine Suchdaten')
   p.clean()
 })

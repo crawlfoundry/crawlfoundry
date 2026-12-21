@@ -17,7 +17,7 @@ const observation = z.strictObject({
   urlsReduced: z.literal(true).optional(),
 })
 const results = z.array(observation).min(1).max(100)
-const proof = z.strictObject({
+export const proof = z.strictObject({
   costUsd: ticket.shape.costUsd.nullable(),
   costCents: z.int().nonnegative().nullable(),
   tickets: z.array(ticket).max(100),
@@ -59,7 +59,11 @@ function costs(plan: OrderPlan, { costUsd, items }: KeywordDataBatch) {
   })
 }
 
-function observations(claim: keywordWork.Claim, sentAt: number, items: KeywordDataOutcome[]) {
+export function observations(
+  claim: Pick<keywordWork.Claim, 'domain' | 'plan'>,
+  sentAt: number,
+  items: KeywordDataOutcome[],
+) {
   const {
     domain,
     plan: { quote },

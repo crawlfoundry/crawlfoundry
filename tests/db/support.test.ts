@@ -84,7 +84,11 @@ await test('a problem report reaches the operator outbox, scoped and limited per
   // Ten reports per person and hour, then the limit. Another person is unaffected.
   for (let i = 1; i < supportLimit; i++)
     assert.deepEqual(await reportProblem(t.app, reader, report, options), { ok: true })
-  await assert.rejects(reportProblem(t.app, reader, report, options), { code: 'limit_reached' })
+  // The next slots open at the full hour, 30 minutes after 09:30.
+  await assert.rejects(reportProblem(t.app, reader, report, options), {
+    code: 'rate_limited',
+    details: { retryAfter: 1800 },
+  })
   assert.deepEqual(await reportProblem(t.app, owner, report, options), { ok: true })
   const later = { ...options, now: () => Date.UTC(2026, 11, 19, 10, 1) }
   assert.deepEqual(await reportProblem(t.app, reader, report, later), { ok: true })
@@ -106,9 +110,16 @@ await test('without a support address reports go to the operator, and only a per
   // No operator and no mail server: off.
   assert.deepEqual(await supportStatus(t.app, reader), { available: false })
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  // An operator alone is not enough while no mail server is configured.
-  assert.deepEqual(await supportStatus(t.app, reader), { available: false })
-  assert.deepEqual(await supportStatus(t.app, reader, recipient), { available: false })
+  // Without a mail server the person writes from their own mail program to the
+  // support address or the operator.
+  const operatorEmail = (
+    await t.admin.query<{ email: string }>('SELECT email FROM auth."user" WHERE id=$1', [owner.subject])
+  ).rows[0]?.email
+  assert.deepEqual(await supportStatus(t.app, reader), { available: false, contact: operatorEmail })
+  assert.deepEqual(await supportStatus(t.app, reader, recipient), {
+    available: false,
+    contact: recipient,
+  })
   const saved = await saveMailSettings(t.app, owner, mailKey(randomBytes(32)), {
     version: 0,
     host: 'smtp.operator.example',

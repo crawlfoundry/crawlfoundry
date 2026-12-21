@@ -12,7 +12,8 @@ import { FindingCards } from './findings.tsx'
 import { PageObservations } from './audit-page-detail.tsx'
 import { Inventory, inventoryLens } from './audit-pages.tsx'
 import { AffectedUrls } from './audit-affected.tsx'
-import { IssueFacts, IssueIndex, IssueExplanation, RuleHeading, auditRule } from './audit-issues.tsx'
+import { IssueFacts, IssueIndex, IssueExplanation, RuleHeading } from './audit-issues.tsx'
+import { auditRule } from './audit-rule.ts'
 
 export function AuditExplorer({ large = false }: { large?: boolean }) {
   const { search, site, t } = usePage()
@@ -58,15 +59,7 @@ function PageEvidence({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
   })
   const expired = useExpired(query.data?.run.expiresAt ?? Infinity)
   if (expired) return <Expired />
-  if (query.isError)
-    return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
-    )
+  if (query.isError) return <LoadProblem query={query} />
   if (!query.data) return <Loading label={t('loading')} />
   return <PageObservations page={query.data.page} run={query.data.run} />
 }
@@ -139,12 +132,7 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
       {!rule && !cursor ? (
         <IssueIndex report={auditId} />
       ) : query.isError ? (
-        <LoadProblem
-          error={query.error}
-          retry={() => {
-            query.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={query} />
       ) : !result ? (
         <Loading label={t('loading')} />
       ) : (

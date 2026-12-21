@@ -333,6 +333,10 @@ export const RunSnapshot = AuditSummary.pick({
   coverage: true,
   interrupted: true,
   extent: true,
+  // The run history reads the same capture projection as a single run
+  // (captureInfo), so rendering and the desktop comparison come along.
+  render: true,
+  device: true,
 }).extend({ operationId: OperationId, available: z.boolean(), retention: RunRetention.optional() })
 export type RunSnapshot = z.infer<typeof RunSnapshot>
 export const AuditInsights = z.discriminatedUnion('part', [

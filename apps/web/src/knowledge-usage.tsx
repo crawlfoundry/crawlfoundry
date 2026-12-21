@@ -1,12 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { type DocumentInfo } from '@crawlfoundry/contracts/documents'
 import { Button } from '@crawlfoundry/ui'
-import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { EntriesTable } from './knowledge-entries.tsx'
-import type { Entry } from './knowledge-data.ts'
-import { available, briefing, currentEntry, today } from './knowledge-index.ts'
+import { available, briefing, selectedEntries, today } from './knowledge-index.ts'
 
 function Preview({
   selection,
@@ -20,19 +18,8 @@ function Preview({
   const { client, locale, t, site } = usePage()
   const [message, setMessage] = useState<{ locale: typeof locale; key: 'copied' | 'copyFailed' }>()
   const query = useSiteQuery(
-    ['knowledge-brief', day, selection.map((row) => [row.id, row.version])],
-    async (signal) => {
-      const docs: Entry[] = []
-      for (const row of selection) {
-        signal.throwIfAborted()
-        if (row.workspaceId !== site.workspaceId || !available(row, today()))
-          throw new RequestError('conflict')
-        const doc = await client.document(row.kind, row.id, signal)
-        if (!currentEntry(row, doc, today())) throw new RequestError('conflict')
-        docs.push(doc)
-      }
-      return docs
-    },
+    ['knowledge-brief', site.revision, day, selection.map((row) => [row.id, row.version])],
+    (signal) => selectedEntries(site.workspaceId, selection, client.briefing, signal),
   )
   function copy(text: string) {
     if (!navigator.clipboard || day !== today()) return setMessage({ locale, key: 'copyFailed' })
@@ -77,27 +64,32 @@ function Preview({
 }
 
 export function KnowledgeUsage({
-  rows,
   footer,
   visible,
   day,
   open,
 }: {
-  rows: DocumentInfo[]
   footer: ReactNode
   visible: DocumentInfo[]
   day: string
   open: (id: string) => void
 }) {
   const { t } = usePage()
-  const [ids, set] = useState(new Set<string>())
+  // Keep the version the reader actually selected, including across pages.
+  const [chosen, set] = useState(new Map<string, DocumentInfo>())
   const [preview, show] = useState(false)
-  const selection = rows.filter((row) => ids.has(row.id) && available(row, day))
-  const selected = new Set(selection.map((row) => row.id))
+  const selection = [...chosen.values()].sort(
+    (a, b) =>
+      Number(b.kind === 'profile') - Number(a.kind === 'profile') ||
+      b.updatedAt - a.updatedAt ||
+      a.id.localeCompare(b.id),
+  )
+  const selected = new Set(chosen.keys())
   function toggle(row: DocumentInfo, checked: boolean) {
-    if (checked && available(row, today())) selected.add(row.id)
-    else selected.delete(row.id)
-    set(new Set(selected))
+    const next = new Map(chosen)
+    if (checked && available(row, today())) next.set(row.id, row)
+    else next.delete(row.id)
+    set(next)
   }
   if (preview && selection.length)
     return <Preview selection={selection} day={day} back={() => show(false)} />
@@ -111,7 +103,7 @@ export function KnowledgeUsage({
           </span>
           <div className="feature-row">
             {selection.length > 0 && (
-              <Button variant="ghost" onClick={() => set(new Set())}>
+              <Button variant="ghost" onClick={() => set(new Map())}>
                 {t('knClearSelection')}
               </Button>
             )}

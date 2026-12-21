@@ -96,19 +96,21 @@ export function useReportReadings() {
     : (area.data?.items ?? []).flatMap((item) =>
         item.workspaceId === site.workspaceId && item.area ? [item.area] : [],
       )
-  const readings: Readings = {
-    work: work.isError ? undefined : visibleWork(work.data ?? [], expiredThrough),
-    monitoring: monitoring.reading,
-    googleSearch: googleSearch.reading,
-    keywords: keywords.isError ? undefined : keywords.data,
-    near: near.isError || near.data?.workspaceId !== site.workspaceId ? undefined : near.data,
-    readAt: now,
-    span,
-    visibility: visibility.isError ? undefined : visibility.data,
-    links: links.isSuccess ? (links.data ?? undefined) : undefined,
-    rival: !comparison.isError && rival ? (comparison.data ?? undefined) : undefined,
-    rankDepth: rankDepth.value,
-    local,
+  function availableReadings(): Readings {
+    return {
+      work: work.isError ? undefined : visibleWork(work.data ?? [], expiredThrough),
+      monitoring: monitoring.reading,
+      googleSearch: googleSearch.reading,
+      keywords: keywords.isError ? undefined : keywords.data,
+      near: near.isError || near.data?.workspaceId !== site.workspaceId ? undefined : near.data,
+      readAt: now,
+      span,
+      visibility: visibility.isError ? undefined : visibility.data,
+      links: links.isSuccess ? (links.data ?? undefined) : undefined,
+      rival: !comparison.isError && rival ? (comparison.data ?? undefined) : undefined,
+      rankDepth: rankDepth.value,
+      local,
+    }
   }
   const sources = [
     { query: work, label: t('rpWork') },
@@ -121,7 +123,7 @@ export function useReportReadings() {
     { query: comparison, label: t('competition') },
   ]
   return {
-    readings,
+    readings: availableReadings(),
     hasSnapshot: monitoring.hasSnapshot || googleSearch.hasSnapshot,
     rival,
     options,

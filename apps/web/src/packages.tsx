@@ -1,5 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
-import type { Operation } from '@crawlfoundry/contracts/audit'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import {
   ChangeExample,
   type ActionPackage,
@@ -8,25 +7,15 @@ import {
   type Decision,
   type ProofValue,
 } from '@crawlfoundry/contracts/evidence'
-import { Badge, Button, Dialog, Field, PageHeader, Notice, Panel, Icon } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Field, Notice, Panel, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
-import { displayDate, statusTone, usePage } from './context.ts'
-import { deadline, finding } from './action-data.ts'
-import { ResultPanel } from './feature-state.tsx'
-import { useWorkPackage } from './agent-plans-package.ts'
+import { displayDate, usePage } from './context.ts'
+import { deadline } from './action-data.ts'
 import { discard, useDraftValue, remember } from './draft.ts'
-import {
-  advice,
-  instructions,
-  Measurement,
-  WorkState,
-  tones,
-  useCommand,
-  useExpired,
-} from './evidence.tsx'
+import { advice, instructions, Measurement, tones, useCommand, useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { Progress, Start, useStartState } from './start.tsx'
-import { Assignment, canApply } from './work-assignment.tsx'
+import { canApply } from './work-assignment.tsx'
 import { SearchComparison } from './search-comparison.tsx'
 
 const explanation = {
@@ -142,7 +131,6 @@ function Example({
         if (check.success && !disabled) onSave(check.data)
       }}
     >
-      <strong>{t('editExample')}</strong>
       <p className="sub">{t('editExampleText')}</p>
       <div className="actions">
         <Field
@@ -166,20 +154,24 @@ function useDraft() {
   const { search, site } = usePage()
   const edit = useDraftValue(site.workspaceId, search.task)
   const [saved, setSaved] = useState<number>()
+  // Once opened, the example stays open until the person folds it again.
+  const [unfolded, unfold] = useState(false)
   const command = useCommand()
   const start = useStartState()
-  return { edit, saved, setSaved, command, start }
+  return { edit, saved, setSaved, command, start, unfolded, unfold }
 }
 function Comparison({
   task,
   draft,
+  head,
 }: {
   task: Exclude<ActionPackage, { kind: 'search' }>
   draft: ReturnType<typeof useDraft>
+  head: ReactNode
 }) {
   const { t, site, data, client, openSite } = usePage()
   const [decline, setDecline] = useState(false)
-  const { saved, setSaved, command, edit } = draft
+  const { saved, setSaved, command, edit, unfolded, unfold } = draft
   const { before, after, packageId, workspaceId } = task
   const expired = useExpired(Math.min(before.expiresAt, after?.expiresAt ?? Infinity))
   const state = expired ? 'expired' : task.state
@@ -228,57 +220,9 @@ function Comparison({
         setDecline(false)
       },
     )
-  return (
-    <div className="stack">
-      {latest && <Progress job={latest} />}
-      {state !== 'expired' && <Assignment key={task.revision} task={task} />}
-      <Panel
-        title={
-          current && !expired
-            ? (state === 'fixed' ? t('historyIssue') + ' · ' : '') + t(current.rule)
-            : t('techData')
-        }
-        tools={<WorkState state={state} />}
-      >
-        {current && !expired && (
-          <div className="stack compact proof-body">
-            <bdi className="url-path">
-              {current.domain}
-              {current.path}
-            </bdi>
-            {state !== 'fixed' && state !== 'declined' && (
-              <>
-                <p>{t(advice(current.rule))}</p>
-                {current.rule === 'http_error' && current.from && (
-                  <p className="sub">{t('verifyLink')}</p>
-                )}
-                <CopyAdvice item={current} />
-              </>
-            )}
-          </div>
-        )}
-        {editable && (
-          <Example
-            value={edit?.value ?? ''}
-            setValue={(input) => {
-              command.dismiss()
-              track(input)
-              setSaved(undefined)
-            }}
-            field={field}
-            disabled={command.busy}
-            onSave={(input) =>
-              command.run(
-                async () => {
-                  const result = await client.edit(input)
-                  if (edit) discard(edit)
-                  return result
-                },
-                (result) => setSaved(result.revision),
-              )
-            }
-          />
-        )}
+  function saveStatus() {
+    return (
+      <>
         {dirty && canChange && !command.busy && (
           <p role="status" className="retention">
             {t('unsavedSample')}
@@ -289,69 +233,160 @@ function Comparison({
             {t(state === 'open' ? 'savedExample' : 'savedAgain')}
           </p>
         )}
-        <div className="task-next">
-          <div role="status" className="actions">
-            <span className={'tile ' + tones[state]}>
-              <Icon name={state === 'fixed' ? 'done' : 'audit'} />
-            </span>
-            <p>
-              {t(
-                state === 'fixed' && field
-                  ? field === 'title'
-                    ? 'updatedTitle'
-                    : 'updatedDescription'
-                  : explanation[state],
-              )}
-            </p>
+      </>
+    )
+  }
+
+  function comparisonDetails() {
+    return (
+      <>
+        {state !== 'expired' && (
+          <div className={after ? 'proof-pair' : 'stack'}>
+            <Proof item={before} before />
+            {after && <Proof item={after} />}
           </div>
-          {canChange && task.requiresNewBaseline && (
-            <Notice
-              tone="amber"
-              title={t('auNewBaseline')}
-              description={t('auNewBaselineNote')}
-              action={
-                <div className="actions">
-                  {state === 'open' && (
-                    <Button disabled={command.busy} onClick={() => setDecline(true)}>
-                      {t('decline')}
-                    </Button>
-                  )}
-                  <Button icon="audit" onClick={() => openSite(site, '/audit')}>
-                    {t('audit')}
-                  </Button>
-                </div>
-              }
-            />
-          )}
-          {canChange && !task.requiresNewBaseline && baseline && (
-            <div className="actions">
-              {state === 'open' ? (
-                <>
-                  <Button disabled={command.busy || dirty} onClick={() => setDecline(true)}>
+        )}
+        {decline && canChange && state === 'open' && (
+          <Dialog
+            title={t('declineTitle')}
+            closeLabel={t('close')}
+            close={() => {
+              if (!command.busy) setDecline(false)
+            }}
+          >
+            <div className="stack">
+              <p>{t('declineExplain')}</p>
+              {command.error !== undefined && (
+                <Notice tone="red" alert title={t(errorLabel(command.error))} />
+              )}
+              <div className="actions end">
+                <Button disabled={command.busy} onClick={() => setDecline(false)}>
+                  {t('cancel')}
+                </Button>
+                <Button disabled={command.busy} onClick={() => decide('declined')}>
+                  {t('decline')}
+                </Button>
+              </div>
+            </div>
+          </Dialog>
+        )}
+      </>
+    )
+  }
+
+  function nextStep() {
+    return (
+      <div className="task-next">
+        <div role="status" className="actions">
+          <span className={'tile ' + tones[state]}>
+            <Icon name={state === 'fixed' ? 'done' : 'audit'} />
+          </span>
+          <p>
+            {t(
+              state === 'fixed' && field
+                ? field === 'title'
+                  ? 'updatedTitle'
+                  : 'updatedDescription'
+                : explanation[state],
+            )}
+          </p>
+        </div>
+        {canChange && task.requiresNewBaseline && (
+          <Notice
+            tone="amber"
+            title={t('auNewBaseline')}
+            description={t('auNewBaselineNote')}
+            action={
+              <div className="actions">
+                {state === 'open' && (
+                  <Button disabled={command.busy} onClick={() => setDecline(true)}>
                     {t('decline')}
                   </Button>
-                  {canApply(task) && (
-                    <Button
-                      disabled={command.busy || dirty}
-                      variant="primary"
-                      icon="check"
-                      onClick={() => decide('applied')}
-                    >
-                      {t('manual')}
-                    </Button>
-                  )}
-                </>
-              ) : (
-                <Start
-                  state={draft.start}
-                  disabled={command.busy || dirty}
-                  recheck={{ packageId, baseline }}
-                />
-              )}
-            </div>
-          )}
-          {!site.canStart && <Badge icon="shield">{t('readOnly')}</Badge>}
-        </div>
+                )}
+                <Button icon="audit" onClick={() => openSite(site, '/audit')}>
+                  {t('audit')}
+                </Button>
+              </div>
+            }
+          />
+        )}
+        {canChange && !task.requiresNewBaseline && baseline && (
+          <div className="actions">
+            {state === 'open' ? (
+              <>
+                <Button disabled={command.busy || dirty} onClick={() => setDecline(true)}>
+                  {t('decline')}
+                </Button>
+                {canApply(task) && (
+                  <Button
+                    disabled={command.busy || dirty}
+                    variant="primary"
+                    icon="check"
+                    onClick={() => decide('applied')}
+                  >
+                    {t('manual')}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Start
+                state={draft.start}
+                disabled={command.busy || dirty}
+                recheck={{ packageId, baseline }}
+              />
+            )}
+          </div>
+        )}
+        {!site.canStart && <Badge icon="shield">{t('readOnly')}</Badge>}
+      </div>
+    )
+  }
+
+  return (
+    <div className="stack">
+      {latest && <Progress job={latest} />}
+      {/* One card: the task page's title and summary, then the advice and the actions. */}
+      <Panel className="ac-work-card">
+        <div className="proof-body">{head}</div>
+        {current && !expired && state !== 'fixed' && state !== 'declined' && (
+          <div className="stack compact proof-body">
+            <p>{t(advice(current.rule))}</p>
+            {current.rule === 'http_error' && current.from && <p className="sub">{t('verifyLink')}</p>}
+            <CopyAdvice item={current} />
+          </div>
+        )}
+        {editable && (
+          // Example data exists only in the local demo, so the editor stays folded.
+          <details
+            className="sample-details"
+            open={dirty || unfolded}
+            onToggle={(event) => unfold(event.currentTarget.open)}
+          >
+            <summary>{t('editExample')}</summary>
+            <Example
+              value={edit?.value ?? ''}
+              setValue={(input) => {
+                command.dismiss()
+                track(input)
+                setSaved(undefined)
+              }}
+              field={field}
+              disabled={command.busy}
+              onSave={(input) =>
+                command.run(
+                  async () => {
+                    const result = await client.edit(input)
+                    if (edit) discard(edit)
+                    return result
+                  },
+                  (result) => setSaved(result.revision),
+                )
+              }
+            />
+          </details>
+        )}
+        {saveStatus()}
+        {nextStep()}
         {command.error !== undefined && !decline && (
           <Notice
             tone="red"
@@ -361,90 +396,10 @@ function Comparison({
           />
         )}
       </Panel>
-      {state !== 'expired' && (
-        <div className={after ? 'proof-pair' : 'stack'}>
-          <Proof item={before} before />
-          {after && <Proof item={after} />}
-        </div>
-      )}
-      <div className="sub">
-        {t('packageId')} <code>{packageId}</code> · {t('revision')} {task.revision}
-      </div>
-      {decline && canChange && state === 'open' && (
-        <Dialog
-          title={t('declineTitle')}
-          closeLabel={t('close')}
-          close={() => {
-            if (!command.busy) setDecline(false)
-          }}
-        >
-          <div className="stack">
-            <p>{t('declineExplain')}</p>
-            {command.error !== undefined && (
-              <Notice tone="red" alert title={t(errorLabel(command.error))} />
-            )}
-            <div className="actions end">
-              <Button disabled={command.busy} onClick={() => setDecline(false)}>
-                {t('cancel')}
-              </Button>
-              <Button disabled={command.busy} onClick={() => decide('declined')}>
-                {t('decline')}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
+      {comparisonDetails()}
     </div>
   )
 }
-export function TaskCard({ task, run }: { task: ActionPackage; run?: Operation | undefined }) {
-  const { openSite, site, t, locale, search } = usePage()
-  const current = finding(task)
-  const observation =
-    task.kind === 'search' && task.state !== 'expired' && task.before.state === 'retained'
-      ? task.before.snapshot
-      : null
-  return (
-    <Button
-      className="panel task-card ac-card"
-      onClick={() => openSite(site, '/action', { task: task.packageId, action: search.action })}
-    >
-      <span className="actions">
-        <WorkState state={task.state} />
-        <Icon name="next" />
-      </span>
-      <strong>
-        {current
-          ? t(current.rule)
-          : observation
-            ? t(observation.criterion === 'clicks' ? 'acLostClicks' : 'acLostPosition')
-            : t('singlePackage')}
-      </strong>
-      {current && <bdi className="url-path">{current.path}</bdi>}
-      {observation && (
-        <>
-          <bdi className="url-path">{observation.url}</bdi>
-          {observation.query && <bdi className="url-path">{observation.query}</bdi>}
-        </>
-      )}
-      {task.assignment && task.state !== 'expired' && (
-        <span className="sub">
-          {t('acOwner')} · <bdi>{task.assignment.name ?? t('acReassign')}</bdi>
-          {task.state === 'open' && !task.assignment.approvedAt && <> · {t('acNeedsApproval')}</>}
-        </span>
-      )}
-      {run && (
-        <span>
-          <Badge tone={statusTone[run.status]} icon="clock">
-            {t(run.status)}
-          </Badge>
-        </span>
-      )}
-      <span className="sub">{displayDate(task.createdAt, locale)}</span>
-    </Button>
-  )
-}
-
 function RecheckReport({ task }: { task: ActionPackage }) {
   const { t, site, search, openSite } = usePage()
   const expired = useExpired(deadline(task))
@@ -473,61 +428,17 @@ function RecheckReport({ task }: { task: ActionPackage }) {
   )
 }
 
-export function WorkPage() {
-  const { t, site, openSite, search, go } = usePage()
+// The evidence, fix and recheck of one package. The task page frames it.
+export function WorkEvidence({ task, head }: { task: ActionPackage; head: ReactNode }) {
   const draft = useDraft()
-  const { target, query } = useWorkPackage()
   return (
-    <div className="stack">
-      <div>
-        <Button
-          icon="left"
-          variant="link"
-          onClick={() =>
-            search.job
-              ? openSite(site, '/lauf', { ...search, task: undefined })
-              : search.from === 'activity'
-                ? go('/org/aktivitaet', {
-                    org: site.organizationId,
-                    filter: search.filter,
-                    status: search.status,
-                  })
-                : openSite(site, '/action', {
-                    action: search.action,
-                    position: search.position,
-                    status: search.status,
-                  })
-          }
-        >
-          {t(search.job ? 'run' : search.from === 'activity' ? 'orgActivity' : 'acTitle')}
-        </Button>
-      </div>
-      <PageHeader
-        title={t('singlePackage')}
-        actions={
-          query.data?.kind === 'search' ? undefined : (
-            <Button icon="audit" onClick={() => openSite(site, '/audit')}>
-              {t('goAudit')}
-            </Button>
-          )
-        }
-      />
-      {!target.success ? (
-        <Notice title={t('notAvailable')} description={t('wrongTarget')} />
+    <>
+      {task.kind === 'search' ? (
+        <SearchComparison task={task} />
       ) : (
-        <ResultPanel query={query}>
-          {(task) => (
-            <>
-              {task.kind === 'search' ? (
-                <SearchComparison task={task} />
-              ) : (
-                <Comparison task={task} draft={draft} />
-              )}
-              <RecheckReport task={task} />
-            </>
-          )}
-        </ResultPanel>
+        <Comparison task={task} draft={draft} head={head} />
       )}
-    </div>
+      <RecheckReport task={task} />
+    </>
   )
 }

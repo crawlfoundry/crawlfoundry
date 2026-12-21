@@ -7,6 +7,7 @@ import {
   OrderState,
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
+import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { ConnectProof } from '@crawlfoundry/contracts/connect'
 import type { Database } from './connection.ts'
@@ -95,4 +96,48 @@ export function due(db: Database, rates?: RateCard) {
     )
     return z.array(KeywordDelivery).max(10).parse(r.rows[0]?.items)
   })
+}
+
+// Terminal direct orders have a separate, read-only delivery lease. Never
+// hand this claim to dispatch() or the payment settlement path.
+const Redelivery = Claim.pick({
+  plan: true,
+  generation: true,
+  now: true,
+  targets: true,
+  receipt: true,
+}).extend({
+  sentAt: time,
+  tags: z.array(Subject).min(1).max(100),
+  domain: WebsiteDomain,
+  missing: z.array(KeywordId).max(100),
+  adjusted: z.record(z.uuid(), DecimalAmount),
+})
+export type Redelivery = z.infer<typeof Redelivery>
+
+export function redelivery(db: Database, job: KeywordDelivery, profile: string, rates: RateCard) {
+  const access = sql`${identity(job)},${profile},${JSON.stringify(rates)}::jsonb`
+  return {
+    claim: (review = false) =>
+      db.process(async (tx) => {
+        const r = await tx.execute(sql`SELECT jobs.claim_redelivery(${access},${review}) AS value`)
+        return Redelivery.nullable().parse(r.rows[0]?.value)
+      }),
+    allowed: (generation: number) =>
+      db.process(async (tx) => {
+        const r = await tx.execute(sql`SELECT jobs.redelivery_allowed(${access},${generation}) AS ok`)
+        return r.rows[0]?.ok === true
+      }),
+    save: (generation: number, items: unknown[], proof: unknown[] = []) =>
+      db.process(async (tx) => {
+        const r = await tx.execute(
+          sql`SELECT jobs.save_redelivery(${access},${generation},${JSON.stringify(items)}::jsonb,${JSON.stringify(proof)}::jsonb) AS counts`,
+        )
+        const count = z.int().min(0).max(100)
+        return z
+          .strictObject({ saved: count, partial: count, adjusted: count })
+          .nullable()
+          .parse(r.rows[0]?.counts)
+      }),
+  }
 }

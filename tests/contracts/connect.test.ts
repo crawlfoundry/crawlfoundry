@@ -5,7 +5,12 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
-import { connectTestClient, connectTestCloud } from '@crawlfoundry/core'
+import {
+  connectAction,
+  connectTestClient,
+  connectTestCloud,
+  keywordOrderService,
+} from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
 import { keywordWorker } from '@crawlfoundry/worker/run'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
@@ -15,7 +20,7 @@ import { Detail } from '@crawlfoundry/contracts/keywords'
 import { local, type Local } from '../../tools/local.ts'
 import { login, expectProblem } from '../client.ts'
 import { ok } from '../features.ts'
-import { orderFixture } from '../keyword-orders.ts'
+import { confirmation, orderFixture } from '../keyword-orders.ts'
 
 async function account(site: Local, person = 'owner') {
   const cookie = await login(site, person)
@@ -40,6 +45,7 @@ async function account(site: Local, person = 'owner') {
 // Cut the first TCP connection after the cloud has committed the charge.
 async function interrupt(origin: string) {
   let purchase: MetricsRequest | undefined
+  const relay = { offline: false, loseActivation: true }
   const calls: string[] = []
   const proxy = createServer((req, res) => {
     void (async () => {
@@ -47,6 +53,10 @@ async function interrupt(origin: string) {
       for await (const part of req) body += String(part)
       const { call } = RelayRequest.parse((JSON.parse(body) as { request: unknown }).request)
       calls.push(call.action)
+      if (relay.offline) {
+        res.destroy()
+        return
+      }
       const upstream = await fetch(origin + '/api/v1/connect-test', {
         method: 'POST',
         redirect: 'error',
@@ -54,7 +64,10 @@ async function interrupt(origin: string) {
         body,
       })
       const content = await upstream.text()
-      if (call.action === 'metrics' && upstream.ok && !purchase) {
+      if (call.action === 'redeem' && upstream.ok && relay.loseActivation) {
+        relay.loseActivation = false
+        res.destroy()
+      } else if (call.action === 'metrics' && upstream.ok && !purchase) {
         purchase = call
         res.destroy()
       } else {
@@ -69,6 +82,7 @@ async function interrupt(origin: string) {
   assert.ok(address && typeof address !== 'string')
   return {
     calls,
+    relay,
     purchase: () => purchase,
     origin: 'http://127.0.0.1:' + address.port,
     [Symbol.asyncDispose]: async () => {
@@ -80,7 +94,7 @@ async function interrupt(origin: string) {
   }
 }
 
-await test('two disposable installations approve one test relay, pay only in the cloud and recover a lost response by status', async () => {
+await test('two disposable installations approve one test relay, pay only in the cloud and recover a lost response by status', async (suite) => {
   const purchased: unknown[] = []
   const server = connectTestCloud((input) => {
     purchased.push(input)
@@ -129,13 +143,41 @@ await test('two disposable installations approve one test relay, pay only in the
       409,
     )
     const clone = connectTestClient(cloud.origin, server.publicKey)
-    await assert.rejects(clone.activate(terms))
+    await assert.rejects(clone.activate(terms, site.fixture.org))
     await expectProblem(await (await account(cloud, 'reader'))(approve), 403)
     await expectProblem(await buyer(approve, 'connect', cloud.fixture.foreignOrg), 403)
     assert.deepEqual(await ok(await buyer(approve)), terms)
     await expectProblem(await buyer(approve), 409)
-    assert.deepEqual(await ok(await operator({ ...consent, action: 'activate' })), terms)
-    await expectProblem(await operator({ ...consent, action: 'activate' }), 403)
+    // A changed approval window must not consume the one-time cloud grant.
+    assert.deepEqual(await ok(await operator({ action: 'begin' })), challenge)
+    const calls = links.calls.length
+    await expectProblem(
+      await operator({
+        ...consent,
+        action: 'activate',
+        terms: { ...terms, issuedAt: terms.issuedAt - 1, expiresAt: terms.expiresAt - 1 },
+      }),
+      409,
+    )
+    assert.equal(links.calls.length, calls)
+    const activate = { ...consent, action: 'activate' }
+    await expectProblem(await operator(activate), 503)
+    assert.equal((await status()).enabled, false)
+    const redemption = async () =>
+      (
+        await cash.query<{ redeemed_at: string | null }>(
+          'SELECT redeemed_at FROM billing.connect_grant WHERE id=$1',
+          [terms.id],
+        )
+      ).rows[0]?.redeemed_at
+    const redeemedAt = await redemption()
+    assert.ok(redeemedAt)
+    await assert.rejects(client.activate(terms, site.fixture.foreignOrg))
+    await expectProblem(await operator({ ...activate, terms: { ...terms, dailyLimit: 15 } }), 403)
+    assert.deepEqual(await ok(await operator(activate)), terms)
+    await expectProblem(await operator(activate), 403)
+    assert.equal(await redemption(), redeemedAt)
+    assert.equal(purchased.length, 0)
     assert.equal((await status()).enabled, true)
     const id = terms.id
     const rotate = Consent.parse(await ok(await operator({ action: 'rotate', id, confirmed: true })))
@@ -189,9 +231,9 @@ await test('two disposable installations approve one test relay, pay only in the
         refused.receipt.chargedCents === 0,
     )
     assert.equal(purchased.length, 1)
-    await expectProblem(await buyer({ action: 'dailyLimit', maximumCents: 13 }, 'change'), 429)
+    await expectProblem(await buyer({ action: 'dailyLimit', maximumCents: 13 }, 'change'), 409)
     await ok(await buyer({ action: 'dailyLimit', maximumCents: 14 }, 'change'))
-    await expectProblem(await t.order(await t.offer(await t.add(['Viola']))), 429)
+    await expectProblem(await t.order(await t.offer(await t.add(['Viola']))), 409)
     const cloudEntries = await cash.query<{
       source: string
       kind: string
@@ -271,6 +313,50 @@ await test('two disposable installations approve one test relay, pay only in the
     assert.equal(
       Detail.parse(await ok(await t.user.call('keywords/' + targets[0]?.id))).entry.metrics,
       null,
+    )
+
+    await suite.test(
+      'local revocation blocks a quoted purchase offline and retries without charging',
+      async () => {
+        const peer = connectTestClient(links.origin, server.publicKey)
+        const terms = Consent.parse({ ...peer.challenge(site.fixture.org), dailyLimit: 14 })
+        await ok(await buyer({ action: 'approve', terms, confirmed: true }))
+        const { owner, org, a } = site.fixture
+        const data = await t.user.dashboard()
+        const team = data.directory?.organizations.find((row) => row.organizationId === org)
+        const workspace = data.sites.find((row) => row.workspaceId === a)
+        assert.ok(team && workspace)
+        const admin = { ...owner, expectedAccess: team.accessRevision }
+        const actor = { ...owner, expectedAccess: workspace.accessRevision }
+        await connectAction(site.db, admin, org, peer, { action: 'activate', terms, confirmed: true })
+        const revoke = () =>
+          connectAction(site.db, admin, org, peer, { action: 'revoke', id: peer.id, confirmed: true })
+        const orders = keywordOrderService(site.db, peer.rates)
+        const quote = await orders.quote(actor, a, {
+          kind: 'metrics',
+          depth: null,
+          fresh: false,
+          targets: await t.add(['Iris']),
+        })
+        assert.equal(quote.maximumCents, 14)
+        links.relay.offline = true
+        assert.deepEqual(await revoke(), { revoked: true, cloudConfirmed: false })
+        assert.equal(links.calls.at(-1), 'revoke')
+        assert.equal((await orders.list(actor, a)).enabled, false)
+        await assert.rejects(orders.admit(actor, a, randomUUID(), confirmation(quote)), {
+          code: 'limit_reached',
+        })
+        links.relay.offline = false
+        assert.deepEqual(await peer.send({ action: 'balance' }), { kind: 'balance', availableCents: 86 })
+        assert.deepEqual(await revoke(), { revoked: true, cloudConfirmed: true })
+        await assert.rejects(peer.send({ action: 'balance' }), { code: 'forbidden' })
+        assert.equal(purchased.length, 1)
+        assert.equal(
+          (await cash.query("SELECT FROM billing.ledger_event WHERE source='connect'")).rowCount,
+          2,
+        )
+        assert.equal((await t.db.query('SELECT FROM billing.ledger_event')).rowCount, 0)
+      },
     )
   } finally {
     await cash.end()
@@ -396,9 +482,9 @@ await test('an abandoned paid dispatch returns its hold after 24 hours and canno
       cloud.fixture.org,
     ])
     const buyer = await account(cloud)
-    const terms = Consent.parse({ ...client.challenge(), dailyLimit: 14 })
+    const terms = Consent.parse({ ...client.challenge(cloud.fixture.org), dailyLimit: 14 })
     await ok(await buyer({ action: 'approve', terms, confirmed: true }))
-    await client.activate(terms)
+    await client.activate(terms, cloud.fixture.org)
     const call: MetricsRequest = {
       action: 'metrics',
       phrases: ['Rosen'],

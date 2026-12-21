@@ -5,22 +5,22 @@ import {
   reconcileAutomationCompletions,
 } from '@crawlfoundry/core/worker'
 import { automation, automationQueue, type Database } from '@crawlfoundry/database'
+import { logged, workJobs } from './job.ts'
 
 export async function automationWorker(
   db: Database,
   stop: AbortSignal,
   getRates?: RateLookup,
-  onError: (error: unknown) => void = (err) => console.error(err),
+  onError: (error: unknown) => void = logged('automation.tick_failed'),
 ) {
-  await db.queue.work(
+  await workJobs(
+    db,
     automationQueue,
     { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-    async (jobs) => {
-      for (const job of jobs) {
-        if (stop.aborted) return
-        const delivery = automation.AutomationDelivery.parse(job.data)
-        await processAutomationDelivery(db, delivery, getRates)
-      }
+    async (job) => {
+      if (stop.aborted) return
+      const delivery = automation.AutomationDelivery.parse(job.data)
+      await processAutomationDelivery(db, delivery, getRates)
     },
   )
 

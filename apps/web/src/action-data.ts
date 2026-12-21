@@ -1,6 +1,7 @@
-import { pacificDay, type Window } from '@crawlfoundry/contracts/analytics'
 import type { Operation } from '@crawlfoundry/contracts/audit'
-import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
+import { pacificDay, type Window } from '@crawlfoundry/contracts/analytics'
+import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import type { AgentWork, Requester } from '@crawlfoundry/contracts/agents'
 
 export const lanes = ['review', 'planned', 'working', 'done'] as const
 export type Lane = (typeof lanes)[number]
@@ -29,6 +30,8 @@ export function finding(task: ActionPackage) {
 
 function lane({ task, run }: Item): Lane {
   if (task?.state === 'expired' || task?.state === 'declined') return 'done'
+  // Agent work names its own column. A deferred task stays out of the plan.
+  if (task?.agentWork) return task.agentWork.lane
   if (task?.kind === 'search' && task.state === 'improved') return 'done'
   if (task?.state === 'open' && task.assignment?.approvedAt) return 'working'
   if (run?.status === 'running') return 'working'
@@ -38,39 +41,61 @@ function lane({ task, run }: Item): Lane {
   return task.state === 'waiting' ? 'planned' : 'review'
 }
 
+export function dataLane(task: DataWorkPackage): Lane {
+  if (task.agentWork && task.state !== 'expired' && task.state !== 'declined') return task.agentWork.lane
+  if (task.state === 'expired' || task.state === 'declined' || task.state === 'improved') return 'done'
+  return task.state === 'waiting' ? 'planned' : 'review'
+}
+
 // Dashboard operations arrive newest first. Show each task once, even after several rechecks.
-export function workPlan(tasks: ActionPackage[], operations: Operation[]) {
+export function workPlan(tasks: ActionPackage[], operations: Operation[], now = Date.now()) {
   const groups: Record<Lane, Item[]> = { review: [], planned: [], working: [], done: [] }
   const packages = new Set(tasks.map((task) => task.packageId))
-  function add(item: Item) {
-    groups[lane(item)].push(item)
-  }
   for (const task of tasks) {
+    if ((task.agentWork?.deferredUntil ?? 0) > now) continue
     const run = operations.find(
       (job) => job.packageId === task.packageId && job.workspaceId === task.workspaceId,
     )
-    add(run && run.status !== 'completed' ? { task, run } : { task })
+    const item = run && run.status !== 'completed' ? { task, run } : { task }
+    groups[lane(item)].push(item)
   }
   for (const run of operations) {
-    if (!run.packageId || !packages.has(run.packageId)) add({ run })
+    if (!run.packageId || !packages.has(run.packageId)) groups[lane({ run })].push({ run })
   }
   return groups
 }
 
+// Who asked for the work. Agent work carries it, older packages name their source.
+export function requesterOf(task: ActionPackage | DataWorkPackage): Requester {
+  if (task.agentWork) return task.agentWork.requester
+  if (task.kind === 'search') return { kind: 'source', source: 'search_console' }
+  if (task.kind === 'data')
+    return {
+      kind: 'source',
+      source:
+        task.source === 'ranking'
+          ? 'rankings'
+          : task.source === 'gap'
+            ? 'competitors'
+            : task.source === 'market'
+              ? 'market'
+              : 'backlinks',
+    }
+  return { kind: 'source', source: 'site_audit' }
+}
+
+// Chart events use the same Pacific calendar as the saved Search Console days.
 export function workMilestones(tasks: ActionPackage[], period: Window) {
   const days = new Map<string, { applied: number; rechecked: number }>()
+  const start = Date.parse(period.from)
+  const end = Date.parse(period.to) + 2 * 86400000
   function add(time: number, key: 'applied' | 'rechecked') {
-    if (
-      !Number.isSafeInteger(time) ||
-      time < Date.UTC(1990, 0, 2) ||
-      time > Date.parse(period.to) + 2 * 86400000
-    )
-      return
+    if (!Number.isSafeInteger(time) || time < start || time >= end) return
     const day = pacificDay(time)
     if (day < period.from || day > period.to) return
-    const n = days.get(day) ?? { applied: 0, rechecked: 0 }
-    n[key]++
-    days.set(day, n)
+    const counts = days.get(day) ?? { applied: 0, rechecked: 0 }
+    counts[key]++
+    days.set(day, counts)
   }
   for (const task of tasks) {
     if (task.state === 'expired' || task.before.state !== 'retained' || task.after?.state === 'expired')
@@ -81,31 +106,47 @@ export function workMilestones(tasks: ActionPackage[], period: Window) {
   return days
 }
 
-export function weeklyWork(tasks: ActionPackage[], now: number) {
-  const day = 86400000
-  const monday = Math.floor(now / day) - ((new Date(now).getUTCDay() + 6) % 7)
-  const first = (monday - 21) * day
-  const dates = [0, 1, 2, 3].map((i) => new Date(first + i * 7 * day).toISOString().slice(0, 10))
-  function count(timestamp: (task: ActionPackage) => number | null) {
-    const totals = [0, 0, 0, 0]
-    for (const task of tasks) {
-      const time = timestamp(task)
-      if (time === null || time < first || time > now) continue
-      const i = Math.floor((time - first) / (day * 7))
-      totals[i] = (totals[i] ?? 0) + 1
-    }
-    return totals
-  }
-  return {
-    dates,
-    created: count((task) => task.createdAt),
-    applied: count((task) => (task.decision === 'applied' ? task.decidedAt : null)),
-    declined: count((task) => (task.decision === 'declined' ? task.decidedAt : null)),
-    rechecked: count((task) =>
-      task.state !== 'expired' && task.after?.state === 'retained' ? task.after.checkedAt : null,
-    ),
-    fixed: count((task) =>
-      task.state === 'fixed' && task.after?.state === 'retained' ? task.after.checkedAt : null,
-    ),
-  }
+// Live work per calendar month (UTC) of the last six months: what was marked as
+// done and what a later crawl confirmed.
+export function monthlyWork(tasks: ActionPackage[], now: number) {
+  const current = new Date(now)
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const date = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - 5 + i, 1))
+    return date.toISOString().slice(0, 7)
+  })
+  const month = (time: number | null) =>
+    time === null ? undefined : new Date(time).toISOString().slice(0, 7)
+  return months.map((key) => ({
+    month: key,
+    published: tasks.filter((task) => task.decision === 'applied' && month(task.decidedAt) === key)
+      .length,
+    fixed: tasks.filter(
+      (task) =>
+        task.state === 'fixed' &&
+        task.after?.state === 'retained' &&
+        month(task.after.checkedAt) === key,
+    ).length,
+    open: tasks.filter(
+      (task) =>
+        task.state === 'still_present' &&
+        task.after?.state === 'retained' &&
+        month(task.after.checkedAt) === key,
+    ).length,
+  }))
+}
+
+// Suggested monthly budget of a new agent in EUR cents. Not decided yet, so the
+// person enters it when setting up or adding an agent and the field starts empty.
+export const suggestedBudgetCents: number | null = null
+
+// Joins the agent work of the board into the packages by package ID.
+export function withAgentWork<T extends ActionPackage | DataWorkPackage>(
+  tasks: T[],
+  board: Map<string, AgentWork> | undefined,
+): T[] {
+  if (!board?.size) return tasks
+  return tasks.map((task) => {
+    const work = board.get(task.packageId)
+    return work && !task.agentWork ? { ...task, agentWork: work } : task
+  })
 }

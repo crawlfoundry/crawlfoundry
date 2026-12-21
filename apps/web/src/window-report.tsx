@@ -131,50 +131,48 @@ export function useStoredPeriod(
     !!current?.series && olderData({ failed: !!failure, to: current.series.current.period.to }, source)
   // A page that loads its periods itself only speaks up when something failed.
   const quiet = !!auto
-  const controls = saved.isError ? (
-    <LoadProblem
-      error={saved.error}
-      retry={() => {
-        saved.refetch().catch(() => undefined)
-      }}
-    />
-  ) : quiet ? (
-    error || failure ? (
+  const controls = periodControls()
+  function periodControls() {
+    return saved.isError ? (
+      <LoadProblem query={saved} />
+    ) : quiet ? (
+      error || failure ? (
+        <>
+          {!!error && <LoadProblem error={error} {...(allowed ? { retry: () => refresh() } : {})} />}
+          {failure && <SourceError issue={failure} stale={!!current?.series} />}
+        </>
+      ) : null
+    ) : (
       <>
-        {!!error && <LoadProblem error={error} {...(allowed ? { retry: () => refresh() } : {})} />}
-        {failure && <SourceError issue={failure} stale={!!current?.series} />}
+        <div className="feature-row split gp-trend-status">
+          <span className="sub" role="status">
+            {busy
+              ? t('gpMeasuring')
+              : !current
+                ? t('loading')
+                : current.fetchedAt
+                  ? t('dbData', { date: displayDate(current.fetchedAt, locale) })
+                  : local
+                    ? t('gpLocal')
+                    : request?.selection && allowed
+                      ? t('gpDetailsHint')
+                      : t('gpNoSaved')}
+          </span>
+          {current && allowed && (!current.series || current.stale || failure) && (
+            <Button icon={busy ? 'loading' : 'chart'} disabled={busy} onClick={() => refresh()}>
+              {t('gpMeasure')}
+            </Button>
+          )}
+        </div>
+        {!!error && <LoadProblem error={error} />}
+        {failure ? (
+          <SourceError issue={failure} stale={!!current?.series} />
+        ) : old ? (
+          <span className="sub">{t('dbOlder')}</span>
+        ) : null}
       </>
-    ) : null
-  ) : (
-    <>
-      <div className="feature-row split gp-trend-status">
-        <span className="sub" role="status">
-          {busy
-            ? t('gpMeasuring')
-            : !current
-              ? t('loading')
-              : current.fetchedAt
-                ? t('dbData', { date: displayDate(current.fetchedAt, locale) })
-                : local
-                  ? t('gpLocal')
-                  : request.selection && allowed
-                    ? t('gpDetailsHint')
-                    : t('gpNoSaved')}
-        </span>
-        {current && allowed && (!current.series || current.stale || failure) && (
-          <Button icon={busy ? 'loading' : 'chart'} disabled={busy} onClick={() => refresh()}>
-            {t('gpMeasure')}
-          </Button>
-        )}
-      </div>
-      {!!error && <LoadProblem error={error} />}
-      {failure ? (
-        <SourceError issue={failure} stale={!!current?.series} />
-      ) : old ? (
-        <span className="sub">{t('dbOlder')}</span>
-      ) : null}
-    </>
-  )
+    )
+  }
   return { current, controls, loading: saved.isLoading || busy, old }
 }
 
@@ -209,10 +207,14 @@ export function useWindowReport(
   const span = selectedSpan(search.zeit) ?? 30
   const period = native?.current.period
   // A read-only legacy connection without a selector can only show its dated snapshot.
-  const nativeOnly =
-    path === '/uebersicht' && !showsOverviewPeriod({ search, site }) && !periods && !search.zeit
-  const alternate =
-    !nativeOnly && !!period && Date.parse(period.from) !== dashboardStart(Date.parse(period.to), span)
+  const alternate = usesAlternatePeriod()
+  function usesAlternatePeriod() {
+    const nativeOnly =
+      path === '/uebersicht' && !showsOverviewPeriod({ search, site }) && !periods && !search.zeit
+    return (
+      !nativeOnly && !!period && Date.parse(period.from) !== dashboardStart(Date.parse(period.to), span)
+    )
+  }
   const request =
     alternate && periods && !periods.previousAccount
       ? { feature, key: periods.key, span, refresh: false }
@@ -237,6 +239,8 @@ export function useWindowReport(
     span,
     alternate,
     stale: !!current?.issue || old,
+    // Work based on a specific saved measurement also needs its own freshness.
+    savedStale: !!current?.series && current.stale,
     fetchedAt: current?.fetchedAt ?? undefined,
     saved: current?.series && current.fetchedAt ? { span, at: current.fetchedAt } : undefined,
     controls: alternate && !periods ? auto ? null : <Notice title={t('gpUnsupported')} /> : controls,

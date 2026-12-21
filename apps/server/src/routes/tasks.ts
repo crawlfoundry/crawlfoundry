@@ -1,0 +1,307 @@
+import { Hono } from 'hono'
+import { validator } from 'hono/validator'
+import type { ApplyGlobalResponse } from 'hono/client'
+import { PackageId, WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import {
+  AddInstruction,
+  AssignTask,
+  ApproveTask,
+  ImpactView,
+  RemoveTask,
+  ReviewTask,
+  TaskReview,
+  RunsView,
+  SetSiteCap,
+  SiteCap,
+  StartTask,
+  TaskAssigned,
+  TaskDetail,
+} from '@crawlfoundry/contracts/agents'
+import { Fault } from '@crawlfoundry/core'
+import { setSiteCap } from '@crawlfoundry/core/agents'
+import { agentImpact } from '@crawlfoundry/core/agent-impact'
+import {
+  IssueProposer,
+  InstructionRequest,
+  InstructionResult,
+  cloudInstruction,
+  InstructionAdded,
+  ProposerGrants,
+  ProposerIssued,
+  ProposerRevoked,
+  StartResult,
+  TaskApproved,
+  TaskBoard,
+  TaskRemoved,
+  addInstruction,
+  assignTask,
+  agentRuns,
+  approveTask,
+  issueProposer,
+  proposerGrants,
+  removeTask,
+  reviewTask,
+  revokeProposer,
+  startTask,
+  taskBoard,
+  taskDetail,
+} from '@crawlfoundry/core/tasks'
+import type { Services } from '../services.ts'
+import { z } from 'zod'
+import { input, respond, type FailureStatus } from '../transport.ts'
+
+// Tasks, runs and impact of the Action Center for one website (ADR 0012).
+// Signed-in browser sessions only: approvals and paid starts never run for an
+// API key, MCP or an agent. Commands carry their idempotency key in the body.
+// Proposer keys let one external agent take tasks and hand in instructions
+// over MCP (writer-tools.ts). Owners issue them, managers see and revoke them.
+
+const RevokeProposer = z.strictObject({ grantId: z.uuid() })
+
+export function taskRoutes({ db, actor }: Services, origin: string, repositoryChecks = false) {
+  async function session(req: Request) {
+    if (new URL(req.url).search) throw new Fault('invalid_request')
+    if (req.headers.has('authorization')) throw new Fault('forbidden')
+    if (!req.headers.get('X-Crawl-Session') || !req.headers.get('X-Crawl-Access'))
+      throw new Fault('forbidden')
+    const principal = await actor(req)
+    if (principal.kind !== 'session') throw new Fault('forbidden')
+    return principal
+  }
+  // A key in the header must match the one in the body.
+  function key<T extends { key: string }>(req: Request, body: T) {
+    const header = req.headers.get('Idempotency-Key')
+    if (header !== null && header !== body.key) throw new Fault('invalid_request')
+    return body
+  }
+  const site = (raw: string | undefined) => input(WorkspaceId, raw)
+  const task = (raw: string | undefined) => input(PackageId, raw)
+  return (
+    new Hono()
+      .basePath('/api/v1/workspaces/:workspaceId')
+      .get('/tasks', async (c) =>
+        respond(
+          c,
+          TaskBoard,
+          await taskBoard(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/tasks/:packageId', async (c) =>
+        respond(
+          c,
+          TaskDetail,
+          await taskDetail(
+            db,
+            await session(c.req.raw),
+            site(c.req.param('workspaceId')),
+            task(c.req.param('packageId')),
+          ),
+          200,
+        ),
+      )
+      .post(
+        '/tasks/:packageId/cloud-instruction',
+        validator('json', (raw) => input(InstructionRequest, raw)),
+        async (c) => {
+          const body = c.req.valid('json')
+          return respond(
+            c,
+            InstructionResult,
+            await cloudInstruction(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              'key' in body ? key(c.req.raw, body) : body,
+            ),
+            200,
+          )
+        },
+      )
+      // {quote: true} returns the cap, {maximumCents, key} wakes the agent.
+      .post(
+        '/tasks/:packageId/start',
+        validator('json', (raw) => input(StartTask, raw)),
+        async (c) => {
+          const body = c.req.valid('json')
+          const principal = await session(c.req.raw)
+          if (body.repositoryCheck && !repositoryChecks) throw new Fault('conflict')
+          return respond(
+            c,
+            StartResult,
+            await startTask(
+              db,
+              principal,
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              'key' in body ? key(c.req.raw, body) : body,
+            ),
+            200,
+          )
+        },
+      )
+      .post(
+        '/tasks/:packageId/assignment',
+        validator('json', (raw) => input(AssignTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskAssigned,
+            await assignTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              key(c.req.raw, c.req.valid('json')),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/tasks/:packageId/instructions',
+        validator('json', (raw) => input(AddInstruction, raw)),
+        async (c) =>
+          respond(
+            c,
+            InstructionAdded,
+            await addInstruction(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              key(c.req.raw, c.req.valid('json')),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/tasks/:packageId/remove',
+        validator('json', (raw) => input(RemoveTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskRemoved,
+            await removeTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              key(c.req.raw, c.req.valid('json')),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/tasks/:packageId/review',
+        validator('json', (raw) => input(ReviewTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskReview,
+            await reviewTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/tasks/:packageId/approve',
+        validator('json', (raw) => input(ApproveTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskApproved,
+            await approveTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              key(c.req.raw, c.req.valid('json')),
+            ),
+            200,
+          ),
+      )
+      .get('/runs', async (c) =>
+        respond(
+          c,
+          RunsView,
+          await agentRuns(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/impact', async (c) =>
+        respond(
+          c,
+          ImpactView,
+          await agentImpact(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      // Monthly agent cap of the website. Null removes it. Managers only.
+      .put(
+        '/agent-cap',
+        validator('json', (raw) => input(SetSiteCap, raw)),
+        async (c) =>
+          respond(
+            c,
+            SiteCap,
+            await setSiteCap(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .get('/proposers', async (c) =>
+        respond(
+          c,
+          ProposerGrants,
+          await proposerGrants(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      // The token is shown once. The grant ends after one hour.
+      .post(
+        '/proposers',
+        validator('json', (raw) => input(IssueProposer, raw)),
+        async (c) =>
+          respond(
+            c,
+            ProposerIssued,
+            await issueProposer(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+              origin,
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/proposers/revoke',
+        validator('json', (raw) => input(RevokeProposer, raw)),
+        async (c) =>
+          respond(
+            c,
+            ProposerRevoked,
+            await revokeProposer(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json').grantId,
+            ),
+            200,
+          ),
+      )
+  )
+}
+type Routes = ReturnType<typeof taskRoutes>
+export type TaskApi = ApplyGlobalResponse<Routes, { [S in FailureStatus]: { json: Problem } }>

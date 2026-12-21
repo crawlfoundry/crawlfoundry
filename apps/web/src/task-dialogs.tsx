@@ -1,0 +1,461 @@
+import { Fragment, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import type { PackageId } from '@crawlfoundry/contracts/access'
+import {
+  agentLimits,
+  DismissalCode,
+  type ApproveTask,
+  type ChangeProposal,
+  type StartQuote,
+  type TaskDetail,
+} from '@crawlfoundry/contracts/agents'
+import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import { Button, ChoiceCard, Dialog, Icon, Notice, TextArea } from '@crawlfoundry/ui'
+import { errorLabel, RequestError } from './api.ts'
+import { usePage } from './context.ts'
+import { useCommand } from './evidence.tsx'
+import { useSiteQuery } from './feature-state.tsx'
+import { Missing, useAgentCommands, useAgents } from './action-api.ts'
+import { agentName, euro, when } from './agents-labels.ts'
+import type { Label } from './messages.ts'
+
+type Work = ActionPackage | DataWorkPackage
+export type TaskDialog = 'start' | 'instruction' | 'remove' | 'approve'
+
+function Problem({ error, review }: { error: unknown; review?: boolean }) {
+  const { t, site, openSite } = usePage()
+  if (error === undefined || error === null) return null
+  if (review && error instanceof RequestError && error.code === 'conflict')
+    return <Notice tone="amber" alert title={t('conflict')} />
+  // Without an agent for the task the server answers conflict.
+  if (error instanceof Missing || (error instanceof RequestError && error.code === 'conflict'))
+    return (
+      <Notice
+        tone="amber"
+        icon="bot"
+        title={t(error instanceof Missing ? 'acNotReady' : 'acNoAgentYet')}
+        action={
+          <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
+            {t('agSetUp')}
+          </Button>
+        }
+      />
+    )
+  return <Notice tone="red" alert title={t(errorLabel(error))} />
+}
+
+function Rows({ rows }: { rows: [Label, string][] }) {
+  const { t } = usePage()
+  return (
+    <dl className="ac-rows">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{t(label)}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function StartNow({
+  packageId,
+  title,
+  close,
+}: {
+  packageId: PackageId
+  title: string
+  close: () => void
+}) {
+  const { t, locale } = usePage()
+  const commands = useAgentCommands()
+  const agents = useAgents()
+  // The cap is asked once per opened dialog and never starts anything.
+  const quote = useSiteQuery(['start-quote', packageId], () => commands.quote(packageId))
+  const start = useCommand('start')
+  const offer: StartQuote | undefined = quote.data
+  const [key] = useState(() => crypto.randomUUID())
+  const agent = agents.data?.view?.agents.find((row) => row.agentId === offer?.agentId)
+  const name = agent ? (agent.name ?? t(agentName[agent.type])) : t('agAgent')
+  return (
+    <Dialog title={t('acStartTitle')} closeLabel={t('close')} close={() => !start.busy && close()}>
+      <div className="stack">
+        <p className="sub">{title}</p>
+        {offer ? (
+          <>
+            <p>
+              {t(offer.plannedAt ? 'acStartText' : 'acStartTextNow', {
+                agent: name,
+                time: offer.plannedAt ? when(t, locale, offer.plannedAt) : '',
+              })}
+            </p>
+            <Rows
+              rows={[
+                ['acAgentRow', name],
+                ...(offer.direct ? [['acOwnModel', offer.direct.model] as [Label, string]] : []),
+                ...(offer.plannedAt
+                  ? [
+                      ['acPlannedStart', t('acSkipped', { time: when(t, locale, offer.plannedAt) })] as [
+                        Label,
+                        string,
+                      ],
+                    ]
+                  : []),
+                ['acCostRow', t('acUpTo', { price: euro(locale, offer.maximumCents) })],
+              ]}
+            />
+            {offer.direct && (
+              <p className="sub">
+                {t('acOwnRate', {
+                  input: offer.direct.inputUsdPer1M,
+                  output: offer.direct.outputUsdPer1M,
+                  rate: offer.direct.eurPerUsd,
+                  until: when(t, locale, offer.direct.expiresAt),
+                })}
+              </p>
+            )}
+          </>
+        ) : (
+          !quote.isError && <p className="sub">{t('loading')}</p>
+        )}
+        <Problem error={quote.isError ? quote.error : start.error} />
+        <div className="actions end">
+          <Button disabled={start.busy} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            icon="play"
+            disabled={!offer || start.busy}
+            onClick={() =>
+              offer &&
+              start.run(() => commands.start(packageId, offer.maximumCents, key, offer.direct), close)
+            }
+          >
+            {t('acStartNow')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+export function InstructionForm({
+  packageId,
+  done,
+  compact = false,
+}: {
+  packageId: PackageId
+  done?: () => void
+  compact?: boolean
+}) {
+  const { t } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('instruction')
+  const [text, setText] = useState('')
+  const [key, setKey] = useState(() => crypto.randomUUID())
+  const value = text.trim()
+  return (
+    <form
+      className="stack compact ac-instruction"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!value) return
+        command.run(
+          () => commands.instruct(packageId, { text: value, key }),
+          () => {
+            setText('')
+            setKey(crypto.randomUUID())
+            done?.()
+          },
+        )
+      }}
+    >
+      <TextArea
+        label={t('acInstructionLabel')}
+        value={text}
+        change={setText}
+        rows={compact ? 2 : 3}
+        maxLength={agentLimits.instruction}
+        placeholder={t('acInstructionHint')}
+        disabled={command.busy}
+      />
+      <div className="feature-row split">
+        <span className="sub">{t('acInstructionNote')}</span>
+        <Button type="submit" icon="check" disabled={!value || command.busy}>
+          {t('save')}
+        </Button>
+      </div>
+      <Problem error={command.error} />
+    </form>
+  )
+}
+
+function Remove({ task, title, close }: { task: Work; title: string; close: () => void }) {
+  const { t, client } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('remove')
+  const [code, choose] = useState<DismissalCode>()
+  const [note, write] = useState('')
+  const [key] = useState(() => crypto.randomUUID())
+  const reasons = {
+    not_relevant: ['acNotRelevant', 'acNotRelevantHint'],
+    already_done: ['acAlreadyDone', 'acAlreadyDoneHint'],
+    wrong_finding: ['acWrongFinding', 'acWrongFindingHint'],
+    not_now: ['acNotNow', 'acNotNowHint'],
+  } as const satisfies Record<DismissalCode, [Label, Label]>
+  // Older servers know only "decline". A lasting reason then declines the package.
+  const decline = () =>
+    task.kind === 'data'
+      ? client.changeDataWork(task.packageId, { action: 'declined', revision: task.revision })
+      : client.decide(task.packageId, {
+          decision: 'declined',
+          ...(task.assignment ? { revision: task.revision } : {}),
+        })
+  return (
+    <Dialog title={t('acRemoveTitle')} closeLabel={t('close')} close={() => !command.busy && close()}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!code) return
+          const body = { code, key, ...(note.trim() ? { note: note.trim() } : {}) }
+          command.run(async () => {
+            try {
+              return await commands.remove(task.packageId, body)
+            } catch (e) {
+              if (e instanceof Missing && code !== 'not_now') return decline()
+              throw e
+            }
+          }, close)
+        }}
+      >
+        <p className="sub">{title}</p>
+        <fieldset className="ac-reasons">
+          <legend className="sr">{t('acRemoveReason')}</legend>
+          {DismissalCode.options.map((option) => (
+            <ChoiceCard
+              key={option}
+              name="reason"
+              title={t(reasons[option][0])}
+              description={t(reasons[option][1])}
+              checked={code === option}
+              change={() => choose(option)}
+            />
+          ))}
+        </fieldset>
+        <TextArea
+          label={t('acRemoveNote')}
+          value={note}
+          change={write}
+          rows={2}
+          maxLength={agentLimits.dismissalNote}
+          placeholder={t('acRemoveNoteHint')}
+        />
+        <p className="sub ac-learn">
+          <Icon name="bot" />
+          {t('acRemoveLearn')}
+        </p>
+        <Problem error={command.error} />
+        <div className="actions end">
+          <Button disabled={command.busy} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button type="submit" className="danger" icon="close" disabled={!code || command.busy}>
+            {t('acRemoveTask')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function Instructions({ result }: { result: ChangeProposal }) {
+  const { t } = usePage()
+  return (
+    <>
+      {result.summary}
+      {result.instruction.steps.map((line, i) => (
+        <Fragment key={i}>
+          <br />
+          {i + 1}. {line}
+        </Fragment>
+      ))}
+      {result.instruction.pages.map(({ url, before, after }, i) => (
+        <Fragment key={i}>
+          <br />
+          {url}
+          {before !== undefined && (
+            <>
+              <br />
+              {t('acBefore', { value: before })}
+            </>
+          )}
+          {after !== undefined && (
+            <>
+              <br />
+              {t('acAfter', { value: after })}
+            </>
+          )}
+        </Fragment>
+      ))}
+      <br />
+    </>
+  )
+}
+
+// Keep the first view and its receipt together until the dialog is dismissed.
+// A refetch must never replace a proposal or renew an expired confirmation.
+function useApproval(current: TaskDetail) {
+  const { generation, site } = usePage()
+  const commands = useAgentCommands()
+  const [shown] = useState(() => ({
+    detail: current,
+    generation,
+    stamp: site.accessRevision,
+    key: crypto.randomUUID(),
+  }))
+  const { detail, key } = shown
+  const result = detail.proposal?.state === 'ready' ? detail.proposal : undefined
+  const request = result && {
+    proposalId: result.proposalId,
+    briefVersion: detail.briefVersion,
+    revision: detail.revision,
+  }
+  const valid =
+    shown.generation === generation &&
+    shown.stamp === site.accessRevision &&
+    current.packageId === detail.packageId &&
+    site.workspaceId === detail.workspaceId
+  const review = useQuery({
+    queryKey: ['task-approval', key],
+    queryFn: () => commands.review(detail.packageId, request!),
+    enabled: valid && !!request,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const approval: ApproveTask | undefined = request
+    ? review.data && { target: 'result', ...request, ...review.data }
+    : { target: 'start', key }
+  const submit = valid && approval ? () => commands.approve(detail.packageId, approval) : undefined
+  return { detail, result, submit, error: valid ? review.error : new RequestError('conflict') }
+}
+
+function Approve({
+  detail: current,
+  title,
+  close,
+}: {
+  detail: TaskDetail
+  title: string
+  close: () => void
+}) {
+  const { t } = usePage()
+  const command = useCommand('approve')
+  const { detail, result, submit, error } = useApproval(current)
+  const checks = detail.steps.filter(
+    (step) =>
+      step.kind === 'checked' &&
+      step.runId === result?.runId &&
+      step.briefVersion === result.briefVersion,
+  )
+  const worker = detail.worker
+  const external =
+    result && detail.runs.find((run) => run.runId === result.runId)?.runner === 'external_mcp'
+  return (
+    <Dialog
+      title={t(result ? 'acApproveResult' : 'acApproveStart')}
+      closeLabel={t('close')}
+      close={() => !command.busy && close()}
+    >
+      <div className="stack">
+        <p className="sub">{title}</p>
+        <dl className="ac-rows">
+          <div>
+            <dt>{t('acWhoDoes')}</dt>
+            <dd>
+              {external
+                ? t('acExternalAgent')
+                : worker
+                  ? (worker.name ?? t(agentName[worker.type]))
+                  : t('agAgent')}
+            </dd>
+          </div>
+          {result && (
+            <div>
+              <dt>{t('acChecked')}</dt>
+              <dd className="ac-ticks">
+                {checks.length ? (
+                  checks.map((step) => (
+                    <span key={step.seq}>
+                      <Icon name="check" />
+                      {step.result ?? step.summary}
+                    </span>
+                  ))
+                ) : (
+                  <span className="sub">{t('acNoChecks')}</span>
+                )}
+              </dd>
+            </div>
+          )}
+        </dl>
+        <p className="sub">
+          {result && <Instructions result={result} />}
+          {t(result ? 'acApproveResultHint' : 'acApproveStartHint')}
+        </p>
+        <Problem error={command.error ?? error} review />
+        <div className="actions end">
+          <Button disabled={command.busy} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            icon="check"
+            disabled={!submit || command.busy}
+            onClick={() => submit && command.run(submit, close)}
+          >
+            {t('acApproveNow')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+export function TaskDialogs({
+  open,
+  task,
+  title,
+  detail,
+  close,
+}: {
+  open: TaskDialog | undefined
+  task: Work
+  title: string
+  detail?: TaskDetail | null | undefined
+  close: () => void
+}) {
+  const { t } = usePage()
+  switch (open) {
+    case 'start':
+      return <StartNow packageId={task.packageId} title={title} close={close} />
+    case 'remove':
+      return <Remove task={task} title={title} close={close} />
+    case 'approve':
+      return detail ? <Approve detail={detail} title={title} close={close} /> : null
+    case 'instruction':
+      return (
+        <Dialog title={t('acAddInstruction')} closeLabel={t('close')} close={close}>
+          <div className="stack">
+            <p className="sub">{title}</p>
+            <InstructionForm packageId={task.packageId} done={close} />
+          </div>
+        </Dialog>
+      )
+    case undefined:
+      return null
+  }
+}

@@ -5,9 +5,11 @@ import type {
   VisibilityAction,
   VisibilityOffer,
   VisibilityProvider,
+  VisibilityQuote,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
 import { RequestError } from './api.ts'
+import { useExpired } from './evidence.tsx'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { decimal, euro, usd } from './order-money.tsx'
@@ -57,6 +59,14 @@ function Attempts({
   const [detail, inspect] = useState<Attempt>()
   const latest = runs[0]
   if (!latest) return null
+  function amount(row: Attempt) {
+    // Historical receipts carry the original USD cost, not today's exchange rate.
+    if (row.provider !== 'local' && row.maximumCents === 0)
+      return row.actualUsd === null ? t('odNoAmount') : usd(row.actualUsd, locale)
+    return row.chargedCents !== null
+      ? euro(row.chargedCents, locale)
+      : t('visPendingAmount', { amount: euro(row.maximumCents, locale) })
+  }
   return (
     <>
       <details className="vis-attempts">
@@ -68,9 +78,7 @@ function Attempts({
           <div className="feature-row split" key={row.id}>
             <div>
               <bdi>{row.model}</bdi> · {t(row.scheduled ? 'visRunPlanned' : 'visRunOnce')} ·{' '}
-              {row.chargedCents !== null
-                ? euro(row.chargedCents, locale)
-                : t('visPendingAmount', { amount: euro(row.maximumCents, locale) })}
+              {amount(row)}
               <div className="sub">{displayDate(row.at, locale)}</div>
             </div>
             <div className="feature-row">
@@ -103,8 +111,16 @@ function Attempts({
 }
 
 function offerLabel(offer: VisibilityOffer, locale: 'de' | 'en') {
-  const price = offer.paid ? `max. ${euro(offer.maximumCents, locale)}` : euro(0, locale)
-  return `${offer.label} · ${offer.model} · ${price}`
+  const price = euro(offer.externalMaximumCents ?? offer.maximumCents, locale)
+  return `${offer.label} · ${offer.model} · ${offer.paid ? 'max. ' : ''}${price}`
+}
+
+function useRunQuote(offer: VisibilityOffer | null) {
+  const [quote, price] = useState<VisibilityQuote>()
+  const expired = useExpired(quote?.approval.expiresAt ?? 0)
+  const affordable = !offer?.paid || quote?.affordable === true
+  const stale = offer?.paid && (expired || quote?.lines[0]?.profile !== offer.profile)
+  return { quote, price, expired, affordable, stale }
 }
 
 function RunPanel({ state, question }: { state: VisibilityState; question: Question }) {
@@ -118,10 +134,12 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
   const [days, interval] = useState('7')
   const [runs, count] = useState('4')
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
+  const { quote, price, expired, affordable, stale } = useRunQuote(offer)
   const [issue, report] = useState<VisibilityState['issue']>()
   const busy = command.pending || command.retryable
   const runningSameProvider = state.runs.some(
-    (r) => r.state === 'running' && (!offer || r.provider === offer.provider),
+    (r) =>
+      (r.state === 'running' || r.state === 'unresolved') && (!offer || r.provider === offer.provider),
   )
   const scheduled = mode === 'schedule'
   const close = () => choose(undefined)
@@ -147,25 +165,62 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
   }
 
   const target = { prompt: question.id, version: question.version }
-  const requiredCents = offer ? (scheduled ? offer.maximumCents * Number(runs) : offer.maximumCents) : 0
-  const affordable =
-    !offer?.paid ||
-    (wallet.availableCents >= offer.maximumCents &&
-      (wallet.dailyRemainingCents === null || wallet.dailyRemainingCents >= offer.maximumCents))
+  const direct = offer?.payer === 'operator'
+  const perRunCents = offer?.externalMaximumCents ?? offer?.maximumCents ?? 0
+  const requiredCents = perRunCents * (scheduled ? Number(runs) : 1)
 
-  function openDialog(nextMode: 'run' | 'schedule') {
-    setRequestId(crypto.randomUUID())
-    choose(nextMode)
+  function openDialog(nextMode: 'run' | 'schedule', nextDays = days, nextRuns = runs) {
+    if (!offer) return
+    price(undefined)
+    if (!offer.paid) {
+      setRequestId(crypto.randomUUID())
+      choose(nextMode)
+      return
+    }
+    const base = { ...target, provider: offer.provider }
+    command.run(
+      async () => {
+        const reply = await client.visibilityRuns({
+          action: 'quote',
+          target:
+            nextMode === 'run'
+              ? { ...base, action: 'run' }
+              : {
+                  ...base,
+                  action: 'schedule',
+                  previous: activePlan?.version ?? null,
+                  days: nextDays === '1' ? 1 : 7,
+                  runs: Number(nextRuns),
+                },
+        })
+        if (
+          reply.workspaceId !== state.workspaceId ||
+          reply.prompt !== question.id ||
+          reply.version !== question.version ||
+          !reply.quote ||
+          reply.quote.lines[0]?.profile !== offer.profile
+        )
+          throw new RequestError('conflict')
+        return reply.quote
+      },
+      (preview) => {
+        price(preview)
+        interval(nextDays)
+        count(nextRuns)
+        choose(nextMode)
+      },
+    )
   }
 
   function confirm() {
-    if (!offer || !mode) return
+    if (!offer || !mode || stale || !affordable) return
     const base = {
       ...target,
       provider: offer.provider,
       profile: offer.profile,
       maximumCents: offer.maximumCents,
-      priceVersion: offer.priceVersion,
+      priceVersion: quote?.priceVersion ?? offer.priceVersion,
+      approval: quote?.approval,
       confirmed: true as const,
     }
     send(
@@ -177,7 +232,152 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
             runs: Number(runs),
             previous: activePlan?.version ?? null,
           }
-        : { ...base, action: 'run', request: requestId },
+        : { ...base, action: 'run', request: quote?.approval.request ?? requestId },
+    )
+  }
+
+  function renderConfirmation() {
+    return (
+      mode &&
+      offer &&
+      state.canManage && (
+        <Dialog
+          title={t(scheduled ? 'visRunSchedule' : 'visRunNow')}
+          closeLabel={t('close')}
+          close={() => {
+            if (!command.pending) {
+              command.clear()
+              close()
+            }
+          }}
+        >
+          <div className="stack">
+            <strong className="data-heading">{question.body.text}</strong>
+            <span>
+              {new Intl.DisplayNames(locale, { type: 'region' }).of(question.body.market)} ·{' '}
+              {new Intl.DisplayNames(locale, { type: 'language' }).of(question.body.language)} ·{' '}
+              <bdi>{offer.model}</bdi>{' '}
+              <Badge tone={offer.webSearch ? 'teal' : 'amber'}>
+                {t(offer.webSearch ? 'visWebSearchOn' : 'visWebSearchOff')}
+              </Badge>
+            </span>
+            {scheduled && (
+              <div className="feature-row">
+                <Select
+                  label={t('visRunInterval')}
+                  disabled={busy}
+                  value={days}
+                  change={(value) =>
+                    offer.paid ? openDialog('schedule', value, runs) : interval(value)
+                  }
+                  options={[
+                    { value: '1', label: t('visEveryDay') },
+                    { value: '7', label: t('visEveryWeek') },
+                  ]}
+                />
+                <Select
+                  label={t('visRunCount')}
+                  disabled={busy}
+                  value={runs}
+                  change={(value) => (offer.paid ? openDialog('schedule', days, value) : count(value))}
+                  options={Array.from({ length: 30 }, (_, i) => ({
+                    value: String(i + 1),
+                    label: t('visRequestCount', { count: i + 1 }),
+                  }))}
+                />
+              </div>
+            )}
+            {offer.paid && (
+              <dl className="details">
+                <dt>{t('visProviderLabel')}</dt>
+                <dd>
+                  {scheduled ? runs : 1} × {offer.label}
+                </dd>
+                {quote && (
+                  <>
+                    <dt>{t('validUntil')}</dt>
+                    <dd>{displayDate(quote.approval.expiresAt, locale)}</dd>
+                  </>
+                )}
+                {offer.unitFeeUsd && (
+                  <>
+                    <dt>{t('visUnitFee')}</dt>
+                    <dd>{usd(offer.unitFeeUsd, locale)}</dd>
+                  </>
+                )}
+                {offer.estimatedUsd && (
+                  <>
+                    <dt>{t('visEstimateUsd')}</dt>
+                    <dd>{usd(offer.estimatedUsd, locale)}</dd>
+                  </>
+                )}
+                {offer.eurPerUsd && (
+                  <>
+                    <dt>{t('visFxRate')}</dt>
+                    <dd>1 USD = {decimal(offer.eurPerUsd, locale)} EUR</dd>
+                  </>
+                )}
+                <dt>{t('visMaxTotal')}</dt>
+                <dd>
+                  <strong>{euro(perRunCents, locale)}</strong>
+                </dd>
+                {scheduled && (
+                  <>
+                    <dt>{t('visScheduleCeiling')}</dt>
+                    <dd>
+                      <strong>{euro(requiredCents, locale)}</strong>
+                    </dd>
+                  </>
+                )}
+                {direct ? (
+                  <>
+                    <dt>{t('odBilling')}</dt>
+                    <dd>{t('visOperatorPays')}</dd>
+                  </>
+                ) : (
+                  <>
+                    <dt>{t('visAvailableBalance')}</dt>
+                    <dd>{euro(quote?.availableCents ?? wallet.availableCents, locale)}</dd>
+                    {wallet.dailyRemainingCents !== null && (
+                      <>
+                        <dt>{t('visDailyCapRemaining')}</dt>
+                        <dd>{euro(wallet.dailyRemainingCents, locale)}</dd>
+                      </>
+                    )}
+                  </>
+                )}
+              </dl>
+            )}
+            <span>{t('visRunConsent', { tokens: offer.outputTokens })}</span>
+            {scheduled && <span className="sub">{t('visFirstRun', { days: Number(days) })}</span>}
+            <span className="sub">{t(direct ? 'odBudgetNote' : 'visRunLimits')}</span>
+            {quote && expired && <Notice tone="amber" title={t('visQuoteExpired')} />}
+            {quote && !affordable && (
+              <Notice
+                tone="amber"
+                title={t(
+                  quote.availableCents < quote.totalMaximumCents ? 'visRunBalance' : 'visRunBudgetLimit',
+                )}
+              />
+            )}
+            {command.problem}
+            <div className="actions end">
+              <Button
+                variant="primary"
+                icon={command.pending ? 'loading' : 'check'}
+                disabled={busy || !affordable || stale}
+                onClick={confirm}
+              >
+                {offer.paid
+                  ? t(scheduled ? 'visPlanConfirmPaid' : 'visRunConfirmPaid', {
+                      amount: euro(requiredCents, locale),
+                    })
+                  : t(scheduled ? 'visPlanConfirm' : 'visRunConfirm')}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )
     )
   }
 
@@ -211,7 +411,10 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                   limit: quotas.trackedPromptsLimit,
                   answers: quotas.answersPerRunLimit,
                 })}
-                {offer.paid && ` · ${t('visAvailableBalance')}: ${euro(wallet.availableCents, locale)}`}
+                {offer.paid &&
+                  (direct
+                    ? ` · ${t('visOperatorPays')}`
+                    : ` · ${t('visAvailableBalance')}: ${euro(wallet.availableCents, locale)}`)}
               </div>
             </div>
             {state.canManage && (
@@ -279,118 +482,7 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
           onReconcile={(runId) => send({ action: 'reconcile', prompt: question.id, runId })}
         />
       </div>
-      {mode && offer && state.canManage && (
-        <Dialog
-          title={t(scheduled ? 'visRunSchedule' : 'visRunNow')}
-          closeLabel={t('close')}
-          close={() => {
-            if (!command.pending) {
-              command.clear()
-              close()
-            }
-          }}
-        >
-          <div className="stack">
-            <strong className="data-heading">{question.body.text}</strong>
-            <span>
-              {new Intl.DisplayNames(locale, { type: 'region' }).of(question.body.market)} ·{' '}
-              {new Intl.DisplayNames(locale, { type: 'language' }).of(question.body.language)} ·{' '}
-              <bdi>{offer.model}</bdi>{' '}
-              <Badge tone={offer.webSearch ? 'teal' : 'amber'}>
-                {t(offer.webSearch ? 'visWebSearchOn' : 'visWebSearchOff')}
-              </Badge>
-            </span>
-            {scheduled && (
-              <div className="feature-row">
-                <Select
-                  label={t('visRunInterval')}
-                  disabled={busy}
-                  value={days}
-                  change={interval}
-                  options={[
-                    { value: '1', label: t('visEveryDay') },
-                    { value: '7', label: t('visEveryWeek') },
-                  ]}
-                />
-                <Select
-                  label={t('visRunCount')}
-                  disabled={busy}
-                  value={runs}
-                  change={count}
-                  options={Array.from({ length: 30 }, (_, i) => ({
-                    value: String(i + 1),
-                    label: t('visRequestCount', { count: i + 1 }),
-                  }))}
-                />
-              </div>
-            )}
-            {offer.paid && (
-              <dl className="details">
-                <dt>{t('visProviderLabel')}</dt>
-                <dd>{offer.label}</dd>
-                {offer.estimatedUsd && (
-                  <>
-                    <dt>{t('visEstimateUsd')}</dt>
-                    <dd>{usd(offer.estimatedUsd, locale)}</dd>
-                  </>
-                )}
-                {offer.eurPerUsd && (
-                  <>
-                    <dt>{t('visFxRate')}</dt>
-                    <dd>1 USD = {decimal(offer.eurPerUsd, locale)} EUR</dd>
-                  </>
-                )}
-                <dt>{t('visMaxTotal')}</dt>
-                <dd>
-                  <strong>{euro(offer.maximumCents, locale)}</strong>
-                </dd>
-                {scheduled && (
-                  <>
-                    <dt>{t('visScheduleCeiling')}</dt>
-                    <dd>
-                      <strong>{euro(requiredCents, locale)}</strong>
-                    </dd>
-                  </>
-                )}
-                <dt>{t('visAvailableBalance')}</dt>
-                <dd>{euro(wallet.availableCents, locale)}</dd>
-                {wallet.dailyRemainingCents !== null && (
-                  <>
-                    <dt>{t('visDailyCapRemaining')}</dt>
-                    <dd>{euro(wallet.dailyRemainingCents, locale)}</dd>
-                  </>
-                )}
-              </dl>
-            )}
-            <span>{t('visRunConsent', { tokens: offer.outputTokens })}</span>
-            {scheduled && <span className="sub">{t('visFirstRun', { days: Number(days) })}</span>}
-            <span className="sub">{t('visRunLimits')}</span>
-            {!affordable && (
-              <Notice
-                tone="amber"
-                title={t(
-                  wallet.availableCents < offer.maximumCents ? 'visRunBalance' : 'visRunBudgetLimit',
-                )}
-              />
-            )}
-            {command.problem}
-            <div className="actions end">
-              <Button
-                variant="primary"
-                icon={command.pending ? 'loading' : 'check'}
-                disabled={busy || !affordable}
-                onClick={confirm}
-              >
-                {offer.paid
-                  ? t(scheduled ? 'visPlanConfirmPaid' : 'visRunConfirmPaid', {
-                      amount: euro(scheduled ? requiredCents : offer.maximumCents, locale),
-                    })
-                  : t(scheduled ? 'visPlanConfirm' : 'visRunConfirm')}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
+      {renderConfirmation()}
     </Panel>
   )
 }

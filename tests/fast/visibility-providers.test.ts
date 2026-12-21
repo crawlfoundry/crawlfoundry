@@ -1,3 +1,4 @@
+import { priceReply } from '../dataforseo-rates.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -9,6 +10,8 @@ import {
   type VisibilityConfig,
 } from '../../packages/core/src/providers/visibility.ts'
 import { reconcileDataForSeoVisibility } from '../../packages/core/src/providers/visibility-dataforseo.ts'
+import { aiReceipt } from '../../packages/core/src/providers/receipt.ts'
+import { readPerplexityOutput } from '../../packages/core/src/providers/visibility-perplexity.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 import { z } from 'zod'
 
@@ -52,8 +55,8 @@ await test('central provider defaults use current consumer models with web searc
   const registry = createVisibilityRegistry({
     eurPerUsd: '0.92',
     openai: { apiKey: secretKey, model: 'gpt-6.2-sol' },
-    gemini: { apiKey: secretKey },
-    perplexity: { apiKey: secretKey },
+    gemini: { apiKey: secretKey, model: 'gemini-2.5-flash-lite' },
+    perplexity: { apiKey: secretKey, model: 'perplexity/hydra-1-flash', webSearch: false },
     anthropic: { apiKey: secretKey },
     dataforseo: { login: 'dfs-user@example.com', password: 'dfs-secret-password' },
     local: { local: true, maximumCents: 0, model: 'local-qa:1', port: 11434 },
@@ -69,7 +72,7 @@ await test('central provider defaults use current consumer models with web searc
     } else {
       assert.equal(offer.paid, true)
       assert.ok(offer.maximumCents > 0)
-      assert.equal(offer.webSearch, true)
+      assert.equal(offer.webSearch, offer.provider !== 'perplexity')
       assert.equal(offer.priceVersion, 3)
     }
   }
@@ -138,6 +141,10 @@ await test('OpenAI Responses API adapter enables web_search, parses citations/so
   assert.equal(seen[0]?.headers?.['x-client-request-id'], reqId)
   const sentBody = SentJson.parse(JSON.parse(seen[0]?.body ?? '{}'))
   assert.equal(sentBody.model, 'gpt-6-luna')
+  assert.equal(sentBody.store, false)
+  assert.equal(sentBody.service_tier, 'default')
+  assert.equal(sentBody.max_tool_calls, 1)
+  assert.equal(sentBody.prompt_cache_options, undefined)
   assert.deepEqual(sentBody.include, ['web_search_call.action.sources'])
   assert.equal(sentBody.tools?.[0]?.type, 'web_search')
   assert.equal(sentBody.tools?.[0]?.user_location?.country, 'DE')
@@ -157,14 +164,14 @@ await test('Gemini adapter uses Google Search grounding, separates cited chunks 
   const seen: ProviderRequest[] = []
   const secret = 'AIza-test-gemini-secret-key-123456'
   const registry = createVisibilityRegistry({
-    gemini: { apiKey: secret },
+    gemini: { apiKey: secret, model: 'gemini-2.5-flash-lite' },
     transports: {
       gemini: (req) => {
         seen.push(req)
         return Promise.resolve(
           JSON.stringify({
             responseId: 'gem_1',
-            modelVersion: 'gemini-3.8-flash',
+            modelVersion: 'gemini-2.5-flash-lite',
             candidates: [
               {
                 finishReason: 'STOP',
@@ -199,6 +206,11 @@ await test('Gemini adapter uses Google Search grounding, separates cited chunks 
   assert.equal(seen[0]?.headers?.['x-goog-api-key'], secret)
   const body = SentJson.parse(JSON.parse(seen[0]?.body ?? '{}'))
   assert.deepEqual(body.tools, [{ google_search: {} }])
+  assert.deepEqual(body.generationConfig, {
+    maxOutputTokens: 2048,
+    candidateCount: 1,
+    thinkingConfig: { thinkingBudget: 0 },
+  })
 
   assert.equal(outcome.kind, 'completed')
   assert.deepEqual(outcome.citations, ['https://lexware.de/preise/'])
@@ -206,29 +218,39 @@ await test('Gemini adapter uses Google Search grounding, separates cited chunks 
   assert.deepEqual(outcome.followUps, ['beste buchhaltungssoftware kmu'])
   assert.ok(outcome.brands.includes('Lexware'))
   assert.ok(outcome.brands.includes('FastBill'))
-  assert.equal(outcome.actualUsd, '0.01625')
+  assert.equal(outcome.actualUsd, '0.03526')
 })
 
-await test('Perplexity Agent API adapter posts to /v1/agent and uses search_results + usage.cost.total_cost', async () => {
+await test('Perplexity Agent API adapter posts a bounded text request and uses usage.cost.total_cost', async () => {
+  const foreign = aiReceipt('perplexity', {
+    id: 'answer_1',
+    usage: { cost: { currency: 'EUR', total_cost: '0.00285' } },
+  })
+  assert.ok(foreign.hash)
+  assert.equal(foreign.usd, null)
+  const missingCurrency = aiReceipt('perplexity', {
+    id: 'answer_1',
+    usage: { cost: { total_cost: '0.00285' } },
+  })
+  assert.equal(missingCurrency.hash, foreign.hash)
+  assert.equal(missingCurrency.usd, null)
   const seen: ProviderRequest[] = []
   const registry = createVisibilityRegistry({
-    perplexity: { apiKey: 'pplx-secret-key-1234567890' },
+    perplexity: {
+      apiKey: 'pplx-test-secret-' + '0'.repeat(10),
+      model: 'perplexity/hydra-1-flash',
+      webSearch: false,
+    },
     transports: {
       perplexity: (req) => {
         seen.push(req)
         return Promise.resolve(
           JSON.stringify({
             id: 'resp_pplx_1',
-            model: 'perplexity/sonar',
+            model: 'perplexity/hydra-1-flash',
             status: 'completed',
+            citations: ['https://lexware.de/test/?ref=pplx'],
             output: [
-              {
-                type: 'search_results',
-                results: [
-                  { id: '1', url: 'https://lexware.de/test/?ref=pplx', title: 'Lexware' },
-                  { id: '2', url: 'https://buchhaltung.example/guide', title: 'Guide' },
-                ],
-              },
               {
                 type: 'message',
                 content: [{ type: 'output_text', text: 'Lexware überzeugt im Vergleich [1].' }],
@@ -254,12 +276,36 @@ await test('Perplexity Agent API adapter posts to /v1/agent and uses search_resu
   )
   assert.equal(seen[0]?.url, 'https://api.perplexity.ai/v1/agent')
   const body = SentJson.parse(JSON.parse(seen[0]?.body ?? '{}'))
-  assert.equal(body.model, 'perplexity/sonar')
-  assert.deepEqual(body.tools, [{ type: 'web_search' }])
+  assert.equal(body.model, 'perplexity/hydra-1-flash')
+  assert.deepEqual(body.tools, [])
+  assert.equal(body.tool_choice, 'none')
+  assert.equal(body.max_steps, 1)
+  assert.equal(body.service_tier, 'default')
+  assert.deepEqual(body.multi_agent, { enabled: false })
   assert.equal(outcome.kind, 'completed')
   assert.deepEqual(outcome.citations, ['https://lexware.de/test/'])
-  assert.deepEqual(outcome.sources, ['https://buchhaltung.example/guide'])
+  assert.deepEqual(outcome.sources, [])
   assert.equal(outcome.actualUsd, '0.00285')
+})
+
+await test('Perplexity historical search_results keep citations separate from other results', () => {
+  const parsed = readPerplexityOutput({
+    output: [
+      {
+        type: 'search_results',
+        results: [
+          { id: '1', url: 'https://lexware.de/test/?ref=pplx', title: 'Lexware' },
+          { id: '2', url: 'https://buchhaltung.example/guide', title: 'Guide' },
+        ],
+      },
+      {
+        type: 'message',
+        content: [{ type: 'output_text', text: 'Lexware überzeugt im Vergleich [1].' }],
+      },
+    ],
+  })
+  assert.deepEqual(parsed.citations, ['https://lexware.de/test/'])
+  assert.deepEqual(parsed.sources, ['https://buchhaltung.example/guide'])
 })
 
 await test('Anthropic Claude Messages adapter enables web_search tool, extracts citations and computes USD cost', async () => {
@@ -316,6 +362,9 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
   const body = SentJson.parse(JSON.parse(seen[0]?.body ?? '{}'))
   assert.equal(body.model, 'claude-sonnet-5-5')
   assert.equal(body.tools?.[0]?.type, 'web_search_20250305')
+  assert.equal(body.tools?.[0]?.max_uses, 3)
+  assert.equal(body.service_tier, 'standard_only')
+  assert.equal(body.max_tokens, 2048)
   assert.equal(outcome.kind, 'completed')
   assert.deepEqual(outcome.citations, ['https://lexware.de/kmu'])
   assert.deepEqual(outcome.sources, ['https://haufe.de/buchhaltung'])
@@ -323,11 +372,90 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
   assert.equal(outcome.actualUsd, '0.035')
 })
 
+await test('an organic result cannot supply an AI answer, brand or charge receipt', async () => {
+  const organic = { type: 'organic', title: 'Lexware', url: 'https://lexware.de/' }
+  const ai = {
+    type: 'ai_overview',
+    references: null,
+    items: [
+      { type: 'ai_overview_element', title: null, text: 'Eine andere Lösung.', references: null },
+      { components: [{ references: null }, { references: [{ url: 'https://example.org/facts' }] }] },
+    ],
+  }
+  const related = { type: 'related_searches', items: ['Alternativen'] }
+  let items: unknown[] = [organic, related]
+  let cost: number | undefined = 0.004
+  const send = (req: ProviderRequest) =>
+    req.url.endsWith('/appendix/user_data')
+      ? Promise.resolve(priceReply())
+      : Promise.resolve(
+          JSON.stringify({
+            status_code: 20000,
+            tasks: [
+              {
+                id: 'task',
+                data: z.tuple([z.object({ tag: z.uuid() })]).parse(JSON.parse(req.body!))[0],
+                status_code: 20000,
+                cost,
+                result: [{ items }],
+              },
+            ],
+          }),
+        )
+  const registry = createVisibilityRegistry({
+    transports: { google_ai_overview: send, google_ai_mode: send },
+  })
+  const charges: number[] = []
+  registry.configure(
+    { dataforseo: { login: 'dfs@example.com', password: 'test-password', eurPerUsd: '1' } },
+    {
+      reserve: () => Promise.resolve('ok'),
+      settle: (_id, cents) => {
+        charges.push(cents)
+        return Promise.resolve(true)
+      },
+    },
+  )
+  const ask = (kind: 'google_ai_overview' | 'google_ai_mode') =>
+    registry.ask(kind, samplePrompt, randomUUID(), () => Promise.resolve(true), scope)
+  const paid = await ask('google_ai_overview')
+  assert.equal(paid.kind, 'failed')
+  assert.equal(paid.confirmedUnbilled, false)
+  assert.equal(paid.receipt?.missing, 'ai_answer')
+  assert.equal(paid.receipt?.costUsd, '0.004')
+  assert.equal(paid.receipt?.taskId, 'task')
+  assert.deepEqual(charges, [])
+  cost = 0
+  const free = await ask('google_ai_overview')
+  assert.equal(free.kind, 'failed')
+  assert.equal(free.confirmedUnbilled, true)
+  assert.deepEqual(charges, [0])
+  items = [organic, ai, related]
+  cost = undefined
+  const missing = await ask('google_ai_mode')
+  assert.equal(missing.kind, 'failed')
+  assert.equal(missing.confirmedUnbilled, false)
+  assert.equal(missing.receipt?.missing, 'cost')
+  assert.deepEqual(charges, [0])
+  cost = 0.004
+  for (const kind of ['google_ai_mode', 'google_ai_overview'] as const) {
+    const result = await ask(kind)
+    assert.equal(result.kind, 'completed')
+    assert.equal(result.response, 'Eine andere Lösung.')
+    assert.deepEqual(result.brands, [])
+    assert.deepEqual(result.citations, ['https://example.org/facts'])
+    assert.deepEqual(result.followUps, ['Alternativen'])
+  }
+  assert.deepEqual(charges, [0, 1, 1])
+})
+
 await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace scope and reconciles via id_list', async () => {
+  let listedCost = '0.0040'
   const dfsConfig: VisibilityConfig = {
     dataforseo: { login: 'dfs@example.com', password: 'dfs-secret-password', eurPerUsd: '0.92' },
     transports: {
       google_ai_overview: (req) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
         if (req.url.endsWith('/v3/serp/id_list')) {
           return Promise.resolve(
             JSON.stringify({
@@ -335,7 +463,15 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
               tasks: [
                 {
                   status_code: 20000,
-                  result: [{ id: 'task_99', tag: 'req-recover', metadata: { tag: 'req-recover' } }],
+                  result: [
+                    {
+                      id: 'task_99',
+                      status: 20000,
+                      cost: listedCost,
+                      tag: 'req-recover',
+                      metadata: { tag: 'req-recover' },
+                    },
+                  ],
                 },
               ],
             }),
@@ -378,6 +514,7 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
             tasks: [
               {
                 id: 'task_1',
+                data: { tag: 'req-1' },
                 status_code: 20000,
                 cost: 0.004,
                 result: [
@@ -434,6 +571,31 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
   assert.ok(recovered && recovered !== 'pending' && recovered.kind === 'completed')
   assert.deepEqual(recovered.citations, ['https://lexware.de/kmu'])
   assert.deepEqual(recovered.sources, ['https://vergleich.example/tool'])
+  listedCost = '0.0039999999999999996'
+  const detailed = await reconcileDataForSeoVisibility(
+    dfsConfig.dataforseo!,
+    'google_ai_overview',
+    samplePrompt,
+    'req-recover',
+    Date.now(),
+    () => Promise.resolve(true),
+    dfsConfig.transports?.google_ai_overview,
+  )
+  assert.ok(detailed !== 'pending' && detailed.kind === 'completed')
+  assert.equal(detailed.actualUsd, '0.004')
+  listedCost = '0'
+  assert.equal(
+    await reconcileDataForSeoVisibility(
+      dfsConfig.dataforseo!,
+      'google_ai_overview',
+      samplePrompt,
+      'req-recover',
+      Date.now(),
+      () => Promise.resolve(true),
+      dfsConfig.transports?.google_ai_overview,
+    ),
+    'pending',
+  )
 })
 
 await test('Pre-billing 401/403 HTTP errors are confirmedUnbilled whereas 500/network timeouts stay ambiguous', async () => {
@@ -465,4 +627,243 @@ await test('Pre-billing 401/403 HTTP errors are confirmedUnbilled whereas 500/ne
   )
   assert.equal(ambiguous.kind, 'failed')
   assert.equal(ambiguous.confirmedUnbilled, false)
+})
+
+await test('operator accounting is deferred until the answer commits, with no synthetic supplier tag or id', async () => {
+  const requestId = randomUUID()
+  const exact = { id: 'task_12', data: { tag: requestId } }
+  let identity: unknown = exact
+  let requests = 0
+  let calls = 0
+  let cost = '0.004'
+  const registry = createVisibilityRegistry({
+    transports: {
+      google_ai_mode: (req) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
+        requests++
+        const task = {
+          status_code: 20000,
+          cost,
+          result: [{ items: [{ type: 'ai_overview', text: 'Antwort zur Buchhaltung.' }] }],
+        }
+        return Promise.resolve(
+          JSON.stringify({ status_code: 20000, tasks: [Object.assign(task, identity)] }),
+        )
+      },
+    },
+  })
+  registry.configure(
+    { dataforseo: { login: 'test', password: 'test', eurPerUsd: '1' } },
+    {
+      reserve: () => Promise.resolve('ok'),
+      settlesWithResult: true,
+      settle: () => {
+        calls++
+        return Promise.resolve(true)
+      },
+    },
+  )
+  const ask = (active = true) =>
+    registry.ask('google_ai_mode', samplePrompt, requestId, () => Promise.resolve(active), scope)
+  const cancelled = await ask(false)
+  assert.equal(cancelled.kind, 'failed')
+  assert.equal(cancelled.confirmedUnbilled, true)
+  assert.equal(cancelled.receipt?.costCents, 0)
+  assert.equal(cancelled.receipt?.requestId, requestId)
+  assert.equal(cancelled.receipt?.settlesWithResult, true)
+  assert.equal(requests, 0)
+  const valid = await ask()
+  assert.equal(valid.kind, 'completed')
+  assert.equal(valid.receipt.costCents, 1)
+  assert.equal(valid.receipt.costBasis, 'reported')
+  assert.equal(valid.receipt.supplier?.usd, cost)
+  assert.equal(valid.receipt.settlesWithResult, true)
+  cost = '100'
+  const excess = await ask()
+  assert.equal(excess.kind, 'failed')
+  assert.equal(excess.confirmedUnbilled, false)
+  assert.equal(excess.receipt?.settlesWithResult, undefined)
+  assert.equal(excess.receipt?.supplier?.usd, cost)
+  cost = '999999999999999999'
+  const extreme = await ask()
+  assert.equal(extreme.kind, 'failed')
+  assert.equal(extreme.confirmedUnbilled, false)
+  assert.equal(extreme.receipt?.supplier?.usd, cost)
+  assert.equal(extreme.receipt?.settlesWithResult, undefined)
+  cost = '0'
+  for (identity of [{ id: exact.id }, { data: exact.data }, { id: exact.id, data: { tag: 'wrong' } }]) {
+    const unknown = await ask()
+    assert.equal(unknown.kind, 'failed')
+    assert.equal(unknown.confirmedUnbilled, false)
+    assert.equal(unknown.receipt?.settlesWithResult, undefined)
+    assert.equal(unknown.receipt?.tag, undefined)
+  }
+  assert.equal(calls, 0)
+})
+
+await test('a rejected or lost meter response never confirms settlement or retries the paid dispatch', async () => {
+  const registry = createVisibilityRegistry({
+    transports: { google_ai_overview: () => assert.fail('pre-dispatch cancellation') },
+  })
+  for (const settle of [() => Promise.resolve(false), () => Promise.reject(new Error('lost'))]) {
+    let attempts = 0
+    registry.configure(
+      {
+        dataforseo: { login: 'test', password: 'test', eurPerUsd: '1' },
+        openai: { apiKey: 'simulated-key-for-test', simulated: true },
+      },
+      {
+        reserve: () => Promise.resolve('ok'),
+        settle: () => {
+          attempts++
+          return settle()
+        },
+      },
+    )
+    const failed = await registry.ask(
+      'google_ai_overview',
+      samplePrompt,
+      randomUUID(),
+      () => Promise.resolve(false),
+      scope,
+    )
+    assert.equal(failed.kind, 'failed')
+    assert.equal(failed.confirmedUnbilled, false)
+    assert.equal(failed.receipt?.settlement, 'unresolved')
+    assert.equal(attempts, 1)
+    const paid = await registry.ask(
+      'openai',
+      samplePrompt,
+      randomUUID(),
+      () => Promise.resolve(true),
+      scope,
+    )
+    assert.equal(paid.kind, 'failed')
+    assert.equal(paid.confirmedUnbilled, false)
+    assert.equal(paid.receipt?.costBasis, 'estimate')
+    assert.equal(paid.receipt?.settlement, 'unresolved')
+    assert.equal(attempts, 2)
+  }
+})
+
+await test('a completed answer without usage counts cannot prove a zero operator charge', async () => {
+  const registry = createVisibilityRegistry({
+    transports: {
+      openai: () =>
+        Promise.resolve(
+          JSON.stringify({
+            id: 'reply_1',
+            status: 'completed',
+            output: [
+              { type: 'message', content: [{ type: 'output_text', text: 'Antwort zur Buchhaltung.' }] },
+            ],
+          }),
+        ),
+    },
+  })
+  registry.configure(
+    { openai: { apiKey: 'simulated-key-for-test' } },
+    {
+      reserve: () => Promise.resolve('ok'),
+      settlesWithResult: true,
+      settle: () => assert.fail('deferred'),
+    },
+  )
+  const offer = registry.offersForScope(scope).find((item) => item.provider === 'openai')
+  const result = await registry.ask(
+    'openai',
+    samplePrompt,
+    randomUUID(),
+    () => Promise.resolve(true),
+    scope,
+  )
+  assert.equal(result.kind, 'completed')
+  assert.equal(result.receipt.supplier?.usd, null)
+  assert.equal(result.actualUsd, null)
+  assert.equal(result.receipt.costCents, offer?.externalMaximumCents)
+  assert.equal(result.receipt.costBasis, 'maximum')
+})
+
+await test('a changed account profile stops receipt recovery before a task lookup', async () => {
+  const tag = randomUUID()
+  const requests: string[] = []
+  const registry = createVisibilityRegistry({
+    transports: {
+      google_ai_mode: (req) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
+        requests.push(req.url)
+        registry.configure({ dataforseo: { login: 'test', password: 'test', eurPerUsd: '2' } })
+        return Promise.resolve(
+          JSON.stringify({
+            status_code: 20000,
+            tasks: [{ status_code: 20000, result: [{ id: 'one', tag }] }],
+          }),
+        )
+      },
+    },
+  })
+  registry.configure(
+    { dataforseo: { login: 'test', password: 'test', eurPerUsd: '1' } },
+    {
+      reserve: () => assert.fail('no purchase'),
+      settle: () => assert.fail('no settlement'),
+    },
+  )
+  const offer = registry.offersForScope(scope).find((o) => o.provider === 'google_ai_mode')!
+  const check = () =>
+    registry.reconcile(
+      'google_ai_mode',
+      samplePrompt,
+      tag,
+      Date.now(),
+      () => Promise.resolve(true),
+      scope,
+      offer.profile,
+    )
+  assert.equal(await check(), 'pending')
+  assert.equal(await check(), 'pending')
+  assert.equal(requests.length, 1)
+  assert.ok(requests[0]?.endsWith('/id_list'))
+})
+
+await test('an expired or settled operator hold blocks recovery even while its cached profile matches', async () => {
+  const binding = { grantId: randomUUID(), version: 1, priceVersion: 1, validUntil: null }
+  const id = randomUUID()
+  let sent = 0
+  const registry = createVisibilityRegistry({
+    transports: {
+      google_ai_mode: (req) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
+        sent++
+        return Promise.resolve('{}')
+      },
+    },
+  })
+  const checks: unknown[] = []
+  registry.configure(
+    { dataforseo: { login: 'test', password: 'test', eurPerUsd: '1', binding } },
+    {
+      reserve: () => assert.fail('no purchase'),
+      settle: () => assert.fail('no settlement'),
+      current: (kind, ref, cap, grant) => {
+        checks.push({ kind, ref, cap, grant })
+        return Promise.resolve(false)
+      },
+    },
+  )
+  const offer = registry.offersForScope(scope).find((o) => o.provider === 'google_ai_mode')!
+  const result = await registry.reconcile(
+    'google_ai_mode',
+    samplePrompt,
+    id,
+    Date.now(),
+    () => Promise.resolve(true),
+    scope,
+    offer.profile,
+  )
+  assert.equal(result, 'pending')
+  assert.equal(sent, 0)
+  assert.deepEqual(checks, [
+    { kind: 'dataforseo', ref: id, cap: offer.externalMaximumCents, grant: binding },
+  ])
 })

@@ -1,25 +1,28 @@
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import type { AiProviderKind } from '@crawlfoundry/contracts/provider-settings'
+import { providerSettings } from '@crawlfoundry/database'
+import type { AiProviderKind, ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import type { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discovery'
 import type { InstallationProfile } from './provider-settings.ts'
 import type { Transport } from './providers/provider-http.ts'
 import type { VisibilityMeter } from './providers/visibility-providers.ts'
-import type { ProviderOutcome } from './providers/visibility-normalize.ts'
-import { buildProviderOffer, VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
+import {
+  buildProviderOffer,
+  openAiMaximumUsd,
+  VISIBILITY_MODEL_DEFAULTS,
+} from './providers/visibility-models.ts'
+import { visibilityMaximumUsd } from './providers/visibility-limits.ts'
 import { askOpenAiVisibility } from './providers/visibility-openai.ts'
 import { askGeminiVisibility } from './providers/visibility-gemini.ts'
 import { askAnthropicVisibility } from './providers/visibility-anthropic.ts'
 import { askPerplexityVisibility } from './providers/visibility-perplexity.ts'
 import {
   openRouterOrigin,
-  searchOpenRouter,
-  statedMaximumUsd,
-  statedOpenRouter,
-  type OpenRouterOutcome,
+  askOpenRouter,
+  fanoutTariff,
   type QueryOrigin,
 } from './providers/fanout-openrouter.ts'
-import { ceilingCents, usdCostCents } from './pricing.ts'
-import { decimal, eurOfCents, eurOfUsd, units } from './amount.ts'
+import { ceilingCents } from './pricing.ts'
+import { eurOfCents, eurOfUsd, units } from './amount.ts'
 
 // AI search fanout of keyword discovery. Each configured provider is asked a
 // realistic user question with its built-in web search. The searches the model
@@ -40,7 +43,12 @@ export function queryOrigin(provider: string, model: string): FanoutOrigin {
   return exposing.has(provider) ? 'observed' : 'none'
 }
 
-export type FanoutModel = { provider: AiProviderKind; model: string; maximumCents: number }
+export type FanoutModel = {
+  provider: AiProviderKind
+  model: string
+  maximumCents: number
+  tariff?: string
+}
 // The one standard model per maker, asked over OpenRouter. They follow the
 // consumer defaults of the AI visibility registry (ChatGPT and Gemini), so a
 // change of standard is one line there. There is no model choice: other
@@ -66,20 +74,39 @@ export function fanoutTarget(
   const entry = profile.ai[provider]
   if (!entry) return null
   try {
+    const route = provider === 'openrouter' ? fanoutTariff(model) : null
+    const tokens = VISIBILITY_MODEL_DEFAULTS[provider].outputTokens
+    const maximumUsd =
+      provider === 'openrouter'
+        ? route?.maximumUsd
+        : provider === 'openai'
+          ? openAiMaximumUsd(model, tokens, true)
+          : visibilityMaximumUsd(provider, model, tokens, true)
+    if (!maximumUsd) return null
     const offer = buildProviderOffer({
       provider,
       model,
-      webSearch: true,
+      maximumUsd,
+      webSearch: route ? route.calls > 0 : true,
+      outputTokens: route?.output ?? tokens,
       eurPerUsd: entry.settings.eurPerUsd,
       priceVersion: 1,
       payer: 'operator',
-      profileInput: { provider, model, discovery: true },
+      profileInput: {
+        provider,
+        model,
+        discovery: true,
+        ...(route ? { route } : {}),
+        binding: providerSettings.priceBinding(entry),
+      },
     })
     if (!offer.externalMaximumCents) return null
-    // An OpenRouter cell may add one stated request after the search.
-    const stated =
-      provider === 'openrouter' ? usdCostCents(statedMaximumUsd, entry.settings.eurPerUsd) : 0
-    return { provider, model, maximumCents: offer.externalMaximumCents + stated }
+    return {
+      provider,
+      model,
+      maximumCents: offer.externalMaximumCents,
+      tariff: offer.profile,
+    }
   } catch {
     // A model name the price table cannot bind stays unavailable.
     return null
@@ -97,11 +124,11 @@ export type FanoutResult = {
   // ok: observed searches. stated: searches the model named without running them.
   state: 'ok' | 'stated' | 'no_search' | 'not_exposed' | 'failed'
   queries: string[]
-  // Recorded in the operator ledger for this request, in whole cents.
+  // Charged cents, or the open reservation when the receipt is unknown.
   costCents: number
-  // Every part that was allowed to leave, with its exact EUR cost. Null means
+  // Every authorized part with its reported or tariff-derived cost. Null means
   // the provider may have accepted it without a receipt.
-  parts: { part: number; costEur: string | null }[]
+  parts: { part: number; costEur: string | null; receipt?: ProviderReceipt }[]
 }
 // Called right before each paid part leaves. False stops that part unsent.
 export type FanoutAuthorize = (part: number, maximumEur: string) => Promise<boolean>
@@ -124,148 +151,135 @@ function asPrompt(
   }
 }
 
+type Question = { text: string; seed: string; market: Prompt['market']; language: DiscoveryLanguage }
+type Reply = Pick<FanoutResult, 'queries' | 'state'> & {
+  usd: string | null
+  receipt?: ProviderReceipt | undefined
+}
+
+async function requestCell(
+  target: FanoutModel,
+  apiKey: string,
+  question: Question,
+  requestId: string,
+  gate: () => Promise<boolean>,
+  send?: Transport,
+): Promise<Reply> {
+  const { provider, model } = target
+  if (provider === 'openrouter') {
+    const result = await askOpenRouter({ apiKey, model }, question, gate, send)
+    const receipt = result.receipt
+    if (result.kind === 'failed') {
+      const usd = result.billedNoAnswerUsd ?? (result.confirmedUnbilled ? '0' : null)
+      return { state: 'failed', queries: [], usd, receipt }
+    }
+    const { queries, searches } = result
+    // A hidden or empty result never buys a fallback.
+    const state = queries.length
+      ? openRouterOrigin(model) === 'stated'
+        ? 'stated'
+        : 'ok'
+      : searches
+        ? 'not_exposed'
+        : 'no_search'
+    return { state, queries, usd: result.actualUsd, receipt }
+  }
+  const ask = {
+    openai: askOpenAiVisibility,
+    gemini: askGeminiVisibility,
+    anthropic: askAnthropicVisibility,
+    perplexity: askPerplexityVisibility,
+  }[provider]
+  const prompt = asPrompt(question.text, question.seed, question.market, question.language)
+  const result = await ask(
+    { apiKey, model, webSearch: true, ...(provider === 'openai' && { forceSearch: true }) },
+    prompt,
+    requestId,
+    gate,
+    send,
+  )
+  const receipt = result.receipt?.supplier
+  if (result.kind === 'failed')
+    return { state: 'failed', queries: [], usd: result.confirmedUnbilled ? '0' : null, receipt }
+  // The token tariff may provide an estimate. Only a separate supplier
+  // amount belongs on the invoice. Missing usage never proves a zero cost.
+  const usd = receipt?.usd ?? result.actualUsd
+  if (!receipt?.hash || !usd || (receipt.usd === null && units(usd) === 0n))
+    return { state: 'failed', queries: [], usd: null, receipt }
+  const queries = result.followUps
+  return {
+    state: queries.length ? 'ok' : exposing.has(provider) ? 'no_search' : 'not_exposed',
+    queries,
+    usd,
+    receipt,
+  }
+}
+
 export async function askFanout(
   profile: InstallationProfile,
   meter: VisibilityMeter,
   target: FanoutModel,
-  question: { text: string; seed: string; market: Prompt['market']; language: DiscoveryLanguage },
+  question: Question,
   requestId: string,
   authorize: FanoutAuthorize,
   send?: Transport,
 ): Promise<FanoutResult> {
   const entry = profile.ai[target.provider]
+  const live = fanoutTarget(profile, target.provider, target.model)
+  const refused: FanoutResult = { state: 'failed', queries: [], costCents: 0, parts: [] }
   if (
     !entry ||
+    !live ||
+    !meter.current ||
+    live.maximumCents !== target.maximumCents ||
+    live.tariff !== target.tariff ||
     !(entry.settings.models.includes(target.model) || isStandard(target.provider, target.model))
   )
-    return { state: 'failed', queries: [], costCents: 0, parts: [] }
-  const decision = await meter.reserve(target.provider, requestId, target.maximumCents)
-  if (decision !== 'ok') return { state: 'failed', queries: [], costCents: 0, parts: [] }
-  if (target.provider === 'openrouter')
-    return askOpenRouterFanout(entry, meter, target, question, requestId, authorize, send)
-  // The key travels only in the provider's header, never in the prompt.
-  const config = {
-    apiKey: entry.apiKey,
-    model: target.model,
-    webSearch: true,
-    eurPerUsd: entry.settings.eurPerUsd,
-  }
-  const prompt = asPrompt(question.text, question.seed, question.market, question.language)
-  const maximumEur = eurOfCents(target.maximumCents)
-  let allowed = false
-  const gate = async () => (allowed = await authorize(0, maximumEur))
-  let outcome: ProviderOutcome
+    return refused
+  const { provider, maximumCents } = live
+  const binding = providerSettings.priceBinding(entry)
+  const {
+    apiKey,
+    settings: { eurPerUsd },
+  } = entry
+  if ((await meter.reserve(provider, requestId, maximumCents, binding)) !== 'ok') return refused
+
+  let intent: Promise<boolean> | undefined
+  let reply: Reply
   try {
-    const ask = {
-      openai: askOpenAiVisibility,
-      gemini: askGeminiVisibility,
-      anthropic: askAnthropicVisibility,
-      perplexity: askPerplexityVisibility,
-    }[target.provider]
-    outcome = await ask(
-      target.provider === 'openai' ? { ...config, forceSearch: true } : config,
-      prompt,
+    reply = await requestCell(
+      live,
+      apiKey,
+      question,
       requestId,
-      gate,
+      async () => {
+        intent = authorize(0, eurOfCents(maximumCents))
+        return (
+          (await intent) && (await meter.current?.(provider, requestId, maximumCents, binding)) === true
+        )
+      },
       send,
     )
   } catch {
-    outcome = { kind: 'failed', issue: 'unavailable', confirmedUnbilled: false }
+    reply = { state: 'failed', queries: [], usd: null }
   }
-  const part = partCost(outcome, maximumEur, entry.settings.eurPerUsd)
-  const parts = allowed ? [{ part: 0, costEur: part }] : []
-  // Without a receipt the reserved maximum stays in the operator ledger.
-  const costCents = !allowed ? 0 : part === null ? target.maximumCents : ledgerCents(part)
-  await meter.settle(requestId, costCents)
-  if (outcome.kind === 'failed') return { state: 'failed', queries: [], costCents, parts }
-  const queries = outcome.followUps
-  return {
-    state: queries.length ? 'ok' : exposing.has(target.provider) ? 'no_search' : 'not_exposed',
-    queries,
-    costCents,
-    parts,
-  }
-}
-
-type Outcome =
-  { kind: 'failed'; confirmedUnbilled: boolean } | { kind: string; actualUsd?: string | null }
-// Exact EUR of one part: the reported usage, zero for a confirmed refusal,
-// the maximum for an answer without usage, null without any receipt.
-function partCost(outcome: Outcome, maximumEur: string, eurPerUsd: string) {
-  if (outcome.kind === 'failed')
-    return 'confirmedUnbilled' in outcome && outcome.confirmedUnbilled ? '0' : null
-  const usd = 'actualUsd' in outcome ? outcome.actualUsd : null
-  return usd ? eurOfUsd(usd, eurPerUsd) : maximumEur
-}
-function ledgerCents(eur: string) {
-  return Math.min(ceilingCents(eur), 100000000)
-}
-
-type Entry = NonNullable<InstallationProfile['ai'][AiProviderKind]>
-// Runs after askFanout reserved the cell maximum for this request id.
-async function askOpenRouterFanout(
-  entry: Entry,
-  meter: VisibilityMeter,
-  target: FanoutModel,
-  question: { text: string; market: Prompt['market']; language: DiscoveryLanguage },
-  requestId: string,
-  authorize: FanoutAuthorize,
-  send?: Transport,
-): Promise<FanoutResult> {
-  const config = { apiKey: entry.apiKey, model: target.model }
-  const ask = { text: question.text, market: question.market, language: question.language }
-  const statedCents = usdCostCents(statedMaximumUsd, entry.settings.eurPerUsd)
-  const parts: { part: number; outcome: OpenRouterOutcome; maximumEur: string; allowed: boolean }[] = []
-  const call = async (
-    run: (gate: () => Promise<boolean>) => Promise<OpenRouterOutcome>,
-    maximumCents: number,
-  ) => {
-    const part = { part: parts.length, maximumEur: eurOfCents(maximumCents), allowed: false }
-    const gate = async () => (part.allowed = await authorize(part.part, part.maximumEur))
-    let outcome: OpenRouterOutcome
+  // The transport maps authorization errors to a refusal. A lost lease must
+  // propagate instead of settling the next worker's shared reservation at zero.
+  const allowed = await intent
+  const { receipt, usd } = reply
+  let costEur = !allowed ? '0' : usd === null ? null : eurOfUsd(usd, eurPerUsd)
+  if (costEur !== null && ceilingCents(costEur) > maximumCents) costEur = null
+  // An open reservation already counts at the maximum. Never record the
+  // maximum as an actual charge, or repeat an uncertain settlement.
+  const costCents = costEur === null ? maximumCents : ceilingCents(costEur)
+  if (costEur !== null) {
     try {
-      outcome = await run(gate)
+      if ((await meter.settle(requestId, costCents)) !== true) costEur = null
     } catch {
-      outcome = { kind: 'failed', confirmedUnbilled: false }
-    }
-    parts.push({ ...part, outcome })
-    return outcome
-  }
-  let state: FanoutResult['state'] = 'failed'
-  let queries: string[] = []
-  let searched = 0
-  const origin = openRouterOrigin(target.model)
-  if (origin !== 'stated') {
-    const found = await call(
-      (gate) => searchOpenRouter(config, ask, gate, send),
-      Math.max(0, target.maximumCents - statedCents),
-    )
-    if (found.kind === 'completed') {
-      searched = found.searches
-      if (found.queries.length) [state, queries] = ['ok', found.queries]
+      costEur = null
     }
   }
-  if (state !== 'ok' && (parts.length === 0 || parts[0]?.outcome.kind === 'completed')) {
-    const named = await call((gate) => statedOpenRouter(config, ask, gate, send), statedCents)
-    if (named.kind === 'completed' && named.queries.length) [state, queries] = ['stated', named.queries]
-    else if (named.kind === 'completed' || parts.length > 1)
-      state = searched ? 'not_exposed' : 'no_search'
-  }
-  const sent = parts
-    .filter((p) => p.allowed)
-    .map((p) => ({
-      part: p.part,
-      costEur: partCost(p.outcome, p.maximumEur, entry.settings.eurPerUsd),
-      maximumEur: p.maximumEur,
-    }))
-  // The ledger rounds once per request. A part without receipt counts with its maximum.
-  const exact = sent.reduce((sum, p) => sum + units(p.costEur ?? p.maximumEur), 0n)
-  const costCents = ledgerCents(decimal(exact))
-  await meter.settle(requestId, costCents)
-  return {
-    state,
-    queries,
-    costCents,
-    parts: sent.map(({ part, costEur }) => ({ part, costEur })),
-  }
+  const parts = allowed ? [{ part: 0, costEur, ...(receipt ? { receipt } : {}) }] : []
+  if (!allowed || costEur === null) return { state: 'failed', queries: [], costCents, parts }
+  return { state: reply.state, queries: reply.queries, costCents, parts }
 }

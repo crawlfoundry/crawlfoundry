@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { orgApi } from './organization-api.ts'
@@ -152,6 +152,10 @@ function onOrganization(path: Route) {
 }
 function Navigation({ show, close }: { show: (name: Overlay) => void; close: () => void }) {
   const { t, site, go, path, search, openSite, data, href } = usePage()
+  const features = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    features.current?.querySelector('.btn.active')?.scrollIntoView({ block: 'nearest' })
+  }, [path, site.workspaceId])
   const pending = jobCount(site, isBlocked)
   const keywords = site.modules?.includes('keywords')
   const toolSearch = () =>
@@ -177,6 +181,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         }
         active={
           path === target ||
+          (target === '/ki/tracking' && path === '/ki/prompts') ||
           (target === '/datenbank' && path === '/keyword') ||
           (target === '/audit' && path === '/lauf')
         }
@@ -287,7 +292,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           />
         </div>
       </div>
-      <div className="nav-section nav-features">
+      <div className="nav-section nav-features" ref={features}>
         <Button
           variant="row"
           title={t('overview')}
@@ -317,20 +322,20 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         {item('/datenbank', 'bookmark')}
         {item('/domains', 'globe')}
         {item('/backlinks', 'link')}
-        <div className="nav-label">{t('siteGroup')}</div>
-        {item('/audit', 'audit')}
+        {(keywords || site.modules?.includes('visibility')) && (
+          <div className="nav-label">{t('monitoringGroup')}</div>
+        )}
         {item('/rankings', 'trend')}
         {item('/gebiet', 'target')}
-        {item('/content', 'pages')}
-        {site.modules?.includes('visibility') && <div className="nav-label">{t('visibility')}</div>}
-        {item('/ki/prompts', 'report')}
-        {item('/ki/explorer', 'tools')}
         {item('/ki/tracking', 'target')}
-        {(site.modules?.includes('reports') || site.modules?.includes('knowledge')) && (
-          <div className="nav-label">{t('resultsGroup')}</div>
-        )}
+        <div className="nav-label">{t('siteGroup')}</div>
+        {item('/audit', 'audit')}
+        {item('/content', 'pages')}
         {item('/berichte', 'chart')}
         {item('/wissen', 'book')}
+        {site.modules?.includes('visibility') && <div className="nav-label">{t('tools')}</div>}
+        {item('/ki/explorer', 'tools')}
+        {item('/ki/checker', 'bot')}
       </div>
       <div className="nav-section nav-bottom">
         <Button
@@ -591,7 +596,7 @@ export function AccountLayout({ children }: { children: ReactNode }) {
 
 export function Layout({ children }: { children: ReactNode }) {
   const page = usePage()
-  const { t, go, site, openSite, path, search, connected, sample, data, href } = page
+  const { t, go, site, openSite, path, search, connected, demo, data, href } = page
   const siteHref = (target: Route = '/uebersicht') => href(target, { site: site.workspaceId })
   const orgHref = href(data.directory ? '/org' : '/organisation', { org: site.organizationId })
   const [overlay, setOverlay] = useState<Overlay>()
@@ -679,7 +684,7 @@ export function Layout({ children }: { children: ReactNode }) {
             onClick={() => openSite(site)}
           >
             <strong className="truncate">{site.domain}</strong>
-            {sample && <small className="mobile-demo">{t('demo')}</small>}
+            {demo && <small className="mobile-demo">{t('demo')}</small>}
           </Button>
           <Button
             className="mobile"
@@ -691,7 +696,7 @@ export function Layout({ children }: { children: ReactNode }) {
           />
           <div className="utilities">
             <div className="desktop">
-              {sample && (
+              {demo && (
                 <Badge tone="blue" icon="monitor">
                   {t('demo')}
                 </Badge>

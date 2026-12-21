@@ -27,7 +27,7 @@ await test('a durable key keeps working across simulated hours within its reques
   for (let i = 0; i < 3; i++) await guard(key('a'))
   await assert.rejects(
     guard(key('a')),
-    (error) => error instanceof Fault && error.code === 'limit_reached',
+    (error) => error instanceof Fault && error.code === 'rate_limited',
   )
   // Another key has its own budget.
   await guard(key('b'))

@@ -1,25 +1,24 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button, Check, Dialog, Notice, Table } from '@crawlfoundry/ui'
 import {
   directPurchaseCents,
   type AnalysisModule,
   type AnalysisPrices,
 } from '@crawlfoundry/contracts/competitors'
-import { reportKind } from '@crawlfoundry/contracts/market-reports'
 import type { Market } from '@crawlfoundry/contracts/keywords'
-import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import { formatDay } from './analytics-labels.ts'
 import { euro } from './order-money.tsx'
 import { marketWindow, priceOf, shortHost, type Line, type Side } from './competitors-data.ts'
+import { buyAnalysis, keyOf, type PurchaseBlock } from './competitors-purchase.ts'
 import { Mark } from './competitors-chart.tsx'
 
 // Market modules of the analysis as one matrix: a row per domain, a column per
 // module, a box and the price in each cell. Prices come from the preview
-// (/prices) without an offer. Offers are only made while buying, one checked
-// cell after the other, and each is accepted right away, so opening the dialog
-// again never adds open offers.
+// (/prices) without an offer. Only the purchase button requests binding offers.
 
 type Column = {
   module: AnalysisModule
@@ -56,7 +55,13 @@ export const moduleNames = {
   linkHistory: 'caModuleLinkHistory',
 } as const satisfies Record<AnalysisModule, string>
 
-const keyOf = (line: Line) => [line.domain, line.module, line.rival ?? ''].join('|')
+const blockedLabels = {
+  budget: 'mlOverBudget',
+  offers: 'caTooManyOffers',
+  changed: 'koStale',
+  stopped: 'dvBuyStopped',
+  unclear: 'dvBuyUnclear',
+} as const satisfies Record<PurchaseBlock, string>
 
 export type Stored = (line: Line) => string | undefined
 
@@ -81,13 +86,42 @@ export function useBuy({
   // Runs once before the first quote, such as marking the analysis opened.
   before?: (() => Promise<unknown>) | undefined
 }) {
-  const { t, locale, client } = usePage()
+  const { t, locale, client, site, feed, generation } = usePage()
+  const queries = useQueryClient()
   const { run, pending, problem, clear } = useCommand('competitor-market')
-  const [open, setOpen] = useState<Set<string>>()
-  // Another request of the website (such as a rankings measurement) or the budget
-  // holds the purchase back. The quote says so before anything is ordered.
-  const [blocked, setBlocked] = useState<'budget' | 'offers'>()
+  const preference = usePurchasePreference()
+  const [matrix, setMatrix] = useState<{ scope: string; selected: Set<string>; ordered?: Line[] }>()
+  const [blocked, setBlocked] = useState<PurchaseBlock>()
   const { from, to } = marketWindow(period)
+  const scope = JSON.stringify([
+    generation,
+    site.workspaceId,
+    site.organizationId,
+    site.revision,
+    site.accessRevision,
+    market,
+    from,
+    to,
+    gapDomain,
+    sides.map((s) => s.host),
+    prices,
+  ])
+  const open = matrix?.scope === scope ? matrix.selected : undefined
+  const ordered = open ? matrix?.ordered : undefined
+  const ticket = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      ticket.current++
+    },
+    [scope],
+  )
+
+  function close() {
+    if (pending) return
+    ticket.current++
+    clear()
+    setMatrix(undefined)
+  }
 
   // The cell of a domain and a column: its line, or undefined where it does not apply.
   function lineOf(side: Side, column: Column): Line | undefined {
@@ -98,7 +132,8 @@ export function useBuy({
     }
     return { domain: side.host, module: column.module }
   }
-  const price = (line: Line) => priceOf(prices, [line])
+  const price = (line: Line) =>
+    ordered?.some((l) => keyOf(l) === keyOf(line)) ? undefined : priceOf(prices, [line])
   const cells = sides.flatMap((side) =>
     columns.flatMap((column) => {
       const line = lineOf(side, column)
@@ -110,105 +145,69 @@ export function useBuy({
     cells.some((c) => c.column === column && (stored(c.line) || price(c.line) !== undefined)),
   )
 
-  function buy(lines: Line[]) {
+  function buy(lines: Line[], quiet?: QuietPurchase) {
+    if (pending || !prices?.canBuy || !lines.length) return
+    const requestId = ++ticket.current
+    const active = () =>
+      ticket.current === requestId &&
+      feed.getSnapshot().generation === generation &&
+      marketWindow(period).to === to
     clear()
     setBlocked(undefined)
     run(
       async () => {
+        if (!active()) return
         await before?.()
-        const ordered: Line[] = []
-        let checkedBudget = false
-        for (const [i, line] of lines.entries()) {
-          const selection = {
-            kind: reportKind(line.module),
-            domain: line.domain,
-            market,
-            from,
-            to,
-            page: 1,
-          }
-          let quote
-          try {
-            quote = await client.quoteMarket({
-              selection,
-              refresh: false,
-              report: { type: line.module, ...(line.rival && { rival: line.rival }) },
-            })
-          } catch (error) {
-            // Only too many open offers keep a new one from being made.
-            if (error instanceof RequestError && error.code === 'limit_reached')
-              return { ordered, blocked: 'offers' as const }
-            throw error
-          }
-          if (quote.domain !== line.domain || quote.kind !== selection.kind)
-            throw new RequestError('forbidden')
-          if (quote.documentId || quote.pending || !quote.maximumCents) {
-            if (quote.pending) ordered.push(line)
-            continue
-          }
-          // Everything still to buy must fit before the first module is bought.
-          const rest = checkedBudget ? 0 : (priceOf(prices, lines.slice(i)) ?? 0)
-          checkedBudget = true
-          if (quote.availableCents < Math.max(rest, quote.maximumCents))
-            return { ordered, blocked: 'budget' as const }
-          try {
-            await client.buyMarket({
-              id: quote.id,
-              priceVersion: quote.priceVersion,
-              maximumCents: quote.maximumCents,
-              confirmed: true,
-              ...(quote.pricing && { externalUsd: quote.pricing.externalUsd }),
-            })
-          } catch (error) {
-            if (error instanceof RequestError && error.code === 'limit_reached')
-              return { ordered, blocked: 'budget' as const }
-            throw error
-          }
-          ordered.push(line)
-        }
-        return { ordered, blocked: undefined }
+        return buyAnalysis(
+          { workspaceId: site.workspaceId, prices, lines, market, from, to },
+          client,
+          active,
+          quiet,
+        )
       },
       (result) => {
-        setOpen(undefined)
+        if (!active() || !result) return
+        if (result.declined)
+          setMatrix({ scope, selected: new Set(lines.map(keyOf)), ordered: result.ordered })
+        else setMatrix(undefined)
         setBlocked(result.blocked)
-        // Whatever was ordered arrives without a reload.
-        if (result.ordered.length) done(result.ordered)
+        if (result.blocked === 'changed')
+          queries
+            .invalidateQueries({ queryKey: ['competitor-prices', generation, site.workspaceId] })
+            .catch(() => undefined)
+        if (result.ordered.length) done([...(ordered ?? []), ...result.ordered])
       },
     )
   }
 
-  // Small purchases start at once. From ten cents the matrix opens with the
-  // modules of the button already checked.
+  // Small purchases start at once. A changed offer always needs a new review.
   function start(lines: Line[]) {
+    if (pending || open || !prices?.canBuy) return
     const wanted = lines.filter((l) => !stored(l) && price(l) !== undefined)
     const cents = priceOf(prices, wanted)
     if (cents === undefined || !wanted.length) return
-    if (cents < directPurchaseCents) buy(wanted)
-    else setOpen(new Set(wanted.map(keyOf)))
+    const quiet = preference.quietPurchase(cents)
+    if (cents < directPurchaseCents && !blocked && quiet) buy(wanted, quiet)
+    else setMatrix({ scope, selected: new Set(wanted.map(keyOf)) })
   }
 
   const checked = open ?? new Set<string>()
   const chosen = buyable.filter((c) => checked.has(keyOf(c.line))).map((c) => c.line)
   const sum = priceOf(prices, chosen) ?? 0
-  const toggle = (lines: Line[], on: boolean) =>
-    setOpen((set) => {
-      const next = new Set(set)
-      for (const line of lines) {
-        if (on) next.add(keyOf(line))
-        else next.delete(keyOf(line))
-      }
-      return next
-    })
+  function toggle(lines: Line[], on: boolean) {
+    // A previous retry action belongs to the old selection only.
+    ticket.current++
+    clear()
+    const selected = new Set(checked)
+    for (const line of lines) {
+      if (on) selected.add(keyOf(line))
+      else selected.delete(keyOf(line))
+    }
+    setMatrix({ ...matrix, scope, selected })
+  }
 
   const dialog = open && (
-    <Dialog
-      title={t('caConfirmTitle')}
-      close={() => {
-        if (!pending) setOpen(undefined)
-      }}
-      closeLabel={t('close')}
-      dismissible={!pending}
-    >
+    <Dialog title={t('caConfirmTitle')} close={close} closeLabel={t('close')} dismissible={!pending}>
       <div className="ca-buy">
         <p className="sub">{t('caBuyText')}</p>
         <div className="ca-buy-grid">
@@ -297,7 +296,7 @@ export function useBuy({
           <span className="ca-buy-sum">
             {t('caConfirmTotal')} <strong>{euro(sum, locale)}</strong>
           </span>
-          <Button disabled={pending} onClick={() => setOpen(undefined)}>
+          <Button disabled={pending} onClick={close}>
             {t('cancel')}
           </Button>
           <Button
@@ -320,11 +319,11 @@ export function useBuy({
         <Notice
           tone="amber"
           icon="clock"
-          title={t(blocked === 'offers' ? 'caTooManyOffers' : 'mlOverBudget')}
+          title={t(blockedLabels[blocked])}
           action={<Button onClick={() => setBlocked(undefined)}>{t('close')}</Button>}
         />
       )}
     </>
   )
-  return { start, busy: pending, blocked: !!blocked, dialog, notice }
+  return { start, busy: pending, blocked: blocked === 'budget', dialog, notice }
 }

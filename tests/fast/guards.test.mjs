@@ -1,11 +1,58 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resolve } from 'node:path'
+import { globSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import ts from 'typescript'
 import { ESLint } from 'eslint'
 import { browserBoundary } from '../../tools/boundary.mjs'
-import { verifyImports } from '../../tools/imports.mjs'
+import { inspectFile, verifyImports } from '../../tools/imports.mjs'
+
+await test('source files stay within 1,000 nonblank lines', () => {
+  // Existing installations verify the checksums of these two migrations.
+  const immutable = ['action_agents.sql', 'automation.sql'].map((name) =>
+    join('packages/database/migrations', name),
+  )
+  const files = globSync([
+    '{apps,packages}/*/src/**/*.{ts,tsx,mts,css}',
+    '{tests,tools,deploy,packages/knowledge/test}/**/*.{ts,tsx,mjs}',
+    'packages/database/migrations/*.sql',
+  ])
+  const oversized = files.filter(
+    (file) =>
+      !immutable.includes(file) &&
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim()).length > 1000,
+  )
+  assert.deepEqual(oversized, [], 'Split by responsibility or document a justified exception')
+})
+
+await test('type queries and import aliases respect ownership and static initialization', () => {
+  const inspect = (code) => inspectFile(resolve('apps/web/src/probe.ts'), code)
+  for (const code of [
+    "type Secret = import('node:fs').Stats",
+    "import fs = require('node:fs')",
+    "import type fs = require('node:fs')",
+    "void import('node:fs')",
+  ])
+    assert.throws(() => inspect(code), /Forbidden browser import: node:fs/)
+  assert.deepEqual(
+    inspect(`
+    import paths = require('./paths.ts')
+    type Paths = typeof import('./paths.ts')
+    import type More = require('./paths.ts')
+    void import('./paths.ts')
+  `),
+    ['apps/web/src/paths.ts'],
+  )
+})
+
+await test('web stylesheets must exist inside the web source tree', () => {
+  const file = resolve('apps/web/src/probe.ts')
+  for (const path of ['./missing.css', '../../../packages/ui/src/theme.css'])
+    assert.throws(() => inspectFile(file, `import '${path}'`), /Invalid stylesheet/)
+})
 
 await test('runtime packages use their public owners', () => {
   verifyImports()
@@ -44,6 +91,7 @@ await test('a dynamic import via a re-export cannot smuggle a database driver in
 await test('typed lint rejects direct output, unsafe callbacks, unhandled work and a missing state', async () => {
   const eslint = new ESLint()
   const snippets = [
+    [`export function crowded(n:number){${'if (n) n--;'.repeat(40)}return n}`, 'complexity'],
     ["import {Pool} from 'pg'; export const pool=Pool", 'no-restricted-imports'],
     [
       "import type {Context} from 'hono'; export const leak=(c:Context)=>c.json({internalTrace:'secret'})",

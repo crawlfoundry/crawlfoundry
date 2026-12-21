@@ -27,7 +27,8 @@ await test('the same test order survives lost replies, credits once, reverses in
   await using p = await product(undefined, undefined, undefined, { simulatePayments: true })
   const { page, site, dialog, accept, click } = p
   const { org } = site.fixture
-  const url = site.origin + '/#/org/guthaben?org=' + org
+  const legacy = site.origin + '/#/org/guthaben?org=' + org
+  const url = new URL('/o/studio-nord/funds', site.origin).href
   const commands: CheckoutCommand[] = []
   const lost = new Set(['create', 'pay'])
   await page.route(site.origin + '/api/v1/organizations/' + org + '/checkouts', async (route) => {
@@ -39,7 +40,7 @@ await test('the same test order survives lost replies, credits once, reverses in
       await route.abort('failed')
     } else await route.continue()
   })
-  await page.goto(url)
+  await page.goto(legacy)
   const panel = page.locator('.co-panel')
   const receipt = panel.locator('.co-receipt')
   const available = page.locator('header .header-funds')

@@ -62,14 +62,17 @@ await test('keywords, search results and tracking use the selected site and revo
     await page.getByRole('cell', { name: '0', exact: true }).first().waitFor()
     await screens('kw-database')
     await click('Rosen schneiden')
-    await click('Suchergebnisse eintragen')
+    // Own measurements sit behind the edit icon of the keyword page.
+    await click('Eigene Messung eintragen')
+    await accept('Suchergebnisse eintragen')
     await dialog
       .getByRole('textbox', { name: /Eine URL je Zeile/ })
       .fill('https://nachbar.example/rosen\nhttps://garten.example/rosen/')
     await accept('Vorschau')
     await accept('Speichern')
     await dialog.waitFor({ state: 'hidden' })
-    await page.getByText('https://garten.example/rosen/', { exact: true }).waitFor()
+    // The results show each address without its scheme.
+    await page.getByText('garten.example/rosen/', { exact: true }).waitFor()
     await screens('kw-detail')
     assert.ok(!page.url().includes('Rosen'))
     await click('Rankings')

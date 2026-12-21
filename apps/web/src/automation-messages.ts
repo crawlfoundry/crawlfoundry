@@ -282,6 +282,18 @@ export const automationMessages = {
     'Kostenpflichtige Zeitpläne brauchen einen Höchstbetrag je Lauf und je Monat.',
     'Paid schedules need a maximum per run and per month.',
   ],
+  autoCapsOrder: [
+    'Der Höchstbetrag je Monat muss mindestens so hoch sein wie der Höchstbetrag je Lauf.',
+    'The monthly maximum must be at least as high as the maximum per run.',
+  ],
+  autoInvalidCap: [
+    'Gib einen Betrag bis {maximum} mit höchstens zwei Nachkommastellen ein.',
+    'Enter an amount up to {maximum} with at most two decimal places.',
+  ],
+  autoNoTrackingPrice: [
+    'Für das Rank-Tracking fehlt ein gültiger Preis. Prüfe den Preis erneut.',
+    'Rank tracking has no valid price. Check the price again.',
+  ],
   autoMaxTotal: ['Höchstbetrag', 'Maximum'],
   autoEdit: ['Bearbeiten', 'Edit'],
   autoReportEdition: ['Ausgabe', 'Edition'],

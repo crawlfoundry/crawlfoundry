@@ -3,26 +3,23 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AuditId, type OperationId } from '@crawlfoundry/contracts/access'
 import { CrawlLogQuery } from '@crawlfoundry/contracts/audit-crawl-log'
-import { PublicHttpsProfile, type Fetched, type FetchPage } from '@crawlfoundry/contracts/fetch'
+import { type Fetched, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import {
   auditPerformance,
   getAuditCrawlLog,
   getAuditInsights,
   getAuditStats,
   getOperation,
-  startAudit,
 } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
-import { installation, listScopes, work, type Database } from '@crawlfoundry/database'
-import { maintain } from '@crawlfoundry/database/operator'
+import { listScopes, work } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import { labsIdle, storePerformance } from '../../apps/worker/src/lab-metrics.ts'
 import { setup, type TestSystem } from '../setup.ts'
+import { publicRun } from './audit-public-run.ts'
 
 // Synthetic pages only. The fetch adapter never opens a connection. Every page
 // links /kuendigen in its navigation, a page that asks not to be indexed.
-const domain = 'garten.auditfixture'
-const origin = 'https://' + domain
 function page(path: string, size: number): Fetched {
   if (path === '/kuendigen')
     return {
@@ -30,7 +27,7 @@ function page(path: string, size: number): Fetched {
       path,
       status: 200,
       redirects: 0,
-      html: '<html lang="de"><title>Kündigen</title><meta name="robots" content="noindex"><h1>Kündigen</h1></html>',
+      html: '<html lang="de"><title>KÃ¼ndigen</title><meta name="robots" content="noindex"><h1>KÃ¼ndigen</h1></html>',
     }
   const n = path === '/' ? 0 : Number(path.split('/')[2])
   if (path !== '/' && !(n >= 1 && n <= size))
@@ -50,7 +47,7 @@ function page(path: string, size: number): Fetched {
       '<html lang="de"><head><title>Gartenpflege Teil ' +
       n +
       '</title><script src="/app.js"></script><link rel="stylesheet" href="/s.css"></head><body>' +
-      '<nav><a href="/kuendigen">Abo kündigen</a></nav><h1>Gartenpflege ' +
+      '<nav><a href="/kuendigen">Abo kÃ¼ndigen</a></nav><h1>Gartenpflege ' +
       n +
       '</h1><main><p>' +
       'Rasen, Beete und Hecken brauchen im Jahr unterschiedliche Pflege. '.repeat(10) +
@@ -60,35 +57,6 @@ function page(path: string, size: number): Fetched {
   }
 }
 
-async function publicRun(t: TestSystem, worker: Database, pageLimit: number) {
-  const { a, org, owner } = t.fixture
-  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  await t.admin.query('UPDATE app.workspace SET domain=$2 WHERE id=$1', [a, domain])
-  const { operationId } = await startAudit(t.app, owner, a, randomUUID(), {
-    mode: 'sample',
-    pageLimit: 2,
-  })
-  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
-  const result = await maintain(t.urls.migrate, t.epoch, {
-    action: 'approve-public-https',
-    email: 'owner@demo.example',
-    organization: org,
-    workspace: a,
-    origin,
-    verification: 'file',
-    minutes: 60,
-    confirmed: true,
-  })
-  assert.ok('profile' in result)
-  const profile = PublicHttpsProfile.parse(result.profile)
-  await installation.heartbeat(worker, true, profile)
-  await t.admin.query(
-    `UPDATE jobs.operation SET input=jsonb_build_object('mode','http','pageLimit',$3::int),
-     public_https_approval_id=$2,owner_verified_at=floor(extract(epoch FROM clock_timestamp())*1000) WHERE id=$1`,
-    [operationId, profile.approvalId, pageLimit],
-  )
-  return operationId
-}
 const count = async (t: TestSystem, sql: string, id: string) =>
   Number((await t.admin.query<{ n: string }>(sql, [id])).rows[0]?.n)
 const journal = (t: TestSystem, id: OperationId) =>

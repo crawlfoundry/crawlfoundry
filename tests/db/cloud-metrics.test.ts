@@ -1,0 +1,117 @@
+import { Cents } from '@crawlfoundry/contracts/access'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
+import { importKeywords, keyword, keywordOrderService } from '@crawlfoundry/core'
+import { cloudCard } from '@crawlfoundry/core/cloud-metrics'
+import { cloudKeywordSource } from '@crawlfoundry/core/dataforseo'
+import { checkedSource, processKeywordOrder } from '@crawlfoundry/core/worker'
+import { revokeSupplierContract } from '../../packages/database/src/supplier-contract.ts'
+import { cloudFixture, simulatedSupplier } from '../cloud-metrics.ts'
+import { confirmation } from '../keyword-orders.ts'
+
+await test('hosted overview locks the price, reconciles lost responses and charges the wallet only for delivered values', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { app, worker, owner, a, org, rates, issue, secret, origin, epoch, cash } =
+    await cloudFixture(resources)
+  const { card, account } = secret
+  const requests: string[] = []
+  const transport = simulatedSupplier(requests, () => assert.fail('unexpected crash'))
+  const source = () => cloudKeywordSource(secret, origin, epoch, transport)
+  assert.throws(() => cloudCard(secret, origin, epoch))
+  assert.throws(() => cloudCard({ ...card, validUntil: Date.now() }, origin, epoch))
+  assert.throws(() => cloudCard({ ...card, connectLoginHash: card.approvedLoginHash }, origin, epoch))
+  assert.throws(() => cloudCard(card, 'https://different.example.org', epoch))
+  assert.throws(() => cloudKeywordSource(secret, origin, randomUUID(), transport))
+  assert.throws(() =>
+    cloudKeywordSource({ card, account: { ...account, login: 'other' } }, origin, epoch, transport),
+  )
+  assert.throws(() => checkedSource({ ...source() }))
+  assert.ok(!JSON.stringify(source()).includes(account.password))
+  const orders = keywordOrderService(app, rates)
+  await issue('wallet')
+  assert.equal((await orders.list(owner, a)).enabled, false)
+  const permission = await issue('app')
+  assert.equal((await orders.list(owner, a)).enabled, true)
+  assert.equal((await keywordOrderService(app, { ...rates }).list(owner, a)).enabled, false)
+  const otherEpoch = randomUUID()
+  const restored = cloudCard({ ...card, epoch: otherEpoch }, origin, otherEpoch)
+  assert.equal((await keywordOrderService(app, restored).list(owner, a)).enabled, false)
+  const wallet = async () =>
+    (
+      await cash.query<{ balance: number; reserved: number }>(
+        'SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1',
+        [org],
+      )
+    ).rows[0]
+  async function prepare(phrase: string) {
+    const {
+      ids: [id],
+    } = await importKeywords(orders.db, owner, a, {
+      market: 'DE',
+      language: 'de',
+      device: 'mobile',
+      engine: 'google',
+      location: null,
+      source: 'manual',
+      list: null,
+      maximumCents: 0,
+      tracked: true,
+      entries: [{ phrase, topic: null }],
+    })
+    assert.ok(id)
+    const targets = [{ id, version: 0 }]
+    await assert.rejects(orders.quote(owner, a, { kind: 'serp', depth: 10, targets, fresh: false }))
+    const quote = await orders.quote(owner, a, { kind: 'metrics', depth: null, targets, fresh: false })
+    assert.equal(quote.maximumCents, 2)
+    assert.equal(quote.externalUsd, null)
+    const key = randomUUID()
+    const admit = () => orders.admit(owner, a, key, confirmation(quote))
+    await assert.rejects(
+      orders.admit(owner, a, randomUUID(), { ...confirmation(quote), maximumCents: Cents.parse(1) }),
+    )
+    await admit()
+    const job = KeywordDelivery.parse({ id: quote.id, organizationId: org, workspaceId: a, v: 1 })
+    return { job, id, replay: admit, execute: () => processKeywordOrder(worker, job, source()) }
+  }
+  const ok = await prepare('blumen')
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 2 })
+  const stale = cloudKeywordSource(
+    { card: { ...card, epoch: otherEpoch }, account },
+    origin,
+    otherEpoch,
+    transport,
+  )
+  await assert.rejects(processKeywordOrder(worker, ok.job, stale), /match installation/)
+  assert.equal(requests.length, 0)
+  assert.equal(await ok.execute(), 'completed')
+  assert.equal(await ok.execute(), null)
+  assert.equal((await ok.replay()).chargedCents, 2)
+  assert.equal((await keyword(orders.db, owner, a, ok.id)).entry.metrics?.value.volume, 40)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+
+  for (const revoked of [false, true]) {
+    const lost = await prepare(revoked ? 'verlust nach widerruf' : 'verlust')
+    assert.equal(await lost.execute(), 'acceptance_unknown')
+    assert.deepEqual(await wallet(), { balance: 998, reserved: 2 })
+    if (revoked) assert.equal(await revokeSupplierContract(cash, epoch, permission), true)
+    await cash.query('UPDATE jobs.keyword_order SET next_check_at=1 WHERE id=$1', [lost.job.id])
+    assert.equal(await lost.execute(), revoked ? 'blocked' : 'failed')
+    assert.equal(await lost.execute(), null)
+    assert.equal((await lost.replay()).chargedCents, 0)
+    assert.equal((await keyword(orders.db, owner, a, lost.id)).entry.metrics, null)
+    assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+    const {
+      rows: [row],
+    } = await cash.query<{ cost: string }>(
+      "SELECT receipt->>'costUsd' AS cost FROM jobs.keyword_order WHERE id=$1",
+      [lost.job.id],
+    )
+    assert.equal(row?.cost, '0.01212')
+  }
+  assert.equal((await orders.list(owner, a)).enabled, false)
+  assert.equal((await keyword(orders.db, owner, a, ok.id)).entry.metrics, null)
+  assert.equal(requests.filter((p) => p.endsWith('/live')).length, 3)
+  assert.equal(requests.filter((p) => p.endsWith('/id_list')).length, 2)
+})

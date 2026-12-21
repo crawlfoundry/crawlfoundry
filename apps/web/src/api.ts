@@ -6,6 +6,7 @@ import {
 } from '@crawlfoundry/contracts/analytics'
 import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
 import { type ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import {
   MarketOffers,
   MarketReceipt,
@@ -73,6 +74,8 @@ import {
   AreaQuote,
   AreaSchedulePage,
   AreaScheduleResult,
+  KnowledgePage,
+  type KnowledgeSelection,
   Index,
   Stored,
   Removed,
@@ -111,7 +114,6 @@ import {
   DataWorkPackage,
   type ChangeDataWork,
 } from '@crawlfoundry/contracts/evidence'
-import type { z } from 'zod'
 import { AuditInsights, type AuditInsightQuery } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditInsightsApi } from '@crawlfoundry/server/audit-insights'
 import type { AuditStatsApi } from '@crawlfoundry/server/audit-stats'
@@ -210,7 +212,7 @@ import {
   JobPage,
   type JobQuery,
   Operation,
-  type StartInput,
+  type AuditStart,
   type SiteImport,
   type SiteCrawl,
   SiteCrawlStatus,
@@ -221,7 +223,6 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import {
   Problem,
-  type ErrorCode,
   type Site,
   type OperationId,
   type AuditId,
@@ -234,97 +235,33 @@ import {
   type SetupInput,
   OperatorDiagnostics,
 } from '@crawlfoundry/contracts/session'
-import type { Label } from './messages.ts'
-import { buildChanged } from './build-hint.ts'
-
-const audit = hc<AuditApi>('/').api.v1
-const sessions = hc<SessionApi>('/').api.v1
-export class RequestError extends Error {
-  readonly code: ErrorCode | 'network' | 'proxy' | 'update'
-  readonly id: string | undefined
-  constructor(code: RequestError['code'], id?: string) {
-    super(code)
-    this.code = code
-    this.id = id
-  }
-}
-export function errorLabel(e: unknown): Label {
-  if (!(e instanceof RequestError)) return 'unavailable'
-  switch (e.code) {
-    case 'network':
-    case 'unavailable':
-      return 'networkError'
-    case 'proxy':
-      return 'proxy'
-    case 'update':
-      return 'update'
-    case 'unauthorized':
-      return 'loginError'
-    case 'detail_expired':
-      return 'expired'
-    case 'not_found':
-      return 'notAvailable'
-    case 'recovery_required':
-      return 'recovery'
-    case 'forbidden':
-      return 'forbidden'
-    case 'limit_reached':
-      return 'limit'
-    case 'quotes_open':
-      return 'quotesOpen'
-    case 'too_large':
-    case 'invalid_request':
-      return 'invalid'
-    case 'conflict':
-      return 'conflict'
-    case 'unsupported_version':
-    case 'internal_error':
-      return 'unavailable'
-  }
-}
-const release =
-  typeof document === 'undefined'
-    ? undefined
-    : document.querySelector<HTMLMetaElement>('meta[name="cf-release"]')?.content
-// Runs only on a would-be proxy fault and never repeats the request.
-const proxy = async (response?: Response): Promise<never> => {
-  throw new RequestError(
-    (await buildChanged(response?.headers.get('X-Crawl-Build'))) ? 'update' : 'proxy',
-  )
-}
-export async function read<S extends z.ZodType>(
-  pending: Promise<Response>,
-  schema: S,
-): Promise<z.output<S>> {
-  const response = await pending.catch(() => {
-    throw new RequestError('network')
-  })
-  if (!response.headers.get('Content-Type')?.includes('application/json')) return proxy(response)
-  const version = response.headers.get('X-Crawl-Release')
-  if (
-    release &&
-    version !== release &&
-    (!version ||
-      !response.headers
-        .get('X-Crawl-Compatible')
-        ?.split(',')
-        .some((v) => v.trim() === release))
-  )
-    throw new RequestError('update')
-  const value: unknown = await response.json().catch(() => proxy(response))
-  if (!response.ok) {
-    const problem = Problem.safeParse(value)
-    if (!problem.success) return proxy(response)
-    throw new RequestError(problem.data.error, problem.data.requestId)
-  }
-  const parsed = schema.safeParse(value)
-  if (!parsed.success) return proxy(response)
-  return parsed.data
-}
 
 import type { ExportQuery } from '@crawlfoundry/contracts/audit-export'
 import type { AccountApi } from '@crawlfoundry/server/account'
-import { AccountState, AccountResult, type AccountChange } from '@crawlfoundry/contracts/account'
+import {
+  AccountState,
+  AccountResult,
+  quietPurchaseHeader,
+  type AccountChange,
+} from '@crawlfoundry/contracts/account'
+import { read, RequestError } from './api-response.ts'
+export {
+  read,
+  RequestError,
+  retryOf,
+  recentProblems,
+  errorLabel,
+  type RecentProblem,
+} from './api-response.ts'
+
+// The header is absent for explicit consent. The idempotency key and quoted
+// amount remain identical if the same order needs manual review.
+export function quietHeaders(total?: number): Record<string, string> {
+  return total === undefined ? {} : { [quietPurchaseHeader]: String(total) }
+}
+
+const audit = hc<AuditApi>('/').api.v1
+const sessions = hc<SessionApi>('/').api.v1
 const account = hc<AccountApi>('/').api.v1.account
 export const api = {
   account: (session: string, signal: AbortSignal) =>
@@ -618,12 +555,25 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(records['market-offers'].$post({ param, json }, { init: { signal } }), MarketOffers),
     quoteMarket: (json: QuoteMarket) =>
       read(records['quote-market'].$post({ param, json }), MarketQuote),
-    buyMarket: (json: ConfirmMarket) => read(records['buy-market'].$post({ param, json }), MarketOrder),
+    buyMarket: (json: ConfirmMarket, quietCents?: number) =>
+      read(
+        records['buy-market'].$post({ param, json }, { headers: quietHeaders(quietCents) }),
+        MarketOrder,
+      ),
     takeMarket: (json: TakeMarket) => read(records['take-market'].$post({ param, json }), MarketReceipt),
     fetchMarket: (json: TakeMarket) =>
       read(records['fetch-market'].$post({ param, json }), MarketReceipt),
+    // Stops a market order before it reaches the supplier. Only what was already
+    // delivered and stored is charged, the rest of the reservation is released.
+    cancelMarket: (orderId: string) =>
+      read(
+        records['market-orders'][':orderId'].cancel.$post({ param: { ...param, orderId } }),
+        Cancellation,
+      ),
     browse: (json: Browse, signal: AbortSignal) =>
       read(records.browse.$post({ param, json }, { init: { signal } }), Index),
+    briefing: (json: KnowledgeSelection, signal: AbortSignal) =>
+      read(records.briefing.$post({ param, json }, { init: { signal } }), KnowledgePage),
     document: (kind: Kind, id: DocumentId, signal: AbortSignal) =>
       read(
         records[':kind'][':id'].$get({ param: { workspaceId, kind, id } }, { init: { signal } }),
@@ -650,9 +600,18 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       ),
     keywordOrders: (signal: AbortSignal) =>
       read(terms.orders.$get({ param }, { init: { signal } }), KeywordOrders),
+    // Stops a keyword or ranking order before its request went to the supplier.
+    cancelKeywordOrder: (orderId: string) =>
+      read(terms.orders[':orderId'].cancel.$post({ param: { ...param, orderId } }), Cancellation),
     keywordQuote: (json: QuoteRequest) => read(terms.quotes.$post({ param, json }), KeywordQuote),
-    confirmKeywordOrder: (json: ConfirmOrder, key: string) =>
-      read(terms.orders.$post({ param, json }, { headers: { 'Idempotency-Key': key } }), KeywordOrder),
+    confirmKeywordOrder: (json: ConfirmOrder, key: string, quietCents?: number) =>
+      read(
+        terms.orders.$post(
+          { param, json },
+          { headers: { 'Idempotency-Key': key, ...quietHeaders(quietCents) } },
+        ),
+        KeywordOrder,
+      ),
     lookupKeywords: (json: KeywordLookup, signal: AbortSignal) =>
       read(terms.lookup.$post({ param, json }, { init: { signal } }), KeywordMatches),
     keywordResults: (json: KeywordResultsQuery, signal: AbortSignal) =>
@@ -929,7 +888,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         Accepted,
       ),
-    start: (key: string, json: StartInput) =>
+    start: (key: string, json: AuditStart) =>
       read(
         audit.workspaces[':workspaceId'].audits.$post(
           { param: { workspaceId }, json },

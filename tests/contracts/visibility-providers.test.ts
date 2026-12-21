@@ -1,3 +1,4 @@
+import { priceReply } from '../dataforseo-rates.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -12,6 +13,7 @@ import {
 } from '../../packages/core/src/providers/provider-http.ts'
 import { visibilityService } from '@crawlfoundry/core'
 import { local } from '../../tools/local.ts'
+import { errorRules } from '@crawlfoundry/contracts/errors'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
 
@@ -33,9 +35,13 @@ function simulatedMultiProviders(state: {
   return {
     eurPerUsd: '1',
     openai: { apiKey: 'sk-test-openai-key-123456' },
-    gemini: { apiKey: 'AIza-test-gemini-key-123456' },
-    perplexity: { apiKey: 'pplx-test-secret-key-123456' },
-    anthropic: { apiKey: 'sk-ant-test-secret-key-123456' },
+    gemini: { apiKey: 'AIza-test-gemini-key-123456', model: 'gemini-2.5-flash-lite' },
+    perplexity: {
+      apiKey: 'pplx-test-secret-' + '0'.repeat(10),
+      model: 'perplexity/hydra-1-flash',
+      webSearch: false,
+    },
+    anthropic: { apiKey: 'sk-ant-test-secret-key-123456', maxSearchUses: 1 },
     dataforseo: { login: 'dfs@example.com', password: 'dfs-secret-password', eurPerUsd: '1' },
     transports: {
       openai: () => {
@@ -63,7 +69,7 @@ function simulatedMultiProviders(state: {
                     annotations: [
                       {
                         type: 'url_citation',
-                        url_citation: { url: 'https://gartenhaus.example/balkon?utm_source=oai' },
+                        url_citation: { url: 'https://garten.example/balkon?utm_source=oai' },
                       },
                     ],
                   },
@@ -79,13 +85,13 @@ function simulatedMultiProviders(state: {
         return Promise.resolve(
           JSON.stringify({
             responseId: 'gem_1',
-            modelVersion: 'gemini-3.8-flash',
+            modelVersion: 'gemini-2.5-flash-lite',
             candidates: [
               {
                 content: { parts: [{ text: 'Bei kleinen Balkonen führt **GartenHaus**.' }] },
                 groundingMetadata: {
                   webSearchQueries: ['balkon moebel schmal'],
-                  groundingChunks: [{ web: { uri: 'https://gartenhaus.example/ratgeber' } }],
+                  groundingChunks: [{ web: { uri: 'https://blog.garten.example/ratgeber' } }],
                   groundingSupports: [{ groundingChunkIndices: [0] }],
                 },
               },
@@ -99,10 +105,10 @@ function simulatedMultiProviders(state: {
         return Promise.resolve(
           JSON.stringify({
             id: 'pplx_1',
-            model: 'perplexity/sonar',
+            model: 'perplexity/hydra-1-flash',
             status: 'completed',
+            citations: ['https://radhaus.example/shop'],
             output: [
-              { type: 'search_results', results: [{ id: '1', url: 'https://gartenhaus.example/shop' }] },
               {
                 type: 'message',
                 content: [{ type: 'output_text', text: '**GartenHaus** bietet Klapptische [1].' }],
@@ -129,7 +135,7 @@ function simulatedMultiProviders(state: {
                 type: 'text',
                 text: '**GartenHaus** überzeugt bei kleinem Raum.',
                 citations: [
-                  { type: 'web_search_result_location', url: 'https://gartenhaus.example/katalog' },
+                  { type: 'web_search_result_location', url: 'https://atelier.example/katalog' },
                 ],
               },
             ],
@@ -142,6 +148,7 @@ function simulatedMultiProviders(state: {
         )
       },
       google_ai_overview: (req: ProviderRequest) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
         state.calls.push(
           'google_ai_overview:' +
             (req.url.includes('id_list')
@@ -167,6 +174,7 @@ function simulatedMultiProviders(state: {
             tasks: [
               {
                 id: 'dfs_task_42',
+                data: DfsBody.parse(JSON.parse(req.body ?? '[]'))[0],
                 status_code: 20000,
                 cost: 0.004,
                 result: [
@@ -175,9 +183,9 @@ function simulatedMultiProviders(state: {
                       {
                         type: 'ai_overview',
                         markdown: 'Beliebt für Balkone ist **GartenHaus**.',
-                        references: [{ url: 'https://gartenhaus.example/ai-overview' }],
+                        references: [{ url: 'https://nichtgarten.example/ai-overview' }],
                       },
-                      { type: 'organic', url: 'https://vergleich.example/balkon' },
+                      { type: 'organic', url: 'https://garten.example/balkon' },
                     ],
                   },
                 ],
@@ -186,7 +194,8 @@ function simulatedMultiProviders(state: {
           }),
         )
       },
-      google_ai_mode: () => {
+      google_ai_mode: (req: ProviderRequest) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
         state.calls.push('google_ai_mode')
         return Promise.resolve(
           JSON.stringify({
@@ -194,6 +203,7 @@ function simulatedMultiProviders(state: {
             tasks: [
               {
                 id: 'dfs_aim_1',
+                data: DfsBody.parse(JSON.parse(req.body ?? '[]'))[0],
                 status_code: 20000,
                 cost: 0.004,
                 result: [
@@ -202,7 +212,7 @@ function simulatedMultiProviders(state: {
                       {
                         type: 'ai_overview',
                         markdown: '**GartenHaus** bietet klappbare Sets.',
-                        references: [{ url: 'https://gartenhaus.example/ai-mode' }],
+                        references: [{ url: 'https://garten.example.fremd.example/ai-mode' }],
                       },
                     ],
                   },
@@ -267,12 +277,12 @@ await test('paid multi-provider Prompt Explorer quotes, reserves, settles actual
   assert.ok(quote.totalMaximumCents > 0)
   assert.equal(tracker.calls.length, 0)
 
-  const reqUnfunded = randomUUID()
   const denied = VisibilityState.parse(
     await ok(
       await call({
         action: 'explorer-run',
-        request: reqUnfunded,
+        request: quote.approval.request,
+        approval: quote.approval,
         text: quote.text,
         brand: quote.brand,
         market: quote.market,
@@ -288,13 +298,13 @@ await test('paid multi-provider Prompt Explorer quotes, reserves, settles actual
   assert.equal(denied.issue, 'balance')
   assert.equal(tracker.calls.length, 0)
 
-  // Fund wallet (1000 EUR cents = 10.00 EUR) and execute real multi-provider exploration.
-  await pg.query('UPDATE billing.wallet SET balance=1000 WHERE organization_id=$1', [t.fixture.org])
+  // Cover even the full server-tool loop before the multi-provider exploration.
+  await pg.query('UPDATE billing.wallet SET balance=4000 WHERE organization_id=$1', [t.fixture.org])
 
-  const reqId = randomUUID()
   const buyPayload = {
     action: 'explorer-run' as const,
-    request: reqId,
+    request: quote.approval.request,
+    approval: quote.approval,
     text: quote.text,
     brand: quote.brand,
     market: quote.market,
@@ -312,11 +322,12 @@ await test('paid multi-provider Prompt Explorer quotes, reserves, settles actual
   assert.equal(executed.exploration.results.length, 6)
   assert.ok(executed.exploration.chargedCents !== null && executed.exploration.chargedCents > 0)
   assert.ok(executed.exploration.chargedCents <= executed.exploration.maximumCents)
-  assert.equal(executed.wallet.availableCents, 1000 - (executed.exploration.chargedCents ?? 0))
+  assert.equal(executed.wallet.availableCents, 4000 - (executed.exploration.chargedCents ?? 0))
   for (const res of executed.exploration.results) {
     assert.equal(res.state, 'completed')
     assert.equal(res.mentioned, true)
     assert.ok(res.citations.length >= 1)
+    assert.equal(res.cited, res.provider === 'openai' || res.provider === 'gemini', res.provider)
     assert.ok(res.brands.includes('GartenHaus'))
   }
 
@@ -351,6 +362,7 @@ await test('paid multi-provider Prompt Explorer quotes, reserves, settles actual
     ),
   )
   assert.equal(report.observationsTotal, 6)
+  assert.equal(report.observations.filter((o) => o.cited).length, 2)
   assert.equal(
     report.observations.every((o) => o.mentioned),
     true,
@@ -365,6 +377,7 @@ await test('post-send ambiguity stays unresolved without double-buy and reconcil
     dataforseo: { login: 'dfs@example.com', password: 'dfs-secret-password', eurPerUsd: '1' },
     transports: {
       google_ai_overview: (req: ProviderRequest) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
         if (req.url.includes('live/advanced')) {
           livePosts++
           const parsed = DfsBody.parse(JSON.parse(req.body ?? '[]'))
@@ -448,7 +461,15 @@ await test('post-send ambiguity stays unresolved without double-buy and reconcil
   const offer = status.offers.find((o) => o.provider === 'google_ai_overview')!
   assert.equal(offer.maximumCents, 1)
 
-  const reqId = randomUUID()
+  const runQuote = VisibilityState.parse(
+    await ok(
+      await owner.call(path, {
+        action: 'quote',
+        target: { action: 'run', prompt: promptId, version: 0, provider: offer.provider },
+      }),
+    ),
+  ).quote
+  assert.ok(runQuote)
   const runPayload = {
     action: 'run' as const,
     prompt: promptId,
@@ -458,7 +479,8 @@ await test('post-send ambiguity stays unresolved without double-buy and reconcil
     maximumCents: offer.maximumCents,
     priceVersion: offer.priceVersion,
     confirmed: true as const,
-    request: reqId,
+    request: runQuote.approval.request,
+    approval: runQuote.approval,
   }
   const unresolvedState = VisibilityState.parse(await ok(await owner.call(path, runPayload)))
   assert.equal(unresolvedState.runs[0]?.state, 'unresolved')
@@ -488,6 +510,47 @@ await test('post-send ambiguity stays unresolved without double-buy and reconcil
   assert.equal(reconciled.runs[0]?.state, 'completed')
   assert.equal(reconciled.runs[0]?.chargedCents, 1)
   assert.equal(reconciled.wallet.availableCents, 499)
+
+  const question = {
+    text: 'Welche Gartenmöbel passen auf Balkone?',
+    brand: 'GartenHaus',
+    market: 'DE',
+    language: 'de',
+  }
+  const approval = VisibilityState.parse(
+    await ok(
+      await owner.call(path, {
+        action: 'explorer-quote',
+        ...question,
+        providers: [offer.provider],
+      }),
+    ),
+  ).explorationQuote?.approval
+  assert.ok(approval)
+  const pending = VisibilityState.parse(
+    await ok(
+      await owner.call(path, {
+        action: 'explorer-run',
+        request: approval.request,
+        approval,
+        ...question,
+        providers: [offer.provider],
+        profiles: [offer.profile],
+        maximumCents: offer.maximumCents,
+        priceVersion: offer.priceVersion,
+        confirmed: true,
+      }),
+    ),
+  )
+  assert.equal(pending.exploration?.state, 'unresolved')
+  const retry = { action: 'reconcile', explorationId: pending.exploration.id }
+  const recovered = VisibilityState.parse(await ok(await owner.call(path, retry)))
+  const line = recovered.explorations?.find((e) => e.id === retry.explorationId)?.results[0]
+  assert.equal(line?.state, 'completed')
+  assert.equal(line.mentioned, true)
+  assert.equal(line.cited, false)
+  assert.deepEqual(line.citations, ['https://gartenhaus.example/sieger'])
+  assert.equal(livePosts, 2)
 })
 
 await test('legacy 200 tracked prompts limit is enforced per workspace and respects daily organization budget caps', async () => {
@@ -540,16 +603,18 @@ await test('legacy 200 tracked prompts limit is enforced per workspace and respe
         tracked: true,
       },
     }),
-    403,
+    // The limit backstop of the database (CF409) is a reached limit, not a missing right.
+    errorRules.limit_reached.status,
+    'limit_reached',
   )
 
-  // Fund wallet (500 cents) and set a tight daily organization cents cap (1 cent) on an existing tracked prompt.
+  // Cover the full one-search ceiling but cap the daily organization budget at 1 cent.
   const firstPromptRow = await pg.query(
     "SELECT id FROM data.document WHERE workspace_id=$1 AND kind='prompt' LIMIT 1",
     [t.fixture.a],
   )
   const firstPromptId = (firstPromptRow.rows[0] as { id: string }).id
-  await pg.query('UPDATE billing.wallet SET balance=500 WHERE organization_id=$1', [t.fixture.org])
+  await pg.query('UPDATE billing.wallet SET balance=4000 WHERE organization_id=$1', [t.fixture.org])
   const budgetId = randomUUID()
   await pg.query(
     `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
@@ -563,9 +628,24 @@ await test('legacy 200 tracked prompts limit is enforced per workspace and respe
   )
   const anthropicOffer = stLimited.offers.find((o) => o.provider === 'anthropic')!
   assert.ok(anthropicOffer.maximumCents > 1)
+  assert.ok(anthropicOffer.maximumCents <= stLimited.wallet.availableCents)
   assert.equal(stLimited.wallet.dailyRemainingCents, 1)
 
   const callsBefore = tracker.calls.length
+  const limited = VisibilityState.parse(
+    await ok(
+      await owner.call(path, {
+        action: 'quote',
+        target: {
+          action: 'run',
+          prompt: firstPromptId,
+          version: stLimited.version,
+          provider: 'anthropic',
+        },
+      }),
+    ),
+  ).quote
+  assert.ok(limited && !limited.affordable)
   const limitedRun = VisibilityState.parse(
     await ok(
       await owner.call(path, {
@@ -577,21 +657,41 @@ await test('legacy 200 tracked prompts limit is enforced per workspace and respe
         maximumCents: anthropicOffer.maximumCents,
         priceVersion: anthropicOffer.priceVersion,
         confirmed: true,
-        request: randomUUID(),
+        request: limited.approval.request,
+        approval: limited.approval,
       }),
     ),
   )
   assert.equal(limitedRun.issue, 'limit')
   assert.equal(tracker.calls.length, callsBefore)
-  assert.equal(limitedRun.wallet.availableCents, 500)
+  assert.equal(limitedRun.wallet.availableCents, 4000)
 
   // Raise daily budget, schedule a paid OpenAI recurring run, and execute it via runDue.
   await pg.query('UPDATE billing.budget SET maximum=500 WHERE id=$1', [budgetId])
   const openaiOffer = stLimited.offers.find((o) => o.provider === 'openai')!
+  const planQuote = VisibilityState.parse(
+    await ok(
+      await owner.call(path, {
+        action: 'quote',
+        target: {
+          action: 'schedule',
+          prompt: firstPromptId,
+          version: stLimited.version,
+          provider: 'openai',
+          previous: null,
+          days: 1,
+          runs: 2,
+        },
+      }),
+    ),
+  ).quote
+  assert.ok(planQuote)
+  assert.equal(planQuote.totalMaximumCents, openaiOffer.maximumCents * 2)
   const scheduledState = VisibilityState.parse(
     await ok(
       await owner.call(path, {
         action: 'schedule',
+        approval: planQuote.approval,
         prompt: firstPromptId,
         version: stLimited.version,
         provider: 'openai',
@@ -626,5 +726,5 @@ await test('legacy 200 tracked prompts limit is enforced per workspace and respe
   assert.ok(dueRun)
   assert.equal(dueRun.state, 'completed')
   assert.ok(dueRun.chargedCents !== null && dueRun.chargedCents > 0)
-  assert.equal(afterDue.wallet.availableCents, 500 - dueRun.chargedCents)
+  assert.equal(afterDue.wallet.availableCents, 4000 - dueRun.chargedCents)
 })

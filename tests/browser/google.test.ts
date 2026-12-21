@@ -30,7 +30,7 @@ await test('Google consent returns to the right site, requires explicit property
   const { page, site, visible, screens, click, accept, dialog } = p
   const website = site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a
   await page.goto(website)
-  await visible('Beispieldaten · alpenrad.de')
+  await visible('Noch keine Suchdaten')
   await click('Search Console verbinden')
   await visible('Google-Testmodus')
   await dialog.getByLabel('Name für diesen Zugang').fill('Meine Agentur')
@@ -49,7 +49,7 @@ await test('Google consent returns to the right site, requires explicit property
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
   await visible('Sitemaps')
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
+  assert.equal(await page.getByText('Noch keine Suchdaten').count(), 0)
   assert.equal(await page.getByText('e-bike kaufen').count(), 0)
   assert.equal(page.url().includes('google='), false)
   assert.doesNotMatch(await page.locator('body').innerText(), /private-gsc|fixture-access/)
@@ -240,7 +240,8 @@ await test('Google consent returns to the right site, requires explicit property
     await accept('Kombination ansehen')
     await select(url)
     // Opening a row loads its own trend. The audit and the work package ask Google nothing.
-    await dialog.locator('.gp-history .monitor-chart').waitFor()
+    // The trend comes from a fetch job of the worker, which can take longer than a click.
+    await dialog.locator('.gp-history .monitor-chart').waitFor({ timeout: 30_000 })
     const rowCalls = calls.length
     assert.ok(rowCalls > after)
     await accept('Befunde im Audit öffnen')
@@ -287,6 +288,9 @@ await test('Google consent returns to the right site, requires explicit property
   await accept('Property verbinden')
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
+  // The overview takes the consent return from the address as soon as it opens the
+  // dialog. A reload, even after a refresh remounted the page, cannot open it again.
+  await page.waitForURL((address) => !address.searchParams.has('google'))
   await page.reload()
   await visible('rosen pflegen')
   // Without a saved inspection the history takes no room at all.
@@ -316,7 +320,7 @@ await test('Google consent returns to the right site, requires explicit property
   await accept('Verbindung trennen')
   await dialog.getByRole('heading', { name: 'Verbindung trennen', exact: true }).waitFor()
   await accept('Verbindung trennen')
-  await visible('Beispieldaten · alpenrad.de')
+  await visible('Noch keine Suchdaten')
   await click('Besucher')
   await click('Monitoring einrichten')
   await dialog.getByRole('button', { name: /Google Analytics 4/ }).click()
@@ -332,7 +336,7 @@ await test('Google consent returns to the right site, requires explicit property
   await visible('16')
   await screens('analytics-connected')
   await page.goto(site.origin + '/#/einstellungen?s=connections&site=' + site.fixture.a)
-  await visible('Garten Analytics')
+  await visible('Google Analytics 4 · Garten Analytics')
   await screens('connection-settings')
   await click('Verbindungen der Organisation')
   await visible('Meine Agentur')

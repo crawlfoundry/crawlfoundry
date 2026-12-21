@@ -4,7 +4,7 @@ import { downloadText } from './delimited.ts'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { UrlId } from '@crawlfoundry/contracts/access'
-import { AuditFolder } from '@crawlfoundry/contracts/audit-insights'
+import { AuditFolder, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
 import { inventoryFilters, linkFilters, useInsights } from './audit-state.tsx'
 import { exportAuditCsv } from './audit-issues.tsx'
@@ -136,6 +136,79 @@ export function AuditExport({
     if (total !== file.length - 1) throw new RequestError('conflict')
     return file
   }
+  const yesNo = (value: boolean | undefined | null) => (value == null ? null : t(value ? 'yes' : 'no'))
+  function inventoryCells(row: PageInsight): Cell[] {
+    const f = row.facts
+    return [
+      row.path,
+      row.status,
+      f?.title ?? null,
+      f?.description ?? null,
+      f?.headings ?? null,
+      f ? t(f.noindex ? 'yes' : 'no') : null,
+      f?.canonicals ?? null,
+      f?.missingAlt ?? null,
+      row.incoming,
+      row.outgoing,
+      row.issues.map((r) => t(r)).join(' · '),
+      ...structuredCells(f?.structured),
+      ...technicalCells(f?.technical),
+      ...contentCells(f?.content),
+      ...resourceCells(f?.technical),
+    ]
+  }
+  function structuredCells(
+    structured: NonNullable<PageInsight['facts']>['structured'] | undefined,
+  ): Cell[] {
+    return [
+      structured?.types.join(' · ') ?? null,
+      structured?.blocks ?? null,
+      structured?.skipped ?? null,
+      structured && structured.blocks > structured.skipped ? structured.malformed : null,
+      structured?.profiles?.checked ?? null,
+      structured?.profiles?.affected || (structured?.profiles?.checked ? 0 : null),
+      structured?.profiles?.limited ?? null,
+      structured?.profiles
+        ? Object.entries(structured.profiles.hints)
+            .map(([field, count]) => field + ' × ' + String(count))
+            .join(' · ')
+        : null,
+    ]
+  }
+  function technicalCells(tech: NonNullable<PageInsight['facts']>['technical'] | undefined): Cell[] {
+    return [
+      tech ? t(`auCanonical_${tech.canonical}`) : null,
+      tech?.canonicalPath ?? null,
+      tech?.lang ?? null,
+      tech?.alternates ?? null,
+      yesNo(tech?.defaultAlternate),
+      yesNo(tech?.nofollow),
+      yesNo(tech?.viewport),
+      tech?.titleChars ?? null,
+      tech?.descriptionChars ?? null,
+    ]
+  }
+  function contentCells(content: NonNullable<PageInsight['facts']>['content'] | undefined): Cell[] {
+    return [
+      content?.words ?? null,
+      content?.sentences ?? null,
+      content?.paragraphs ?? null,
+      content?.paragraphWords ?? null,
+      content?.longestParagraph ?? null,
+      content?.subheadings ?? null,
+      content?.lists ?? null,
+    ]
+  }
+  function resourceCells(tech: NonNullable<PageInsight['facts']>['technical'] | undefined): Cell[] {
+    return [
+      tech?.images ?? null,
+      tech?.emptyAlt ?? null,
+      tech?.unsizedImages ?? null,
+      tech?.lazyImages ?? null,
+      tech?.scripts ?? null,
+      tech?.stylesheets ?? null,
+    ]
+  }
   async function collect(
     kind: Choice,
     run: AuditSummary,
@@ -217,7 +290,6 @@ export function AuditExport({
         new Date(run.checkedAt).toISOString(),
         ...cells,
       ])
-    const yesNo = (value: boolean | undefined | null) => (value == null ? null : t(value ? 'yes' : 'no'))
     let total = 0
     for (let page = 1; page <= 10000; page++) {
       const params =
@@ -245,58 +317,7 @@ export function AuditExport({
       if (page > 1 && total !== value.total) throw new RequestError('conflict')
       total = value.total
       if (value.part === 'inventory') {
-        for (const row of value.rows) {
-          const f = row.facts
-          const tech = f?.technical,
-            content = f?.content
-          append([
-            row.path,
-            row.status,
-            f?.title ?? null,
-            f?.description ?? null,
-            f?.headings ?? null,
-            f ? t(f.noindex ? 'yes' : 'no') : null,
-            f?.canonicals ?? null,
-            f?.missingAlt ?? null,
-            row.incoming,
-            row.outgoing,
-            row.issues.map((r) => t(r)).join(' · '),
-            f?.structured?.types.join(' · ') ?? null,
-            f?.structured?.blocks ?? null,
-            f?.structured?.skipped ?? null,
-            f?.structured && f.structured.blocks > f.structured.skipped ? f.structured.malformed : null,
-            f?.structured?.profiles?.checked ?? null,
-            f?.structured?.profiles?.affected || (f?.structured?.profiles?.checked ? 0 : null),
-            f?.structured?.profiles?.limited ?? null,
-            f?.structured?.profiles
-              ? Object.entries(f.structured.profiles.hints)
-                  .map(([field, count]) => field + ' × ' + String(count))
-                  .join(' · ')
-              : null,
-            tech ? t(`auCanonical_${tech.canonical}`) : null,
-            tech?.canonicalPath ?? null,
-            tech?.lang ?? null,
-            tech?.alternates ?? null,
-            yesNo(tech?.defaultAlternate),
-            yesNo(tech?.nofollow),
-            yesNo(tech?.viewport),
-            tech?.titleChars ?? null,
-            tech?.descriptionChars ?? null,
-            content?.words ?? null,
-            content?.sentences ?? null,
-            content?.paragraphs ?? null,
-            content?.paragraphWords ?? null,
-            content?.longestParagraph ?? null,
-            content?.subheadings ?? null,
-            content?.lists ?? null,
-            tech?.images ?? null,
-            tech?.emptyAlt ?? null,
-            tech?.unsizedImages ?? null,
-            tech?.lazyImages ?? null,
-            tech?.scripts ?? null,
-            tech?.stylesheets ?? null,
-          ])
-        }
+        for (const row of value.rows) append(inventoryCells(row))
       } else {
         for (const row of value.rows)
           append([

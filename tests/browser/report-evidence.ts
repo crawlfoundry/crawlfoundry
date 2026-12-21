@@ -19,10 +19,10 @@ export async function checkReportEvidence(
   assert.equal(await article.getByRole('link').count(), 0)
   await main.getByText('Belege im Action Center öffnen', { exact: true }).click()
   const link = main.locator('.rp-choices a')
-  assert.equal(
-    await link.getAttribute('href'),
-    '#/action?site=' + task.workspaceId + '&task=' + task.packageId + '&zeit=7',
-  )
+  // The link is the readable address of the task and keeps the report period.
+  const href = (await link.getAttribute('href')) ?? ''
+  assert.match(href, /^\/o\/[^/]+\/w\/[^/]+\/actions\/packages\/\d+\?period=7$/)
+  assert.ok(!href.includes(task.packageId))
   await screens('reports-evidence')
   const opened = context.waitForEvent('page', { timeout: 9000 })
   await link.click()
@@ -30,7 +30,9 @@ export async function checkReportEvidence(
   try {
     await detail.getByText('Klickverlust prüfen', { exact: true }).first().waitFor({ timeout: 9000 })
     await detail.getByText('Nachprüfung steht aus', { exact: true }).first().waitFor({ timeout: 9000 })
-    assert.ok(detail.url().includes(task.packageId))
+    // The task opens by its number. Only the API names it by its ID.
+    await detail.waitForURL(/\/actions\/packages\/\d+(\?|$)/)
+    assert.ok(!detail.url().includes(task.packageId))
   } finally {
     await detail.close()
   }

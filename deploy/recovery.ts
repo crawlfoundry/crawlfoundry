@@ -6,7 +6,8 @@ import { mkdir, mkdtemp, realpath, rm, unlink } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { cleanEnv, execute, release, supports } from './docker.ts'
-import { composeArgs, type Installation, prepare, open, compose } from './config.ts'
+import { composeArgs, connectSide, type Installation, prepare, open, compose } from './config.ts'
+import { assets } from './assets.ts'
 import { atomicFile } from './files.ts'
 import { control, firstDatabase, databaseOnly, down } from './control.ts'
 import { seal, unlock, makeKey } from './archive.ts'
@@ -15,7 +16,6 @@ import { prepareTrackingDatabase, quarantineTracking } from './tracking-control.
 import { preflightRoles, retireSource, saveRoles, type RecoveryRequest } from './recovery-roles.ts'
 
 export const defaultKey = (i: Installation) => join(dirname(i.home), 'recovery', i.id + '.key')
-export const assets = (i: Installation) => join(i.home, 'web', 'assets')
 function postgres(i: Installation, args: string[]) {
   const child = spawn(
     'docker',
@@ -39,6 +39,16 @@ function dump(i: Installation, database: 'crawl' | 'cf_umami') {
   ])
   return captureDump(child)
 }
+// A disconnected installation retains its Connect side. Check the imported
+// database too, including archives made before this guard was introduced.
+const SettledConnect = z.object({
+  connect: z.object({ pending: z.literal(0) }),
+  reserved: z.literal('0'),
+})
+function requireSettledConnect(i: Installation, status: unknown) {
+  if (connectSide(i) && !SettledConnect.safeParse(status).success)
+    throw new Error('Reconcile pending Connect sales and reservations, then take a new backup')
+}
 export async function backup(i: Installation, file: string, key: string, duringUpdate = false) {
   if (i.tracking?.state === 'preparing') throw new Error('Complete tracking setup before backup')
   const status = control(i, { action: 'status' })
@@ -46,6 +56,7 @@ export async function backup(i: Installation, file: string, key: string, duringU
     throw new Error('Reconcile pending keyword orders and reservations before backup')
   if (status.marketPending)
     throw new Error('Reconcile pending market orders and reservations before backup')
+  requireSettledConnect(i, status)
   if (status.paused !== duringUpdate || !status.installed)
     throw new Error('Complete setup or reconciliation before backup')
   const description = {
@@ -53,6 +64,8 @@ export async function backup(i: Installation, file: string, key: string, duringU
     schema: z.int().positive().parse(status.schema),
     source: i.id,
     at: Date.now(),
+    agentKeyMode: i.agentKeyMode,
+    connectSide: connectSide(i),
     ...(i.tracking ? { tracking: { id: i.tracking.id, version: i.tracking.version } } : {}),
   }
   const main = dump(i, 'crawl')
@@ -65,7 +78,12 @@ export async function backup(i: Installation, file: string, key: string, duringU
     tracking?.close()
   }
   await using checked = await unlock(file, key, i.home)
-  if (checked.info.source !== i.id || checked.info.tracking?.id !== i.tracking?.id)
+  if (
+    checked.info.source !== i.id ||
+    checked.info.agentKeyMode !== i.agentKeyMode ||
+    checked.info.connectSide !== connectSide(i) ||
+    checked.info.tracking?.id !== i.tracking?.id
+  )
     throw new Error('Inconsistent backup')
   control(i, { action: 'backup', at: description.at })
   return {
@@ -114,10 +132,24 @@ export async function restoreInto(
   if (!supports(archive.info.version, archive.info.schema))
     throw new Error('Restore using the matching package before upgrading')
   if (verifyFor) {
-    if (archive.info.source !== verifyFor.id || archive.info.tracking?.id !== verifyFor.tracking?.id)
+    if (
+      archive.info.source !== verifyFor.id ||
+      archive.info.agentKeyMode !== verifyFor.agentKeyMode ||
+      archive.info.connectSide !== connectSide(verifyFor) ||
+      archive.info.tracking?.id !== verifyFor.tracking?.id
+    )
       throw new Error('Archive does not belong to this installation')
   } else inactive(archive.info.source)
-  const target = prepare(home, origin, mode, port, offline)
+  const target = prepare(
+    home,
+    origin,
+    mode,
+    port,
+    offline,
+    false,
+    archive.info.agentKeyMode,
+    archive.info.connectSide,
+  )
   const record = {
     source: archive.info.source,
     at: archive.info.at,
@@ -146,6 +178,7 @@ export async function restoreInto(
     throw new Error(
       'This archive contains unsettled market orders. Reconcile them and use a newer backup.',
     )
+  requireSettledConnect(target, db)
   if (!db.paused || db.installed || db.schema !== release.schema)
     throw new Error('Restore quarantine check failed')
   if (!verifyFor) {

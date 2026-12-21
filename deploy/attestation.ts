@@ -6,6 +6,15 @@ import type { Release } from './manifest.ts'
 import { sourceDigest } from './hash.ts'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
+
+// The stable index is signed after release.json. Keep that proof separate
+// so the predecessor and the signed archive do not attest to their own test.
+export function checkChannelSignature(bytes: Buffer, signature: Buffer, publicKey: string) {
+  const key = createPublicKey(readFileSync(publicKey))
+  if (key.asymmetricKeyType !== 'ed25519' || !verify(null, bytes, key, signature))
+    throw new Error('Invalid stable index signature')
+}
+
 export const ImageRef = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$/)

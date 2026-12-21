@@ -168,17 +168,17 @@ function text(raw: string | null | undefined, max: number, keep: 'start' | 'end'
     .replace(/\s+/g, ' ')
     .trim()
   if (!clean) return undefined
-  return clean.length <= max
-    ? clean
-    : keep === 'start'
-      ? clean.slice(0, max).trim()
-      : clean.slice(-max).trim()
+  if (clean.length <= max) return clean
+  const clipped = keep === 'start' ? clean.slice(0, max) : clean.slice(-max)
+  // The text contract counts UTF-16 units. Drop a split surrogate at the cut.
+  return clipped.replace(/\p{Cs}/gu, '').trim()
 }
 
 function page(raw: string, host: string) {
-  const clean = publicUrl(raw)
-  if (!clean || new URL(clean.url).hostname !== host) throw new Error('Invalid public page')
-  return clean
+  const parsed = URL.parse(raw)
+  if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.hostname !== host)
+    throw new Error('Invalid public page')
+  return publicUrl(raw)
 }
 
 function readLink(raw: unknown, domain: string, day: string) {
@@ -186,13 +186,14 @@ function readLink(raw: unknown, domain: string, day: string) {
   if (
     belongsTo(link.domain_from, domain) ||
     !belongsTo(link.domain_to, domain) ||
+    (link.first_seen && link.first_seen > day) ||
     (link.last_seen && (link.last_seen > day || (link.first_seen && link.first_seen > link.last_seen)))
   )
     throw new Error('Invalid backlink')
   const anchor = MarketLink.shape.anchor.safeParse(link.anchor)
-  return {
-    from: page(link.url_from, link.domain_from).url,
-    to: page(link.url_to, link.domain_to).url,
+  return MarketLink.parse({
+    from: page(link.url_from, link.domain_from)?.url,
+    to: page(link.url_to, link.domain_to)?.url,
     first: link.first_seen ?? null,
     lost: null,
     follow: link.dofollow ?? null,
@@ -202,7 +203,7 @@ function readLink(raw: unknown, domain: string, day: string) {
     }),
     ...(link.url_to_status_code && { status: link.url_to_status_code }),
     ...details(link),
-  }
+  })
 }
 
 function details(link: z.infer<typeof backlink>) {
@@ -297,6 +298,11 @@ export function readMarketValues(
     )
       throw new Error('Invalid ranking')
     const address = page(hit.url, hit.domain)
+    if (!address) {
+      if (channel !== 'paid') throw new Error('Invalid public page')
+      partial = true
+      return null
+    }
     partial ||= address.reduced
     const { metrics: stats } = metrics(keyword)
     const change = rankChange(hit.rank_changes)
@@ -330,6 +336,6 @@ export function readMarketValues(
     source: channel === 'paid' ? reportSource.paid : 'Ranked keywords',
     depth: 100,
     partial,
-    rows,
+    rows: rows.filter((row) => row !== null),
   })
 }

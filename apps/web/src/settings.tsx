@@ -5,6 +5,7 @@ import { Button, PageHeader, Notice, Panel, type SymbolName } from '@crawlfoundr
 import { AuditAlerts } from './audit-alerts.tsx'
 import { Account } from './account.tsx'
 import { Instance } from './instance.tsx'
+import { AgentConnections } from './agents-connections.tsx'
 import { ConnectionPanel } from './connections.tsx'
 import { usePage, type Search } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
@@ -145,7 +146,13 @@ function SectionContent({
         )
       case 'connections':
         if (paused) return pending
-        if (prefs.canManage) return <ConnectionPanel owner={prefs.owner} />
+        if (prefs.canManage)
+          return (
+            <>
+              <AgentConnections />
+              <ConnectionPanel owner={prefs.owner} />
+            </>
+          )
         break
       case 'modules':
         if (paused) return pending

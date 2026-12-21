@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   Check,
@@ -47,7 +47,7 @@ function phrases(text: string) {
 // each one can stay out of this tracking order while the list stays as it is.
 // The price of one measurement follows the choice in the purchase line.
 export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure; close: () => void }) {
-  const { t, locale, client, site, generation } = usePage()
+  const { t, locale, client, site } = usePage()
   const options = useSiteOptions()
   const queries = useQueryClient()
   const [source, setSource] = useState<Source>('type')
@@ -61,17 +61,17 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   const [depth, setDepth] = useState<Depth>(10)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<unknown>()
-  const scope = ['rankings', generation, site.workspaceId, site.accessRevision] as const
   const lists = useQuery({
-    queryKey: [...scope, 'lists'],
+    queryKey: [...r.scope, 'lists'],
     queryFn: ({ signal }) => client.keywordLists(signal),
     retry: false,
   })
   const chosen = lists.data?.lists.find((l) => l.id === listId)
   // One page of the list, most search volume first. The answer counts the
   // whole list and its tracked keywords, so the price needs no second request.
+  const listScope = [...r.scope, 'list-keywords', site.revision, chosen?.id]
   const members = useQuery({
-    queryKey: [...scope, 'list-keywords', chosen?.id, page],
+    queryKey: [...listScope, page],
     queryFn: async ({ signal }) => {
       if (!chosen) throw new RequestError('not_found')
       const data = await client.library(
@@ -83,7 +83,8 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
     },
     enabled: source === 'list' && !!chosen,
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, old) =>
+      old && listScope.every((v, i) => old.queryKey[i] === v) ? data : undefined,
   })
   const listOptions: { value: string; label: string }[] = [
     { value: '', label: t('rkAddPickList') },
@@ -118,6 +119,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
         { listId: list.id, tracked: false, order: 'phrase', desc: false, page: at, size: largestPage },
         new AbortController().signal,
       )
+      if (data.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
       ids.push(...data.items.map((item) => item.id))
       if (!data.items.length || at * largestPage >= data.total) break
     }
@@ -126,6 +128,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   async function submit(andMeasure: boolean) {
     const settings = options.data
     if (!settings || !count) return
+    const preview = andMeasure ? measure.approve(cost) : undefined
     setBusy(true)
     setProblem(undefined)
     try {
@@ -147,6 +150,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
                 entries: typed.slice(i, i + importLimit).map((phrase) => ({ phrase, topic: null })),
               }),
             )
+            if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
             ids.push(...result.ids)
           }
       } else if (chosen) {
@@ -158,11 +162,12 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
             : { kind: 'filter', filter: { listId: chosen.id, tracked: false } },
           change: { type: 'track', enabled: true },
         })
+        if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
         ids.push(...result.ids)
       }
       await queries.invalidateQueries({ queryKey: r.scope })
       close()
-      if (andMeasure && ids.length) measure.start.ids(ids, new Map(), depth)
+      if (andMeasure && ids.length) measure.start.ids(ids, new Map(), depth, preview)
     } catch (error) {
       setProblem(error)
     } finally {

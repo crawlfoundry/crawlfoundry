@@ -1,0 +1,794 @@
+/* Opportunity matrix */
+.km {
+  display: grid;
+  gap: 0;
+}
+.km-quads {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+.km-quad {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.km-quad[aria-pressed='true'] {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.km-quad::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--q);
+}
+.km-quad.quick,
+.km-area.quick {
+  --q: var(--viz-good);
+}
+.km-quad.big,
+.km-area.big {
+  --q: var(--viz-info);
+}
+.km-quad.niche,
+.km-area.niche {
+  --q: var(--viz-source-search-clicks);
+}
+.km-quad.hold,
+.km-area.hold {
+  --q: var(--sub);
+}
+.km-plot {
+  position: relative;
+  margin: 0;
+  padding: 12px 18px 30px 54px;
+}
+.km-plot svg {
+  width: 100%;
+  height: clamp(220px, 34vh, 340px);
+  overflow: visible;
+  display: block;
+}
+.km-area {
+  fill: var(--q);
+  opacity: 0.04;
+  transition: opacity 0.15s;
+}
+.km-area.on {
+  opacity: 0.12;
+}
+.km-median {
+  stroke: var(--strong);
+  stroke-dasharray: 3 4;
+}
+.km-tick {
+  fill: var(--sub);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.km-axis {
+  fill: var(--sub);
+  font-size: 10px;
+  font-weight: 600;
+}
+.km-dot {
+  fill: var(--look-hue);
+  fill-opacity: 0.55;
+  stroke: var(--look-hue);
+  stroke-width: 1;
+  cursor: pointer;
+}
+.km-dot.on,
+.km-dot:hover {
+  fill-opacity: 0.9;
+}
+.km-tip {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: 2px;
+  min-width: 10rem;
+  max-width: 18rem;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  font-size: 0.82rem;
+  pointer-events: none;
+}
+.km-none {
+  padding: 40px 24px;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  text-align: center;
+}
+.km-table {
+  border-top: 1px solid var(--line);
+}
+
+/* Board */
+.kb-board {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+.kb-column {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--control);
+  background: var(--inset);
+  border: 1px dashed transparent;
+}
+.kb-column.over {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+}
+.kb-column-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.kb-column-head .kr-count {
+  margin-left: auto;
+}
+.kb-column-empty {
+  padding: 14px 4px;
+  text-align: center;
+  font-size: 0.82rem;
+}
+.kb-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.kb-card {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  padding: 7px 10px 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  cursor: grab;
+  font-size: 0.84rem;
+}
+.kb-card:active {
+  cursor: grabbing;
+}
+.kb-phrase {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-phrase:hover {
+  color: var(--teal);
+}
+.kb-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.kb-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.kb-grip {
+  color: var(--sub);
+  font-size: 0.78rem;
+  letter-spacing: -2px;
+  cursor: grab;
+  flex: none;
+}
+.kb-pos {
+  font-weight: 600;
+  color: var(--fg);
+}
+.kb-tags {
+  display: inline-flex;
+  gap: 3px;
+}
+.kb-facts small {
+  color: var(--sub);
+}
+/* Move buttons appear on hover and keyboard focus; dragging is the main way. */
+.kb-move {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  gap: 2px;
+  background: var(--surface);
+  border-radius: var(--control);
+  opacity: 0;
+}
+.kb-card:hover .kb-move,
+.kb-card:focus-within .kb-move {
+  opacity: 1;
+}
+@media (hover: none) {
+  .kb-move {
+    position: static;
+    opacity: 1;
+    justify-content: flex-end;
+  }
+}
+.kb-move .btn {
+  height: 22px;
+  width: 22px;
+  min-height: 22px;
+}
+.kb-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  font-size: 0.8rem;
+}
+
+/* Columns and views dialog */
+.kc {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 16px;
+}
+dialog:has(.kc) {
+  width: min(900px, calc(100vw - 28px));
+}
+dialog:has(.kld.smart) {
+  width: min(1040px, calc(100vw - 28px));
+}
+dialog:has(.ktg) {
+  width: min(560px, calc(100vw - 28px));
+}
+.kc-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 16px;
+  border-right: 1px solid var(--line);
+}
+.kc-head {
+  margin: 4px 0 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--sub);
+}
+.kc-views,
+.kc-order {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.kc-views .btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-align: left;
+}
+.kc-views .btn span:nth-child(2) {
+  flex: 1;
+}
+.kc-views .btn:hover {
+  background: var(--inset);
+}
+.kc-views .btn[aria-pressed='true'] {
+  background: var(--teal-bg);
+  color: var(--teal);
+  font-weight: 600;
+}
+.kc-order {
+  max-height: 18rem;
+  overflow: auto;
+}
+.kc-order li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  font-size: 0.84rem;
+}
+.kc-order li span {
+  flex: 1;
+}
+.kc-order li.fixed {
+  color: var(--sub);
+  padding-left: 26px;
+}
+.kc-order li.dragging {
+  opacity: 0.5;
+}
+.kc-order .btn {
+  height: 22px;
+  width: 22px;
+  min-height: 22px;
+}
+.kc-grip {
+  border: 0;
+  background: none;
+  color: var(--sub);
+  cursor: grab;
+  padding: 0 4px;
+  font-size: 0.8rem;
+  letter-spacing: -2px;
+}
+.kc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.kc-search {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.kc-search .field {
+  flex: 1;
+  margin: 0;
+}
+.kc-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 12px 18px;
+}
+.kc-groups fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.kc-groups legend {
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.kc-foot {
+  grid-column: 1 / -1;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  align-items: end;
+}
+
+/* List dialog */
+.kld {
+  display: grid;
+  gap: 16px;
+}
+.kld.smart {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+}
+.kld-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.kld-colors,
+.kld-icons {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kld-colors legend,
+.kld-icons legend {
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.kld-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--look-hue);
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+.kld-swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--fg);
+}
+.kld-colors.compact .kld-swatch {
+  width: 18px;
+  height: 18px;
+  border-width: 1px;
+}
+.kld-icons .btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+}
+.kld-icons .btn[aria-pressed='true'] {
+  border-color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--fg);
+}
+.kld-icons svg {
+  width: 15px;
+  height: 15px;
+}
+.kld-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--inset);
+  min-width: 0;
+}
+.kld-preview header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.kld-preview header > span:nth-child(2) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.kld-preview header strong {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.kld-preview .kr-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.kld-preview h4 {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
+}
+.kld-figures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.kld-figures dt {
+  font-size: 0.78rem;
+  color: var(--sub);
+}
+.kld-figures dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.kld-matches table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+.kld-matches :is(th, td),
+.kld-matches :is(th, td):is(:first-child, :last-child) {
+  width: auto;
+  height: 30px;
+  padding: 4px;
+  border-top: 1px solid var(--line);
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--fg);
+  text-align: left;
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.kld-matches th {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.kld-matches .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.kld-foot {
+  grid-column: 1 / -1;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.kld-delete {
+  margin-right: auto;
+  color: var(--viz-bad-text);
+}
+
+/* Rules of a smart list: field, operator, value and remove in one row. */
+.kl-rules {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.kl-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+.kl-rule .select,
+.kl-rule .field {
+  margin: 0;
+  min-width: 0;
+}
+.kl-rule .field > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.kl-rule-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+/* Tags dialog */
+.ktg {
+  display: grid;
+  gap: 14px;
+}
+.ktg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.ktg-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--line);
+}
+.ktg-name {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.ktg-rename {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  align-items: end;
+}
+.ktg-rename .field {
+  flex: 1;
+  margin: 0;
+}
+.ktg-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+.ktg-new {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.ktg-new .field {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+@media (max-width: 1180px) {
+  .kl-layout {
+    grid-template-columns: 12.5rem minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .kl-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kr-body {
+    position: static;
+  }
+  .kr-scroll {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px 8px;
+    overflow: visible;
+  }
+  .kr-scroll > * {
+    min-width: 0;
+  }
+  .kr-suggest {
+    grid-column: 1 / -1;
+  }
+  .kc,
+  .kld.smart {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  .kc-side {
+    border-right: 0;
+    padding-right: 0;
+  }
+  .km-plot {
+    padding-left: 40px;
+  }
+  .kb-board > .kb-column {
+    flex-basis: min(14rem, 82vw);
+    scroll-snap-type: x mandatory;
+  }
+  .kb-column {
+    scroll-snap-align: start;
+  }
+}
+
+/* Shared parts: bars of the UI layer and buttons reset to the shapes above. */
+.tone-stack {
+  display: inline-flex;
+  height: 6px;
+  gap: 2px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.tone-stack i {
+  background: var(--look-hue, var(--sub));
+  min-width: 3px;
+}
+.tone-meter {
+  display: inline-block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.tone-meter i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+.kr-item > .btn.ghost,
+.kt-phrase > .btn.ghost,
+.kc-views .btn.ghost,
+.btn.ghost.kb-phrase {
+  min-height: 0;
+  justify-content: flex-start;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.kr-item > .btn.ghost {
+  padding: 5px 8px;
+}
+.kt-phrase > .btn.ghost {
+  display: inline-block;
+  padding: 0;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.btn.ghost.kb-phrase {
+  display: block;
+  padding: 0;
+  font-weight: 600;
+}
+.kt .btn.ghost.kt-sort {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.kc-order .btn.ghost.kc-grip {
+  min-height: 0;
+  padding: 0 4px;
+}
+.btn.ghost.kld-swatch,
+.kld-icons .btn.ghost {
+  padding: 0;
+  min-height: 0;
+}
+.kt-stage .select,
+.kt-stage .select select {
+  border: 0;
+  background: none;
+  min-height: 0;
+}
+.kt-stage .select {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+}
+.kt-stage .select select {
+  height: auto;
+  box-shadow: none;
+  font-size: inherit;
+}
+.btn.kl-orders {
+  position: relative;
+}
+.kl-orders-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--sub);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.kl-orders.tone-teal .kl-orders-dot {
+  background: var(--viz-good);
+}
+.kl-orders.tone-blue .kl-orders-dot {
+  background: var(--viz-info);
+}
+.kl-orders.tone-amber .kl-orders-dot {
+  background: var(--viz-warn);
+}
+.kl-orders.tone-red .kl-orders-dot {
+  background: var(--viz-bad);
+}
+@media (min-width: 761px) {
+  .kl-layout {
+    min-height: 30rem;
+  }
+}

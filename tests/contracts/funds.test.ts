@@ -5,16 +5,15 @@ import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Funds } from '@crawlfoundry/contracts/funds'
 import { dashboard, organizationService, startAudit } from '@crawlfoundry/core'
-import { complete, prepare } from '@crawlfoundry/core/worker'
 import {
   organizations,
   readBalance,
   readFunds,
-  work,
   type Database,
   type Principal,
 } from '@crawlfoundry/database'
 import { setup, euro, standard } from '../setup.ts'
+import { completeBillingAudit } from '../billing-audit.ts'
 import { local } from '../../tools/local.ts'
 import { login, expectProblem } from '../client.ts'
 import { ok } from '../features.ts'
@@ -49,16 +48,7 @@ await test('the payer sees holds, partial settlement and release exactly once, w
 
   const worker = await t.worker()
   try {
-    const lease = await work.claim(worker, operationId, Date.now())
-    assert.ok(lease)
-    const step = await prepare(worker, lease, Date.now())
-    assert.ok(step)
-    await complete(worker, lease, Date.now(), {
-      id: randomUUID(),
-      effectId: step.effectId,
-      charge: 80,
-      metrics: { pagesChecked: 3, warningCount: 1, findingCount: 2, coverage: 'complete' },
-    })
+    await completeBillingAudit(worker, operationId, 80)
   } finally {
     await worker.close()
   }

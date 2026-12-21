@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
 import { Market, Phrase, PublicPage } from './keywords.ts'
+import { MarketPreviewId } from './market-orders.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Period, RankingFilter } from './rankings.ts'
 import { WebsiteDomain } from './settings.ts'
@@ -274,6 +275,7 @@ export const AnalysisPrices = z.strictObject({
         module: AnalysisModule,
         rival: WebsiteDomain.optional(),
         maximumCents: count,
+        previewId: MarketPreviewId.optional(),
       }),
     )
     .max((poolLimit + 1) * AnalysisModule.options.length + poolLimit * 4),

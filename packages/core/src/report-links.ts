@@ -128,7 +128,7 @@ export async function openReport(
     !spend(opened, 'a:' + address, publicLimits.perAddress, 60_000, now) ||
     !spend(opened, 'l:' + request.id, publicLimits.perLink, 60_000, now)
   )
-    throw new Fault('limit_reached')
+    throw new Fault('rate_limited', { retryAfter: 60 })
   const stored = await db.entry((tx) => reportLinks.lookup(tx, request.id))
   // Compare against a fixed digest for an unknown link, so both paths do the same work.
   const expected = Buffer.from(stored?.digest ?? unknownDigest, 'hex')
@@ -138,7 +138,7 @@ export async function openReport(
     if (request.password === undefined)
       return PublicReportResult.parse({ state: 'password', retry: false })
     if (!spend(guesses, request.id, publicLimits.guesses, publicLimits.guessWindow, now))
-      throw new Fault('limit_reached')
+      throw new Fault('rate_limited', { retryAfter: publicLimits.guessWindow / 1000 })
     if (!(await checkPassword(request.password, stored.password)))
       return PublicReportResult.parse({ state: 'password', retry: true })
   }

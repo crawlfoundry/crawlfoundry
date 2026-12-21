@@ -1,0 +1,7 @@
+# Historical adapter fixtures only. Four sequential dummy keys and one simulated pagination response.
+# Each fingerprint is tied to an original commit, file, rule and line. New changes are still scanned.
+9d6ce579ec0bfc2cfa6d86fa770a8a8f78b3ed0f:tests/contracts/visibility-openrouter.test.ts:generic-api-key:19
+ac40e41e8baaa8401679cd2eecd2f6b8c4678324:tests/contracts/visibility-providers.test.ts:generic-api-key:37
+ac40e41e8baaa8401679cd2eecd2f6b8c4678324:tests/fast/visibility-providers.test.ts:generic-api-key:215
+b178a3ae4ee2975aadc658e99b18a45d37bc89cc:tests/contracts/provider-probes.test.ts:generic-api-key:85
+b178a3ae4ee2975aadc658e99b18a45d37bc89cc:tests/contracts/provider-probes.test.ts:generic-api-key:9

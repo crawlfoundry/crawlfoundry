@@ -74,7 +74,13 @@ export function AuditPerformance({
   const { t } = usePage()
   const summary = usePerformance(run?.auditId as AuditId, { part: 'summary' }, !!run)
   const [table, setTable] = useState<Table>({ lab: false, sort: 'elapsed', page: 1 })
-  if (!run) return null
+  // Field data of the connected website needs no crawl, so it shows before the first run.
+  if (!run)
+    return (
+      <div className="stack as-root pf-root">
+        <FieldData source={source} canRefresh={canRefresh} />
+      </div>
+    )
   const missing = summary.error instanceof RequestError && summary.error.code === 'not_found'
   const data = summary.data?.summary
   return (
@@ -927,8 +933,9 @@ function FieldData({ source, canRefresh }: { source: SourceState['source']; canR
   const selected = VitalMetric.safeParse(search.filter).data ?? first
   const period = measuredWindow(data.current)
   return (
-    <details className="panel pf-field" open>
-      <summary className="panel-title">
+    // A plain panel: a link inside a summary would nest two controls.
+    <section className="panel pf-field">
+      <header className="panel-title">
         <h2>{t('pfField')}</h2>
         <span className="sub">
           {range(t, locale, period)}
@@ -941,7 +948,7 @@ function FieldData({ source, canRefresh }: { source: SourceState['source']; canR
         >
           {t('auVitShow')}
         </Button>
-      </summary>
+      </header>
       <div className="stack compact pf-field-body">
         {source?.failure && <Notice tone="amber" icon="warning" title={t('auVitStale')} />}
         <div
@@ -975,6 +982,6 @@ function FieldData({ source, canRefresh }: { source: SourceState['source']; canR
         <VitalDetailView metric={selected} vitals={vitals} period={period} />
         {source && <PerformanceGroups source={source} canRefresh={canRefresh} metric={selected} />}
       </div>
-    </details>
+    </section>
   )
 }

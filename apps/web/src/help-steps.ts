@@ -16,7 +16,6 @@ const dashboard: Hint[] = [
 ]
 const overview: Hint[] = [
   ['main .tabs', 'hpOverviewTabs'],
-  ['main .page-actions > .badge', 'hpExample'],
   ['button.ov-metric', 'hpOverviewCards'],
   ['button.ov-link', 'hpOverviewTools'],
   ['main [data-help="jobs"]', 'hpJobs'],
@@ -31,7 +30,6 @@ const settings: Hint[] = [
 const actions: Hint[] = [
   ['.ac-center .tabs', 'hpActions'],
   ['.ac-start button', 'hpActionAudit'],
-  ['.ac-center .page-actions > .badge, .ac-agents .badge', 'hpExample'],
   ['.ac-board button.ac-card', 'hpWork'],
   ['.ac-center [data-help="jobs"]', 'hpJobs'],
 ]
@@ -54,7 +52,10 @@ const database: Hint[] = [
   ['.kt tbody .kt-phrase .btn', 'hpKeywordOpen'],
 ]
 const reports: Hint[] = [
-  ['.stack:has(> .rp-index, > .rp-empty) > .page-head .page-actions .btn.primary', 'hpNewReport'],
+  [
+    '.stack:has(> .rp-index, > .rs-first, > .empty-state) > .page-head .page-actions .btn.primary',
+    'hpNewReport',
+  ],
   ['.rp-index tbody button.link', 'hpReports'],
   ['.rp-index .rp-foot button[aria-expanded]', 'hpMoreReports'],
   ['.rp-option select:has(option[value="quarter"])', 'hpReportDates'],
@@ -63,7 +64,7 @@ const reports: Hint[] = [
 ]
 const knowledge: Hint[] = [
   [
-    '.kn-blank button.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
+    '.kn-library .empty-state .btn.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
     'hpKnowledge',
   ],
   ['.kn-library .segment', 'hpKnowledgeTabs'],
@@ -101,7 +102,6 @@ export function hints(path: Route, tab?: Search['tab']): Hint[] {
         ? ['.measure-table .segment', 'hpGoogleGroups']
         : ['.monitor-tables tbody button', 'hpVisitorRows'],
       ['main [data-help="jobs"] + .btn', google ? 'hpConnectGoogle' : 'hpConnectVisit'],
-      ['main .page-actions > .badge', 'hpExample'],
     ]
   }
   return views[path] ?? []

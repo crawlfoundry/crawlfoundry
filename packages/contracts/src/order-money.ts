@@ -6,3 +6,15 @@ import { Cents } from './access.ts'
 export const DecimalAmount = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,18})?$/)
 export const Budget = z.strictObject({ maximumCents: Cents, eurPerUsd: DecimalAmount })
 export const BudgetUsage = Budget.extend({ usedCents: Cents.nullable() })
+
+// Sum invoice ceilings exactly before display. The EUR risk budget is rounded
+// separately for each order. DecimalAmount allows up to 18 fractional digits.
+export function sumUsd(amounts: readonly string[]) {
+  const total = amounts.reduce((sum, amount) => {
+    const [whole, fraction = ''] = DecimalAmount.parse(amount).split('.')
+    return sum + BigInt(whole + fraction.padEnd(18, '0'))
+  }, 0n)
+  const digits = total.toString().padStart(19, '0')
+  const fraction = digits.slice(-18).replace(/0+$/, '')
+  return digits.slice(0, -18) + (fraction ? '.' + fraction : '')
+}

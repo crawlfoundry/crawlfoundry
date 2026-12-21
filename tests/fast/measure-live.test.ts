@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { sampleSource } from '@crawlfoundry/worker/sample'
 import { visibility } from '../../tools/measure-live-stats.ts'
+import { expectedSample } from '../../tools/measure-sample.ts'
+
+await test('load probes expect the findings of the unedited sample pages', async () => {
+  const result = await sampleSource.run(
+    randomUUID(),
+    { mode: 'sample', pageLimit: 25 },
+    new AbortController().signal,
+    {
+      workspaceId: WorkspaceId.parse(randomUUID()),
+      organizationId: OrganizationId.parse(randomUUID()),
+      domain: 'garten.example',
+      origin: null,
+      sampleTitle: null,
+      sampleDescription: null,
+      accessRevision: 'a'.repeat(64),
+    },
+  )
+  assert.ok(result && 'metrics' in result)
+  assert.deepEqual({ source: 'sample', ...result.metrics }, expectedSample)
+})
 
 const receipt = { before: 100, notified: 115 }
 const published = { audit: 'a', revision: 3 }

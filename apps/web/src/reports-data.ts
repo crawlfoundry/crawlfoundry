@@ -140,17 +140,21 @@ export function reportMeasurement(
   if (!data) return []
   const { period, previous, values, before, partial } = data
   const keys = snapshot.kind === 'search' ? searchMetrics : visitorMetrics
-  const rows: Metric[] = []
-  for (const key of keys) {
-    const current = values[key]
-    const prior = before?.[key]
-    if (current == null || (selection.changes && prior == null)) continue
-    const row: Metric = { label: t(metrics[key]), value: metricValue(key, current, locale, t) }
-    if (prior != null) {
-      row.previous = metricValue(key, prior, locale, t)
-      row.change = difference(key, current, prior, locale)
+  const rows = measuredRows()
+  function measuredRows() {
+    const rows: Metric[] = []
+    for (const key of keys) {
+      const current = values[key]
+      const prior = before?.[key]
+      if (current == null || (selection.changes && prior == null)) continue
+      const row: Metric = { label: t(metrics[key]), value: metricValue(key, current, locale, t) }
+      if (prior != null) {
+        row.previous = metricValue(key, prior, locale, t)
+        row.change = difference(key, current, prior, locale)
+      }
+      rows.push(row)
     }
-    rows.push(row)
+    return rows
   }
   const until = data.through && t('rpThrough', { time: data.through })
   const daily = state.local || !data.original
@@ -273,155 +277,175 @@ export function reportParts(
     )
   }
   if (selection.changes) return result
-  const audit = site.latest
-  if (
-    audit &&
-    !site.receivedAudits?.includes(audit.auditId) &&
-    audit.workspaceId === site.workspaceId &&
-    audit.domain === site.domain &&
-    audit.source !== 'sample' &&
-    includes(iso(audit.checkedAt))
-  ) {
-    const date = iso(audit.checkedAt)
-    const errors = audit.findingCount - audit.warningCount
-    const text = [
-      t('rpSiteAudit', { pages: audit.pagesChecked, errors, warnings: audit.warningCount }),
-      t(
-        audit.source === 'export'
-          ? 'rpExportAudit'
-          : audit.source === 'rendered'
-            ? 'rpRenderedAudit'
-            : audit.renderFallback
-              ? 'rpFallbackAudit'
-              : audit.publicHttps
-                ? 'rpPublicAudit'
-                : 'rpNetworkAudit',
-      ),
-      audit.coverage === 'partial' && t('rpIncomplete'),
-      t(audit.nextAction === 'review_findings' ? 'rpIssues' : 'rpRepeat'),
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-    result.unshift({
-      key: 'audit',
-      period: day(date),
-      section: {
-        part: 'audit',
-        heading: t('audit'),
-        source: t(
-          auditSourceLabel(audit.source, site.origin ?? null, audit.publicHttps, audit.renderFallback),
-        ),
-        date,
-        text,
-        metrics: counts(
-          ['pages', audit.pagesChecked],
-          ['errors', errors],
-          ['warnings', audit.warningCount],
-        ),
-      },
-    })
-  }
+  appendAudit()
   const context = { language, label: (period: Window) => periodLabel(period, language) }
   const work = workPart(reportWork(site, data, selection.period), context)
   if (work) result.push(work)
-  const keywords = data.keywords
-  if (
-    site.modules?.includes('keywords') &&
-    keywords?.workspaceId === site.workspaceId &&
-    keywords.withSerp > 0 &&
-    keywords.positionPeriod &&
-    includes(iso(keywords.positionPeriod.from)) &&
-    includes(iso(keywords.positionPeriod.to))
-  ) {
-    const part = rankingsPart(
-      {
-        tracked: keywords.tracked,
-        measured: keywords.withSerp,
-        top: keywords.topTen,
-        from: iso(keywords.positionPeriod.from),
-        to: iso(keywords.positionPeriod.to),
-      },
-      context,
-    )
-    if (part) result.push(part)
+  appendRankings()
+  appendCompetition()
+  appendBacklinks()
+  appendVisibility()
+  function appendVisibility() {
+    const ai = data.visibility
+    if (
+      site.modules?.includes('visibility') &&
+      ai?.workspaceId === site.workspaceId &&
+      ai.questions.every((q) => q.workspaceId === site.workspaceId)
+    ) {
+      const observations = ai.observations.filter((r) => includes(iso(r.observedAt)))
+      if (observations.length) {
+        const stats = summary(observations)
+        const part = visibilityPart(
+          {
+            total: stats.total,
+            mentions: stats.mentions,
+            cited: stats.cited,
+            from: iso(Math.min(...observations.map((row) => row.observedAt))),
+            to: iso(stats.latest),
+            answers: { shown: ai.observations.length, total: ai.observationsTotal },
+            questions: { shown: ai.questions.length, total: ai.total },
+          },
+          context,
+        )
+        if (part) result.push(part)
+      }
+    }
   }
-  const rival = data.rival
-  if (
-    rival &&
-    site.modules?.includes('competition') &&
-    site.modules.includes('keywords') &&
-    matchesComparison(rival.results, site, [rival.domain])
-  ) {
-    const rows = rival.results.rows.filter((r) => includes(iso(r.latest.observedAt)))
-    if (rows.length) {
-      const dates = rows.map((r) => r.latest.observedAt)
-      const stats = score(rows, 1)
-      const part = competitionPart(
+
+  function appendBacklinks() {
+    const list = data.links?.body
+    if (
+      site.modules?.includes('backlinks') &&
+      list &&
+      data.links?.workspaceId === site.workspaceId &&
+      list.domain === site.domain &&
+      (!selection.period || includes(list.date))
+    ) {
+      const links = linksFor(list, { host: site.domain, path: '' }, data.span)
+      if (links.length) {
+        const stats = linkTotals(links)
+        const part = backlinksPart(
+          {
+            from: data.span ? linkStart(list.date, data.span) : list.date,
+            date: list.date,
+            partial: list.partial,
+            ...stats,
+          },
+          context,
+        )
+        if (part) result.push(part)
+      }
+    }
+  }
+
+  function appendCompetition() {
+    const rival = data.rival
+    if (
+      rival &&
+      site.modules?.includes('competition') &&
+      site.modules.includes('keywords') &&
+      matchesComparison(rival.results, site, [rival.domain])
+    ) {
+      const rows = rival.results.rows.filter((r) => includes(iso(r.latest.observedAt)))
+      if (rows.length) {
+        const dates = rows.map((r) => r.latest.observedAt)
+        const stats = score(rows, 1)
+        const part = competitionPart(
+          {
+            domain: rival.domain,
+            market: rival.market,
+            language: rival.language,
+            count: rows.length,
+            shown: rival.results.rows.length,
+            total: rival.results.total,
+            shared: stats.dmShared,
+            ahead: stats.dmAhead,
+            behind: stats.dmBehind,
+            onlyRival: stats.dmOnlyRival,
+            from: iso(Math.min(...dates)),
+            to: iso(Math.max(...dates)),
+          },
+          context,
+        )
+        if (part) result.push(part)
+      }
+    }
+  }
+
+  function appendRankings() {
+    const keywords = data.keywords
+    if (
+      site.modules?.includes('keywords') &&
+      keywords?.workspaceId === site.workspaceId &&
+      keywords.withSerp > 0 &&
+      keywords.positionPeriod &&
+      includes(iso(keywords.positionPeriod.from)) &&
+      includes(iso(keywords.positionPeriod.to))
+    ) {
+      const part = rankingsPart(
         {
-          domain: rival.domain,
-          market: rival.market,
-          language: rival.language,
-          count: rows.length,
-          shown: rival.results.rows.length,
-          total: rival.results.total,
-          shared: stats.dmShared,
-          ahead: stats.dmAhead,
-          behind: stats.dmBehind,
-          onlyRival: stats.dmOnlyRival,
-          from: iso(Math.min(...dates)),
-          to: iso(Math.max(...dates)),
+          tracked: keywords.tracked,
+          measured: keywords.withSerp,
+          top: keywords.topTen,
+          from: iso(keywords.positionPeriod.from),
+          to: iso(keywords.positionPeriod.to),
         },
         context,
       )
       if (part) result.push(part)
     }
   }
-  const list = data.links?.body
-  if (
-    site.modules?.includes('backlinks') &&
-    list &&
-    data.links?.workspaceId === site.workspaceId &&
-    list.domain === site.domain &&
-    (!selection.period || includes(list.date))
-  ) {
-    const links = linksFor(list, { host: site.domain, path: '' }, data.span)
-    if (links.length) {
-      const stats = linkTotals(links)
-      const part = backlinksPart(
-        {
-          from: data.span ? linkStart(list.date, data.span) : list.date,
-          date: list.date,
-          partial: list.partial,
-          ...stats,
+
+  function appendAudit() {
+    const audit = site.latest
+    if (
+      audit &&
+      !site.receivedAudits?.includes(audit.auditId) &&
+      audit.workspaceId === site.workspaceId &&
+      audit.domain === site.domain &&
+      audit.source !== 'sample' &&
+      includes(iso(audit.checkedAt))
+    ) {
+      const date = iso(audit.checkedAt)
+      const errors = audit.findingCount - audit.warningCount
+      const text = [
+        t('rpSiteAudit', { pages: audit.pagesChecked, errors, warnings: audit.warningCount }),
+        t(
+          audit.source === 'export'
+            ? 'rpExportAudit'
+            : audit.source === 'rendered'
+              ? 'rpRenderedAudit'
+              : audit.renderFallback
+                ? 'rpFallbackAudit'
+                : audit.publicHttps
+                  ? 'rpPublicAudit'
+                  : 'rpNetworkAudit',
+        ),
+        audit.coverage === 'partial' && t('rpIncomplete'),
+        t(audit.nextAction === 'review_findings' ? 'rpIssues' : 'rpRepeat'),
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      result.unshift({
+        key: 'audit',
+        period: day(date),
+        section: {
+          part: 'audit',
+          heading: t('audit'),
+          source: t(
+            auditSourceLabel(audit.source, site.origin ?? null, audit.publicHttps, audit.renderFallback),
+          ),
+          date,
+          text,
+          metrics: counts(
+            ['pages', audit.pagesChecked],
+            ['errors', errors],
+            ['warnings', audit.warningCount],
+          ),
         },
-        context,
-      )
-      if (part) result.push(part)
+      })
     }
   }
-  const ai = data.visibility
-  if (
-    site.modules?.includes('visibility') &&
-    ai?.workspaceId === site.workspaceId &&
-    ai.questions.every((q) => q.workspaceId === site.workspaceId)
-  ) {
-    const observations = ai.observations.filter((r) => includes(iso(r.observedAt)))
-    if (observations.length) {
-      const stats = summary(observations)
-      const part = visibilityPart(
-        {
-          total: stats.total,
-          mentions: stats.mentions,
-          cited: stats.cited,
-          from: iso(Math.min(...observations.map((row) => row.observedAt))),
-          to: iso(stats.latest),
-          answers: { shown: ai.observations.length, total: ai.observationsTotal },
-          questions: { shown: ai.questions.length, total: ai.total },
-        },
-        context,
-      )
-      if (part) result.push(part)
-    }
-  }
+
   return result
 }

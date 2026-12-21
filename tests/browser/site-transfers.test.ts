@@ -143,7 +143,7 @@ await test('two organizations review an actual website transfer and a former tab
   await page.goto(site.origin + '/#/einstellungen?site=' + a)
   await page.getByText('Für diese Website sind Änderungen während der Übergabe pausiert.').waitFor()
   assert.ok(await page.getByLabel('Name der Website').isDisabled())
-  await click('Übergabe ansehen')
+  await page.getByRole('link', { name: 'Übergabe ansehen', exact: true }).click()
   await page.getByText(/Die Übergabe an Atelier West ist offen/).waitFor()
   await press('Review transfer')
   await receiverDialog.getByText(/Page limit 17/).waitFor()
@@ -177,17 +177,20 @@ await test('two organizations review an actual website transfer and a former tab
   assert.doesNotMatch(await page.getByRole('main').innerText(), /Bisheriger interner Name|Atelier West/)
   await target.goto(site.origin + '/#/einstellungen?site=' + a)
   assert.equal(await target.getByLabel('Website name').inputValue(), 'transfer.example')
-  await target.goto(site.origin + '/#/audit?site=' + a + '&report=' + report)
-  await target.locator('.audit-receipt > summary').click()
-  await target
-    .getByRole('button', { name: /Create work package · Missing page title/ })
-    .first()
-    .waitFor()
+  // The received audit opens with its finding and the button for a work package.
+  const receipt = (tab: typeof target) =>
+    tab.getByRole('button', {
+      name: /(Create work package|Arbeitspaket anlegen) · (Missing page title|Seitentitel fehlt)/,
+    })
+  await target.goto(
+    site.origin + '/#/audit?site=' + a + '&report=' + report + '&ansicht=findings&rule=title_missing',
+  )
+  await receipt(target).first().waitFor()
   assert.ok(!(await target.getByRole('main').innerText()).includes(job))
   const retained = await receiver.newPage()
   retained.on('pageerror', (e) => errors.push(e.message))
   await retained.goto(target.url())
-  await retained.locator('.audit-receipt > summary').waitFor()
+  await receipt(retained).first().waitFor()
 
   // Both entry points must warn before the new client severs the receipt.
   await target.goto(site.origin + '/#/org/kunden?org=' + foreignOrg)
@@ -218,7 +221,7 @@ await test('two organizations review an actual website transfer and a former tab
   await retained
     .getByText(/^(This destination is unavailable|Dieses Ziel ist nicht verfügbar)$/)
     .waitFor({ timeout: 23000 })
-  assert.equal(await retained.locator('.audit-receipt').count(), 0)
+  assert.equal(await receipt(retained).count(), 0)
   await target.reload()
   await select.selectOption('')
   await save.click()
@@ -227,7 +230,7 @@ await test('two organizations review an actual website transfer and a former tab
   await receiverDialog.getByRole('button', { name: 'Abbrechen' }).click()
   await target.goto(site.origin + '/#/audit?site=' + a + '&report=' + report)
   await target.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
-  assert.equal(await target.locator('.audit-receipt').count(), 0)
+  assert.equal(await receipt(target).count(), 0)
   await page.goto(access(b))
   await page.getByRole('button', { name: 'Website übergeben', exact: true }).waitFor()
   assert.deepEqual(errors, [])

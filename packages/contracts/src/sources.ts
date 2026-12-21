@@ -3,6 +3,7 @@ import { WorkspaceId } from './access.ts'
 import { PagePath } from './fetch.ts'
 import { WebsiteDomain } from './settings.ts'
 import { shortText } from './documents.ts'
+import { SearchRowFailure } from './analytics.ts'
 import {
   AnalyticsProvider,
   RealTime,
@@ -19,15 +20,8 @@ export const SourceFeature = z.enum(['monitoring', 'googleSearch'])
 export type SourceFeature = z.infer<typeof SourceFeature>
 export const Provider = AnalyticsProvider.or(z.literal('gsc'))
 export type Provider = z.infer<typeof Provider>
-export const SourceFailure = z.enum([
-  'access',
-  'unavailable',
-  'invalid',
-  'quota',
-  'mismatch',
-  'setup',
-  'empty',
-])
+export { sourceFailureFamily } from './analytics.ts'
+export const SourceFailure = SearchRowFailure
 export type SourceFailure = z.infer<typeof SourceFailure>
 export const SourceId = z.uuid().toLowerCase()
 const target = shortText(500)

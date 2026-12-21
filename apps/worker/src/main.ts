@@ -1,18 +1,33 @@
 import { z } from 'zod'
 import { AutocompleteConfig } from '@crawlfoundry/core/providers'
-import { mountedSupplier } from '@crawlfoundry/core/market-supplier-secret'
-import { providerHub } from '@crawlfoundry/core/provider-settings'
+import { cloudKeywordSource } from '@crawlfoundry/core/dataforseo'
+import { mountedSupplier, readSupplierSecret } from '@crawlfoundry/core/market-supplier-secret'
+import { agentKeyMode, providerHub } from '@crawlfoundry/core/provider-settings'
+import { redeliverFromHub, selectedOrder } from './redeliver.ts'
+import { repositorySource } from '@crawlfoundry/core/repository-read'
+import { repositoryEndpoint, repositoryReader } from '@crawlfoundry/core/repository-socket'
 import { suggestionWorker } from './suggestions.ts'
 import { readFile, writeFile } from 'node:fs/promises'
-import { openDatabase } from '@crawlfoundry/database'
-import { configuration } from '@crawlfoundry/database/runtime'
-import { policy } from '@crawlfoundry/core'
-import { runInstallationSupplier, runSupplierWorker, runWorker } from './run.ts'
+import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
+import { assertMarketMode, configuration } from '@crawlfoundry/database/runtime'
+import { policy, mountedConnect } from '@crawlfoundry/core'
+import {
+  runCloudWorker,
+  runConnectWorker,
+  runInstallationSupplier,
+  runSupplierWorker,
+  runWorker,
+} from './run.ts'
 import { samples } from './sample.ts'
 import { connectCache } from './cache.ts'
 import { checkBrowser } from './fetch-client.ts'
 import { mailWorker, mountedMailKey } from './mail.ts'
 import { limitWorker } from './limits.ts'
+import { installationAgent, mountedAgentKey } from './agent/index.ts'
+import { logError } from '@crawlfoundry/core/log'
+import { logged } from './job.ts'
+// Pool and queue failures of the database package reach the same log.
+setDatabaseLog((event, error) => logError(event, error))
 
 type WorkerDatabase = Awaited<ReturnType<typeof openDatabase>>
 async function startSuggestions(db: WorkerDatabase) {
@@ -25,6 +40,23 @@ async function startSuggestions(db: WorkerDatabase) {
   return () => db.close()
 }
 async function startMarket(db: WorkerDatabase) {
+  if (process.env.CF_MARKET_MODE === 'cloud') {
+    const source = cloudKeywordSource(
+      await readSupplierSecret('/run/secrets/cloud-supplier'),
+      z.string().parse(process.env.CF_ORIGIN),
+      z.uuid().parse(process.env.CF_EPOCH),
+    )
+    return runCloudWorker(db, source)
+  }
+  if (process.env.CF_CONNECT_PROFILE !== undefined) {
+    const profile = await mountedConnect(
+      process.env,
+      z.string().parse(process.env.CF_ORIGIN),
+      z.uuid().parse(process.env.CF_EPOCH),
+    )
+    if (profile?.side !== 'local') throw new Error('Expected a local Connect profile')
+    return runConnectWorker(db, profile)
+  }
   // The installation account: the derived provider key (32 bytes as hex, the
   // format of the mail key) opens only the DataForSEO settings.
   if (process.env.CF_MARKET_MODE === 'installation') {
@@ -41,44 +73,72 @@ async function startMarket(db: WorkerDatabase) {
 }
 async function startAudits(db: WorkerDatabase) {
   const cache = await connectCache()
-  const stop = await runWorker(
-    db,
-    samples(cache),
-    () => console.error('Worker check failed. Retrying.'),
-    checkBrowser,
-  )
+  const stop = await runWorker(db, samples(cache), logged('worker.check_failed'), checkBrowser)
   return () => stop().finally(cache.close)
 }
 async function startMail(db: WorkerDatabase) {
   await mailWorker(db, await mountedMailKey())
   return () => db.close()
 }
+async function startAgent(db: WorkerDatabase) {
+  const mount = z.enum(['1']).optional().parse(process.env.CF_REPOSITORY_SOCKET)
+  if (mount && (agentKeyMode() !== 'isolated' || process.env.CF_AGENT_SANDBOX !== 'firecracker'))
+    throw new Error('Missing isolated agent configuration')
+  const source = mount
+    ? repositorySource(
+        db,
+        repositoryReader(() => repositoryEndpoint(true)),
+      )
+    : undefined
+  const stop = await installationAgent(db, await mountedAgentKey(), source)
+  return () => stop().finally(() => db.close())
+}
 async function main() {
-  const db = await openDatabase({ ...(await configuration('worker')), role: 'worker', policy })
-  const task = z.enum(['market', 'suggestions', 'audits', 'mail']).parse(process.env.CF_TASK ?? 'audits')
+  const task = z
+    .enum(['redeliver', 'market', 'suggestions', 'audits', 'mail', 'agent'])
+    .parse(process.env.CF_TASK ?? 'audits')
+  const role = task === 'agent' && agentKeyMode() === 'isolated' ? 'agent' : 'worker'
+  const credentials = await configuration(role)
+  assertMarketMode(credentials.serviceMode, process.env, task)
+  const db = await openDatabase({ ...credentials, role, policy })
+  if (task === 'redeliver') {
+    try {
+      if (process.env.CF_MARKET_MODE !== 'installation') throw new Error('Missing installation profile')
+      const hub = providerHub(db, { providerKey: await mountedMailKey('/run/secrets/providers-key') })
+      const review = z.enum(['missing', 'all', 'area']).parse(process.env.CF_REVIEW_TICKETS ?? 'missing')
+      const result = await redeliverFromHub(db, hub, selectedOrder(process.env), review)
+      if (!result) throw new Error('No matching delivery')
+      process.stdout.write(JSON.stringify(result) + '\n')
+    } finally {
+      await db.close()
+    }
+    return
+  }
   const stopTask = await {
     market: startMarket,
     suggestions: startSuggestions,
     audits: startAudits,
     mail: startMail,
+    agent: startAgent,
   }[task](db)
-  // Every task rolls monthly money limits. The roll is idempotent.
-  const stopLimits = limitWorker(db)
-  const stop = () => stopLimits().then(stopTask)
+  // The regular workers own monthly rollover.
+  const stopLimits = role === 'worker' ? limitWorker(db) : undefined
+  const stop = () => (stopLimits ? stopLimits().then(stopTask) : stopTask())
   await writeFile('/tmp/cf-ready', 'ready')
   let closing = false
   const handle = () => {
     if (closing) return
     closing = true
-    stop().catch(() => {
-      console.error('Worker shutdown failed')
+    stop().catch((error: unknown) => {
+      logError('worker.shutdown_failed', error)
       process.exitCode = 1
     })
   }
   process.once('SIGINT', handle)
   process.once('SIGTERM', handle)
 }
-main().catch(() => {
-  console.error('Worker startup failed. Check the role, epoch and schema.')
+main().catch((error: unknown) => {
+  // Check the role, epoch and schema.
+  logError('worker.start_failed', error)
   process.exit(1)
 })

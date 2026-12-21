@@ -56,13 +56,13 @@ await test('own-account requests check local daily costs and rolling exposure ev
   const limited = await t.offer(other)
   assert.equal(limited.availability?.availableCents, 1)
   assert.equal(limited.availability?.reason, 'limit')
-  await expectProblem(await t.order(limited), 429)
+  await expectProblem(await t.order(limited), 409, 'limit_reached')
   await t.db.query("UPDATE billing.budget SET maximum=20 WHERE subject=$1 AND unit='cents'", [org])
   assert.equal((await t.order(first)).status, 202)
   const busy = await t.offer(other)
   assert.equal(busy.availability?.availableCents, 18)
   assert.equal(busy.availability?.reason, 'capacity')
-  await expectProblem(await t.order(busy), 429)
+  await expectProblem(await t.order(busy), 409, 'limit_reached')
 })
 
 await test('direct allowance spans both order types, survives a new epoch and isolates the workspace', async () => {

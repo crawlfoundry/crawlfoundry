@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
+import { QuietPurchaseCents, quietPurchaseHeader } from '@crawlfoundry/contracts/account'
 import {
   KeywordOrder,
   KeywordOrders,
@@ -11,6 +12,7 @@ import {
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
 import { UrlInput } from '@crawlfoundry/contracts/reader'
+import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   BulkKeywords,
@@ -63,6 +65,7 @@ import {
   UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
 import {
+  cancelOrder,
   Fault,
   keywordOrderService,
   type KeywordPolicy,
@@ -99,512 +102,534 @@ export function keywordRoutes(
 ) {
   const orders = keywordOrderService(base, rates)
   const { db } = orders
-  return new Hono()
-    .basePath('/api/v1/workspaces/:workspaceId/keywords')
-    .use('*', async (c, next) => {
-      if (new URL(c.req.url).search) throw new Fault('invalid_request')
-      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
-        throw new Fault('forbidden')
-      await next()
-    })
-    .get('/orders', async (c) =>
-      respond(
-        c,
-        KeywordOrders,
-        await orders.list(await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .post(
-      '/quotes',
-      validator('json', (raw) => input(QuoteRequest, raw)),
-      async (c) =>
+  return (
+    new Hono()
+      .basePath('/api/v1/workspaces/:workspaceId/keywords')
+      .use('*', async (c, next) => {
+        if (new URL(c.req.url).search) throw new Fault('invalid_request')
+        if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+          throw new Fault('forbidden')
+        await next()
+      })
+      .get('/orders', async (c) =>
         respond(
           c,
-          KeywordQuote,
-          await orders.quote(
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
+          KeywordOrders,
+          await orders.list(await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
           200,
         ),
-    )
-    .post(
-      '/orders',
-      validator('json', (raw) => input(ConfirmOrder, raw)),
-      async (c) =>
+      )
+      // Stops a running order. Nothing was published, so nothing is charged.
+      .post('/orders/:orderId/cancel', async (c) =>
         respond(
           c,
-          KeywordOrder,
-          await orders.admit(
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            input(z.uuid(), c.req.header('Idempotency-Key')),
-            c.req.valid('json'),
-          ),
-          202,
-        ),
-    )
-    .get('/content/:auditId/:urlId', async (c) =>
-      respond(
-        c,
-        ContentRankings,
-        await contentRankings(db, await actor(c.req.raw), input(UrlInput, c.req.param())),
-        200,
-      ),
-    )
-    .post(
-      '/compare',
-      validator('json', (raw) => input(ComparisonQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          Comparison,
-          await comparison(
+          Cancellation,
+          await cancelOrder(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+            'keywords',
+            input(z.uuid(), c.req.param('orderId')),
           ),
           200,
         ),
-    )
-    .post(
-      '/lookup',
-      validator('json', (raw) => input(KeywordLookup, raw)),
-      async (c) =>
+      )
+      .post(
+        '/quotes',
+        validator('json', (raw) => input(QuoteRequest, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordQuote,
+            await orders.quote(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/orders',
+        validator('json', (raw) => input(ConfirmOrder, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordOrder,
+            await orders.admit(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              input(z.uuid(), c.req.header('Idempotency-Key')),
+              c.req.valid('json'),
+              input(QuietPurchaseCents.optional(), c.req.header(quietPurchaseHeader)),
+            ),
+            202,
+          ),
+      )
+      .get('/content/:auditId/:urlId', async (c) =>
         respond(
           c,
-          KeywordMatches,
-          await lookupKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
+          ContentRankings,
+          await contentRankings(db, await actor(c.req.raw), input(UrlInput, c.req.param())),
           200,
         ),
-    )
-    .post(
-      '/results',
-      validator('json', (raw) => input(KeywordResultsQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          KeywordResults,
-          await keywordResults(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/compare',
+        validator('json', (raw) => input(ComparisonQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            Comparison,
+            await comparison(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/search',
-      validator('json', (raw) => input(Filter, raw)),
-      async (c) =>
-        respond(
-          c,
-          Library,
-          await library(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/lookup',
+        validator('json', (raw) => input(KeywordLookup, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordMatches,
+            await lookupKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/matrix',
-      validator('json', (raw) => input(KeywordMatrixQuery, raw)),
-      async (c) =>
+      )
+      .post(
+        '/results',
+        validator('json', (raw) => input(KeywordResultsQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordResults,
+            await keywordResults(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/search',
+        validator('json', (raw) => input(Filter, raw)),
+        async (c) =>
+          respond(
+            c,
+            Library,
+            await library(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/matrix',
+        validator('json', (raw) => input(KeywordMatrixQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordMatrix,
+            await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
+              kind: 'matrix',
+              input: c.req.valid('json'),
+            }),
+            200,
+          ),
+      )
+      .get('/lists', async (c) =>
         respond(
           c,
-          KeywordMatrix,
+          KeywordLists,
           await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
-            kind: 'matrix',
-            input: c.req.valid('json'),
+            kind: 'lists',
           }),
           200,
         ),
-    )
-    .get('/lists', async (c) =>
-      respond(
-        c,
-        KeywordLists,
-        await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
-          kind: 'lists',
-        }),
-        200,
-      ),
-    )
-    .post(
-      '/lists',
-      validator('json', (raw) => input(CreateListInput, raw)),
-      async (c) =>
+      )
+      .post(
+        '/lists',
+        validator('json', (raw) => input(CreateListInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            ListMutationResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              { kind: 'createList', input: c.req.valid('json') },
+            ),
+            200,
+          ),
+      )
+      .patch(
+        '/lists/:listId',
+        validator('json', (raw) => input(UpdateListInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            ListMutationResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              {
+                kind: 'updateList',
+                id: input(ListId, c.req.param('listId')),
+                input: c.req.valid('json'),
+              },
+            ),
+            200,
+          ),
+      )
+      .delete('/lists/:listId', async (c) =>
         respond(
           c,
-          ListMutationResult,
+          DeleteListResult,
           await modifyKeywords(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            { kind: 'createList', input: c.req.valid('json') },
+            { kind: 'deleteList', id: input(ListId, c.req.param('listId')) },
           ),
           200,
         ),
-    )
-    .patch(
-      '/lists/:listId',
-      validator('json', (raw) => input(UpdateListInput, raw)),
-      async (c) =>
+      )
+      .get('/views', async (c) =>
         respond(
           c,
-          ListMutationResult,
-          await modifyKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            {
-              kind: 'updateList',
-              id: input(ListId, c.req.param('listId')),
-              input: c.req.valid('json'),
-            },
-          ),
+          SavedViews,
+          await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
+            kind: 'views',
+          }),
           200,
         ),
-    )
-    .delete('/lists/:listId', async (c) =>
-      respond(
-        c,
-        DeleteListResult,
-        await modifyKeywords(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          { kind: 'deleteList', id: input(ListId, c.req.param('listId')) },
-        ),
-        200,
-      ),
-    )
-    .get('/views', async (c) =>
-      respond(
-        c,
-        SavedViews,
-        await library(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId')), {
-          kind: 'views',
-        }),
-        200,
-      ),
-    )
-    .post(
-      '/views',
-      validator('json', (raw) => input(SaveViewInput, raw)),
-      async (c) =>
-        respond(
-          c,
-          SavedViewMutationResult,
-          await modifyKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            { kind: 'createView', input: c.req.valid('json') },
+      )
+      .post(
+        '/views',
+        validator('json', (raw) => input(SaveViewInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            SavedViewMutationResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              { kind: 'createView', input: c.req.valid('json') },
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .patch(
-      '/views/:viewId',
-      validator('json', (raw) => input(SaveViewInput, raw)),
-      async (c) =>
-        respond(
-          c,
-          SavedViewMutationResult,
-          await modifyKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            {
-              kind: 'updateView',
-              id: input(SavedViewId, c.req.param('viewId')),
-              input: c.req.valid('json'),
-            },
+      )
+      .patch(
+        '/views/:viewId',
+        validator('json', (raw) => input(SaveViewInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            SavedViewMutationResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              {
+                kind: 'updateView',
+                id: input(SavedViewId, c.req.param('viewId')),
+                input: c.req.valid('json'),
+              },
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .get('/stages', async (c) =>
-      respond(
-        c,
-        KeywordStages,
-        await keywordStages(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .put(
-      '/stages',
-      validator('json', (raw) => input(SaveStagesInput, raw)),
-      async (c) =>
+      )
+      .get('/stages', async (c) =>
         respond(
           c,
           KeywordStages,
-          await saveKeywordStages(
+          await keywordStages(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
           ),
           200,
         ),
-    )
-    .get('/tags', async (c) =>
-      respond(
-        c,
-        KeywordTags,
-        await keywordTags(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
-        200,
-      ),
-    )
-    .post(
-      '/tags',
-      validator('json', (raw) => input(CreateTagInput, raw)),
-      async (c) =>
+      )
+      .put(
+        '/stages',
+        validator('json', (raw) => input(SaveStagesInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordStages,
+            await saveKeywordStages(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .get('/tags', async (c) =>
         respond(
           c,
-          TagMutationResult,
-          await createKeywordTag(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
-          ),
+          KeywordTags,
+          await keywordTags(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
           200,
         ),
-    )
-    .patch(
-      '/tags/:tagId',
-      validator('json', (raw) => input(UpdateTagInput, raw)),
-      async (c) =>
+      )
+      .post(
+        '/tags',
+        validator('json', (raw) => input(CreateTagInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            TagMutationResult,
+            await createKeywordTag(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .patch(
+        '/tags/:tagId',
+        validator('json', (raw) => input(UpdateTagInput, raw)),
+        async (c) =>
+          respond(
+            c,
+            TagMutationResult,
+            await updateKeywordTag(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              input(TagId, c.req.param('tagId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .delete('/tags/:tagId', async (c) =>
         respond(
           c,
-          TagMutationResult,
-          await updateKeywordTag(
+          DeleteTagResult,
+          await deleteKeywordTag(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             input(TagId, c.req.param('tagId')),
-            c.req.valid('json'),
           ),
           200,
         ),
-    )
-    .delete('/tags/:tagId', async (c) =>
-      respond(
-        c,
-        DeleteTagResult,
-        await deleteKeywordTag(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          input(TagId, c.req.param('tagId')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/list-preview',
-      validator('json', (raw) => input(ListPreviewQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          ListPreview,
-          await previewKeywordList(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/list-preview',
+        validator('json', (raw) => input(ListPreviewQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            ListPreview,
+            await previewKeywordList(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/scatter',
-      validator('json', (raw) => input(KeywordScatterQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          KeywordScatter,
-          await keywordScatter(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/scatter',
+        validator('json', (raw) => input(KeywordScatterQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordScatter,
+            await keywordScatter(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/serp-moves',
-      validator('json', (raw) => input(SerpMovesQuery, raw)),
-      async (c) =>
-        respond(
-          c,
-          SerpMoves,
-          await keywordSerpMoves(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/serp-moves',
+        validator('json', (raw) => input(SerpMovesQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            SerpMoves,
+            await keywordSerpMoves(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .delete('/views/:viewId', async (c) =>
-      respond(
-        c,
-        DeleteSavedViewResult,
-        await modifyKeywords(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          { kind: 'deleteView', id: input(SavedViewId, c.req.param('viewId')) },
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/bulk',
-      validator('json', (raw) => input(BulkKeywords, raw)),
-      async (c) =>
+      )
+      .delete('/views/:viewId', async (c) =>
         respond(
           c,
-          BulkResult,
+          DeleteSavedViewResult,
           await modifyKeywords(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            { kind: 'bulk', input: c.req.valid('json') },
+            { kind: 'deleteView', id: input(SavedViewId, c.req.param('viewId')) },
           ),
           200,
         ),
-    )
-    .get('/suggestions', async (c) =>
-      respond(
-        c,
-        SuggestionStatus,
-        await suggestionStatus(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          !!set,
-          direct,
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/suggest',
-      validator('json', (raw) => input(SuggestionQuery, raw)),
-      async (c) =>
+      )
+      .post(
+        '/bulk',
+        validator('json', (raw) => input(BulkKeywords, raw)),
+        async (c) =>
+          respond(
+            c,
+            BulkResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              { kind: 'bulk', input: c.req.valid('json') },
+            ),
+            200,
+          ),
+      )
+      .get('/suggestions', async (c) =>
         respond(
           c,
-          Suggestions,
-          await suggest(
+          SuggestionStatus,
+          await suggestionStatus(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            set,
-            c.req.valid('json'),
-            c.req.raw.signal,
+            !!set,
             direct,
           ),
           200,
         ),
-    )
-    .post(
-      '/suggest-questions',
-      validator('json', (raw) => input(SuggestionQuery, raw)),
-      async (c) =>
+      )
+      .post(
+        '/suggest',
+        validator('json', (raw) => input(SuggestionQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            Suggestions,
+            await suggest(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              set,
+              c.req.valid('json'),
+              c.req.raw.signal,
+              direct,
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/suggest-questions',
+        validator('json', (raw) => input(SuggestionQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            Suggestions,
+            await suggestQuestions(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              set,
+              c.req.valid('json'),
+              c.req.raw.signal,
+              direct,
+            ),
+            200,
+          ),
+      )
+      .get('/:id', async (c) =>
         respond(
           c,
-          Suggestions,
-          await suggestQuestions(
+          Detail,
+          await keyword(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
-            set,
-            c.req.valid('json'),
-            c.req.raw.signal,
-            direct,
+            input(KeywordId, c.req.param('id')),
           ),
           200,
         ),
-    )
-    .get('/:id', async (c) =>
-      respond(
-        c,
-        Detail,
-        await keyword(
-          db,
-          await actor(c.req.raw),
-          input(WorkspaceId, c.req.param('workspaceId')),
-          input(KeywordId, c.req.param('id')),
-        ),
-        200,
-      ),
-    )
-    .post(
-      '/import',
-      validator('json', (raw) => input(ImportKeywords, raw)),
-      async (c) =>
-        respond(
-          c,
-          MutationResult,
-          await importKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/import',
+        validator('json', (raw) => input(ImportKeywords, raw)),
+        async (c) =>
+          respond(
+            c,
+            MutationResult,
+            await importKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/modify',
-      validator('json', (raw) => input(ModifyKeywords, raw)),
-      async (c) =>
-        respond(
-          c,
-          MutationResult,
-          await modifyKeywords(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/modify',
+        validator('json', (raw) => input(ModifyKeywords, raw)),
+        async (c) =>
+          respond(
+            c,
+            MutationResult,
+            await modifyKeywords(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
-    .post(
-      '/readings',
-      validator('json', (raw) => input(AddReading, raw)),
-      async (c) =>
-        respond(
-          c,
-          MutationResult,
-          await addReading(
-            db,
-            await actor(c.req.raw),
-            input(WorkspaceId, c.req.param('workspaceId')),
-            c.req.valid('json'),
+      )
+      .post(
+        '/readings',
+        validator('json', (raw) => input(AddReading, raw)),
+        async (c) =>
+          respond(
+            c,
+            MutationResult,
+            await addReading(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
           ),
-          200,
-        ),
-    )
+      )
+  )
 }
 export type KeywordApi = ApplyGlobalResponse<
   ReturnType<typeof keywordRoutes>,

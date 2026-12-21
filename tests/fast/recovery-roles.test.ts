@@ -191,5 +191,24 @@ await test('the controller permits a source restart only after a definite, match
     { receipts: [], admission: { ...request, operatorProof: operator } },
   )
   assert.throws(start, /retired/)
+  const retiredConnect = { sourceEpoch: old.epoch, targetEpoch: target.epoch, id: randomUUID() }
+  for (const field of ['sourceEpoch', 'targetEpoch']) {
+    assert.throws(() =>
+      run(() => ({
+        retired: true,
+        receipts: [],
+        retiredConnect: { ...retiredConnect, [field]: randomUUID() },
+      })),
+    )
+    assert.throws(start, /retired/)
+  }
+  assert.deepEqual(
+    run(() => ({ retired: true, receipts: [], retiredConnect })),
+    {
+      receipts: [],
+      admission: { ...request, operatorProof: operator },
+      retiredConnect,
+    },
+  )
   assert.equal(probes, 4)
 })

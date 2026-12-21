@@ -151,7 +151,7 @@ await test('Public HTTPS requires an operator grant, a fresh siteOwner and a mat
       assert.equal(pinned.rows[0]?.public_https_approval_id, profile.approvalId)
       assert.equal(pinned.rows[0]?.https_approval_id, null)
       assert.ok(pinned.rows[0]?.owner_verified_at)
-      assert.equal((await start(body)).status, 429)
+      assert.equal((await start(body)).status, 409)
       assert.equal(count(), before + 1)
       await processAudit(worker, client, op)
       // Rule set 13: the desktop samples pass the same gateway next to the mobile pages.

@@ -17,7 +17,12 @@ await test('operator policy, creation, history and the active organization survi
   }
   const main = page.getByRole('main')
   const title = (name: string) => main.getByRole('heading', { name, level: 1, exact: true }).waitFor()
-  const action = (name: string) => main.getByRole('button', { name, exact: true }).first()
+  // Navigation entries are real links, commands are buttons.
+  const action = (name: string) =>
+    main
+      .getByRole('button', { name, exact: true })
+      .or(main.getByRole('link', { name, exact: true }))
+      .first()
   const create = 'Organisation anlegen'
   const switcher = 'Organisation und Website wechseln'
   await page.goto(root + 'betreiber')
@@ -48,7 +53,7 @@ await test('operator policy, creation, history and the active organization survi
   await page.mouse.click(1170, 530)
   await dialog.waitFor({ state: 'detached' })
   await click(switcher)
-  await dialog.getByRole('button', { name: create }).click()
+  await dialog.getByRole('link', { name: create }).click()
   await title(create)
   const name = main.getByLabel('Name der Organisation', { exact: true })
   const domain = main.getByLabel('Domain der ersten Website')
@@ -58,9 +63,15 @@ await test('operator policy, creation, history and the active organization survi
   await domain.fill('garten-sued.example')
   await screens('organization-create')
   await action(create).click()
-  await page.waitForURL(/#\/org\?org=[0-9a-f-]{36}$/)
+  // The new organization opens under its own readable address.
+  await page.waitForURL((url) => /^\/o\/studio-sued$/.test(url.pathname))
   await main.getByText('garten-sued.example', { exact: true }).first().waitFor()
-  const org = new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('org')
+  const lookup = new Client({ connectionString: site.urls.migrate })
+  await lookup.connect()
+  const org = await lookup
+    .query<{ id: string }>("SELECT id FROM app.organization WHERE slug='studio-sued'")
+    .then((result) => result.rows[0]?.id)
+    .finally(() => lookup.end())
   assert.ok(org && org !== site.fixture.org)
   assert.doesNotMatch(await main.innerText(), /garten\.example|Studio Nord/)
   await action('Einstellungen').click()
@@ -115,25 +126,32 @@ await test('operator policy, creation, history and the active organization survi
   await main.getByText('garten-sued.example', { exact: true }).first().waitFor()
   await click(switcher)
   await search.fill('radhaus.example')
-  await dialog.getByRole('button', { name: 'radhaus.example' }).click()
-  await page.waitForURL(
-    (url) => url.hash.startsWith('#/uebersicht?') && url.hash.includes(site.fixture.b),
-  )
+  await dialog.getByRole('link', { name: 'radhaus.example' }).click()
+  // The overview of the chosen website opens under its readable address.
+  await page.waitForURL((url) => /^\/o\/[^/]+\/w\/radhaus-example$/.test(url.pathname))
   await click(switcher)
   await dialog
-    .getByRole('button', { name: /Studio Süd und Partner/ })
+    .getByRole('link', { name: /Studio Süd und Partner/ })
     .filter({ hasNot: page.locator('.site-option') })
     .first()
     .click()
   await main.getByText('garten-sued.example', { exact: true }).first().waitFor()
-  await click('Dashboard')
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
   await title('Dashboard')
   await page.reload()
   await title('Dashboard')
   const sidebar = page.locator('aside')
   await sidebar.getByText('Studio Süd und Partner', { exact: true }).first().waitFor()
   await sidebar.getByText('garten-sued.example', { exact: true }).first().waitFor()
-  await page.goto(root + 'org/aktivitaet?org=' + site.fixture.foreignOrg)
+  // The readable address of a foreign organization opens nothing of it.
+  const foreign = new Client({ connectionString: site.urls.migrate })
+  await foreign.connect()
+  const slug = await foreign
+    .query<{ slug: string }>('SELECT slug FROM app.organization WHERE id=$1', [site.fixture.foreignOrg])
+    .then((result) => result.rows[0]?.slug)
+    .finally(() => foreign.end())
+  assert.ok(slug)
+  await page.goto(site.origin + '/o/' + slug + '/activity')
   await page.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
   assert.equal(await page.getByRole('row').count(), 0)
   clean()

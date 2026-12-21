@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import type {
   DomainStatus,
   FigureTrend,
@@ -32,6 +33,7 @@ import {
   rankedRows,
   readDocs,
   rivalRows,
+  showOverview,
   totalsRow,
   type Block,
   type CardStatus,
@@ -145,7 +147,7 @@ export function useShared(domain: string, market: Market, span: number) {
 
   // Courses of the key figures over the period: daily where the profile holds
   // days, otherwise months or single fetches.
-  const from = new Date(Date.parse(today) - span * 86400000).toISOString().slice(0, 10)
+  const { from } = periodWindow(span, Date.parse(today)).current
   const figureGroups = [
     ...(site.modules?.includes('keywords')
       ? [['keywords', 'traffic', 'trafficValue'] as const satisfies readonly TrendFigure[]]
@@ -206,6 +208,7 @@ export function useShared(domain: string, market: Market, span: number) {
   }
   const price = (line: Line) => byKey.get(lineKey(line))?.price?.maximumCents
   const priceOf = (list: readonly OverviewModule[], rival?: string) => {
+    if (!list.length) return undefined
     let sum = 0
     for (const module of list) {
       const cents = price({ module, rival })
@@ -218,11 +221,7 @@ export function useShared(domain: string, market: Market, span: number) {
   // Daily links are fresh only on their day, so they are bought on request.
   const allLines: Line[] = moduleList
     .filter(
-      (m) =>
-        blockOf(m.module) !== 'daily' &&
-        m.price !== null &&
-        m.state !== 'running' &&
-        !(m.state === 'ready' && m.fresh),
+      (m) => blockOf(m.module) !== 'daily' && m.price !== null && m.state !== 'running' && !m.fresh,
     )
     .map((m) => ({ module: m.module, ...(m.rival && { rival: m.rival }) }))
   const dueCents = allLines.reduce((sum, line) => sum + (price(line) ?? 0), 0)
@@ -236,15 +235,14 @@ export function useShared(domain: string, market: Market, span: number) {
     own,
     market,
     span,
+    from,
     today,
     docs,
     ranked,
     rivals,
     compared,
     states,
-    // The full view starts with the first own fetch of the domain overview or
-    // with data the person imported for this domain.
-    fetched: !!opened?.domainOverview || moduleList.some((m) => m.origin === 'library'),
+    fetched: showOverview(moduleList, docs, opened),
     parts,
     // The oldest saved part: what a refresh renews first.
     stand: parts.map((p) => p.date).sort()[0],
@@ -259,6 +257,10 @@ export function useShared(domain: string, market: Market, span: number) {
     failed: modules.find((q) => q.isError)?.error ?? statuses.find((q) => q.isError)?.error,
     groups,
     canBuy: statusList.some((s) => s.canBuy),
+    // Why the person cannot fetch: no data provider or no right to buy.
+    blocked: statusList.find((s) => s.blocked)?.blocked ?? null,
+    // Raw module states, such as what a failed fetch charged.
+    modules: moduleList,
     // Something ordered is still on its way.
     busy: running,
     due: allLines,
@@ -285,7 +287,7 @@ export function useShared(domain: string, market: Market, span: number) {
       refetchStatus()
       refetch()
     },
-    // Open the overview without buying, when every part is already current.
+    // Open saved parts without requesting an offer for the rest.
     open: async () => {
       await api.opened({ domain, surface: 'domainOverview' })
       refetchStatus()

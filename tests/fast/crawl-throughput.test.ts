@@ -12,6 +12,7 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { collect, type JournalEntry } from '@crawlfoundry/core/worker'
 import { publicHttpsGateway } from '@crawlfoundry/worker/gateway'
+import { article } from './crawl-pages.ts'
 
 const origin = 'https://garten.auditfixture'
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -26,14 +27,9 @@ function site(size: number, latency = 0) {
     peak = Math.max(peak, ++open)
     if (latency) await wait(latency)
     open--
-    const n = path === '/' ? 0 : Number(path.split('/')[2])
-    if (path !== '/' && !(n >= 1 && n <= size))
-      return { ok: true, path, status: 404, html: '', redirects: 0 }
-    const links = [1, 2, 3]
-      .map((step) => n + step)
-      .filter((next) => next <= size)
-      .map((next) => '<a href="/artikel/' + next + '">Artikel ' + next + '</a>')
-      .join('')
+    const current = article(path, size)
+    if (!current) return { ok: true, path, status: 404, html: '', redirects: 0 }
+    const { n, links } = current
     return {
       ok: true,
       path,

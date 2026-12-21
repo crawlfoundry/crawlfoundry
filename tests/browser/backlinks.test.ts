@@ -5,7 +5,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
-await test('backlinks keep the free example separate from website history, filters, details and exports', async () => {
+await test('backlinks start with a real check and keep website history, filters, details and exports', async () => {
   await using p = await product()
   const { site, page, visible, click, dialog, screens } = p
   const stores: string[] = []
@@ -13,25 +13,21 @@ await test('backlinks keep the free example separate from website history, filte
     if (request.url().endsWith('/documents/save')) stores.push(request.url())
   })
   await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b + '&ansicht=bestand')
-  await visible('Vorschläge für alpenrad.de')
+  // Nothing saved yet: the first check, never example suggestions.
+  await page.locator('main .empty-state').getByRole('button', { name: 'Backlinks prüfen' }).waitFor()
+  assert.doesNotMatch(await page.locator('main').innerText(), /alpenrad|Beispiel/)
   await screens('backlinks-start')
-  await page.getByRole('button', { name: /tourismus-toelzer-land.de/ }).click()
-  await dialog.getByText('Verlinkt 2 Wettbewerber').waitFor()
-  await page.keyboard.press('Escape')
 
   await page.goto(site.origin + '/#/tools?tool=links')
-  await visible('Verweise je Domain')
+  await page.getByRole('searchbox', { name: 'Domain oder URL' }).waitFor()
   await screens('backlinks-tool')
   const field = page.getByRole('searchbox', { name: 'Domain oder URL' })
   await field.fill('unbekannt.example')
   await field.press('Enter')
   await visible('Kein Ergebnis für unbekannt.example')
   assert.equal(await page.getByText('radsport-verband.de', { exact: true }).count(), 0)
-  await click('Zurück zu alpenrad.de')
-  await click('Beispiel anzeigen')
-  const sample = page.waitForEvent('download')
-  await click('Beispieldaten exportieren')
-  assert.match((await sample).suggestedFilename(), /example-alpenrad\.de\.csv$/)
+  // Clearing the lookup returns to the choice of a website.
+  await field.fill('')
   const owner = await featureClient(site, 'owner')
   const source = 'https://rosen.example/empfehlung'
   const first = {
@@ -110,12 +106,7 @@ await test('backlinks keep the free example separate from website history, filte
   await visible('https://verein.example/alt')
   await click('Filter löschen')
   await visible('3 von 3 Links')
-  await page.goto(
-    site.origin + '/#/backlinks?site=' + site.fixture.a + '&linkSample=alpenrad&url=alpenrad.de',
-  )
-  await visible('Für garten.example liegen gespeicherte Backlinks vor.')
-  assert.equal(await page.locator('.bl-table').count(), 0)
-  await click('Backlinks öffnen')
+  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.a + '&ansicht=bestand')
   await visible('Zweite Auswahl')
   await click(source)
   await dialog.getByText('https://garten.example/magazin/winter').waitFor()
@@ -190,113 +181,5 @@ await test('backlinks keep the free example separate from website history, filte
   await visible('This destination is unavailable')
   assert.equal(await page.getByText(source, { exact: true }).count(), 0)
   assert.deepEqual(stores, [])
-  p.clean()
-})
-
-await test('the sample keeps evidence, URL scope and keyboard selection local across pages', async () => {
-  await using p = await product()
-  const { site, page, click, visible } = p
-  const writes: string[] = []
-  page.on('request', (req) => {
-    if (
-      req.method() !== 'GET' &&
-      /\/(save|start|refresh|run|admit|checkout)$/.test(new URL(req.url()).pathname)
-    )
-      writes.push(req.url())
-  })
-  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.b + '&ansicht=bestand')
-  await visible('Probier ein Beispiel')
-  const field = page.getByRole('searchbox', { name: 'Domain oder URL' })
-  await field.fill('alpenrad.de/?private=hidden')
-  await field.press('Enter')
-  await page
-    .getByRole('alert')
-    .getByText(/ohne Parameter/)
-    .waitFor()
-  assert.ok(!page.url().includes('hidden'))
-  await page.getByRole('button', { name: /Nur das Magazin/ }).click()
-  await visible('Beispieldaten · alpenrad.de')
-  await visible('Linkverlauf')
-  const scope = page.getByRole('combobox', { name: 'Zielbereich' })
-  assert.equal(await scope.inputValue(), 'directory')
-  await scope.selectOption('page')
-  await click('Beispiel anzeigen')
-  await visible('2 von 2 Links')
-  await page.reload()
-  await visible('2 von 2 Links')
-  assert.equal(await scope.inputValue(), 'page')
-  await click('Zu den Beispielen')
-  await click('Beispiel anzeigen')
-  await visible('19 von 19 Links')
-  const period = periodPicker(page)
-  assert.equal(await period.selected(), 30)
-  await period.choose(180)
-  await visible('21 von 21 Links')
-  assert.equal(await period.selected(), 180)
-  await click('Verloren im November 2026 · 1')
-  await visible('1 von 21 Links')
-  await visible('https://velo-magazin.de/kaufberatung/gravel/')
-  await click('Filter löschen')
-  await page
-    .locator('.bl-types')
-    .getByRole('button', { name: /Ohne Linktext/ })
-    .click()
-  await visible('2 von 21 Links')
-  await click('Filter löschen')
-  await page
-    .locator('.bl-counts')
-    .getByRole('button', { name: /Verloren/ })
-    .click()
-  await visible('3 von 21 Links')
-  await click('Filter löschen')
-  await visible('21 von 21 Links')
-  await page.setViewportSize({ width: 375, height: 900 })
-  const table = page.locator('.bl-table')
-  const first = table.locator('tbody tr').first()
-  const check = first.getByRole('checkbox')
-  const link = first.getByRole('button')
-  await check.press('Space')
-  assert.ok(await check.isChecked())
-  assert.ok(await check.evaluate((el) => document.activeElement === el))
-  await link.press('Enter')
-  await visible('Linkdetails')
-  assert.equal(await page.getByRole('button', { name: 'Quelladresse kopieren' }).count(), 0)
-  assert.ok(await page.getByRole('dialog').evaluate((el) => document.activeElement === el))
-  assert.ok(
-    await table
-      .getByRole('button', { name: 'Linkstatus', exact: true })
-      .evaluate((el) => el.clientWidth > 55),
-  )
-  await page.keyboard.press('Escape')
-  assert.ok(await link.evaluate((el) => document.activeElement === el))
-  await click('Weiter')
-  await table.locator('tbody tr').nth(1).waitFor({ state: 'detached' })
-  await check.check()
-  await visible('2 ausgewählt')
-  const downloaded = page.waitForEvent('download')
-  await click('Auswahl exportieren')
-  const file = await downloaded
-  assert.match(file.suggestedFilename(), /example-alpenrad\.de/)
-  const stream = await file.createReadStream()
-  stream.setEncoding('utf8')
-  let csv = ''
-  for await (const chunk of stream) csv += String(chunk)
-  assert.equal(csv.trim().split('\n').length, 3)
-  assert.ok(csv.includes('Beispieldaten · alpenrad.de'))
-  assert.ok(csv.includes('radsport-verband-bayern.de') && csv.includes('toelzer-kurier.de/anbieter'))
-  await click('Auswahl aufheben')
-  await table.getByRole('button', { name: 'Quellseite', exact: true }).press('Enter')
-  await page.waitForURL(/linkSort=from/)
-  const query = page.getByRole('searchbox', { name: 'Quelle, Ziel oder Linktext suchen' })
-  await query.fill('private-customer-filter')
-  await visible('Keine passenden Backlinks')
-  assert.ok(!page.url().includes('private-customer-filter'))
-  await click('Filter löschen')
-  await p.screens('backlinks-example')
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
-  await visible('Anchor text distribution')
-  await p.screens('backlinks-example-dark')
-  assert.deepEqual(writes, [])
   p.clean()
 })

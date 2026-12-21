@@ -1,9 +1,10 @@
 import { z } from 'zod'
-import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { aiReceipt } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, VISIBILITY_MODEL_DEFAULTS, computeUsageUsd } from './visibility-models.ts'
+import { ModelId, VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
+import { contextLimit, visibilityMaximumUsd } from './visibility-limits.ts'
+import { units } from '../amount.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonPost,
   extractBrands,
@@ -60,15 +61,47 @@ const ResponseSchema = z.object({
     .object({
       input_tokens: z.int().nonnegative().optional(),
       output_tokens: z.int().nonnegative().optional(),
+      tool_calls_details: z.record(z.string(), z.never()).nullish(),
       cost: z
         .object({
-          currency: z.string().optional(),
+          currency: z.literal('USD').optional(),
+          tool_calls_cost: z.literal(0).nullish(),
+          tool_calls_cost_details: z.record(z.string(), z.never()).nullish(),
           total_cost: z.union([z.number(), z.string()]).optional(),
         })
         .optional(),
     })
     .optional(),
 })
+
+// Historical search responses may contain multiple result sets for a single
+// invocation. They are useful for attribution, never for inferring charges.
+export function readPerplexityOutput(data: z.infer<typeof ResponseSchema>) {
+  const textParts: string[] = []
+  const searchEntries: z.infer<typeof SearchResult>[] = [...(data.search_results ?? [])]
+
+  for (const item of data.output ?? []) {
+    if (item.type === 'search_results') {
+      for (const r of item.results ?? []) searchEntries.push(r)
+    } else if (item.type === 'message') {
+      for (const c of item.content ?? []) {
+        if (typeof c.text === 'string' && c.text) textParts.push(c.text)
+      }
+    }
+  }
+
+  const joined = textParts.join('\n').trim() || data.output_text?.trim() || ''
+  const response = cleanResponseText(joined)
+  const citedIds = new Set(Array.from(response.matchAll(/\[(\d{1,2})\]/gu)).map((m) => m[1]))
+  const rawCitations: string[] = [...(data.citations ?? [])]
+  const rawSources: string[] = []
+  searchEntries.forEach((entry, index) => {
+    const id = entry.id !== undefined ? String(entry.id) : String(index + 1)
+    if (citedIds.size === 0 || citedIds.has(id)) rawCitations.push(entry.url)
+    else rawSources.push(entry.url)
+  })
+  return { response, ...partitionLinks(rawCitations, rawSources) }
+}
 
 export async function askPerplexityVisibility(
   config: PerplexityVisibilityConfig,
@@ -101,13 +134,18 @@ export async function askPerplexityVisibility(
     }
   }
 
+  const maximumUsd = visibilityMaximumUsd('perplexity', model, maxOutputTokens, webSearch, config)
+  if (!maximumUsd) return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
   const body = {
     model,
-    ...(config.preset ? { preset: config.preset } : {}),
     instructions: safePromptInstruction(prompt),
     input: prompt.text,
     max_output_tokens: maxOutputTokens,
-    ...(webSearch ? { tools: [{ type: 'web_search' }] } : {}),
+    max_steps: 1,
+    service_tier: 'default',
+    tools: [],
+    tool_choice: 'none',
+    multi_agent: { enabled: false },
   }
 
   const res = await dispatchJsonPost({
@@ -123,107 +161,66 @@ export async function askPerplexityVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
+  const supplier = aiReceipt('perplexity', res.json)
   const parsed = ResponseSchema.safeParse(res.json)
   if (!parsed.success) {
     return {
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId },
+      receipt: { provider: 'perplexity', requestId, supplier },
     }
   }
   const data = parsed.data
-  if (data.status && data.status !== 'completed') {
+  if (
+    data.status !== 'completed' ||
+    data.model !== model ||
+    !supplier.hash ||
+    data.usage?.cost?.currency !== 'USD' ||
+    supplier.usd === null ||
+    units(supplier.usd) > units(maximumUsd) ||
+    (data.usage.input_tokens ?? 0) > contextLimit ||
+    (data.usage.output_tokens ?? 0) > maxOutputTokens ||
+    data.search_results?.length ||
+    data.output?.some((item) => item.type !== 'message' && item.type !== 'reasoning')
+  ) {
     return {
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, responseId: data.id, status: data.status },
+      receipt: { provider: 'perplexity', requestId, supplier, status: data.status },
     }
   }
 
-  const textParts: string[] = []
-  const searchEntries: z.infer<typeof SearchResult>[] = [...(data.search_results ?? [])]
-  let searchInvocations = 0
-
-  for (const item of data.output ?? []) {
-    if (item.type === 'search_results') {
-      searchInvocations++
-      for (const r of item.results ?? []) searchEntries.push(r)
-    } else if (item.type === 'message') {
-      for (const c of item.content ?? []) {
-        if (typeof c.text === 'string' && c.text) textParts.push(c.text)
-      }
-    }
-  }
-
-  const joined = textParts.join('\n').trim() || data.output_text?.trim() || ''
-  if (!joined) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, responseId: data.id },
-    }
-  }
-
-  let response: string
+  let output
   try {
-    response = cleanResponseText(joined)
+    output = readPerplexityOutput(data)
   } catch {
     return {
       kind: 'failed',
       issue: 'invalid',
       confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, responseId: data.id },
+      receipt: { provider: 'perplexity', requestId, supplier },
     }
-  }
-
-  // Perplexity marks citations inline with [1], [2], ... referencing search result IDs/indices.
-  const citedIds = new Set(Array.from(response.matchAll(/\[(\d{1,2})\]/gu)).map((m) => m[1]))
-  const rawCitations: string[] = [...(data.citations ?? [])]
-  const rawSources: string[] = []
-  searchEntries.forEach((entry, index) => {
-    const id = entry.id !== undefined ? String(entry.id) : String(index + 1)
-    if (citedIds.size === 0 || citedIds.has(id)) rawCitations.push(entry.url)
-    else rawSources.push(entry.url)
-  })
-  const { citations, sources } = partitionLinks(rawCitations, rawSources)
-
-  let actualUsd: string
-  const metered =
-    data.usage?.cost?.total_cost !== undefined
-      ? DecimalAmount.safeParse(String(data.usage.cost.total_cost))
-      : null
-  if (metered?.success) {
-    actualUsd = metered.data
-  } else {
-    actualUsd = computeUsageUsd('perplexity', data.model ?? model, {
-      inputTokens: data.usage?.input_tokens ?? 0,
-      outputTokens: data.usage?.output_tokens ?? 0,
-      searchCalls: Math.max(webSearch ? 1 : 0, searchInvocations),
-    })
   }
 
   return {
     kind: 'completed',
     provider: 'perplexity',
     model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps([]),
-    brands: extractBrands(response, prompt.brand),
-    actualUsd,
+    ...output,
+    followUps: [],
+    brands: extractBrands(output.response, prompt.brand),
+    actualUsd: supplier.usd,
     receipt: {
       provider: 'perplexity',
       requestId,
-      responseId: data.id ?? null,
-      rawModel: data.model ?? model,
-      searchInvocations,
-      inputTokens: data.usage?.input_tokens ?? 0,
-      outputTokens: data.usage?.output_tokens ?? 0,
-      costUsd: actualUsd,
+      supplier,
+      rawModel: model,
+      inputTokens: data.usage.input_tokens,
+      outputTokens: data.usage.output_tokens,
+      costBasis: 'reported',
+      costUsd: supplier.usd,
     },
   }
 }

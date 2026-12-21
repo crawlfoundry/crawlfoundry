@@ -6,6 +6,8 @@
 
 In der [Dokumentation zum Guthaben](../adr/0004-eur-ledger.md#deutsch) erfährst du, wie Käufe, Geschenke, Sperren und Streitfälle den verfügbaren Betrag verändern.
 
+Betreiber können [Anbieterrechnungen mit den lokalen Kosten abgleichen](rechnungsabgleich.md), ohne Buchungen zu verändern.
+
 ## Ausgaben begrenzen
 
 Als Inhaber wählst du unter **Verbrauchsgrenzen** die Aktion **Tageslimit festlegen**. Gib den Betrag in EUR mit bis zu zwei Nachkommastellen ein. Mit einem Limit von null sperrst du neue kostenpflichtige Aufträge. Kostenlose Prüfungen bleiben möglich.

@@ -1,4 +1,4 @@
-import { Button, Icon } from './index.tsx'
+import { Button, Icon } from './primitives.tsx'
 
 export type PagerText = {
   label: string

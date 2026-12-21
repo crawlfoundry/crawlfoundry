@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
-import { brandReport, isExampleBrand } from '../../apps/web/src/brand-check-data.ts'
+import { brandReport } from '../../apps/web/src/brand-check-data.ts'
 
 const workspaceId = randomUUID()
 const prompt = randomUUID()
@@ -38,13 +38,6 @@ const data = Visibility.parse({
     { ...answer, id: randomUUID(), model: 'alpha', observedAt: time - 200, mentioned: true },
     { ...answer, id: randomUUID(), model: 'Beta', mentioned: true },
   ],
-})
-
-await test('only the fixed example brand can show the template counts', () => {
-  assert.equal(isExampleBrand(' Alpenrad '), true)
-  assert.equal(isExampleBrand('ALPENRAD'), true)
-  for (const name of ['Nordlicht Studio', 'Alpenrad Shop', 'meinAlpenrad', 'Atelier Grün', ''])
-    assert.equal(isExampleBrand(name), false)
 })
 
 await test('the check uses each latest model answer per prompt, including a measured zero and citation', () => {

@@ -1,6 +1,27 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import { administer } from './admin.ts'
 export { Maintenance, maintain, requireKeywordIdle } from './maintenance.ts'
+
+// This command has no reverse path. The installer stops admission and checks
+// outstanding sales. The trigger repeats the checks under the schema lock.
+export async function bindConnect(url: string, epoch: string, mode: 'connect-local' | 'connect-cloud') {
+  if (mode !== 'connect-local' && mode !== 'connect-cloud') throw new Error('Invalid Connect side')
+  return administer(url, async (db) => {
+    const installed = await db.query<{ service_mode: string }>(
+      `SELECT service_mode FROM app.installation WHERE epoch=$1 AND enabled AND NOT paused
+         AND operator_id IS NOT NULL AND NOT billing.test_profile() FOR UPDATE`,
+      [epoch],
+    )
+    const prior = installed.rows[0]?.service_mode
+    if (prior === mode) return
+    if (prior !== 'selfhost') throw new Error('Installation mode mismatch')
+    await db.query('UPDATE app.installation SET paused=true WHERE epoch=$1', [epoch])
+    await db.query("SELECT set_config('cf.bind_service_mode',$1,true)", [mode])
+    await db.query('UPDATE app.installation SET service_mode=$1 WHERE epoch=$2', [mode, epoch])
+    await db.query('UPDATE app.installation SET paused=false WHERE epoch=$1', [epoch])
+  })
+}
 
 export async function issueCode(url: string, epoch: string) {
   const code = randomBytes(24).toString('base64url')
@@ -32,17 +53,23 @@ export type ProviderImport = {
 export async function importProviders(
   url: string,
   epoch: string,
-  build: (current: ReadonlyMap<string, number>) => ProviderImport[],
+  build: (current: ReadonlyMap<string, number>, mode: ServiceMode) => ProviderImport[],
 ) {
   return administer(url, async (db) => {
-    const installed = await db.query('SELECT 1 FROM app.installation WHERE epoch::text=$1', [epoch])
+    const installed = await db.query<{ service_mode: string }>(
+      'SELECT service_mode FROM app.installation WHERE epoch::text=$1 FOR SHARE',
+      [epoch],
+    )
     if (installed.rowCount !== 1) throw new Error('Unexpected installation')
+    const mode = ServiceMode.parse(installed.rows[0]?.service_mode)
     const rows = await db.query<{ kind: string; version: number }>(
       'SELECT kind,version FROM app.provider_setting',
     )
     const current = new Map(rows.rows.map((row) => [row.kind, row.version]))
     const results: { kind: string; issue: string }[] = []
-    for (const item of build(current)) {
+    for (const item of build(current, mode)) {
+      if (mode !== 'selfhost' && item.kind === 'dataforseo')
+        throw new Error('Direct provider unavailable')
       const r = await db.query<{ value: string }>(
         'SELECT app.import_provider_setting($1,$2,$3::jsonb,$4,$5) AS value',
         [item.kind, item.version, JSON.stringify(item.settings), item.sealed, item.hint],

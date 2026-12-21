@@ -9,7 +9,7 @@ import {
   VisibilityState,
   VisibilityWallet,
   type VisibilityAction,
-  type VisibilityOffer,
+  VisibilityOffer,
 } from '@crawlfoundry/contracts/visibility'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -68,6 +68,11 @@ export type Resolution =
 export async function wallet(tx: Tx, s: Scope) {
   const r = await tx.execute(sql`SELECT data.visibility_wallet(${s.site}) AS value`)
   return VisibilityWallet.nullable().parse(r.rows[0]?.value ?? null)
+}
+
+export async function recover(tx: Tx) {
+  const r = await tx.execute(sql`SELECT data.recover_visibility() AS count`)
+  return z.int().nonnegative().parse(r.rows[0]?.count)
 }
 
 export async function duePriceVersions(tx: Tx) {
@@ -149,6 +154,7 @@ export async function finish(tx: Tx, id: DocumentId, profile: string, outcome: O
 }
 
 const RunReceipt = z.strictObject({
+  profile: z.string(),
   id: DocumentId,
   workspaceId: WorkspaceId,
   organizationId: OrganizationId,
@@ -179,8 +185,16 @@ export async function reconcile(tx: Tx, s: Scope, runId: DocumentId, resolution:
   return r.rows[0]?.ok === true
 }
 
-export async function explorerStatus(tx: Tx, s: Scope) {
-  const r = await tx.execute(sql`SELECT data.explorer_status(${s.site}) AS state`)
+export async function explorerStatus(
+  tx: Tx,
+  s: Scope,
+  input?: Extract<VisibilityAction, { action: 'explorer-status' }>,
+) {
+  const r = await tx.execute(
+    input?.page || input?.search
+      ? sql`SELECT data.explorer_status(${s.site}, ${input.page ?? 1}, ${input.search ?? ''}) AS state`
+      : sql`SELECT data.explorer_status(${s.site}) AS state`,
+  )
   return VisibilityState.omit({ offer: true, offers: true, issue: true })
     .nullable()
     .parse(r.rows[0]?.state ?? null)
@@ -201,6 +215,9 @@ export async function startExploration(
       model: string
       profile: string
       maximumCents: number
+      maximumUsd?: string | null
+      externalMaximumCents?: number | undefined
+      eurPerUsd?: string | null
     }>
     maximumCents: number
     priceVersion: number | null
@@ -226,6 +243,11 @@ export async function markExplorationSent(tx: Tx, s: Scope, explorationId: Docum
   return r.rows[0]?.ok === true
 }
 
+export async function activeExploration(tx: Tx, s: Scope, explorationId: DocumentId) {
+  const r = await tx.execute(sql`SELECT data.continue_exploration(${s.site},${explorationId}) AS ok`)
+  return r.rows[0]?.ok === true
+}
+
 export async function finishExploration(
   tx: Tx,
   s: Scope,
@@ -243,11 +265,30 @@ export async function finishExploration(
   return r.rows[0]?.ok === true
 }
 
+const ExplorationReceipt = z.strictObject({
+  exploration: Exploration,
+  sentAt: z.int().positive(),
+  selection: z.array(
+    z.object({
+      provider: VisibilityProvider,
+      profile: z.string(),
+      externalMaximumCents: VisibilityOffer.shape.externalMaximumCents,
+      eurPerUsd: VisibilityOffer.shape.eurPerUsd.optional(),
+    }),
+  ),
+  receipt: z.record(z.string(), z.unknown()).nullable(),
+})
+
+export async function explorationReceipt(tx: Tx, s: Scope, id: DocumentId) {
+  const r = await tx.execute(sql`SELECT data.exploration_receipt(${s.site},${id}) AS row`)
+  return ExplorationReceipt.nullable().parse(r.rows[0]?.row ?? null)
+}
+
 export async function reconcileExploration(
   tx: Tx,
   s: Scope,
   explorationId: DocumentId,
-  finalState: 'completed' | 'partial' | 'failed',
+  finalState: 'completed' | 'partial' | 'failed' | 'unresolved',
   results: z.infer<typeof ExplorationProviderResult>[],
   chargedCents: number | null,
   actualUsd: string | null,

@@ -12,7 +12,7 @@ import { issueCode } from '@crawlfoundry/database/operator'
 import { labBrowser } from '../apps/lab/src/measure.ts'
 import { upgradeDeveloper } from './developer-update.ts'
 import { developer } from './local.ts'
-import { freePort } from './postgres.ts'
+import { freePort, LocalPostgresError } from './postgres.ts'
 
 function probeLab(port: number) {
   return new Promise<boolean>((resolve) => {
@@ -239,12 +239,12 @@ async function run() {
   }
 }
 run().catch((error: unknown) => {
+  // Only the launcher's fixed PostgreSQL diagnostics are safe to show by default.
+  const reason = error instanceof Error ? error.name : 'Check the private data directory.'
   console.error(
     'Local development stopped.',
-    error instanceof Error ? error.name : 'Check the private data directory.',
+    error instanceof LocalPostgresError ? error.message : reason,
   )
-  // The message can name private data, so it stays opt-in for the person at the keyboard.
-  if (process.env.CF_DEV_TRACE === '1') console.error(error
-  )
+  if (process.env.CF_DEV_TRACE === '1') console.error(error)
   process.exitCode = 1
 })

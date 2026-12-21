@@ -4,15 +4,7 @@ import { usePage } from './context.ts'
 import type { ProofValue } from '@crawlfoundry/contracts/evidence'
 import { instructions } from './evidence.tsx'
 
-export function AuditGuide({
-  guide,
-  selection = false,
-  sample = false,
-}: {
-  guide: string
-  selection?: boolean
-  sample?: boolean
-}) {
+export function AuditGuide({ guide, selection = false }: { guide: string; selection?: boolean }) {
   const { t } = usePage()
   const [state, set] = useState<'copied' | 'copyUnavailable'>()
   async function copy() {
@@ -28,7 +20,7 @@ export function AuditGuide({
           copy().catch(() => set('copyUnavailable'))
         }}
       >
-        {t(selection ? 'auGuide' : sample ? 'auPromptSample' : 'auPromptCopy')}
+        {t(selection ? 'auGuide' : 'auPromptCopy')}
       </Button>
       {state && <span role="status">{t(state)}</span>}
       {state === 'copyUnavailable' && (

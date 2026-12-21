@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonEnum } from './errors.ts'
 import { WorkspaceId } from './access.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -157,6 +158,12 @@ export const SearchRowSort = z.enum([
 export type SearchRowSort = z.infer<typeof SearchRowSort>
 export const SearchRowBand = z.enum(['all', 'top', 'first', 'second', 'beyond', 'unranked'])
 export type SearchRowBand = z.infer<typeof SearchRowBand>
+
+export function positionBand(position: number | null): Exclude<SearchRowBand, 'all'> {
+  if (position === null) return 'unranked'
+  return position <= 3 ? 'top' : position <= 10 ? 'first' : position <= 20 ? 'second' : 'beyond'
+}
+
 export const SearchRowFocus = z.enum(['all', 'near', 'lowCtr', 'growth', 'decline', 'overlap'])
 export type SearchRowFocus = z.infer<typeof SearchRowFocus>
 export const SearchRowPivot = z.strictObject({
@@ -240,15 +247,19 @@ export const SearchRowSyncCounts = z.strictObject({
   queryPage: count,
 })
 export type SearchRowSyncCounts = z.infer<typeof SearchRowSyncCounts>
-export const SearchRowFailure = z.enum([
-  'access',
-  'unavailable',
-  'invalid',
-  'quota',
-  'mismatch',
-  'setup',
-  'empty',
-])
+// Why a measurement source could not be read. access: the connected account lost
+// its permission. setup: the installation lacks the provider client. The map
+// lives here because sources.ts already depends on this module.
+export const sourceFailureFamily = {
+  access: 'user',
+  unavailable: 'transient',
+  invalid: 'internal',
+  quota: 'transient',
+  mismatch: 'internal',
+  setup: 'operator',
+  empty: 'site',
+} as const
+export const SearchRowFailure = reasonEnum(sourceFailureFamily)
 export type SearchRowFailure = z.infer<typeof SearchRowFailure>
 export const SearchRowSyncResult = z.discriminatedUnion('ok', [
   z.strictObject({

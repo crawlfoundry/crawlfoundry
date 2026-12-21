@@ -1,6 +1,6 @@
 import type { GoogleReport, SavedPeriod, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import { Button } from '@crawlfoundry/ui'
-import { comparableClicks } from './content-data.ts'
+import { searchWorkIndex } from './content-data.ts'
 import { usePage } from './context.ts'
 import { LoadProblem, useCommand, useExpired } from './evidence.tsx'
 import { selectedSpan } from './period.ts'
@@ -35,26 +35,15 @@ export function CreateSearchWork({
     source.stale ||
     source.history?.previousAccount ||
     !report ||
-    !row?.previous ||
-    !comparableClicks(report) ||
+    !row ||
     source.current?.period.to !== report.current.period.to ||
     (saved
       ? saved.span !== span || saved.at < snapshotAt
-      : source.current.period.from !== report.current.period.from) ||
-    report.unavailable?.includes(group) ||
-    report.limited?.includes(group) ||
-    (report.partial && report.totals !== 'direct') ||
-    !(
-      row.clicks < row.previous.clicks ||
-      (row.position !== null && row.previous.position !== null && row.position > row.previous.position)
-    )
+      : source.current.period.from !== report.current.period.from)
   )
     return null
-  const index =
-    group === 'page'
-      ? report.groups.page?.indexOf(row)
-      : report.queryPages?.findIndex((pair) => pair === row)
-  if (index === undefined || index < 0) return null
+  const index = searchWorkIndex(report, group, row, site.domain, site.origin)
+  if (index === undefined) return null
   const selection = { group, index, snapshotAt, ...(saved ? { saved } : {}) }
   return (
     <>

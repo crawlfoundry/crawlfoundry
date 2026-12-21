@@ -229,7 +229,7 @@ export function competitorAnalysisService(
       })
     },
 
-    prices(actor: Principal, id: WorkspaceId, input: PriceQuery) {
+    prices(actor: Principal, id: WorkspaceId, input: PriceQuery, includePreview = false) {
       const q = PriceQuery.parse(input)
       return read(actor, id, AnalysisPrices, async (tx, s) => {
         const canBuy = (await settings.preferences(tx, s)).canManage
@@ -255,19 +255,26 @@ export function competitorAnalysisService(
                   supplier,
                 ),
               )
-        const preview = (domain: string, report: MarketReport) =>
-          previewMarket(
+        const preview = (domain: string, report: MarketReport) => {
+          const price = previewMarket(
             s,
             { selection: selectionOf(domain, report), refresh: false, report },
             supplier,
             months.get(report.type + ' ' + domain),
           )
+          return (
+            price && {
+              maximumCents: price.maximumCents,
+              ...(includePreview && { previewId: price.previewId }),
+            }
+          )
+        }
         const gaps = !canBuy
           ? []
           : q.gaps.flatMap(({ domain, rival, module }) => {
               if (poolHost(domain) === poolHost(rival)) return []
               const price = preview(domain, { type: module, rival })
-              return price ? [{ domain, rival, module, maximumCents: price.maximumCents }] : []
+              return price ? [{ domain, rival, module, ...price }] : []
             })
         // Organic competitors are suggestions for the pool: only for the own website.
         const own = rankings.ownHost(s.domain)
@@ -278,7 +285,7 @@ export function competitorAnalysisService(
                 if (module === 'linkGap' || module === 'gap') return []
                 if (module === 'rivals' && poolHost(domain) !== own) return []
                 const price = preview(domain, { type: module })
-                return price ? [{ domain, module, maximumCents: price.maximumCents }] : []
+                return price ? [{ domain, module, ...price }] : []
               }),
             )
         return {

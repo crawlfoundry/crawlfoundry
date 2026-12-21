@@ -153,6 +153,15 @@ export function moduleDate(d: Docs, module: OverviewModule): string | undefined 
   return doc?.date
 }
 
+// Keep a failure on its card when a saved report for this domain and market
+// has passed validation. A status alone cannot supply the overview.
+export function showOverview(modules: readonly ModuleStatus[], docs: Docs, opened?: SurfacesOpened) {
+  if (opened?.domainOverview || modules.some((m) => m.origin === 'library')) return true
+  return (
+    modules.some((m) => m.state === 'failed') && modules.some((m) => m.day && moduleDate(docs, m.module))
+  )
+}
+
 // ---------------------------------------------------------------------------
 // The state a card shows, from the module states of the profile: running before
 // failed before missing, ready blocks are stale while one module is no longer
@@ -169,13 +178,15 @@ export const lineKey = (line: { module: string; rival?: string | null | undefine
 export function moduleCard(list: readonly ModuleStatus[]): CardStatus {
   let date: string | undefined
   for (const m of list) if (m.day && (!date || m.day > date)) date = m.day
+  const failed = list.find((m) => m.state === 'failed')
+  // A retry is limited to failed requests. Other missing modules remain
+  // selectable in the dialog, and a newer failure never expires a fresh copy.
   const due = list
-    .filter((m) => m.state !== 'running' && !(m.state === 'ready' && m.fresh))
+    .filter((m) => !m.fresh && (failed ? m.state === 'failed' : m.state !== 'running'))
     .map((m) => m.module)
   const running = list.filter((m) => m.state === 'running')
   if (running.length)
     return { state: 'running', date, due, since: Math.min(...running.map((m) => m.since ?? Date.now())) }
-  const failed = list.find((m) => m.state === 'failed')
   if (failed)
     return {
       state: 'failed',
@@ -230,7 +241,7 @@ export function withinMonths<T>(rows: readonly T[], day: (row: T) => string, mon
 export const monthKey = (day: string) => day.slice(0, 7)
 
 // Key figures with a monthly series and the change across the shown months.
-export type Series = { day: string; value: number | null }[]
+export type Series = { day: string; value: number }[]
 export type Kpi = {
   key: 'traffic' | 'keywords' | 'value' | 'authority' | 'domains' | 'links'
   value: number | null
@@ -242,77 +253,62 @@ export type Kpi = {
   // The period is shorter than the series: the last two values are shown.
   coarse: boolean
 }
-const changeOf = (series: Series) => {
-  const known = series.filter((p): p is { day: string; value: number } => p.value !== null)
-  if (known.length < 2) return null
-  return known.at(-1)!.value - known[0]!.value
-}
-export function kpis(d: Docs, span: number): Kpi[] {
-  const months = monthsBack(span)
+export function kpis(d: Docs, span: number, from: string): Kpi[] {
   const totals = totalsRow(d)?.organic
-  const history = withinMonths(historyRows(d), (r) => r.month, months)
+  const history = historyRows(d)
   const links = linkSummary(d)
-  const days = span <= dailyUpTo ? withinDays(linkDayRows(d), span) : []
-  const daily = days.length > 1
-  const linkHistory = withinMonths(linkHistoryRows(d), (r) => r.date, months)
-  const hist = (pick: (s: DomainSegment | undefined) => number | undefined): Series =>
-    history.map((row) => ({ day: row.month, value: pick(row.organic) ?? null }))
-  type LinkRow = { date: string; rank?: number | undefined; domains?: number | undefined; links: number }
-  const linkSeries = (pick: (r: LinkRow) => number | undefined): Series =>
-    daily
-      ? days.map((row) => ({ day: row.date, value: pick(row) ?? null }))
-      : linkHistory.map((row) => ({ day: row.date.slice(0, 8) + '01', value: pick(row) ?? null }))
+  const days = span <= dailyUpTo ? linkDayRows(d) : []
+  const linkHistory = linkHistoryRows(d)
+  const firstMonth = monthKey(from) + '-01'
+  const reading = (day: string, value: number | undefined) =>
+    value === undefined ? [] : [{ day, value }]
   const make = (
     key: Kpi['key'],
     block: Block,
     value: number | null | undefined,
-    series: Series,
-  ): Kpi => ({
-    key,
-    block,
-    value: value ?? series.at(-1)?.value ?? null,
-    series,
-    delta: changeOf(series),
-    grain: block === 'links' && daily ? 'day' : 'month',
-    coarse: !(block === 'links' && daily) && coarse(span),
-  })
+    months: Series,
+    daily: Series = [],
+  ): Kpi => {
+    // Match the profile while it loads. Daily rows may contain links without
+    // authority, so choose the finest series separately for each figure.
+    const recentDays = daily.filter((p) => p.day >= from)
+    const recentMonths = months.filter((p) => p.day >= firstMonth)
+    const useDays =
+      recentDays.length >= 2 ||
+      (recentMonths.length < 2 && daily.length >= 2) ||
+      (months.length < 2 && daily.length === 1)
+    const inside = useDays ? recentDays : recentMonths
+    const series = inside.length >= 2 ? inside : (useDays ? daily : months).slice(-2)
+    return {
+      key,
+      block,
+      value: value ?? series.at(-1)?.value ?? null,
+      series,
+      delta: series.length >= 2 ? series.at(-1)!.value - series[0]!.value : null,
+      grain: useDays ? 'day' : 'month',
+      coarse: inside.length < 2 && series.length >= 2,
+    }
+  }
+  const hist = (field: 'traffic' | 'keywords' | 'trafficValueUsd') =>
+    history.flatMap((row) => reading(row.month, row.organic?.[field]))
+  const link = (
+    key: 'authority' | 'domains' | 'links',
+    pick: (r: NonNullable<typeof links>) => number | undefined,
+  ) =>
+    make(
+      key,
+      'links',
+      links && pick(links),
+      linkHistory.flatMap((row) => reading(monthKey(row.date) + '-01', pick(row))),
+      days.flatMap((row) => reading(row.date, pick(row))),
+    )
   return [
-    make(
-      'traffic',
-      'figures',
-      totals?.traffic ?? d.ranked?.traffic,
-      hist((s) => s?.traffic),
-    ),
-    make(
-      'keywords',
-      'figures',
-      totals?.keywords ?? d.ranked?.total,
-      hist((s) => s?.keywords),
-    ),
-    make(
-      'value',
-      'figures',
-      totals?.trafficValueUsd,
-      hist((s) => s?.trafficValueUsd),
-    ),
-    make(
-      'authority',
-      'links',
-      links?.rank === undefined ? undefined : Math.round(links.rank / 10),
-      linkSeries((r) => (r.rank === undefined ? undefined : Math.round(r.rank / 10))),
-    ),
-    make(
-      'domains',
-      'links',
-      links?.domains,
-      linkSeries((r) => r.domains),
-    ),
-    make(
-      'links',
-      'links',
-      links?.links,
-      linkSeries((r) => r.links),
-    ),
+    make('traffic', 'figures', totals?.traffic ?? d.ranked?.traffic, hist('traffic')),
+    make('keywords', 'figures', totals?.keywords ?? d.ranked?.total, hist('keywords')),
+    make('value', 'figures', totals?.trafficValueUsd, hist('trafficValueUsd')),
+    link('authority', (r) => (r.rank === undefined ? undefined : Math.round(r.rank / 10))),
+    link('domains', (r) => r.domains),
+    link('links', (r) => r.links),
   ]
 }
 
@@ -329,7 +325,9 @@ const kpiFigure = {
 export function withTrends(list: Kpi[], trends: ReadonlyMap<TrendFigure, FigureTrend>): Kpi[] {
   return list.map((k) => {
     const trend = trends.get(kpiFigure[k.key])
-    if (!trend?.points.length) return k
+    // The profile and saved documents load independently. A lone fetch must
+    // never replace a measured series or be appended as a completed month.
+    if (!trend?.points.length || (trend.points.length === 1 && k.series.length > 0)) return k
     // The supplier rank runs from 0 to 1000, the authority from 0 to 100.
     const scale = (v: number) => (k.key === 'authority' ? Math.round(v / 10) : v)
     const series = trend.points.map((p) => ({ day: p.day, value: scale(p.value) }))
@@ -342,6 +340,21 @@ export function withTrends(list: Kpi[], trends: ReadonlyMap<TrendFigure, FigureT
       coarse: trend.coarse,
     }
   })
+}
+
+export function trendPlaceholder(
+  k: Kpi,
+  modules: readonly Pick<ModuleStatus, 'module' | 'state' | 'reason'>[],
+) {
+  if (k.series.length >= 2) return null
+  const module = k.block === 'links' ? 'linkHistory' : 'history'
+  const status = modules.find((m) => m.module === module)
+  if (status?.state === 'running') return 'dvRunningShort'
+  if (status?.state === 'cancelled') return 'cancelled'
+  // The reason alone says nothing about whether the fetch was charged.
+  if (status?.state === 'failed')
+    return status.reason === 'unreadable' ? 'dvReasonUnreadable' : 'dvFailed'
+  return k.grain === 'month' && k.series.length === 1 ? 'dvNoSeries' : 'dvNoData'
 }
 
 // Authority 0 to 100 as on the backlinks page: from 60 strong, from 30 medium.
@@ -699,7 +712,7 @@ export function pageEntry(d: Docs) {
 export function pageList(d: Docs, ranked: Ranked[]) {
   const linked = new Map(linkPageRows(d).map((p) => [pathOf(p.url), p]))
   const fromReport = pageRows(d)
-  if (fromReport.length) return fromReport.map(pageEntry(d))
+  if (d.pages) return fromReport.map(pageEntry(d))
   // Without the pages module the ranked keywords group by their page.
   const by = new Map<string, Ranked[]>()
   for (const row of ranked) by.set(row.url, [...(by.get(row.url) ?? []), row])

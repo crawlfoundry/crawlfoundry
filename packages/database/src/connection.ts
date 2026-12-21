@@ -2,23 +2,30 @@ import { Client, Pool } from 'pg'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import type { PgBoss } from 'pg-boss'
 import { schemaLevel } from './history.ts'
 import { connectQueue } from './queue.ts'
+import { reportDatabase } from './log.ts'
 
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 export type Principal =
   | { kind: 'session'; sessionId: string; subject: string; name: string; expectedAccess?: string }
   | { kind: 'mcp' | 'api'; digest: string; client: string; resource: string }
 type ConnectionOptions = {
+  serviceMode?: ServiceMode
   url: string
-  role: 'app' | 'worker'
+  role: 'app' | 'agent' | 'worker'
   epoch: string
   policy: string
   size?: number
   onError?: (error: Error) => void
 }
 export type Database = {
+  readonly serviceMode?: ServiceMode
+  // A single provider authorization can span both snapshots of a module query.
+  readonly prepareRead?: () => Promise<Database['read']>
+  readonly installationEpoch?: string
   entry: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
   read: <T>(actor: Principal, run: (tx: Tx) => Promise<T>) => Promise<T>
   write: <T>(actor: Principal, run: (tx: Tx, queue: PgBoss) => Promise<T>) => Promise<T>
@@ -29,7 +36,7 @@ export type Database = {
 }
 
 export class StorageError extends Error {
-  readonly code: 'unauthorized' | 'forbidden' | 'unavailable' | 'recovery_required'
+  readonly code: 'unauthorized' | 'forbidden' | 'limit_reached' | 'unavailable' | 'recovery_required'
   constructor(code: StorageError['code']) {
     super(code)
     this.code = code
@@ -42,23 +49,30 @@ export function sqlState(error: unknown): string | undefined {
   return sqlState(error.cause)
 }
 
-export async function context(tx: Tx, epoch: string, policy: string, actor?: Principal) {
+export async function context(
+  tx: Tx,
+  epoch: string,
+  policy: string,
+  actor?: Principal,
+  serviceMode: ServiceMode = 'selfhost',
+) {
   await tx.execute(sql`SELECT set_config('cf.epoch',${epoch},true),set_config('cf.policy',${policy},true),
    set_config('cf.credential',${actor ? JSON.stringify(actor) : ''},true)`)
   const check = await tx.execute(
-    sql`SELECT app.ready() AND (SELECT count(*) FROM cf_schema.change)=${schemaLevel} AS ready,
+    sql`SELECT app.ready() AND app.service_mode()=${serviceMode} AND (SELECT count(*) FROM cf_schema.change)=${schemaLevel} AS ready,
        ${actor ? sql`(SELECT count(*)=1 FROM app.identity())` : sql`true`} AS identified`,
   )
   if (check.rows[0]?.ready !== true) throw new StorageError('recovery_required')
   if (check.rows[0].identified !== true) throw new StorageError('unauthorized')
 }
 
-export async function verifyRole(pool: Pool, role: 'app' | 'worker' | 'auth') {
+export async function verifyRole(pool: Pool, role: 'app' | 'agent' | 'worker' | 'auth') {
   const result = await pool.query<{ role: string; level: string; safe: boolean }>(`
     SELECT current_user AS role,(SELECT count(*) FROM cf_schema.change) AS level,
-      NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole
+      NOT rolsuper AND NOT rolreplication AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole
       AND NOT has_database_privilege(current_database(),'CREATE')
       AND NOT has_database_privilege(current_database(),'TEMP')
+      AND (current_user <> 'cf_agent' OR NOT EXISTS (SELECT FROM pg_auth_members WHERE member=pg_roles.oid))
       AND NOT pg_has_role(current_user,'cf_migrate','MEMBER')
       AND NOT EXISTS(SELECT FROM pg_namespace n WHERE has_schema_privilege(n.oid,'CREATE')) AS safe
     FROM pg_roles WHERE rolname=current_user`)
@@ -68,7 +82,8 @@ export async function verifyRole(pool: Pool, role: 'app' | 'worker' | 'auth') {
 }
 export async function openDatabase(options: ConnectionOptions): Promise<Database> {
   const { epoch, policy, url, role } = options
-  const report = options.onError ?? (() => console.error('Database service unavailable'))
+  const serviceMode = ServiceMode.parse(options.serviceMode ?? 'selfhost')
+  const report = options.onError ?? ((error: Error) => reportDatabase('database.unavailable', error))
   const pool = new Pool({
     connectionString: url,
     max: options.size ?? (role === 'app' ? 16 : 6),
@@ -83,7 +98,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   let queue: PgBoss
   try {
     await verifyRole(pool, role)
-    await db.transaction((tx) => context(tx, epoch, policy))
+    await db.transaction((tx) => context(tx, epoch, policy, undefined, serviceMode))
     queue = await connectQueue(url, role, report)
   } catch (error) {
     await pool.end()
@@ -102,7 +117,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
           async (tx) => {
             if (!readOnly)
               await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))`)
-            await context(tx, epoch, policy, actor)
+            await context(tx, epoch, policy, actor, serviceMode)
             return callback(tx)
           },
           readOnly
@@ -111,18 +126,25 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
         )
       } catch (error) {
         const state = sqlState(error)
-        if (state === '42501' || state === '23514') throw new StorageError('forbidden')
+        // Row security, a revoked privilege or an access guard (CF403) refuses the
+        // write. A limit backstop raises CF409. A violated CHECK (23514) is a
+        // programming error: it is logged and stays an internal error.
+        if (state === '42501' || state === 'CF403') throw new StorageError('forbidden')
+        if (state === 'CF409') throw new StorageError('limit_reached')
+        if (state === '23514') reportDatabase('database.check_violation', error)
         if (attempt >= 3 || !(state === '40001' || state === '40P01')) throw error
         await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt + Math.random() * 15))
       }
     }
   }
   return {
+    serviceMode,
+    installationEpoch: epoch,
     entry: async (callback) => {
       if (role !== 'app') throw new StorageError('forbidden')
       return db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))`)
-        await context(tx, epoch, policy)
+        await context(tx, epoch, policy, undefined, serviceMode)
         return callback(tx)
       })
     },

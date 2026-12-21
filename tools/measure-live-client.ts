@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { isMainThread } from 'node:worker_threads'
 import { Signal } from '@crawlfoundry/contracts/access'
 import type { Observation } from './measure-live-stats.ts'
+import { expectedSample } from './measure-sample.ts'
 
 const { QueryClient } = createRequire(new URL('../apps/web/package.json', import.meta.url))(
   '@tanstack/react-query',
@@ -202,10 +203,7 @@ export class View {
       const audit = site.latest
       assert.equal(audit.workspaceId, this.target)
       assert.ok(audit.revision <= site.revision)
-      assert.equal(audit.source, 'sample')
-      assert.equal(audit.pagesChecked, 3)
-      assert.equal(audit.warningCount, 1)
-      assert.equal(audit.findingCount, 2)
+      assert.partialDeepStrictEqual(audit, expectedSample)
       const previous = this.observations.get(audit.auditId)
       if (previous) assert.equal(previous.revision, audit.revision)
       else this.observations.set(audit.auditId, { at, audit: audit.auditId, revision: audit.revision })

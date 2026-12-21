@@ -1,6 +1,7 @@
 import type { KeywordSource } from '../keyword-worker.ts'
 import { products } from './dataforseo-products.ts'
-import { dataAccount } from './dataforseo-client.ts'
+import { cloudSupplier } from '../cloud-metrics.ts'
+import { dataAccount, hostedMetricsAccount } from './dataforseo-client.ts'
 import { keywordRates } from './dataforseo-config.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import type { KeywordDataBatch, prepareKeywordData } from './keyword-data.ts'
@@ -22,13 +23,25 @@ export function keywordSource(config: MarketSupplier, send?: Transport): Keyword
   return source
 }
 
+export function cloudKeywordSource(
+  raw: unknown,
+  origin: string,
+  epoch: string,
+  send?: Transport,
+): KeywordSource {
+  const { rates, account } = cloudSupplier(raw, origin, epoch)
+  const source = Object.freeze({ rates })
+  accounts.set(source, hostedMetricsAccount(account, send))
+  return source
+}
+
 export function keywordAccount(source: KeywordSource) {
   return accounts.get(source)
 }
 
 export async function recoverKeywords(
   send: Transport,
-  request: ReturnType<typeof prepareKeywordData>,
+  request: Pick<ReturnType<typeof prepareKeywordData>, 'tags' | 'metrics' | 'matchesReceipt'>,
   sentAt: number,
 ): Promise<KeywordDataBatch | null> {
   const { tags: subjects, metrics, matchesReceipt } = request

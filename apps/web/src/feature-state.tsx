@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Loading, Notice, Button } from '@crawlfoundry/ui'
 import { usePage, useSessionPage } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
-import { LoadProblem, useCommand as useAction } from './evidence.tsx'
+import { LoadProblem, ProblemReference, useCommand as useAction } from './evidence.tsx'
 
 export function useSiteQuery<T>(
   key: readonly unknown[],
@@ -45,29 +45,38 @@ function sameView(before: readonly unknown[], next: readonly unknown[]) {
   const b = next.at(-1)
   return typeof a === 'object' && typeof b === 'object' ? last(a) === last(b) : a === b
 }
+// `head`: a panel that holds a whole page shows the page head (title and tabs)
+// while it loads or fails, so the head never leaves and only the content waits.
 export function ResultPanel<T>({
   query,
+  head,
   children,
 }: {
   query: { isError: boolean; error: unknown; data?: T | undefined; refetch: () => Promise<unknown> }
+  head?: ReactNode
   children: (value: T) => ReactNode
 }) {
   const { t } = useSessionPage()
   if (query.isError)
     return (
-      <LoadProblem
-        error={query.error}
-        retry={() => {
-          query.refetch().catch(() => undefined)
-        }}
-      />
+      <>
+        {head}
+        <LoadProblem query={query} />
+      </>
     )
-  if (query.data === undefined) return <Loading label={t('loading')} />
+  if (query.data === undefined)
+    return (
+      <>
+        {head}
+        <Loading label={t('loading')} />
+      </>
+    )
   return <>{children(query.data)}</>
 }
 
+// Works with and without a website, so the tools under /tools may use it too.
 export function useCommand(scope?: string) {
-  const { t } = usePage()
+  const { t } = useSessionPage()
   const { run, error, busy, dismiss, retry, retryable } = useAction(scope)
   const problem =
     error && retryable ? (
@@ -79,6 +88,9 @@ export function useCommand(scope?: string) {
         title={t(
           error instanceof RequestError && error.code === 'too_large' ? 'kwTooLarge' : errorLabel(error),
         )}
+        description={
+          error instanceof RequestError && error.id ? <ProblemReference error={error} /> : null
+        }
         action={<Button onClick={dismiss}>{t('close')}</Button>}
       />
     ) : null

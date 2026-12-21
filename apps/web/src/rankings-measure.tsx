@@ -1,36 +1,48 @@
-import { useRef, useState, type ReactNode } from 'react'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Check, Dialog, Icon, Notice } from '@crawlfoundry/ui'
+import type { Site } from '@crawlfoundry/contracts/access'
 import type { KeywordOrder, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type {
   ExportQuery,
   MeasurePriceRequest,
-  MeasureSelection,
-  RankingRow,
+  MeasureQuotes,
+  MeasureRequest,
 } from '@crawlfoundry/contracts/rankings'
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useKeywordOrders, useOrderUpdates } from './keyword-orders.tsx'
+import { matches, quoteCounts } from './keyword-orders-review.tsx'
 import { SetupDialog, ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { cost, euro, usd } from './order-money.tsx'
 import type { Label } from './messages.ts'
-import { usePurchasePreference } from './purchase-preference.ts'
+import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import type { Rankings } from './rankings-data.ts'
+import {
+  matchesOperator,
+  matchesPrice,
+  priceKey,
+  remainingQuotes,
+  type Depth,
+  type Operator,
+  type Preview,
+  type Versions,
+} from './rankings-price.ts'
 
-type Target = { id: KeywordId; version: RankingRow['version'] }
-export type Depth = 10 | 100
-// Provider cost the operator pays with the instance's own account, null when
-// the organization's balance pays. cents is null without a known rate.
-type Operator = { usd: string; cents: number | null } | null
-type Offer = {
-  quotes: KeywordQuote[]
-  count: number
-  cents: number
-  operator: Operator
+export type { Depth }
+type ApprovedPreview = Preview & { quiet: QuietPurchase }
+type Offer = MeasureQuotes & {
   depth: Depth
   retry: boolean
+  scope: string
+  uncertain?: boolean
 }
+const offerCents = ({
+  operatorCost,
+  maximumCents,
+}: Pick<MeasureQuotes, 'operatorCost' | 'maximumCents'>) =>
+  operatorCost ? operatorCost.cents : maximumCents
 // A shown price. about: provider cost of the own access, an estimate in euro.
 export type Price = { cents: number; about: boolean }
 const busyStates = ['queued', 'running', 'waiting']
@@ -70,25 +82,88 @@ function quoteOperator(quote: KeywordQuote): Operator {
 // by ids or query, or a number of new ones. The provider cost of the own
 // access is an estimate in USD, the balance maximum is binding.
 export type PriceRequest = Omit<MeasurePriceRequest, 'depth'> & { depth?: Depth }
-export function useMeasurePrice(r: Rankings, request: PriceRequest | undefined, enabled: boolean) {
+export function useMeasurePrice(
+  r: Rankings,
+  request: PriceRequest | undefined,
+  enabled: boolean,
+  versions?: Versions,
+) {
   const { site } = usePage()
+  const input: MeasurePriceRequest = { depth: 100, ...request }
+  const queryKey = priceKey(r.scope, site, input, versions)
   const value = useQuery({
-    queryKey: [...r.scope, 'measure-price', request],
+    queryKey,
     queryFn: async () => {
-      const answer = await r.api.measurePrice({ depth: 100, ...request })
+      const answer = await r.api.measurePrice(input)
       if (answer.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+      if (answer.depth !== input.depth) throw new RequestError('conflict')
       return answer
     },
     enabled: enabled && request !== undefined,
     retry: false,
     staleTime: 5 * 60000,
-    placeholderData: keepPreviousData,
   })
   const data = value.data
-  if (!data || request === undefined) return undefined
-  return data.operatorCost
-    ? { cents: data.operatorCost.cents, about: true }
-    : { cents: data.maximumCents, about: false }
+  if (
+    !enabled ||
+    !request ||
+    !data ||
+    value.isFetching ||
+    value.isPlaceholderData ||
+    value.isError ||
+    data.validUntil <= Date.now()
+  )
+    return undefined
+  return {
+    key: queryKey,
+    data,
+    byCount: input.count !== undefined,
+    cents: data.operatorCost?.cents ?? data.maximumCents,
+    about: data.operatorCost !== null,
+  }
+}
+
+// Query and retry selections are resolved by the server. For explicit IDs
+// also bind every known row revision, independent of order and chunking.
+function checkQuotes(
+  batch: MeasureQuotes,
+  site: Site,
+  simulated: boolean,
+  depth: Depth,
+  ids?: KeywordId[],
+  versions?: Versions,
+) {
+  const { quotes, keywords, maximumCents, operatorCost } = batch
+  if (batch.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+  const seen = new Set<KeywordId>()
+  let units = 0
+  for (const quote of quotes) {
+    if (quote.workspaceId !== site.workspaceId || quote.organizationId !== site.organizationId)
+      throw new RequestError('forbidden')
+    const targets = quote.items.map(({ id, version }) => {
+      if (seen.has(id)) throw new RequestError('conflict')
+      seen.add(id)
+      return { id, version: versions?.get(id) ?? version }
+    })
+    if (
+      quote.simulated !== simulated ||
+      quote.channel !== quotes[0]?.channel ||
+      quote.priceVersion !== quotes[0]?.priceVersion ||
+      quote.expiresAt <= Date.now() ||
+      !matches(quote, { kind: 'tracking', fresh: true, depth, targets })
+    )
+      throw new RequestError('conflict')
+    units += quoteCounts(quote).units
+  }
+  if (
+    seen.size !== keywords ||
+    (ids && (ids.length !== keywords || ids.some((id) => !seen.has(id)))) ||
+    new Set(quotes.map((q) => q.id)).size !== quotes.length ||
+    maximumCents !== quotes.reduce((sum, q) => sum + q.maximumCents, 0) ||
+    !matchesOperator(quotes, operatorCost)
+  )
+    throw new RequestError('conflict')
+  return units
 }
 
 // Measuring now: binding quotes per click (one per order of at most 100
@@ -96,7 +171,7 @@ export function useMeasurePrice(r: Rankings, request: PriceRequest | undefined, 
 // purchases by the same setting as in keyword research, then the orders are
 // watched until they are final.
 export function useMeasure(r: Rankings) {
-  const { client, site, t, locale } = usePage()
+  const { client, site, t, locale, feed, generation } = usePage()
   const preference = usePurchasePreference()
   const queries = useQueryClient()
   const orders = useKeywordOrders(true)
@@ -121,70 +196,110 @@ export function useMeasure(r: Rankings) {
   const [problem, setProblem] = useState<unknown>()
   const [setup, setSetup] = useState(false)
 
-  const mine = <T extends { workspaceId: string }>(value: T) => {
-    if (value.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
-    return value
+  const scope = hashKey([
+    ...r.scope,
+    site.organizationId,
+    site.revision,
+    r.device,
+    orders.allowed,
+    orders.data?.simulated,
+    orders.data?.rateValidUntil,
+  ])
+  const activeScope = useRef<string | undefined>(scope)
+  useLayoutEffect(() => {
+    activeScope.current = scope
+    return () => {
+      activeScope.current = undefined
+    }
+  }, [scope])
+  const active = (expected: string) =>
+    expected === activeScope.current && feed.getSnapshot().generation === generation
+  function approve(preview?: Preview): ApprovedPreview | undefined {
+    if (!preview || preview.data.validUntil <= Date.now()) return
+    const cents = offerCents(preview.data)
+    const quiet = cents !== null && preference.quietPurchase(cents)
+    return quiet ? { ...preview, quiet } : undefined
   }
   // Quotes of one selection: shown in the dialog, or bought at once when the
   // person allows quiet small purchases and the total stays below the limit.
   // With the own provider access the threshold counts the provider cost,
   // an unknown cost is never bought quietly.
   async function offerOf(
-    quotes: KeywordQuote[],
-    count: number,
-    operator: Operator,
+    batch: MeasureQuotes,
     depth: Depth,
-    retry: boolean,
+    request?: MeasureRequest,
+    preview?: ApprovedPreview,
+    versions?: Versions,
   ) {
-    if (!quotes.length || !count) {
+    if (!orders.allowed || !orders.data || !active(scope)) throw new RequestError('conflict')
+    const ids = request && 'ids' in request.selection ? request.selection.ids : undefined
+    const units = checkQuotes(batch, site, orders.data.simulated, depth, ids, versions)
+    if (!units) {
       setToast({ text: t('rkNothingToMeasure') })
       return
     }
-    for (const quote of quotes) mine(quote)
-    const cents = quotes.reduce((n, q) => n + q.maximumCents, 0)
-    const blocked = quotes.some((q) => !!q.availability?.reason)
-    const next = { quotes, count, cents, operator, depth, retry }
-    const shown = operator ? operator.cents : cents
-    if (!blocked && preference.quiet && shown !== null && shown < preference.limitCents)
-      await confirm(next, true)
+    const blocked = batch.quotes.some((q) => !!q.availability?.reason)
+    const next = { ...batch, depth, retry: !request, scope }
+    const shown = offerCents(batch)
+    const expected = ids && preview?.byCount ? { count: ids.length, depth } : request
+    const priced = expected && priceKey(r.scope, site, expected, versions)
+    if (
+      !blocked &&
+      preview &&
+      preview.quiet.cents === shown &&
+      priced &&
+      matchesPrice(preview, priced, batch, units, orders.data.rateValidUntil, Date.now())
+    )
+      await confirm(next, preview)
     else setOffer(next)
   }
-  // Keywords whose version the table already holds: one quote, no lookup.
-  async function quoteTargets(targets: Target[], depth: Depth) {
-    const value = await client.keywordQuote({ kind: 'tracking', depth, targets, fresh: true })
-    await offerOf([value], targets.length, quoteOperator(value), depth, false)
-  }
-  async function quoteSelection(selection: MeasureSelection, depth: Depth) {
-    const value = mine(await r.api.measureQuotes({ selection, depth }))
-    await offerOf(value.quotes, value.keywords, value.operatorCost, depth, false)
-  }
   const keys = useRef(new Map<string, string>())
-  async function confirm(chosen: Offer, silent: boolean) {
+  async function confirm(chosen: Offer, preview?: ApprovedPreview) {
+    if (!active(chosen.scope) || chosen.quotes.some((q) => q.expiresAt <= Date.now()))
+      throw new RequestError('conflict')
     let count = 0
-    for (const value of chosen.quotes) {
-      const key = keys.current.get(value.id) ?? crypto.randomUUID()
-      keys.current.set(value.id, key)
-      const order = await client.confirmKeywordOrder(
-        {
-          id: value.id,
-          priceVersion: value.priceVersion,
-          maximumCents: value.maximumCents,
-          externalUsd: value.externalUsd,
-          confirmed: true,
-        },
-        key,
-      )
-      count += order.requested
+    for (const [index, value] of chosen.quotes.entries()) {
+      if (!active(chosen.scope) || value.expiresAt <= Date.now()) throw new RequestError('conflict')
+      try {
+        if (preview && (!preview.quiet.allowed() || preview.data.validUntil <= Date.now()))
+          throw new RequestError('conflict')
+        count += await submit(value, preview?.quiet.cents)
+      } catch (error) {
+        if (!active(chosen.scope)) return
+        if (!(error instanceof RequestError)) throw error
+        const uncertain = error.retry === 'now'
+        if (!uncertain && !(preview && error.code === 'conflict')) throw error
+        if (index) orders.check()
+        setOffer({ ...chosen, ...remainingQuotes(chosen.quotes.slice(index)), uncertain })
+        return
+      }
     }
     setOffer(undefined)
     orders.check()
     await queries.invalidateQueries({ queryKey: r.scope })
     setToast({
-      text: t(silent ? 'rkQuietBought' : 'rkMeasureStarted', {
+      text: t(preview ? 'rkQuietBought' : 'rkMeasureStarted', {
         price: offerPrice(chosen, locale, t),
         count,
       }),
     })
+  }
+  async function submit(value: KeywordQuote, quietCents?: number) {
+    const { id, priceVersion, maximumCents, externalUsd } = value
+    const key = keys.current.get(id) ?? crypto.randomUUID()
+    keys.current.set(id, key)
+    const order = await client.confirmKeywordOrder(
+      { id, priceVersion, maximumCents, externalUsd, confirmed: true },
+      key,
+      quietCents,
+    )
+    if (
+      order.id !== id ||
+      order.workspaceId !== value.workspaceId ||
+      order.organizationId !== value.organizationId
+    )
+      throw new RequestError('forbidden')
+    return order.requested
   }
   // Every start is fire and forget: failures land in the notice or the setup dialog.
   function run(work: () => Promise<void>) {
@@ -209,40 +324,61 @@ export function useMeasure(r: Rankings) {
     // selections are split by the server into binding quotes of 100.
     ids: (
       ids: string[],
-      versions: ReadonlyMap<string, Target['version']> = new Map(),
+      versions: Versions = new Map(),
       depth: Depth = 100,
+      preview?: ApprovedPreview,
     ) =>
       run(async () => {
+        const request = { selection: { ids: ids as KeywordId[] }, depth }
         const targets = ids.flatMap((id) => {
           const version = versions.get(id)
           return version === undefined ? [] : [{ id: id as KeywordId, version }]
         })
-        if (ids.length <= limit && targets.length === ids.length) return quoteTargets(targets, depth)
-        await quoteSelection({ ids: ids as KeywordId[] }, depth)
+        if (ids.length <= limit && targets.length === ids.length) {
+          const value = await client.keywordQuote({ kind: 'tracking', depth, targets, fresh: true })
+          return offerOf(
+            {
+              workspaceId: value.workspaceId,
+              quotes: [value],
+              keywords: ids.length,
+              maximumCents: value.maximumCents,
+              operatorCost: quoteOperator(value),
+            },
+            depth,
+            request,
+            preview,
+            versions,
+          )
+        }
+        await offerOf(await r.api.measureQuotes(request), depth, request, preview, versions)
       }),
     // Every keyword the table filters select, in table order.
-    query: (query: ExportQuery) => run(async () => quoteSelection({ query }, 100)),
+    query: (query: ExportQuery, preview?: ApprovedPreview) =>
+      run(async () => {
+        const request = { selection: { query }, depth: 100 as const }
+        await offerOf(await r.api.measureQuotes(request), request.depth, request, preview)
+      }),
     // After a partial run: exactly the keywords that delivered nothing, at the order's depth.
     retry: (orderId = partial?.id) =>
       run(async () => {
         if (!orderId) return
         const depth = tracking.find((o) => o.id === orderId)?.depth === 10 ? 10 : 100
-        const value = mine(await r.api.retryQuotes({ orderId }))
-        await offerOf(value.quotes, value.keywords, value.operatorCost, depth, true)
+        await offerOf(await r.api.retryQuotes({ orderId }), depth)
       }),
   }
   const elements: ReactNode = (
     <>
-      {offer && (
+      {offer && offer.scope === scope && (
         <MeasureDialog
           offer={offer}
+          preference={preference}
           device={r.device}
           busy={busy}
           close={() => setOffer(undefined)}
           buy={(skipSmall) =>
             run(async () => {
               if (skipSmall) await preference.change(true).catch(() => false)
-              await confirm(offer, false)
+              await confirm(offer)
             })
           }
         />
@@ -261,6 +397,7 @@ export function useMeasure(r: Rankings) {
   )
   return {
     start,
+    approve,
     busy,
     elements,
     enabled,
@@ -269,32 +406,35 @@ export function useMeasure(r: Rankings) {
     progress,
     missing: partial ? missing : 0,
     orders: tracking,
+    // Reloads the orders, for example after stopping one.
+    refresh: orders.check,
   }
 }
 export type Measure = ReturnType<typeof useMeasure>
 
 function MeasureDialog({
   offer,
+  preference,
   device,
   busy,
   close,
   buy,
 }: {
   offer: Offer
+  preference: ReturnType<typeof usePurchasePreference>
   device: 'desktop' | 'mobile'
   busy: boolean
   close: () => void
   buy: (skipSmall: boolean) => void
 }) {
   const { t, locale } = usePage()
-  const preference = usePurchasePreference()
   const [skipSmall, setSkipSmall] = useState(false)
-  const cents = offer.operator ? offer.operator.cents : offer.cents
+  const cents = offerCents(offer)
   const reason = offer.quotes.find((q) => q.availability?.reason)?.availability?.reason
   const price = offerPrice(offer, locale, t)
   const head = offer.retry
-    ? t('rkRetryLine', { count: offer.count })
-    : t('rkMeasureLine', { count: offer.count })
+    ? t('rkRetryLine', { count: offer.keywords })
+    : t('rkMeasureLine', { count: offer.keywords })
   const where = t(device === 'mobile' ? 'rkMobile' : 'rkDesktop')
   return (
     <Dialog title={t('rkMeasureTitle')} close={close} closeLabel={t('close')}>
@@ -317,10 +457,13 @@ function MeasureDialog({
           </div>
           <span className="rk-k4-price">
             <b className="kd-price">{price}</b>
-            {offer.operator && <small className="sub">{t('rkOperatorCost')}</small>}
+            {offer.operatorCost && <small className="sub">{t('rkOperatorCost')}</small>}
           </span>
         </div>
         {reason && <p className="kd-short">{t('rkMeasureBlocked')}</p>}
+        {offer.uncertain && (
+          <Notice tone="amber" title={t(offer.quotes.length === 1 ? 'koUncertain' : 'dvBuyUnclear')} />
+        )}
         {!reason && cents !== null && cents < preference.limitCents && !preference.quiet && (
           <Check
             label={t('kdSkipSmall', { limit: euro(preference.limitCents, locale) })}
@@ -353,7 +496,8 @@ function offerPrice(
   locale: Parameters<typeof euro>[1],
   t: (key: Label, values?: Record<string, string | number>) => string,
 ) {
-  if (!offer.operator) return cost(offer.cents, locale)
-  if (offer.operator.cents === null) return t('rkAbout', { price: usd(offer.operator.usd, locale) })
-  return priceText({ cents: offer.operator.cents, about: true }, locale, t)
+  if (!offer.operatorCost) return cost(offer.maximumCents, locale)
+  if (offer.operatorCost.cents === null)
+    return t('rkAbout', { price: usd(offer.operatorCost.usd, locale) })
+  return priceText({ cents: offer.operatorCost.cents, about: true }, locale, t)
 }

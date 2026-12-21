@@ -35,8 +35,15 @@ export function sameTargets(before: Target[], after: Target[]) {
   )
 }
 
+// The viewport box of an element as one comparable value.
+export function box(element: HTMLElement) {
+  const rect = element.getBoundingClientRect()
+  return [rect.left, rect.top, rect.width, rect.height].join()
+}
+
+// Draws the spot and the card around the element and answers the box it used.
 export function position(dialog: HTMLDialogElement, element: HTMLElement, reveal: boolean) {
-  if (!dialog.open || !element.isConnected) return
+  if (!dialog.open || !element.isConnected) return undefined
   const zoom = dialog.offsetWidth ? dialog.getBoundingClientRect().width / dialog.offsetWidth : 1
   const width =
     Math.min(document.documentElement.clientWidth, document.body.getBoundingClientRect().width) / zoom
@@ -59,7 +66,7 @@ export function position(dialog: HTMLDialogElement, element: HTMLElement, reveal
       window.scrollBy({ top: rect.top / zoom - top - 12, behavior: 'instant' })
   }
   const rect = element.getBoundingClientRect()
-  const box = placement(
+  const spot = placement(
     {
       left: rect.left / zoom,
       right: rect.right / zoom,
@@ -71,10 +78,11 @@ export function position(dialog: HTMLDialogElement, element: HTMLElement, reveal
     top,
     bottom,
   )
-  set('x', box.x)
-  set('y', box.y)
-  set('left', box.left)
-  set('top', box.top)
-  set('w', box.width)
-  set('h', box.height)
+  set('x', spot.x)
+  set('y', spot.y)
+  set('left', spot.left)
+  set('top', spot.top)
+  set('w', spot.width)
+  set('h', spot.height)
+  return [rect.left, rect.top, rect.width, rect.height].join()
 }

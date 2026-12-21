@@ -163,10 +163,6 @@ export const keywordDiscoveryMessages = {
   kdCopied: ['{count} Keywords kopiert.', '{count} keywords copied.'],
   kdAllRuns: ['Alle Recherchen', 'All research'],
   kdNoRuns: ['Noch keine Recherche', 'No research yet'],
-  kdNoRunsHint: [
-    'Starte oben mit einem Thema. Jede Recherche erscheint danach hier und lässt sich wieder öffnen.',
-    'Start above with a topic. Every research then appears here and can be opened again.',
-  ],
   kdRunName: ['Recherche', 'Research'],
   kdRunKeywords: ['Keywords', 'Keywords'],
   kdRunMeasured: ['Mit Volumen', 'With volume'],
@@ -239,7 +235,10 @@ export const keywordDiscoveryMessages = {
     '{count, plural, one {Ein weiteres ist schon vorhanden und kostenlos} other {# weitere sind schon vorhanden und kostenlos}}',
     '{count, plural, one {One more is already there and free} other {# more are already there and free}}',
   ],
-  kdValid: ['Preis gültig bis {date}', 'Price valid until {date}'],
+  kdPricePreview: [
+    'Vor dem Kauf prüfen wir den Preis erneut.',
+    'We check the price again before you buy.',
+  ],
   kdNothingToBuy: [
     'Alles ist schon vorhanden, es wird nichts gekauft',
     'Everything is already there, nothing is bought',
@@ -337,6 +336,7 @@ export const keywordDiscoveryMessages = {
   kdStateFailed: ['fehlgeschlagen', 'failed'],
   kdStateUnresolved: ['ungeklärt', 'unresolved'],
   kdStateExpired: ['abgelaufen', 'expired'],
+  kdStateCancelled: ['abgebrochen', 'cancelled'],
   kdSetupTitle: ['Marktdaten einrichten', 'Set up market data'],
   kdSetupShort: ['Marktdaten einrichten', 'Set up market data'],
   kdSetupLine: [
@@ -463,10 +463,6 @@ export const keywordDiscoveryMessages = {
   kdImpressions: ['Impressionen', 'Impressions'],
   kdConsolePosition: ['Position', 'Position'],
   kdConsoleEmpty: ['Keine Daten aus der Search Console', 'No Search Console data'],
-  kdConsoleEmptyHint: [
-    'Verbinde die Search Console. Danach stehen hier die Suchanfragen deiner Website.',
-    'Connect Search Console. The queries of your website then appear here.',
-  ],
   kdConsoleConnect: ['Search Console verbinden', 'Connect Search Console'],
   kdResearchThese: ['Als Basis recherchieren', 'Research from these'],
   kdResearchTop: [

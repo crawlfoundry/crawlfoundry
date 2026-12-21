@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Button, Icon } from './index.tsx'
+import { Button, Icon } from './primitives.tsx'
 
 export type PeriodOption<T extends string> = { value: T; label: string; title: string }
 
@@ -88,7 +88,8 @@ export function PeriodPicker<T extends string>({
     }
     check()
     const size = new ResizeObserver(check)
-    size.observe(bar)
+    // Only the width of the head row: its height changes with every fit.
+    size.observe(bar.querySelector(':scope > .page-measure') ?? bar)
     const fit = new MutationObserver(check)
     fit.observe(bar, { attributes: true, attributeFilter: ['data-fit'] })
     return () => {

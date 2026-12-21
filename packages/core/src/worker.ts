@@ -199,15 +199,12 @@ export function forgedAssets(input: AuditJobInput, details: CrawlData | undefine
     }
   return false
 }
-// A report must match its job, the stored rules and its own totals. Sitemap URLs
-// appear only when the job read sitemaps or a links run fell back to them.
-function rejected(
+function invalidSelection(
   input: AuditJobInput,
   metrics: Metrics,
   details: CrawlData | undefined,
   crawl?: CrawlReport,
 ) {
-  const computed = details ? summarize(details, metrics.coverage) : null
   const listed =
     input.sitemap || input.crawl === 'sitemap' || (!input.crawl && crawl?.mode === 'sitemap')
   return (
@@ -231,27 +228,40 @@ function rejected(
           page.facts?.unlisted ||
           page.facts?.listing ||
           page.facts?.listedRedirects,
-      )) ||
+      ))
+  )
+}
+
+function invalidPageEvidence(input: AuditJobInput, details: CrawlData | undefined) {
+  const publicHtml = input.mode === 'http' && !input.render && !input.packageId
+  return (
     // Plan 13a. Further hosts come only from a public HTML crawl of links.
-    (details?.hosts &&
-      (input.mode !== 'http' || !!input.render || !!input.packageId || !!input.crawl)) ||
+    (details?.hosts && (!publicHtml || !!input.crawl)) ||
     // Rule set 12. http facts come only from a public HTML site crawl.
-    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
-      details?.pages.some((page) => page.facts?.http)) ||
+    (!publicHtml && details?.pages.some((page) => page.facts?.http)) ||
     // Rule set 10. External link statuses come only from a public HTML site crawl.
-    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
-      details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
+    (!publicHtml && details?.pages.some((page) => page.facts?.external?.checked !== undefined)) ||
     (details?.pages.some((page) => page.facts?.renderFailure) && details.rendering !== 'fallback') ||
     // Rule set 13. Desktop versions come only from a public HTML site crawl.
-    ((input.mode !== 'http' || !!input.render || !!input.packageId) &&
-      details?.pages.some((page) => page.facts?.device)) ||
+    (!publicHtml && details?.pages.some((page) => page.facts?.device)) ||
     // Rule set 11. Render facts come only from a public HTML crawl that renders.
-    ((input.mode !== 'http' ||
-      !!input.render ||
-      !!input.packageId ||
-      input.rendering === 'off' ||
-      details?.rendering !== undefined) &&
-      details?.pages.some((page) => page.facts?.render)) ||
+    ((!publicHtml || input.rendering === 'off' || details?.rendering !== undefined) &&
+      details?.pages.some((page) => page.facts?.render))
+  )
+}
+
+// A report must match its job, the stored rules and its own totals. Sitemap URLs
+// appear only when the job read sitemaps or a links run fell back to them.
+function rejected(
+  input: AuditJobInput,
+  metrics: Metrics,
+  details: CrawlData | undefined,
+  crawl?: CrawlReport,
+) {
+  const computed = details ? summarize(details, metrics.coverage) : null
+  return (
+    invalidSelection(input, metrics, details, crawl) ||
+    invalidPageEvidence(input, details) ||
     ((input.mode !== 'sample' || input.packageId) && !details) ||
     (computed &&
       (computed.findingCount !== metrics.findingCount ||
@@ -367,6 +377,7 @@ export async function prepare(db: Database, lease: work.Lease, now: number) {
     return {
       action: 'run',
       effectId,
+      freeSample: job.price === 0 && job.input.mode === 'sample',
       input: job.input,
       resumable: resumable(job),
       replay: [] as Record<string, unknown>[],
@@ -616,6 +627,7 @@ export async function processAudit(
       }, 2000)
     : undefined
   let receipt: unknown
+  let action: Promise<unknown> | undefined
   let stopped = false
   // Keep the lease bounded even when an adapter ignores cancellation.
   const interrupted = Promise.withResolvers<never>()
@@ -623,7 +635,7 @@ export async function processAudit(
   try {
     signal.throwIfAborted()
     signal.addEventListener('abort', abort, { once: true })
-    const action =
+    action =
       step.action === 'run'
         ? source.run(
             step.effectId,
@@ -656,7 +668,15 @@ export async function processAudit(
   // which continues the journal of the same effect without fetching it again.
   if (crawl?.journal && shutdown?.aborted && !cancel.signal.aborted && !timeout.aborted) return
   // Without a confirmed checkpoint, or after a lost lease or permission, a stopped run ends as before.
-  await finish(db, lease, clock(), receipt, stopped && !cancel.signal.aborted ? confirmed : undefined)
+  const publish = () =>
+    finish(db, lease, clock(), receipt, stopped && !cancel.signal.aborted ? confirmed : undefined)
+  if (!('freeSample' in step && step.freeSample)) return publish()
+  try {
+    await work.finishSample(db, lease, step.effectId, clock, publish)
+  } finally {
+    // Aborting a source does not prove that it stopped using its slot.
+    if (signal.aborted) await action?.catch(() => undefined)
+  }
 }
 // Link metrics of runs published before they were stored (audit_link_metrics.sql).
 export function fillLinkMetrics(db: Database) {
@@ -687,10 +707,13 @@ export {
   checkedSource,
   type KeywordSource,
 } from './keyword-worker.ts'
+export { redeliverKeywordOrder } from './keyword-redelivery.ts'
 export { reconcileKeywordReceipt } from './keyword-reconciliation.ts'
+export { processAreaSchedule, redeliverAreaRun } from './area-dispatch.ts'
 export {
   enqueueDueAutomationDeliveries,
   processAutomationDelivery,
   reconcileAutomationCompletions,
   runAutomationPlannerTick,
 } from './automation.ts'
+export { noticeOperator, operatorMail, operatorRemedies } from './operator-notice.ts'

@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { checkUpdate } from '../../deploy/check-update.ts'
+import { sourceDigest } from '../../deploy/hash.ts'
+import { packagePredecessors } from '../../tools/release-package.ts'
+import { signedBundle } from './signed-bundle.ts'
+
+await test('packaging derives one predecessor from an older signed bundle and preserves its migrations', (t) => {
+  const { root, home, key, bundle, file, manifest } = signedBundle(t)
+  const env = {
+    CF_PREDECESSOR_DIST: bundle,
+    CF_PREDECESSOR_EVIDENCE: root,
+    CF_RELEASE_PUBLIC_KEY: key,
+  }
+  const history = [...manifest.migrations, { name: 'two.sql', digest: 'b'.repeat(64) }]
+  const next = '1.0.11'
+  const expected = [
+    { version: manifest.version, schema: manifest.schema, fixture: false, webCompatible: true },
+  ]
+  assert.deepEqual(packagePredecessors(next, history, home, env), expected)
+  assert.deepEqual(packagePredecessors(next, manifest.migrations, home, env), expected)
+  assert.deepEqual(packagePredecessors(next, history, home, {}), [
+    { version: '0.0.0', schema: 1, fixture: true, webCompatible: true },
+  ])
+  assert.throws(() => packagePredecessors(next, history, home, { CF_PREDECESSOR_DIST: bundle }))
+  assert.throws(() => packagePredecessors(next, history, bundle, env))
+  for (const version of [manifest.version, '1.0.9'])
+    assert.throws(() => packagePredecessors(version, history, home, env))
+  for (const changes of [[], history.toReversed(), [{ name: 'one.sql', digest: 'd'.repeat(64) }]])
+    assert.throws(() => packagePredecessors(next, changes, home, env))
+  writeFileSync(file, '{}')
+  assert.throws(() => packagePredecessors(next, history, home, env))
+})
+
+await test('preview checks local evidence, publishes only signed notes and never changes the installation', (t) => {
+  const { root, home, key, bundle, file, notes, manifest, previousVersion, postgres } = signedBundle(t)
+  const { version, schema } = manifest
+  const installed = {
+    home,
+    version: previousVersion,
+    mode: 'caddy',
+    images: { CF_POSTGRES_IMAGE: postgres },
+  } as const
+  const db = {
+    schema,
+    installed: true,
+    paused: false,
+    pending: 0,
+    reserved: '0',
+    backupAt: null,
+    verifiedAt: null,
+    failedAt: null,
+    secret: 'private',
+  }
+  const before = sourceDigest(home)
+  const preview = (state: Record<string, unknown>) =>
+    checkUpdate(installed, bundle, root, key, () => state)
+  const report = preview(db)
+  assert.equal(report.compatibility, 'compatible')
+  assert.deepEqual(report.notes, notes)
+  assert.equal(report.backup, 'missing')
+  assert.ok(!JSON.stringify(report).includes('private'))
+  for (const change of [{ pending: 1 }, { paused: true }, { reserved: '1' }, { schema: 2 }])
+    assert.equal(preview({ ...db, ...change }).compatibility, 'blocked')
+  assert.equal(preview({}).compatibility, 'unknown')
+  assert.equal(
+    checkUpdate(installed, bundle, root, key, () => {
+      throw new Error('offline')
+    }).compatibility,
+    'unknown',
+  )
+  assert.equal(checkUpdate(installed, bundle, undefined, key, () => db).compatibility, 'unknown')
+  // The manifest lists both versions, but the signed upgrade evidence covers only one.
+  assert.equal(
+    checkUpdate({ ...installed, version: '1.0.8' }, bundle, root, key, () => db).compatibility,
+    'blocked',
+  )
+  assert.equal(
+    checkUpdate({ ...installed, version }, bundle, root, key, () => db).compatibility,
+    'blocked',
+  )
+  writeFileSync(file, JSON.stringify({ ...notes, en: { features: ['untrusted'], steps: [] } }))
+  const tampered = preview(db)
+  assert.equal(tampered.compatibility, 'blocked')
+  assert.equal(tampered.notes, undefined)
+  assert.equal(sourceDigest(home), before)
+})
+
+await test('only matching signed offers qualify for the selected policy', (t) => {
+  const keys = generateKeyPairSync('ed25519')
+  const old = signedBundle(t, '1.0.9', '1.0.8', keys)
+  const images = Object.fromEntries(
+    ['app', 'worker', 'browser', 'valkey', 'proxy'].map((name) => [
+      'CF_' + (name === 'proxy' ? 'CADDY' : name.toUpperCase()) + '_IMAGE',
+      old.postgres.replace('/postgres@', '/' + name + '@'),
+    ]),
+  )
+  const installed = {
+    home: old.home,
+    version: '1.0.9',
+    mode: 'caddy',
+    images: { ...images, CF_POSTGRES_IMAGE: old.postgres },
+  } as const
+  const now = String(Date.now())
+  const db = {
+    installed: true,
+    paused: false,
+    pending: 0,
+    reserved: '0',
+    schema: 1,
+    backupAt: now,
+    verifiedAt: now,
+    failedAt: null,
+  }
+  const env = { CF_PREDECESSOR_DIST: old.bundle, CF_PREDECESSOR_EVIDENCE: old.root }
+  const notes = { features: [], steps: [], breaking: [], fixes: ['Fix'], security: [] }
+  const offer = (version: string, automation: string, additional = {}) =>
+    signedBundle(t, version, installed.version, keys, {
+      automation,
+      downtimeMinutes: 2,
+      en: notes,
+      de: notes,
+      ...additional,
+    })
+  const patch = offer('1.0.10', 'patch')
+  const features = { ...notes, features: ['Report'] }
+  const feature = offer('1.1.0', 'feature', { en: features, de: features })
+  const check = (o: typeof patch, policy = '', state: Record<string, unknown> = db) =>
+    checkUpdate(installed, o.bundle, o.root, o.key, () => state, { ...env, CF_UPDATE_POLICY: policy })
+  assert.equal(check(patch).matchesPolicy, false)
+  assert.equal(check(patch, 'patch').matchesPolicy, true)
+  assert.equal(check(feature, 'patch').matchesPolicy, false)
+  assert.equal(check(feature, 'feature').matchesPolicy, true)
+  assert.equal(check(patch, 'feature').matchesPolicy, false)
+  assert.equal(check(patch, 'patch', { ...db, verifiedAt: null }).matchesPolicy, false)
+  for (const de of [
+    features,
+    { ...notes, steps: ['Stop'] },
+    { ...notes, breaking: ['API'] },
+    { ...notes, security: undefined },
+  ])
+    assert.equal(check(offer('1.0.10', 'patch', { de }), 'patch').automation, 'manual')
+  writeFileSync(old.file, '{}')
+  assert.equal(check(patch, 'patch').automation, 'manual')
+  writeFileSync(join(patch.bundle, 'cf.mjs'), 'changed')
+  assert.equal(check(patch, 'patch').compatibility, 'blocked')
+})

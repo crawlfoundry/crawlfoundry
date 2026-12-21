@@ -4,17 +4,12 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import { AccountChange, AccountResult, AccountState } from '@crawlfoundry/contracts/account'
-import { Fault, changeAccount, personalAccount } from '@crawlfoundry/core'
+import { changeAccount, personalAccount } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
-import { input, respond, type FailureStatus } from '../transport.ts'
+import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
 export function accountRoutes({ actor, db }: Services, demo: boolean) {
-  function session(request: Request) {
-    if (new URL(request.url).search) throw new Fault('invalid_request')
-    if (!request.headers.get('X-Crawl-Session') || request.headers.has('Authorization'))
-      throw new Fault('forbidden')
-    return actor(request)
-  }
+  const session = sessionOnly(actor)
   return new Hono()
     .basePath('/api/v1')
     .get('/account', async (c) =>

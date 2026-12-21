@@ -7,6 +7,19 @@ const upstream = z.strictObject({
   manifest: digest,
 })
 export const Upstream = z.record(z.string(), upstream)
+
+// Classic Docker exposes the config ID. Containerd can expose the pinned platform manifest.
+export function pinnedImage(pin: z.infer<typeof upstream>, id: string | undefined) {
+  return id === pin.id || id === pin.manifest
+}
+
+export function pinnedReference(
+  pin: z.infer<typeof upstream> | undefined,
+  ref: string,
+  id: string | undefined,
+) {
+  return !!pin && ref.endsWith('@' + pin.manifest) && pinnedImage(pin, id)
+}
 export const Release = z.strictObject({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   platform: z.literal('linux/amd64'),

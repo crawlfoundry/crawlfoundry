@@ -25,7 +25,7 @@ await test('the overview never invents a baseline or draws across a gap in daily
 
 await test('only admitted tools appear and unavailable visitor counts stay unknown', () => {
   const site = { latest: null, modules: ['monitoring' as const] }
-  const empty = { sample: true }
+  const empty = {}
   assert.deepEqual(Object.keys(overviewTiles(t, 'de', site, empty)), ['monitoring', 'audit'])
   assert.deepEqual(
     overviewMetrics(t, 'de', site, empty).map((m) => m.area),
@@ -57,7 +57,7 @@ await test('only admitted tools appear and unavailable visitor counts stay unkno
       previous: null,
     },
   })
-  const data = { sample: false, traffic }
+  const data = { traffic }
   const [kpi] = overviewMetrics(t, 'de', site, data)
   assert.equal(kpi?.title, 'Besuche')
   assert.equal(kpi?.value, 0)
@@ -85,7 +85,7 @@ await test('a linked property awaiting search data shows neither invented clicks
     failure: 'empty',
     snapshot: null,
   })
-  const data = { sample: false, search }
+  const data = { search }
   assert.equal(overviewTiles(t, 'de', site, data).googleSearch, t('ovFirstGoogle'))
   assert.equal(overviewMetrics(t, 'de', site, data)[0]?.value, null)
 })
@@ -106,7 +106,7 @@ await test('a completed audit reports its measured pages and findings, with no s
     nextAction: 'review_findings',
   })
   const site = { latest }
-  const data = { sample: false }
+  const data = {}
   const metrics = overviewMetrics(t, 'de', site, data)
   assert.deepEqual(
     metrics.map((m) => [m.title, m.value]),

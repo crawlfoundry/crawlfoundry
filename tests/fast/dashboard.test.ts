@@ -17,7 +17,6 @@ import {
 } from '../../apps/web/src/dashboard-data.ts'
 import { PeriodResult } from '@crawlfoundry/contracts/sources'
 import { targetsFor } from '../../apps/web/src/dashboard-period-data.ts'
-import { sampleBoard } from '../../apps/web/src/dashboard-examples.ts'
 
 const period = { from: '2026-03-01', to: '2026-03-30' }
 const previous = { from: '2026-01-30', to: '2026-02-28' }
@@ -175,30 +174,29 @@ await test('website totals keep sources, full job counts and stale state, and ke
   assert.deepEqual(silent.period, { from: period.from, to: period.to, fetchedAt })
 })
 
-await test('the isolated Alpenrad example matches the reference totals across 45 websites', () => {
-  const { rows, jobs } = sampleBoard(30, (k) => k)
+await test('websites group by organization in their first order and keep their rows', () => {
+  const site = (id: string, org: string, organization: string, index: number) => ({
+    id,
+    domain: id,
+    org,
+    organization,
+    index,
+    mine: true,
+    counts: {},
+    b: undefined,
+    g: undefined,
+  })
+  const rows = [
+    site('garten.example', 'o1', 'Studio Nord', 0),
+    site('radhaus.example', 'o2', 'Studio Süd', 1),
+    site('rosen.example', 'o1', 'Studio Nord', 2),
+  ]
   assert.deepEqual(
-    groupsOf(rows).map((g) => g.rows.length),
-    [15, 15, 15],
-  )
-  assert.ok(rows.every((row) => !row.site))
-  assert.equal(jobs.length, 86)
-  assert.deepEqual(
-    ['running', 'review', 'blocked', 'planned', 'completed'].map(
-      (state) => jobs.filter((j) => j.state === state).length,
-    ),
-    [28, 11, 8, 16, 23],
-  )
-  const b = aggregate(rows, 'b'),
-    g = aggregate(rows, 'g')
-  assert.deepEqual([b.count, g.count], [36, 39])
-  assert.deepEqual(
-    b.series.map((entry) => entry.value),
-    [291329, 862107],
-  )
-  assert.deepEqual(
-    g.series.map((entry) => entry.value),
-    [177505, 4818740],
+    groupsOf(rows).map((g) => [g.id, g.name, g.rows.map((row) => row.id)]),
+    [
+      ['o1', 'Studio Nord', ['garten.example', 'rosen.example']],
+      ['o2', 'Studio Süd', ['radhaus.example']],
+    ],
   )
 })
 

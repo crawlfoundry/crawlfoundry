@@ -7,6 +7,7 @@ import {
   type KeywordSource,
 } from '@crawlfoundry/core/worker'
 import { keywordQueue, type Database } from '@crawlfoundry/database'
+import { workJobs } from './job.ts'
 
 export async function keywordWorker(
   db: Database,
@@ -21,15 +22,14 @@ export async function keywordWorker(
   }
   if (startup === 'reconcile') await reconcile()
   if (!provider) return reconcile
-  await db.queue.work(
+  await workJobs(
+    db,
     keywordQueue,
     { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-    async (jobs) => {
-      for (const entry of jobs) {
-        const job = KeywordDelivery.parse(entry.data)
-        if (entry.id !== job.id) throw new Error('Unexpected keyword delivery identity')
-        if (!stop.aborted) await processKeywordOrder(db, job, provider, stop)
-      }
+    async (entry) => {
+      const job = KeywordDelivery.parse(entry.data)
+      if (entry.id !== job.id) throw new Error('Unexpected keyword delivery identity')
+      if (!stop.aborted) await processKeywordOrder(db, job, provider, stop)
     },
   )
   return reconcile

@@ -314,9 +314,7 @@
 .kl-medium {
   --meter: var(--viz-warn);
 }
-.kl-high {
-  --meter: var(--viz-bad);
-}
+.kl-high,
 .kl-very-high {
   --meter: var(--viz-bad);
 }
@@ -589,9 +587,7 @@
   .kl-standard .kl-table th:nth-child(5) {
     width: 75px;
   }
-  .kl-standard .kl-table th:nth-child(6) {
-    width: 110px;
-  }
+  .kl-standard .kl-table th:nth-child(6),
   .kl-standard .kl-table th:nth-child(8) {
     width: 110px;
   }

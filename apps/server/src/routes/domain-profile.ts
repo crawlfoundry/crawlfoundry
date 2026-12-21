@@ -7,6 +7,8 @@ import {
   DomainComparison,
   DomainStatus,
   DomainTrends,
+  MarketExport,
+  MarketExportDecision,
   OpenSurface,
   StatusQuery,
   SurfaceOpened,
@@ -45,6 +47,21 @@ export function domainProfileRoutes({ actor, db }: Services, supplier?: Supplier
           throw new Fault('forbidden')
         await next()
       })
+      .post(
+        '/export',
+        validator('json', (raw) => input(MarketExport, raw)),
+        async (c) =>
+          respond(
+            c,
+            MarketExportDecision,
+            await service.exportDecision(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
       .post(
         '/latest',
         validator('json', (raw) => input(ProfileQuery, raw)),

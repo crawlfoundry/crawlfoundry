@@ -7,6 +7,7 @@ import {
   AreaScheduleResult,
   areaCheckUnits,
   areaScheduleBudget,
+  buildAreaPoints,
   gridPointCount,
 } from '@crawlfoundry/contracts/documents'
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
@@ -18,10 +19,10 @@ import {
   type Principal,
   type Scope,
 } from '@crawlfoundry/database'
-import { Fault } from './access.ts'
-import { basis, breakdown } from './keyword-quote.ts'
+import { digest, Fault } from './access.ts'
+import { areaPrice } from './area-price.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { ceilingCents } from './pricing.ts'
+import { ceilingCents, quotedUnitPrice } from './pricing.ts'
 
 function validRate(policy: RateCard | undefined, scope: Scope, now: number) {
   if (!policy) return undefined
@@ -43,7 +44,7 @@ function validRate(policy: RateCard | undefined, scope: Scope, now: number) {
 
 function priceFor(card: RateCard, request: Pick<AreaQuoteRequest, 'config' | 'maximumRuns'>) {
   const unitCount = areaCheckUnits(request.config)
-  const quote = basis(card, 'tracking', request.config.depth, unitCount)
+  const quote = areaPrice(card, request.config.depth, unitCount)
   const exposureCents = ceilingCents(quote.purchase.totalEur)
   const externalUsd = card.channel === 'selfhost' ? quote.purchase.total : null
   const budget = areaScheduleBudget(
@@ -57,13 +58,39 @@ function priceFor(card: RateCard, request: Pick<AreaQuoteRequest, 'config' | 'ma
   return {
     unitCount,
     quote,
-    breakdown: breakdown(card, { kind: 'tracking', depth: request.config.depth }),
+    breakdown: { request: '0', lookup: quotedUnitPrice(quote, 'result') },
     exposureCents,
     externalUsd,
     effectivePerRunCents,
     effectiveTotalCents,
     ...budget,
   }
+}
+
+// Normalize optional limits the same way before saving and after reading the draft.
+// Equal totals alone cannot identify the account, exchange rate, terms or grid.
+function offerStamp(
+  scope: Scope,
+  request: AreaQuoteRequest,
+  card: RateCard,
+  price: ReturnType<typeof priceFor>,
+) {
+  return digest(
+    JSON.stringify([
+      scope.org,
+      scope.site,
+      scope.customer,
+      request.config,
+      request.cadence,
+      request.maximumRuns,
+      request.capPerRunCents ?? null,
+      request.capTotalCents ?? null,
+      request.firstAt ?? null,
+      request.resume ?? null,
+      card,
+      price,
+    ]),
+  )
 }
 
 export function areaScheduleService(db: Database, current: (scope: Scope) => RateCard | undefined) {
@@ -77,7 +104,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
 
   function preview(actor: Principal, site: WorkspaceId, raw: AreaQuoteRequest) {
     const request = AreaQuoteRequest.parse(raw)
-    return moduleQuery('keywords', db, actor, site, AreaQuote, async (tx, s) => {
+    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
       const now = Date.now()
       const pointsCount = gridPointCount(request.config.grid)
@@ -85,7 +112,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
       const balance = await readBalance(tx, s.org)
       const card = validRate(current(s), s, now)
       if (!card) {
-        return {
+        return AreaQuote.parse({
           workspaceId: s.site,
           pointsCount,
           unitCount,
@@ -108,7 +135,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
             giftCents: null,
             reason: null,
           },
-        }
+        })
       }
       const computed = priceFor(card, request)
       const overCap =
@@ -118,8 +145,18 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
         card.channel !== 'selfhost' &&
         (balance.availableCents === null || balance.availableCents < computed.quote.maximumCents)
       const reason = overCap ? ('budget' as const) : shortFunds ? ('balance' as const) : null
-      return {
+      const validUntil = Math.min(now + 300000, card.validUntil)
+      // Older simulation clients validate a closed response shape and send neither field.
+      // Real purchases always require a fresh offer, including after a page reload.
+      const needsOffer = !card.simulated || request.firstAt !== undefined || request.resume !== undefined
+      const offerId =
+        !reason && needsOffer
+          ? await areaSchedules.offer(tx, s, offerStamp(s, request, card, computed), validUntil)
+          : undefined
+      if (!reason && needsOffer && !offerId) throw new Fault('conflict')
+      return AreaQuote.parse({
         workspaceId: s.site,
+        ...(offerId && { offerId }),
         pointsCount,
         unitCount,
         cadence: request.cadence,
@@ -133,7 +170,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
         totalExternalUsd: computed.totalExternalUsd,
         channel: card.channel,
         simulated: card.simulated,
-        validUntil: card.validUntil,
+        validUntil,
         breakdown: computed.breakdown,
         availability: {
           checkedAt: now,
@@ -141,7 +178,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
           giftCents: null,
           reason: shortFunds ? ('balance' as const) : null,
         },
-      }
+      })
     })
   }
 
@@ -154,13 +191,25 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
         const now = Date.now()
         const card = validRate(current(s), s, now)
         if (!card) throw new Fault('unavailable')
+        if (!card.simulated && !command.offerId) throw new Fault('conflict')
         const existing = await areaSchedules.read(tx, s, command.id)
         if (!existing) throw new Fault('not_found')
-        if (existing.version !== command.version) throw new Fault('conflict')
-        const computed = priceFor(card, {
+        if (
+          existing.version !== command.version ||
+          (command.action === 'activate' && command.offerId && command.firstAt !== existing.firstAt)
+        )
+          throw new Fault('conflict')
+        const request: AreaQuoteRequest = {
           config: existing.config,
+          cadence: existing.cadence,
           maximumRuns: existing.maximumRuns,
-        })
+          capPerRunCents: existing.capPerRunCents,
+          capTotalCents: existing.capTotalCents,
+          ...(command.action === 'resume'
+            ? { resume: { id: existing.id, version: existing.version } }
+            : { firstAt: command.firstAt }),
+        }
+        const computed = priceFor(card, request)
         if (
           card.priceVersion !== command.priceVersion ||
           computed.quote.maximumCents !== command.maximumCents ||
@@ -177,6 +226,9 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
         )
           throw new Fault('limit_reached')
         verifiedPricing = {
+          offerStamp: offerStamp(s, request, card, computed),
+          rates: card,
+          points: buildAreaPoints(existing.config.center, existing.config.radiusM, existing.config.grid),
           priceVersion: card.priceVersion,
           maximumCents: computed.quote.maximumCents,
           totalCents: computed.totalCents,

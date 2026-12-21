@@ -97,6 +97,7 @@ Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlF
 - [Marktbelege über REST oder MCP lesen](marktbelege.md) erklärt die Freigabe für einen ausgewählten Arbeitsbereich.
 - [Tageswerte und Prüfzahlen lesen](messwerte-lesen.md) beschreibt die getrennten Berechtigungen für REST und MCP.
 - [Arbeitspläne prüfen](agent-plans.md) und [laufende Prüfungen abbrechen](pruefung-abbrechen.md).
+- Als Betreiber [ungeklärte Agentenkosten abgleichen](agent-reconciliation.md).
 - [Positionsänderungen und Suchnachfrage](rank-trends.md) sowie [Merkmale der Suchergebnisse](rank-features.md) auswerten.
 - [So berechnet der Server Ranking-Übersichten, Tabellen und Wettbewerber](rankings-lesemodell.md).
 - [Ein Wettbewerber-Pool je Website für Rankings, Wettbewerbsanalyse und Keyword-Recherche](wettbewerber-pool.md).
@@ -108,7 +109,7 @@ Die optionalen Konfigurationsdateien gehören in das private Verzeichnis `CrawlF
 - [Öffentliche HTTPS-Prüfungen freigeben](https-freigabe.md) und [Netzzugriff isolieren](https-netz.md) erläutern die Voraussetzungen für einen Website-Abruf.
 - Im [isolierten HTTPS-Labor](https-labor.md) lassen sich Testseiten befristet für eine Prüfung freigeben.
 - [Suchvorschläge](autocomplete.md) sind optional. Richte in `autocomplete.json` die direkte Google-Websuche oder einen eigenen Dienst ein. Bestätige jeden Abruf. Gespeicherte Begriffe sind offline nutzbar.
-- [KI-Sichtbarkeit](ki-sichtbarkeit.md) unterstützt einzeln freigegebene und geplante Abfragen an ein kostenloses lokales Modell. Manuell erfasste Antworten bleiben ohne Modell nutzbar.
+- [KI-Sichtbarkeit und Prompt Explorer](ki-sichtbarkeit.md) erklären die verfügbaren Modelle, Grenzen der Websuche, Preisfreigaben und Belege für einzelne oder geplante Abfragen. Für lokale Modelle erhebt Crawl Foundry keine Gebühr. Antworten lassen sich auch manuell erfassen.
 
 Die Keyword-Recherche nutzt gespeicherte Rankings, hinterlegte Wettbewerber und gemessene Suchanfragen der Search Console. Aktiviere **Verwandte Begriffe einbeziehen**, um weitere Suchanfragen zu denselben Zielseiten zu sehen. Der Reiter erscheint nur, wenn Google die gemeinsame URL für beide Suchanfragen ausgewiesen hat. Er zeigt je Anfrage die Werte der gemeinsamen Seite mit den meisten Impressionen und markiert gespeicherte Begriffe für den gewählten Markt, die Sprache und das Gerät. Beim Speichern einer Anfrage bleiben Impressionen und Durchschnittsposition von Suchvolumen und Rankings getrennt. Kostenpflichtige Bestellungen bleiben deaktiviert. Lokale Simulationen mit PostgreSQL prüfen das [Bestellverfahren](../adr/0002-keyword-orders.md#deutsch).
 

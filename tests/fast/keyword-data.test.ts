@@ -1,3 +1,4 @@
+import { logOutput } from '@crawlfoundry/core/log'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
@@ -459,6 +460,25 @@ await test('a capped, contiguous search page proves only its organic depth', asy
   }
 })
 
+await test('an unsafe later URL preserves only the verified ranking prefix, never a loss at full depth', async () => {
+  const { get, poll } = await order({ ...serp, depth: 100 })
+  const rows = organicRows(26).map((item, i) => ({
+    ...item,
+    page: Math.floor(i / 10) + 1,
+    ...(i === 17 && { url: 'https://pages.example/token/secret' }),
+  }))
+  const item = first((await poll(get({ ...results(rows), pages_count: 3 }))).items)
+  assert.equal(item.state, 'partial')
+  assert.equal(item.urlsReduced, true)
+  assert.equal(item.serp?.depth, 17)
+  assert.equal(item.serp?.results.at(-1)?.organic, 17)
+  assert.equal(item.serp?.ended, undefined)
+  assert.equal(item.serp?.features, undefined)
+  assert.doesNotMatch(JSON.stringify(item), /secret|token/)
+  const broken = rows.map((row, i) => (i === 4 ? { ...row, rank_absolute: 1 } : row))
+  assert.equal(first((await poll(get({ ...results(broken), pages_count: 3 }))).items).serp, undefined)
+})
+
 await test('a deep search that ends early is checked to the ordered depth', async () => {
   // The live case: 27 organic results on three of ten ordered pages.
   const { get, poll } = await order({ ...serp, depth: 100 })
@@ -560,7 +580,9 @@ await test('one purchase keeps every element type, feature hosts and page 1', as
   assert.equal(Results.parse(first((await poll(get(results(rows)))).items).serp).types, undefined)
 })
 
-await test('SERP never persists a shortened or gapped ranking as a loss', async () => {
+await test('SERP never persists a shortened or gapped ranking as a loss', async (t) => {
+  const events: string[] = []
+  t.mock.method(logOutput, 'write', (line: string) => void events.push(line))
   const { get, poll } = await order()
   for (const rows of [
     organicRows(9),
@@ -592,6 +614,9 @@ await test('SERP never persists a shortened or gapped ranking as a loss', async 
     assert.equal(first(batch.items).serp, undefined)
     assert.doesNotMatch(JSON.stringify(batch), /secret|token|private/)
   }
+  assert.ok(events.some((s) => s.includes('result_url')))
+  assert.ok(events.some((s) => s.includes('rank_sequence')))
+  assert.doesNotMatch(events.join(''), /secret|token|private|pages\.example/)
 })
 
 await test('mismatched responses and autocorrected keywords never establish a measurement', async () => {
@@ -652,6 +677,7 @@ await test('polling preserves acceptance across a worker restart and validates t
   }
   assert.equal(calls, 1)
   for (const [code, state] of [
+    [20100, 'pending'],
     [40601, 'pending'],
     [40602, 'pending'],
     [40102, 'empty'],

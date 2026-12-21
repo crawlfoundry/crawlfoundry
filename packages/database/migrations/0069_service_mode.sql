@@ -1,0 +1,2 @@
+ALTER TABLE "app"."installation" ADD COLUMN "service_mode" text DEFAULT 'selfhost' NOT NULL;--> statement-breakpoint
+ALTER TABLE "app"."installation" ADD CONSTRAINT "service_mode_bound" CHECK ("app"."installation"."service_mode" in ('selfhost','cloud','connect-local','connect-cloud'));

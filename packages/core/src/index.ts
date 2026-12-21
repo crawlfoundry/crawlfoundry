@@ -45,10 +45,18 @@ export {
   type ConnectTest,
   type ConnectClient,
 } from './connect.ts'
+export { mountedConnect, type LiveConnect } from './connect-live.ts'
 export { suggestionStatus, suggest, suggestQuestions, questionQueries } from './suggestions.ts'
 export { personalAccount, changeAccount } from './account.ts'
 export { getModules, changeModule } from './modules.ts'
-export { visibility, browseDocuments, readDocument, storeDocument, deleteDocument } from './documents.ts'
+export {
+  visibility,
+  browseDocuments,
+  readBriefing,
+  readDocument,
+  storeDocument,
+  deleteDocument,
+} from './documents.ts'
 export { visibilityService, type VisibilityService } from './visibility-runs.ts'
 export type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
 export { getAuditInsights } from './audit-insights.ts'
@@ -73,6 +81,7 @@ export {
 export { needsSetup, setupOwner, operatorStatus } from './installation.ts'
 export { digest, Fault, policy } from './access.ts'
 export { cancelAudit } from './cancel-audit.ts'
+export { cancelOrder } from './cancellations.ts'
 export {
   createPackage,
   actionList,
@@ -110,6 +119,7 @@ export * as reportLinks from './report-links.ts'
 export * as reportDelivery from './report-delivery.ts'
 
 export { organizationService } from './organizations.ts'
+export { accessRequestService } from './access-requests.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'
 export { areaScheduleService } from './area-schedules.ts'
 export * as oauth from './oauth.ts'

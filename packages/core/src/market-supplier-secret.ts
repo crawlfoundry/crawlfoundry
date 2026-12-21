@@ -1,3 +1,4 @@
+import { receiptJson } from './providers/receipt-json.ts'
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -21,13 +22,16 @@ export function supplierSecret(id: string, origin: string, epoch: string) {
   })
 }
 
-async function secret(path: string): Promise<unknown> {
+export async function readSupplierSecret(path: string): Promise<unknown> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
     if (!info.isFile() || info.size > 24576 || (process.platform !== 'win32' && info.mode & 0o022))
-      throw new Error()
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.readFile()))
+      throw new Error('Unsafe supplier secret file')
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(await file.readFile())
+    const parsed = receiptJson(raw, (_, value) => value)
+    if (!parsed) throw new Error('Ambiguous supplier configuration')
+    return parsed
   } finally {
     await file.close()
   }
@@ -41,9 +45,10 @@ export async function mountedSupplier(
 ) {
   try {
     const id = z.uuid().parse(env.CF_MARKET_SUPPLIER)
-    if (env.CF_PROVIDER_SET !== id) throw new Error()
-    return supplierSecret(id, origin, epoch).parse(await secret(join(directory, 'market-supplier')))
-      .config
+    if (env.CF_PROVIDER_SET !== id) throw new Error('Mismatched provider set')
+    return supplierSecret(id, origin, epoch).parse(
+      await readSupplierSecret(join(directory, 'market-supplier')),
+    ).config
   } catch {
     throw new Error('Invalid or missing market supplier configuration')
   }

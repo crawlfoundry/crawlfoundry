@@ -5,21 +5,25 @@ import { cancelAudit, getOperation, policy, startAudit } from '@crawlfoundry/cor
 import { processAudit } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { auditRunBudget } from '@crawlfoundry/contracts/audit'
-import { PublicHttpsProfile, crawlConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
-import { installation, type Database } from '@crawlfoundry/database'
-import { maintain } from '@crawlfoundry/database/operator'
+import { crawlConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup, type TestSystem } from '../setup.ts'
+import { publicRun } from './audit-public-run.ts'
 
 // Synthetic pages only. The fetch adapter never opens a connection.
-const domain = 'garten.auditfixture'
-const origin = 'https://' + domain
 function site(size: number) {
+  // Page requests of the crawl itself. A public crawl also fetches some pages
+  // as desktop (rule set 13). Those are counted apart, since the journal and
+  // the page count follow the mobile crawl.
   const requested: string[] = []
+  const desktop: string[] = []
   let hook: (count: number) => void = () => {}
-  const fetch: FetchPage = ({ path }) => {
-    requested.push(path)
-    hook(requested.length)
+  const fetch: FetchPage = ({ path, device }) => {
+    if (device) desktop.push(path)
+    else {
+      requested.push(path)
+      hook(requested.length)
+    }
     const n = path === '/' ? 0 : Number(path.split('/')[2])
     if (path !== '/' && !(n >= 1 && n <= size))
       return Promise.resolve({ ok: true, path, status: 404, html: '', redirects: 0 })
@@ -50,6 +54,7 @@ function site(size: number) {
   return {
     fetch,
     requested,
+    desktop,
     on: (next: (count: number) => void) => {
       hook = next
     },
@@ -58,35 +63,6 @@ function site(size: number) {
 
 // An ordinary free run becomes a confirmed public HTML audit with a pinned owner
 // check, as jobs.pin_public_https records it after a successful proof.
-async function publicRun(t: TestSystem, worker: Database, pageLimit: number) {
-  const { a, org, owner } = t.fixture
-  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  await t.admin.query('UPDATE app.workspace SET domain=$2 WHERE id=$1', [a, domain])
-  const { operationId } = await startAudit(t.app, owner, a, randomUUID(), {
-    mode: 'sample',
-    pageLimit: 2,
-  })
-  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
-  const result = await maintain(t.urls.migrate, t.epoch, {
-    action: 'approve-public-https',
-    email: 'owner@demo.example',
-    organization: org,
-    workspace: a,
-    origin,
-    verification: 'file',
-    minutes: 60,
-    confirmed: true,
-  })
-  assert.ok('profile' in result)
-  const profile = PublicHttpsProfile.parse(result.profile)
-  await installation.heartbeat(worker, true, profile)
-  await t.admin.query(
-    `UPDATE jobs.operation SET input=jsonb_build_object('mode','http','pageLimit',$3::int),
-     public_https_approval_id=$2,owner_verified_at=floor(extract(epoch FROM clock_timestamp())*1000) WHERE id=$1`,
-    [operationId, profile.approvalId, pageLimit],
-  )
-  return operationId
-}
 const status = async (t: TestSystem, id: OperationId) =>
   (
     await t.admin.query<{ status: string; reason: string | null }>(
@@ -120,6 +96,7 @@ await test('a restarted worker continues a large public audit without checking a
     assert.equal((await status(t, id))?.status, 'running')
     const recorded = await journal(t, id)
     assert.ok(recorded >= 148 && recorded <= 150, String(recorded))
+    assert.ok(pages.desktop.length > 0)
     const size = (
       await t.admin.query<{ bytes: string }>(
         'SELECT sum(pg_column_size(entry)) AS bytes FROM jobs.audit_crawl WHERE operation_id=$1',
@@ -208,6 +185,17 @@ function templated(size: number): FetchPage {
 
 await test('a large run publishes while the planner statistics still describe small runs', async () => {
   await using t = await setup()
+  // Retention must not inherit the link graph's restriction. Verify the
+  // function-local settings without prescribing a plan or a runtime.
+  const unexpected = await t.admin.query(`
+    SELECT f.signature FROM (VALUES
+      ('data.persist_pages(uuid,jsonb)', 'enable_nestloop=off'),
+      ('data.compact(uuid)', 'enable_nestloop=on'),
+      ('data.run_stats_base(uuid,uuid)', 'enable_nestloop=off')
+    ) f(signature,setting)
+    JOIN pg_proc p ON p.oid=f.signature::regprocedure
+    WHERE (f.setting=ANY(p.proconfig)) IS NOT TRUE`)
+  assert.deepEqual(unexpected.rows, [])
   const worker = await t.worker()
   try {
     // An earlier small run leaves statistics in which a run has only a few links.

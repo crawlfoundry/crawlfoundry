@@ -1,0 +1,7 @@
+{
+  "version": "0.0.2",
+  "published": "YYYY-MM-DD",
+  "automation": "manual",
+  "en": { "features": [], "fixes": [], "security": [], "breaking": [], "steps": [] },
+  "de": { "features": [], "fixes": [], "security": [], "breaking": [], "steps": [] }
+}

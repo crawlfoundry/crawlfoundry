@@ -16,6 +16,8 @@ import {
   DomainProfileLatest,
   DomainTimeline,
   EntityQuery,
+  MarketExport,
+  MarketExportDecision,
   ModulesQuery,
   ObservationQuery,
   ProfilePriceQuery,
@@ -36,6 +38,11 @@ export function domainProfileApi(session: string, { workspaceId, accessRevision 
   const param = { workspaceId }
   const init = (signal?: AbortSignal) => ({ init: { signal: signal ?? null } })
   return {
+    checkExport: (json: MarketExport, signal: AbortSignal) =>
+      read(
+        route.export.$post({ param, json: MarketExport.parse(json) }, init(signal)),
+        MarketExportDecision,
+      ),
     latest: (json: ProfileQuery, signal?: AbortSignal) =>
       read(
         route.latest.$post({ param, json: ProfileQuery.parse(json) }, init(signal)),

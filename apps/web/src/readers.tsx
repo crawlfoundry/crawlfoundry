@@ -302,12 +302,7 @@ export function ReadersPanel({ transferActive = false }: { transferActive?: bool
       <Panel title={t('activeReaders')}>
         {revoked && <Notice tone="teal" icon="done" title={t('revokedKey')} />}
         {list.isError ? (
-          <LoadProblem
-            error={list.error}
-            retry={() => {
-              list.refetch().catch(() => undefined)
-            }}
-          />
+          <LoadProblem query={list} />
         ) : !list.data ? (
           <Loading label={t('loading')} />
         ) : !active.length ? (

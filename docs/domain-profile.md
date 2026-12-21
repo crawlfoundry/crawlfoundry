@@ -2,7 +2,9 @@
 
 [Deutsch](de/domain-profil.md)
 
-Every purchased or imported market fetch of a domain enriches one profile. The profile belongs to the organization and the customer. All websites of the customer read and feed it. Other customers and other organizations never see it.
+Each domain profile belongs to one organization and one customer. Authorized users can view their own website’s measurements in the self-hosted app. Free imports and verified examples remain available under the usual workspace permissions.
+
+Reusing purchased data on another website of the same customer requires current supplier approval for that website. The check applies to stored copies, monthly figures and merged lists as well. A mixed list uses only permitted observations. External API and MCP access require approval for the individual reader grant. Reports and built-in exports require separate approval for their recipients. A public link cannot identify a licensed recipient. The original purchase receipt remains available to authorized operators.
 
 ## What a fetch keeps
 
@@ -26,7 +28,7 @@ A module is bought again only when its saved copy is too old:
 | Daily link series                | the same day   |
 | Monthly histories                | the same month |
 
-A fresh copy from any website of the customer answers the request without a new purchase. A refresh on the same day returns the copy bought that day. Example: fetching the backlinks of a domain twice on one day buys once. The second fetch shows the first result and costs nothing.
+A fresh, permitted copy answers the request without a new purchase. A refresh on the same website on the same day returns the copy bought that day.
 
 A stale monthly history buys only the months after the newest stored month. The preview shows the smaller number of months and the price before you agree. The history then reads all stored months together, the newest fetch of a month wins. Two websites of one customer never buy the same module at the same time: while one order is open or a copy from the same day exists, a second purchase is refused or skipped and charges nothing.
 

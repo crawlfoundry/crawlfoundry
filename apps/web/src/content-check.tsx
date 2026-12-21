@@ -131,12 +131,13 @@ function LocalCheck() {
   )
 }
 
-export function TextCheck() {
+// `quiet` while the empty state below carries the page's first step.
+export function TextCheck({ quiet = false }: { quiet?: boolean }) {
   const { t } = usePage()
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button variant="primary" icon="checked" onClick={() => setOpen(true)}>
+      <Button variant={quiet ? 'plain' : 'primary'} icon="checked" onClick={() => setOpen(true)}>
         {t('ctCheck')}
       </Button>
       {open && (

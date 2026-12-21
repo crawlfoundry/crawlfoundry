@@ -320,14 +320,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
           )}
         </fieldset>
         <div className="stack kn-submit">
-          {current.isError && (
-            <LoadProblem
-              error={current.error}
-              retry={() => {
-                current.refetch().catch(() => undefined)
-              }}
-            />
-          )}
+          {current.isError && <LoadProblem query={current} />}
           {stale && !pending && (
             <Notice
               alert

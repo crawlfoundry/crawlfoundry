@@ -16,6 +16,7 @@ import {
 import { work } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
+import { withAuditStartSession } from './audit-start-session.ts'
 
 // A local test server stands in for the website. The fetch adapter maps the public
 // host name of the workspace to it, so the crawl reads real HTTP responses.
@@ -439,26 +440,7 @@ await test('a plain cf_app connection gets nothing from schedules', async () => 
 await test('a session insert cannot set the schedule columns', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
-  const app = new Client({ connectionString: t.urls.app })
-  await app.connect()
-  try {
-    await app.query('BEGIN')
-    await app.query(
-      `SELECT set_config('cf.epoch',$1,true),set_config('cf.policy',$2,true),set_config('cf.credential',$3,true)`,
-      [t.epoch, policy, JSON.stringify(owner)],
-    )
-    const [site] = (
-      await app.query<{ site: string; org: string; actor: string; stamp: string }>(
-        'SELECT site,org,actor,stamp FROM app.sites($1)',
-        [a],
-      )
-    ).rows
-    assert.ok(site)
-    await app.query(
-      `SELECT set_config('cf.site',$1,true),set_config('cf.org',$2,true),set_config('cf.actor',$3,true),
-         set_config('cf.action','start',true),set_config('cf.stamp',$4,true)`,
-      [site.site, site.org, site.actor, site.stamp],
-    )
+  await withAuditStartSession(t, async (app, stamp) => {
     const schedule = randomUUID()
     // The same row without the schedule columns passes the insert triggers.
     await app.query('SAVEPOINT plain')
@@ -467,7 +449,7 @@ await test('a session insert cannot set the schedule columns', async () => {
          result_id,price,price_version,access_revision)
        SELECT gen_random_uuid(),w.organization_id,w.id,w.customer_id,$2,'{"mode":"sample","pageLimit":5}',0,'queued',
          gen_random_uuid(),0,1,$3 FROM app.workspace w WHERE w.id=$1`,
-      [a, owner.subject, site.stamp],
+      [a, owner.subject, stamp],
     )
     assert.equal(plain.rowCount, 1)
     await app.query('ROLLBACK TO SAVEPOINT plain')
@@ -477,12 +459,9 @@ await test('a session insert cannot set the schedule columns', async () => {
            result_id,price,price_version,access_revision,automation_schedule_id,scheduled_at)
          SELECT gen_random_uuid(),w.organization_id,w.id,w.customer_id,$2,'{"mode":"sample","pageLimit":5}',0,'queued',
            gen_random_uuid(),0,1,$3,$4,0 FROM app.workspace w WHERE w.id=$1`,
-        [a, owner.subject, site.stamp, schedule],
+        [a, owner.subject, stamp, schedule],
       ),
       /insufficient_privilege/,
     )
-    await app.query('ROLLBACK')
-  } finally {
-    await app.end()
-  }
+  })
 })

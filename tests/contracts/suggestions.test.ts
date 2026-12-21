@@ -6,12 +6,11 @@ import { openDatabase, suggestions } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
 import { autocomplete } from '@crawlfoundry/core/providers'
 import { SuggestionJob } from '@crawlfoundry/contracts/keywords'
-import { createServer } from 'node:http'
-import { once } from 'node:events'
 import { Client } from 'pg'
 import { local } from '../../tools/local.ts'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
+import { suggestionGateway } from './suggestion-gateway.ts'
 
 async function queuedJob(db: Client) {
   for (let i = 0; i < 100; i++) {
@@ -28,51 +27,26 @@ await test(
   'autocomplete is scoped, ordered and delivered to a separate worker only on request',
   { timeout: 90000 },
   async (suite) => {
-    const token = 'synthetic-key-for-the-disposable-gateway'
     const calls: string[] = []
     let unavailable = false
     let block: (() => Promise<void>) | undefined
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      if (
-        req.url !== '/v1/suggest' ||
-        req.method !== 'POST' ||
-        req.headers.authorization !== 'Bearer ' + token
-      ) {
-        res.writeHead(400).end()
-        return
-      }
-      req.on('data', (value: Buffer) => chunks.push(value))
-      req.on('end', () => {
-        const body = Buffer.concat(chunks).toString('utf8')
-        calls.push(body)
-        const send = () => {
-          if (unavailable) res.writeHead(503).end()
-          else
-            res.end(
-              JSON.stringify({
-                ok: true,
-                upstreamSource: 'http',
-                suggestions: ['Rosen schneiden', 'rosen  schneiden', 'Rosen schneiden im März'],
-              }),
-            )
-        }
-        if (block) block().then(send, () => res.destroy())
-        else send()
-      })
-    })
     await using stack = new AsyncDisposableStack()
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    stack.defer(() => {
-      server.closeAllConnections()
-      server.close()
+    const t = await suggestionGateway(stack, (body, res) => {
+      calls.push(body)
+      const send = () => {
+        if (unavailable) res.writeHead(503).end()
+        else
+          res.end(
+            JSON.stringify({
+              ok: true,
+              upstreamSource: 'http',
+              suggestions: ['Rosen schneiden', 'rosen  schneiden', 'Rosen schneiden im März'],
+            }),
+          )
+      }
+      if (block) block().then(send, () => res.destroy())
+      else send()
     })
-    const address = server.address()
-    assert.ok(address && typeof address !== 'string')
-    const t = stack.use(
-      await local({ autocomplete: { address: 'http://127.0.0.1:' + address.port, token } }),
-    )
     const owner = await featureClient(t, 'owner'),
       nextSession = await featureClient(t, 'owner'),
       reader = await featureClient(t, 'reader'),

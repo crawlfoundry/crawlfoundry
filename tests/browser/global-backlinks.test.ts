@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { WorkspaceNumbers } from '@crawlfoundry/contracts/addresses'
 import { Browse, Index, Stored } from '@crawlfoundry/contracts/documents'
 import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { featureClient, ok } from '../features.ts'
@@ -69,10 +70,8 @@ await test('only proven global links travel with the selected market, including 
     if (request.kind !== 'marketLinks' || request.domain !== domain) return route.fallback()
     const response = await route.fetch({ maxRedirects: 0 })
     const index = Index.parse(await response.json())
-    await route.fulfill({
-      response,
-      json: { ...index, items: [saved, ...index.items], total: index.total + 1 },
-    })
+    const items = [saved, ...index.items.filter((row) => row.id !== saved.id)]
+    await route.fulfill({ response, json: { ...index, items, total: items.length } })
   })
   await page.route(api + 'marketLinks/' + saved.id, async (route) => {
     const response = await route.fetch({ url: api + 'marketLinks/' + original, maxRedirects: 0 })
@@ -99,6 +98,7 @@ await test('only proven global links travel with the selected market, including 
   await page.goto(base + '&linkDoc=' + original)
   await visible('1 von 1 Links')
   await austria()
+  assert.ok(new URL(page.url()).pathname.endsWith('/backlinks'))
   assert.equal(query().get('linkDoc'), null)
   await picker.locator('option[value="' + saved.id + '"]').waitFor({ state: 'attached' })
   assert.equal(await picker.locator('option[value="' + original + '"]').count(), 0)
@@ -109,30 +109,67 @@ await test('only proven global links travel with the selected market, including 
   await dialog.getByText('Weltweit', { exact: true }).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /Berlin/)
   await page.keyboard.press('Escape')
+  const files: string[] = []
+  page.on('download', (file) => files.push(file.suggestedFilename()))
+  async function exportLinks(allowed: boolean) {
+    const decision = page.waitForResponse(new URL('../domain-profile/export', api).href)
+    await click('CSV exportieren')
+    const response = await decision
+    assert.deepEqual(response.request().postDataJSON(), {
+      kind: 'links',
+      id: saved.id,
+      revision: saved.version,
+    })
+    assert.deepEqual(await response.json(), { allowed })
+  }
+  // The projection alone cannot authorize an export. Give the same document a
+  // real local backing record before retrying the unchanged permission check.
+  await exportLinks(false)
+  await visible('Dafür fehlt dir die Berechtigung.')
+  assert.deepEqual(files, [])
+  const refreshed = page.waitForResponse(site.origin + '/api/v1/dashboard')
+  await ok(
+    await owner.call('documents/save', {
+      id: saved.id,
+      title: saved.title,
+      version: null,
+      maximumCents: 0,
+      body,
+    }),
+  )
+  await (await refreshed).finished()
   const download = page.waitForEvent('download')
-  await click('CSV exportieren')
+  await exportLinks(true)
   const csv = await readFile(await (await download).path(), 'utf8')
+  assert.equal(files.length, 1)
   assert.match(csv, /Weltweit/)
   assert.doesNotMatch(csv, /Berlin|mobile/)
 
   // The domain overview opens for the linked domain in the chosen market and keeps the
   // global list for the way back. Its own views are covered by the domain overview tests.
+  const { documents } = WorkspaceNumbers.parse(await ok(await owner.call('numbers')))
+  const number = documents.find(([id]) => id === saved.id)?.[1]
+  assert.ok(number)
+  const analysis = '/backlinks/analyses/' + number
   await click('Domain-Übersicht · shop.example')
-  await page.waitForURL((url) => url.pathname.endsWith('/domain'))
+  await page.waitForURL(
+    (url) => url.pathname.endsWith('/domain') && url.searchParams.get('linkDoc') === String(number),
+  )
   await visible('shop.example')
   assert.equal(query().get('term'), 'shop.example')
   assert.equal(query().get('kwMarket'), 'AT')
-  assert.equal(query().get('linkDoc'), saved.id)
   await page.goBack()
   await visible('1 von 1 Links')
   await click('Linktexte')
   await page.waitForURL(/report=anchor/)
   assert.equal(query().get('kwMarket'), 'AT')
-  assert.equal(query().get('linkDoc'), saved.id)
+  assert.ok(new URL(page.url()).pathname.endsWith(analysis))
+  assert.equal(await picker.inputValue(), saved.id)
   await page.goto(base + '&linkDoc=' + saved.id)
   await visible('1 von 1 Links')
   await austria()
-  assert.equal(query().get('linkDoc'), saved.id)
+  assert.ok(new URL(page.url()).pathname.endsWith(analysis))
+  assert.equal(await picker.inputValue(), saved.id)
   await page.reload()
   await visible('1 von 1 Links')
   assert.deepEqual(commands, [])

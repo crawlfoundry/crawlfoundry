@@ -1,7 +1,32 @@
+import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { LinkReportDocument } from '@crawlfoundry/contracts/market-reports'
 import { MarketLinks, type MarketLink } from '@crawlfoundry/contracts/documents'
+import type { product } from './product.ts'
+
+export async function backlinkWorkspace({ site, page }: Awaited<ReturnType<typeof product>>) {
+  const ws = site.fixture.a
+  const data = Dashboard.parse(await (await page.request.get(site.origin + '/api/v1/dashboard')).json())
+  const own = data.sites.find((row) => row.workspaceId === ws)
+  assert.ok(own)
+  const headers = {
+    origin: site.origin,
+    'X-Crawl-Session': data.identity.session,
+    'X-Crawl-Access': own.accessRevision,
+  }
+  async function confirmRivals(rivals: string[]) {
+    for (const domain of rivals) {
+      const result = await page.request.put(
+        site.origin + '/api/v1/workspaces/' + ws + '/competitors/pool',
+        { headers, data: { domain, state: 'confirmed' } },
+      )
+      assert.equal(result.status(), 200)
+    }
+  }
+  return { ws, own, headers, confirmRivals }
+}
 
 // Saved backlink observations of a website for the situation page: two dated
 // fetches of the own domain with every module and the history of rivals. The

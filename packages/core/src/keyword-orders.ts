@@ -18,9 +18,13 @@ import {
   settings,
   type Database,
   type Principal,
+  type Tx,
   type Scope,
 } from '@crawlfoundry/database'
 import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
+import { checkQuietPurchase } from './account.ts'
+import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
+import { connectKeywordAccess } from './connect.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { breakdown, preparePlan, purchaseKey, rateScope, validatePlan } from './keyword-quote.ts'
 
@@ -30,7 +34,10 @@ export type KeywordPolicy = {
   profile: () => { scope: string; channel: RateCard['channel']; grant?: string } | undefined
   rates: (s: Pick<Scope, 'org' | 'site' | 'customer'>) => RateCard | undefined
 }
-function usable(rates: RateCard | undefined) {
+function usable(db: Database, rates: RateCard | undefined) {
+  if (db.serviceMode === 'cloud') return !!rates && cloudBinding(rates, db)
+  if (rates?.connectTest)
+    return !rates.direct && rates.channel === 'connect' && rates.simulated === (rates.priceVersion === 1)
   return (
     !!rates &&
     (rates.simulated
@@ -38,12 +45,25 @@ function usable(rates: RateCard | undefined) {
       : !!rates.direct && rates.channel === 'selfhost' && !rates.connectTest)
   )
 }
+// The preview is never proof of funds. Use the same payer as the SQL
+// reservation while the workspace and its budget are locked.
+function affordable(tx: Tx, s: Scope, card: RateCard, q: KeywordQuote, available: number) {
+  if (card.connectTest) return connect.active(tx, s.org, card.accountId)
+  if (isCloudCard(card)) return orders.cloudAffordable(tx, s, q.id, q.maximumCents)
+  return available >= q.maximumCents
+}
+
 export function keywordOrderService(base: Database, policy?: RateCard | KeywordPolicy) {
   const dynamic = policy && 'profile' in policy ? policy : undefined
-  const rates = policy && !dynamic ? RateCard.parse(policy) : undefined
+  const rates =
+    policy && !('profile' in policy)
+      ? isCloudCard(policy)
+        ? policy
+        : RateCard.parse(policy)
+      : undefined
   // An expired tariff blocks purchases. Removing the profile also blocks
   // delivery of its stored results, without hiding accounting receipts.
-  const enabled = usable(rates)
+  const enabled = usable(base, rates)
   const db = dynamic
     ? orders.withDynamicProfile(base, dynamic.profile)
     : rates && enabled
@@ -52,6 +72,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
           rateScope(rates),
           rates.channel,
           rates.connectTest ? rates.accountId : undefined,
+          policy && !('profile' in policy) ? connectKeywordAccess(policy) : undefined,
         )
       : base
   function card(s: Scope) {
@@ -59,7 +80,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
   }
   function current(s: Scope) {
     const rates = card(s)
-    if (!rates || !usable(rates) || rates.validUntil <= Date.now()) return undefined
+    if (!rates || !usable(base, rates) || rates.validUntil <= Date.now()) return undefined
     const grant = rates.direct
     if (
       grant &&
@@ -68,15 +89,23 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
       return undefined
     return rates
   }
+  async function active(tx: Tx, s: Scope, rates: RateCard | undefined, kind?: QuoteRequest['kind']) {
+    if (!rates) return false
+    if (rates.connectTest)
+      return (!kind || kind === 'metrics') && connect.active(tx, s.org, rates.accountId)
+    if (isCloudCard(rates))
+      return (!kind || kind === 'metrics') && orders.cloudEnabled(tx, s, rates, rateScope(rates))
+    return true
+  }
   function list(actor: Principal, site: WorkspaceId) {
     return moduleQuery('keywords', db, actor, site, KeywordOrders, async (tx, s) => {
       const canOrder = s.writable && (await settings.preferences(tx, s)).canManage
       const rates = card(s)
-      const active = !rates?.connectTest || (await connect.active(tx, s.org, rates.accountId))
+      const enabled = await active(tx, s, current(s))
       return {
         workspaceId: site,
-        enabled: !!current(s) && active,
-        rateValidUntil: canOrder && active ? current(s)?.validUntil : undefined,
+        enabled,
+        rateValidUntil: canOrder && enabled ? current(s)?.validUntil : undefined,
         canOrder,
         simulated: rates?.simulated ?? false,
         orders: canOrder ? await orders.history(tx, s) : [],
@@ -89,12 +118,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
       const card = current(s)
-      if (!card) throw new Fault('unavailable')
-      if (
-        card.connectTest &&
-        (request.kind !== 'metrics' || !(await connect.active(tx, s.org, card.accountId)))
-      )
-        throw new Fault('unavailable')
+      if (!card || !(await active(tx, s, card, request.kind))) throw new Fault('unavailable')
       const ids = request.targets.map((t) => t.id)
       const rows = await keywords.selected(tx, s, ids)
       const keys = rows.map((row) => purchaseKey(s.site, request.kind, row))
@@ -130,7 +154,13 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     })
   }
 
-  async function admit(actor: Principal, site: WorkspaceId, key: string, input: ConfirmOrder) {
+  async function admit(
+    actor: Principal,
+    site: WorkspaceId,
+    key: string,
+    input: ConfirmOrder,
+    quietCents?: number,
+  ) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const consent = ConfirmOrder.parse(input)
     const idem = z.uuid().parse(key)
@@ -161,6 +191,12 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         q.priceVersion !== consent.priceVersion
       )
         throw new Fault('conflict')
+      if (quietCents !== undefined)
+        await checkQuietPurchase(
+          tx,
+          quietCents,
+          q.externalUsd === null ? q.maximumCents : plan.exposureCents,
+        )
       const state = await admissions.lockResources(tx, s, Date.now)
       await modules.lock(tx, s, 'keywords')
       const verified = await resolveScope(tx, site, 'start')
@@ -171,15 +207,14 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         verified.binding !== s.binding
       )
         throw new Fault('forbidden')
+      if (isCloudCard(card) && !(await active(tx, s, card, q.kind))) throw new Fault('forbidden')
       const ids = q.items.map((item) => item.id)
       const rows = await keywords.selected(tx, s, ids)
       const { measured } = await orders.measured(tx, s, ids, plan.scope, card.channel, q)
       validatePlan(plan, card, rows, measured, Date.now())
       const needed = { cents: q.maximumCents, jobs: 1, pages: 0 }
       const allowed =
-        (card.connectTest
-          ? await connect.active(tx, s.org, card.accountId)
-          : state.available >= q.maximumCents) &&
+        (await affordable(tx, s, card, q, state.available)) &&
         state.limits.every((l) => l.unit === 'pages' || l.remaining >= needed[l.unit])
       const decision = await orders.decide(tx, s, queue, idem, consent, allowed)
       if (decision === 'conflict') throw new Fault('conflict')

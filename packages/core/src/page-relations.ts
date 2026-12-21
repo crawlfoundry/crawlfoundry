@@ -296,7 +296,7 @@ function linkGraph(
       else shared.set(requested, { first: source, pages: 1 })
     }
   const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
-  for (const { source, targets } of lists) {
+  function countTargets(source: number, targets: Map<string, Target>) {
     const reached = new Set<number>()
     const content = new Set<number>()
     const repeated: NonNullable<LinkFacts['repeated']> = []
@@ -355,6 +355,7 @@ function linkGraph(
         : {}),
     })
   }
+  for (const { source, targets } of lists) countTargets(source, targets)
   for (const [ordinal, page] of pages.entries()) {
     if (!page.facts) continue
     const base: LinkFacts = { ...page.facts.links }

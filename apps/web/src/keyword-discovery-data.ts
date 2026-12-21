@@ -114,20 +114,20 @@ export function useStarts({ api, scope }: Discovery, enabled: boolean) {
     staleTime: 300000,
   })
 }
-// A price for a button. Quotes are free and valid ten minutes, a fresh one is
-// fetched again right before a purchase.
+// Reading a button or dialog never creates an offer or imports stored data.
 export function usePrice(
   { api, scope }: Discovery,
   run: RunSummary | undefined,
   request: QuoteDiscovery | undefined,
 ) {
-  return useQuery({
-    queryKey: [...scope, 'price', run?.number, run?.candidates, run?.measured, request],
-    queryFn: () => api.quote(run?.number ?? 0, request ?? { kind: 'metrics' }),
+  const query = useQuery({
+    queryKey: [...scope, 'price', run?.number, run?.id, run?.candidates, run?.measured, request],
+    queryFn: ({ signal }) => api.preview(run?.number ?? 0, request ?? { kind: 'metrics' }, signal),
     enabled: !!run && run.state === 'ready' && !!request,
     retry: false,
     staleTime: 8 * 60000,
   })
+  return { ...query, data: query.isError || query.isFetching ? undefined : query.data }
 }
 // The highest competitor price before a domain is chosen. Creates no offer.
 export function useCompetitorPrice(

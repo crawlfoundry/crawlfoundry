@@ -2,9 +2,37 @@ import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
 import { Market } from './keywords.ts'
+import { CandidateKey, DiscoveryRunId, runLimits } from './keyword-discovery.ts'
 import { WebsiteDomain } from './settings.ts'
-import { MarketFailure } from './backlinks.ts'
+import { marketFailureFamily } from './backlinks.ts'
+import { reasonEnum } from './errors.ts'
 import { PoolState } from './competitors.ts'
+import { Blocked } from './cancellation.ts'
+
+// An in-app view and a fresh permission to export it have different recipients.
+const revision = { id: z.uuid(), revision: z.int().nonnegative() }
+export const MarketExport = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('backlinks'),
+    domain: WebsiteDomain,
+    date: Day.nullable(),
+    table: z.enum(['links', 'domains', 'anchors', 'pages', 'merged']),
+  }),
+  z.strictObject({ kind: z.literal('links'), ...revision }),
+  z.strictObject({ kind: z.literal('report'), ...revision }),
+  z.strictObject({ kind: z.literal('area'), ...revision }),
+  z.strictObject({
+    kind: z.literal('discovery'),
+    run: DiscoveryRunId,
+    keys: z.array(CandidateKey).min(1).max(runLimits.candidates),
+  }),
+  z.strictObject({
+    kind: z.enum(['keywords', 'visibility']),
+    ids: z.array(z.uuid()).min(1).max(5000).optional(),
+  }),
+])
+export type MarketExport = z.infer<typeof MarketExport>
+export const MarketExportDecision = z.strictObject({ allowed: z.boolean() })
 
 // The enriching domain profile of a customer (docs/domain-profile.md). Every
 // fetch stays a dated observation. The profile derives the newest value of
@@ -351,6 +379,8 @@ export const ProfilePrices = z.strictObject({
   workspaceId: WorkspaceId,
   // The person may buy: editor of the website with an active supplier.
   canBuy: z.boolean(),
+  // Why the person cannot buy: no data provider or no right to buy. Null otherwise.
+  blocked: Blocked.nullable(),
   // Operator rate for supplier values in US dollars, if the supplier states one.
   eurPerUsd: z
     .string()
@@ -373,20 +403,22 @@ export type ProfilePrices = z.infer<typeof ProfilePrices>
 // The state of each module the domain overview buys, so no part waits forever.
 // ready: a saved copy exists (fresh tells whether it is still within its
 // freshness). running: an accepted order is open. failed: the newest order failed
-// after the newest copy, with its reason. missing: nothing saved, with the price.
-export const ModuleState = z.enum(['ready', 'running', 'failed', 'missing'])
+// after the newest copy, with its reason. cancelled: a person stopped the newest
+// order after the newest copy. missing: nothing saved, with the price.
+export const ModuleState = z.enum(['ready', 'running', 'failed', 'missing', 'cancelled'])
 export type ModuleState = z.infer<typeof ModuleState>
 // Reasons of a failed module: the order's failure code, or stalled (an open order
 // passed its deadline), unconfirmed (sent, the supplier receipt is still checked,
 // the data may still arrive) and unknown (failed before reasons were recorded).
 // no_competitors marks a missing comparison module without comparison domains.
-export const ModuleReason = z.enum([
-  ...MarketFailure.options,
-  'stalled',
-  'unconfirmed',
-  'unknown',
-  'no_competitors',
-])
+export const moduleReasonFamily = {
+  ...marketFailureFamily,
+  stalled: 'transient',
+  unconfirmed: 'transient',
+  unknown: 'internal',
+  no_competitors: 'user',
+} as const
+export const ModuleReason = reasonEnum(moduleReasonFamily)
 export type ModuleReason = z.infer<typeof ModuleReason>
 export const StatusQuery = z.strictObject({
   domain: WebsiteDomain,
@@ -417,6 +449,19 @@ export const ModuleStatus = z.strictObject({
   // Binding maximum of a new purchase for missing, failed or stale modules,
   // null without the right to buy or for fresh and running modules.
   price: z.strictObject({ rows: z.int().nonnegative(), maximumCents: z.int().nonnegative() }).nullable(),
+  // The newest order of this website: its ID while running or after it ended,
+  // so it can be stopped (POST .../documents/market-orders/:orderId/cancel). Null for
+  // another website's order or without an order.
+  orderId: z.uuid().nullable(),
+  // failed or cancelled: what the newest order of this website charged. Null when
+  // unknown, so the UI says "Nothing was charged" only at a real 0.
+  chargedCents: z.int().nonnegative().nullable(),
+  // failed or cancelled: the price of the same fetch again, 0 when free. Null
+  // without the right to buy or when it cannot be fetched again.
+  retryCents: z.int().nonnegative().nullable(),
+  // True while the newest order of this website has not gone to the supplier and
+  // this person may stop it.
+  canCancel: z.boolean().optional(),
 })
 export type ModuleStatus = z.infer<typeof ModuleStatus>
 // Surfaces that read the domain profile. A surface shows its full view only after
@@ -454,6 +499,8 @@ export const DomainStatus = z.strictObject({
   domain: WebsiteDomain,
   group: ProfileGroup,
   canBuy: z.boolean(),
+  // Why the person cannot buy: no data provider or no right to buy. Null otherwise.
+  blocked: Blocked.nullable(),
   opened: SurfacesOpened,
   // Saved copies another fetch already brought in: fresh modules count with the
   // price a purchase would have cost now. Null cents without the right to buy.

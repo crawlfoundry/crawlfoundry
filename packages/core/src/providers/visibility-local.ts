@@ -68,14 +68,16 @@ export function localVisibility(input: LocalVisibility) {
       }),
     })
     try {
-      if (Buffer.byteLength(raw) > 256 * 1024 || raw.includes('\uFFFD')) throw new Error()
+      if (Buffer.byteLength(raw) > 256 * 1024 || raw.includes('\uFFFD'))
+        throw new Error('Unreadable model answer')
       const answer = reply.parse(JSON.parse(raw))
       const { content, annotations } = answer.choices[0].message
-      if (answer.model !== offer.model) throw new Error()
+      if (answer.model !== offer.model) throw new Error('Unexpected model')
       // Only top-level retrieval evidence and structured citation annotations
       // count. A URL in the generated prose is just part of the untrusted text.
       const citations = (annotations ?? []).map(({ url_citation: c }) => {
-        if (c.start_index >= c.end_index || c.end_index > content.length) throw new Error()
+        if (c.start_index >= c.end_index || c.end_index > content.length)
+          throw new Error('Invalid citation range')
         return c.url
       })
       return { response: content, citations, sources: answer.sources ?? [] }

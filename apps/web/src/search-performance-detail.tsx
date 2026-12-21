@@ -2,7 +2,7 @@ import { searchSummary, type SearchRowItem } from '@crawlfoundry/contracts/analy
 import { Phrase } from '@crawlfoundry/contracts/keywords'
 import { publicInspectionPage } from '@crawlfoundry/contracts/google'
 import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
-import { Badge, Button, Dialog, Icon, Loading } from '@crawlfoundry/ui'
+import { Button, Dialog, Icon, Loading } from '@crawlfoundry/ui'
 import { searchMetrics } from './analytics-data.ts'
 import { metrics, range } from './analytics-labels.ts'
 import { usePage } from './context.ts'
@@ -118,20 +118,11 @@ function RelatedRows({
   }
   if (!pin) return null
   if (serverMode) {
-    if (query.isError)
-      return (
-        <LoadProblem
-          error={query.error}
-          retry={() => {
-            query.refetch().catch(() => undefined)
-          }}
-        />
-      )
+    if (query.isError) return <LoadProblem query={query} />
     if (!query.data) return <Loading label={t('loading')} />
     const items = query.data.items.map(toSearchRow)
     const total = query.data.total
-    const missingPairs =
-      query.data.unavailable || !query.data.availableDimensions.includes('queryPage')
+    const missingPairs = query.data.unavailable || !query.data.availableDimensions.includes('queryPage')
     return (
       <section className="gp-related">
         <div className="feature-row split">
@@ -206,7 +197,6 @@ export function SearchDetail({
   source,
   saved,
   canRefresh,
-  sample,
   serverMode = false,
   historyKey,
   row,
@@ -216,7 +206,6 @@ export function SearchDetail({
   close,
 }: {
   data: GoogleReport
-  sample: boolean
   serverMode?: boolean
   historyKey?: string | undefined
   source: Connection | undefined
@@ -230,10 +219,8 @@ export function SearchDetail({
 }) {
   const { t, locale, site, openSite, setFilterText } = usePage()
   const draft = useInspectionDraft()
-  const phrase =
-    !sample && site.modules?.includes('keywords') ? Phrase.safeParse(row.query).data : undefined
+  const phrase = site.modules?.includes('keywords') ? Phrase.safeParse(row.query).data : undefined
   const page =
-    !sample &&
     site.modules?.includes('googleSearch') &&
     source?.provider === 'gsc' &&
     source.fetchedAt &&
@@ -244,44 +231,10 @@ export function SearchDetail({
       : null
   const inspect = canRefresh && site.indicators?.search?.management?.permitted && page
   const prior = comparison(data)
-  const selection = sample ? undefined : searchSelection(data, source, row, saved)
-  return (
-    <Dialog
-      dismissible
-      title={row.query && row.page ? t('msQueryPage') : field}
-      closeLabel={t('close')}
-      close={close}
-    >
-      <div className="stack gp-detail">
-        {sample && <Badge tone="blue">{t('msExampleSite')}</Badge>}
-        <div className="stack compact">
-          <strong>
-            <bdi>{row.query ?? row.name}</bdi>
-          </strong>
-          {row.query && row.page && <bdi>{row.page}</bdi>}
-          <div className="sub">
-            {t('msCurrent')} · {range(t, locale, measuredWindow(data.current))}
-          </div>
-          {prior && (
-            <div className="sub">
-              {t('msPrevious')} · {range(t, locale, prior.period)}
-            </div>
-          )}
-        </div>
-        <dl className="facts monitor-detail">
-          {searchMetrics.flatMap((metric) => [
-            <dt key={metric}>{t(metrics[metric])}</dt>,
-            <dd key={metric + '-value'}>
-              <strong>{searchValue(metric, row[metric], locale)}</strong>
-              <Difference metric={metric} now={row[metric]} previous={row.prior?.[metric]} />
-              <small className="sub">
-                {row.prior?.[metric] == null
-                  ? t('msNoComparison')
-                  : t('msPrevious') + ' · ' + searchValue(metric, row.prior[metric], locale)}
-              </small>
-            </dd>,
-          ])}
-        </dl>
+  const selection = searchSelection(data, source, row, saved)
+  function rowActions() {
+    return (
+      <>
         {page && selection && selection.group !== 'query' && source && !source.failure && (
           <CreateSearchWork
             report={data}
@@ -315,6 +268,47 @@ export function SearchDetail({
             )}
           </div>
         )}
+      </>
+    )
+  }
+
+  return (
+    <Dialog
+      dismissible
+      title={row.query && row.page ? t('msQueryPage') : field}
+      closeLabel={t('close')}
+      close={close}
+    >
+      <div className="stack gp-detail">
+        <div className="stack compact">
+          <strong>
+            <bdi>{row.query ?? row.name}</bdi>
+          </strong>
+          {row.query && row.page && <bdi>{row.page}</bdi>}
+          <div className="sub">
+            {t('msCurrent')} · {range(t, locale, measuredWindow(data.current))}
+          </div>
+          {prior && (
+            <div className="sub">
+              {t('msPrevious')} · {range(t, locale, prior.period)}
+            </div>
+          )}
+        </div>
+        <dl className="facts monitor-detail">
+          {searchMetrics.flatMap((metric) => [
+            <dt key={metric}>{t(metrics[metric])}</dt>,
+            <dd key={metric + '-value'}>
+              <strong>{searchValue(metric, row[metric], locale)}</strong>
+              <Difference metric={metric} now={row[metric]} previous={row.prior?.[metric]} />
+              <small className="sub">
+                {row.prior?.[metric] == null
+                  ? t('msNoComparison')
+                  : t('msPrevious') + ' · ' + searchValue(metric, row.prior[metric], locale)}
+              </small>
+            </dd>,
+          ])}
+        </dl>
+        {rowActions()}
         {selection && source && (
           <section className="gp-history stack compact">
             <MeasurementHistory
@@ -325,17 +319,15 @@ export function SearchDetail({
             />
           </section>
         )}
-        {!sample && (
-          <RelatedRows
-            data={data}
-            row={row}
-            saved={saved}
-            historyKey={historyKey}
-            serverMode={serverMode}
-            open={open}
-          />
-        )}
-        {!sample && (row.query || row.page) && (
+        <RelatedRows
+          data={data}
+          row={row}
+          saved={saved}
+          historyKey={historyKey}
+          serverMode={serverMode}
+          open={open}
+        />
+        {(row.query || row.page) && (
           <>
             {(row.overlap || matchesFocus(row, 'overlap', overlap)) && (
               <p className="sub">{t('gpOverlapHint')}</p>

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -13,6 +14,13 @@ const list = (values: readonly string[]) =>
     sql`,`,
   )}]::text[]`
 const number = z.coerce.number()
+
+export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
+  const result = await tx.execute(
+    sql`SELECT data.market_export(${s.site},${JSON.stringify(query)}::jsonb) AS allowed`,
+  )
+  return { allowed: result.rows[0]?.allowed === true }
+}
 
 const Figure = z.object({
   metric: z.string(),
@@ -201,6 +209,10 @@ const Order = z.object({
   sent_at: number.nullable(),
   settled_at: number.nullable(),
   own: z.boolean(),
+  // Own website only (paid_cancel.sql).
+  id: z.uuid().nullable(),
+  charged: z.int().nonnegative().nullable(),
+  price: z.int().nonnegative().nullable(),
 })
 export type Order = z.infer<typeof Order>
 // The newest accepted order per module, market and rival of a domain from every

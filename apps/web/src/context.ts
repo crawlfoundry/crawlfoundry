@@ -63,7 +63,6 @@ export const searchSchema = z.object({
     ])
     .optional()
     .catch(undefined),
-  linkSample: z.literal('alpenrad').optional().catch(undefined),
   // Backlinks: one list of the situation, its sort column, text search, page size
   // and an earlier day to read the situation as of (ADR 0010).
   blDomain: z.string().max(253).optional().catch(undefined),
@@ -123,7 +122,6 @@ export const searchSchema = z.object({
     .enum(['overview', 'findings', 'content', 'links', 'performance', 'structure', 'history'])
     .optional()
     .catch(undefined),
-  auditExample: z.string().max(40).optional().catch('invalid'),
   // Rule set 13. The Site Audit's desktop view. Absent means mobile (ADR 0010).
   // Rankings read it the other way round: absent means desktop.
   device: z.enum(['desktop', 'mobile']).optional().catch(undefined),
@@ -204,7 +202,7 @@ export const searchSchema = z.object({
   term: z.string().optional().catch('invalid'),
   rivals: z.string().max(1280).optional().catch(undefined),
   origin: z.enum(['research', 'tracking', 'database']).optional().catch(undefined),
-  action: z.enum(['plan', 'wirkung', 'laeufe', 'agenten']).optional().catch(undefined),
+  action: z.enum(['plan', 'wirkung', 'laeufe', 'agenten', 'einrichtung']).optional().catch(undefined),
   kwPreset: z.enum(['standard', 'potenzial', 'ranking']).optional().catch(undefined),
   kwFilter: z
     .enum(['tracked', 'untracked', 'missing', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
@@ -351,7 +349,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kbView: SavedViewName.optional().catch(undefined),
-  tool: z.enum(['keywords', 'prompts', 'links', 'check']).optional().catch(undefined),
+  tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
 })
 export type Search = z.infer<typeof searchSchema>
@@ -391,6 +389,7 @@ export const routes = [
   '/domains',
   '/ki/prompts',
   '/ki/explorer',
+  '/ki/checker',
   '/ki/tracking',
   '/tools',
   '/einstellungen',
@@ -430,7 +429,8 @@ export const pageTitles = {
   '/domains': 'competition',
   '/ki/prompts': 'aiPrompts',
   '/ki/explorer': 'aiExplorer',
-  '/ki/tracking': 'aiTracking',
+  '/ki/checker': 'aiCheck',
+  '/ki/tracking': 'visibility',
   '/tools': 'tools',
 } as const satisfies Record<Route, Label>
 export const optionalPages: Partial<Record<Route, Feature>> = {
@@ -447,6 +447,7 @@ export const optionalPages: Partial<Record<Route, Feature>> = {
   '/domains': 'competition',
   '/ki/prompts': 'visibility',
   '/ki/explorer': 'visibility',
+  '/ki/checker': 'visibility',
   '/ki/tracking': 'visibility',
 }
 export type Go = (path: Route, search?: Search, replace?: boolean) => void
@@ -469,7 +470,8 @@ export type Page = Shell & {
   feed: Feed
   generation: number
   connected: boolean
-  sample: boolean
+  // A demo instance: sign-in picks a demo role instead of a password.
+  demo: boolean
   openSite: (site: WorkspaceOverview, path?: Route, query?: Search) => void
   // The readable address of a view for real links (paths.ts). Use it for href,
   // copy and new-tab targets. go and openSite remain the way to navigate.

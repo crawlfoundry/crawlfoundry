@@ -29,7 +29,7 @@ async function certificateKey() {
     tls.destroy()
   }
 }
-export async function openTabs(email: string, password: string, source: string) {
+export async function openTabs(email: string, password: string, source: string, previous = '0.0.0') {
   const cert = await certificateKey()
   const req = createRequire(import.meta.url)
   const pw = req.resolve('playwright/package.json')
@@ -104,10 +104,17 @@ export async function openTabs(email: string, password: string, source: string) 
     }
   }
   try {
-    child.stdin.write(cert + '\n' + email + '\n' + password + '\n')
+    child.stdin.write(cert + '\n' + email + '\n' + password + '\n' + previous + '\n')
     await waitFor('OPEN')
     return {
       async upgrade(version: string) {
+        if (previous !== '0.0.0') {
+          child.stdin.end(version + '\n')
+          await waitFor('RELOADED')
+          await done
+          assert.equal(child.exitCode, 0)
+          return
+        }
         child.stdin.write(version + '\n')
         await waitFor('RETAINED')
         // Simulate an explicit revocation in this fixture only. The other

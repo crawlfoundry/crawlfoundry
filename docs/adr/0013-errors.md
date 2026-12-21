@@ -1,0 +1,65 @@
+# Errors and failure reasons · Fehler und Fehlergründe
+
+Status: Accepted
+
+## English
+
+### Context
+
+Crawl Foundry refuses requests with a small closed set of codes, thrown as `Fault` in core and answered by `problem` in `apps/server/src/transport.ts`. Expected business outcomes, such as a supplier refusal or a short balance, are returned as discriminated results or stored as a reason with a SQL check. No free text crosses the boundary. Five gaps remained. The request ID was generated without logging the cause, was never shown and never reached a problem report. Retry rules existed only as lists in the web client, and API and MCP clients got no retry hint or `Retry-After`. `conflict` and `limit_reached` each carried several meanings. Reasons for failed runs used six names for the same fact (`busy`, `unavailable`, `provider`, `rate_limited`, `quota`, `limit`) and were copied between Zod, SQL and the worker. Logs were fixed sentences without error class, request or job.
+
+The previous product had 141 codes in 20 families, a second public support code per error (`CTX-INF-015`), display modes decided on the server, English messages in the catalog and 495 lines of regular expressions that cleaned free-text messages. The class code rarely helped support. The logs found the cause.
+
+### Decision
+
+1. **Two kinds of failure.** A refusal ends the request and rolls back its transaction: core throws `Fault(code)`. An expected outcome of a run or purchase is a value: a discriminated result or a stored reason. Invariants stay `throw new Error` with a constant message and become `internal_error`. There is no general result type in core, because a thrown `Fault` is what rolls a transaction back.
+
+2. **One catalog.** [`packages/contracts/src/errors.ts`](../../packages/contracts/src/errors.ts) defines every `ErrorCode` with HTTP status, retry rule (`no`, `now`, `later`, `reload`), a fixed English title and a default `retryAfter` for `later`, checked with `satisfies Record<ErrorCode, …>`. Codes are English `snake_case`, name the kind of remedy and are never renamed or reused. A new code needs a different reaction by the caller. Details go into typed fields, never into text. There is no separate support code. Before the first public release `limit_reached` moved to 409 with retry `no` for a full capacity, `rate_limited` (429 with `Retry-After`) took the cases of a short-term pace, and `duplicate` (409) separates taken names from stale state. Since then the catalog only grows.
+
+3. **One answer shape.** HTTP refusals use RFC 9457 problem details with `type` (`https://crawlfoundry.com/docs/errors#<code>`, also for self-hosted installations), `title`, `status`, the machine field `error`, `requestId`, `retry`, optional `retryAfter` and, for `invalid_request` only, `fields` with paths and issue codes but no values. Clients that send `Accept: application/problem+json` receive that media type. Every response carries `X-Request-Id`. The server always creates this ID itself. MCP tools answer a `Fault` through `toolFailure` with `isError: true`, the same fields in `structuredContent` and one short line for the model. MCP protocol errors stay JSON-RPC errors and carry the ID as a header.
+
+4. **Reasons have families.** Each reason enum stays with its area and is derived with `reasonEnum` from a family map beside it: `transient`, `operator`, `user`, `site` or `internal`. [`packages/contracts/src/reasons.ts`](../../packages/contracts/src/reasons.ts) lists every map for workers, notices and the database test. The family decides retries in the worker, the audience and action in the interface and the advice to agents. Each supplier maps its raw status codes in exactly one function onto its area's reasons. Customer texts never name the supplier. A reason of the family `operator` writes an activity entry and at most one e-mail per day and reason to the operator.
+
+5. **Workers retry or record, never both.** `workJobs` in [`apps/worker/src/job.ts`](../../apps/worker/src/job.ts) sets the log context of each job and logs a defect with its frames or a planned `RetryLater` without them. Transient errors are thrown back to pg-boss. Every other known reason is stored and the job ends. After the last attempt a reason is always stored. A retry never repeats a purchase before the receipt was reconciled by operation ID ([keyword orders](0002-keyword-orders.md)).
+
+6. **Failures stay in the frame.** A failed load or first fetch shows its reason, the next action and a short reference inside the content frame, using the shared empty state for first fetches. The reference is always visible and copyable. `failureView` in `apps/web/src/failure-view.ts` turns family and amounts into the action. "Nothing was charged" and "Retry · free" appear only when the server reports `chargedCents` and `retryCents` of zero. Operator reasons show the remedy to operators and a neutral sentence to everyone else. "Report a problem" attaches the last three error codes and request IDs of the session and the installation version.
+
+7. **Logs use an allowlist.** One JSON line per event on stderr through [`packages/core/src/log.ts`](../../packages/core/src/log.ts). Fields are IDs, codes and numbers, each checked against its shape. The event name is a literal. From an error only its name, code, SQLSTATE or system error code, the cause chain and stack frames without the message are written, because messages of database and network errors may contain input, addresses or credentials. Outside production `CF_LOG_DETAIL=1` adds messages. No error-tracking service is required. A hosted installation may attach a log collector later.
+
+### Consequences
+
+- A user can quote a reference, and the operator finds the request, job and stack in the logs without a debugger.
+- API, MCP and the web client follow the same retry rule.
+- The SQLSTATE 23514 of check constraints no longer means "forbidden". Access guards in SQL raise CF403 (forbidden) and limit backstops CF409 (limit_reached). Real check violations become logged internal errors.
+- A database test keeps SQL check lists equal to the Zod enums. Lint rules keep raw errors, console output and hand-built tool errors out of boundaries. The rules hold without exceptions. The database package reports through a log hook that the server and worker connect to `packages/core/src/log.ts`.
+
+## Deutsch
+
+### Ausgangslage
+
+Crawl Foundry lehnt Anfragen mit einem kleinen, geschlossenen Satz an Codes ab. Der Kern wirft dafür `Fault`, die Antwort entsteht in `problem` in `apps/server/src/transport.ts`. Erwartbare Geschäftsausgänge wie eine Ablehnung des Datenanbieters oder ein zu geringes Guthaben sind Ergebnisse oder gespeicherte Gründe mit SQL-Prüfung. Kein Freitext verlässt den Server. Fünf Lücken blieben. Die Anfrage-ID entstand, ohne dass die Ursache geloggt wurde, sie wurde nie angezeigt und erreichte keinen Problembericht. Regeln zum Wiederholen gab es nur als Listen im Web-Client. API- und MCP-Clients bekamen weder Hinweis noch `Retry-After`. `conflict` und `limit_reached` trugen jeweils mehrere Bedeutungen. Gründe für gescheiterte Läufe nannten denselben Sachverhalt auf sechs Arten (`busy`, `unavailable`, `provider`, `rate_limited`, `quota`, `limit`) und wurden zwischen Zod, SQL und Worker kopiert. Logs waren feste Sätze ohne Fehlerklasse, Anfrage oder Job.
+
+Das Altprodukt hatte 141 Codes in 20 Familien, je Fehler einen zweiten öffentlichen Support-Code (`CTX-INF-015`), Anzeigearten aus dem Server, englische Texte im Katalog und 495 Zeilen regulärer Ausdrücke zum Bereinigen von Freitext. Der Klassencode half dem Support selten. Die Ursache fanden die Logs.
+
+### Entscheidung
+
+1. **Zwei Arten von Fehlschlägen.** Eine Ablehnung beendet die Anfrage und rollt ihre Transaktion zurück: Der Kern wirft `Fault(code)`. Ein erwartbarer Ausgang eines Laufs oder Kaufs ist ein Wert: ein Ergebnis mit Unterscheidungsfeld oder ein gespeicherter Grund. Invarianten bleiben `throw new Error` mit festem Text und werden zu `internal_error`. Einen allgemeinen Ergebnistyp im Kern gibt es nicht, weil erst der geworfene `Fault` die Transaktion zurückrollt.
+
+2. **Ein Katalog.** [`packages/contracts/src/errors.ts`](../../packages/contracts/src/errors.ts) legt für jeden `ErrorCode` HTTP-Status, Wiederholregel (`no`, `now`, `later`, `reload`), einen festen englischen Titel und bei `later` ein Standard-`retryAfter` fest, geprüft mit `satisfies Record<ErrorCode, …>`. Codes sind englisches `snake_case`, benennen die Art der Abhilfe und werden nie umbenannt oder umgedeutet. Ein neuer Code braucht eine andere Reaktion des Aufrufers. Einzelheiten stehen in typisierten Feldern, nie im Text. Einen eigenen Support-Code gibt es nicht. Vor dem ersten öffentlichen Release ist `limit_reached` für eine volle Kapazität auf 409 mit Wiederholregel `no` gewechselt, `rate_limited` (429 mit `Retry-After`) hat die Fälle mit kurzem Takt übernommen, und `duplicate` (409) trennt vergebene Namen von veraltetem Stand. Seitdem wächst der Katalog nur noch.
+
+3. **Eine Antwortform.** HTTP-Ablehnungen folgen RFC 9457 mit `type` (`https://crawlfoundry.com/docs/errors#<code>`, auch bei selbst gehosteten Installationen), `title`, `status`, dem Maschinenfeld `error`, `requestId`, `retry`, optional `retryAfter` und nur bei `invalid_request` mit `fields` aus Pfaden und Prüfcodes ohne Werte. Clients mit `Accept: application/problem+json` erhalten diesen Medientyp. Jede Antwort trägt `X-Request-Id`. Die ID erzeugt immer der Server. MCP-Werkzeuge beantworten einen `Fault` über `toolFailure` mit `isError: true`, denselben Feldern in `structuredContent` und einer kurzen Zeile für das Modell. MCP-Protokollfehler bleiben JSON-RPC-Fehler und tragen die ID im Kopf.
+
+4. **Gründe haben Familien.** Jedes Grund-Enum bleibt in seinem Bereich und wird mit `reasonEnum` aus einer Zuordnung daneben abgeleitet: `transient`, `operator`, `user`, `site` oder `internal`. [`packages/contracts/src/reasons.ts`](../../packages/contracts/src/reasons.ts) führt alle Zuordnungen für Worker, Hinweise und den Datenbanktest. Die Familie entscheidet über Wiederholungen im Worker, über Zielgruppe und Aktion in der Oberfläche und über den Hinweis an Agenten. Jeder Anbieter bildet seine Rohcodes in genau einer Funktion auf die Gründe seines Bereichs ab. Kundentexte nennen den Anbieter nie. Ein Grund der Familie `operator` erzeugt einen Eintrag in der Aktivität und höchstens eine Mail je Tag und Grund an den Betreiber.
+
+5. **Worker wiederholen oder speichern, nie beides.** `workJobs` in [`apps/worker/src/job.ts`](../../apps/worker/src/job.ts) setzt den Log-Kontext je Job und loggt einen Defekt mit Frames oder ein geplantes `RetryLater` ohne. Vorübergehende Fehler gehen an pg-boss zurück. Jeder andere bekannte Grund wird gespeichert und der Job endet. Nach dem letzten Versuch wird immer ein Grund gespeichert. Eine Wiederholung kauft nie erneut, bevor der Beleg über die Operations-ID abgeglichen ist ([Keyword-Aufträge](0002-keyword-orders.md#deutsch)).
+
+6. **Fehler bleiben im Rahmen.** Ein gescheitertes Laden oder ein gescheiterter erster Abruf zeigt Grund, nächste Aktion und eine kurze Referenz im Rahmen des Inhalts, beim ersten Abruf im gemeinsamen Leerzustand. Die Referenz ist immer sichtbar und kopierbar. `failureView` in `apps/web/src/failure-view.ts` leitet aus Familie und Beträgen die Aktion ab. „Es wurde nichts berechnet“ und „Erneut versuchen · kostenlos“ erscheinen nur, wenn der Server `chargedCents` und `retryCents` mit null meldet. Betreibergründe zeigen Betreibern die Abhilfe und allen anderen einen neutralen Satz. „Problem melden“ hängt die letzten drei Fehlercodes und Anfrage-IDs der Sitzung sowie die Version der Installation an.
+
+7. **Logs mit Positivliste.** Eine JSON-Zeile je Ereignis auf stderr über [`packages/core/src/log.ts`](../../packages/core/src/log.ts). Felder sind IDs, Codes und Zahlen, jeweils gegen ihre Form geprüft. Der Ereignisname ist ein fester Text. Von einem Fehler werden nur Name, Code, SQLSTATE oder Systemfehlercode, die Ursachenkette und Stack-Frames ohne Meldung geschrieben, weil Meldungen von Datenbank- und Netzfehlern Eingaben, Adressen oder Zugangsdaten enthalten können. Außerhalb der Produktion fügt `CF_LOG_DETAIL=1` die Meldungen hinzu. Ein Dienst zur Fehlerverfolgung ist nicht nötig. Eine gehostete Installation kann später einen Log-Sammler anschließen.
+
+### Folgen
+
+- Nutzer können eine Referenz nennen, und der Betreiber findet Anfrage, Job und Stack im Log ohne Debugger.
+- API, MCP und Web-Client folgen derselben Wiederholregel.
+- Der SQLSTATE 23514 von Prüfregeln bedeutet nicht mehr „verboten“. Zugriffswächter in SQL melden CF403 (forbidden), Grenz-Rückfallprüfungen CF409 (limit_reached). Echte Prüfverletzungen werden zu geloggten internen Fehlern.
+- Ein Datenbanktest hält SQL-Prüflisten und Zod-Enums gleich. Lint-Regeln halten rohe Fehler, Konsolenausgaben und selbst gebaute Werkzeugfehler von den Grenzen fern. Die Regeln gelten ohne Ausnahmen. Das Datenbankpaket meldet über einen Log-Haken, den Server und Worker mit `packages/core/src/log.ts` verbinden.

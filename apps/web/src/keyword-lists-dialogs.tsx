@@ -138,6 +138,66 @@ export function ListDialog({
         </div>
       </Dialog>
     )
+  function renderPreview() {
+    return (
+      mode === 'smart' && (
+        <aside className="kld-preview" aria-live="polite">
+          <header>
+            <span className={'kr-icon look-' + color}>
+              <Icon name={icon} />
+            </span>
+            <span>
+              <b>{name.trim() || t('klSmartList')}</b>
+              <span className="sub">{t('klSmartHint')}</span>
+            </span>
+            <strong>{data ? n(data.count) : '–'}</strong>
+          </header>
+          <dl className="kld-figures">
+            <div>
+              <dt>{t('klVolume')}</dt>
+              <dd>{data?.figures.withVolume ? compact(data.figures.volume, locale) : '–'}</dd>
+            </div>
+            <div>
+              <dt>{t('klAvgDifficulty')}</dt>
+              <dd>{data?.figures.difficulty == null ? '–' : n(Math.round(data.figures.difficulty))}</dd>
+            </div>
+            <div>
+              <dt>{t('klTopTen')}</dt>
+              <dd>{data ? n(data.figures.topTen) : '–'}</dd>
+            </div>
+          </dl>
+          {data && data.count > 0 && (
+            <p className="sub">
+              {t('klCoverage', { count: n(data.figures.withVolume), total: n(data.count) })}
+            </p>
+          )}
+          <h4 className="sub">{t('klFirstMatches')}</h4>
+          {!compiled ? (
+            <p className="sub">{t('klRuleSmartEmpty')}</p>
+          ) : data && data.items.length === 0 ? (
+            <p className="sub">{t('klNoMatches')}</p>
+          ) : (
+            <div className="kld-matches">
+              <Table caption={t('klFirstMatches')}>
+                <tbody>
+                  {(data?.items ?? []).map((item) => (
+                    <tr key={item.id}>
+                      <th scope="row">{item.phrase}</th>
+                      <td className="num">{item.volume == null ? '–' : n(item.volume)}</td>
+                      <td>
+                        <DifficultyBar value={item.difficulty} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+          )}
+        </aside>
+      )
+    )
+  }
+
   return (
     <Dialog
       title={t(list ? 'klListEdit' : 'klCreateList')}
@@ -200,63 +260,7 @@ export function ListDialog({
             <RuleBuilder value={rules} change={setRules} tags={tags} disabled={command.pending} />
           )}
         </div>
-        {mode === 'smart' && (
-          <aside className="kld-preview" aria-live="polite">
-            <header>
-              <span className={'kr-icon look-' + color}>
-                <Icon name={icon} />
-              </span>
-              <span>
-                <b>{name.trim() || t('klSmartList')}</b>
-                <span className="sub">{t('klSmartHint')}</span>
-              </span>
-              <strong>{data ? n(data.count) : '–'}</strong>
-            </header>
-            <dl className="kld-figures">
-              <div>
-                <dt>{t('klVolume')}</dt>
-                <dd>{data?.figures.withVolume ? compact(data.figures.volume, locale) : '–'}</dd>
-              </div>
-              <div>
-                <dt>{t('klAvgDifficulty')}</dt>
-                <dd>
-                  {data?.figures.difficulty == null ? '–' : n(Math.round(data.figures.difficulty))}
-                </dd>
-              </div>
-              <div>
-                <dt>{t('klTopTen')}</dt>
-                <dd>{data ? n(data.figures.topTen) : '–'}</dd>
-              </div>
-            </dl>
-            {data && data.count > 0 && (
-              <p className="sub">
-                {t('klCoverage', { count: n(data.figures.withVolume), total: n(data.count) })}
-              </p>
-            )}
-            <h4 className="sub">{t('klFirstMatches')}</h4>
-            {!compiled ? (
-              <p className="sub">{t('klRuleSmartEmpty')}</p>
-            ) : data && data.items.length === 0 ? (
-              <p className="sub">{t('klNoMatches')}</p>
-            ) : (
-              <div className="kld-matches">
-                <Table caption={t('klFirstMatches')}>
-                  <tbody>
-                    {(data?.items ?? []).map((item) => (
-                      <tr key={item.id}>
-                        <th scope="row">{item.phrase}</th>
-                        <td className="num">{item.volume == null ? '–' : n(item.volume)}</td>
-                        <td>
-                          <DifficultyBar value={item.difficulty} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </div>
-            )}
-          </aside>
-        )}
+        {renderPreview()}
         {command.problem}
         <div className="kld-foot actions end">
           {list && (

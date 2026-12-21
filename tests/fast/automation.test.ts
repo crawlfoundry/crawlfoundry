@@ -13,6 +13,8 @@ import {
 import {
   buildCalendarData,
   computeNextRunAt,
+  monthWindowMs,
+  occurrencesInRange,
   upcomingRuns,
   zonedParts,
 } from '@crawlfoundry/core/automation-schedule'
@@ -176,6 +178,30 @@ await test('next run computation handles DST spring-forward, fall-back, and mont
   assert.equal(`${pNy.year}-${pNy.month}-${pNy.day} ${pNy.hour}:${pNy.minute}`, '2026-1-2 8:30')
 })
 
+await test('calendar months include the last millisecond and assign midnight only to the next month', () => {
+  for (const [timezone, startMs, endMs, days] of [
+    ['Europe/Berlin', Date.UTC(2026, 1, 28, 23), Date.UTC(2026, 2, 31, 22), 31],
+    ['America/New_York', Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 11, 1, 5), 30],
+    ['UTC', Date.UTC(2026, 11, 1), Date.UTC(2027, 0, 1), 31],
+  ] as const) {
+    const month = monthWindowMs(endMs - 1, timezone)
+    assert.equal(month.startMs, startMs)
+    assert.equal(month.endMs, endMs)
+    assert.equal(monthWindowMs(endMs, timezone).startMs, endMs)
+    const rhythm = ScheduleRhythm.parse({
+      frequency: 'daily',
+      timeOfDay: '00:00',
+      timezone,
+      startDate: '2026-01-01',
+    })
+    const slots = occurrencesInRange(rhythm, startMs, endMs)
+    assert.equal(slots[0], startMs)
+    assert.equal(slots.length, days)
+    assert.deepEqual(occurrencesInRange(rhythm, endMs, endMs), [])
+    assert.deepEqual(occurrencesInRange(rhythm, endMs, endMs + 1), [endMs])
+  }
+})
+
 await test('4-week calendar aggregation computes day totals, ISO weeks, website grouping, and filters', () => {
   const s1Id = randomUUID()
   const s2Id = randomUUID()
@@ -285,6 +311,15 @@ await test('4-week calendar aggregation computes day totals, ISO weeks, website 
   }
   assert.equal(calAll.summary.totalMonthCostCents, 5000)
   assert.equal(calAll.byWebsite.length, 2)
+  // The current month includes both March 30 and 31, outside the four-week grid.
+  assert.equal(calAll.byWebsite.find((site) => site.workspaceId === ws1)?.monthCostCents, 22 * 250)
+  const monthEnd = buildCalendarData({
+    schedules: [baseSched({ monthSpentCents: 600 as Cents })],
+    runs: [],
+    startDate: '2026-04-04',
+    nowMs: Date.UTC(2026, 2, 30, 9),
+  })
+  assert.equal(monthEnd.byWebsite[0]?.monthCostCents, 600 + 250)
 
   // Filtered by site ws2 + tool 'audit'
   const calFiltered = buildCalendarData({

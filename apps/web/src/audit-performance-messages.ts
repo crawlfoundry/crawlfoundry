@@ -9,10 +9,6 @@ export const auditPerformanceMessages = {
     'Die erste Verzeichnisebene bestimmt die Gruppe. Beispielsweise gehören /blog/news und /blog/tipps zu /blog/. Das Template ist unbekannt. Jede URL zählt einmal mit ihrem eigenen P75.',
     'The first directory determines the group. For example, /blog/news and /blog/tips belong to /blog/. Page templates are unknown. Each URL counts once with its own P75.',
   ],
-  apPatterns: [
-    'URL-Muster fassen Pfade mit gleicher Tiefe und gleichen festen Verzeichnissen zusammen. Jahre, Nummern und IDs werden zu Platzhaltern, ebenso der letzte Abschnitt tieferer Pfade. So teilen sich /blog/2024/rueckblick und /blog/2023/tipps ein Muster, /blog/tipps hat ein eigenes. Das Muster stammt nur aus der URL und ist keine Zuordnung zum Template im CMS. Jede URL zählt einmal mit ihrem eigenen P75.',
-    'URL patterns combine paths with the same depth and the same fixed directories. Years, numbers and IDs become placeholders, as does the last segment of deeper paths. For example, /blog/2024/review and /blog/2023/tips share a pattern, while /blog/tips has its own. The pattern comes from the URL only and does not identify a CMS template. Each URL counts once with its own P75.',
-  ],
   apGroupBy: ['Gruppieren nach', 'Group by'],
   apByDirectory: ['Verzeichnis', 'Directory'],
   apByPattern: ['URL-Muster', 'URL pattern'],

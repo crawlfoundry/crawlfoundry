@@ -13,10 +13,11 @@ import { Instance } from './instance.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { TransferPanel } from './site-transfer.tsx'
 import { slugApi } from './address-book.ts'
+import { pendingView } from './paths.ts'
 import { SlugPanel } from './slug-dialog.tsx'
 
 export function CreateGroup() {
-  const { t, data, feed, go, path } = useSessionPage()
+  const { t, data, feed, path } = useSessionPage()
   const [name, setName] = useState('')
   const [domain, setDomain] = useState('')
   const [busy, setBusy] = useState(false)
@@ -27,7 +28,9 @@ export function CreateGroup() {
     setBusy(true)
     try {
       const result = await directoryApi.create(data.identity.session, input.data.name, input.data.domain)
-      go('/org', { org: result.organizationId })
+      // The new organization gets its address from the next session data, so the
+      // view waits in the address module until that has loaded (paths.ts).
+      pendingView.set('/org', { org: result.organizationId })
       feed.restart()
     } catch (e) {
       setError(errorLabel(e))

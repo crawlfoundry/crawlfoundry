@@ -75,7 +75,8 @@ async function main() {
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
 }
+// The isolated fetch process answers its operator in one fixed sentence without a cause.
 main().catch(() => {
-  console.error('Fetch socket or isolation policy could not start')
+  process.stderr.write('Fetch socket or isolation policy could not start\n')
   process.exit(1)
 })

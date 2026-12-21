@@ -1,7 +1,18 @@
 import type { input } from 'zod'
+import { Cents } from '@crawlfoundry/contracts/access'
 import type { Budget, BudgetUsage } from '@crawlfoundry/contracts/order-money'
 import { usePage } from './context.ts'
 import type { Locale } from './messages.ts'
+
+// Schedule caps are integer cents. Never round a person's maximum up or accept exponents.
+export function parseEurCents(text: string, maximum: number): Cents | null {
+  const amount = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(text.trim())
+  if (!amount) return null
+  const digits = amount[1] + (amount[2] ?? '').padEnd(2, '0')
+  if (digits.length > String(maximum).length) return null
+  const cents = Number(digits)
+  return cents <= maximum ? Cents.parse(cents) : null
+}
 
 export function euro(cents: number, locale: Locale) {
   // Format the two cent digits without a lossy floating point division.

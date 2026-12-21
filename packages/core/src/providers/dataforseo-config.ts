@@ -152,15 +152,7 @@ export function keywordRates(config: MarketSupplier): RateCard | undefined {
   if (!settings?.keywords) return undefined
   if (!validNative(config)) throw new Error('Invalid direct profile')
   const { organizationId, workspaceId, customerId, grantId } = config
-  // RateCard uses UUIDs. RFC 9562 v8 stores the truncated private profile hash.
-  const hash = accountScope(config)
-  const accountId = [
-    hash.slice(0, 8),
-    hash.slice(8, 12),
-    '8' + hash.slice(13, 16),
-    'a' + hash.slice(17, 20),
-    hash.slice(20, 32),
-  ].join('-')
+  const accountId = tariffAccountId(accountScope(config))
   return RateCard.parse({
     accountId,
     direct: { organizationId, workspaceId, customerId, grantId },
@@ -173,13 +165,22 @@ export function keywordRates(config: MarketSupplier): RateCard | undefined {
     metricsBase: products.metrics.baseUsd,
     metricsEach: products.metrics.rowUsd,
     serp10: products.serp.baseUsd,
+    // Reserve the full price of all ten pages. Only a receipt can establish a discount.
     serp100: purchaseCost({
       currency: 'USD',
       eurPerUnit: '1',
-      lines: [
-        { id: 'page', quantity: 1, unitPrice: products.serp.baseUsd },
-        { id: 'next', quantity: 9, unitPrice: products.serp.nextPageUsd },
-      ],
+      lines: [{ id: 'page', quantity: 10, unitPrice: products.serp.baseUsd }],
     }).total,
   })
+}
+
+export function tariffAccountId(hash: string) {
+  // RateCard uses UUIDs. RFC 9562 v8 stores the truncated private profile hash.
+  return [
+    hash.slice(0, 8),
+    hash.slice(8, 12),
+    '8' + hash.slice(13, 16),
+    'a' + hash.slice(17, 20),
+    hash.slice(20, 32),
+  ].join('-')
 }

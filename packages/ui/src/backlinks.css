@@ -16,9 +16,11 @@
 .bl-controls .select {
   min-width: 172px;
 }
-.bl-search > .sub {
-  padding-inline: 4px;
-  font-size: 0.88rem;
+.bl-controls > .bl-hint {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.86rem;
 }
 .bl-pair {
   align-items: stretch;

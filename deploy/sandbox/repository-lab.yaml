@@ -1,0 +1,77 @@
+# Optional on a dedicated Linux host, with the isolated agent overlay.
+# A reboot must never re-enable repository access without the operator.
+x-owner: &owner
+  io.crawlfoundry.repository: ${CF_EPOCH:?}
+services:
+  app:
+    labels: *owner
+    restart: 'no'
+    environment:
+      CF_GITHUB_APP: '1'
+      CF_REPOSITORY_SOCKET: '1'
+    group_add: ['10001']
+    volumes:
+      - type: bind
+        source: /run/cf-github
+        target: /run/cf-github
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/cf-repository
+        target: /run/cf-repository
+        bind:
+          create_host_path: false
+  github:
+    labels: *owner
+    image: ${CF_APP_IMAGE:?}
+    pull_policy: never
+    command: ['src/github.mjs']
+    init: true
+    user: '10001:10001'
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 32
+    mem_limit: 256m
+    environment:
+      CF_GITHUB_APP: '1'
+      CF_GITHUB_READ_ONLY: '1'
+      CF_ORIGIN: ${CF_ORIGIN:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+    secrets: [github-app]
+    networks: [github-egress]
+    volumes:
+      - type: bind
+        source: /run/cf-github
+        target: /run/cf-github
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "if(!require('node:fs').statSync('/run/cf-github/broker.sock').isSocket()) process.exit(1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+  agent:
+    labels: *owner
+    environment:
+      CF_REPOSITORY_SOCKET: '1'
+    volumes:
+      - type: bind
+        source: /run/cf-repository
+        target: /run/cf-repository
+        read_only: true
+        bind:
+          create_host_path: false
+secrets:
+  github-app: { file: ./secrets/github-app }
+networks:
+  github-egress:
+    external: true
+    name: ${CF_GITHUB_EGRESS_NETWORK:?}

@@ -24,14 +24,12 @@ export const googleMessages = {
   gcConfigure: ['Einrichten', 'Set up'],
 
   connections: ['Verbindungen', 'Connections'],
+  gcSources: ['Messwerte', 'Data sources'],
   gcConnectHint: [
     'Lege fest, woher die Messwerte für {domain} kommen.',
     'Choose the data source for {domain}.',
   ],
-  gcOrgHint: [
-    'Verwalte die Zugänge für {name}. Die Property wählst du in den Verbindungen der einzelnen Website.',
-    'Manage accounts for {name}. Choose the property in the connections of each website.',
-  ],
+  gcOrgHintShort: ['Die Property wählst du je Website.', 'Choose the property per website.'],
   gcOrganization: ['Verbindungen der Organisation', 'Organization connections'],
   gcPropertyHint: [
     'Wähle die Search-Console-Property für diese Website.',

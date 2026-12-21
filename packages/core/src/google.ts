@@ -1,12 +1,18 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
+  overlappingQueries,
+  searchComparison,
+  searchCoverage,
+  searchLoss,
+} from '@crawlfoundry/contracts/content-signals'
+import {
   SearchRowPage,
   SearchRowQuery,
   SearchRowSyncRequest,
   SearchRowSyncResult,
   searchSummary,
-  type SearchRowBand,
+  positionBand,
   type SearchRowBandCounts,
   type SearchRowDimension,
   type SearchRowItem,
@@ -136,41 +142,9 @@ function emptySearchRowPage(site: WorkspaceId, query: SearchRowQuery): SearchRow
   }
 }
 
-function bandOf(position: number | null): Exclude<SearchRowBand, 'all'> {
-  if (position === null) return 'unranked'
-  return position <= 3 ? 'top' : position <= 10 ? 'first' : position <= 20 ? 'second' : 'beyond'
-}
-
 function pctChange(now: number, prev: number) {
   if (now === prev) return 0
   return prev === 0 ? null : ((now - prev) / prev) * 100
-}
-
-function snapshotHasComparison(report: GoogleReport) {
-  const { current, previous } = report
-  if (
-    !previous ||
-    previous.period.to >= current.period.from ||
-    current.availableFrom ||
-    previous.availableFrom
-  )
-    return false
-  return (
-    Date.parse(previous.period.to) - Date.parse(previous.period.from) ===
-    Date.parse(current.period.to) - Date.parse(current.period.from)
-  )
-}
-
-function snapshotOverlap(report: GoogleReport) {
-  const first = new Map<string, string>()
-  const multiple = new Set<string>()
-  for (const row of report.queryPages ?? []) {
-    if (!row.impressions) continue
-    const seen = first.get(row.name)
-    if (seen && seen !== row.page) multiple.add(row.name)
-    else first.set(row.name, row.page)
-  }
-  return multiple
 }
 
 function paginateSnapshot(
@@ -180,8 +154,9 @@ function paginateSnapshot(
   query: SearchRowQuery,
 ): SearchRowPage {
   const dim = query.dimension
-  const hasComparison = snapshotHasComparison(report)
-  const overlap = snapshotOverlap(report)
+  const queryDimension = dim === 'query' || dim === 'queryPage'
+  const hasComparison = searchComparison(report) && searchCoverage(report, dim)
+  const overlap = overlappingQueries(report)
   const unavailableDims = new Set(report.unavailable ?? [])
   const limitedDims = new Set(report.limited ?? [])
   const rawList: readonly (SearchResult & { page?: string })[] =
@@ -196,43 +171,56 @@ function paginateSnapshot(
   const counts = zeroCounts()
   const filtered: SearchRowItem[] = []
 
-  for (const row of rawList) {
+  function label(row: SearchResult & { page?: string }) {
     const pairPage = row.page
-    const keyQuery = dim === 'query' || dim === 'queryPage' ? row.name : undefined
-    const keyPage = dim === 'page' ? row.name : pairPage
     if (dim === 'queryPage' && query.pivot) {
       const target = query.pivot.field === 'query' ? row.name : pairPage
-      if (target !== query.pivot.value) continue
+      if (target !== query.pivot.value) return undefined
     }
     const displayName =
       dim === 'queryPage' && query.pivot?.field === 'query' && pairPage ? pairPage : row.name
     if (needle) {
       const matched =
         dim === 'queryPage' && !query.pivot
-          ? row.name.toLowerCase().includes(needle) || (pairPage?.toLowerCase().includes(needle) ?? false)
+          ? row.name.toLowerCase().includes(needle) ||
+            (pairPage?.toLowerCase().includes(needle) ?? false)
           : displayName.toLowerCase().includes(needle)
-      if (!matched) continue
+      if (!matched) return undefined
     }
-    const { clicks, impressions, position } = searchSummary([row])
-    const ctr = impressions > 0 ? (100 * clicks) / impressions : null
-    const previous = hasComparison && row.previous ? row.previous : null
-    const isOverlap =
-      (dim === 'query' || dim === 'queryPage') && impressions > 0 && overlap.has(row.name)
-    if (focus === 'near' && (position === null || position < 8 || position > 20)) continue
+    return displayName
+  }
+
+  type Metrics = Pick<SearchRowItem, 'position' | 'impressions' | 'clicks' | 'ctr' | 'previous'>
+  function matchesFocus(row: Metrics, isOverlap: boolean) {
+    const { position, impressions, clicks, ctr, previous } = row
+    if (focus === 'near' && (position === null || position < 8 || position > 20)) return false
     if (
       focus === 'lowCtr' &&
       (position === null || position > 10 || impressions < 20 || ctr === null || ctr >= 1)
     )
-      continue
-    if (focus === 'growth' && (!previous || clicks <= previous.clicks)) continue
-    if (focus === 'decline' && (!previous || clicks >= previous.clicks)) continue
-    if (focus === 'overlap' && !isOverlap) continue
+      return false
+    if (focus === 'growth' && (!previous || clicks <= previous.clicks)) return false
+    if (focus === 'decline' && !searchLoss(row, previous).declining) return false
+    if (focus === 'overlap' && !isOverlap) return false
+    return true
+  }
 
-    const band = bandOf(position)
+  for (const row of rawList) {
+    const displayName = label(row)
+    if (displayName === undefined) continue
+    const pairPage = row.page
+    const keyQuery = queryDimension ? row.name : undefined
+    const keyPage = dim === 'page' ? row.name : pairPage
+    const { clicks, impressions, position } = searchSummary([row])
+    const ctr = impressions > 0 ? (100 * clicks) / impressions : null
+    const previous = hasComparison && row.previous ? row.previous : null
+    const isOverlap = queryDimension && impressions > 0 && overlap.has(row.name)
+    const metrics = { clicks, impressions, ctr, position, previous }
+    if (!matchesFocus(metrics, isOverlap)) continue
+    const band = positionBand(position)
     counts[band]++
     counts.all++
     if (bandFilter !== 'all' && bandFilter !== band) continue
-
     const positionChange =
       previous && position !== null && previous.position !== null ? previous.position - position : null
     filtered.push({
@@ -240,11 +228,7 @@ function paginateSnapshot(
       name: displayName,
       ...(keyQuery !== undefined ? { query: keyQuery } : {}),
       ...(keyPage !== undefined ? { page: keyPage } : {}),
-      clicks,
-      impressions,
-      ctr,
-      position,
-      previous,
+      ...metrics,
       clicksChange: previous ? pctChange(clicks, previous.clicks) : null,
       impressionsChange: previous ? pctChange(impressions, previous.impressions) : null,
       positionChange,
@@ -255,22 +239,14 @@ function paginateSnapshot(
   filtered.sort((a, b) => {
     const x = a[sortCol]
     const y = b[sortCol]
+    // Missing values sort last in both directions. All ties use the same fallback.
     if (x == null || y == null) {
-      if (x == null && y == null) {
-        return (
-          b.clicks - a.clicks ||
-          b.impressions - a.impressions ||
-          (a.query ?? a.name).localeCompare(b.query ?? b.name) ||
-          (a.page ?? '').localeCompare(b.page ?? '')
-        )
-      }
-      return Number(x == null) - Number(y == null)
+      if (x != null || y != null) return Number(x == null) - Number(y == null)
+    } else {
+      const cmp =
+        typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y) : Number(x) - Number(y)
+      if (cmp !== 0) return sortDir === 'desc' ? -cmp : cmp
     }
-    const cmp =
-      typeof x === 'string' && typeof y === 'string'
-        ? x.localeCompare(y)
-        : Number(x) - Number(y)
-    if (cmp !== 0) return sortDir === 'desc' ? -cmp : cmp
     return (
       b.clicks - a.clicks ||
       b.impressions - a.impressions ||
@@ -293,7 +269,7 @@ function paginateSnapshot(
     unfilteredTotal: rawList.length,
     counts,
     hasComparison,
-    hasOverlap: (dim === 'query' || dim === 'queryPage') && overlap.size > 0,
+    hasOverlap: queryDimension && overlap.size > 0,
     limited: limitedDims.has(dim),
     unavailable: unavailableDims.has(dim),
     availableDimensions: (['query', 'page', 'queryPage'] as const).filter(
@@ -634,13 +610,7 @@ export function googleAccounts(
     const valid = () =>
       moduleCommand('googleSearch', db, actor, site, (tx, s) => store.continueSync(tx, s, ticket))
     try {
-      const token = await authorize(
-        actor,
-        site,
-        { provider: 'gsc', account },
-        sourceId,
-        valid,
-      )
+      const token = await authorize(actor, site, { provider: 'gsc', account }, sourceId, valid)
       const summary = await searchConsole(token, network(valid)).streamRows(
         target,
         domain,

@@ -2,7 +2,9 @@ import { ruleLevel, ruleVersion, type Finding, type Rule } from '@crawlfoundry/c
 import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import type { Result } from '@crawlfoundry/contracts/keywords'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
-import { comparison } from './monitor-report-data.ts'
+import { publicInspectionPage } from '@crawlfoundry/contracts/google'
+import { comparableClicks, searchCoverage, searchLoss } from '@crawlfoundry/contracts/content-signals'
+export { comparableClicks }
 
 // Match only observed pages of this site, preserving distinct URL paths and trailing slashes.
 export function sitePath(value: string, domain: string, origin?: string | null) {
@@ -44,14 +46,32 @@ export function searchPages(report: GoogleReport, domain: string, origin?: strin
   return pages
 }
 
-export function comparableClicks(report: GoogleReport) {
-  const prior = comparison(report)
-  // Page and query totals come from Google directly, independently of daily rows.
-  return (
-    !!prior &&
-    !report.unavailable?.includes('previous') &&
-    Date.parse(prior.period.to) + 86400000 === Date.parse(report.current.period.from)
+// The action names one original, unambiguous row by index. The server verifies
+// the binding, period, permission and loss again against its own snapshot.
+export function searchWorkIndex(
+  report: GoogleReport,
+  group: 'page' | 'queryPage',
+  row: SearchResult,
+  domain: string,
+  origin?: string | null,
+) {
+  if (
+    !comparableClicks(report) ||
+    !searchCoverage(report, group) ||
+    (report.partial && report.totals !== 'direct') ||
+    !searchLoss(row, row.previous).lost
   )
+    return
+  const rows: readonly (SearchResult & { page?: string })[] =
+    (group === 'page' ? report.groups.page : report.queryPages) ?? []
+  const index = rows.indexOf(row)
+  const selected = rows[index]
+  if (!selected) return
+  const page = selected.page ?? selected.name
+  if (publicInspectionPage(page, domain, origin || 'sc-domain:' + domain) !== page) return
+  if (rows.some((item, i) => i !== index && item.name === selected.name && item.page === selected.page))
+    return
+  return index
 }
 
 // Lower ranks come first. Every rule needs a rank.

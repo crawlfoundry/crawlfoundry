@@ -1,0 +1,355 @@
+import { z } from 'zod'
+import { platformModels } from '@crawlfoundry/contracts/agent-contract'
+import type {
+  AgentId,
+  Assignment,
+  AvailableModel,
+  ChosenBy,
+  ModelPolicy,
+  ModelProvider,
+} from '@crawlfoundry/contracts/agents'
+import { quotePrice, usdCostCents } from '../pricing.ts'
+import type { InstallationProfile } from '../provider-settings.ts'
+import { aiReceipt, reportedCost } from './receipt.ts'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
+import type { Transport } from './provider-http.ts'
+import { computeUsageUsd } from './visibility-models.ts'
+import { dispatchJsonPost } from './visibility-normalize.ts'
+
+// Chat with tools for the Crawl Foundry agent (ADR 0012, decision 6). Our own
+// agent calls models through the installation's OpenRouter setting only. The
+// operator spend is metered per call like every other AI request. Direct
+// Anthropic, Perplexity and Gemini keys are never used here. AI plans of
+// users run only inside the vendor CLIs (phase C) and are never reachable.
+
+export { platformModels }
+export const defaultAgentModel = platformModels[0].model
+export const platformProvider = 'crawlfoundry' satisfies ModelProvider
+const platform = (model: string) => platformModels.find((m) => m.model === model)
+export function modelLabel(model: string) {
+  return platform(model)?.label ?? model.split('/').pop() ?? model
+}
+
+export type ToolSpec = { name: string; description: string; parameters: Record<string, unknown> }
+export type ToolCall = { id: string; name: string; arguments: string }
+export type ChatMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls: ToolCall[] }
+  | { role: 'tool'; toolCallId: string; content: string }
+export type ChatRequest = {
+  model: string
+  messages: readonly ChatMessage[]
+  tools: readonly ToolSpec[]
+  maxOutputTokens: number
+}
+export type ChatUsage = { inputTokens: number; outputTokens: number; costUsd: string | null }
+export type ChatOutcome = { receipt?: ProviderReceipt } & (
+  | { ok: true; text: string; toolCalls: ToolCall[]; usage: ChatUsage | null }
+  | { ok: false; confirmedUnbilled: boolean }
+)
+// authorize runs right before the request leaves. False keeps it unsent.
+export type ChatModel = {
+  chat(request: ChatRequest, authorize: () => Promise<boolean>): Promise<ChatOutcome>
+}
+
+const Reply = z.object({
+  choices: z
+    .array(
+      z.object({
+        message: z.object({
+          content: z.string().nullable().optional(),
+          tool_calls: z
+            .array(
+              z.object({
+                id: z.string().min(1).max(200),
+                function: z.object({ name: z.string().max(200), arguments: z.string().max(200_000) }),
+              }),
+            )
+            .max(32)
+            .nullable()
+            .optional(),
+        }),
+      }),
+    )
+    .min(1),
+  usage: z
+    .object({
+      prompt_tokens: z.int().nonnegative().optional(),
+      completion_tokens: z.int().nonnegative().optional(),
+      cost: reportedCost.optional(),
+    })
+    .optional(),
+})
+
+function wire(message: ChatMessage) {
+  if (message.role === 'tool')
+    return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
+  if (message.role === 'assistant')
+    return {
+      role: 'assistant',
+      content: message.content,
+      ...(message.toolCalls.length && {
+        tool_calls: message.toolCalls.map((call) => ({
+          id: call.id,
+          type: 'function',
+          function: { name: call.name, arguments: call.arguments },
+        })),
+      }),
+    }
+  return message
+}
+
+// The answer of the model is foreign text. Only the parsed fields are kept.
+export function readChat(json: unknown): ChatOutcome {
+  const data = Reply.safeParse(json).data
+  const receipt = aiReceipt('openrouter', json)
+  if (!data) return { ok: false, confirmedUnbilled: false, receipt }
+  const message = data.choices[0]!.message
+  const usage = data.usage
+  const costUsd = receipt.usd
+  const counted = usage?.prompt_tokens !== undefined && usage.completion_tokens !== undefined
+  return {
+    ok: true,
+    receipt,
+    text: message.content ?? '',
+    toolCalls: (message.tool_calls ?? []).map((call) => ({
+      id: call.id,
+      name: call.function.name,
+      arguments: call.function.arguments,
+    })),
+    usage:
+      usage && (costUsd !== null || counted)
+        ? {
+            inputTokens: usage.prompt_tokens ?? 0,
+            outputTokens: usage.completion_tokens ?? 0,
+            costUsd,
+          }
+        : null,
+  }
+}
+
+export type OpenRouterChatConfig = { apiKey: string; origin?: string | undefined }
+export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): ChatModel {
+  const origin = (config.origin ?? 'https://openrouter.ai').replace(/\/+$/, '')
+  return {
+    async chat(request, authorize) {
+      const rates = rateOf(request.model)
+      const res = await dispatchJsonPost({
+        url: `${origin}/api/v1/chat/completions`,
+        // The key travels only in this header, never in a prompt or a log.
+        headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
+        body: {
+          model: request.model,
+          messages: request.messages.map(wire),
+          ...(request.tools.length && {
+            tools: request.tools.map((tool) => ({ type: 'function', function: tool })),
+            tool_choice: 'auto',
+          }),
+          max_tokens: request.maxOutputTokens,
+          stream: false,
+          usage: { include: true },
+          // Never a dearer endpoint than the reserved maximum assumes.
+          provider: {
+            max_price: { prompt: Number(rates.inputUsdPer1M), completion: Number(rates.outputUsdPer1M) },
+            require_parameters: true,
+          },
+        },
+        authorize,
+        send,
+        timeoutMs: 180_000,
+      })
+      if (!res.ok) return { ok: false, confirmedUnbilled: res.confirmedUnbilled }
+      return readChat(res.json)
+    },
+  }
+}
+
+// Rates per million tokens from the shared price table (visibility-models.ts).
+export function rateOf(model: string) {
+  return {
+    inputUsdPer1M: callUsd(model, 1_000_000, 0),
+    outputUsdPer1M: callUsd(model, 0, 1_000_000),
+  }
+}
+// Characters per token is never below 3 for prompts of this agent, so the
+// estimate bounds the input. The loop still caps every charge at its reserve.
+export function estimateTokens(chars: number) {
+  return Math.ceil(chars / 3) + 64
+}
+export function callUsd(model: string, inputTokens: number, outputTokens: number) {
+  return computeUsageUsd('anthropic', platform(model)?.rate ?? 'claude-opus-5-5', {
+    inputTokens,
+    outputTokens,
+  })
+}
+export function usageUsd(model: string, usage: ChatUsage) {
+  return usage.costUsd ?? callUsd(model, usage.inputTokens, usage.outputTokens)
+}
+
+// What one run pays. Billed runs charge the balance through the shared price
+// path with the channel markup (cloud 50 %, connect 40 %). Self-hosted
+// installations pay the supplier exposure without markup, as discovery does.
+// A direct run accounts for its approved supplier cost without posting to a wallet.
+export type RunPrice =
+  | {
+      billed: true
+      channel: 'cloud' | 'connect' | 'selfhost'
+      priceVersion: number
+      direct?: true
+      instruction?: true
+    }
+  | { billed: false }
+export function operatorCents(usd: string, eurPerUsd: string) {
+  return usdCostCents(usd, eurPerUsd)
+}
+export function runCents(usd: string, eurPerUsd: string, price: RunPrice) {
+  if (!price.billed || price.channel === 'selfhost') return operatorCents(usd, eurPerUsd)
+  return quotePrice({
+    currency: 'USD',
+    eurPerUnit: eurPerUsd,
+    channel: price.channel,
+    priceVersion: price.priceVersion,
+    lines: [{ id: 'model', quantity: 1, unitPrice: usd }],
+  }).maximumCents
+}
+
+export type ModelChoice = {
+  provider: ModelProvider
+  model: string
+  chosenBy: ChosenBy
+  connectionId: string | null
+  reason: string
+  // The wanted model was unavailable and our own agent took over.
+  fellBack: boolean
+  wanted: { provider: ModelProvider; model: string } | null
+}
+const usable = (
+  available: readonly AvailableModel[],
+  provider: ModelProvider,
+  model: string,
+  connection?: string,
+) =>
+  available.some(
+    (m) =>
+      m.available &&
+      m.provider === provider &&
+      m.model === model &&
+      (m.connectionId ?? null) === (connection ?? null),
+  )
+// Fixed beats the strategist's assignment, the assignment beats the default.
+// A missing connection or model falls back to our own agent. Null when not
+// even our own agent is available.
+export function resolveModel(input: {
+  agentId: AgentId
+  policy: ModelPolicy
+  assignment: Assignment | null
+  available: readonly AvailableModel[]
+}): ModelChoice | null {
+  const { policy, assignment, available } = input
+  const fallback = available.find((m) => m.available && m.provider === platformProvider)
+  const wanted =
+    policy.policy === 'fixed'
+      ? { ...policy.fixedModel, chosenBy: 'fixed' as const, reason: 'Fixed model of the agent' }
+      : assignment && assignment.agent === input.agentId
+        ? {
+            provider: assignment.provider,
+            model: assignment.model,
+            chosenBy: assignment.chosenBy === 'fallback' ? ('strategist' as const) : assignment.chosenBy,
+            reason: assignment.reason,
+          }
+        : null
+  if (
+    wanted &&
+    usable(
+      available,
+      wanted.provider,
+      wanted.model,
+      'connectionId' in wanted ? wanted.connectionId : undefined,
+    )
+  )
+    return {
+      provider: wanted.provider,
+      model: wanted.model,
+      chosenBy: wanted.chosenBy,
+      connectionId: ('connectionId' in wanted && wanted.connectionId) || null,
+      reason: wanted.reason,
+      fellBack: false,
+      wanted: { provider: wanted.provider, model: wanted.model },
+    }
+  const base =
+    available.find(
+      (m) => m.available && m.provider === platformProvider && m.model === defaultAgentModel,
+    ) ?? fallback
+  if (!base) return null
+  return {
+    provider: platformProvider,
+    model: base.model,
+    chosenBy: wanted ? 'fallback' : 'strategist',
+    connectionId: null,
+    reason: wanted ? 'The chosen model is not available' : 'Default model of the Crawl Foundry agent',
+    fellBack: wanted !== null,
+    wanted: wanted && { provider: wanted.provider, model: wanted.model },
+  }
+}
+
+// The models of the installation. Our own agent needs the OpenRouter setting.
+// Plans and organization keys follow in phase C.
+export type ModelGateway = {
+  // Only an in-memory simulation can run without an approved funding source.
+  simulated?: true
+  available(): AvailableModel[]
+  open(choice: {
+    provider: ModelProvider
+    model: string
+  }): { client: ChatModel; eurPerUsd: string; account?: { grantId: string; version: number } } | null
+}
+function enabled(entry: InstallationProfile['ai']['openrouter'], model: string) {
+  return (
+    !!entry?.apiKey &&
+    entry.agentReady === true &&
+    entry.settings.monthlyLimitCents > 0 &&
+    entry.settings.models.includes(model)
+  )
+}
+export function platformAvailability(entry?: InstallationProfile['ai']['openrouter']): AvailableModel[] {
+  return platformModels.map(({ model, label }) => ({
+    provider: platformProvider,
+    model,
+    label,
+    available: enabled(entry, model),
+  }))
+}
+export function platformGateway(profile: () => InstallationProfile, send?: Transport): ModelGateway {
+  return {
+    available: () => platformAvailability(profile().ai.openrouter),
+    open(choice) {
+      const entry = profile().ai.openrouter
+      if (
+        !entry ||
+        choice.provider !== platformProvider ||
+        !platform(choice.model) ||
+        !enabled(entry, choice.model)
+      )
+        return null
+      const client = openRouterChat({ apiKey: entry.apiKey }, send)
+      const selected = choice.model
+      return {
+        client: {
+          chat(request, authorize) {
+            const current = profile().ai.openrouter
+            if (
+              request.model !== selected ||
+              current?.grantId !== entry.grantId ||
+              current.version !== entry.version ||
+              !enabled(current, selected)
+            )
+              return Promise.resolve({ ok: false, confirmedUnbilled: true })
+            return client.chat(request, authorize)
+          },
+        },
+        eurPerUsd: entry.settings.eurPerUsd,
+        account: { grantId: entry.grantId, version: entry.version },
+      }
+    },
+  }
+}

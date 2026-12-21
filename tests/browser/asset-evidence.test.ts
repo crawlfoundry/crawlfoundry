@@ -55,9 +55,9 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   const grant = await fileGrant()
   const { profile } = grant
 
-  const sent: { path: string; resource: FetchJob['resource'] }[] = []
-  const send: Send = (url, _address, _plain, _signal, _contact, resource) => {
-    sent.push({ path: url.pathname, resource })
+  const sent: { path: string; resource: FetchJob['resource']; device: FetchJob['device'] }[] = []
+  const send: Send = (url, _address, _plain, _signal, _contact, resource, _head, device) => {
+    sent.push({ path: url.pathname, resource, device })
     if (url.pathname === '/robots.txt')
       return Promise.resolve({ status: 200, body: 'User-agent: *\nDisallow: /privat/' })
     if (url.pathname === '/bild/fehlt.png')
@@ -120,6 +120,7 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await page.unroute(api)
 
   // Explicit opt-in shows the bounded extra requests and their price before consent.
+  await dialog.getByLabel('Seitenlimit für diese Prüfung').selectOption('25')
   await assets.check()
   assert.equal(await consent.isChecked(), false)
   assert.equal(await start.isDisabled(), true)
@@ -140,7 +141,7 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   assert.equal(request.approvalId, profile.approvalId)
   assert.equal('render' in request, false)
   assert.equal('packageId' in request, false)
-  assert.ok(request.pageLimit >= 1 && request.pageLimit <= 25)
+  assert.equal(request.pageLimit, 25)
   assert.notEqual(await done.request().headerValue('Idempotency-Key'), null)
   // Admission checks only robots and the ownership file. No resource is requested yet.
   assert.deepEqual(grant.received, ['/robots.txt', verificationPath])
@@ -149,8 +150,13 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   const { operationId } = Accepted.parse(await done.json())
   await processAudit(worker, samples(undefined, fetchPage), operationId)
 
-  const pageRequests = sent.filter((s) => !s.resource && s.path !== '/robots.txt').map((s) => s.path)
-  assert.deepEqual([...pageRequests].sort(), ['/', '/garten/', '/kontakt/'])
+  // Rule set 13 samples each page on desktop too. Resources are still measured only once.
+  for (const device of [undefined, 'desktop'] as const) {
+    const pageRequests = sent.filter(
+      (s) => !s.resource && s.path !== '/robots.txt' && s.device === device,
+    )
+    assert.deepEqual(pageRequests.map((s) => s.path).sort(), ['/', '/garten/', '/kontakt/'])
+  }
   const assetRequests = sent.filter((s) => s.resource).map((s) => s.path)
   assert.ok(sent.filter((s) => s.resource).every((s) => s.resource === 'asset'))
   assert.equal(new Set(assetRequests).size, assetRequests.length, 'no repeated resource request')
@@ -172,28 +178,27 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await p.click('Beleg ansehen · /')
   await page
     .getByRole('navigation', { name: 'Bereiche der URL' })
-    .getByRole('button', { name: 'Leistung', exact: true })
+    .getByRole('button', { name: 'Bilder und Ressourcen', exact: true })
     .click()
-  await visible('Bilder und Ressourcen')
+  const sections = page.getByRole('group', { name: 'Bilder und Ressourcen' })
+  await sections.waitFor()
   const row = (path: string) =>
-    page
-      .locator('dl.audit-facts > div')
-      .filter({ has: page.getByText(path, { exact: true }) })
-      .first()
+    page.getByRole('listitem').filter({ has: page.getByText(path, { exact: true }) })
   await row('/bild/fehlt.png')
     .getByText(/HTTP 404/)
-    .waitFor()
-  await row('/css/garten.css')
-    .getByText(/HTTP 200/)
-    .waitFor()
-  await row('/js/app.js')
-    .getByText(/HTTP 301 · Weiterleitung, nicht verfolgt/)
     .waitFor()
   await row('/privat/foto.png')
     .getByText(/Status nicht messbar/)
     .waitFor()
   // A path robots excluded was not measured. It is neither a success nor a 404.
   assert.doesNotMatch(await row('/privat/foto.png').innerText(), /HTTP \d/)
+  await sections.getByRole('button', { name: 'Ressourcen · 2' }).click()
+  await row('/css/garten.css')
+    .getByText(/HTTP 200/)
+    .waitFor()
+  await row('/js/app.js')
+    .getByText(/HTTP 301 · Weiterleitung, nicht verfolgt/)
+    .waitFor()
   // Only the 404 counts. The 301 and the blocked path are no error responses.
   await page
     .getByText('Status gemessen bei 3 von 4 Beispielen · 1 Fehlerantwort (4xx/5xx)', { exact: true })
@@ -213,12 +218,15 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await page.locator('html[lang=en][data-theme=dark]').waitFor()
   await page.setViewportSize({ width: 375, height: 900 })
   const tabs = page.getByRole('navigation', { name: 'URL sections' })
-  await tabs.getByRole('button', { name: 'Performance', exact: true }).focus()
+  await tabs.getByRole('button', { name: 'Images and resources', exact: true }).focus()
   await page.keyboard.press('Enter')
-  await visible('Images and resources')
+  const groups = page.getByRole('group', { name: 'Images and resources' })
+  await groups.getByRole('button', { name: 'Resources · 2' }).press('Enter')
   await row('/js/app.js')
     .getByText(/HTTP 301 · Redirect, not followed/)
     .waitFor()
+  await verifyLayout(page, 'resource status EN dark 375')
+  await groups.getByRole('button', { name: 'Images · 2' }).press('Enter')
   await row('/privat/foto.png')
     .getByText(/Status not measurable/)
     .waitFor()

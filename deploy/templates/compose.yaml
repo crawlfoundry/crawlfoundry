@@ -65,6 +65,7 @@ services:
     pull_policy: never
     environment:
       CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_DB_HOST: postgres
       CF_CACHE_HOST: valkey
     networks: [state, cache]
@@ -86,6 +87,7 @@ services:
     environment:
       CF_TASK: mail
       CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_DB_HOST: postgres
     networks: [state, mail-outbound]
     secrets: [worker, mail]
@@ -104,6 +106,8 @@ services:
     pull_policy: never
     environment:
       CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
+      CF_CONNECT_DISABLED: ${CF_CONNECT_DISABLED:-}
       CF_DB_HOST: postgres
       CF_ORIGIN: ${CF_ORIGIN:?}
     networks: [frontend, state]

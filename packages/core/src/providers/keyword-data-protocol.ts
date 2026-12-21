@@ -75,13 +75,23 @@ export function hundredths(maximum: bigint) {
 }
 
 export function response(raw: string) {
+  return readResponse(raw, task)
+}
+
+export const areaData = receiptData.extend({ location_coordinate: z.string().max(48) })
+const areaTask = task.safeExtend({ data: areaData })
+export function areaResponse(raw: string) {
+  return readResponse(raw, areaTask)
+}
+
+function readResponse<T extends Task>(raw: string, schema: z.ZodType<T>) {
   const batch = envelope.parse(invoiceJson(raw))
-  const tasks = new Map<string, Task>()
+  const tasks = new Map<string, T>()
   const byId = new Map<string, string>()
   const conflicts = new Set<string>()
   let total = 0n
   for (const row of batch.tasks) {
-    const parsed = task.safeParse(row)
+    const parsed = schema.safeParse(row)
     if (!parsed.success) continue
     const t = parsed.data
     const tag = t.data.tag
@@ -93,10 +103,28 @@ export function response(raw: string) {
     total += units(t.cost)
   }
   for (const tag of conflicts) tasks.delete(tag)
+  const consistent =
+    batch.tasks_error <= [...tasks.values()].filter((item) => item.status_code !== 20000).length
   return {
     tasks,
-    costUsd: tasks.size === batch.tasks_count && total === units(batch.cost) ? batch.cost : null,
+    costUsd:
+      consistent && tasks.size === batch.tasks_count && total === units(batch.cost) ? batch.cost : null,
   }
+}
+
+// Search operators can change the purchase price. This adapter only orders
+// standard keyword searches without optional paid extensions.
+const operator =
+  /(?:allinanchor|allintext|allintitle|allinurl|cache|define|filetype|id|inanchor|info|intext|intitle|inurl|link|site)\s*:/iu
+
+export function hasOperator(key: string) {
+  // Check encoded ASCII as well. A literal percent is escaped separately for transmission.
+  const clean = key.replace(/\p{Cf}/gu, '')
+  if (operator.test(clean)) return true
+  const decoded = clean.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+  return operator.test(decoded)
 }
 
 export function encodePhrase(raw: string) {

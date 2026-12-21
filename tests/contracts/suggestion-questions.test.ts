@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { Suggestions } from '@crawlfoundry/contracts/keywords'
-import { local } from '../../tools/local.ts'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
+import { suggestionGateway } from './suggestion-gateway.ts'
 
 async function billingRows(db: Client) {
   const tables = await db.query<{ name: string }>(
@@ -23,40 +21,20 @@ await test(
   'question variants use the scoped autocomplete path, its cache and limits without a purchase',
   { timeout: 90000 },
   async (suite) => {
-    const token = 'synthetic-key-for-the-disposable-gateway'
     const calls: { query: string; locale: string; country: string }[] = []
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      if (req.url !== '/v1/suggest' || req.headers.authorization !== 'Bearer ' + token) {
-        res.writeHead(400).end()
-        return
-      }
-      req.on('data', (value: Buffer) => chunks.push(value))
-      req.on('end', () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as (typeof calls)[number]
-        calls.push(body)
-        res.end(
-          JSON.stringify({
-            ok: true,
-            upstreamSource: 'http',
-            // An unrelated completion without the question word must be dropped.
-            suggestions: [body.query + ' im Herbst', body.query + '  im herbst', 'Rosen kaufen'],
-          }),
-        )
-      })
-    })
     await using stack = new AsyncDisposableStack()
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    stack.defer(() => {
-      server.closeAllConnections()
-      server.close()
+    const t = await suggestionGateway(stack, (payload, res) => {
+      const body = JSON.parse(payload) as (typeof calls)[number]
+      calls.push(body)
+      res.end(
+        JSON.stringify({
+          ok: true,
+          upstreamSource: 'http',
+          // An unrelated completion without the question word must be dropped.
+          suggestions: [body.query + ' im Herbst', body.query + '  im herbst', 'Rosen kaufen'],
+        }),
+      )
     })
-    const address = server.address()
-    assert.ok(address && typeof address !== 'string')
-    const t = stack.use(
-      await local({ autocomplete: { address: 'http://127.0.0.1:' + address.port, token } }),
-    )
     const owner = await featureClient(t, 'owner'),
       reader = await featureClient(t, 'reader'),
       other = await featureClient(t, 'other')

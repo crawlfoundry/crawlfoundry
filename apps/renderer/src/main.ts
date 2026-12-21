@@ -57,8 +57,9 @@ async function start() {
   if (process.send) process.once('disconnect', () => stop(0))
 }
 
+// The sandboxed service answers its operator in one fixed sentence without a cause.
 function fail() {
-  console.error('Cannot start the isolated renderer with its Chromium sandbox.')
+  process.stderr.write('Cannot start the isolated renderer with its Chromium sandbox.\n')
   process.exit(1)
 }
 // A browser call that never settles during launch, self-check, listen or cleanup

@@ -137,12 +137,17 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           assert.ok(!page.url().includes('garten'))
           await nav('Dashboard')
         }
-        // Without email delivery the report button explains why it does nothing.
+        // Without email delivery the report still opens and says how it travels:
+        // from the person's own mail program, or whom to contact without an address.
         const report = page.locator('.top [data-help="report"]')
-        assert.equal(await report.getAttribute('aria-disabled'), 'true')
-        assert.match((await report.getAttribute('title')) ?? '', /keinen E-Mail-Versand/)
-        await report.click({ force: true })
-        assert.equal(await page.getByRole('dialog').count(), 0)
+        assert.equal(await report.getAttribute('aria-disabled'), null)
+        await report.click()
+        const reportDialog = page.getByRole('dialog')
+        await reportDialog
+          .getByText(/Diese Installation (versendet keine E-Mails|hat weder E-Mail-Versand)/)
+          .waitFor()
+        await page.keyboard.press('Escape')
+        await reportDialog.waitFor({ state: 'detached' })
         if (engine === chromium) await accessibility(page)
         await click('Dunkle Darstellung')
         await click('Sprache wechseln · EN')

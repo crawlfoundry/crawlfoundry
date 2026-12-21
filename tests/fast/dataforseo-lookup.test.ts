@@ -74,7 +74,7 @@ await test('all supported paths match the provider API and function and preserve
     [overview, { api: 'dataforseo_labs', function: 'keyword_overview', se_type: 'google', tag: hash }],
     [serp, { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic', tag: hash }],
   ] as const) {
-    const row = { ...record, url: 'v3/' + path, metadata: data }
+    const row = { ...record, status: 20000, url: 'v3/' + path, metadata: data }
     const second = { ...row, id: otherId, metadata: { ...data, tag: 'b'.repeat(64) }, status: '20100' }
     const result = await findReceipts(
       (request) => {
@@ -95,6 +95,32 @@ await test('all supported paths match the provider API and function and preserve
   }
 })
 
+await test('a completed organic order can list the final read URL with the original submission metadata', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: sentAt + 601_000 })
+  const posted = { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic', tag: hash }
+  const url = 'v3/serp/google/organic/task_get/advanced'
+  const receipt = { ...record, url, metadata: posted }
+  const read = (line: typeof receipt) =>
+    findReceipts(
+      (request) => {
+        assert.equal(request.url, 'https://api.dataforseo.com/v3/serp/id_list')
+        return Promise.resolve(page('serp', [line]))
+      },
+      serp,
+      [hash],
+      sentAt,
+    )
+  assert.equal((await read(receipt))?.[0]?.id, id)
+  for (const change of [
+    { url: url + '/' + id },
+    { url: url.replace('organic', 'maps') },
+    { status: '20100' },
+    { metadata: { ...posted, function: 'task_get' } },
+    { metadata: { ...posted, se_type: 'maps' } },
+  ])
+    assert.equal(await read({ ...receipt, ...change }), null)
+})
+
 await test('incomplete or ambiguous pages and mismatched evidence remain unresolved', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: sentAt + 121_000 })
   const raw = page(metadata.api, [record])
@@ -103,6 +129,9 @@ await test('incomplete or ambiguous pages and mismatched evidence remain unresol
     raw.replace('"result_count":1', '"result_count":2'),
     raw.replace('"cost":0,', '"cost":1,'),
     raw.replace('"status_code":20000', '"status_code":40000'),
+    ...['20000.0', '2e4', '" 20000"', '"020000"', 'true', '60000'].map((value) =>
+      raw.replace('"status":"20000"', '"status":' + value),
+    ),
     raw.replace('"cost":0.01', '"cost":0.01,"cost":0.02'),
     raw.replace('0.01', '"0.01"'),
     raw.replace('0.01', '1e-2'),
@@ -165,4 +194,88 @@ await test('failed attempts count against the rolling limit per API without retr
   t.mock.timers.tick(1)
   assert.equal(await findReceipts(send, labs, [tag], sentAt), null)
   assert.equal(reads, 12)
+})
+
+await test('an overprecise SERP listing needs a matching final GET before assigning any cost', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: sentAt + 7_200_000 })
+  const data = { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic', tag: hash }
+  const line = { ...record, url: 'v3/' + serp, metadata: data }
+  const paid = '0.0014999999999999996'
+  const calls: string[] = []
+  async function check(amount: number, ref = id, status = '20000', errors = 0) {
+    return findReceipts(
+      (req) => {
+        calls.push(req.method ?? '')
+        if (req.method === 'POST')
+          return Promise.resolve(page('serp', [{ ...line, status }]).replace('0.01', paid))
+        assert.equal(
+          req.url,
+          'https://api.dataforseo.com/v3/serp/google/organic/task_get/advanced/' + id,
+        )
+        const ok = { status_code: 20000, cost: amount }
+        return Promise.resolve(
+          JSON.stringify({
+            ...ok,
+            tasks_count: 1,
+            tasks_error: errors,
+            tasks: [
+              {
+                ...ok,
+                id: ref,
+                result_count: 0,
+                result: null,
+                data: { ...data, function: 'task_get', language_code: 'de', keyword: 'garten' },
+              },
+            ],
+          }),
+        )
+      },
+      serp,
+      [hash],
+      sentAt,
+    )
+  }
+  assert.equal((await check(0.0015))?.[0]?.costUsd, '0.0015')
+  assert.equal(await check(0.0014), null)
+  assert.equal(await check(0.0015, otherId), null)
+  assert.equal(await check(0), null)
+  assert.equal(await check(0.0015, id, '20000', 1), null)
+  assert.equal(await check(0.0015, id, '20100'), null)
+  assert.deepEqual(calls, [
+    ...Array<string>(5)
+      .fill('POST')
+      .flatMap((v) => [v, 'GET']),
+    'POST',
+  ])
+})
+
+await test('delayed settlement checks the later price without extending the accepted submission window', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: sentAt + 86_500_000 })
+  const posted = { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic', tag: hash }
+  const read = (at: string) =>
+    findReceipts(
+      ({ body }) => {
+        const delayed = body?.includes('2026-12-11 15:36:17 +00:00')
+        return Promise.resolve(
+          page('serp', [
+            {
+              ...record,
+              metadata: posted,
+              datetime_posted: at,
+              url: delayed ? 'v3/serp/google/organic/task_get/advanced' : 'v3/' + serp,
+              status: delayed ? 20000 : 20100,
+              cost: delayed ? 0.0042 : 0.00465,
+            },
+          ]),
+        )
+      },
+      serp,
+      [hash],
+      sentAt,
+      'settlement',
+    )
+  const result = await read(datetime_posted)
+  assert.equal(result?.[0]?.status, '20000')
+  assert.equal(result?.[0]?.costUsd, '0.0042')
+  assert.equal(await read('2026-12-10 15:46:18 +00:00'), null)
 })

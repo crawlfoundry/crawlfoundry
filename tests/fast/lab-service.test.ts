@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { request } from 'node:http'
+import { request, type IncomingMessage } from 'node:http'
+import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { LabMeasurement } from '@crawlfoundry/contracts/audit-performance'
@@ -61,18 +62,14 @@ const measured = (measuredAt = Date.now()): LabMeasurement => ({
   diagnostics: { renderBlocking: [], cache: [], images: [] },
 })
 
-function sendHttp(
+async function sendHttp(
   port: number,
   method: string,
   path: string,
   headers: Record<string, string | number> = {},
   body?: string,
 ) {
-  return new Promise<{
-    status: number
-    headers: Record<string, string | string[] | undefined>
-    body: string
-  }>((resolve, reject) => {
+  const res = await new Promise<IncomingMessage>((resolve, reject) => {
     const req = request(
       {
         hostname: '127.0.0.1',
@@ -85,16 +82,12 @@ function sendHttp(
           ...(body !== undefined && { 'content-length': Buffer.byteLength(body) }),
         },
       },
-      (res) => {
-        let text = ''
-        res.setEncoding('utf8')
-        res.on('data', (chunk: string) => (text += chunk))
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: text }))
-      },
+      resolve,
     )
     req.once('error', reject)
     req.end(body)
   })
+  return { status: res.statusCode ?? 0, headers: res.headers, body: await text(res) }
 }
 
 await test('lab contracts validate public targets and CF_LAB_URLS strictly', () => {

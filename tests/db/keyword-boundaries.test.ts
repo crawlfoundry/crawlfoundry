@@ -55,7 +55,7 @@ await test('keyword writes, consent and withdrawal remain scoped during database
         'UPDATE app.workspace SET customer_id=(SELECT customer_id FROM app.workspace WHERE id=$1) WHERE id=$2',
         [b, a],
       ),
-      { code: '23514' },
+      { code: 'CF403' },
     )
   })
   await suite.test('an editor cannot bulk delete using the application', async () => {

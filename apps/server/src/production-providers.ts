@@ -24,7 +24,7 @@ async function mountedSecret(
       info.size > (name === 'market-library' ? libraryBytes + 8192 : 16384) ||
       (process.platform !== 'win32' && (info.mode & 0o022) !== 0)
     )
-      throw new Error()
+      throw new Error('Unsafe provider secret file')
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(await file.readFile())
     return JSON.parse(raw)
   } finally {
@@ -73,7 +73,7 @@ export async function productionProviders(
         (options.suggestionSet && options.suggestionSet !== expected) ||
         (env.CF_PROVIDER_SET !== undefined && env.CF_PROVIDER_SET !== expected)
       )
-        throw new Error()
+        throw new Error('Mismatched provider set')
       const { entries } = z
         .strictObject({
           id: z.literal(expected),
@@ -93,7 +93,7 @@ export async function productionProviders(
     }
     if (env.CF_PROVIDER_SET === undefined) return options
     const id = z.uuid().parse(env.CF_PROVIDER_SET)
-    if (options.suggestionSet && id !== options.suggestionSet) throw new Error()
+    if (options.suggestionSet && id !== options.suggestionSet) throw new Error('Mismatched provider set')
     const config = z
       .strictObject({
         id: z.literal(id),

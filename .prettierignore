@@ -6,6 +6,7 @@ dist
 pnpm-lock.yaml
 docs/ui-preview.html
 packages/database/migrations
+packages/knowledge/content
 coverage
 test-results
 LICENSE

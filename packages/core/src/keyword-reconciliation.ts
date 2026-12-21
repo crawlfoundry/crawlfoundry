@@ -15,7 +15,7 @@ export async function reconcileKeywordReceipt(db: Database, source: KeywordSourc
   if (!claim || stop?.aborted) return false
   const send = account.review(claim.kind, async () => (await review.allowed(claim)) && !stop?.aborted)
   const path = products[claim.kind].path
-  const receipts = await findReceipts(send, path, claim.tags, claim.sentAt)
+  const receipts = await findReceipts(send, path, claim.tags, claim.sentAt, 'settlement')
   if (!receipts || stop?.aborted) return false
   return review.apply(
     claim,

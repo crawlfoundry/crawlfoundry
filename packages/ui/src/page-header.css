@@ -1,0 +1,426 @@
+/* The bell of the top bar and its anchored list of notifications. */
+.nt {
+  position: relative;
+  display: flex;
+}
+.nt > span {
+  display: contents;
+}
+.btn.nt-bell {
+  position: relative;
+}
+.nt-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--viz-bad-text);
+  color: var(--surface);
+  font:
+    600 10px/16px 'IBM Plex Mono',
+    monospace;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.nt-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(70vh, 520px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow:
+    0 12px 32px #14244124,
+    0 2px 6px #1424410f;
+  outline: none;
+  overflow: hidden;
+}
+.nt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+}
+.nt-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.btn.nt-item {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 8px;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+}
+.nt-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 50%;
+}
+.nt-item[data-unread='true'] .nt-dot {
+  background: var(--viz-bad-text);
+}
+.nt-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.nt-text b {
+  font-size: 13px;
+  font-weight: 520;
+}
+.nt-item[data-unread='true'] .nt-text b {
+  font-weight: 650;
+}
+.nt-text small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.nt-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.nt-note[role='alert'] {
+  color: var(--viz-bad-text);
+}
+@media (max-width: 760px) {
+  .nt {
+    position: static;
+  }
+  .nt-pop {
+    top: calc(var(--header) + 4px);
+    right: 12px;
+  }
+}
+
+/* The page head of every area. One 48 px row: title, tabs, context, actions.
+   PageHeader picks data-fit so nothing is cut: full, then without the visible
+   title (compact), then with a page's short forms (tight), then tabs in a second row. Pages never style their head. */
+/* The only place that sets the space between the head line and the first content.
+   A head inside a stack cancels the stack gap, so every area keeps the same 12 px
+   as the dashboard. Areas never add their own space below the head. */
+.page-head {
+  --head-space: 12px;
+  min-width: 0;
+  margin-bottom: var(--head-space);
+}
+.stack > .page-head {
+  margin-bottom: calc(var(--head-space) - var(--space));
+}
+.stack.compact > .page-head {
+  margin-bottom: calc(var(--head-space) - 8px);
+}
+.page-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+/* A ruler as wide as the head row and without height (PageHeader). */
+.page-measure {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 0;
+  pointer-events: none;
+}
+.page-bar > h1 {
+  flex: none;
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.page-lead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-right: -14px;
+  white-space: nowrap;
+}
+.page-lead .btn.link {
+  font-size: 13.5px;
+  color: var(--sub);
+}
+.page-lead svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.page-bar > .tabs {
+  flex: 1 1 auto;
+  align-self: stretch;
+  flex-wrap: nowrap;
+  gap: 0 14px;
+  min-width: 0;
+  margin: 0;
+  border-bottom: 0;
+}
+.page-bar > .tabs .btn.ghost {
+  min-height: 48px;
+  padding: 0 1px;
+  gap: 6px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.page-bar > .tabs .btn.ghost small {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.page-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.page-actions .btn,
+.page-actions .select select {
+  min-height: 34px;
+  white-space: nowrap;
+}
+.page-actions .select {
+  flex: none;
+  /* A long option (a website name) never widens the head: the choice keeps a
+     calm width and shortens its text with an ellipsis. */
+  max-width: 15rem;
+}
+.btn.icon-only {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+/* A period in a card head sits at the end of one row and folds into its select
+   when the card is too narrow for the segments. */
+.panel-title:has(> .period-picker) {
+  flex-wrap: nowrap;
+}
+.panel-title:has(> .period-picker) > h2 {
+  flex: none;
+  white-space: nowrap;
+}
+.panel-title > .period-picker {
+  margin-left: auto;
+  /* The control is taller than a card title. The head keeps the height of its neighbours. */
+  margin-block: -8px;
+}
+/* Folding tabs: what fits stays, the rest waits behind "More". The row is clipped
+   only until the fit is known, the menu is placed on the viewport. */
+.page-bar > .tabs[data-more] {
+  position: relative;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+.page-bar > .tabs[data-more] > .btn {
+  flex: none;
+}
+.page-bar[data-fit='wrap'] > .tabs[data-more] {
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+}
+.tabs-over {
+  position: absolute;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.tabs-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow:
+    0 12px 32px #14244124,
+    0 2px 6px #1424410f;
+}
+.page-bar > .tabs .tabs-menu .btn.ghost {
+  min-height: 36px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  border-bottom: 0;
+  border-radius: var(--control);
+  margin: 0;
+}
+.page-bar > .tabs .tabs-menu .btn.ghost:hover:not(:disabled),
+.page-bar > .tabs .tabs-menu .btn.active {
+  background: var(--inset);
+}
+.page-bar > .tabs .tabs-menu .btn small {
+  margin-left: auto;
+  padding-left: 16px;
+}
+/* A page marks the long and the short form of a note or link in its head. The
+   long form stays the name for assistive technology when the short one shows. */
+.page-bar .head-short {
+  display: none;
+}
+.page-bar[data-fit='tight'] .head-long,
+.page-bar[data-fit='wrap'] .head-long {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.page-bar[data-fit='tight'] .head-short,
+.page-bar[data-fit='wrap'] .head-short {
+  display: inline;
+}
+/* Dialogs opened from the head keep normal text flow. */
+.page-bar dialog {
+  white-space: normal;
+}
+.page-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  display: flex;
+}
+.page-status > * {
+  flex: 1;
+}
+.page-bar[data-fit='compact'] > h1,
+.page-bar[data-fit='tight'] > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.page-bar[data-fit='compact'] > .tabs,
+.page-bar[data-fit='tight'] > .tabs {
+  gap: 0 12px;
+}
+.page-bar[data-fit='wrap'] {
+  flex-wrap: wrap;
+}
+.page-bar[data-fit='wrap'] > h1 {
+  flex: 1 1 auto;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  white-space: normal;
+}
+.page-bar[data-fit='wrap'] > .page-actions {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+  min-height: 48px;
+  padding-block: 7px;
+}
+/* On a phone the actions take their own row: the choices share the full width,
+   flush with the content, and wrap instead of running out of the window.
+   Buttons keep their size. Wider heads keep the choices at their own width, the
+   period picker measures it to decide when to fold. */
+@media (max-width: 760px) {
+  .page-bar[data-fit='wrap'] > .page-actions > :is(.select, .period-picker[data-narrow='true']) {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  .page-bar[data-fit='wrap'] > .page-actions .period-picker > .select {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+}
+.page-bar[data-fit='wrap'] > .tabs {
+  order: 3;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.page-bar[data-fit='wrap'] > .tabs .btn.ghost {
+  min-height: 42px;
+}
+.page-tools {
+  flex-wrap: wrap;
+}
+.stack > .page-tools {
+  padding: 0;
+}
+.page-tools-end {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+/* A radio choice as a card with icon, title and one sentence (ChoiceCard). */
+.choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  cursor: pointer;
+}
+.choice-card:hover {
+  background: var(--hover);
+}
+.choice-card:has(input:checked) {
+  border-color: var(--primary);
+  background: var(--inset);
+}
+.choice-card:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.choice-card input {
+  margin: 3px 0 0;
+  accent-color: var(--primary);
+}
+.choice-card-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.choice-card-text strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.choice-card-text .sub {
+  font-size: 0.86rem;
+}

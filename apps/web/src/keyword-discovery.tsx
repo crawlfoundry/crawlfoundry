@@ -8,17 +8,14 @@ import {
   PageHeader,
   Panel,
   Select,
-  SelectionBar,
-  type SelectionAction,
   State,
+  CardEmpty,
   SuggestField,
 } from '@crawlfoundry/ui'
 import {
   liveMinimum,
   runLimits,
-  type CandidateQuery,
   type DiscoveryLanguage,
-  type QuoteDiscovery,
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Preferences } from '@crawlfoundry/contracts/settings'
@@ -68,6 +65,7 @@ import {
   type Row,
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
+import { ActionBar } from './keyword-discovery-actions.tsx'
 
 // Keyword research: free sources right after a search, paid expansions one by one,
 // every run addressed by its number (…/keywords/r/<n>).
@@ -167,6 +165,102 @@ function Research() {
     const row = rows[index]
     if (row) setDetail({ key: row.key, row, index })
   }
+  function renderResults() {
+    return (
+      current && (
+        <Panel className="kd-results">
+          <FilterBar
+            total={candidates.data?.total}
+            counts={candidates.data?.counts}
+            topics={topicList}
+            exportCsv={() => {
+              exportCsv().catch(() => undefined)
+            }}
+            exporting={exporting}
+          />
+          {(selection.all || selection.keys.length > 0) && (
+            <ActionBar
+              discovery={discovery}
+              run={current}
+              known={known.current}
+              total={candidates.data?.total ?? 0}
+              query={base}
+              selection={selection}
+              select={select}
+              purchases={purchases}
+              notify={setNotice}
+              save={(tracked) =>
+                setSaving({
+                  keys: selection.all ? 'all' : selection.keys,
+                  count: selection.all ? (candidates.data?.total ?? 0) : selection.keys.length,
+                  tracked,
+                })
+              }
+            />
+          )}
+          {candidates.isError ? (
+            <LoadProblem query={candidates} />
+          ) : !candidates.data ? (
+            <Loading label={t('loading')} />
+          ) : !rows.length ? (
+            collecting ? (
+              <Loading label={t('kdCollecting')} />
+            ) : quickOf(search) === 'ai' && onlyQuick(search) ? (
+              <CardEmpty
+                height={320}
+                text={t('kdAiEmpty')}
+                note={t('kdAiEmptyHint')}
+                action={
+                  site.canStart && (
+                    <Button icon="bot" onClick={() => purchases.start(fanoutBase)}>
+                      {t('kdAskModels')}
+                    </Button>
+                  )
+                }
+              />
+            ) : filtered(search) ? (
+              <CardEmpty
+                height={320}
+                text={t('kdNoMatches')}
+                note={t('kdNoMatchesHint')}
+                action={<Button onClick={() => go(path, clearFilters(search))}>{t('kdReset')}</Button>}
+              />
+            ) : (
+              <CardEmpty
+                height={320}
+                text={t('kdNothingFound')}
+                note={t('kdNothingFoundHint')}
+                action={
+                  site.canStart && (
+                    <Button icon="link" onClick={() => purchases.start(relatedRequest)}>
+                      {t('kdTryRelated')}
+                    </Button>
+                  )
+                }
+              />
+            )
+          ) : (
+            <>
+              <CandidateTable
+                page={candidates.data}
+                topics={topicNames}
+                selection={selection}
+                select={select}
+                open={open}
+                save={quickSave}
+              />
+              <TablePager
+                total={candidates.data.total}
+                page={candidates.data.page}
+                size={candidates.data.pageSize}
+              />
+            </>
+          )}
+        </Panel>
+      )
+    )
+  }
+
   return (
     <div className="stack kd-area">
       <PageHeader
@@ -215,12 +309,7 @@ function Research() {
           }
         />
       ) : run.isError ? (
-        <LoadProblem
-          error={run.error}
-          retry={() => {
-            run.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={run} />
       ) : number !== undefined && !current ? (
         <Loading label={t('loading')} />
       ) : (
@@ -236,102 +325,7 @@ function Research() {
           />
           {!current && <StartPage discovery={discovery} research={setBasis} />}
           {notice && <ToastLine toast={{ text: notice }} close={() => setNotice(undefined)} />}
-          {current && (
-            <Panel className="kd-results">
-              <FilterBar
-                total={candidates.data?.total}
-                counts={candidates.data?.counts}
-                topics={topicList}
-                exportCsv={() => {
-                  exportCsv().catch(() => undefined)
-                }}
-                exporting={exporting}
-              />
-              {(selection.all || selection.keys.length > 0) && (
-                <ActionBar
-                  discovery={discovery}
-                  run={current}
-                  known={known.current}
-                  total={candidates.data?.total ?? 0}
-                  query={base}
-                  selection={selection}
-                  select={select}
-                  purchases={purchases}
-                  notify={setNotice}
-                  save={(tracked) =>
-                    setSaving({
-                      keys: selection.all ? 'all' : selection.keys,
-                      count: selection.all ? (candidates.data?.total ?? 0) : selection.keys.length,
-                      tracked,
-                    })
-                  }
-                />
-              )}
-              {candidates.isError ? (
-                <LoadProblem
-                  error={candidates.error}
-                  retry={() => {
-                    candidates.refetch().catch(() => undefined)
-                  }}
-                />
-              ) : !candidates.data ? (
-                <Loading label={t('loading')} />
-              ) : !rows.length ? (
-                collecting ? (
-                  <Loading label={t('kdCollecting')} />
-                ) : quickOf(search) === 'ai' && onlyQuick(search) ? (
-                  <State
-                    icon="bot"
-                    title={t('kdAiEmpty')}
-                    description={t('kdAiEmptyHint')}
-                    action={
-                      site.canStart && (
-                        <Button icon="bot" onClick={() => purchases.start(fanoutBase)}>
-                          {t('kdAskModels')}
-                        </Button>
-                      )
-                    }
-                  />
-                ) : filtered(search) ? (
-                  <State
-                    title={t('kdNoMatches')}
-                    description={t('kdNoMatchesHint')}
-                    action={
-                      <Button onClick={() => go(path, clearFilters(search))}>{t('kdReset')}</Button>
-                    }
-                  />
-                ) : (
-                  <State
-                    title={t('kdNothingFound')}
-                    description={t('kdNothingFoundHint')}
-                    action={
-                      site.canStart && (
-                        <Button icon="link" onClick={() => purchases.start(relatedRequest)}>
-                          {t('kdTryRelated')}
-                        </Button>
-                      )
-                    }
-                  />
-                )
-              ) : (
-                <>
-                  <CandidateTable
-                    page={candidates.data}
-                    topics={topicNames}
-                    selection={selection}
-                    select={select}
-                    open={open}
-                    save={quickSave}
-                  />
-                  <TablePager
-                    total={candidates.data.total}
-                    page={candidates.data.page}
-                    size={candidates.data.pageSize}
-                  />
-                </>
-              )}
-            </Panel>
-          )}
+          {renderResults()}
         </>
       )}
       {purchases.elements}
@@ -353,9 +347,9 @@ function Research() {
                 }
           }
           close={() => setDetail(undefined)}
-          buy={(key) => {
+          buy={(key, preview) => {
             setDetail(undefined)
-            purchases.start({ kind: 'metrics', keys: [key] })
+            purchases.start({ kind: 'metrics', keys: [key] }, preview)
           }}
           save={(key) => {
             setDetail(undefined)
@@ -670,9 +664,15 @@ function Cards({
       id: 'metrics',
       icon: 'chart',
       title: t('kdMetrics'),
-      text: run ? t('kdMetricsText', { count: prices.pending }) : t('kdMetricsTextStart'),
+      text: run
+        ? t('kdMetricsText', {
+            count: prices.metrics.data?.purchased ?? Math.min(prices.pending, runLimits.metricsPerOrder),
+          })
+        : t('kdMetricsTextStart'),
       price: prices.metrics.data ? euro(prices.metrics.data.maximumCents, locale) : t('kdPriceLater'),
-      ...(prices.pending > 0 ? { start: () => purchases.start({ kind: 'metrics' }) } : {}),
+      ...(prices.pending > 0
+        ? { start: () => purchases.start({ kind: 'metrics' }, prices.metrics.data) }
+        : {}),
     },
     {
       id: 'related',
@@ -680,7 +680,7 @@ function Cards({
       title: t('kdRelated'),
       text: t('kdRelatedText'),
       price: prices.related.data ? euro(prices.related.data.maximumCents, locale) : t('kdPriceLater'),
-      start: () => purchases.start(relatedRequest),
+      start: () => purchases.start(relatedRequest, prices.related.data),
     },
     {
       id: 'competitor',
@@ -741,272 +741,4 @@ function Cards({
       )}
     </div>
   )
-}
-
-// Floating actions for the selected rows. The tool row above the table stays.
-// Purchases appear only where they apply: metrics for selected rows without
-// them, related keywords for the selected phrases.
-function ActionBar({
-  discovery,
-  run,
-  known,
-  total,
-  query,
-  selection,
-  select,
-  purchases,
-  notify,
-  save,
-}: {
-  discovery: Discovery
-  run: RunSummary
-  known: Map<string, Row>
-  total: number
-  query: CandidateQuery
-  selection: Selection
-  select: (next: Selection) => void
-  purchases: Purchases
-  notify: (text: string) => void
-  save: (tracked: boolean) => void
-}) {
-  const { t, locale, site } = usePage()
-  const count = selection.all ? total : selection.keys.length
-  const chosen = selection.keys.map((key) => known.get(key)).filter((row) => row !== undefined)
-  const open = selection.all ? [] : chosen.filter((row) => !row.metrics).map((row) => row.key)
-  const picked = selection.keys
-  // Prices follow the selection after a short pause, not on every click.
-  const [settled, setSettled] = useState({ open, picked })
-  const joined = JSON.stringify([open, picked])
-  const first = useRef(true)
-  useEffect(() => {
-    if (first.current) {
-      first.current = false
-      return
-    }
-    const timer = setTimeout(() => setSettled({ open, picked }), 400)
-    return () => clearTimeout(timer)
-  }, [joined])
-  const write = site.canStart
-  const metrics: QuoteDiscovery | undefined = !write
-    ? undefined
-    : selection.all
-      ? run.measured < run.candidates
-        ? { kind: 'metrics' }
-        : undefined
-      : settled.open.length
-        ? { kind: 'metrics', keys: settled.open.slice(0, runLimits.metricsPerOrder) }
-        : undefined
-  const related: QuoteDiscovery | undefined =
-    // Related keywords of the selected rows (at most the seed limit per order).
-    write && !selection.all && settled.picked.length
-      ? {
-          kind: 'related',
-          modes: ['related', 'suggestions', 'ideas'],
-          keys: settled.picked.slice(0, runLimits.seeds),
-        }
-      : undefined
-  const metricsPrice = usePrice(discovery, run, metrics)
-  const relatedPrice = usePrice(discovery, run, related)
-  const [busy, setBusy] = useState<'copy' | 'export'>()
-  // Picked rows were all seen on some page. "All" comes from the filtered export.
-  async function selected(): Promise<Row[] | string> {
-    if (!selection.all) return chosen
-    return discovery.api.exportCsv(run.number, { ...query, page: 1 })
-  }
-  async function copy() {
-    setBusy('copy')
-    try {
-      const rows = await selected()
-      const text =
-        typeof rows === 'string'
-          ? csvRows(rows)
-              .map((cells) => cells[0])
-              .join('\n')
-          : rows.map((row) => row.phrase).join('\n')
-      await navigator.clipboard.writeText(text)
-      notify(t('kdCopied', { count: count.toLocaleString(locale) }))
-    } catch (error) {
-      notify(t(errorLabel(error)))
-    } finally {
-      setBusy(undefined)
-    }
-  }
-  async function download() {
-    setBusy('export')
-    try {
-      const rows = await selected()
-      const text = typeof rows === 'string' ? rows : toCsv(rows)
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
-      link.download = 'keywords-' + run.number + '-auswahl.csv'
-      link.click()
-      URL.revokeObjectURL(link.href)
-    } catch (error) {
-      notify(t(errorLabel(error)))
-    } finally {
-      setBusy(undefined)
-    }
-  }
-  const actions: SelectionAction[] = []
-  if (metrics)
-    actions.push({
-      id: 'metrics',
-      label: t('kdLoadSelected', {
-        count:
-          metricsPrice.data?.purchased ??
-          (selection.all ? run.candidates - run.measured : settled.open.length),
-      }),
-      short: t('kdBarMetrics'),
-      icon: 'chart',
-      price: metricsPrice.data && euro(metricsPrice.data.maximumCents, locale),
-      priority: 1,
-      busy: purchases.busy,
-      run: () => purchases.start(metrics),
-    })
-  if (related)
-    actions.push({
-      id: 'related',
-      label: t('kdRelatedSelected'),
-      short: t('kdBarRelated'),
-      icon: 'link',
-      price: relatedPrice.data && euro(relatedPrice.data.maximumCents, locale),
-      priority: 2,
-      busy: purchases.busy,
-      run: () => purchases.start(related),
-    })
-  if (write && !selection.all && settled.picked.length > 0)
-    actions.push({
-      id: 'fanout',
-      label: t('kdAiSelected'),
-      short: t('kdBarAi'),
-      icon: 'bot',
-      priority: 5,
-      disabled: purchases.busy,
-      run: () => purchases.start({ kind: 'fanout', keys: settled.picked.slice(0, runLimits.seeds) }),
-    })
-  if (write) {
-    actions.push({
-      id: 'track',
-      label: t('kdTrack'),
-      short: t('kdBarTrack'),
-      icon: 'trend',
-      priority: 3,
-      run: () => save(true),
-    })
-    actions.push({
-      id: 'save',
-      label: t('kdSaveToList'),
-      short: t('kdBarList'),
-      icon: 'bookmark',
-      priority: 4,
-      run: () => save(false),
-    })
-  }
-  actions.push(
-    {
-      id: 'copy',
-      label: t('kdCopy'),
-      short: t('kdCopy'),
-      icon: 'copy',
-      iconOnly: true,
-      priority: 6,
-      busy: busy === 'copy',
-      disabled: busy !== undefined,
-      run: () => {
-        copy().catch(() => undefined)
-      },
-    },
-    {
-      id: 'export',
-      label: t('kdExport'),
-      short: t('kdExport'),
-      icon: 'download',
-      iconOnly: true,
-      priority: 7,
-      busy: busy === 'export',
-      disabled: busy !== undefined,
-      run: () => {
-        download().catch(() => undefined)
-      },
-    },
-  )
-  return (
-    <SelectionBar
-      label={t('kdSelection')}
-      count={t('kdSelectedShort', { count: count.toLocaleString(locale) })}
-      extra={
-        !selection.all &&
-        total > selection.keys.length && (
-          <Button
-            variant="link"
-            title={t('kdSelectAll', { count: total.toLocaleString(locale) })}
-            onClick={() => select({ all: true, keys: [] })}
-          >
-            {t('kdSelectAllShort', { count: total.toLocaleString(locale) })}
-          </Button>
-        )
-      }
-      actions={actions}
-      close={() => select({ all: false, keys: [] })}
-      closeLabel={t('kdUnselect')}
-      moreLabel={t('kdMoreActions')}
-    />
-  )
-}
-
-// The same columns as the server export, for a selection of known rows.
-function cell(value: string | number | null | undefined) {
-  if (value === null || value === undefined) return ''
-  const text = String(value)
-  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
-  return /[",\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
-}
-function toCsv(rows: Row[]) {
-  const head = 'keyword,volume,difficulty,cpc_minor,cpc_currency,intent,position,opportunity,sources'
-  return [
-    head,
-    ...rows.map((r) =>
-      [
-        r.phrase,
-        r.metrics?.volume,
-        r.metrics?.difficulty,
-        r.metrics?.cpc?.minor,
-        r.metrics?.cpc?.currency,
-        r.metrics?.intent,
-        r.position?.position,
-        r.opportunity,
-        r.sources.join(' '),
-      ]
-        .map(cell)
-        .join(','),
-    ),
-  ].join('\n')
-}
-// Rows of a CSV text without its head, quoted cells kept together.
-function csvRows(text: string) {
-  const rows: string[][] = []
-  let row: string[] = []
-  let value = ''
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        value += '"'
-        i++
-      } else if (c === '"') quoted = false
-      else value += c
-    } else if (c === '"') quoted = true
-    else if (c === ',') {
-      row.push(value)
-      value = ''
-    } else if (c === '\n') {
-      row.push(value)
-      rows.push(row)
-      row = []
-      value = ''
-    } else value += c
-  }
-  if (value || row.length) rows.push([...row, value])
-  return rows.slice(1).map((cells) => cells.map((v) => v.replace(/^'(?=[=+\-@\t\r])/, '')))
 }

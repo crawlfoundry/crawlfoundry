@@ -3,7 +3,7 @@ import { sourceDigest } from './hash.ts'
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Release, Upstream } from './manifest.ts'
+import { pinnedImage, pinnedReference, Release, Upstream } from './manifest.ts'
 export { Release } from './manifest.ts'
 
 export const templates = join(import.meta.dirname, 'templates')
@@ -23,7 +23,7 @@ export const cleanEnv = Object.fromEntries(
 )
 export function execute(
   args: string[],
-  options: { cwd?: string; input?: string; optional?: boolean; wait?: number } = {},
+  options: { cwd?: string; input?: string | Buffer; optional?: boolean; wait?: number } = {},
 ) {
   const settings: SpawnSyncOptionsWithStringEncoding = {
     encoding: 'utf8',
@@ -56,6 +56,15 @@ export function localEngine() {
 }
 const inspect = (name: string) =>
   execute(['image', 'inspect', '--format', '{{.Id}}', name], { optional: true })
+export function runningImage(id: string, reference: string) {
+  if (!/^[0-9a-f]{12,64}$/.test(id)) return false
+  const expected = inspect(reference)
+  return (
+    /^sha256:[0-9a-f]{64}$/.test(expected) &&
+    execute(['container', 'inspect', '--format', '{{.Image}} {{.State.Running}}', id]) ===
+      expected + ' true'
+  )
+}
 export function localTag(name: string) {
   const info = base[name]
   if (!info) throw new Error('Missing pinned image')
@@ -66,14 +75,12 @@ function baseImage(name: string, offline: boolean) {
   if (!info) throw new Error('Missing pinned image')
   const tag = localTag(name)
   const ref = info.image + '@' + info.manifest
-  // Some containerd image stores expose the platform manifest as the image ID.
-  const matches = (id: string) => id === info.id || (name === 'umami' && id === info.manifest)
   const local = inspect(tag)
-  if (matches(local)) return tag
+  if (pinnedImage(info, local)) return tag
   if (local) throw new Error('Unexpected local tag for ' + name)
   const find = () => {
     if (inspect(info.id) === info.id) return info.id
-    return name === 'umami' ? [ref, info.image].find((item) => matches(inspect(item))) : undefined
+    return [ref, info.image].find((item) => pinnedImage(info, inspect(item)))
   }
   let source = find()
   if (!source) {
@@ -84,6 +91,7 @@ function baseImage(name: string, offline: boolean) {
   if (!source) throw new Error('Image identity mismatch for ' + name)
   if (inspect(tag)) throw new Error('Unexpected local tag for ' + name)
   execute(['tag', source, tag])
+  if (!pinnedImage(info, inspect(tag))) throw new Error('Image changed while tagging ' + name)
   return tag
 }
 
@@ -93,7 +101,7 @@ export function trackingImage(offline: boolean) {
   const tag = baseImage('umami', offline)
   if (
     execute(['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', tag]) !== 'linux/amd64' ||
-    ![info.id, info.manifest].includes(inspect(tag))
+    !pinnedImage(info, inspect(tag))
   )
     throw new Error('Unverified tracking image')
   return tag
@@ -113,13 +121,37 @@ export function checkTrackingContainer(id: string, network: string) {
     throw new Error('Review the running tracking image, ports and networks')
 }
 
-export function buildImages(offline: boolean, mode: 'caddy' | 'nginx') {
+// BuildKit's incremental directory transfer can keep stale files when a
+// restored bundle has identical names, sizes and timestamps. Send all bytes.
+function buildContext(dir: string) {
+  const packed = spawnSync('tar', ['-cf', '-', '.'], {
+    cwd: dir,
+    env: { ...cleanEnv, TAR_OPTIONS: '' },
+    windowsHide: true,
+    timeout: 120000,
+    maxBuffer: 128 * 1024 * 1024,
+  })
+  if (packed.status !== 0 || !packed.stdout.length)
+    throw new Error('Cannot archive the Docker build context. Check tar and bundle size.')
+  return packed.stdout
+}
+
+export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?: string) {
   if (sourceDigest(join(images, 'app', 'web')) !== release.web) throw new Error('Web build mismatch')
   const proof = process.env.CF_RELEASE_EVIDENCE
   const key = process.env.CF_RELEASE_PUBLIC_KEY
   if (proof !== undefined || key !== undefined) {
     if (!proof || !key) throw new Error('Provide both a release record and an independent public key')
     const data = signedRelease(proof, key, import.meta.dirname, release)
+    if (
+      previous !== undefined &&
+      (data.previousVersion !== previous ||
+        data.version.localeCompare(previous, 'en', { numeric: true }) <= 0 ||
+        !release.predecessors.some(
+          (p) => p.version === previous && !p.fixture && p.webCompatible && p.schema <= release.schema,
+        ))
+    )
+      throw new Error('Require signed upgrade evidence for the installed version')
     const pinned: Record<string, string> = {}
     for (const name of ['app', 'worker', 'browser', 'postgres', 'valkey', 'proxy'] as const) {
       if (name === 'proxy' && mode !== 'caddy') continue
@@ -144,8 +176,7 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx') {
           throw new Error('Signed image mismatch')
       } else {
         const expected = base[service]
-        if (!expected || !ref.endsWith('@' + expected.manifest) || inspect(ref) !== expected.id)
-          throw new Error('Base image mismatch')
+        if (!pinnedReference(expected, ref, inspect(ref))) throw new Error('Base image mismatch')
       }
       pinned['CF_' + service.toUpperCase() + '_IMAGE'] = ref
     }
@@ -180,9 +211,9 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx') {
           label + '=' + checksum,
           '-t',
           tag,
-          dir,
+          '-',
         ],
-        { wait: 900000 },
+        { input: buildContext(dir), wait: 900000 },
       )
     }
     if (fingerprint() !== checksum) throw new Error('Unverified image ' + name)

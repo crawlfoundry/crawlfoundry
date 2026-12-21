@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import {
-  Badge,
   BarValue,
+  CardEmpty,
   DataTable,
-  Notice,
   Pager,
   Panel,
   Segments,
@@ -17,7 +16,6 @@ import type { Ranked, Rankings, RealTime, TrafficReport } from '@crawlfoundry/co
 import { usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
 import { dimensions, formatDay, metrics, metricValue } from './analytics-labels.ts'
-import { exampleLabel } from './analytics-examples.ts'
 import { change, sortEntries } from './monitor-report-data.ts'
 import { Difference } from './monitor-report-trends.tsx'
 import { pagerText } from './overview-pager.ts'
@@ -26,8 +24,7 @@ import type { useVisitorLive } from './visitor-live.ts'
 type Group = keyof Rankings
 type Metric = TrafficReport['groupMetric']
 
-export function groupName(group: Group, raw: string, locale: Locale, t: Translate, sample: boolean) {
-  if (sample) return exampleLabel(raw, locale)
+export function groupName(group: Group, raw: string, locale: Locale, t: Translate) {
   if (group === 'country' && /^[a-z]{2}$/i.test(raw))
     return (
       new Intl.DisplayNames(locale, { type: 'region', fallback: 'none' }).of(raw.toUpperCase()) ?? raw
@@ -75,7 +72,7 @@ const percent = (value: number | null, locale: Locale) =>
       })
 
 // Every measured page with its share, the change and where visits start and end.
-export function VisitorPages({ data, sample }: { data: TrafficReport; sample: boolean }) {
+export function VisitorPages({ data }: { data: TrafficReport }) {
   const { t, locale, site, search, go, path } = usePage()
   const [order, sort] = useState({ column: 'value', descending: true })
   const [pageSize, setSize] = useState(10)
@@ -109,7 +106,7 @@ export function VisitorPages({ data, sample }: { data: TrafficReport; sample: bo
       mobile: true,
       sort: (r) => r.name,
       display: (r) =>
-        !sample && r.name.startsWith('/') ? (
+        r.name.startsWith('/') ? (
           <UrlLink url={'https://' + site.domain + r.name} />
         ) : (
           <bdi className="visitor-path">{r.name}</bdi>
@@ -177,7 +174,7 @@ export function VisitorPages({ data, sample }: { data: TrafficReport; sample: bo
             if (page > 1) go(path, { ...search, page: undefined }, true)
           },
         }}
-        empty={<Notice title={t('msEmptyGroup')} />}
+        empty={<CardEmpty text={t('msEmptyGroup')} />}
       />
       {rows.length > 10 && (
         <Pager
@@ -207,13 +204,11 @@ function ShareCard({
   options,
   data,
   metric,
-  sample,
 }: {
   title: string
   options: Group[]
   data: Rankings
   metric: Metric
-  sample: boolean
 }) {
   const { t, locale } = usePage()
   const [selected, select] = useState<Group>()
@@ -246,7 +241,7 @@ function ShareCard({
       : []
   const moreSum = next ? (data[next] ?? []).reduce((n, row) => n + row.value, 0) : 0
   const line = (kind: Group, row: Ranked, share: number, tone?: number) => {
-    const name = row === others ? row.name : groupName(kind, row.name, locale, t, sample)
+    const name = row === others ? row.name : groupName(kind, row.name, locale, t)
     return {
       id: row.name,
       title: name,
@@ -270,7 +265,11 @@ function ShareCard({
           <Segments
             label={title}
             value={group}
-            options={available.map((value) => ({ value, label: label(value) }))}
+            options={available.map((value) => ({
+              value,
+              // The segment keeps one row: operating systems get the short word.
+              label: value === 'os' ? t('msOsShort') : label(value),
+            }))}
             change={select}
           />
         ) : null
@@ -294,13 +293,13 @@ function ShareCard({
           )}
         </>
       ) : (
-        <p className="mv-empty sub">{t('msEmptyGroup')}</p>
+        <CardEmpty text={t('msEmptyGroup')} />
       )}
     </Panel>
   )
 }
 
-export function VisitorShares({ data, sample }: { data: TrafficReport; sample: boolean }) {
+export function VisitorShares({ data }: { data: TrafficReport }) {
   const { t } = usePage()
   const cards: [string, Group[]][] = [
     [t('msSource'), ['channel', 'referrer']],
@@ -317,10 +316,30 @@ export function VisitorShares({ data, sample }: { data: TrafficReport; sample: b
           options={options}
           data={data.groups}
           metric={data.groupMetric}
-          sample={sample}
         />
       ))}
     </div>
+  )
+}
+
+// The data date of the visitor tab: once, at the bottom of the page, as quiet
+// text. A failed or paused live update stands in the same line.
+export function VisitorStand({
+  reading,
+  stamp,
+}: {
+  reading: ReturnType<typeof useVisitorLive>
+  stamp: number | undefined
+}) {
+  const { t, locale } = usePage()
+  if (!stamp) return null
+  const time = new Date(stamp).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })
+  return (
+    <p className="page-stand">
+      {t(reading?.status === 'ready' ? 'vsFresh' : 'vsLast', { time })}
+      {reading?.status === 'error' && <span className="state-text amber">{t('vsFailed')}</span>}
+      {reading?.status === 'paused' && <span>{t('vsIdle')}</span>}
+    </p>
   )
 }
 
@@ -328,37 +347,20 @@ export function VisitorShares({ data, sample }: { data: TrafficReport; sample: b
 export function VisitorLive({
   live,
   reading,
-  stamp,
   utcDay,
 }: {
   utcDay?: string | undefined
   live: RealTime
   reading: ReturnType<typeof useVisitorLive>
-  stamp: number | undefined
 }) {
   const { t, locale, site } = usePage()
   const value = (n: number | null) => n?.toLocaleString(locale) ?? '–'
-  const time = stamp
-    ? new Date(stamp).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'medium' })
-    : ''
   const fresh = reading?.status === 'ready'
   const most = Math.max(0, ...(live.pages?.map((p) => p.views) ?? []))
   const link = (path: string) =>
     path.startsWith('/') ? <UrlLink url={'https://' + site.domain + path} /> : <bdi>{path}</bdi>
   return (
-    <Panel
-      className="mv-card mv-live"
-      title={fresh ? t('msActive') : t('vsArchive')}
-      tools={
-        <div className="feature-row">
-          {reading?.status === 'error' && <Badge tone="amber">{t('vsFailed')}</Badge>}
-          {reading?.status === 'paused' && <Badge>{t('vsIdle')}</Badge>}
-          {time && (
-            <Badge tone={fresh ? 'teal' : 'neutral'}>{t(fresh ? 'vsFresh' : 'vsLast', { time })}</Badge>
-          )}
-        </div>
-      }
-    >
+    <Panel className="mv-card mv-live" title={fresh ? t('msActive') : t('vsArchive')}>
       <Values
         items={[
           { label: t('msLive'), value: value(live.active), icon: 'activity' },

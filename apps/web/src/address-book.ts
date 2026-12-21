@@ -17,6 +17,10 @@ import type { AddressBook, Need, NumberKind } from './paths.ts'
 type Table = { byId: Map<string, number>; byNumber: Map<number, string> }
 type Numbers = Record<NumberKind, Table>
 const numbers = new Map<string, Numbers | null>()
+// An object keeps its number for good. A new workspace revision therefore reads
+// the last loaded table of that workspace until a miss asks for a fresh one, so a
+// background change never swaps the open screen for a loading state.
+const latest = new Map<string, Numbers>()
 const jobs = new Map<string, { org: string; number: number; workspaceId: string } | null>()
 const slugs = new Map<string, { org: string; ws?: string } | null>()
 const pending = new Map<string, Promise<void>>()
@@ -39,6 +43,7 @@ export const addressStore = {
   // Access changes, a new session or a sign-out drop every loaded table.
   clear() {
     numbers.clear()
+    latest.clear()
     jobs.clear()
     slugs.clear()
     pending.clear()
@@ -54,6 +59,8 @@ const table = (rows: [string, number][]): Table => ({
 })
 const numberKey = (site: Pick<Site, 'workspaceId' | 'revision' | 'accessRevision'>) =>
   site.workspaceId + ':' + site.revision + ':' + site.accessRevision
+const accessKey = (site: Pick<Site, 'workspaceId' | 'accessRevision'>) =>
+  site.workspaceId + ':' + site.accessRevision
 
 function client(session: string, access?: string) {
   return hc<AddressApi>('/', {
@@ -121,11 +128,13 @@ export function load(data: Dashboard, needs: Need[]) {
                 }),
                 WorkspaceNumbers,
               )
-              numbers.set(key, {
+              const loaded = {
                 run: table(value.runs),
                 document: table(value.documents),
                 package: table(value.packages),
-              })
+              }
+              numbers.set(key, loaded)
+              latest.set(accessKey(site), loaded)
             } catch (error) {
               if (missingAnswer(error)) numbers.set(key, null)
               throw error
@@ -216,7 +225,9 @@ export function addressBook(data: Dashboard, version = 0): AddressBook {
   }
   const tableOf = (workspaceId: string) => {
     const site = data.sites.find((s) => s.workspaceId === workspaceId)
-    return site ? numbers.get(numberKey(site)) : null
+    if (!site) return null
+    const current = numbers.get(numberKey(site))
+    return current === undefined ? latest.get(accessKey(site)) : current
   }
   // A miss in a loaded table asks for one reload before it counts as unknown.
   const miss = (workspaceId: string, probe: string) => {

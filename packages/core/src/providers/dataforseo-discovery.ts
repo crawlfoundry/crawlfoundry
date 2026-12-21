@@ -1,8 +1,13 @@
 import { z } from 'zod'
+import { isDeepStrictEqual } from 'node:util'
+import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
-import type { Market, Statistics } from '@crawlfoundry/contracts/keywords'
+import { normalize, type Market, type Statistics } from '@crawlfoundry/contracts/keywords'
 import { decimal, scale, units } from '../amount.ts'
-import { invoiceJson } from './dataforseo-protocol.ts'
+import { invoiceJson, taskId } from './dataforseo-protocol.ts'
+import { providerReceipt } from './receipt.ts'
+import { findReceipts } from './dataforseo-lookup.ts'
+import type { Transport } from './provider-http.ts'
 import { metrics } from './keyword-data-values.ts'
 import { locationCodes, products, type ProductKey } from './dataforseo-products.ts'
 
@@ -67,32 +72,69 @@ export function body(request: DiscoveryRequest, market: Pick<Market, 'market'>, 
   }
 }
 
-const task = z.object({
-  status_code: z.int(),
-  cost: DecimalAmount.nullish(),
-  result: z
-    .array(
-      z.object({
-        location_code: z.int().nullish(),
-        language_code: z.string().nullish(),
-        items: z.array(z.unknown()).max(1000).nullish(),
-      }),
-    )
-    .max(1)
-    .nullish(),
+// Build the transport payload and the evidence check from the same fields.
+export function discoveryOrder(
+  request: DiscoveryRequest,
+  market: Pick<Market, 'market'>,
+  language: string,
+  tag: string,
+) {
+  const sent = { ...body(request, market, language)[0]!, tag }
+  return { request, sent, tag }
+}
+type Order = ReturnType<typeof discoveryOrder>
+
+const identity = z.object({ tasks: z.tuple([z.object({ id: taskId })]) })
+const reply = z.object({
+  status_code: z.literal(20000),
+  cost: DecimalAmount,
+  tasks_count: z.literal(1),
+  tasks_error: z.literal(0),
+  tasks: z.tuple([
+    z.object({
+      id: taskId,
+      status_code: z.literal(20000),
+      cost: DecimalAmount,
+      data: z.record(z.string(), z.unknown()),
+      path: z.array(z.string()),
+      result_count: z.literal(1),
+      // Keep an otherwise bound amount as a cross-check on id_list even
+      // when the live payload is missing. rowsOf still requires the group.
+      result: z.unknown().optional(),
+    }),
+  ]),
 })
-const reply = z.object({ status_code: z.int(), tasks: z.array(task).length(1) })
+const marketFields = {
+  se_type: z.literal('google').optional(),
+  location_code: z.int().nullish(),
+  language_code: z.string().nullish(),
+}
+const resultGroup = z.object({
+  ...marketFields,
+  location_code: z.int(),
+  language_code: z.string(),
+  total_count: z.int().nonnegative().optional(),
+  items_count: z.int().nonnegative(),
+  items: z.array(z.unknown()).max(1000).nullable(),
+  seed_keyword: z.string().nullish(),
+  seed_keywords: z.array(z.string()).nullish(),
+  target: z.string().nullish(),
+  target1: z.string().nullish(),
+  target2: z.string().nullish(),
+})
 const row = z.object({
-  keyword: z.string().min(1).max(512),
+  ...marketFields,
+  keyword: z.string().trim().min(1).max(512),
   keyword_info: z.unknown().optional(),
   keyword_properties: z.unknown().optional(),
   search_intent_info: z.unknown().optional(),
 })
 const rankedItem = z.object({
+  ...marketFields,
   keyword_data: row,
   ranked_serp_element: z
     .object({
-      serp_item: z.object({ rank_group: z.int().nullish(), url: z.string().nullish() }).nullish(),
+      serp_item: z.object({ rank_group: z.int().nullish() }).nullish(),
     })
     .nullish(),
   first_domain_serp_element: z.object({ rank_group: z.int().nullish() }).nullish(),
@@ -104,37 +146,128 @@ export type DiscoveredRow = {
   rank: number | null
 }
 export type DiscoveryReading =
-  { ok: true; costUsd: string; rows: DiscoveredRow[] } | { ok: false; costUsd: string | null }
+  | { ok: true; costUsd: string; rows: DiscoveredRow[]; receipt: ProviderReceipt }
+  | { ok: false; costUsd: null; receipt?: ProviderReceipt }
 
-// A reply is accepted only as a whole. Rows of another market are ignored.
-// The cost is the supplier's own figure, kept as an exact decimal.
-export function read(raw: string, market: Pick<Market, 'market'>, language: string): DiscoveryReading {
-  const data = reply.safeParse(invoiceJson(raw))
-  if (!data.success) return { ok: false, costUsd: null }
-  const t = data.data.tasks[0]!
-  const costUsd = t.cost ?? null
-  if (data.data.status_code !== 20000 || t.status_code !== 20000 || costUsd === null)
-    return { ok: false, costUsd }
-  const result = t.result?.[0]
-  if (!result) return { ok: true, costUsd, rows: [] }
-  if (
-    (result.location_code != null && result.location_code !== locationCodes[market.market]) ||
-    (result.language_code != null && result.language_code !== language)
+// Additional diagnostic fields may vary. Every sent parameter, including
+// the opaque tag and all limits, must be echoed by the right Labs method.
+function matches(order: Order, data: Record<string, unknown>) {
+  const expected = { ...products[order.request.product].metadata, ...order.sent }
+  return (
+    Object.entries(expected).every(([key, v]) => isDeepStrictEqual(data[key], v)) &&
+    (data.include_clickstream_data === undefined || data.include_clickstream_data === false)
   )
-    return { ok: false, costUsd }
+}
+
+// A unique final id_list row can prove the bill. It cannot deliver the
+// missing data. Conflicting IDs, amounts and overspend stay unresolved.
+export async function discoveryReceipt(
+  send: Transport,
+  order: Order,
+  sentAt: number,
+  prior?: ProviderReceipt,
+) {
+  const { request, tag } = order
+  const [match] = (await findReceipts(send, products[request.product].path, [tag], sentAt)) ?? []
+  if (
+    !match ||
+    !['20000', '40102', '40106'].includes(match.status) ||
+    !matches(order, match.metadata) ||
+    units(match.costUsd) > units(maximumUsd(request))
+  )
+    return null
+  const bill = providerReceipt('dataforseo', match.id, match.costUsd)
+  if (
+    (prior?.hash && prior.hash !== bill.hash) ||
+    (prior?.usd && units(prior.usd) !== units(match.costUsd))
+  )
+    return null
+  return bill
+}
+
+function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
+  const { request, sent } = order
+  const count = group.items_count
+  if (
+    group.location_code !== sent.location_code ||
+    group.language_code !== sent.language_code ||
+    count !== (group.items?.length ?? 0) ||
+    count > requestRows(request) ||
+    (group.total_count !== undefined && group.total_count < count)
+  )
+    return false
+  if (
+    group.seed_keyword != null &&
+    (!('keyword' in request) || normalize(group.seed_keyword) !== normalize(request.keyword))
+  )
+    return false
+  if (
+    group.seed_keywords != null &&
+    (!('keywords' in request) ||
+      !isDeepStrictEqual(group.seed_keywords.map(normalize), request.keywords.map(normalize)))
+  )
+    return false
+  if (group.target != null && (request.product !== 'domainSnapshot' || group.target !== request.domain))
+    return false
+  if (group.target1 != null && (request.product !== 'gap' || group.target1 !== request.domain))
+    return false
+  return group.target2 == null || (request.product === 'gap' && group.target2 === request.own)
+}
+
+function rowsOf(order: Order, result: unknown): DiscoveredRow[] | undefined {
+  const group = z.tuple([resultGroup]).safeParse(result).data?.[0]
+  if (!group || !matchesGroup(order, group)) return
+  const { request } = order
+  const wanted = request.product === 'metrics' ? new Set(request.keywords.map(normalize)) : null
+  const nested = ['domainSnapshot', 'gap', 'relatedKeywords'].includes(request.product)
   const rows: DiscoveredRow[] = []
-  for (const item of result.items ?? []) {
-    const ranked = rankedItem.safeParse(item)
-    const plain = ranked.success ? ranked.data.keyword_data : row.safeParse(item).data
-    const nested = plain ? undefined : z.object({ keyword_data: row }).safeParse(item).data?.keyword_data
-    const value = plain ?? nested
-    if (!value) continue
-    const rank = ranked.success
-      ? (ranked.data.ranked_serp_element?.serp_item?.rank_group ??
-        ranked.data.first_domain_serp_element?.rank_group ??
-        null)
-      : null
-    rows.push({ phrase: value.keyword, stats: metrics(value).metrics ?? null, rank })
+  for (const item of group.items ?? []) {
+    const ranked = nested ? rankedItem.safeParse(item).data : undefined
+    const value = nested ? ranked?.keyword_data : row.safeParse(item).data
+    if (!value || (wanted && !wanted.delete(normalize(value.keyword)))) return
+    for (const entry of [value, ranked]) {
+      if (
+        (entry?.location_code != null && entry.location_code !== group.location_code) ||
+        (entry?.language_code != null && entry.language_code !== group.language_code)
+      )
+        return
+    }
+    const observation = metrics(value)
+    if (observation.state === 'partial' && !observation.metrics) return
+    rows.push({
+      phrase: value.keyword,
+      stats: observation.metrics ?? null,
+      rank:
+        ranked?.ranked_serp_element?.serp_item?.rank_group ??
+        ranked?.first_domain_serp_element?.rank_group ??
+        null,
+    })
   }
-  return { ok: true, costUsd, rows }
+  return rows
+}
+
+export function read(raw: string, order: Order): DiscoveryReading {
+  let json: unknown
+  const failure = { ok: false, costUsd: null } as const
+  try {
+    json = invoiceJson(raw)
+  } catch {
+    return failure
+  }
+  // Preserve a candidate ID only as a cross-check on a subsequent free lookup.
+  const id = identity.safeParse(json).data?.tasks[0].id
+  const pending = id ? { ...failure, receipt: providerReceipt('dataforseo', id, null) } : failure
+  const data = reply.safeParse(json).data
+  if (!data) return pending
+  const [task] = data.tasks
+  if (
+    !isDeepStrictEqual(task.path, ['v3', ...products[order.request.product].path.split('/')]) ||
+    !matches(order, task.data) ||
+    units(data.cost) !== units(task.cost)
+  )
+    return pending
+  const receipt = providerReceipt('dataforseo', task.id, task.cost)
+  if (units(task.cost) > units(maximumUsd(order.request))) return { ...failure, receipt }
+  const rows = rowsOf(order, task.result)
+  return rows ? { ok: true, costUsd: task.cost, rows, receipt } : { ...failure, receipt }
 }

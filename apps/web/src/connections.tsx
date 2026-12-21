@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { Badge, Button, Dialog, Notice, Panel } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Icon, Notice, Panel } from '@crawlfoundry/ui'
 import type { Connections, RemoveConnection } from '@crawlfoundry/contracts/connections'
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
 import { usePage, displayDate } from './context.ts'
 import { sourceName } from './source-info.tsx'
 import { GooglePicker } from './google-picker.tsx'
+import { ProviderRow } from './agents-connections.tsx'
 import { useSiteQuery, useCommand, ResultPanel } from './feature-state.tsx'
 
 const pairs = [
@@ -37,7 +38,12 @@ function SettingsConnections({
       return [
         <Panel
           key={service}
-          title={sourceName(t, service)}
+          className="cn-sources"
+          title={
+            <>
+              {sourceName(t, service)} <span className="sub">{t('gcOrgHintShort')}</span>
+            </>
+          }
           tools={
             enabled ? (
               <Button icon="link" onClick={() => manage(service)}>
@@ -83,28 +89,19 @@ function SettingsConnections({
         </Panel>,
       ]
     return [
-      <Panel
+      <ProviderRow
         key={feature}
-        title={t(feature)}
-        tools={enabled ? undefined : <Badge>{t('gcDisabled')}</Badge>}
-      >
-        <div className="feature-pad stack compact">
-          {linked ? (
-            <div className="feature-row">
-              <Badge tone={enabled ? 'teal' : 'neutral'} icon="link">
-                {sourceName(t, linked.provider)}
-              </Badge>
-              <bdi className="url-path">{linked.label}</bdi>
-            </div>
-          ) : (
-            <p className="sub">{t(feature === 'monitoring' ? 'gcAnalyticsHint' : 'gcPropertyHint')}</p>
-          )}
-          <div className="feature-row split">
-            {enabled && (
-              <Button icon={linked ? 'chart' : 'link'} onClick={() => show(feature)}>
-                {t(linked ? 'gcOpen' : feature === 'monitoring' ? 'msMonitorSetup' : 'msSearchSetup')}
-              </Button>
-            )}
+        mark={<Icon name={feature === 'monitoring' ? 'chart' : 'search'} />}
+        name={t(feature)}
+        by={
+          linked
+            ? sourceName(t, linked.provider) + ' · ' + linked.label
+            : t(feature === 'monitoring' ? 'gcAnalyticsHint' : 'gcPropertyHint')
+        }
+        state={t(!enabled ? 'gcDisabled' : linked ? 'gcLinked' : 'agNotConnected')}
+        tone={enabled && linked ? 'good' : 'quiet'}
+        action={
+          <span className="actions">
             {linked && (
               <Button
                 variant="ghost"
@@ -116,37 +113,56 @@ function SettingsConnections({
                 {t('scDrop')}
               </Button>
             )}
-          </div>
-        </div>
-      </Panel>,
+            {enabled && (
+              <Button icon={linked ? 'chart' : 'link'} onClick={() => show(feature)}>
+                {t(linked ? 'gcOpen' : feature === 'monitoring' ? 'msMonitorSetup' : 'msSearchSetup')}
+              </Button>
+            )}
+          </span>
+        }
+      />,
     ]
   })
   const account = removing?.request.kind === 'account'
+  // The hint lives in the card head, never as a loose line between cards.
+  const head = (
+    <>
+      {t('gcSources')} <span className="sub">{t('gcConnectHint', { domain: site.domain })}</span>
+    </>
+  )
   return (
     <>
-      <div className="feature-row split">
-        <p className="sub">
-          {organization
-            ? t('gcOrgHint', { name: site.organization })
-            : t('gcConnectHint', { domain: site.domain })}
-        </p>
-        {!organization && (
-          <Button
-            variant="link"
-            icon="org"
-            onClick={() =>
-              go('/org/einstellungen', {
-                org: site.organizationId,
-                site: site.workspaceId,
-                s: 'connections',
-              })
-            }
-          >
-            {t('gcOrganization')}
-          </Button>
-        )}
-      </div>
-      {items.length ? items : <Notice title={t('gcNoneEnabled')} icon="offline" />}
+      {organization ? (
+        <>{items.length ? items : <Notice title={t('gcNoneEnabled')} icon="offline" />}</>
+      ) : (
+        <Panel
+          className="cn-sources"
+          title={head}
+          tools={
+            <Button
+              variant="link"
+              icon="org"
+              onClick={() =>
+                go('/org/einstellungen', {
+                  org: site.organizationId,
+                  site: site.workspaceId,
+                  s: 'connections',
+                })
+              }
+            >
+              {t('gcOrganization')}
+            </Button>
+          }
+        >
+          <div className="feature-pad">
+            {items.length ? (
+              <ul className="feature-plain ac-providers">{items}</ul>
+            ) : (
+              <p className="sub">{t('gcNoneEnabled')}</p>
+            )}
+          </div>
+        </Panel>
+      )}
       {provider && <GooglePicker provider={provider} close={() => manage(undefined)} />}
       {removing && (
         <Dialog

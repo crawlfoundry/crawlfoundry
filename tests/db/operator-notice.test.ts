@@ -1,0 +1,130 @@
+// Failure reasons and operator notices (docs/adr/0013-errors.md, operator_notice.sql):
+// every SQL check list of a stored reason equals the enum derived from its family
+// map, and a purchase that failed for an operator reason leaves one activity entry
+// and one mail per reason and day. Other reasons notify nobody.
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { Client } from 'pg'
+import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
+import { MailFailure } from '@crawlfoundry/contracts/mail'
+import { operatorReasons } from '@crawlfoundry/contracts/reasons'
+import { noticeOperator } from '@crawlfoundry/core/worker'
+import { setup, type TestSystem } from '../setup.ts'
+
+const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
+const checks = [
+  { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
+  { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
+]
+
+async function failedOrder(t: TestSystem, failure: string | null, state = 'failed') {
+  const { org, customerA, a, owner } = t.fixture
+  const id = randomUUID()
+  const now = Date.now()
+  await t.admin.query(
+    `INSERT INTO jobs.market_order(id,workspace_id,organization_id,customer_id,epoch,actor,session_hash,
+       access_stamp,modules_stamp,scope_key,purchase_key,plan,kind,state,failure,price,price_version,
+       created_at,expires_at,accepted_at,settled_at,charged)
+     VALUES ($1,$2,$3,$4,$5,$6,'x','x','x',$7,$8,$9,'marketLinks',$10,$11,6,1,$12,$13,$12,$14,$15)`,
+    [
+      id,
+      a,
+      org,
+      customerA,
+      randomUUID(),
+      owner.subject,
+      hex(),
+      hex(),
+      JSON.stringify({ selection: { kind: 'marketLinks', domain: 'garten.example' }, simulated: true }),
+      state,
+      failure,
+      now,
+      now + 600000,
+      state === 'queued' ? null : now,
+      state === 'queued' ? null : 0,
+    ],
+  )
+  return id
+}
+
+await test('every SQL check list of a failure reason equals its enum', async () => {
+  await using t = await setup()
+  for (const check of checks) {
+    const { rows } = await t.admin.query<{ def: string }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+       WHERE conrelid=$1::regclass AND conname=$2`,
+      [check.table, check.name],
+    )
+    const list = /failure = ANY \(ARRAY\[([^\]]+)\]\)/.exec(rows[0]?.def ?? '')?.[1] ?? ''
+    const values = [...list.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).sort()
+    assert.deepEqual(values, [...check.values].sort(), check.table)
+  }
+})
+
+await test('an operator reason leaves one activity entry and one mail per reason and day', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  try {
+    assert.deepEqual(operatorReasons('market').sort(), ['account', 'balance', 'rates', 'tariff'])
+    await t.admin.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.test',587,'starttls','betrieb@studio.example',1,$1)`,
+      [Date.now()],
+    )
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [t.fixture.owner.subject])
+    const first = await failedOrder(t, 'balance')
+    const second = await failedOrder(t, 'balance')
+    assert.equal(await noticeOperator(worker, first, 'balance'), true)
+    assert.equal(await noticeOperator(worker, second, 'balance'), true)
+    // A transient or user reason notifies nobody, and the stored reason must match.
+    const busy = await failedOrder(t, 'busy')
+    assert.equal(await noticeOperator(worker, busy, 'busy'), false)
+    assert.equal(await noticeOperator(worker, busy, 'balance'), false)
+    assert.equal(await noticeOperator(worker, await failedOrder(t, null, 'queued'), 'account'), false)
+
+    const events = await t.admin.query<{
+      actor: string
+      target: string
+      after: string
+      subject: string
+    }>(
+      `SELECT actor,target,after,subject FROM app.organization_event
+       WHERE organization_id=$1 AND action='operatorIssue'`,
+      [t.fixture.org],
+    )
+    assert.deepEqual(events.rows, [
+      { actor: t.fixture.owner.subject, target: 'balance', after: 'market', subject: t.fixture.a },
+    ])
+    const mails = await t.admin.query<{ idempotency: string; recipient: string; text_body: string }>(
+      `SELECT idempotency,recipient,text_body FROM app.mail_outbox WHERE idempotency LIKE 'operator:%'`,
+    )
+    assert.equal(mails.rows.length, 1)
+    const [mail] = mails.rows
+    assert.match(mail?.idempotency ?? '', /^operator:market:balance:\d{4}-\d{2}-\d{2}$/)
+    assert.match(mail?.recipient ?? '', /@demo\.example$/)
+    assert.match(mail?.text_body ?? '', /DataForSEO/)
+
+    // Another operator reason on the same day is its own notice.
+    assert.equal(await noticeOperator(worker, await failedOrder(t, 'account'), 'account'), true)
+    const reasons = await t.admin.query<{ target: string }>(
+      `SELECT target FROM app.organization_event WHERE action='operatorIssue' ORDER BY target`,
+    )
+    assert.deepEqual(
+      reasons.rows.map((r) => r.target),
+      ['account', 'balance'],
+    )
+    // Only the worker may record a notice.
+    const app = new Client({ connectionString: t.urls.app })
+    await app.connect()
+    try {
+      await assert.rejects(app.query('SELECT jobs.market_notice($1,$2)', [first, 'balance']), {
+        code: '42501',
+      })
+    } finally {
+      await app.end()
+    }
+  } finally {
+    await worker.close()
+  }
+})

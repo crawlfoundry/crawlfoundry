@@ -184,6 +184,19 @@
 }
 .kd-table {
   overflow-x: auto;
+  container-type: inline-size;
+}
+/* A narrower table drops its secondary columns before anything is cut off:
+   first the topic, then trend and cost per click. The detail still shows them. */
+@container (max-width: 1000px) {
+  .kd-table :is(th, td).col-topic {
+    display: none;
+  }
+}
+@container (max-width: 880px) {
+  .kd-table :is(th, td):is(.col-trend, .col-cpc) {
+    display: none;
+  }
 }
 .kd-table table {
   table-layout: auto;
@@ -298,6 +311,10 @@
     flex: 1 1 100%;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+  /* The chips keep their width and scroll, they never squeeze into each other. */
+  .kd-area .table-filters.compact .table-quick > * {
+    flex: none;
   }
 }
 .kd-difficulty {
@@ -672,9 +689,7 @@ dialog:has(.kd-detail) {
   .kd-facts {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
-  .kd-detail-columns {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .kd-detail-columns,
   .kd-receipt-facts {
     grid-template-columns: minmax(0, 1fr);
   }

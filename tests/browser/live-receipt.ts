@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Client } from 'pg'
-import type { Page } from 'playwright'
+import type { Page, Response } from 'playwright'
 import { z } from 'zod'
 import { Signal } from '@crawlfoundry/contracts/access'
-import { Accepted } from '@crawlfoundry/contracts/audit'
+import { Accepted, Dashboard } from '@crawlfoundry/contracts/audit'
 import { startWorker } from '../../tools/local.ts'
 import { publicationLog, visibility } from '../../tools/measure-live-stats.ts'
 import { round } from '../../tools/stats.ts'
@@ -53,7 +53,7 @@ async function open(page: Page) {
   // stream even when the previous navigation only changed the route hash.
   if (page === p.page) await page.reload()
   await page.locator('.audit-screen').waitFor()
-  assert.equal(await page.locator('.audit-screen .facts code').count(), 0)
+  assert.equal(await page.locator('.audit-screen .run-picker').count(), 0)
   const deadline = now() + 15000
   while (!frames.size && now() < deadline) await wait(10)
   assert.ok(frames.size > 0, 'Missing initial event stream snapshot')
@@ -75,16 +75,24 @@ async function open(page: Page) {
 }
 
 async function receipt(page: Page) {
-  // Poll the actual app DOM at animation-frame boundaries. The time when
-  // Playwright receives a visible ID is a conservative upper bound, not a
-  // GPU presentation timestamp. Never force visibility or inject an event.
+  const dashboards: Response[] = []
+  page.on('response', (response) => {
+    if (response.ok() && response.url() === site.origin + '/api/v1/dashboard') dashboards.push(response)
+  })
+  // The visible run label overlays the native selection. Get the revision
+  // from that tab's dashboard response after timing the visible change.
   const element = await page.waitForFunction(
     () => {
       if (document.hidden) return false
-      const code = document.querySelector<HTMLElement>('.audit-screen dl.facts code')
-      const bounds = code?.getBoundingClientRect()
+      const picker = document.querySelector('.audit-screen .run-picker')
+      const face = picker?.querySelector<HTMLElement>('.run-face')
+      const option = picker?.querySelector('select')?.selectedOptions[0]
+      const bounds = face?.getBoundingClientRect()
       if (
-        !code ||
+        !picker ||
+        !face ||
+        !option?.value ||
+        face.firstChild?.textContent !== option.label.split(' · ')[0] ||
         !bounds ||
         !bounds.width ||
         !bounds.height ||
@@ -92,22 +100,26 @@ async function receipt(page: Page) {
         bounds.right > innerWidth ||
         bounds.top < 0 ||
         bounds.bottom > innerHeight ||
-        !code.contains(
+        !picker.contains(
           document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2),
         ) ||
-        !code.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+        !face.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
       )
         return false
-      const revision = code.closest('dd')?.previousElementSibling?.previousElementSibling
-      return { audit: code.textContent, revision: Number(revision?.textContent) }
+      return option.value
     },
     undefined,
     { polling: 'raf', timeout: 30000 },
   )
   const at = now()
-  const result = z.object({ audit: z.uuid(), revision: z.int() }).parse(await element.jsonValue())
+  const audit = z.uuid().parse(await element.jsonValue())
   await element.dispose()
-  return { ...result, at }
+  const response = dashboards.at(-1)
+  assert.ok(response)
+  const data = Dashboard.parse(await response.json())
+  const latest = data.sites.find((s) => s.workspaceId === workspace)?.latest
+  assert.ok(latest && latest.auditId === audit)
+  return { audit, revision: latest.revision, at }
 }
 const tabs = await Promise.all([p.page, await context.newPage()].map(open))
 assert.equal(new Set(tabs.map((tab) => tab.session)).size, 1)
@@ -143,6 +155,7 @@ const {
   ...stats
 } = visibility(publication, expected, observations)
 const frameMs = []
+const signalToDomMs = []
 for (const [index, tab] of tabs.entries()) {
   await tab.verify()
   const at = tab.frames.get(expected.revision)
@@ -150,6 +163,7 @@ for (const [index, tab] of tabs.entries()) {
   const observation = observations[index]
   assert.ok(observation && at <= observation.at, 'Result observed before native publication event')
   frameMs.push(round(at - publication.before))
+  signalToDomMs.push(round(observation.at - at))
 }
 p.clean()
 console.log(
@@ -157,12 +171,13 @@ console.log(
     {
       source: 'local disposable sample, one signed-in test account, two headless Chromium tabs',
       endpoint:
-        'visible audit ID and matching revision at an animation frame, including Playwright delivery',
+        'visible run label at an animation frame, selected audit ID checked against dashboard and database',
       ...stats,
       domUpperMs,
       domLowerMs,
       domUpperByTabMs: observations.map((entry) => round(entry.at - publication.before)),
       nativeEventUpperByTabMs: frameMs,
+      signalToDomByTabMs: signalToDomMs,
     },
     null,
     2,

@@ -90,6 +90,7 @@ export const pathTable = [
   '/o/$org/w/$ws/ai/prompts',
   '/o/$org/w/$ws/ai/prompts/$n',
   '/o/$org/w/$ws/ai/explorer',
+  '/o/$org/w/$ws/ai/checker',
   '/o/$org/w/$ws/ai/tracking',
   '/o/$org/w/$ws/settings',
   '/o/$org/w/$ws/settings/$section',
@@ -148,6 +149,7 @@ const workspaceAreas = {
   '/domains': 'competitors',
   '/ki/prompts': 'ai/prompts',
   '/ki/explorer': 'ai/explorer',
+  '/ki/checker': 'ai/checker',
   '/ki/tracking': 'ai/tracking',
   '/einstellungen': 'settings',
 } as const satisfies Record<WorkspaceRoute, string>
@@ -157,6 +159,8 @@ const isWorkspaceRoute = (route: Route): route is WorkspaceRoute => route in wor
 // Two-way word lists. The left side is the internal value, the right side the address.
 function words<const T extends Record<string, string>>(table: T) {
   const back = new Map(Object.entries(table).map(([k, v]) => [v, k]))
+  // Two keys on one address name would make reading the address ambiguous.
+  if (back.size !== Object.keys(table).length) throw new Error('Address names must be unique')
   return {
     to: (k: string | undefined) => (k ? (table as Record<string, string>)[k] : undefined),
     from: (v: string) => back.get(v),
@@ -175,7 +179,12 @@ const auditViews = words({
   history: 'history',
 })
 const domainTabs: readonly string[] = ['opportunities', 'rankings', 'market', 'history']
-const actionViews = words({ wirkung: 'impact', laeufe: 'runs', agenten: 'agents' })
+const actionViews = words({
+  wirkung: 'impact',
+  laeufe: 'runs',
+  agenten: 'agents',
+  einrichtung: 'setup',
+})
 // Query names in English. Values keep their internal form.
 const queryNames = words({
   zeit: 'period',
@@ -196,7 +205,6 @@ const queryNames = words({
   auditArea: 'area',
   auditSeverity: 'severity',
   auditDetail: 'detail',
-  auditExample: 'example',
   filter: 'filter',
   entry: 'entry',
   report: 'report',
@@ -266,7 +274,7 @@ const queryNames = words({
   cpRel: 'versus',
   cpMetric: 'metric',
   cpScale: 'scale',
-  cpGroup: 'group',
+  cpGroup: 'grouping',
 })
 // Internal search keys that carry an object of a workspace. In the query the object
 // appears by its number. A number that cannot be found keeps the identifier, so the
@@ -421,42 +429,62 @@ function workspaceParts(
     delete rest[key]
     return [...base, String(n)]
   }
+  function auditParts(): string[] {
+    const view = text(rest.ansicht)
+    const run = object('report', 'run', [])
+    const base = run.length ? ['audit', 'runs', ...run] : ['audit']
+    const path = auditViews.to(view)
+    if (view === 'vergleich' && run.length) {
+      const before = number('run', text(rest.entry))
+      if (before !== undefined) {
+        delete rest.entry
+        delete rest.ansicht
+        return ['audit', 'compare', before + '...' + run[0]]
+      }
+    }
+    if (!path) return base
+    delete rest.ansicht
+    if (view === 'findings') {
+      const rule = text(rest.rule)
+      if (rule && /^[a-z0-9_]{1,40}$/.test(rule)) {
+        delete rest.rule
+        return [...base, 'findings', rule]
+      }
+    }
+    if (view === 'urls') {
+      const url = text(rest.url)
+      if (url && uuid.test(url)) {
+        delete rest.url
+        return [...base, 'page', '~' + url.toLowerCase()]
+      }
+    }
+    return [...base, path]
+  }
+
+  function competitorParts(): string[] {
+    const view = text(rest.cpView)
+    const a = text(rest.cpA)
+    const b = text(rest.cpB)
+    if (view === 'duel' && a && b && host.test(a) && host.test(b)) {
+      delete rest.cpView
+      delete rest.cpA
+      delete rest.cpB
+      return ['competitors', 'duel', a, b]
+    }
+    if ((view === 'topics' || view === 'keywords') && !rest.entry) {
+      delete rest.cpView
+      return ['competitors', view]
+    }
+    return object('entry', 'document', ['competitors'])
+  }
+
   switch (route) {
     case '/uebersicht': {
       const tab = overviewTabs.to(take('tab'))
       return tab ? ['overview', tab] : []
     }
-    case '/audit': {
-      const view = text(rest.ansicht)
-      const run = object('report', 'run', [])
-      const base = run.length ? ['audit', 'runs', ...run] : ['audit']
-      const path = auditViews.to(view)
-      if (view === 'vergleich' && run.length) {
-        const before = number('run', text(rest.entry))
-        if (before !== undefined) {
-          delete rest.entry
-          delete rest.ansicht
-          return ['audit', 'compare', before + '...' + run[0]]
-        }
-      }
-      if (!path) return base
-      delete rest.ansicht
-      if (view === 'findings') {
-        const rule = text(rest.rule)
-        if (rule && /^[a-z0-9_]{1,40}$/.test(rule)) {
-          delete rest.rule
-          return [...base, 'findings', rule]
-        }
-      }
-      if (view === 'urls') {
-        const url = text(rest.url)
-        if (url && uuid.test(url)) {
-          delete rest.url
-          return [...base, 'page', '~' + url.toLowerCase()]
-        }
-      }
-      return [...base, path]
-    }
+    case '/audit':
+      return auditParts()
     case '/action': {
       // A package keeps the view it was opened from in the query, so going back returns there.
       const work = object('task', 'package', [])
@@ -498,22 +526,8 @@ function workspaceParts(
       }
       return ['content', 'runs', ...run]
     }
-    case '/domains': {
-      const view = text(rest.cpView)
-      const a = text(rest.cpA)
-      const b = text(rest.cpB)
-      if (view === 'duel' && a && b && host.test(a) && host.test(b)) {
-        delete rest.cpView
-        delete rest.cpA
-        delete rest.cpB
-        return ['competitors', 'duel', a, b]
-      }
-      if ((view === 'topics' || view === 'keywords') && !rest.entry) {
-        delete rest.cpView
-        return ['competitors', view]
-      }
-      return object('entry', 'document', ['competitors'])
-    }
+    case '/domains':
+      return competitorParts()
     case '/ki/prompts':
       return object('entry', 'document', ['ai', 'prompts'])
     case '/einstellungen': {
@@ -534,6 +548,7 @@ function workspaceParts(
     }
     case '/datenbank':
     case '/ki/explorer':
+    case '/ki/checker':
     case '/ki/tracking':
       return workspaceAreas[route].split('/')
   }
@@ -720,6 +735,111 @@ function workspaceRoute(
     search[key] = id
     return true
   }
+  function auditRoute(): Route | undefined {
+    let rest = [a, b, c, d, e].filter((x): x is string => x !== undefined)
+    if (rest[0] === 'compare') {
+      // The tab without a chosen pair: the page offers the runs to compare.
+      if (rest.length === 1) {
+        search.ansicht = 'vergleich'
+        return '/audit'
+      }
+      const [before, after] = (rest[1] ?? '').split('...')
+      if (!before || !after || rest.length > 2) return undefined
+      if (!object('entry', 'run', before) || !object('report', 'run', after)) return undefined
+      search.ansicht = 'vergleich'
+      return '/audit'
+    }
+    if (rest[0] === 'runs' && rest[1] !== undefined) {
+      if (!object('report', 'run', rest[1])) return undefined
+      rest = rest.slice(2)
+    }
+    const [view, detail, ...extra] = rest
+    if (extra.length) return undefined
+    if (view === undefined) return '/audit'
+    if (view === 'page') {
+      if (!detail?.startsWith('~') || !uuid.test(detail.slice(1))) return undefined
+      search.ansicht = 'urls'
+      search.url = detail.slice(1)
+      return '/audit'
+    }
+    const internal = auditViews.from(view)
+    if (!internal) return undefined
+    search.ansicht = internal
+    if (detail !== undefined) {
+      if (view !== 'findings' || !/^[a-z0-9_]{1,40}$/.test(detail)) return undefined
+      search.rule = detail
+    }
+    return '/audit'
+  }
+
+  function actionRoute(): Route | undefined {
+    if (a === 'packages') {
+      if (!b || c || !object('task', 'package', b)) return undefined
+      return '/action'
+    }
+    if (a !== undefined) {
+      const view = actionViews.from(a)
+      if (!view || b) return undefined
+      search.action = view
+    }
+    return '/action'
+  }
+
+  function keywordRoute(): Route | undefined {
+    if (a === undefined) return '/keywords'
+    if (a === 'r' && b && !c && digits.test(b)) {
+      search.kwRun = b
+      return '/keywords'
+    }
+    if (a === 'library' && !b) return '/datenbank'
+    if (a === 'k' && b && !c) {
+      search.term = b
+      return '/keyword'
+    }
+    return undefined
+  }
+
+  function reportRoute(): Route | undefined {
+    if (b) return undefined
+    if (a === 'new' || a === 'measurement') {
+      search.entry = a === 'new' ? 'new' : 'messung'
+      return '/berichte'
+    }
+    return object('entry', 'document', a) ? '/berichte' : undefined
+  }
+
+  function contentRoute(): Route | undefined {
+    if (a === undefined) return '/content'
+    if (a !== 'runs' || !b || !object('report', 'run', b)) return undefined
+    if (c === undefined) return '/content'
+    if (c !== 'page' || !d?.startsWith('~') || !uuid.test(d.slice(1)) || e) return undefined
+    search.url = d.slice(1)
+    return '/content'
+  }
+
+  function competitorRoute(): Route | undefined {
+    if (a === 'duel') {
+      if (!b || !c || d || !host.test(b) || !host.test(c)) return undefined
+      search.cpView = 'duel'
+      search.cpA = b
+      search.cpB = c
+      return '/domains'
+    }
+    if ((a === 'topics' || a === 'keywords') && !b) {
+      search.cpView = a
+      return '/domains'
+    }
+    return !b && object('entry', 'document', a) ? '/domains' : undefined
+  }
+
+  function aiRoute(): Route | undefined {
+    if (a === 'checker' && !b) return '/ki/checker'
+    if (a === 'prompts') return !c && object('entry', 'document', b) ? '/ki/prompts' : undefined
+    if ((a === 'explorer' || a === 'tracking') && !b)
+      return a === 'explorer' ? '/ki/explorer' : '/ki/tracking'
+    return undefined
+  }
+
   switch (area) {
     case '':
       return '/uebersicht'
@@ -729,66 +849,12 @@ function workspaceRoute(
       search.tab = tab
       return '/uebersicht'
     }
-    case 'audit': {
-      let rest = [a, b, c, d, e].filter((x): x is string => x !== undefined)
-      if (rest[0] === 'compare') {
-        // The tab without a chosen pair: the page offers the runs to compare.
-        if (rest.length === 1) {
-          search.ansicht = 'vergleich'
-          return '/audit'
-        }
-        const [before, after] = (rest[1] ?? '').split('...')
-        if (!before || !after || rest.length > 2) return undefined
-        if (!object('entry', 'run', before) || !object('report', 'run', after)) return undefined
-        search.ansicht = 'vergleich'
-        return '/audit'
-      }
-      if (rest[0] === 'runs' && rest[1] !== undefined) {
-        if (!object('report', 'run', rest[1])) return undefined
-        rest = rest.slice(2)
-      }
-      const [view, detail, ...extra] = rest
-      if (extra.length) return undefined
-      if (view === undefined) return '/audit'
-      if (view === 'page') {
-        if (!detail?.startsWith('~') || !uuid.test(detail.slice(1))) return undefined
-        search.ansicht = 'urls'
-        search.url = detail.slice(1)
-        return '/audit'
-      }
-      const internal = auditViews.from(view)
-      if (!internal) return undefined
-      search.ansicht = internal
-      if (detail !== undefined) {
-        if (view !== 'findings' || !/^[a-z0-9_]{1,40}$/.test(detail)) return undefined
-        search.rule = detail
-      }
-      return '/audit'
-    }
-    case 'actions': {
-      if (a === 'packages') {
-        if (!b || c || !object('task', 'package', b)) return undefined
-        return '/action'
-      }
-      if (a !== undefined) {
-        const view = actionViews.from(a)
-        if (!view || b) return undefined
-        search.action = view
-      }
-      return '/action'
-    }
+    case 'audit':
+      return auditRoute()
+    case 'actions':
+      return actionRoute()
     case 'keywords':
-      if (a === undefined) return '/keywords'
-      if (a === 'r' && b && !c && digits.test(b)) {
-        search.kwRun = b
-        return '/keywords'
-      }
-      if (a === 'library' && !b) return '/datenbank'
-      if (a === 'k' && b && !c) {
-        search.term = b
-        return '/keyword'
-      }
-      return undefined
+      return keywordRoute()
     case 'rankings':
       return a === undefined ? '/rankings' : undefined
     case 'local':
@@ -800,39 +866,18 @@ function workspaceRoute(
       if (a === 'new' && !b) return ((search.entry = 'new'), '/wissen')
       return !b && object('entry', 'document', a) ? '/wissen' : undefined
     case 'reports':
-      if ((a === 'new' || a === 'measurement') && !b)
-        return ((search.entry = a === 'new' ? 'new' : 'messung'), '/berichte')
-      return !b && object('entry', 'document', a) ? '/berichte' : undefined
+      return reportRoute()
     case 'content':
-      if (a === undefined) return '/content'
-      if (a !== 'runs' || !b || !object('report', 'run', b)) return undefined
-      if (c === undefined) return '/content'
-      if (c !== 'page' || !d?.startsWith('~') || !uuid.test(d.slice(1)) || e) return undefined
-      search.url = d.slice(1)
-      return '/content'
+      return contentRoute()
     case 'domain':
       if (a === undefined) return '/domain'
       if (b !== undefined || !domainTabs.includes(a)) return undefined
       search.doTab = a
       return '/domain'
     case 'competitors':
-      if (a === 'duel') {
-        if (!b || !c || d || !host.test(b) || !host.test(c)) return undefined
-        search.cpView = 'duel'
-        search.cpA = b
-        search.cpB = c
-        return '/domains'
-      }
-      if ((a === 'topics' || a === 'keywords') && !b) {
-        search.cpView = a
-        return '/domains'
-      }
-      return !b && object('entry', 'document', a) ? '/domains' : undefined
+      return competitorRoute()
     case 'ai':
-      if (a === 'prompts') return !c && object('entry', 'document', b) ? '/ki/prompts' : undefined
-      if ((a === 'explorer' || a === 'tracking') && !b)
-        return a === 'explorer' ? '/ki/explorer' : '/ki/tracking'
-      return undefined
+      return aiRoute()
     case 'settings':
       if (b) return undefined
       if (a) search.s = a

@@ -207,14 +207,12 @@ export function ReportPage({
   domain,
   locale,
   preview = false,
-  example = false,
 }: {
   title: string
   body: Report | ReportPreview
   domain: string
   locale: Locale
   preview?: boolean
-  example?: boolean
 }) {
   const language = body.language ?? locale
   const t = translator(language)
@@ -246,7 +244,6 @@ export function ReportPage({
               <bdi>{domain}</bdi>
             </strong>
           )}
-          {example && <Badge icon="eye">{t('msSample')}</Badge>}
           {'draft' in body && body.draft && <Badge>{t('rpDraft')}</Badge>}
         </div>
         <span className="rp-kicker">

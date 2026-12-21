@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { withComponent } from './component-page.ts'
+import {
+  ConfirmDiscovery,
+  DiscoveryPreview,
+  DiscoveryQuote,
+  QuoteDiscovery,
+} from '@crawlfoundry/contracts/keyword-discovery'
+
+// The browser uses the actual query hooks, HTTP client, purchase and confirmation
+// controls. Every request is intercepted, including the discovery price reads.
+await test('Discovery charges only the reviewed price after an explicit click', async (t) => {
+  const component = `
+        import {createRoot} from 'react-dom/client'
+        import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+        import {PageContext} from './context.ts'
+        import {translator} from './messages.ts'
+        import {useDiscovery,usePrice} from './keyword-discovery-data.ts'
+        import {usePurchases} from './keyword-discovery-buy.tsx'
+        import {ActionBar} from './keyword-discovery-actions.tsx'
+        const page={data:{identity:{session:'test'}},site:{workspaceId:'${randomUUID()}',accessRevision:'one',canStart:true},generation:1,locale:'de',path:'/keywords',search:{},t:translator('de'),feed:{getSnapshot:()=>({generation:1})}}
+        const run={id:'${randomUUID()}',number:7,state:'ready',candidates:1,measured:0,market:'DE',language:'de',seeds:['Rosen']}
+        const root=createRoot(document.body)
+        const key=['account','test',1]
+        function Controls({request,index,filtered}) {
+          const discovery=useDiscovery(), purchases=usePurchases(discovery,run)
+          const price=usePrice(discovery,run,filtered||request.kind==='competitor'?undefined:request)
+          return <main data-busy={purchases.busy} data-index={index}>
+            {filtered?<ActionBar discovery={discovery} run={run} purchases={purchases} known={new Map()}
+              query={{exact:'Rosen',page:3}} selection={{all:true,keys:[]}} total={1} />:
+              <button onClick={()=>purchases.start(request,price.data)}>Buy {price.data?.maximumCents}</button>}
+            {purchases.elements}
+          </main>
+        }
+        window.addEventListener('scenario',({detail})=>{
+          const cache=new QueryClient()
+          window.preference=quiet=>cache.setQueryData(key,{purchases:{quiet,limitCents:10}})
+          window.invalidate=()=>cache.invalidateQueries({queryKey:key,refetchType:'none'})
+          window.refetch=()=>{void cache.fetchQuery({queryKey:key,queryFn:()=>new Promise(()=>{})})}
+          window.preference(detail.quiet)
+          root.render(<QueryClientProvider client={cache} key={detail.index}><PageContext.Provider value={page}>
+            <Controls {...detail}/>
+          </PageContext.Provider></QueryClientProvider>)
+        })
+  `
+  await withComponent(component, async (page, mount, errors) => {
+    page.setDefaultTimeout(3500)
+    let cents = 3,
+      index = 0,
+      reads = 0,
+      quotes = 0
+    let remaining = 100,
+      changed = false,
+      free = false,
+      lost = false
+    let paused: Promise<void> | undefined
+    let refused = false
+    const orders: { id: string; cents: number; key: string | undefined; quiet: string | undefined }[] =
+      []
+    let kind: QuoteDiscovery['kind'] = 'metrics'
+    const selections: QuoteDiscovery[] = []
+    function preview() {
+      const cost = free ? 0 : cents
+      const externalUsd = String(cost / 100)
+      const short = remaining < cost
+      const daily = {
+        scope: 'organization',
+        period: 'daily',
+        maximumCents: remaining,
+        usedCents: 0,
+        canRaise: false,
+        resetsAt: null,
+      }
+      return DiscoveryPreview.parse({
+        previewId: String(cost).padStart(64, '0'),
+        run: 7,
+        kind,
+        reused: free ? 1 : 0,
+        purchased: free ? 0 : 1,
+        subjects: kind === 'related' ? ['Rosen'] : [],
+        lines: free ? [] : [{ id: kind, quantity: 1, unitPrice: externalUsd, currency: 'USD' }],
+        maximumCents: cost,
+        payer: 'operator',
+        walletCents: 0,
+        externalUsd: free ? null : externalUsd,
+        eurPerUsd: free ? null : '1',
+        priceVersion: 1,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 600000,
+        budget: { remainingCents: remaining, limits: [daily] },
+        blocked: short ? 'budget' : null,
+        blocking: short ? daily : null,
+      })
+    }
+    await page.route('**/*', async (route) => {
+      const req = route.request()
+      const path = new URL(req.url()).pathname
+      if (path === '/')
+        return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
+      if (path.endsWith('/competitors')) return route.fulfill({ json: { competitors: [] } })
+      if (path.endsWith('/orders')) {
+        if (req.method() === 'GET') return route.fulfill({ json: { run: 7, orders: [] } })
+        const order = ConfirmDiscovery.parse(req.postDataJSON())
+        const quiet = req.headers()['x-crawl-quiet-cents']
+        orders.push({
+          id: order.id,
+          cents: order.maximumCents,
+          key: req.headers()['idempotency-key'],
+          quiet,
+        })
+        if (refused && quiet)
+          return route.fulfill({ status: 409, json: { error: 'conflict', requestId: randomUUID() } })
+        if (lost) return route.abort()
+        return route.fulfill({
+          json: {
+            id: order.id,
+            run: 7,
+            kind,
+            state: 'queued',
+            maximumCents: order.maximumCents,
+            chargedCents: null,
+            heldCents: 0,
+            heldUntil: null,
+            found: 0,
+            createdAt: Date.now(),
+            acceptedAt: Date.now(),
+            finishedAt: null,
+            issue: null,
+          },
+        })
+      }
+      if (path.endsWith('/preview')) {
+        selections.push(QuoteDiscovery.parse(req.postDataJSON()))
+        reads++
+        return route.fulfill({ json: preview() })
+      }
+      if (path.endsWith('/quotes')) {
+        selections.push(QuoteDiscovery.parse(req.postDataJSON()))
+        quotes++
+        await paused
+        const value = preview()
+        if (!free && (req.headers()['x-crawl-discovery-preview'] !== value.previewId || value.blocked))
+          return route.fulfill({ status: 409, json: { error: 'conflict', requestId: randomUUID() } })
+        return route.fulfill({
+          json: DiscoveryQuote.parse({ ...value, id: randomUUID(), priceVersion: changed ? 2 : 1 }),
+        })
+      }
+      errors.push(path)
+      await route.abort()
+    })
+    await page.goto('http://localhost/')
+    await mount()
+    const start = page.getByRole('button', { name: 'Buy 3' })
+    const dialog = page.getByRole('dialog')
+    const confirm = dialog.getByRole('button', { name: /Für .* laden/ })
+    const ready = () => page.locator('main[data-busy="false"]').waitFor()
+    const setup = async (next: QuoteDiscovery['kind'] = 'metrics', quiet = true, filtered = false) => {
+      reads = quotes = 0
+      orders.length = 0
+      selections.length = 0
+      remaining = 100
+      changed = free = lost = refused = false
+      paused = undefined
+      cents = 3
+      kind = next
+      const request = next === 'related' ? { kind: next, modes: ['ideas'] } : { kind: next }
+      await page.evaluate((detail) => window.dispatchEvent(new CustomEvent('scenario', { detail })), {
+        index: ++index,
+        request,
+        quiet,
+        filtered,
+      })
+      await page.locator('main[data-index="' + index + '"]').waitFor()
+      if (next !== 'competitor' && !filtered) await start.waitFor()
+    }
+    await t.test('3 cents on load create no quote, a jump to 4 cents needs new consent', async () => {
+      await setup()
+      assert.deepEqual([reads, quotes, orders.length], [1, 0, 0])
+      cents = 4
+      await start.click()
+      assert.match(await confirm.innerText(), /0,04/)
+      assert.match(await dialog.innerText(), /0,04 USD · 1 USD = 1 EUR/)
+      assert.equal(orders.length, 0)
+      await confirm.click()
+      await dialog.waitFor({ state: 'detached' })
+      assert.deepEqual(
+        orders.map((o) => o.cents),
+        [4],
+      )
+    })
+    await t.test('unchanged metrics and related keywords still start directly', async () => {
+      for (const product of ['metrics', 'related'] as const) {
+        await setup(product)
+        await start.click()
+        await ready()
+        assert.deepEqual([quotes, orders.length, orders[0]?.cents], [1, 1, 3])
+        assert.equal(orders[0]?.quiet, '3')
+        assert.equal(await dialog.count(), 0)
+      }
+    })
+    await t.test(
+      'a refusal from another session asks for manual approval without a quiet header',
+      async () => {
+        await setup()
+        refused = true
+        await start.click()
+        await confirm.waitFor()
+        assert.deepEqual(
+          orders.map((order) => order.quiet),
+          ['3'],
+        )
+        await confirm.click()
+        await dialog.waitFor({ state: 'detached' })
+        assert.deepEqual(
+          orders.map((order) => order.quiet),
+          ['3', undefined],
+        )
+      },
+    )
+    await t.test('invalidated and refreshing account data cannot grant permission', async () => {
+      for (const action of ['invalidate', 'refetch'] as const) {
+        await setup()
+        await page.evaluate((name) => {
+          const controls = window as Window & typeof globalThis & Record<typeof name, () => void>
+          controls[name]()
+        }, action)
+        await start.click()
+        await confirm.waitFor()
+        assert.equal(quotes, 0)
+        assert.equal(orders.length, 0)
+        await page.keyboard.press('Escape')
+      }
+    })
+    await t.test('all filtered results bind both reads and purchases to the active filter', async () => {
+      await setup('metrics', true, true)
+      const more = page.getByRole('button', { name: 'Weitere Aktionen' })
+      if (await more.isVisible()) await more.click()
+      await page
+        .getByRole('button', { name: /Kennzahlen.*0,03/ })
+        .or(page.getByRole('menuitem', { name: /Kennzahlen.*0,03/ }))
+        .click()
+      await ready()
+      const request = QuoteDiscovery.parse({ kind: 'metrics', filter: { exact: 'Rosen', page: 1 } })
+      assert.deepEqual(selections, [request, request])
+      assert.equal(orders.length, 1)
+    })
+    await t.test(
+      'changed version, newly exhausted daily limit and revoked quiet preference prevent payment',
+      async () => {
+        for (const reason of ['version', 'budget', 'preference']) {
+          await setup()
+          if (reason === 'version') changed = true
+          if (reason === 'budget') remaining = 2
+          const hold = Promise.withResolvers<void>()
+          paused = hold.promise
+          await start.click()
+          if (reason === 'preference')
+            await page.evaluate(() =>
+              (
+                window as Window & typeof globalThis & { preference: (quiet: boolean) => void }
+              ).preference(false),
+            )
+          hold.resolve()
+          await dialog.waitFor()
+          await dialog.locator('.kd-price').waitFor()
+          if (reason === 'budget') assert.equal(await confirm.count(), 0)
+          assert.equal(orders.length, 0, reason)
+          await page.keyboard.press('Escape')
+        }
+      },
+    )
+    await t.test('newly free results cost nothing and a competitor preview only reads', async () => {
+      await setup()
+      free = true
+      await start.click()
+      await ready()
+      assert.equal(orders.length, 0)
+      await setup('competitor')
+      free = true
+      await page.getByRole('button', { name: 'Buy', exact: true }).click()
+      await dialog.getByLabel('Domain des Wettbewerbers').fill('other.example')
+      const load = dialog.getByRole('button', { name: 'Kostenlos laden' })
+      await load.waitFor()
+      assert.equal(quotes, 0)
+      await load.click()
+      await dialog.waitFor({ state: 'detached' })
+      assert.deepEqual([quotes, orders.length], [1, 0])
+    })
+    await t.test('loss of confirmation reuses the same order and idempotency key', async () => {
+      await setup('metrics', false)
+      await start.click()
+      await confirm.waitFor()
+      assert.equal(quotes, 0)
+      lost = true
+      await confirm.click()
+      await dialog.getByRole('alert').waitFor()
+      lost = false
+      await confirm.click()
+      await dialog.waitFor({ state: 'detached' })
+      assert.equal(quotes, 1)
+      assert.equal(orders.length, 2)
+      assert.ok(orders[0]?.key)
+      assert.equal(orders[0].quiet, undefined)
+      assert.deepEqual(orders[0], orders[1])
+    })
+    await t.test(
+      'manual review after a lost direct receipt keeps the same idempotency key',
+      async () => {
+        await setup()
+        lost = true
+        await start.click()
+        await page.getByRole('alert').waitFor()
+        await page.evaluate(() =>
+          (window as Window & typeof globalThis & { preference: (quiet: boolean) => void }).preference(
+            false,
+          ),
+        )
+        lost = false
+        await start.click()
+        await confirm.click()
+        await dialog.waitFor({ state: 'detached' })
+        assert.equal(quotes, 1)
+        assert.ok(orders[0]?.key)
+        assert.deepEqual(orders[1], { ...orders[0], quiet: undefined })
+      },
+    )
+  })
+})

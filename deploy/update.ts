@@ -1,21 +1,11 @@
-import {
-  existsSync,
-  readFileSync,
-  readdirSync,
-  lstatSync,
-  unlinkSync,
-  statfsSync,
-  mkdirSync,
-  copyFileSync,
-  linkSync,
-  constants,
-} from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, statfsSync, mkdirSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { z } from 'zod'
-import { randomUUID } from 'node:crypto'
+import { stageWeb } from './assets.ts'
 import { isDeepStrictEqual } from 'node:util'
 import { unlock } from './archive.ts'
 import { atomicFile } from './files.ts'
+import { sourceDigest } from './hash.ts'
 import {
   checkProviderFiles,
   compose,
@@ -26,16 +16,24 @@ import {
   type Installation,
 } from './config.ts'
 import { providerServices } from './providers.ts'
-import { control, diagnose, up, databaseOnly } from './control.ts'
+import { stopAgent } from './agent.ts'
+import { requireRepositoryIdle } from './sandbox/prepare.ts'
+import { automaticUpdateReady, control, diagnose, up, databaseOnly } from './control.ts'
 import { checkTracking } from './tracking-control.ts'
 import { buildImages, release, supports, templates } from './docker.ts'
-import { backup, assets, verifyArchive } from './recovery.ts'
+import { backup, verifyArchive } from './recovery.ts'
+import { sameServices, updateBlocker } from './check-update.ts'
 
 const Upgrade = z.strictObject({
   before: Instance,
   after: Instance,
   path: z.string().min(1),
   phase: z.enum(['prepare', 'migrate', 'start']),
+  automatic: z.literal(true).optional(),
+  bundle: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   at: z.int().positive(),
   fingerprint: z
     .string()
@@ -46,25 +44,6 @@ type Upgrade = z.infer<typeof Upgrade>
 const stateFile = (i: Installation) => join(i.home, 'update.json')
 export const updating = (i: Installation) => existsSync(stateFile(i))
 
-function stageWeb(i: Installation) {
-  const dir = join(import.meta.dirname, 'images', 'app', 'web', 'assets')
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile()) throw new Error('Unsupported asset')
-    const src = join(dir, entry.name)
-    const dest = join(assets(i), entry.name)
-    if (!existsSync(dest)) {
-      const tmp = join(i.home, '.asset-' + randomUUID())
-      copyFileSync(src, tmp, constants.COPYFILE_EXCL)
-      try {
-        linkSync(tmp, dest)
-      } finally {
-        unlinkSync(tmp)
-      }
-    }
-    if (!lstatSync(dest).isFile() || !readFileSync(src).equals(readFileSync(dest)))
-      throw new Error('Unexpected public asset with the same name')
-  }
-}
 function plan(i: Installation, path: string, offline: boolean): Upgrade {
   const { home, ...before } = i
   checkProviderFiles(i)
@@ -72,13 +51,7 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
   const source = release.predecessors.find((p) => p.version === i.version)
   if (!source) throw new Error('This package does not support that predecessor')
   const status = control(i, { action: 'status' })
-  if (
-    !status.installed ||
-    status.paused ||
-    status.schema !== source.schema ||
-    status.pending !== 0 ||
-    status.reserved !== '0'
-  )
+  if (updateBlocker(status, source.schema))
     throw new Error('Check setup, schema, pending work and reservations before updating')
   if (existsSync(path)) throw new Error('Use a new archive path')
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -87,33 +60,36 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
     if (space.bavail * space.bsize < release.minimumFreeMiB * 1048576)
       throw new Error('Insufficient free space')
   }
-  for (const file of ['compose.yaml', 'preview.yaml', i.mode + '.yaml']) {
-    if (!readFileSync(join(templates, file)).equals(readFileSync(join(i.home, file))))
-      throw new Error('Review changed service definitions before updating')
-  }
+  if (!sameServices(i, templates)) throw new Error('Review changed service definitions before updating')
   if (i.images.CF_APP_IMAGE.includes('@') && !process.env.CF_RELEASE_EVIDENCE)
     throw new Error('Signed installations require a signed update')
-  const images = buildImages(offline, i.mode)
+  const images = buildImages(offline, i.mode, i.version)
   const after = Instance.parse({ ...before, images, version: release.version })
   if (after.images.CF_POSTGRES_IMAGE !== i.images.CF_POSTGRES_IMAGE)
     throw new Error('Database image transitions require separate validation')
   compose(i, ['config', '--quiet'])
-  const state = Upgrade.parse({ before, after, path, at: Date.now(), phase: 'prepare' })
-  atomicFile(stateFile(i), JSON.stringify(state))
-  return state
+  return Upgrade.parse({
+    before,
+    after,
+    path,
+    at: Date.now(),
+    phase: 'prepare',
+    ...(after.images.CF_APP_IMAGE.includes('@') && { bundle: sourceDigest(import.meta.dirname) }),
+  })
 }
 
-export async function update(i: Installation, file: string, key: string, offline: boolean) {
-  const { home } = i
-  const path = resolve(file)
-  const state = updating(i)
-    ? Upgrade.parse(JSON.parse(readFileSync(stateFile(i), 'utf8')))
-    : plan(i, path, offline)
+function validateUpgrade(i: Installation, state: Upgrade, path: string, offline: boolean) {
+  const { home, ...installed } = i
   const old = { home, ...state.before }
   const current = { home, ...state.after }
+  const expectedInstallation =
+    (state.phase !== 'start' && isDeepStrictEqual(installed, state.before)) ||
+    (state.phase !== 'prepare' && isDeepStrictEqual(installed, state.after))
   const signed = current.images.CF_APP_IMAGE.includes('@')
-  const verified = signed ? buildImages(offline, current.mode) : undefined
+  const verified = signed ? buildImages(offline, current.mode, old.version) : undefined
   if (
+    (state.bundle && (!signed || sourceDigest(import.meta.dirname) !== state.bundle)) ||
+    (signed && state.phase !== 'prepare' && !state.fingerprint) ||
     (old.images.CF_APP_IMAGE.includes('@') && !signed) ||
     (verified &&
       Object.entries(verified).some(([k, v]) => v !== current.images[k as keyof typeof current.images]))
@@ -121,16 +97,12 @@ export async function update(i: Installation, file: string, key: string, offline
     throw new Error('Resume with the same signed release')
   if (
     state.path !== path ||
-    old.id !== i.id ||
-    current.id !== i.id ||
-    old.epoch !== i.epoch ||
-    current.epoch !== i.epoch ||
-    !isDeepStrictEqual(old.providers, i.providers) ||
-    !isDeepStrictEqual(current.providers, i.providers) ||
-    !isDeepStrictEqual(old.tracking, i.tracking) ||
-    !isDeepStrictEqual(current.tracking, i.tracking) ||
-    old.renderer !== i.renderer ||
-    current.renderer !== i.renderer ||
+    !isDeepStrictEqual(
+      { ...state.before, images: current.images, version: current.version },
+      state.after,
+    ) ||
+    !expectedInstallation ||
+    old.images.CF_POSTGRES_IMAGE !== current.images.CF_POSTGRES_IMAGE ||
     current.version !== release.version ||
     !release.predecessors.some((v) => v.version === old.version) ||
     (!signed &&
@@ -141,6 +113,25 @@ export async function update(i: Installation, file: string, key: string, offline
       ))
   )
     throw new Error('Resume with the original package, installation and archive')
+  return { old, current, signed }
+}
+
+export async function update(
+  i: Installation,
+  file: string,
+  key: string,
+  offline: boolean,
+  admit?: () => boolean,
+) {
+  const { home } = i
+  const path = resolve(file)
+  const resume = updating(i)
+  if (resume && admit) throw new Error('Resume the interrupted update first')
+  requireRepositoryIdle(i)
+  const state = resume
+    ? Upgrade.parse(JSON.parse(readFileSync(stateFile(i), 'utf8')))
+    : plan(i, path, offline)
+  const { old, current, signed } = validateUpgrade(i, state, path, offline)
   const advance = (phase: Upgrade['phase']) => {
     atomicFile(stateFile(i), JSON.stringify({ ...state, phase }))
     state.phase = phase
@@ -151,10 +142,23 @@ export async function update(i: Installation, file: string, key: string, offline
   const staged =
     state.phase === 'migrate' && readFileSync(join(home, '.env'), 'utf8') === environment(current)
   checkProviderFiles(staged ? current : i)
-  databaseOnly(i)
-  checkTracking(i)
+  // Image downloads can outlast the window. Until this final admission no
+  // service has been restarted or drained and no resume marker is needed.
+  if (!resume) {
+    if (admit) {
+      if (!signed || !admit()) return null
+      state.automatic = true
+    }
+    atomicFile(stateFile(i), JSON.stringify(state))
+  }
+  // Automatic admission already proved the live database and tracking profile.
+  if (!admit) {
+    databaseOnly(i)
+    checkTracking(i)
+  }
   if (state.phase === 'prepare') {
     try {
+      stopAgent(old)
       control(old, { action: 'drain' })
       if (!existsSync(path)) await backup(old, path, key, true)
       const check = await verifyArchive(old, path, key)
@@ -165,7 +169,7 @@ export async function update(i: Installation, file: string, key: string, offline
       )
         throw new Error('Unexpected restore point')
       state.fingerprint = check.fingerprint
-      stageWeb(old)
+      stageWeb(old.home)
       compose(old, [
         'stop',
         '--timeout',
@@ -197,12 +201,18 @@ export async function update(i: Installation, file: string, key: string, offline
     advance('start')
   }
   control(current, { action: 'restart' })
-  up(current)
+  const started = up(current)
   const active = open(home)
-  const { readyForUpdate } = diagnose(active)
+  // A manual resume of an automatic upgrade must prove the same profiles.
+  const readyForUpdate = state.automatic
+    ? started && automaticUpdateReady(active)
+    : diagnose(active).readyForUpdate
   const db = control(active, { action: 'status' })
   if (!readyForUpdate || db.schema !== release.schema || !db.installed || db.paused)
     throw new Error('Check the upgraded services and resume the same update')
   unlinkSync(stateFile(i))
   return { from: old.version, version: current.version, schema: db.schema, verifiedAt: db.verifiedAt }
 }
+
+// Older controllers silently ignore an extra callback argument.
+update.guardedAdmission = true

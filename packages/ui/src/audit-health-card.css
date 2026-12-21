@@ -62,8 +62,8 @@
   color: var(--tone, var(--sub));
 }
 
-.ahc-body {
-  padding: 0 17px 13px;
+.ahc-body,
+.ahc-main-split {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -71,12 +71,8 @@
   min-width: 0;
 }
 
-.ahc-main-split {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1 1 auto;
-  min-width: 0;
+.ahc-body {
+  padding: 0 17px 13px;
 }
 
 .ahc-left,

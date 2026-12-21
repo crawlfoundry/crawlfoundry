@@ -1,5 +1,6 @@
 import { Progress, useStartState } from './start.tsx'
-import { AuditActions } from './first-audit-crawl.tsx'
+import { AuditEmpty } from './audit-empty.tsx'
+import { AuditActions, AuditStart } from './first-audit-crawl.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { AuditExplorer } from './urls.tsx'
 import { Findings } from './findings.tsx'
@@ -26,6 +27,7 @@ import { RenderRun } from './audit-page-render.tsx'
 import { DeviceRun, DeviceToggle } from './audit-devices.tsx'
 import { auditSourceLabel, coverageLabel } from './audit-source.ts'
 import { AutomationHeadControl } from './automation-tool.tsx'
+import { crawlChargeText } from './audit-runs.tsx'
 
 function AuditFindingList({ result }: { result: AuditSummary }) {
   const { t, site, openSite } = usePage()
@@ -72,7 +74,7 @@ function InterruptedNotice({ result }: { result: AuditSummary }) {
       }
       action={
         path !== '/audit' && site.canStart ? (
-          <Button icon="next" onClick={() => openSite(site, '/audit')}>
+          <Button icon="next" onClick={() => openSite(site, '/audit', { report: result.auditId })}>
             {t('goAudit')}
           </Button>
         ) : undefined
@@ -258,9 +260,9 @@ export function AuditPage() {
       site.latest.auditId !== started.current.before
     ) {
       started.current = undefined
-      if (search.report || search.auditExample || selected !== 'summary') openSite(site, '/audit')
+      if (search.report || selected !== 'summary') openSite(site, '/audit')
     }
-  }, [start.busy, start.error, site, openSite, search.report, search.auditExample, selected])
+  }, [start.busy, start.error, site, openSite, search.report, selected])
   const change = (id: Section) =>
     openSite(site, '/audit', {
       device: search.device,
@@ -276,27 +278,15 @@ export function AuditPage() {
     })
   const count = (value: number | undefined) =>
     value === undefined ? {} : { count: value.toLocaleString(locale) }
+  // Never audited and nothing running: every tab shows the start in place.
+  const never = !site.latest && !current && !pinned
   const content = () => {
     if (!requested.success) return <AuditUnavailable />
-    if (pinned && stored.isError)
-      return (
-        <LoadProblem
-          error={stored.error}
-          retry={() => {
-            stored.refetch().catch(() => undefined)
-          }}
-        />
-      )
+    if (never && selected !== 'index' && !(selected === 'leistung' && monitorActive))
+      return <AuditEmpty tab={selected} action={<AuditStart state={start} />} />
+    if (pinned && stored.isError) return <LoadProblem query={stored} />
     if (pinned && !result) return <Loading label={t('loading')} />
-    if (monitorActive && monitor.isError)
-      return (
-        <LoadProblem
-          error={monitor.error}
-          retry={() => {
-            monitor.refetch().catch(() => undefined)
-          }}
-        />
-      )
+    if (monitorActive && monitor.isError) return <LoadProblem query={monitor} />
     if (monitorActive && !monitor.isSuccess) return <Loading label={t('loading')} />
     if (selected === 'index') return <AuditGoogleIndex />
     if (selected === 'leistung')
@@ -311,16 +301,7 @@ export function AuditPage() {
     if (result) return <Report selected={selected} result={result} />
     if (search.url || search.rule || search.report || search.entry || search.cursor || search.position)
       return <AuditUnavailable />
-    return current ? null : (
-      <Panel>
-        <Notice
-          icon="document"
-          tone="teal"
-          title={t('emptyIntro')}
-          description={t(site.offline ? 'exportIntro' : 'emptyText')}
-        />
-      </Panel>
-    )
+    return current ? null : <AuditEmpty tab={selected} action={<AuditStart state={start} />} />
   }
   const detail =
     requested.success &&
@@ -356,7 +337,7 @@ export function AuditPage() {
             <>
               <DeviceToggle />
               <AutomationHeadControl tool="audit" compactOnly />
-              <AuditActions state={start} result={result} />
+              <AuditActions state={start} result={result} start={!never} />
             </>
           }
           status={current?.status === 'running' && <LiveLine job={current} />}
@@ -406,7 +387,12 @@ function Stored({ operation }: { operation: Operation }) {
   if (!result.data) return <Loading label={t('loading')} />
   if (result.data.auditId !== auditId || result.data.workspaceId !== site.workspaceId)
     return <AuditUnavailable />
-  return <CrawlRun operation={operation} result={result.data} />
+  return (
+    <>
+      {coverageLabel(result.data) === 'auInterrupted' && <InterruptedNotice result={result.data} />}
+      <CrawlRun operation={operation} result={result.data} />
+    </>
+  )
 }
 export function RunPage() {
   const { search, site, t, locale, generation, go, client, openSite } = usePage()
@@ -481,19 +467,20 @@ export function RunPage() {
         }
         // Finished runs name their end in the figures; only open runs show a state here.
         context={
-          operation.data &&
-          operation.data.status !== 'completed' && <Status value={operation.data.status} />
+          operation.data && (
+            <>
+              {operation.data.status !== 'completed' && <Status value={operation.data.status} />}
+              {operation.data.crawlCharge && (
+                <span className="sub">{crawlChargeText(operation.data, t, locale)}</span>
+              )}
+            </>
+          )
         }
       />
       {!target.success ? (
         <Notice title={t('notAvailable')} description={t('wrongTarget')} tone="amber" />
       ) : operation.isError ? (
-        <LoadProblem
-          error={operation.error}
-          retry={() => {
-            operation.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={operation} />
       ) : !operation.data ? (
         <Loading label={t('loading')} />
       ) : (

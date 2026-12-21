@@ -1,0 +1,244 @@
+/* Run choice, live counter and stop button in the page head. */
+.run-picker {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.run-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.run-face {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 9px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.run-face svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.run-picker:focus-within .run-face {
+  outline: 2px solid var(--focus, var(--teal));
+  outline-offset: 2px;
+}
+.run-picker:hover .run-face {
+  border-color: var(--sub);
+}
+/* The score of a run is coloured text with its mark, no capsule. */
+.run-score {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.run-score.teal {
+  color: var(--viz-good-text);
+}
+.run-score.amber {
+  color: var(--viz-warn-text);
+}
+.run-score.red {
+  color: var(--viz-bad-text);
+}
+.audit-run-counter {
+  display: inline-flex;
+  align-items: stretch;
+}
+.audit-run-counter > .btn {
+  font-variant-numeric: tabular-nums;
+}
+.audit-run-counter > .btn:first-child:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.audit-run-counter > .btn.audit-stop {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.audit-stop-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--viz-bad);
+}
+.page-status > .audit-live-line {
+  height: 3px;
+  border-radius: 2px;
+}
+.page-status > .audit-live-line.pending {
+  background: var(--hover);
+}
+.ax-kpi-wait {
+  display: inline-block;
+  width: 3.2em;
+  height: 0.8em;
+  border-radius: 4px;
+  background: var(--hover);
+  animation: ax-wait 1.2s ease-in-out infinite alternate;
+}
+@keyframes ax-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ax-kpi-wait {
+    animation: none;
+  }
+}
+
+/* Severity groups in the findings list: each group has its own coloured head
+   and a coloured edge so a rule's level is visible at a glance. */
+.audit-groups section.audit-sev {
+  --sev: var(--sub);
+  --sev-bg: var(--hover);
+  border-left: 3px solid var(--sev);
+}
+.audit-groups section.audit-sev + section.audit-sev {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.audit-groups section.audit-sev.red {
+  --sev: var(--viz-bad-text);
+  --sev-bg: var(--viz-bad-soft);
+}
+.audit-groups section.audit-sev.amber {
+  --sev: var(--viz-warn-text);
+  --sev-bg: var(--viz-warn-soft);
+}
+.audit-groups section.audit-sev.blue {
+  --sev: var(--viz-info-text);
+  --sev-bg: var(--viz-info-soft);
+}
+.audit-groups section.audit-sev > h3.toolbar.audit-chips {
+  padding: 8px 13px;
+  background: var(--sev-bg);
+  color: var(--sev);
+  font-size: 13px;
+  font-weight: 650;
+}
+.audit-groups section.audit-sev > h3 span:last-child {
+  color: var(--sev);
+  font-weight: 600;
+}
+.audit-groups section.audit-sev > .toolbar.audit-url-issue {
+  padding-left: 13px;
+}
+.audit-groups section.audit-sev > .toolbar.audit-url-issue > .audit-dot {
+  display: none;
+}
+
+/* Finding detail: facts in one row, What, Why and Fix side by side, the
+   affected URLs in full width below. No column stays empty. */
+.audit-rule > .audit-explanation {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.audit-rule > .audit-explanation > * {
+  grid-column: 1 / -1;
+}
+.audit-rule > .audit-explanation > .audit-explain-core {
+  grid-column: auto;
+  border-top: 1px solid var(--line);
+}
+.audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
+  border-left: 1px solid var(--line);
+}
+.audit-rule-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 36px;
+  margin: 0;
+  padding: 13px 16px;
+}
+.audit-rule-facts dt {
+  font-size: 12px;
+  color: var(--sub);
+}
+.audit-rule-facts dd {
+  margin: 3px 0 0;
+  font-size: 14px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+@container audit (max-width: 760px) {
+  .audit-rule > .audit-explanation {
+    grid-template-columns: 1fr;
+  }
+  .audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
+    border-left: 0;
+  }
+}
+
+/* Export dialog: one choice of what, one of the format. */
+.export-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.export-choice legend {
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.export-choice .check-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+/* Vocabulary types of a run as a dense grid of filter buttons. */
+.ax-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px 16px;
+  list-style: none;
+}
+.btn.ax-type {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.btn.ax-type.active {
+  border-color: var(--teal);
+}
+.btn.ax-type strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.btn.ax-type span {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 450;
+}
+
+.cr-figures :is(.btn, div).ax-figure strong.cr-worded {
+  font-size: 15px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+}

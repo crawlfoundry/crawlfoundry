@@ -4,7 +4,13 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { renderPage } from '@crawlfoundry/renderer/browser'
 import { samples } from '@crawlfoundry/worker/sample'
 import { ok } from '../features.ts'
-import { Accepted, Operation, PublicAudit, PublicStatus } from '@crawlfoundry/contracts/audit'
+import {
+  Accepted,
+  Operation,
+  PublicAudit,
+  PublicStatus,
+  renderPageLimit,
+} from '@crawlfoundry/contracts/audit'
 import { publicGoogle, publicSite } from '../public-https.ts'
 import { product } from './product.ts'
 
@@ -26,7 +32,12 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
   await page.reload()
   await click('Website über HTTPS prüfen')
-  const render = dialog.getByRole('checkbox', { name: /JavaScript auf höchstens 3 Seiten/ })
+  const htmlLimit = 100
+  assert.ok(htmlLimit > renderPageLimit)
+  await dialog.getByLabel('Seitenlimit für diese Prüfung').selectOption(String(htmlLimit))
+  const render = dialog.getByRole('checkbox', {
+    name: 'JavaScript auf höchstens ' + renderPageLimit + ' Seiten',
+  })
   const consent = dialog.getByRole('checkbox', { name: /Ich bin Inhaber/ })
   const start = dialog.getByRole('button', { name: 'Prüfung starten' })
   const attempt = async () => {
@@ -42,7 +53,10 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   await consent.check()
   assert.ok(await start.isEnabled())
   await render.check()
-  await dialog.getByRole('definition').filter({ hasText: /^3$/ }).waitFor()
+  await dialog
+    .getByRole('definition')
+    .filter({ hasText: new RegExp('^' + renderPageLimit + '$') })
+    .waitFor()
   await dialog.getByText(/vier JavaScript-Dateien/).waitFor()
   const sitemap = dialog.getByRole('checkbox', { name: /sitemap\.xml/ })
   assert.ok(!(await sitemap.isChecked()))
@@ -54,7 +68,7 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   assert.equal(request.approvalId, grant.profile.approvalId)
   assert.equal(request.render, true)
   assert.equal(request.sitemap, true)
-  assert.equal(request.pageLimit, 3)
+  assert.equal(request.pageLimit, renderPageLimit)
   await sitemap.uncheck()
   await render.uncheck()
   await dialog.getByText('Aus · nur HTML').waitFor()
@@ -62,7 +76,7 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   const html = PublicAudit.parse(plain.postDataJSON())
   assert.equal('render' in html, false)
   assert.equal('sitemap' in html, false)
-  assert.equal(html.pageLimit, 25)
+  assert.equal(html.pageLimit, htmlLimit)
   assert.notEqual(
     await plain.headerValue('Idempotency-Key'),
     await rendered.headerValue('Idempotency-Key'),
@@ -89,6 +103,11 @@ await test('authorized interactive rendering reaches the stored audit and report
   assert.ok(browser)
   const root = site.origin + '/#/audit?site=' + site.fixture.a
   const path = '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/start'
+  const detail = (name: string) =>
+    page
+      .getByRole('navigation', { name: 'Bereiche der URL' })
+      .getByRole('button', { name, exact: true })
+      .click()
   // `rendered`: the start page canonicalizes to a noindex page, so neither is a duplicate.
   // `duplicate`: two indexable pages share only their rendered title.
   for (const mode of ['rendered', 'duplicate', 'fallback'] as const) {
@@ -135,6 +154,9 @@ await test('authorized interactive rendering reaches the stored audit and report
       undefined,
       ({ path, resource }) => {
         fetches.push(path)
+        // The gateway exposes the sitemap list from its cached robots.txt.
+        if (resource === 'robots')
+          return Promise.resolve({ ok: true, path, status: 200, redirects: 0, html: '' })
         if (resource === 'sitemap')
           return Promise.resolve({
             ok: true,
@@ -166,7 +188,10 @@ await test('authorized interactive rendering reaches the stored audit and report
       },
     )
     await processAudit(worker, adapter, operationId)
-    assert.deepEqual(fetches, online ? ['/', '/garten/'] : ['/', '/sitemap.xml', '/garten/'])
+    assert.deepEqual(
+      fetches,
+      online ? ['/', '/garten/'] : ['/', '/robots.txt', '/sitemap.xml', '/garten/'],
+    )
     const { auditId } = Operation.parse(await ok(await owner.call('operations/' + operationId)))
     assert.ok(auditId)
     if (mode === 'rendered') {
@@ -198,25 +223,27 @@ await test('authorized interactive rendering reaches the stored audit and report
     }
     await click('Beleg ansehen · /')
     await visible(online ? 'Garten im Browser' : 'Statischer Garten')
-    if (!online) await visible('Weitere Pfade aufgenommen')
-    if (pair) await visible('Weitere Seiten mit gleichem Titel')
+    if (online) await detail('Befunde')
+    if (pair) await visible('Weitere Seiten mit gleichem Titel · 1')
     if (mode === 'rendered') {
-      const peers = page.getByText('Weitere Seiten mit gleichem Titel', { exact: true })
+      await visible('Fehlende hreflang-Rückverweise')
+      const peers = page.getByText(/Weitere Seiten mit gleichem Titel/)
       assert.equal(await peers.count(), 0)
-      await page
-        .getByRole('navigation', { name: 'Bereiche der URL' })
-        .getByRole('button', { name: 'Inhalt', exact: true })
-        .click()
+      await detail('Bilder und Ressourcen')
+      await click('Hreflang · 1')
       await visible('Ziel hat noindex')
       await visible('Davon ohne Rückverweis')
       assert.equal(await peers.count(), 0)
       await p.screens('rendered-audit')
     } else if (!online) {
+      await detail('Technik')
+      await visible('Weitere Pfade aufgenommen')
       await visible('Der Renderdienst war nicht verfügbar.')
       await page
         .getByText(/Nur HTML nach Renderfehler/)
         .first()
         .waitFor()
+      await p.screens('render-fallback')
     }
   }
   p.clean()

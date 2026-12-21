@@ -10,8 +10,9 @@ import {
   type SupportKind,
 } from '@crawlfoundry/contracts/support'
 import { Button, ChoiceCard, TextArea } from '@crawlfoundry/ui'
-import { RequestError, errorLabel, read } from './api.ts'
-import { usePage } from './context.ts'
+import { shortReference } from '@crawlfoundry/contracts/errors'
+import { RequestError, errorLabel, read, recentProblems, type RecentProblem } from './api.ts'
+import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
 
 const support = hc<SupportApi>('/').api.v1.support
@@ -20,12 +21,11 @@ const faces = {
   help: { icon: 'help', title: 'spHelp', text: 'spHelpText' },
 } as const
 
-// The operator decides whether reports can be sent. Without a recipient the
-// button stays visible but explains why it does nothing.
-export function ReportButton({ open }: { open: () => void }) {
-  const { t, data } = usePage()
-  const session = data.identity.session
-  const status = useQuery({
+// The operator decides how reports travel: through the mail server of the
+// installation, or without one from the person's own mail program to the contact.
+function useSupport() {
+  const session = usePage().data.identity.session
+  return useQuery({
     queryKey: ['support', session],
     queryFn: ({ signal }) =>
       read(
@@ -35,26 +35,66 @@ export function ReportButton({ open }: { open: () => void }) {
     staleTime: Infinity,
     retry: false,
   })
-  const off = status.data?.available === false
+}
+
+export function ReportButton({ open }: { open: () => void }) {
+  const { t } = usePage()
+  useSupport()
   return (
     <Button
       data-help="report"
       variant="ghost"
       icon="bug"
       aria-label={t('report')}
-      aria-disabled={off || undefined}
-      title={t(off ? 'spUnavailable' : 'spTooltip')}
-      className={off ? 'sp-off' : undefined}
-      onClick={() => {
-        if (!off) open()
-      }}
+      title={t('spTooltip')}
+      onClick={open}
     />
   )
 }
 
+// The draft for the person's own mail program: the description first, then the
+// facts the operator would otherwise get from the server.
+function draftMail(
+  contact: string,
+  facts: { kind: SupportKind; message: string; domain: string; problems: RecentProblem[] },
+) {
+  const lines = [
+    facts.message,
+    '',
+    '—',
+    'Seite / Page: ' + window.location.pathname,
+    'Workspace: ' + facts.domain,
+    ...facts.problems.map(
+      (p, i) =>
+        'Problem ' +
+        String(i + 1) +
+        ': ' +
+        [p.code, p.reference ?? '–', new Date(p.at).toISOString(), p.page].join(' · '),
+    ),
+  ]
+  const subject =
+    'Crawl Foundry · ' +
+    (facts.kind === 'bug' ? 'Bug' : 'Hilfe / Help') +
+    ' · ' +
+    facts.message.slice(0, 60)
+  return (
+    'mailto:' +
+    contact +
+    '?subject=' +
+    encodeURIComponent(subject.replace(/\s+/g, ' ')) +
+    '&body=' +
+    encodeURIComponent(lines.join('\r\n'))
+  )
+}
+
 export function Report({ close, sent }: { close: () => void; sent: () => void }) {
-  const { t, data, site } = usePage()
+  const { t, data, site, locale } = usePage()
+  const status = useSupport().data
+  const direct = status?.available === false
+  const contact = status?.contact
   const hint = useId()
+  // The last refusals before the report, as they were when the dialog opened.
+  const [problems] = useState(recentProblems)
   const [kind, pick] = useState<SupportKind>('bug')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -64,12 +104,23 @@ export function Report({ close, sent }: { close: () => void; sent: () => void })
     if (busy) return
     const text = message.trim()
     if (text.length < supportMessage.min) return setProblem(t('spTooShort', { min: supportMessage.min }))
+    if (direct) {
+      if (!contact) return
+      window.location.href = draftMail(contact, { kind, message: text, domain: site.domain, problems })
+      return close()
+    }
     setBusy(true)
     setProblem(undefined)
     read(
       support.$post(
         {
-          json: { kind, message: text, page: window.location.pathname, workspaceId: site.workspaceId },
+          json: {
+            kind,
+            message: text,
+            page: window.location.pathname,
+            workspaceId: site.workspaceId,
+            ...(problems.length ? { problems } : {}),
+          },
         },
         { headers: { 'X-Crawl-Session': data.identity.session } },
       ),
@@ -84,7 +135,7 @@ export function Report({ close, sent }: { close: () => void; sent: () => void })
       (e: unknown) => {
         setBusy(false)
         const label: Label =
-          e instanceof RequestError && e.code === 'limit_reached' ? 'spLimit' : errorLabel(e)
+          e instanceof RequestError && e.code === 'rate_limited' ? 'spLimit' : errorLabel(e)
         setProblem(t(label))
       },
     )
@@ -122,11 +173,24 @@ export function Report({ close, sent }: { close: () => void; sent: () => void })
           }}
         />
         <div className="sp-meta" id={hint}>
-          <span className="sub">{t('spAttached')}</span>
+          <span className="sub">
+            {direct
+              ? t(contact ? 'spDirect' : 'spNoContact', { address: contact ?? '' })
+              : t('spAttached')}
+          </span>
           <span className="sub sp-count">
             {t('spCount', { count: message.length, max: supportMessage.max })}
           </span>
         </div>
+        {problems.map((problem) => (
+          <p key={problem.at + problem.code} className="sub">
+            {t('fvAttached', {
+              code: problem.code,
+              id: problem.reference ? shortReference(problem.reference) : '–',
+              time: displayDate(problem.at, locale),
+            })}
+          </p>
+        ))}
       </div>
       {problem && (
         <p className="sp-problem" role="alert">
@@ -137,8 +201,13 @@ export function Report({ close, sent }: { close: () => void; sent: () => void })
         <Button disabled={busy} onClick={close}>
           {t('cancel')}
         </Button>
-        <Button type="submit" variant="primary" icon={busy ? 'loading' : 'mail'} disabled={busy}>
-          {t(busy ? 'spSending' : 'spSend')}
+        <Button
+          type="submit"
+          variant="primary"
+          icon={busy ? 'loading' : 'mail'}
+          disabled={busy || (direct && !contact)}
+        >
+          {t(busy ? 'spSending' : direct ? 'spOpenMail' : 'spSend')}
         </Button>
       </div>
     </form>

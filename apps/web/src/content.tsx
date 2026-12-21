@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import { Button, PageHeader, Notice } from '@crawlfoundry/ui'
 import { TextCheck } from './content-check.tsx'
-import { Examples, Inventory } from './content-inventory.tsx'
+import { ContentEmpty, Inventory } from './content-inventory.tsx'
 import { GoogleInventory } from './content-landings.tsx'
 import { PageReview } from './content-review.tsx'
 import { usePage } from './context.ts'
@@ -53,14 +53,14 @@ export function Content() {
                 {t(landings ? 'ctCrawlList' : 'ctGoogleList')}
               </Button>
             )}
-            <TextCheck key={site.workspaceId} />
+            <TextCheck key={site.workspaceId} quiet={empty && !landings} />
           </>
         }
       />
       {landings ? (
         <GoogleInventory key={site.workspaceId} />
       ) : empty ? (
-        <Examples />
+        <ContentEmpty />
       ) : !audit.success || !page.success ? (
         <Notice
           title={t('notAvailable')}

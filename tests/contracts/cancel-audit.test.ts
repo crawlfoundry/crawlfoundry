@@ -7,7 +7,7 @@ import { local } from '../../tools/local.ts'
 import { expectProblem, login, readHeaders } from '../client.ts'
 import { standard } from '../setup.ts'
 
-await test('only an explicit request in the initiating browser scope can cancel the named audit', async () => {
+await test('only an explicit browser request of the initiator or a manager can cancel the named audit', async () => {
   await using t = await local({ worker: false })
   const { a, editor, apiKey } = t.fixture
   const { operationId } = await startAudit(t.db, editor, a, randomUUID(), standard)
@@ -20,7 +20,8 @@ await test('only an explicit request in the initiating browser scope can cancel 
     )
     const site = dashboard.sites.find((site) => site.workspaceId === a)
     assert.ok(site && site.operations[0]?.operationId === operationId)
-    assert.equal(site.operations[0].canCancel, profile === 'editor')
+    // The initiator or a manager of the organization (paid_cancel.sql).
+    assert.equal(site.operations[0].canCancel, profile !== 'reader')
     return {
       cookie,
       'X-Crawl-Session': dashboard.identity.session,
@@ -44,7 +45,6 @@ await test('only an explicit request in the initiating browser scope can cancel 
     { 'X-Crawl-Access': '' },
     { 'X-Crawl-Access': 'stale' },
     readHeaders(apiKey),
-    await headers('owner'),
     await headers('reader'),
   ])
     await expectProblem(await post(confirmed, denied), 403)

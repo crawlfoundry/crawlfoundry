@@ -1,5 +1,6 @@
 import { WorkspaceId, PackageId } from '@crawlfoundry/contracts/access'
 import { AuditInput } from '@crawlfoundry/contracts/audit'
+import { comparableClicks } from '@crawlfoundry/contracts/content-signals'
 import {
   ActionList,
   ActionPackage,
@@ -84,6 +85,8 @@ export function createSearchWork(
   const command = CreateSearchWork.parse(input)
   return workspaceCommand(db, actor, WorkspaceId.parse(workspace), async (tx, s) => {
     const id = selected(await evidence.createSearch(tx, s, command))
+    const coverage = await evidence.searchCoverage(tx, s, command)
+    if (!coverage || !comparableClicks(coverage)) throw new Fault('conflict')
     return SearchWorkPackage.parse((await evidence.actions(tx, s, id)).packages[0])
   })
 }

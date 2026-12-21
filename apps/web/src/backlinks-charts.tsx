@@ -283,79 +283,82 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
   // Daily course of the period or the twelve months of the link history. Without
   // daily data the course already is the monthly one.
   const [scale, setScale] = useState<'day' | 'month'>('day')
-  const { totals, before, changes, score } = view
   const course = scale === 'month' && view.months ? view.months : view.course
-  const delta = (now: number | null | undefined, then: number | null | undefined) =>
-    now === null || now === undefined || then === null || then === undefined ? null : now - then
-  // A change names what it compares with: the state before the period.
-  const sinceDay =
-    before &&
-    (course?.unit === 'month' || before.date.endsWith('-01')
-      ? monthName(before.date, locale)
-      : shortDay(before.date, locale))
-  const since = (chip: ReactNode, value: number | null) =>
-    value === null || !sinceDay ? (
-      chip
-    ) : (
-      <>
-        {chip} <span className="sub">{t('b2Since', { date: sinceDay })}</span>
-      </>
-    )
-  const cells: { id: Metric; label: string; value: ReactNode; foot: ReactNode; ready: boolean }[] = [
-    {
-      id: 'domains',
-      label: t('b2Domains'),
-      value: totals?.domains == null ? '–' : number(totals.domains, locale),
-      foot: since(
-        <Delta value={delta(totals?.domains, before?.domains)} />,
-        delta(totals?.domains, before?.domains),
-      ),
-      ready: !!course?.points.some((p) => p.domains !== null),
-    },
-    {
-      id: 'links',
-      label: t('b2Backlinks'),
-      value: totals ? number(totals.links, locale) : '–',
-      foot: since(
-        <Delta value={delta(totals?.links, before?.links)} />,
-        delta(totals?.links, before?.links),
-      ),
-      ready: !!course?.points.some((p) => p.links !== null),
-    },
-    {
-      id: 'authority',
-      label: t('b2Strength'),
-      value: score ? <span className={'bl2-num ' + scoreTone(score.total)}>{score.total}</span> : '–',
-      foot: score && <span className="sub">{t('b2OfHundred')}</span>,
-      ready: !!course?.points.some((p) => p.authority !== null),
-    },
-    {
-      id: 'changes',
-      label: t('b2NewLost'),
-      value: changes ? (
-        <span className="bl2-pair-values">
-          <span className="bl2-up">
-            <Mark kind="new" />
-            {changes.current.newDomains === null ? '–' : number(changes.current.newDomains, locale)}
-          </span>
-          <span className="bl2-down">
-            <Mark kind="lost" />
-            {changes.current.lostDomains === null ? '–' : number(changes.current.lostDomains, locale)}
-          </span>
-        </span>
+  function courseCells() {
+    const { totals, before, changes, score } = view
+    const delta = (now: number | null | undefined, then: number | null | undefined) =>
+      now === null || now === undefined || then === null || then === undefined ? null : now - then
+    // A change names what it compares with: the state before the period.
+    const sinceDay =
+      before &&
+      (course?.unit === 'month' || before.date.endsWith('-01')
+        ? monthName(before.date, locale)
+        : shortDay(before.date, locale))
+    const since = (chip: ReactNode, value: number | null) =>
+      value === null || !sinceDay ? (
+        chip
       ) : (
-        '–'
-      ),
-      foot: (
-        <span className="sub">
-          {changes?.since
-            ? t('b2Since', { date: shortDay(changes.since, locale) })
-            : t('b2DomainsIn', { days: spanDays(view) })}
-        </span>
-      ),
-      ready: !!course?.points.some((p) => p.newDomains !== null),
-    },
-  ]
+        <>
+          {chip} <span className="sub">{t('b2Since', { date: sinceDay })}</span>
+        </>
+      )
+    function changeFoot(key: 'domains' | 'links') {
+      const value = delta(totals?.[key], before?.[key])
+      return since(<Delta value={value} />, value)
+    }
+    const cells: { id: Metric; label: string; value: ReactNode; foot: ReactNode; ready: boolean }[] = [
+      {
+        id: 'domains',
+        label: t('b2Domains'),
+        value: totals?.domains == null ? '–' : number(totals.domains, locale),
+        foot: changeFoot('domains'),
+        ready: !!course?.points.some((p) => p.domains !== null),
+      },
+      {
+        id: 'links',
+        label: t('b2Backlinks'),
+        value: totals ? number(totals.links, locale) : '–',
+        foot: changeFoot('links'),
+        ready: !!course?.points.some((p) => p.links !== null),
+      },
+      {
+        id: 'authority',
+        label: t('b2Strength'),
+        value: score ? <span className={'bl2-num ' + scoreTone(score.total)}>{score.total}</span> : '–',
+        foot: score && <span className="sub">{t('b2OfHundred')}</span>,
+        ready: !!course?.points.some((p) => p.authority !== null),
+      },
+      {
+        id: 'changes',
+        label: t('b2NewLost'),
+        value: changes ? (
+          <span className="bl2-pair-values">
+            <span className="bl2-up">
+              <Mark kind="new" />
+              {changes.current.newDomains === null ? '–' : number(changes.current.newDomains, locale)}
+            </span>
+            <span className="bl2-down">
+              <Mark kind="lost" />
+              {changes.current.lostDomains === null ? '–' : number(changes.current.lostDomains, locale)}
+            </span>
+          </span>
+        ) : (
+          '–'
+        ),
+        foot: (
+          <span className="sub">
+            {changes?.since
+              ? t('b2Since', { date: shortDay(changes.since, locale) })
+              : t('b2DomainsIn', { days: spanDays(view) })}
+          </span>
+        ),
+        ready: !!course?.points.some((p) => p.newDomains !== null),
+      },
+    ]
+    return cells
+  }
+  const cells = courseCells()
+
   const active = cells.find((c) => c.id === metric && c.ready) ?? cells.find((c) => c.ready)
   const shown = active?.id ?? 'domains'
   const titles = {

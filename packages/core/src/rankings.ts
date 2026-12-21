@@ -176,12 +176,9 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
 // Volume, Search Console and sparkline points for one page of rows.
 async function enrich(tx: Tx, s: Scope, period: RankingQuery['period'], raws: rankings.RawRow[]) {
   const ids = raws.map((r) => r.id)
-  const [sparklines, volumes, phrases, prices] = await Promise.all([
-    rankings.sparklines(tx, s, period, ids),
-    rankings.volumes(tx, s, ids),
-    rankings.phrases(tx, s, ids),
-    rankings.prices(tx, s, ids),
-  ])
+  const sparklines = await rankings.sparklines(tx, s, period, ids)
+  const { volumes, prices } = await rankings.marketMetrics(tx, s, ids)
+  const phrases = await rankings.phrases(tx, s, ids)
   const search = await rankings.searchConsole(tx, s, [...new Set(phrases.values())])
   return raws.map((raw) => row(raw, { sparklines, volumes, phrases, search, prices }))
 }
@@ -205,10 +202,10 @@ const view = (row: Awaited<ReturnType<typeof rankings.views>>[number]) => ({
   version: row.version,
 })
 // Unique name or the per-person limit (saved_view_name, saved_view_limit).
-function isConstraint(error: unknown): boolean {
+function sqlState(error: unknown) {
   const code = (error as { code?: unknown; cause?: { code?: unknown } } | null)?.code
   const cause = (error as { cause?: { code?: unknown } } | null)?.cause?.code
-  return ['23505', '23514'].includes(String(code ?? cause))
+  return String(code ?? cause)
 }
 
 export type Rankings = ReturnType<typeof rankingService>
@@ -657,8 +654,10 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         throw new Fault('invalid_request')
       const outcome = await personal(actor, id, (tx, s) =>
         rankings.saveView(tx, s, change).catch((error: unknown) => {
-          // The name is taken or the person has 50 views of the area.
-          if (isConstraint(error)) throw new Fault('conflict')
+          // The name is taken (23505) or the person has 50 views of the area (CF409).
+          const state = sqlState(error)
+          if (state === '23505') throw new Fault('duplicate')
+          if (state === 'CF409') throw new Fault('limit_reached')
           throw error
         }),
       )
@@ -706,6 +705,15 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         z.object({ rows: z.array(RankingRow), total: z.int() }),
         async (tx, s) => {
           const found = await rankings.table(tx, s, { ...q, page: 1, pageSize: exportLimit })
+          if (
+            found.rows.length &&
+            !(await keywords.rankingExportAllowed(
+              tx,
+              s,
+              found.rows.map((row) => row.id),
+            ))
+          )
+            throw new Fault('forbidden')
           const items = []
           // Enrich in slices so that the Search Console lookup stays bounded.
           for (let at = 0; at < found.rows.length; at += 1000)

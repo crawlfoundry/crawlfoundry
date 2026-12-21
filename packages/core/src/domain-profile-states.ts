@@ -61,6 +61,9 @@ export function moduleState(
   }
   if (order?.state === 'unresolved' && newer(order.createdAt))
     return { state: 'failed', since: order.settledAt, reason: 'unconfirmed', fresh }
+  // A person stopped it (paid_cancel.sql). Nothing of it was stored.
+  if (order?.state === 'cancelled' && newer(order.createdAt))
+    return { state: 'cancelled', since: order.settledAt, reason: null, fresh }
   if (order?.state === 'failed' && newer(order.createdAt)) {
     const reason = MarketFailure.safeParse(order.failure).data ?? 'unknown'
     return { state: 'failed', since: order.settledAt, reason, fresh }

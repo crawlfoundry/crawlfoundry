@@ -27,6 +27,7 @@ const names = {
   receiveSite: 'orgEventReceiveSite',
   releaseReport: 'orgEventPublish',
   withdrawReport: 'orgEventWithdraw',
+  operatorIssue: 'orgEventOperatorIssue',
 } as const satisfies Record<Event['action'], Label>
 
 export function accessText(t: Translate, role: string, scope: string, level: string, billing: boolean) {

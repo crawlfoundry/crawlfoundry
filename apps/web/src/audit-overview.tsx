@@ -15,7 +15,7 @@ import {
   type RunStats,
 } from '@crawlfoundry/contracts/audit-stats'
 import { ruleLevel } from '@crawlfoundry/contracts/evidence'
-import type { IssueRow } from './audit-issues.tsx'
+import type { IssueRow } from './audit-rule.ts'
 import { coverageLabel } from './audit-source.ts'
 import { Breakdown, Change, Donut, Meter, RunAreas, percent } from './audit-statistics-charts.tsx'
 import {

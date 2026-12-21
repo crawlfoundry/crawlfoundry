@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, type SymbolName } from './index.tsx'
+import { Button, type SymbolName } from './primitives.tsx'
 
 export type SelectionAction = {
   id: string

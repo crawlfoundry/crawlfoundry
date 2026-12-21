@@ -1,5 +1,5 @@
 import type { Window } from '@crawlfoundry/contracts/analytics'
-import type { VitalDetail, VitalMetric, Vitals } from '@crawlfoundry/contracts/monitoring'
+import type { VitalDetail } from '@crawlfoundry/contracts/monitoring'
 import { vitalLimits } from './audit-vitals.ts'
 
 export const coreMetrics = ['lcp', 'inp', 'cls'] as const
@@ -27,14 +27,7 @@ export function visitorScore(metric: (typeof coreMetrics)[number], value: number
   return Math.max(0, Math.round(score))
 }
 
-// The legacy count was the largest sample across metrics. Never transfer it
-// to one metric, total device counts or derive a period P75 from daily P75s.
-export function vitalReading(vitals: Vitals, metric: VitalMetric) {
-  const detail = vitals.details?.[metric]
-  const count = detail?.count ?? null
-  const p75 = (detail ? count : vitals.count) === 0 ? null : (vitals[metric] ?? null)
-  return { p75, count }
-}
+export { vitalReading } from '@crawlfoundry/contracts/monitoring'
 
 export function vitalDays(period: Window, detail: VitalDetail) {
   if (detail.daily === null) return null

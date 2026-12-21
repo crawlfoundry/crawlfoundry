@@ -62,6 +62,8 @@ type Props = {
   view: TeamView
   value: Permission
   update: (next: Permission) => void
+  // Hides the role choice where only member access may be granted.
+  memberOnly?: boolean
 }
 
 function Targets({ view, value, update, t }: Props) {
@@ -108,7 +110,7 @@ export function Permissions(props: Props) {
   const targets = value.scope === 'site' || value.scope === 'customer'
   return (
     <>
-      {admin && (
+      {admin && !props.memberOnly && (
         <div className="field">
           <span>{t('tmRole')}</span>
           <Select<Permission['role']>

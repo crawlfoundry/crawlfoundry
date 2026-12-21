@@ -3,6 +3,20 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { checkTarget, signedTarget } from '../../deploy/attestation.ts'
 import { verifyMigrations } from '../../tools/release-package.ts'
+import { pinnedReference } from '../../deploy/manifest.ts'
+
+await test('classic and containerd image IDs must belong to the same pinned platform manifest', () => {
+  const pin = { image: 'node:24', manifest: 'sha256:' + '1'.repeat(64), id: 'sha256:' + '2'.repeat(64) }
+  const ref = pin.image + '@' + pin.manifest
+  for (const id of [pin.id, pin.manifest]) {
+    assert.ok(pinnedReference(pin, ref, id))
+    assert.equal(pinnedReference(pin, pin.image, id), false)
+    assert.equal(pinnedReference(pin, pin.image + '@' + pin.id, id), false)
+  }
+  assert.equal(pinnedReference(pin, ref, undefined), false)
+  assert.equal(pinnedReference(pin, ref, 'sha256:' + '3'.repeat(64)), false)
+  assert.equal(pinnedReference(undefined, ref, pin.id), false)
+})
 
 await test('an image attestation cannot be replayed for another service, build context or bundle', () => {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -35,7 +49,9 @@ await test('an image attestation cannot be replayed for another service, build c
   )
 })
 
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync, copyFileSync } from 'node:fs'
+import { compactFile, compactLevel } from '../../packages/database/src/compact.ts'
+import { files } from '../../packages/database/src/history.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sourceDigest } from '../../deploy/hash.ts'
@@ -81,4 +97,25 @@ await test('migration order, contents and package must match the checkout', () =
     assert.throws(() => verifyMigrations(changes, history, a, b))
     writeFileSync(join(a, 'a.sql'), 'outdated')
     assert.throws(() => verifyMigrations(changes, history, a, b))
+  }))
+
+await test('release verification requires the authenticated installation schema and rejects extra files', () =>
+  withTree((_, embedded) => {
+    const checkout = join(import.meta.dirname, '../../packages/database/migrations')
+    const history = files.slice(0, compactLevel)
+    const changes = history.map((name) => {
+      copyFileSync(join(checkout, name), join(embedded, name))
+      const source = readFileSync(join(checkout, name), 'utf8').replaceAll('\r\n', '\n')
+      return { name, digest: createHash('sha256').update(source).digest('hex') }
+    })
+    const verify = () => verifyMigrations(changes, history, checkout, embedded)
+    assert.throws(verify)
+    mkdirSync(join(embedded, 'compact'))
+    const dest = join(embedded, compactFile)
+    writeFileSync(dest, 'SELECT 1;')
+    assert.throws(verify)
+    copyFileSync(join(checkout, compactFile), dest)
+    verify()
+    writeFileSync(join(embedded, 'compact', 'unexpected.sql'), 'SELECT 1;')
+    assert.throws(verify)
   }))

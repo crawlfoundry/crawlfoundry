@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { FanoutMatrix, LiveSuggest, SavedCandidates } from '@crawlfoundry/contracts/keyword-discovery'
 import { Results } from '@crawlfoundry/contracts/keywords'
 import {
+  fanoutTariff,
   openRouterOrigin,
   readSearches,
   readStated,
@@ -87,6 +88,17 @@ await test('OpenRouter search answers yield observed queries, counts and the rep
   assert.deepEqual(gemini?.queries, [])
   assert.equal(gemini?.searches, 1)
   assert.equal(readSearches({ output: 'x' }), undefined)
+  const hidden = readSearches({
+    status: 'completed',
+    output: ['failed', 'in_progress', undefined].map((status) => ({
+      type: 'openrouter:web_search',
+      status,
+      action: { type: 'search', query: 'unverified' },
+    })),
+    usage: { server_tool_use_details: { tool_calls_executed: 1 } },
+  })
+  assert.deepEqual(hidden?.queries, [])
+  assert.equal(hidden?.searches, 1)
 })
 
 await test('stated queries come only from the JSON list and stay short single lines', () => {
@@ -110,6 +122,7 @@ const profile = (models: string[]): InstallationProfile => ({
   ai: {
     openrouter: {
       apiKey: 'secret-key-openrouter-0000',
+      grantId: '79f44970-4698-4f11-845f-b46640d0e8ba',
       version: 1,
       settings: { models, eurPerUsd: '0.92', monthlyLimitCents: 5000 },
     },
@@ -125,18 +138,20 @@ function meter() {
   const calls: string[] = []
   return {
     calls,
+    current: () => Promise.resolve(true),
     reserve: (_kind: string, _ref: string, max: number) => {
       calls.push(`reserve ${max}`)
       return Promise.resolve('ok' as const)
     },
     settle: (_ref: string, cost: number) => {
       calls.push(`settle ${cost}`)
-      return Promise.resolve()
+      return Promise.resolve(true)
     },
   }
 }
 async function ask(model: string, replies: (string | Error)[]) {
   const seen: ProviderRequest[] = []
+  const intents: [number, string][] = []
   const m = meter()
   const target = fanoutTarget(profile([model]), 'openrouter', model)!
   const result = await askFanout(
@@ -145,7 +160,10 @@ async function ask(model: string, replies: (string | Error)[]) {
     target,
     question,
     randomUUID(),
-    () => Promise.resolve(true),
+    (part, maximumEur) => {
+      intents.push([part, maximumEur])
+      return Promise.resolve(true)
+    },
     (request) => {
       seen.push(request)
       const reply = replies.shift()
@@ -154,50 +172,301 @@ async function ask(model: string, replies: (string | Error)[]) {
         : Promise.resolve(reply)
     },
   )
-  return { result, seen, calls: m.calls, target }
+  return { result, seen, calls: m.calls, target, intents }
 }
 
-await test('an observing OpenRouter model costs one search request and one reservation', async () => {
-  const { result, seen, calls, target } = await ask('openai/gpt-5.2', [JSON.stringify(recorded.openai)])
-  assert.equal(result.state, 'ok')
-  assert.equal(result.queries.length, 3)
-  assert.equal(seen.length, 1)
-  const body = JSON.parse(seen[0]?.body ?? '{}') as Record<string, unknown>
-  assert.equal(body.tool_choice, 'required')
-  assert.deepEqual((body.tools as { type: string }[])[0]?.type, 'openrouter:web_search')
-  assert.equal(seen[0]?.body?.includes('secret-key-openrouter'), false)
-  // 0.033107 USD at 0.92 EUR is 3.05 cents, rounded up.
-  assert.deepEqual(calls, [`reserve ${target.maximumCents}`, 'settle 4'])
+const luna = 'openai/gpt-6-luna'
+const flash = 'google/gemini-3.8-flash'
+const observation = (model: string) => ({
+  ...recorded.openai,
+  id: 'resp_1',
+  model,
+  openrouter_metadata: { is_byok: false, requested: model },
+})
+const suggestion = (content: string) => ({
+  ...stated(content),
+  model: flash,
+  usage: { ...stated(content).usage, is_byok: false },
 })
 
-await test('a hidden search falls back to stated queries and both costs count', async () => {
-  const { result, seen, calls } = await ask('mistralai/mistral-large-4-0', [
-    JSON.stringify(recorded.gemini),
-    JSON.stringify(stated('{"queries":["autofotografie kamera"]}')),
+await test('an observing OpenRouter model costs one search request and one reservation', async () => {
+  assert.equal(fanoutTariff(luna)?.maximumUsd, '1.9146')
+  assert.equal(fanoutTariff(flash)?.maximumUsd, '0.831972192')
+  assert.equal(fanoutTariff('openai/gpt-5.2')?.maximumUsd, '2.8882')
+  assert.equal(fanoutTarget(profile(['unknown/model']), 'openrouter', 'unknown/model'), null)
+  for (const [model, limit, prompt, completion] of [
+    [luna, 177, 0.1, 0.5],
+    ['openai/gpt-5.2', 266, 1.75, 14],
+  ] as const) {
+    const { result, seen, calls, target, intents } = await ask(model, [
+      JSON.stringify(observation(model)),
+    ])
+    assert.equal(result.state, 'ok')
+    assert.equal(result.queries.length, 3)
+    assert.equal(seen.length, 1)
+    const body = JSON.parse(seen[0]?.body ?? '{}') as Record<string, unknown>
+    assert.equal(body.tool_choice, 'required')
+    assert.equal(body.stop_server_tools_when, undefined)
+    assert.equal(body.max_tool_calls, 3)
+    assert.equal(body.max_output_tokens, 1200)
+    assert.equal(body.service_tier, 'default')
+    assert.deepEqual(body.provider, {
+      only: ['openai'],
+      allow_fallbacks: false,
+      require_parameters: true,
+      max_price: { prompt, completion, request: 0 },
+    })
+    assert.deepEqual(body.tools, [
+      {
+        type: 'openrouter:web_search',
+        parameters: {
+          engine: 'exa',
+          mode: 'auto',
+          max_uses: 3,
+          max_results: 3,
+          max_total_results: 9,
+          max_characters: 1500,
+        },
+      },
+    ])
+    assert.equal(seen[0]?.headers?.['x-openrouter-metadata'], 'enabled')
+    assert.equal(seen[0]?.body?.includes('secret-key-openrouter'), false)
+    assert.equal(target.maximumCents, limit)
+    assert.deepEqual(intents, [[0, String(limit / 100)]])
+    // 0.033107 USD at 0.92 EUR is 3.05 cents, rounded up.
+    assert.deepEqual(calls, [`reserve ${target.maximumCents}`, 'settle 4'])
+    assert.deepEqual(result.parts, [
+      {
+        part: 0,
+        costEur: '0.03045844',
+        receipt: {
+          provider: 'openrouter',
+          hash: createHash('sha256').update('resp_1').digest('hex'),
+          usd: '0.033107',
+        },
+      },
+    ])
+  }
+})
+
+await test('empty or hidden searches never authorize or charge a second request', async () => {
+  for (const model of [luna, 'mistralai/mistral-large-4-0']) {
+    const { result, seen, calls, intents } = await ask(model, [
+      JSON.stringify({ ...observation(model), ...recorded.gemini, id: 'resp_hidden' }),
+      JSON.stringify(suggestion('{"queries":["autofotografie kamera"]}')),
+    ])
+    assert.equal(result.state, 'not_exposed')
+    assert.deepEqual(result.queries, [])
+    assert.equal(seen.length, 1)
+    assert.equal(intents.length, 1)
+    assert.equal(calls.at(-1), 'settle 2')
+    assert.deepEqual(result.parts, [
+      {
+        part: 0,
+        costEur: '0.01437523',
+        receipt: {
+          provider: 'openrouter',
+          hash: createHash('sha256').update('resp_hidden').digest('hex'),
+          usd: '0.01562525',
+        },
+      },
+    ])
+  }
+  const empty = await ask(luna, [
+    JSON.stringify({ ...observation(luna), output: [], usage: { cost: 0.0005 } }),
+  ])
+  assert.equal(empty.result.state, 'no_search')
+  assert.equal(empty.seen.length, 1)
+  assert.equal(empty.intents.length, 1)
+})
+
+await test('Gemini books only the structured suggestion, never a search', async () => {
+  const { result, seen, calls, intents } = await ask(flash, [
+    JSON.stringify(suggestion('{"queries":["autofotografie kamera"]}')),
   ])
   assert.equal(result.state, 'stated')
   assert.deepEqual(result.queries, ['autofotografie kamera'])
-  assert.equal(seen.length, 2)
-  // 0.01562525 + 0.00029325 USD at 0.92: 1.4645 cents, rounded up once for the request.
-  assert.equal(calls.at(-1), 'settle 2')
+  assert.deepEqual(calls, ['reserve 77', 'settle 1'])
+  assert.deepEqual(intents, [[0, '0.77']])
+  assert.equal(seen.length, 1)
+  const body = JSON.parse(seen[0]?.body ?? '{}') as Record<string, unknown>
+  assert.equal(body.tools, undefined)
+  assert.deepEqual(body.plugins, [{ id: 'web', enabled: false }])
+  assert.equal(body.max_tokens, 400)
+  assert.deepEqual(body.provider, {
+    only: ['google-ai-studio'],
+    allow_fallbacks: false,
+    require_parameters: true,
+    max_price: { prompt: 0.75, completion: 3.75, request: 0 },
+  })
   assert.deepEqual(result.parts, [
-    { part: 0, costEur: '0.01437523' },
-    { part: 1, costEur: '0.00026979' },
+    {
+      part: 0,
+      costEur: '0.00026979',
+      receipt: {
+        provider: 'openrouter',
+        hash: createHash('sha256').update('gen-1').digest('hex'),
+        usd: '0.00029325',
+      },
+    },
   ])
-  // Gemini is known to hide its searches: only the stated request is sent.
-  const gemini = await ask('google/gemini-3.8-flash', [JSON.stringify(stated('{"queries":[]}'))])
+  const gemini = await ask(flash, [JSON.stringify(suggestion('{"queries":[]}'))])
   assert.equal(gemini.result.state, 'no_search')
   assert.equal(gemini.seen.length, 1)
+  const bad = await ask(flash, [JSON.stringify(suggestion('Not JSON'))])
+  assert.equal(bad.result.state, 'failed')
+  assert.deepEqual(bad.result.parts, result.parts)
+  assert.equal(bad.result.costCents, 1)
 })
 
-await test('a failed search never asks for stated queries and charges the uncertain maximum', async () => {
+await test('a failed search never asks for stated queries and keeps the original hold open', async () => {
   const { result, seen, calls, target } = await ask('openai/gpt-5.2', [new Error('network')])
   assert.equal(result.state, 'failed')
   assert.equal(seen.length, 1)
-  assert.equal(calls.length, 2)
-  assert.ok(result.costCents > 0 && result.costCents < target.maximumCents)
+  assert.deepEqual(calls, ['reserve 266'])
+  assert.equal(result.costCents, target.maximumCents)
   // Without a receipt the part stays open: the order ends unresolved.
   assert.deepEqual(result.parts, [{ part: 0, costEur: null }])
+})
+
+await test('misrouted, BYOK, missing and out-of-budget invoices stay unresolved with supplier evidence', async () => {
+  for (const change of [
+    { model: flash },
+    { provider: 'Azure' },
+    { id: 'wrong' },
+    { service_tier: 'priority' },
+    { openrouter_metadata: undefined },
+    { openrouter_metadata: { is_byok: true } },
+    { openrouter_metadata: { is_byok: false, requested: flash } },
+    {
+      openrouter_metadata: {
+        is_byok: false,
+        endpoints: { available: [{ selected: true, model: luna, provider: 'Azure' }] },
+      },
+    },
+    { usage: { is_byok: true, cost: 0 } },
+    { usage: {} },
+    { usage: { cost: '1.914600000000000001' } },
+    { usage: { cost: 0.1, input_tokens: 4200001 } },
+    { usage: { cost: 0.1, output_tokens: 4801 } },
+    { usage: { cost: 0.1, server_tool_use_details: { web_search_requests: 4 } } },
+    { usage: { cost: 0.1, server_tool_use_details: { tool_calls_executed: 0 } } },
+    { usage: { cost: 0.1, cost_details: { server_tool_cost: 0.022 } } },
+    { usage: { cost: 0.001, cost_details: { server_tool_cost: 0.002 } } },
+  ]) {
+    const { result, seen, calls } = await ask(luna, [
+      JSON.stringify({ ...observation(luna), ...change }),
+    ])
+    assert.equal(result.state, 'failed', JSON.stringify(change))
+    assert.deepEqual(result.queries, [])
+    assert.deepEqual(calls, ['reserve 177'])
+    assert.equal(result.costCents, 177)
+    assert.equal(seen.length, 1)
+    assert.equal(result.parts[0]?.costEur, null)
+    assert.equal(result.parts[0]?.receipt?.provider, 'openrouter')
+    if (change.usage?.cost === '1.914600000000000001')
+      assert.equal(result.parts[0]?.receipt?.usd, change.usage.cost)
+  }
+})
+
+await test('account, exchange rate, frozen price or authorization drift prevents a purchase', async () => {
+  const original = fanoutTarget(profile([luna]), 'openrouter', luna)!
+  for (const variant of ['rate', 'key', 'old', 'changed']) {
+    const p = profile([luna])
+    const target = { ...original }
+    const m = meter()
+    const entry = p.ai.openrouter!
+    if (variant === 'rate') entry.settings.eurPerUsd = '0.92001'
+    if (variant === 'key') entry.version++
+    if (variant === 'old') delete target.tariff
+    if (variant === 'changed') target.maximumCents--
+    assert.equal(fanoutTarget(p, 'openrouter', luna)?.maximumCents, original.maximumCents)
+    const result = await askFanout(
+      p,
+      m,
+      target,
+      question,
+      randomUUID(),
+      () => assert.fail('intent'),
+      () => assert.fail('unsolicited send'),
+    )
+    assert.deepEqual(result, { state: 'failed', queries: [], parts: [], costCents: 0 })
+    assert.deepEqual(m.calls, [])
+  }
+})
+
+await test('a revoked account after intent cannot send, a lost settlement cannot hide the invoice', async () => {
+  const p = profile([luna])
+  const target = fanoutTarget(p, 'openrouter', luna)!
+  for (const revoked of [true, false]) {
+    const m = meter()
+    const ref = randomUUID()
+    const events: string[] = []
+    const result = await askFanout(
+      p,
+      {
+        ...m,
+        current(kind, id, maximum, binding) {
+          events.push('account')
+          assert.deepEqual(
+            [kind, id, maximum, binding],
+            [
+              'openrouter',
+              ref,
+              target.maximumCents,
+              { grantId: p.ai.openrouter!.grantId, version: 1, priceVersion: 1, validUntil: null },
+            ],
+          )
+          return Promise.resolve(!revoked)
+        },
+        settle(id, cost) {
+          events.push('settle ' + cost)
+          assert.equal(id, ref)
+          return revoked ? Promise.resolve(true) : Promise.reject(new Error('receipt lost'))
+        },
+      },
+      target,
+      question,
+      ref,
+      () => {
+        events.push('intent')
+        return Promise.resolve(true)
+      },
+      () => {
+        events.push('send')
+        return Promise.resolve(JSON.stringify(observation(luna)))
+      },
+    )
+    assert.equal(result.state, 'failed')
+    if (revoked) {
+      assert.deepEqual(events, ['intent', 'account', 'settle 0'])
+      assert.deepEqual(result.parts, [{ part: 0, costEur: '0' }])
+    } else {
+      assert.deepEqual(events, ['intent', 'account', 'send', 'settle 4'])
+      assert.equal(result.parts[0]?.receipt?.usd, '0.033107')
+      assert.equal(result.parts[0]?.costEur, null)
+    }
+  }
+})
+
+await test('a lost intent cannot release the reservation of a replacement worker', async () => {
+  const p = profile([luna])
+  const m = meter()
+  const target = fanoutTarget(p, 'openrouter', luna)!
+  const lost = new Error('lease lost')
+  await assert.rejects(
+    askFanout(
+      p,
+      m,
+      target,
+      question,
+      randomUUID(),
+      () => Promise.reject(lost),
+      () => assert.fail('send'),
+    ),
+    lost,
+  )
+  assert.deepEqual(m.calls, [`reserve ${target.maximumCents}`])
 })
 
 await test('a refused intent stops the request before it leaves', async () => {

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { connectedSources } from './connected-source.ts'
 
 await test('monitoring compares dated measurements, keeps empty days and sorts before paging', async () => {
   await using p = await product()
@@ -13,6 +14,7 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   const plot = page.locator('.monitor-plot')
   const cursor = plot.getByRole('slider')
   const hover = plot.getByRole('tooltip')
+  await connectedSources(page, site.fixture.a, 'garten.example')
   await page.goto(website)
   await visible('e-bike kaufen')
   assert.deepEqual(await plot.locator('.daily-scale span').allInnerTexts(), [
@@ -58,7 +60,9 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   await verifyLayout(page, 'Visitor cards mobile')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Google, organic')
+  // Row names come from the source as measured, only the interface changes language.
+  await visible('Daily Visitors')
+  await visible('Google, organisch')
   await verifyLayout(page, 'English visitor comparison')
   await accessibility(page)
   await click('Light theme')

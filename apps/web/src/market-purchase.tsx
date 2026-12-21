@@ -37,6 +37,7 @@ const states = {
   complete: ['koCompleted', 'teal'],
   failed: ['koFailed', 'red'],
   unresolved: ['koUnresolved', 'amber'],
+  cancelled: ['koCancelled', 'neutral'],
 } as const
 
 function DirectReceipt({ order }: { order: MarketOrder }) {
@@ -105,9 +106,13 @@ export function OrderSummary({
       ) : (
         <>
           <strong>
-            {chargedCents === null
-              ? t('koOpenAmount')
-              : t('koBilled') + ' · ' + euro(chargedCents, locale)}
+            {state === 'cancelled' && chargedCents !== null
+              ? chargedCents === 0
+                ? t('koNothingCharged')
+                : t('koChargedAmount', { amount: euro(chargedCents, locale) })
+              : chargedCents === null
+                ? t('koOpenAmount')
+                : t('koBilled') + ' · ' + euro(chargedCents, locale)}
           </strong>
           {!order.simulated && <p className="sub">{t('mlDirectBilling')}</p>}
         </>
@@ -405,6 +410,31 @@ export function MarketPurchase({
     )
   const price = euro(quote.maximumCents, locale)
   const { pricing } = quote
+  function renderConfirmation(quote: MarketQuote) {
+    return expired || short ? (
+      <>
+        <Notice
+          tone="amber"
+          title={t(expired ? 'koExpired' : quote.simulated ? 'koLimit' : 'mlOverBudget')}
+        />
+        {!retryQuote && reviewButton(refresh)}
+      </>
+    ) : (
+      <>
+        {pricing ? (
+          <p>{t('mlNativeConsent')}</p>
+        ) : (
+          !quote.simulated && <p>{t('mlConsent', { host: quote.host })}</p>
+        )}
+        <Button icon="check" disabled={busy || !quote.maximumCents} onClick={confirm}>
+          {pricing
+            ? t(retryQuote ? 'mlReplayUsd' : 'mlBuyUsd', { price: usd(pricing.externalUsd, locale) })
+            : t(retryQuote ? 'mlReplay' : quote.simulated ? 'mlTestBuy' : 'mlBuy', { price })}
+        </Button>
+      </>
+    )
+  }
+
   return (
     <div className="stack compact">
       <div className="feature-row split">
@@ -457,28 +487,7 @@ export function MarketPurchase({
             ? t('mlTestBudget', { host: quote.host })
             : t('mlDirectBilling')}
       </p>
-      {expired || short ? (
-        <>
-          <Notice
-            tone="amber"
-            title={t(expired ? 'koExpired' : quote.simulated ? 'koLimit' : 'mlOverBudget')}
-          />
-          {!retryQuote && reviewButton(refresh)}
-        </>
-      ) : (
-        <>
-          {pricing ? (
-            <p>{t('mlNativeConsent')}</p>
-          ) : (
-            !quote.simulated && <p>{t('mlConsent', { host: quote.host })}</p>
-          )}
-          <Button icon="check" disabled={busy || !quote.maximumCents} onClick={confirm}>
-            {pricing
-              ? t(retryQuote ? 'mlReplayUsd' : 'mlBuyUsd', { price: usd(pricing.externalUsd, locale) })
-              : t(retryQuote ? 'mlReplay' : quote.simulated ? 'mlTestBuy' : 'mlBuy', { price })}
-          </Button>
-        </>
-      )}
+      {renderConfirmation(quote)}
     </div>
   )
 }

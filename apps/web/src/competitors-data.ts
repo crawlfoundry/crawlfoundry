@@ -303,9 +303,14 @@ export function usePrices(
       from,
       to,
     ],
-    queryFn: ({ signal }) => api.prices({ domains, gaps, market, from, to }, signal),
+    queryFn: async ({ signal }) => {
+      const prices = await api.prices({ domains, gaps, market, from, to }, signal)
+      if (prices.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+      return prices
+    },
     enabled: enabled && domains.length > 0 && site.canStart,
-    ...read,
+    // Never present a different market's preview while its replacement is loading.
+    retry: false,
   })
 }
 export function priceOf(

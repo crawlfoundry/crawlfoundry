@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { CompetitorPool, PoolResult } from '@crawlfoundry/contracts/competitors'
+import { AnalysisPrices, CompetitorPool, PoolResult } from '@crawlfoundry/contracts/competitors'
+import { MarketQuote, marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import { FixedCompetitors } from '@crawlfoundry/contracts/rankings'
 import { local, type Local } from '../../tools/local.ts'
 import { expectProblem, login } from '../client.ts'
@@ -113,4 +114,48 @@ await test('competitor pool routes enforce roles and the website', async () => {
   assert.equal(poolB.counts.confirmed, 0)
   assert.equal((await owner('DELETE', 'competitors/pool', a, { domain: 'rival.example' })).status, 200)
   await expectProblem(await owner('DELETE', 'competitors/pool', a, { domain: 'rival.example' }), 404)
+})
+
+await test('competitor prices opt into a preview bound to one authorized cell', async () => {
+  await using t = await local({ worker: false, marketPurchases: { manual: true } })
+  const { a } = t.fixture
+  const owner = await member(t, 'owner')
+  const reader = await member(t, 'reader')
+  const other = await member(t, 'other')
+  const domain = 'garten.example'
+  const rival = 'rosen.example'
+  const day = new Date().toISOString().slice(0, 10)
+  const period = {
+    market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
+    from: day,
+    to: day,
+  }
+  const body = { ...period, domains: [domain], gaps: [{ domain, rival, module: 'gap' }] }
+  const optIn = { [marketPreviewHeader]: '1' }
+  const path = 'competitors/prices'
+  const legacy = AnalysisPrices.parse(await (await owner('POST', path, a, body)).json())
+  assert.ok(legacy.items.length && legacy.items.every((p) => !('previewId' in p)))
+  const prices = AnalysisPrices.parse(await (await owner('POST', path, a, body, optIn)).json())
+  const gap = prices.items.find((p) => p.module === 'gap')
+  assert.ok(gap?.previewId)
+  assert.equal(new Set(prices.items.map((p) => p.previewId)).size, prices.items.length)
+  const quote = async (report: unknown) =>
+    MarketQuote.parse(
+      await (
+        await owner('POST', 'documents/quote-market', a, {
+          selection: { ...period, kind: 'domainSnapshot', domain, page: 1 },
+          refresh: false,
+          report,
+          previewId: gap.previewId,
+        })
+      ).json(),
+    )
+  assert.equal((await quote({ type: 'gap', rival })).matchesPreview, true)
+  assert.equal((await quote({ type: 'gap', rival: 'blumen.example' })).matchesPreview, false)
+  assert.equal((await quote({ type: 'pages' })).matchesPreview, false)
+  const read = AnalysisPrices.parse(await (await reader('POST', path, a, body, optIn)).json())
+  assert.equal(read.canBuy, false)
+  assert.deepEqual(read.items, [])
+  const foreign = await other('POST', path, a, body, optIn)
+  assert.ok(foreign.status === 403 || foreign.status === 404)
 })

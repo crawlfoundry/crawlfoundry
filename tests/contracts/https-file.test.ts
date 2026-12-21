@@ -124,4 +124,34 @@ await test('A fixed HTTPS ownership file authorizes one operation without Google
       )
     },
   )
+  await suite.test('a free HTTPS confirmation cannot reserve a newly active compute rate', async () => {
+    const grant = await fileGrant()
+    const approval = await status()
+    assert.ok(approval)
+    await pg.query('UPDATE billing.wallet SET balance=1000 WHERE organization_id=$1', [t.fixture.org])
+    const costs = async () =>
+      (
+        await pg.query<{
+          balance: number
+          reserved: number
+          events: string
+          jobs: string
+          lease: string | null
+        }>(
+          `SELECT balance,reserved,
+            (SELECT count(*) FROM billing.ledger_event WHERE organization_id=$1 AND source='audit') AS events,
+            (SELECT count(*) FROM jobs.operation WHERE public_https_approval_id=$2) AS jobs,
+            (SELECT lease FROM app.public_https_approval WHERE id=$2) AS lease
+           FROM billing.wallet WHERE organization_id=$1`,
+          [t.fixture.org, approval.approvalId],
+        )
+      ).rows
+    const before = await costs()
+    assert.equal(before.length, 1)
+    await pg.query('UPDATE billing.compute_price SET active=true WHERE version=1')
+    const [rejected] = await Promise.all([start(approval.approvalId, approval.version), grant.check()])
+    assert.equal(rejected.status, 409)
+    assert.deepEqual(await costs(), before)
+    assert.deepEqual(grant.received, ['/robots.txt', verificationPath])
+  })
 })

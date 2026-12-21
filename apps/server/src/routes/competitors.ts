@@ -16,6 +16,7 @@ import {
   PoolResult,
 } from '@crawlfoundry/contracts/competitors'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import { Fault, type KeywordPolicy } from '@crawlfoundry/core'
 import { competitorAnalysisService, competitorPoolService } from '@crawlfoundry/core/competitors'
 import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
@@ -134,6 +135,7 @@ export function competitorRoutes(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),
+              c.req.header(marketPreviewHeader) === '1',
             ),
             200,
           ),

@@ -1,0 +1,501 @@
+.ar-tracking {
+  --ar-height: clamp(350px, 30vw, 460px);
+  gap: 14px;
+  .ar-browser {
+    display: grid;
+    grid-template-columns: clamp(224px, 22%, 275px) minmax(0, 1fr);
+    align-items: start;
+    gap: 14px;
+  }
+  .ar-browser > * {
+    min-width: 0;
+  }
+  .ar-main,
+  .ar-browser aside {
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .ar-browser aside {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(var(--ar-height) + 211px);
+  }
+  .ar-browser aside > strong {
+    padding: 16px 14px 10px;
+  }
+  .ar-browser aside > .field.search {
+    flex: none;
+    margin: 0 12px 12px;
+  }
+  .ar-browser aside .field.search input {
+    font-size: 0.875rem;
+    height: 36px;
+  }
+  .ar-terms {
+    overflow: auto;
+    min-height: 0;
+  }
+  .ar-terms button,
+  .ar-device button,
+  .ar-track button {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    border-radius: 0;
+    min-height: 0;
+  }
+  .ar-terms button {
+    display: grid;
+    min-height: max-content;
+    width: 100%;
+    text-align: left;
+    border-top: 1px solid var(--line);
+    gap: 4px 6px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 11px 12px;
+    font-size: 0.88rem;
+  }
+  .ar-terms :is(strong, small) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    grid-column: 1;
+  }
+  .ar-terms small {
+    font-size: 0.77rem;
+    color: var(--sub);
+  }
+  .ar-terms button:hover,
+  .ar-device button:hover {
+    background: var(--inset);
+  }
+  .ar-terms button[aria-pressed='true'],
+  .ar-point-table tr:has([aria-pressed='true']) {
+    background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+    box-shadow: inset 3px 0 var(--primary);
+  }
+  .ar-count {
+    grid-column: 2;
+    grid-row: 1/3;
+    align-self: center;
+    font-size: 0.8rem;
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .ar-browser .pages {
+    padding: 6px;
+    justify-content: center;
+    gap: 4px;
+    font-size: 0.8rem;
+    border-top: 1px solid var(--line);
+  }
+  .ar-tools,
+  .ar-dates,
+  .ar-device,
+  .ar-domain-filters,
+  .ar-summary,
+  .ar-selected,
+  .ar-table-head,
+  .ar-extras {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ar-tools {
+    padding: 14px;
+    gap: 10px;
+    font-size: 0.87rem;
+  }
+  .ar-current {
+    display: grid;
+    gap: 7px;
+    flex: auto;
+    overflow-wrap: anywhere;
+    min-width: 120px;
+  }
+  .ar-current strong {
+    font-size: 1rem;
+  }
+  .ar-current span {
+    font-weight: 600;
+  }
+  .ar-domain-filters {
+    max-width: 100%;
+  }
+  .ar-domain-filters .select {
+    max-width: min(142px, 100%);
+  }
+  .ar-domain-filters select {
+    font-size: 0.85rem;
+    height: 34px;
+  }
+  .ar-device {
+    background: var(--inset);
+    padding: 3px;
+    border-radius: var(--control);
+    gap: 1px;
+  }
+  .ar-device button {
+    border-radius: calc(var(--control) - 2px);
+    padding: 6px 9px;
+    font-weight: 550;
+    font-size: 0.83rem;
+  }
+  .ar-device button[aria-pressed='true'] {
+    color: var(--primary);
+    background: var(--surface);
+    box-shadow: 0 1px 3px #10244224;
+  }
+  .ar-dates {
+    padding: 6px 14px;
+    border-block: 1px solid var(--line);
+    background: var(--inset);
+    gap: 14px;
+  }
+  .ar-dates .feature-row {
+    gap: 5px;
+  }
+  .ar-dates .feature-row .btn {
+    width: 31px;
+    height: 31px;
+    min-height: 0;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .ar-track {
+    position: relative;
+    display: flex;
+    overflow: auto;
+    flex: 1;
+    min-width: 120px;
+  }
+  .ar-track button {
+    display: block;
+    padding: 6px 3px 3px;
+    position: relative;
+    flex: 1 0 70px;
+    max-width: 140px;
+    font-size: 0.76rem;
+    color: var(--sub);
+  }
+  .ar-track button:before {
+    content: '';
+    display: block;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--strong);
+    border-radius: 50%;
+    margin: 0 auto 6px;
+    background: var(--surface);
+    position: relative;
+    z-index: 1;
+  }
+  .ar-track button:not(:last-child):after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    width: 100%;
+    height: 2px;
+    background: var(--primary);
+  }
+  .ar-track button[aria-pressed='true'] {
+    font-weight: 700;
+    color: var(--primary);
+  }
+  .ar-track button[aria-pressed='true']:before {
+    background: var(--primary);
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px var(--surface);
+  }
+  .ar-layout {
+    display: block;
+  }
+  .ar-canvas {
+    position: relative;
+    overflow: hidden;
+    height: var(--ar-height);
+    isolation: isolate;
+    background: var(--inset);
+  }
+  .ar-stamp {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    max-width: 80%;
+    background: var(--surface);
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .ar-pin {
+    position: absolute;
+  }
+  .ar-marker.btn[data-size='small'] {
+    width: 21px;
+  }
+  .ar-marker.btn[data-size='medium'] {
+    width: 26px;
+  }
+  .ar-marker.btn {
+    position: absolute;
+    width: 32px;
+    min-height: 0;
+    max-width: none;
+    transform: translate(-50%, -50%);
+    aspect-ratio: 1;
+    border: 1px solid;
+    border-radius: 50%;
+    padding: 0;
+    line-height: 1;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 650;
+    box-shadow: 0 1px 3px #13252a25;
+  }
+  .ar-marker.ar-first {
+    background: #caf5e4;
+    color: #07563f;
+    border-color: #1b9876;
+  }
+  .ar-marker.ar-other {
+    background: #ffd6db;
+    color: #8e1835;
+    border-color: #d94059;
+  }
+  .ar-marker.ar-ten {
+    background: #d6eaff;
+    color: #134474;
+    border-color: #538cc5;
+  }
+  .ar-marker.ar-missing {
+    background: #fafbfd;
+    color: #39465c;
+    border-style: dashed;
+  }
+  .ar-marker[data-partial='true'] {
+    border-style: dashed;
+  }
+  .ar-marker:is(:focus-visible, :hover, [aria-pressed='true']) {
+    z-index: 2;
+    outline: 2px solid #142639;
+    outline-offset: 3px;
+    box-shadow: 0 0 0 4px white;
+  }
+  .ar-marker:focus-visible {
+    z-index: 3;
+    outline-width: 3px;
+  }
+  .ar-summary {
+    padding: 5px 14px;
+    font-size: 0.78rem;
+    color: var(--sub);
+    justify-content: space-between;
+    border-block: 1px solid var(--line);
+  }
+  .ar-summary .feature-values {
+    display: flex;
+    gap: 14px;
+    box-shadow: none;
+    background: none;
+    border: none;
+    border-radius: 0;
+    font-size: inherit;
+  }
+  .ar-summary .feature-values > div {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    background: none;
+    border: none;
+  }
+  .ar-summary .feature-values strong {
+    display: inline;
+    color: var(--fg);
+    font-size: inherit;
+    letter-spacing: normal;
+  }
+  .ar-totals {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .ar-selected b {
+    font-weight: 550;
+  }
+  .ar-selected [data-change='improved'] {
+    color: var(--primary);
+  }
+  .ar-selected [data-change='declined'] {
+    color: var(--loss, var(--fg));
+  }
+  .ar-marker[data-long='true'] {
+    font-size: clamp(8px, 0.7vw, 10px);
+    letter-spacing: -0.03em;
+  }
+  .ar-point-table tbody tr {
+    position: relative;
+  }
+  .ar-point-table tbody .btn {
+    position: static;
+  }
+  .ar-point-table tbody .btn:after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+  }
+  .ar-info {
+    border: none;
+    padding: 14px;
+    display: grid;
+    gap: 9px;
+    font-size: 0.87rem;
+  }
+  .ar-selected {
+    font-size: 0.8rem;
+  }
+  .ar-match {
+    color: var(--primary);
+  }
+  .ar-info ol {
+    margin: 6px 0;
+    max-height: 48vh;
+    padding-block: 4px;
+  }
+  .ar-info li {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .ar-info li small {
+    margin-inline-start: 10px;
+    color: var(--sub);
+  }
+  .ar-info li bdi {
+    display: block;
+    margin-top: 3px;
+    overflow-wrap: anywhere;
+  }
+  .ar-table-head {
+    padding: 8px 14px;
+    border-block: 1px solid var(--line);
+  }
+  .ar-table-head strong {
+    margin-right: auto;
+  }
+  .ar-point-table {
+    min-width: 0;
+    max-height: 34rem;
+    overflow: auto;
+  }
+  .ar-point-table table {
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .ar-point-table :is(td, th) {
+    white-space: normal;
+    padding-inline: 6px;
+  }
+  @container (min-width:50rem) {
+    .ar-point-table th:first-child {
+      width: 15%;
+    }
+    .ar-point-table th:nth-child(2) {
+      width: 14%;
+    }
+    .ar-point-table th:nth-child(6) {
+      width: 13%;
+    }
+    .ar-point-table th:last-child {
+      width: 20%;
+    }
+  }
+  .ar-point-table small {
+    display: block;
+  }
+  .ar-extras {
+    justify-content: space-between;
+    font-size: 0.8rem;
+  }
+  @container (max-width:58rem) {
+    .ar-browser {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .ar-browser aside {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      max-height: 253px;
+    }
+    .ar-browser aside > strong {
+      padding: 8px 10px;
+      align-self: center;
+      font-size: 0.86rem;
+    }
+    .ar-browser aside > .field.search {
+      margin: 8px 8px 8px 0;
+      width: calc(100% - 8px);
+      min-width: 0;
+    }
+    .ar-browser aside > :not(strong, .field.search) {
+      grid-column: 1/-1;
+    }
+    .ar-browser aside .pages {
+      padding: 3px;
+    }
+    .ar-terms button {
+      padding: 6px 10px;
+      gap: 2px 6px;
+    }
+    .ar-terms {
+      display: grid;
+      grid-auto-rows: max-content;
+      grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+    }
+  }
+  @container (max-width:35rem) {
+    .ar-track button {
+      flex: 0 0 calc(100% / 3);
+      min-width: 0;
+      scroll-snap-align: start;
+      font-size: 0.72rem;
+    }
+    .ar-track {
+      scroll-snap-type: x mandatory;
+    }
+    .ar-summary .feature-values {
+      gap: 7px;
+      font-size: 0.72rem;
+    }
+    .ar-domain-filters {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .ar-dates,
+    .ar-tools {
+      padding: 8px;
+    }
+    .ar-current {
+      width: 100%;
+    }
+    .ar-info {
+      padding: 9px;
+    }
+    .ar-table-head {
+      gap: 3px;
+    }
+    .ar-marker.btn {
+      max-width: 27px;
+    }
+  }
+}

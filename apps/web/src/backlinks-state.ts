@@ -1,7 +1,8 @@
-import type {
-  BacklinkMergedQuery,
-  BacklinkQuery,
-  BacklinkTableName,
+import {
+  pageKey,
+  type BacklinkMergedQuery,
+  type BacklinkQuery,
+  type BacklinkTableName,
 } from '@crawlfoundry/contracts/backlinks'
 import { useMemo } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
@@ -95,13 +96,7 @@ export const authorityTone = (value: number): Tone =>
 export const spamTone = (value: number): Tone => (value >= 60 ? 'bad' : value >= 30 ? 'warn' : 'good')
 export const toneWord = { good: 'b2Strong', warn: 'b2Middle', bad: 'b2Weak' } as const
 
-// Address key of a page as the server builds it: host without www and path.
-export function pageKey(url: string) {
-  const parsed = URL.parse(url)
-  if (!parsed) return undefined
-  const path = parsed.pathname === '/' ? '/' : parsed.pathname.replace(/\/+$/u, '') || '/'
-  return parsed.hostname.toLowerCase().replace(/^www\./u, '') + path
-}
+export { pageKey }
 
 // Clicks and position of the own pages from the Search Console in the period.
 export type SearchPage = { url: string; clicks: number; position: number | null }

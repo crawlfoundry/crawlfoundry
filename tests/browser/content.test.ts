@@ -8,7 +8,7 @@ import { sampleSource } from '@crawlfoundry/worker/sample'
 import { standard } from '../setup.ts'
 import { product } from './product.ts'
 
-await test('content keeps examples and private text separate from the selected audit and its evidence', async () => {
+await test('content starts with the first audit and keeps private text separate from the selected audit and its evidence', async () => {
   await using p = await product()
   const { site, page, click, visible, screens, dialog } = p
   const { a, owner } = site.fixture
@@ -18,10 +18,12 @@ await test('content keeps examples and private text separate from the selected a
     if (request.method() === 'POST' && request.url().includes('/workspaces/')) writes.push(request.url())
   })
   await page.goto(inventory)
-  await visible('Beispieldaten · alpenrad.de')
-  await visible('/magazin/gravelbike-test-2026/')
+  const empty = page.locator('main .empty-state')
+  await empty.waitFor()
+  await empty.getByRole('button').first().waitFor()
+  assert.equal(await page.getByText(/Beispieldaten|gravelbike/).count(), 0)
   assert.equal(await page.locator('tbody button').count(), 0)
-  await screens('content-example')
+  await screens('content-empty')
   await click('Text prüfen')
   await dialog.getByLabel('Seitentitel (optional)').fill('Kleine Gärten')
   await dialog.getByLabel('Suchbegriff (optional)').fill('kleine Gärten')
@@ -43,14 +45,18 @@ await test('content keeps examples and private text separate from the selected a
   }
   await page.reload()
   await page.getByRole('button', { name: '/garten/', exact: true }).waitFor()
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
+  assert.equal(await page.locator('main .empty-state').count(), 0)
   await page.route('**/audits/*/urls?*', (route) => route.abort(), { times: 1 })
   await click('Mit Befunden')
   await click('Erneut versuchen')
   const pageLink = page.getByRole('button', { name: '/garten/', exact: true })
   await pageLink.waitFor()
-  await page.getByRole('row').filter({ has: pageLink }).getByText('Seitentitel fehlt').waitFor()
-  await visible('Meta-Beschreibung fehlt')
+  // The row names the most severe finding and counts the others.
+  await page
+    .getByRole('row')
+    .filter({ has: pageLink })
+    .getByText(/^Seitentitel fehlt \+\d+$/)
+    .waitFor()
   assert.ok(page.url().includes('kind=issues'))
   await screens('content-inventory')
   await pageLink.focus()
@@ -58,18 +64,20 @@ await test('content keeps examples and private text separate from the selected a
   await visible('6 von 7 Prüfungen ohne Befund')
   await visible('Seitentitel fehlt')
   await screens('content-detail')
-  const selected = new URLSearchParams(page.url().split('?')[1])
-  assert.ok(selected.get('url') && selected.get('report'))
+  // The page of an audit has its own readable address.
+  const detail = new URL(page.url()).pathname
+  const selected = /\/w\/garten-example\/content\/runs\/(\d+)\/page\/(~[0-9a-f-]{36})$/.exec(detail)
+  assert.ok(selected)
   await click('Zum Content-Inventar')
   await pageLink.click()
   await click('Belege im Site Audit')
-  await page.getByRole('heading', { name: 'Seitentitel fehlt' }).waitFor()
-  const evidence = new URLSearchParams(page.url().split('?')[1])
-  assert.equal(evidence.get('report'), selected.get('report'))
-  assert.equal(evidence.get('url'), selected.get('url'))
-  assert.equal(evidence.get('site'), a)
-  selected.set('site', site.fixture.b)
-  await page.goto(site.origin + '/#/content?' + selected.toString())
+  await page.locator('main .ax-finding-main').getByText('Seitentitel fehlt', { exact: true }).waitFor()
+  // The evidence opens the same page of the same audit in the same website.
+  assert.match(
+    new URL(page.url()).pathname,
+    new RegExp('/w/garten-example/audit/runs/' + selected[1] + '/page/' + selected[2] + '$'),
+  )
+  await page.goto(site.origin + detail.replace('/w/garten-example/', '/w/radhaus-example/'))
   await visible('Dieses Ziel ist nicht verfügbar')
   assert.equal(await page.getByText('/garten/', { exact: true }).count(), 0)
   assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)

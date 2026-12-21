@@ -400,7 +400,6 @@ export function History({
         )}
       </div>
       <HistoryPage key={model} data={data} query={query} model={model} />
-      <div className="sub">{t('visBase')}</div>
     </>
   )
 }

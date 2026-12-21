@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { units } from '../amount.ts'
+import { receiptJson } from './receipt-json.ts'
 
 // Supplier task IDs have GUID shape but don't use RFC UUID version bits.
 export const taskId = z
@@ -14,21 +15,13 @@ export const free = {
 }
 
 export function invoiceJson(raw: string) {
-  // A repeated field disappears during JSON.parse. Count object fields outside
-  // strings and keep the original decimal token even beyond Number precision.
-  // The root holder is visited once with the key "". A single empty field name
-  // (e.g. an unknown TLD) is a regular property, a repeated one is ambiguous.
-  let fields = (raw.replace(/"(?:[^"\\]|\\.)*"/g, '').match(/:/g)?.length ?? 0) + 1
-  const data: unknown = JSON.parse(
-    raw,
-    function (this: unknown, key: string, value: unknown, context?: { source?: string }) {
-      if (!Array.isArray(this)) fields--
-      if (key === 'balance' || key === 'cost' || key === 'cpc' || key === 'competition')
-        return typeof value === 'number' ? context?.source : value === null ? null : false
-      if (typeof value === 'number' && Number.isInteger(value) && context?.source !== String(value))
-        return null
-      return value
-    },
-  )
-  return fields === 0 ? data : null
+  return receiptJson(raw, (key, value, source) => {
+    if (key === 'balance' || key === 'cost' || key === 'cpc' || key === 'competition')
+      return typeof value === 'number' ? source : value === null ? null : false
+    // A non-canonical number must never manufacture the explicit nulls used
+    // to prove an empty Labs result. These fields cannot contain a boolean.
+    if (typeof value === 'number' && Number.isInteger(value) && source !== String(value))
+      return ['items', 'location_code', 'language_code', 'total_count'].includes(key) ? false : null
+    return value
+  })
 }

@@ -2,9 +2,21 @@
 
 [Deutsch](de/gebietsmessung.md)
 
-Open **Local tracking** for a website and select the period in the header. Choose **Import area measurement**, paste JSON or choose a UTF-8 file, then review and save it. Each import records one keyword and device at one point in time. Keep every planned coordinate in the file, including locations without results.
+Open **Local rankings** for a website and select the period in the header. Choose **Import**, paste JSON or choose a UTF-8 file, then review and save it. Each import records one keyword and device at one point in time. Keep every planned coordinate in the file, including locations without results.
 
-The map uses the imported coordinates and distances from the centre. It does not contact a map service or open result URLs. Imports never create orders, campaigns or ordinary ranking observations. A local pack in a single search provides no evidence about the rest of the area.
+The map uses the imported coordinates and distances from the centre. A background map is optional. Paid map images require separate confirmation. Imports never open result URLs or create orders, campaigns or ordinary ranking observations. A local pack in a single search provides no evidence about the rest of the area.
+
+## Schedule measurements
+
+For one measurement set **Max. checks** to **1** and leave **Start later** unchecked. One keyword on one device in the smallest grid results in nine lookups. Review the price and confirm activation. **Save location** only creates a draft. **Complete** means that all checks have been admitted. Check the saved results for each point separately.
+
+A price preview lasts up to five minutes and expires with the tariff if sooner. Consent applies once to this session, selection, pricing and account. After expiry, a change or a conflict, review and confirm a fresh preview. Reopen the dialog when resuming. Older clients without offer IDs must update before activating or resuming a paid schedule. Existing schedules can still be paused or ended.
+
+On a self-hosted installation with a direct DataForSEO account, choose **Plan measurement**. Set keywords, devices, grid and dates. Check the price per run and for the entire series. Each point counts once per keyword and device. The result measures organic Google rankings at each location. Google Maps rankings are outside the scope of this measurement.
+
+Before purchase the worker checks the account, rate, permissions and budget. If you see **Rate unavailable**, check the account settings and confirm the current price again under **Locations & schedules**. The update also pauses previously active plans without a recorded account binding until you approve them again.
+
+If delivery is interrupted, the worker looks up the original receipt without placing another order. While the outcome remains unclear, the reserved maximum still counts against the budget. The measurement identifies points with missing results.
 
 ## File format
 

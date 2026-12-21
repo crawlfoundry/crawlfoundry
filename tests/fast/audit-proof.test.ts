@@ -1,31 +1,11 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AssetPath, PageRelations, ProofPath } from '@crawlfoundry/contracts/page-relations'
 import type { CrawlScope } from '@crawlfoundry/contracts/fetch'
-import { collect } from '@crawlfoundry/core/worker'
+import { collectPages, type FixturePages } from './crawl-pages.ts'
 
-async function read(pages: Record<string, string | 404 | { redirect: string }>, scope?: CrawlScope) {
-  const result = await collect(
-    'https://studio.example',
-    randomUUID(),
-    100,
-    ({ path }) => {
-      const item = pages[path]
-      assert.ok(item !== undefined, 'proof must not cause another request')
-      return Promise.resolve({
-        ok: true,
-        path: typeof item === 'object' ? item.redirect : path,
-        redirects: typeof item === 'object' ? 1 : 0,
-        status: item === 404 ? 404 : 200,
-        html: typeof item === 'string' ? item : '',
-      })
-    },
-    new AbortController().signal,
-    scope ? { scope } : Object.keys(pages),
-  )
-  assert.ok(result.ok)
-  return result.details.pages
+async function read(pages: FixturePages, scope?: CrawlScope) {
+  return (await collectPages(pages, scope ? { scope } : {})).pages
 }
 
 function alternate(lang: string, path: string) {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
-import { KeywordAvailability, KeywordQuote, MeasurementDepth } from './keyword-orders.ts'
+import { KeywordAvailability, KeywordQuote } from './keyword-orders.ts'
 import { Description, Market, Phrase, PublicPage, normalize } from './keywords.ts'
 import { belongsTo, sameMarket } from './market-snapshots.ts'
 import { DecimalAmount } from './order-money.ts'
@@ -8,6 +8,20 @@ import { Cadence, campaignBudget } from './rank-campaigns.ts'
 import { WebsiteDomain } from './settings.ts'
 
 export const areaBytes = 1_000_000
+// Only public, browser-restricted configuration. Never include a server key or signing secret.
+export const MapProfile = z.discriminatedUnion('provider', [
+  z.strictObject({ provider: z.literal('off') }),
+  z.strictObject({ provider: z.literal('openfreemap') }),
+  z.strictObject({
+    provider: z.literal('google'),
+    browserKey: z.string().regex(/^AIza[\w-]{35}$/),
+    maximumUsd: z
+      .string()
+      .regex(/^(?:0|[1-9]\d{0,2})(?:\.\d{1,8})?$/)
+      .refine((v) => Number(v) > 0),
+  }),
+])
+export type MapProfile = z.infer<typeof MapProfile>
 const pointLimit = 225
 export const areaMinRadiusM = 500
 export const areaMaxRadiusM = 100_000
@@ -216,6 +230,9 @@ export const AreaKeywordList = z
   .refine((keywords) => new Set(keywords.map(normalize)).size === keywords.length)
 export type AreaKeywordList = z.infer<typeof AreaKeywordList>
 
+export const AreaDepth = z.literal([10, 20, 30, 100])
+export type AreaDepth = z.infer<typeof AreaDepth>
+
 export const AreaGridConfig = z
   .strictObject({
     location: Description.refine((value) => value.length >= 2),
@@ -227,7 +244,7 @@ export const AreaGridConfig = z
     grid: AreaGridSize,
     keywords: AreaKeywordList,
     devices: AreaDeviceList,
-    depth: MeasurementDepth,
+    depth: AreaDepth,
   })
   .refine(
     (config) =>
@@ -246,17 +263,22 @@ export function areaScheduleBudget(
   return campaignBudget(terms, runs)
 }
 
+const scheduleTarget = z.strictObject({ id: AreaScheduleId, version: Revision })
+const offerId = z.uuid().toLowerCase().optional()
 export const AreaQuoteRequest = z.strictObject({
   config: AreaGridConfig,
   cadence: Cadence,
   maximumRuns: runCount,
   capPerRunCents: Cents.nullable().optional(),
   capTotalCents: Cents.nullable().optional(),
+  firstAt: instant.nullable().optional(),
+  resume: scheduleTarget.optional(),
 })
 export type AreaQuoteRequest = z.infer<typeof AreaQuoteRequest>
 
 export const AreaQuote = z.strictObject({
   workspaceId: WorkspaceId,
+  offerId,
   pointsCount: z.int().min(9).max(pointLimit),
   unitCount: z
     .int()
@@ -279,8 +301,8 @@ export const AreaQuote = z.strictObject({
 })
 export type AreaQuote = z.infer<typeof AreaQuote>
 
-const scheduleTarget = z.strictObject({ id: AreaScheduleId, version: Revision })
 const scheduleConsent = {
+  offerId,
   maximumRuns: runCount,
   priceVersion: z.int().positive(),
   maximumCents: Cents,

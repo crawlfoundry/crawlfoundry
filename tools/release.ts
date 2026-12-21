@@ -1,4 +1,6 @@
 import { verifyPackage } from './release-package.ts'
+import { verifyObservations } from './release-observations.ts'
+import { releaseChannel } from './release-update.ts'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -65,8 +67,11 @@ try {
       data.migrations !== expected.migrations
     )
       fail('Release inputs do not match this checkout')
-    if (hash(join(dir, 'measurements.jsonl')) !== data.load.observations)
-      fail('Observation digest mismatch')
+    try {
+      await verifyObservations(dir, data)
+    } catch {
+      fail('Raw load observations are incomplete, invalid or inconsistent with the signed build')
+    }
     for (const [name, ref] of Object.entries(data.images)) {
       if (
         output('docker', ['image', 'inspect', '--format', '{{.Os}}/{{.Architecture}}', ref]) !==
@@ -78,7 +83,38 @@ try {
 } catch {
   fail('Missing, invalid or unsigned release inputs')
 }
+const [action, channel] = process.argv.slice(2)
+const preparing = process.argv.length === 2
+if (
+  !preparing &&
+  ((action !== '--channel' && action !== '--manual-channel') || !channel || process.argv.length !== 4)
+)
+  fail('Specify --manual-channel DIR or --channel DIR for final channel acceptance')
+if (!gaps.length && action === '--manual-channel' && channel) {
+  try {
+    releaseChannel(['--channel', channel], true)
+  } catch {
+    fail('Require a verified manual channel or run the isolated proxy lab')
+  }
+}
+if (!gaps.length && action === '--channel' && channel) {
+  if (process.platform !== 'linux' || process.env.CF_ISOLATED_INSTALL_TEST !== 'yes')
+    fail('Require a separate disposable Linux release lab')
+  else {
+    const lab = spawnSync(process.execPath, ['tests/release/proxies.ts', '--channel', channel], {
+      stdio: 'inherit',
+    })
+    if (lab.status !== 0) fail('Signed installation and channel upgrade did not pass both proxies')
+  }
+}
 if (gaps.length) {
   for (const reason of gaps) console.error('BLOCKED · ' + reason)
   process.exitCode = 1
-} else console.log('Release record, local artifacts and runtime verified')
+} else
+  console.log(
+    preparing
+      ? 'Signed installation package checked. No update channel approved.'
+      : action === '--channel'
+        ? 'Release inputs and signed channel verified through both proxies'
+        : 'Signed manual channel verified',
+  )

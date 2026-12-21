@@ -53,6 +53,7 @@ await test('compare Google landing pages and plan the loss of the other URL usin
   await dialog.getByText(/40 \/ 50 · 80\s*%/).waitFor()
   await p.screens('content-pair-shares')
   const receipt = page.waitForResponse((response) => response.url().endsWith('/work-packages/search'))
+  const detail = page.waitForRequest((request) => /\/tasks\/[0-9a-f-]+$/.test(request.url()))
   await accept('Suchchance einplanen')
   const response = await receipt
   const work = SearchWorkPackage.parse(await response.json())
@@ -62,7 +63,13 @@ await test('compare Google landing pages and plan the loss of the other URL usin
   assert.equal(work.before.snapshot.values.clicks, 3)
   assert.equal(work.before.snapshot.previous?.values.clicks, 8)
   assert.doesNotMatch(response.request().postData() ?? '', /schnitt|rosen/)
-  await page.waitForURL((target) => target.hash.includes(work.packageId))
+  // The first package has a readable address. Its detail request identifies the exact task.
+  await page.waitForURL(/\/actions\/packages\/1$/)
+  assert.equal(
+    (await detail).url(),
+    site.origin + '/api/v1/workspaces/' + site.fixture.a + '/tasks/' + work.packageId,
+  )
+  await visible('Klickverlust prüfen')
   assert.equal(calls.length, count)
   p.clean()
 })

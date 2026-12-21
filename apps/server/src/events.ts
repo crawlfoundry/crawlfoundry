@@ -2,16 +2,39 @@ import type { Context } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { Signal } from '@crawlfoundry/contracts/access'
 import { Fault, signal } from '@crawlfoundry/core'
+import type { Principal } from '@crawlfoundry/database'
 import { checked } from './transport.ts'
 import type { Services } from './services.ts'
 
 export async function events(services: Services, options: { interval?: number; listen?: boolean } = {}) {
-  type Batch = Map<string, ReturnType<typeof signal>>
+  // Leave room in the app pool for interactive requests. Only a broadcast
+  // fans out to every session. Initial reads and heartbeats stay independent.
+  const waiting: (() => void)[] = []
+  let active = 0
+  let change = 0
+  async function check(actor: Principal, broadcast: boolean) {
+    if (broadcast) {
+      if (active === 8) await new Promise<void>((ready) => waiting.push(ready))
+      else active++
+    }
+    try {
+      const started = change
+      return { started, event: checked(Signal, await signal(services.db, actor)) }
+    } finally {
+      if (broadcast) {
+        const next = waiting.shift()
+        if (next) next()
+        else active--
+      }
+    }
+  }
+  type Batch = Map<string, ReturnType<typeof check>>
   const listeners = new Set<(batch: Batch) => void>()
   const close =
     options.listen === false
       ? async () => {}
       : await services.db.listen(() => {
+          change++
           // Share the read only across tabs of this session for this single
           // notification. Never reuse it for a heartbeat or a later change.
           const batch: Batch = new Map()
@@ -46,9 +69,9 @@ export async function events(services: Services, options: { interval?: number; l
           busy = true
           do {
             pending = false
-            const read = batch?.get(key) ?? signal(services.db, actor)
+            const read = batch?.get(key) ?? check(actor, !!batch)
             batch?.set(key, read)
-            const event = checked(Signal, await read.finally(() => batch?.delete(key)))
+            const { started, event } = await read.finally(() => batch?.delete(key))
             if (event.type === 'revision') {
               const fingerprint = JSON.stringify([
                 event.orgAccess,
@@ -58,7 +81,11 @@ export async function events(services: Services, options: { interval?: number; l
               access = fingerprint
             }
             const data = JSON.stringify(event)
-            if (!closed && (heartbeat || last !== data)) {
+            // A read started after a queued notification already covers it.
+            // A change during the read can revoke access. Never send that
+            // snapshot, even if a fresh check is about to follow it.
+            if (nextBatch && started === change && !heartbeat) pending = false
+            if (!closed && !pending && (heartbeat || last !== data)) {
               last = data
               heartbeat = false
               await stream.writeSSE({ data })

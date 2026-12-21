@@ -1,37 +1,14 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { collect } from '@crawlfoundry/core/worker'
+import { collectPages, type FixturePages } from './crawl-pages.ts'
 
-async function capture(
-  pages: Record<string, string | 404 | { redirect: string }>,
-  resolve?: (path: string) => string,
-) {
-  const result = await collect(
-    'https://studio.example',
-    randomUUID(),
-    100,
-    ({ path }) => {
-      const item = pages[path]
-      assert.ok(item !== undefined, 'relations must never enqueue additional pages')
-      return Promise.resolve({
-        ok: true,
-        path: typeof item === 'object' ? item.redirect : path,
-        redirects: typeof item === 'object' ? 1 : 0,
-        status: item === 404 ? 404 : 200,
-        html: typeof item === 'string' ? item : '',
-      })
-    },
-    new AbortController().signal,
-    Object.keys(pages),
-    resolve,
-  )
-  assert.ok(result.ok)
+async function capture(pages: FixturePages, resolve?: (path: string) => string) {
+  const details = await collectPages(pages, resolve ? { resolve } : {})
   assert.doesNotMatch(
-    JSON.stringify(result.details),
+    JSON.stringify(details),
     /internal@example|secret-note|hidden\.example|[a-f0-9]{64}/,
   )
-  return (path: string) => result.details.pages.find((p) => p.path === path)?.facts?.relations
+  return (path: string) => details.pages.find((p) => p.path === path)?.facts?.relations
 }
 
 const canonical = (path: string) => '<link rel="canonical" href="' + path + '">'

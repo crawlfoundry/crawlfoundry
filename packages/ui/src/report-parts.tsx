@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
-import { Icon } from './index.tsx'
+import { Icon } from './primitives.tsx'
 
 // Customer report building blocks (docs/reports.md). Brand colors arrive as CSS variables,
 // so the report styles stay in reports.css.

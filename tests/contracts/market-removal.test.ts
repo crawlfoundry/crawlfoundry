@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { Index, Removed, Stored } from '@crawlfoundry/contracts/documents'
-import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { policy } from '@crawlfoundry/core'
 import { simulatedMarket } from '@crawlfoundry/core/market-supplier'
@@ -11,24 +10,9 @@ import { marketProcessor } from '@crawlfoundry/worker/market'
 import { local } from '../../tools/local.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
+import { buy, consent, quotePath, selection } from './market-snapshot.ts'
 
-const selection = MarketSelection.parse({
-  domain: 'shop.example',
-  kind: 'domainSnapshot',
-  from: '2025-11-01',
-  to: '2025-11-30',
-  page: 1,
-  market: { engine: 'google', market: 'DE', language: 'de', device: 'desktop', location: null },
-})
-const quotePath = 'documents/quote-market',
-  buy = 'documents/buy-market',
-  remove = 'documents/remove'
-const consent = ({ id, priceVersion, maximumCents }: MarketQuote) => ({
-  id,
-  priceVersion,
-  maximumCents,
-  confirmed: true,
-})
+const remove = 'documents/remove'
 
 await test('deleting a purchased domain snapshot keeps the receipt, ends free reuse and never restores it', async () => {
   await using site = await local({ worker: false, marketPurchases: { manual: true } })

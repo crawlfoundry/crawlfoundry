@@ -15,7 +15,7 @@ Beginne mit der [Einrichtung](README.md). Verwende im Projektverzeichnis die üb
 
 ## Ein Feld ergänzen
 
-1. Ändere das [Schema](../../packages/database/src/schema.ts). Erzeuge per `pnpm --filter @crawlfoundry/database generate --name describe_change` die Migration. Prüfe das SQL und ergänze den [Migrationsablauf](../../packages/database/src/migrate.ts) in der richtigen Reihenfolge. Bereits angewendete Dateien bleiben unverändert.
+1. Ändere das [Audit-Schema](../../packages/database/src/audit-schema.ts). Erzeuge per `pnpm --filter @crawlfoundry/database generate --name describe_change` die Migration. Prüfe das SQL und füge jede neue Datei genau einmal am Ende der [Migrationsliste](../../packages/database/src/history.ts) hinzu. Beachte bei nummerierten Dateien die Reihenfolge im Drizzle-Journal. Bestehende Migrationen und ihre Positionen bleiben unverändert.
 2. Folge `warningCount` durch [Abfrage](../../packages/database/src/audit.ts) und [Vertrag](../../packages/contracts/src/audit.ts). Prüfe Fachfunktion, REST und MCP. Teste, dass ein privates Nachbarfeld nie nach außen gelangt.
 3. Zeige das Feld in der [Oberfläche](../../apps/web/src/audit.tsx). Aktualisiere beide Sprachen gemeinsam. Prüfe fehlende Werte, verweigerten Zugriff und eine verspätete Antwort.
 4. Führe die Prüfungen aus und beschreibe Wirkung und offene Punkte. Änderungen an Rechten, Abrechnung, Migrationen und öffentlichen Verträgen brauchen eine ausdrückliche Prüfung. Halte private Protokolle und fremde Daten aus Beiträgen heraus.

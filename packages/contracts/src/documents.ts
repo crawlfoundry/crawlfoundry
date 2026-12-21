@@ -347,6 +347,7 @@ export const DocumentInfo = z.strictObject({
   snapshot: SnapshotInfo.optional(),
   reportType: DocumentReportType.optional(),
   area: AreaInfo.optional(),
+  areaTrend: z.array(z.int().min(0).max(100).nullable()).max(6).optional(),
   period: Window.optional(),
   note: z
     .strictObject({
@@ -369,12 +370,60 @@ export const Stored = DocumentInfo.extend({ body: DocumentBody }).refine(
   (doc) => doc.kind === doc.body.kind,
 )
 export type Stored = z.infer<typeof Stored>
+export const documentPage = 25
+const knowledgeKind = z.enum(['profile', 'note'])
+const chamber = Note.shape.chamber.unwrap().or(z.literal('unknown'))
+export const KnowledgeSelection = z.strictObject({
+  workspaceId: WorkspaceId,
+  revision: Revision.optional(),
+  entries: z
+    .array(z.strictObject({ id: DocumentId, kind: knowledgeKind, version: Revision, chamber }))
+    .min(1)
+    .max(documentPage)
+    .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length),
+})
+export type KnowledgeSelection = z.infer<typeof KnowledgeSelection>
+export const KnowledgePage = z.strictObject({
+  workspaceId: WorkspaceId,
+  revision: Revision,
+  entries: z
+    .array(
+      DocumentInfo.extend({
+        kind: knowledgeKind,
+        body: z.discriminatedUnion('kind', [Profile, Note]),
+      }).refine((doc) => doc.kind === doc.body.kind),
+    )
+    .min(1)
+    .max(documentPage),
+})
+export type KnowledgePage = z.infer<typeof KnowledgePage>
+export const noteStates = ['ready', 'open', 'upcoming', 'expired', 'missing'] as const
+const NoteFilters = z.strictObject({
+  category: Note.shape.category.unwrap().or(z.literal('unknown')).optional(),
+  chamber: chamber.optional(),
+  state: z.enum(noteStates).optional(),
+  meta: shortText(240).optional(),
+  origin: Note.shape.origin.optional(),
+  grouped: z.literal(true).optional(),
+})
+const KnowledgeSource = z.strictObject({
+  kind: knowledgeKind,
+  chamber,
+  origin: Note.shape.origin,
+  total: z.int().positive(),
+  ready: z.int().nonnegative(),
+  updatedAt: z.int().positive(),
+})
+export type KnowledgeSource = z.infer<typeof KnowledgeSource>
 export const ReportStatus = z.enum(['all', 'draft', 'ready'])
 export type ReportStatus = z.infer<typeof ReportStatus>
 export const Browse = z
   .strictObject({
+    knowledge: NoteFilters.optional(),
     reportStatus: ReportStatus.optional(),
     areaSeries: DocumentId.optional(),
+    latestPerArea: z.literal(true).optional(),
+    areaTrend: z.literal(true).optional(),
     comparable: SnapshotInfo.pick({
       origin: true,
       delivery: true,
@@ -391,8 +440,11 @@ export const Browse = z
     text: shortText(200).optional(),
     page: z.int().min(1).max(5000),
   })
+  .refine((value) => !value.knowledge || value.kind === 'note')
   .refine((value) => !value.reportStatus || value.kind === 'report')
   .refine((value) => !value.areaSeries || value.kind === 'areaMeasurement')
+  .refine((value) => !value.latestPerArea || (value.kind === 'areaMeasurement' && !value.areaSeries))
+  .refine((value) => !value.areaTrend || value.latestPerArea === true)
   .refine(
     ({ kind, reportType }) =>
       !reportType ||
@@ -409,9 +461,11 @@ export const Browse = z
         : !domain && !market && !from && !to && !comparable,
   )
 export type Browse = z.infer<typeof Browse>
-export const documentPage = 25
 export const Index = z.strictObject({
   workspaceId: WorkspaceId,
+  revision: Revision.optional(),
+  sources: z.array(KnowledgeSource).max(documentPage).optional(),
+  noteTotal: z.int().nonnegative().optional(),
   items: z
     .array(
       DocumentInfo.extend({

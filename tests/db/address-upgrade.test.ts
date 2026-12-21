@@ -272,8 +272,11 @@ await test('the address upgrade numbers and names existing data and keeps its gu
       [f.a, now],
     )
     assert.equal(added?.number, 3)
+    // The expired approval stays enforced when the input of the finished run changes.
+    // A plain update of the finished row passes (https_completion_once.sql).
+    await check.query(`UPDATE jobs.operation SET status='completed' WHERE id=$1`, [ops[1]?.id])
     await assert.rejects(
-      check.query(`UPDATE jobs.operation SET status='completed' WHERE id=$1`, [ops[1]?.id]),
+      check.query(`UPDATE jobs.operation SET input='{"changed":true}' WHERE id=$1`, [ops[1]?.id]),
       { code: '42501' },
     )
     // Keyword discovery (keyword_discovery.sql) arrives empty on existing data, with

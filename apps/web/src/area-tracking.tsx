@@ -1,5 +1,17 @@
-import { useMemo, useState } from 'react'
-import { Button, PageHeader, Notice, Select } from '@crawlfoundry/ui'
+import './area-local.css'
+import { useMemo, useState, useLayoutEffect, useRef, type ReactNode } from 'react'
+import {
+  Button,
+  Field,
+  EmptyState,
+  GhostGrid,
+  GhostMap,
+  GhostTable,
+  PageHeader,
+  Notice,
+  Select,
+} from '@crawlfoundry/ui'
+import { useLocked } from './empty-state-owner.tsx'
 import {
   AreaInfo,
   DocumentId,
@@ -15,9 +27,16 @@ import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { periodStart } from './period.ts'
 import { Pages, RemoveDocument } from './documents.tsx'
-import { areaStats, areaTime, extractedCompetitors, type AreaRecord, type Band } from './area-data.ts'
+import {
+  fraction,
+  areaStats,
+  areaTime,
+  extractedCompetitors,
+  type AreaRecord,
+  type Band,
+} from './area-data.ts'
 import { AreaImport } from './area-import.tsx'
-import { AreaMap, AreaTotals } from './area-map.tsx'
+import { AreaMap } from './area-map.tsx'
 import { AreaHistory, DomainComparison } from './area-history.tsx'
 import { AreaSchedules, AreaSetupDialog } from './area-setup.tsx'
 import { useSiteOptions } from './site-options.ts'
@@ -26,9 +45,21 @@ type Range = { from: string; to: string }
 type PickRecord = (id: string | undefined) => void
 const day = (at: number) => new Date(at).toISOString().slice(0, 10)
 const kind = 'areaMeasurement'
-function useAreaIndex(range: Range, page: number, series?: AreaRecord, enabled = true) {
+function useAreaIndex(range: Range, page: number, series?: AreaRecord, text = '', enabled = true) {
   const { site, client } = usePage()
-  const input = { ...range, kind, page, domain: site.domain, areaSeries: series?.id } as const
+  const input = {
+    ...range,
+    kind,
+    page,
+    domain: site.domain,
+    ...(series
+      ? { areaSeries: series.id }
+      : {
+          latestPerArea: true as const,
+          areaTrend: true as const,
+          ...(text.trim() ? { text: text.trim() } : {}),
+        }),
+  } as const
   return useSiteQuery(
     ['documents', input],
     async (signal) => {
@@ -54,7 +85,47 @@ function useAreaIndex(range: Range, page: number, series?: AreaRecord, enabled =
   )
 }
 
-function AreaPicker({
+function KeywordTrend({ values, area }: { values: (number | null)[] | undefined; area: AreaInfo }) {
+  const { t } = usePage()
+  if (!values || values.filter((v) => v !== null).length < 2) {
+    const share = areaStats(area, area.domain, 'all')?.top10
+    return (
+      <span className="ar-count" title={t('kwTopTen')}>
+        {share ? fraction(share) : '–'}
+      </span>
+    )
+  }
+  const label =
+    t('kwTopTen') + ' · ' + values.map((v) => (v === null ? t('arGap') : v + '%')).join(' → ')
+  const x = (i: number) => 3 + (54 * i) / (values.length - 1)
+  const y = (v: number) => 21 - 0.18 * v
+  return (
+    <svg className="ar-count" width="60" height="24" viewBox="0 0 60 24" role="img" aria-label={label}>
+      <title>{label}</title>
+      {values.map((v, i) => {
+        if (v === null) return null
+        const prior = values[i - 1]
+        return (
+          <g key={i}>
+            {prior != null && (
+              <line
+                x1={x(i - 1)}
+                x2={x(i)}
+                y1={y(prior)}
+                y2={y(v)}
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+            )}
+            <circle cx={x(i)} cy={y(v)} r={i === values.length - 1 ? 2.4 : 1.55} fill="currentColor" />
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
+function Devices({
   entries,
   current,
   choose,
@@ -63,89 +134,28 @@ function AreaPicker({
   current: AreaRecord
   choose: PickRecord
 }) {
-  const { t, locale } = usePage()
-  const rows = entries.some((row) => row.id === current.id) ? entries : [current, ...entries]
+  const { t } = usePage()
   const { area } = current
-  const place = (a: AreaInfo) =>
-    JSON.stringify([
-      a.market.location,
-      a.market.market,
-      a.market.language,
-      coordinateKey(a.center),
-      a.radiusM,
-    ])
-  const nearby = rows.filter((row) => place(row.area) === place(area))
-  const terms = nearby.filter((row) => row.area.phrase === area.phrase)
-  const dates = terms.filter((row) => row.area.market.device === area.market.device)
-  const areas = new Map(rows.map(({ area: a }) => [place(a), a]))
-  const date = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    hour12: false,
-    timeZone: 'UTC',
-  })
-  function pick(rows: AreaRecord[]) {
-    const match =
-      rows.find((r) => r.area.phrase === area.phrase && r.area.market.device === area.market.device) ??
-      rows.find((r) => r.area.market.device === area.market.device) ??
-      rows[0]
-    if (match) choose(match.id)
-  }
+  const other = entries.find(
+    ({ area: a }) =>
+      a.market.device !== area.market.device &&
+      sameAreaScope(area, { ...a, market: { ...a.market, device: area.market.device } }),
+  )
+  if (!other) return null
   return (
-    <div className="ar-filters">
-      <Select
-        label={t('arArea')}
-        value={place(area)}
-        options={Array.from(areas, ([value, a]) => ({
-          value,
-          label:
-            a.market.location +
-            ' · ' +
-            a.radiusM.toLocaleString(locale) +
-            ' m' +
-            (areas.size > 1
-              ? ' · ' + a.market.market + ' · ' + a.market.language + ' · ' + coordinateKey(a.center)
-              : ''),
-        }))}
-        change={(key) => pick(rows.filter((r) => place(r.area) === key))}
-      />
-      <Select
-        label={t('keyword')}
-        value={area.phrase}
-        options={Array.from(new Set(nearby.map((r) => r.area.phrase)), (value) => ({
-          value,
-          label: value,
-        }))}
-        change={(phrase) => pick(nearby.filter((r) => r.area.phrase === phrase))}
-      />
-      <Select
-        label={t('kwDevice')}
-        value={area.market.device}
-        options={Array.from(new Set(terms.map((r) => r.area.market.device)), (value) => ({
-          value,
-          label: t(value === 'mobile' ? 'kwMobile' : 'kwDesktop'),
-        }))}
-        change={(device) => pick(terms.filter((r) => r.area.market.device === device))}
-      />
-      <Select
-        label={t('arObservation')}
-        value={current.id}
-        options={dates.map((r) => ({
-          value: String(r.id),
-          label: dates.some(
-            (other) =>
-              other.id !== r.id && date.format(other.area.observedAt) === date.format(r.area.observedAt),
-          )
-            ? [
-                areaTime(r.area.observedAt, locale),
-                r.area.source,
-                r.area.sourceVersion,
-                t('arDepth', { n: r.area.depth }),
-              ].join(' · ')
-            : date.format(r.area.observedAt),
-        }))}
-        change={choose}
-      />
+    <div className="ar-device" role="group" aria-label={t('kwDevice')}>
+      {['mobile', 'desktop'].map((device) => (
+        <Button
+          variant="ghost"
+          key={device}
+          aria-pressed={device === area.market.device}
+          onClick={() => {
+            if (device !== area.market.device) choose(other.id)
+          }}
+        >
+          {t(device === 'mobile' ? 'kwMobile' : 'kwDesktop')}
+        </Button>
+      ))}
     </div>
   )
 }
@@ -155,29 +165,35 @@ type View = {
   current: AreaRecord
   body: AreaMeasurement
   entries: AreaRecord[]
-  total: number
   range: Range
   choose: PickRecord
   filters: Filters
   update: (next: Partial<Filters>) => void
   onSchedule?: (() => void) | undefined
 }
-function Measurement({
-  current,
-  body,
-  entries,
-  total,
-  range,
-  choose,
-  filters,
-  update,
-  onSchedule,
-}: View) {
+function Measurement({ current, body, entries, range, choose, filters, update, onSchedule }: View) {
   const { t, locale } = usePage()
   const { area } = current
   const { domain: selected, point: pointKey, band, page } = filters
   const select = (domain: string) => update({ domain })
-  const series = useAreaIndex(range, page, current, total > documentPage)
+  const timeline = useRef<HTMLDivElement>(null)
+  const series = useAreaIndex(range, page, current)
+  useLayoutEffect(() => {
+    function reveal() {
+      const node = timeline.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+      if (node?.parentElement)
+        node.parentElement.scrollLeft =
+          node.offsetLeft - node.parentElement.clientWidth / 2 + node.offsetWidth / 2
+    }
+    reveal()
+    window.addEventListener('resize', reveal)
+    return () => window.removeEventListener('resize', reveal)
+  }, [series.data, current.id])
+  const [delta, setDelta] = useState(true)
+  const earlier = (row: AreaRecord) => row.area.observedAt < area.observedAt
+  const previous = series.data?.entries.find(earlier)
+  const atEnd = series.data?.entries.at(-1)?.id === current.id && page * documentPage < series.data.total
+  const next = useAreaIndex(range, page + 1, current, '', atEnd && !previous)
   const competitors = useMemo(() => extractedCompetitors(body), [body])
   const allDomains = useMemo(() => [area.domain, ...competitors], [area.domain, competitors])
   const domain = allDomains.includes(selected) ? selected : area.domain
@@ -185,6 +201,13 @@ function Measurement({
   if (!stats) return <Notice title={t('arAbsent')} />
   const point = stats.points.find((p) => p.key === pointKey) ?? stats.points[0]
   const halfway = (area.radiusM / 2).toLocaleString(locale)
+  function chooseDate(id: string) {
+    if (point) update({ point: point.key })
+    choose(id)
+  }
+  const baseline = previous ?? (atEnd ? next.data?.entries.find(earlier) : undefined)
+  const dayLabel = (at: number) =>
+    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(at)
   const history = (list: AreaRecord[]) => (
     <AreaHistory
       current={current}
@@ -193,38 +216,128 @@ function Measurement({
       domain={domain}
       band={band}
       point={point?.key}
-      choose={choose}
+      choose={chooseDate}
     />
   )
   return (
     <>
-      <AreaPicker
-        entries={entries}
-        current={current}
-        choose={(id) => {
-          update({ page: 1 })
-          choose(id)
-        }}
-      />
-      <div className="feature-row split">
-        <div className="feature-row ar-domain-filters">
-          <Select
-            label={t('arDomain')}
-            value={domain}
-            change={select}
-            options={allDomains.map((value) => ({ value, label: value }))}
+      <div className="ar-main">
+        <div className="ar-tools">
+          <div className="ar-current">
+            <strong>{area.phrase}</strong>
+            <span title={areaTime(area.observedAt, locale)}>
+              {baseline && dayLabel(baseline.area.observedAt) + ' → '}
+              {dayLabel(area.observedAt)}
+            </span>
+          </div>
+          {baseline && (
+            <div className="ar-device" role="group" aria-label={t('arMap')}>
+              <Button variant="ghost" aria-pressed={delta} onClick={() => setDelta(true)}>
+                {t('arDelta')}
+              </Button>
+              <Button variant="ghost" aria-pressed={!delta} onClick={() => setDelta(false)}>
+                {t('kwPosition')}
+              </Button>
+            </div>
+          )}
+          <Devices
+            entries={entries}
+            current={current}
+            choose={(id) => {
+              update({ page: 1 })
+              choose(id)
+            }}
           />
-          <Select<Band>
-            label={t('arBand')}
-            value={band}
-            change={(band) => update({ band })}
-            options={[
-              { value: 'all', label: t('arEntire') },
-              { value: 'inner', label: t('arInner', { n: halfway }) },
-              { value: 'outer', label: t('arOuter', { n: halfway }) },
-            ]}
-          />
+          <div className="ar-domain-filters">
+            <Select
+              label={t('arDomain')}
+              value={domain}
+              change={select}
+              options={allDomains.map((value) => ({ value, label: value }))}
+            />
+            <Select<Band>
+              label={t('arBand')}
+              value={band}
+              change={(band) => update({ band })}
+              options={[
+                { value: 'all', label: t('arEntire') },
+                { value: 'inner', label: t('arInner', { n: halfway }) },
+                { value: 'outer', label: t('arOuter', { n: halfway }) },
+              ]}
+            />
+          </div>
         </div>
+        {point ? (
+          <>
+            <ResultPanel query={series}>
+              {({ entries: dates, total }) => (
+                <div className="ar-dates">
+                  <div className="feature-row">
+                    {(['arOlder', 'arNewer'] as const).map((label, i) => {
+                      const index = dates.findIndex((row) => row.id === current.id)
+                      const target = index < 0 ? undefined : dates[index + (i === 0 ? 1 : -1)]
+                      return (
+                        <Button
+                          key={label}
+                          icon={i === 0 ? 'left' : 'right'}
+                          aria-label={t(label)}
+                          disabled={!target}
+                          onClick={() => {
+                            if (target) chooseDate(target.id)
+                          }}
+                        />
+                      )
+                    })}
+                  </div>
+                  <div ref={timeline} className="ar-track">
+                    {dates
+                      .slice()
+                      .reverse()
+                      .map((row) => (
+                        <Button
+                          variant="ghost"
+                          key={row.id}
+
+                          title={areaTime(row.area.observedAt, locale)}
+                          aria-label={
+                            dayLabel(row.area.observedAt) + ' · ' + areaTime(row.area.observedAt, locale)
+                          }
+                          aria-pressed={row.id === current.id}
+                          onClick={() => chooseDate(row.id)}
+                        >
+                          {dayLabel(row.area.observedAt)}
+                        </Button>
+                      ))}
+                  </div>
+                  {total > documentPage && (
+                    <Pages
+                      page={page}
+                      total={total}
+                      limit={documentPage}
+                      change={(page) => update({ page })}
+                    />
+                  )}
+                </div>
+              )}
+            </ResultPanel>
+            <AreaMap
+              delta={delta}
+              previous={baseline}
+              current={current}
+              band={band}
+              body={body}
+              stats={stats}
+              point={point}
+              points={stats.points}
+              domain={domain}
+              choose={(point) => update({ point })}
+            />
+          </>
+        ) : (
+          <Notice title={t('arNoPoints')} />
+        )}
+      </div>
+      <div className="ar-extras">
         <div className="feature-row">
           {onSchedule && (
             <Button icon="clock" variant="link" onClick={onSchedule}>
@@ -233,52 +346,23 @@ function Measurement({
           )}
           <RemoveDocument record={current} done={() => choose(undefined)} />
         </div>
+        <div className="sub ar-caption">
+          {areaTime(area.observedAt, locale)} · Google · {area.market.market} · {area.market.language} ·{' '}
+          {t('arDepth', { n: area.depth })} · {t('source')} <bdi>{area.source}</bdi> {area.sourceVersion}
+        </div>
       </div>
-      <div className="sub ar-caption">
-        {areaTime(area.observedAt, locale)} · Google · {area.market.market} · {area.market.language} ·{' '}
-        {t('arDepth', { n: area.depth })} · {t('source')} <bdi>{area.source}</bdi> {area.sourceVersion}
-      </div>
-      {point ? (
-        <>
-          <AreaTotals stats={stats} />
-          <AreaMap
-            body={body}
-            stats={stats}
-            point={point}
-            points={stats.points}
-            domain={domain}
-            choose={(point) => update({ point })}
-          />
-          <DomainComparison
-            area={area}
-            body={body}
-            competitors={competitors}
-            domain={domain}
-            band={band}
-            point={point.key}
-            choose={select}
-          />
-        </>
-      ) : (
-        <Notice title={t('arNoPoints')} />
+      {point && (
+        <DomainComparison
+          area={area}
+          body={body}
+          competitors={competitors}
+          domain={domain}
+          band={band}
+          point={point.key}
+          choose={select}
+        />
       )}
-      {total <= documentPage ? (
-        history(entries.filter((row) => sameAreaScope(area, row.area)))
-      ) : (
-        <ResultPanel query={series}>
-          {(data) => (
-            <>
-              {history(data.entries)}
-              <Pages
-                page={page}
-                total={data.total}
-                limit={documentPage}
-                change={(page) => update({ page })}
-              />
-            </>
-          )}
-        </ResultPanel>
-      )}
+      <ResultPanel query={series}>{(data) => history(data.entries)}</ResultPanel>
     </>
   )
 }
@@ -300,7 +384,8 @@ function Catalog({ range }: { range: Range }) {
   const [importing, open] = useState(false)
   const [setup, setSetup] = useState<SetupModal | null>(null)
   const [filters, setFilters] = useState<Filters>({ domain: '', point: '', band: 'all', page: 1 })
-  const query = useAreaIndex(range, page)
+  const [text, searchTerms] = useState('')
+  const query = useAreaIndex(range, page, undefined, text)
   const id = search.areaDoc ?? query.data?.entries[0]?.id
   const record = useSiteQuery(
     ['area', id, range],
@@ -339,12 +424,17 @@ function Catalog({ range }: { range: Range }) {
           site.canStart && (
             <div className="feature-row">
               {canManage && (
-                <Button icon="clock" onClick={() => setSetup({ kind: 'new' })}>
-                  {t('arSetupNew')}
+                <Button
+                  variant="primary"
+                  icon="clock"
+                  title={t('arSetupNew')}
+                  onClick={() => setSetup({ kind: 'new' })}
+                >
+                  {t('arPlan')}
                 </Button>
               )}
-              <Button variant="primary" icon="plus" onClick={() => open(true)}>
-                {t('arImport')}
+              <Button variant="link" title={t('arImport')} icon="plus" onClick={() => open(true)}>
+                {t('arImportShort')}
               </Button>
             </div>
           )
@@ -369,57 +459,130 @@ function Catalog({ range }: { range: Range }) {
           saved={() => setSetup(null)}
         />
       )}
-      <ResultPanel query={query}>
-        {({ entries, total }) => (
-          <>
-            {(total > documentPage || page > 1) && (
-              <div className="feature-row split">
-                <span className="sub">{t('arCatalog')}</span>
-                <Pages
-                  page={page}
-                  total={total}
-                  limit={documentPage}
-                  change={(p) => {
-                    show(p)
-                    choose(undefined)
-                  }}
-                />
-              </div>
+      <div className="ar-browser">
+        <aside>
+          <strong>
+            {t('arTerms')} · {query.data?.total ?? '…'}
+          </strong>
+          <Field
+            maxLength={200}
+            label={t('arSearch')}
+            value={text}
+            change={(value) => {
+              searchTerms(value)
+              show(1)
+              setFilters({ ...filters, page: 1 })
+              choose(undefined)
+            }}
+          />
+          <ResultPanel query={query}>
+            {({ entries, total }) => (
+              <>
+                <div className="ar-terms">
+                  {entries.map(({ area, id: key, areaTrend }) => (
+                    <Button
+                      variant="ghost"
+                      key={key}
+                      title={[
+                        area.phrase,
+                        area.market.location,
+                        area.market.market,
+                        area.market.language,
+                        area.radiusM + ' m',
+                        coordinateKey(area.center),
+                        area.source,
+                        area.sourceVersion,
+                      ].join(' · ')}
+                      aria-pressed={
+                        key === id ||
+                        Boolean(record.data && sameAreaScope(area, record.data.current.area))
+                      }
+                      onClick={() => {
+                        setFilters({ ...filters, page: 1, point: '' })
+                        choose(key)
+                      }}
+                    >
+                      <strong>{area.phrase}</strong>
+                      <small>
+                        {area.market.location} ·{' '}
+                        {t(area.market.device === 'mobile' ? 'kwMobile' : 'kwDesktop')} · Top{' '}
+                        {area.depth}
+                      </small>
+                      <KeywordTrend area={area} values={areaTrend} />
+                    </Button>
+                  ))}
+                </div>
+                {(total > documentPage || page > 1) && (
+                  <Pages
+                    page={page}
+                    total={total}
+                    limit={documentPage}
+                    change={(p) => {
+                      show(p)
+                      setFilters({ ...filters, page: 1 })
+                      choose(undefined)
+                    }}
+                  />
+                )}
+              </>
             )}
-            {!id ? (
-              <Notice
-                icon="target"
-                title={t('arEmpty')}
-                description={t(site.canStart ? 'arStart' : 'arReadOnly')}
-              />
-            ) : (
-              <ResultPanel query={record}>
-                {(snapshot) =>
-                  snapshot ? (
-                    <Measurement
-                      {...snapshot}
-                      filters={filters}
-                      update={(next) => setFilters({ ...filters, ...next })}
-                      entries={entries}
-                      total={total}
-                      range={range}
-                      choose={choose}
-                      {...(canManage
-                        ? { onSchedule: () => setSetup({ kind: 'fromBody', body: snapshot.body }) }
-                        : {})}
-                    />
+          </ResultPanel>
+        </aside>
+        <div className="stack">
+          <ResultPanel query={query}>
+            {({ entries }) => (
+              <>
+                {!id ? (
+                  text.trim() ? (
+                    <Notice title={t('arNoTerms')} />
                   ) : (
-                    <Notice
-                      title={t('mkUnavailable')}
-                      action={<Button onClick={() => choose(undefined)}>{t('arLatest')}</Button>}
+                    <AreaEmpty
+                      action={
+                        canManage ? (
+                          <Button
+                            variant="primary"
+                            icon="clock"
+                            onClick={() => setSetup({ kind: 'new' })}
+                          >
+                            {t('arSetupNew')}
+                          </Button>
+                        ) : site.canStart ? (
+                          <Button variant="primary" icon="plus" onClick={() => open(true)}>
+                            {t('arImport')}
+                          </Button>
+                        ) : undefined
+                      }
                     />
                   )
-                }
-              </ResultPanel>
+                ) : (
+                  <ResultPanel query={record}>
+                    {(snapshot) =>
+                      snapshot ? (
+                        <Measurement
+                          {...snapshot}
+                          filters={filters}
+                          update={(next) => setFilters({ ...filters, ...next })}
+                          entries={entries}
+                          range={range}
+                          choose={choose}
+                          {...(canManage
+                            ? { onSchedule: () => setSetup({ kind: 'fromBody', body: snapshot.body }) }
+                            : {})}
+                        />
+                      ) : (
+                        <Notice
+                          title={t('mkUnavailable')}
+                          action={<Button onClick={() => choose(undefined)}>{t('arLatest')}</Button>}
+                        />
+                      )
+                    }
+                  </ResultPanel>
+                )}
+              </>
             )}
-          </>
-        )}
-      </ResultPanel>
+          </ResultPanel>
+        </div>
+      </div>
       <AreaSchedules onEdit={(schedule) => setSetup({ kind: 'edit', schedule })} />
     </div>
   )
@@ -433,6 +596,31 @@ export function AreaTracking() {
     <Catalog
       key={[site.workspaceId, site.accessRevision, range.from, range.to].join('/')}
       range={range}
+    />
+  )
+}
+
+// No area measurement in the period: the map and its result list as shape.
+function AreaEmpty({ action }: { action: ReactNode }) {
+  const { t } = usePage()
+  const lock = useLocked(!action)
+  return (
+    <EmptyState
+      state={action ? 'start' : 'locked'}
+      height={460}
+      backdrop={
+        <GhostGrid columns="1.3fr 1fr">
+          <GhostMap label={t('arTitle')} />
+          <GhostTable
+            label={t('esColPlace')}
+            columns={[t('esColPlace'), t('esColPosition'), t('esColDomain')]}
+            rows={9}
+          />
+        </GhostGrid>
+      }
+      title={t('arEmpty')}
+      ask={lock.ask}
+      action={action}
     />
   )
 }

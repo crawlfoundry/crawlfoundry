@@ -1,5 +1,6 @@
 import js from '@eslint/js'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import { builtinRules } from 'eslint/use-at-your-own-risk'
 import ts from 'typescript-eslint'
 
 const boundaries = (patterns) => [
@@ -28,6 +29,23 @@ const noRawDatabase = [
   '@crawlfoundry/database/*',
 ]
 const syntax = [{ selector: 'TSAsExpression > TSAsExpression', message: 'Avoid double assertions.' }]
+// Error rules of docs/adr/0013-errors.md under their own names. Files that
+// predate a rule are listed below and may only leave the list.
+const restrict = builtinRules.get('no-restricted-syntax')
+const errorRules = { plugins: { errors: { rules: { messages: restrict, boundary: restrict } } } }
+const source = ['apps/*/src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}']
+const constantMessage = {
+  selector: "NewExpression[callee.name=/^(Error|TypeError|RangeError)$/][arguments.0.type!='Literal']",
+  message: 'Use a constant error message. Put data into a Fault field or a log field.',
+}
+const faultAtBoundary = {
+  selector: "ThrowStatement > NewExpression[callee.name='Error']",
+  message: 'Refuse with Fault(code) at the boundary. See docs/adr/0013-errors.md.',
+}
+const toolResult = {
+  selector: "Property[key.name='isError']",
+  message: 'Answer MCP failures with toolFailure.',
+}
 export default defineConfig([
   globalIgnores([
     '**/node_modules/**',
@@ -48,8 +66,31 @@ export default defineConfig([
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
+      '@typescript-eslint/only-throw-error': 'error',
+      '@typescript-eslint/prefer-promise-reject-errors': 'error',
       'no-restricted-syntax': ['error', ...syntax],
     },
+  },
+  {
+    files: source,
+    ...errorRules,
+    rules: { 'errors/messages': ['error', constantMessage], complexity: ['error', 40] },
+  },
+  {
+    files: source,
+    ignores: ['packages/core/src/log.ts'],
+    rules: { 'no-console': 'error' },
+  },
+  {
+    files: ['apps/server/src/**/*.ts'],
+    ignores: ['apps/server/src/mcp-errors.ts'],
+    ...errorRules,
+    rules: { 'errors/boundary': ['error', toolResult] },
+  },
+  {
+    files: ['apps/server/src/routes/**/*.ts'],
+    ...errorRules,
+    rules: { 'errors/boundary': ['error', faultAtBoundary, toolResult] },
   },
   {
     files: [

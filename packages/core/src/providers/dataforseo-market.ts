@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import { logEvent } from '../log.ts'
 import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
 import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
+import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import {
   AnyLinkReportDelivery,
   DomainReportDelivery,
@@ -16,7 +18,7 @@ import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
 import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
 import { usdCostCents } from '../pricing.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
-import { dataAccount, type Refusal } from './dataforseo-client.ts'
+import { dataAccount } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import { readMarketValues } from './dataforseo-market-values.ts'
 import { units } from '../amount.ts'
@@ -45,8 +47,7 @@ const envelope = z.object({
 type Evidence = { externalUsd: string; chargedCents: number; taskId: string }
 // Why an order failed, a short code stored with it (jobs.market_order.failure).
 // unfunded only remains on orders closed before the account check named its reason.
-export type MarketFailure =
-  'unfunded' | 'rejected' | 'unreadable' | 'oversized' | 'late' | 'tariff' | Refusal
+export type { MarketFailure }
 type Outcome =
   | { state: 'pending' }
   | { state: 'failed'; reason: MarketFailure }
@@ -127,6 +128,32 @@ function request(plan: MarketPlan, tag: string, day: string) {
   return { path, body, matches: compare(metadata, body, defaults, optional) }
 }
 
+// These Labs endpoints return two explicit nulls instead of a locale for no
+// observations. Only the authenticated task echo can supply that missing scope.
+const noData = z.looseObject({
+  total_count: z.literal(0).nullable(),
+  items_count: z.literal(0),
+  items: z.tuple([]).nullable(),
+})
+function scopedResult(plan: MarketPlan, item: z.infer<typeof task>, result: unknown) {
+  const kind = plan.report?.type ?? plan.selection.kind
+  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot' && kind !== 'marketLinks')
+    return result
+  const empty = noData.safeParse(result)
+  if (!empty.success) return result
+  if (!plan.pricing || units(item.cost) > units(plan.pricing.baseUsd))
+    throw new Error('Empty market result with row charges')
+  if (
+    kind === 'marketLinks' ||
+    empty.data.total_count === null ||
+    empty.data.location_code !== null ||
+    empty.data.language_code !== null
+  )
+    return result
+  const { location_code, language_code } = item.data
+  return { ...empty.data, location_code, language_code }
+}
+
 function read(
   plan: MarketPlan,
   result: unknown,
@@ -174,6 +201,43 @@ function evidence(plan: MarketPlan, taskId: string, externalUsd: string) {
   if (!plan.pricing || units(externalUsd) > units(plan.pricing.externalUsd)) return null
   const chargedCents = usdCostCents(externalUsd, plan.pricing.eurPerUsd)
   return chargedCents <= plan.maximumCents ? { taskId, externalUsd, chargedCents } : null
+}
+
+// Live responses cannot be replayed. Keep the failing envelope field and its
+// shape, never arbitrary keys, messages, item data or the actual value.
+const diagnosticFields = new Set([
+  'target',
+  'se_type',
+  'location_code',
+  'language_code',
+  'device',
+  'offset',
+  'total_count',
+  'items_count',
+  'items',
+])
+function deliveryCode(issue: z.core.$ZodIssue | undefined, raw: unknown) {
+  if (!issue) return 'invalid_result'
+  const [field] = issue.path
+  if (
+    issue.code !== 'invalid_type' ||
+    issue.path.length !== 1 ||
+    typeof field !== 'string' ||
+    !diagnosticFields.has(field) ||
+    !raw ||
+    typeof raw !== 'object'
+  )
+    return issue.code
+  const value = (raw as Fields)[field]
+  const shape =
+    value === null
+      ? 'null'
+      : value === undefined
+        ? 'missing'
+        : Array.isArray(value)
+          ? 'array'
+          : typeof value
+  return 'invalid_type_' + field + '_' + shape
 }
 
 // A Live task is non-idempotent. Only the generation which recorded the
@@ -231,11 +295,26 @@ export async function nativeMarket(
     )
       return { state: 'failed', reason: 'rejected', ...proof }
     try {
-      const result = read(plan, item.result[0], day)
+      const scoped = scopedResult(plan, item, item.result[0])
+      const result = read(plan, scoped, day)
       if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
         return { state: 'failed', reason: 'oversized', ...proof }
+      if (result.kind === 'marketLinks') {
+        // Count only validated but unpublished rows, never the unrequested part of the index.
+        const { items_count } = z.object({ items_count: z.int().nonnegative() }).parse(scoped)
+        const count = items_count - result.links.length
+        if (count > 0) logEvent('warn', 'market.omitted_links', { operationId: id, count })
+      }
       return { state: 'complete', body: result, ...proof }
-    } catch {
+    } catch (error) {
+      // Preserve a bounded diagnostic without the supplier payload or its values.
+      const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+      logEvent('warn', 'market.invalid_delivery', {
+        operationId: id,
+        kind,
+        code: deliveryCode(issue, item.result[0]),
+        count: error instanceof z.ZodError ? error.issues.length : 1,
+      })
       return { state: 'failed', reason: 'unreadable', ...proof }
     }
   } catch {

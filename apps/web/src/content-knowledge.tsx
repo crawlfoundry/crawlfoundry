@@ -5,17 +5,30 @@ import { sitePath } from './content-data.ts'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useToday } from './knowledge-entries.tsx'
-import { available, chamber, collectNotes, currentEntry, today, validity } from './knowledge-index.ts'
+import { available, chamber, collectNotes, selectedEntries, validity } from './knowledge-index.ts'
 
 // Only fetch the profile and note metadata on demand. A matching source URL
 // identifies material to review, not proof of a claim on the page.
 export function PageContext({ path }: { path: string }) {
   const { t, client, locale, site, openSite } = usePage()
   const day = useToday()
-  const query = useSiteQuery(['content-knowledge'], async (signal) => {
+  const query = useSiteQuery(['content-knowledge', site.revision, day], async (signal) => {
     const [profiles, notes] = await Promise.all([
       client.browse({ kind: 'profile', page: 1 }, signal),
-      collectNotes(site.workspaceId, (page) => client.browse({ kind: 'note', page }, signal), 1, true),
+      collectNotes(
+        site.workspaceId,
+        (page) =>
+          client.browse(
+            {
+              kind: 'note',
+              page,
+              knowledge: { chamber: 'client', state: 'ready' },
+            },
+            signal,
+          ),
+        1,
+        true,
+      ),
     ])
     const first = profiles.items[0]
     if (
@@ -25,9 +38,9 @@ export function PageContext({ path }: { path: string }) {
       (first && (first.kind !== 'profile' || first.workspaceId !== site.workspaceId))
     )
       throw new RequestError('proxy')
-    const profile = first && (await client.document('profile', first.id, signal))
-    if (first && (!profile || !currentEntry(first, profile, today()) || profile.body.kind !== 'profile'))
-      throw new RequestError('conflict')
+    const profile =
+      first &&
+      (await selectedEntries(site.workspaceId, [first], client.briefing, signal, notes.revision))[0]
     return { profile, notes: notes.items }
   })
   const open = (entry?: string) => openSite(site, '/wissen', { entry })

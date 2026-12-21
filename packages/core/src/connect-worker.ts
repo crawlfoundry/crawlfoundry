@@ -53,27 +53,39 @@ export async function connectOrder(
       return save(null)
     }
   }
-  if (!tags || reply.kind !== 'settled' || reply.receipt.state === 'unresolved') return save(null, at)
+  if (!tags || reply.kind !== 'settled') return save(null, at)
   const { receipt, values } = reply
+  const delivered = values?.filter((item) => item && completeStatistics(item)).length
+  const units = receipt.delivered ?? tags.length
   if (
     receipt.operation !== job.id ||
     receipt.grantId !== peer.id ||
     tags.some((t) => t.tag !== receipt.fingerprint) ||
     (values && values.length !== tags.length) ||
-    receipt.chargedCents !== (receipt.state === 'completed' ? q.maximumCents : 0)
+    (values && receipt.state !== 'completed') ||
+    (receipt.costUsd === null && receipt.state !== 'unresolved') ||
+    (!peer.simulated &&
+      receipt.state === 'completed' &&
+      (!receipt.delivered || !receipt.supplierTask || (values && delivered !== receipt.delivered))) ||
+    receipt.chargedCents !== (receipt.state === 'completed' ? plan.charges[units] : 0)
   )
     return save(null, at)
+  if (receipt.state === 'unresolved' || receipt.costUsd === null) {
+    return save(null, at)
+  }
+  const costUsd = receipt.costUsd
   const value: KeywordDataBatch = {
-    costUsd: receipt.costUsd,
+    costUsd,
     items: tags.map(({ id, tag }, index) => {
-      const metrics = values?.[index]
-      const ticket = { id, tag, taskId: receipt.saleId, costUsd: receipt.costUsd }
-      if (!metrics || !claim.allowed) return { id, ticket, state: 'failed' }
+      const observation = values?.[index]
+      const ticket = { id, tag, taskId: receipt.supplierTask ?? receipt.saleId, costUsd }
+      if (!observation || !claim.allowed) return { id, ticket, state: 'failed' }
+      const { observedAt, ...metrics } = observation
       return {
         id,
         ticket,
         metrics,
-        observedAt: receipt.settledAt,
+        observedAt: observedAt ?? receipt.settledAt,
         state: completeStatistics(metrics) ? 'complete' : 'partial',
       }
     }),

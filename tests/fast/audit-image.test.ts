@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { IncomingMessage } from 'node:http'
-import { Socket } from 'node:net'
 import { test } from 'node:test'
 import { AuditImageInput, auditImagePath, imagePreviewLimit } from '@crawlfoundry/contracts/audit-image'
 import {
@@ -16,6 +14,7 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { imagePreviewGuard } from '@crawlfoundry/core/audit-image'
 import { readResponse, siteGateway } from '@crawlfoundry/worker/gateway'
+import { message } from './gateway-message.ts'
 
 // Fictitious site, in-memory responses only. No listener, DNS or outbound connection.
 const domain = 'orchard.auditfixture'
@@ -35,27 +34,6 @@ const job = { run: randomUUID(), origin, path: '/bilder/apfel.png', binding, res
 const allow = () => Promise.resolve(true)
 const isolated = () => undefined
 const png = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(64, 7)])
-
-function message(
-  type: string,
-  body: string | Buffer,
-  fields: Record<string, string[]> = {},
-  status = 200,
-) {
-  const response = new IncomingMessage(new Socket())
-  response.statusCode = status
-  const headers = { 'content-type': [type], ...fields }
-  Object.defineProperties(response, {
-    headersDistinct: { value: headers },
-    headers: {
-      value: Object.fromEntries(Object.entries(headers).map(([name, values]) => [name, values[0]])),
-    },
-  })
-  response.complete = true
-  response.push(typeof body === 'string' ? Buffer.from(body) : body)
-  response.push(null)
-  return response
-}
 
 await test('a preview names a stored image by position and never by address', () => {
   const ref = { workspaceId: randomUUID(), auditId: randomUUID(), urlId: randomUUID(), index: '2' }
@@ -176,12 +154,12 @@ await test('previews are limited per workspace and minute and in parallel', () =
   const admit = imagePreviewGuard(() => time)
   const a = randomUUID()
   const held = Array.from({ length: imagePreviewLimit.parallel }, () => admit(a))
-  assert.throws(() => admit(a), { message: 'limit_reached' })
+  assert.throws(() => admit(a), { message: 'rate_limited' })
   // Another workspace keeps its own budget.
   admit(randomUUID())()
   for (const release of held) release()
   for (let n = imagePreviewLimit.parallel; n < imagePreviewLimit.perMinute; n++) admit(a)()
-  assert.throws(() => admit(a), { message: 'limit_reached' })
+  assert.throws(() => admit(a), { message: 'rate_limited' })
   time += 60_000
   admit(a)()
 })

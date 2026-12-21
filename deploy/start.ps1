@@ -16,7 +16,7 @@ function Test-CrawlEngine {
     return $LASTEXITCODE -eq 0 -and $platform -eq 'linux/amd64'
 }
 if ($env:OS -ne 'Windows_NT') { throw 'Use the Linux controller on other systems.' }
-foreach ($program in 'node','docker') { Get-Command $program -CommandType Application -ErrorAction Stop | Out-Null }
+foreach ($program in 'node','docker','tar') { Get-Command $program -CommandType Application -ErrorAction Stop | Out-Null }
 & node -e "const [major,minor]=process.versions.node.split('.').map(Number);process.exit(major===24&&minor>=15?0:1)"
 if ($LASTEXITCODE -ne 0) { throw 'Use Node 24.15 or a newer Node 24 release.' }
 $endpoint = & docker context inspect --format '{{.Endpoints.docker.Host}}'

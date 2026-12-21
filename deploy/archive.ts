@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import {
+  chmod,
   link,
   lstat,
   mkdir,
@@ -38,6 +39,8 @@ const metadata = z.strictObject({
   schema: z.int().positive(),
   source: z.string().regex(/^cf[a-f0-9]{16}$/),
   at: z.int().positive(),
+  agentKeyMode: z.literal('isolated').optional(),
+  connectSide: z.enum(['local', 'cloud']).optional(),
   tracking: TrackingIdentity.optional(),
 })
 const manifest = metadata.extend({ files: z.array(reference).max(8192) })
@@ -222,6 +225,7 @@ export async function unlock(file: string, keyfile: string, parent: string) {
           const path = join(to, entry.name)
           try {
             await writeFile(path, data, { flag: 'wx', mode: 0o644 })
+            if (process.platform !== 'win32') await chmod(path, 0o644)
           } catch (e) {
             if (
               !(e instanceof Error && 'code' in e && e.code === 'EEXIST') ||

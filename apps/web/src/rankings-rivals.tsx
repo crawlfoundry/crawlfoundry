@@ -16,7 +16,6 @@ import {
   listPageSize,
   manyAddress,
   readMany,
-  sizeAddress,
   type Fit,
   tableQuery,
   useCompetitorTimeline,
@@ -339,12 +338,7 @@ function RivalMatrix({
         text={filterText(t, n)}
       />
       {matrix.isError ? (
-        <LoadProblem
-          error={matrix.error}
-          retry={() => {
-            matrix.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={matrix} />
       ) : !data ? (
         <Loading label={t('loading')} />
       ) : !data.hosts.length && suggestions.length ? (
@@ -476,18 +470,7 @@ function RivalMatrix({
       )}
       {data && data.total > 0 && data.hosts.length > 0 && (
         <div className="rk-table-foot">
-          <RankPager
-            page={data.page}
-            pageSize={data.pageSize}
-            total={data.total}
-            change={(next) =>
-              go(path, {
-                ...search,
-                page: next.page > 1 ? next.page : undefined,
-                rkSize: sizeAddress(next),
-              })
-            }
-          />
+          <RankPager page={data.page} pageSize={data.pageSize} total={data.total} />
         </div>
       )}
     </section>

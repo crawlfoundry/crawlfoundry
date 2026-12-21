@@ -6,6 +6,7 @@ import {
   type Organization,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
+import type { AccessRequest } from '@crawlfoundry/contracts/access-requests'
 
 export type Access = Pick<Member, 'role' | 'level' | 'scope' | 'targets' | 'billing'>
 type Scope = Permission['scope']
@@ -161,6 +162,84 @@ export function memberPermission(member: Member): Permission {
   if (member.role === 'admin') return administrator
   const { level, scope, billing, targets } = member
   return { role: 'member', level, scope, billing, targets }
+}
+
+const rank: Record<Permission['level'], number> = { customer: 0, read: 1, edit: 2, manage: 3 }
+type Request = Pick<AccessRequest, 'target' | 'level' | 'current'>
+
+// Whether the member's access already reaches the requested website or client.
+function covers(view: TeamView, { current, target }: Request) {
+  if (current.scope === 'all') return true
+  if (target.kind === 'all' || current.scope === 'none') return false
+  if (target.kind === 'customer')
+    return current.scope === 'customer' && current.targets.includes(target.customerId)
+  if (current.scope === 'site') return current.targets.includes(target.workspaceId)
+  const site = view.sites.find((s) => s.workspaceId === target.workspaceId)
+  return !!site?.customerId && current.targets.includes(site.customerId)
+}
+
+// The access an approval proposes: the member keeps everything they have and
+// gains the requested website or client at least at the requested level. An
+// admin may change scope and level afterwards. Manage keeps the scope kind so
+// the result stays within what it may grant.
+export function approvalPlan(view: TeamView, request: Request): Permission {
+  const { current, target } = request
+  const level = rank[request.level] > rank[current.level] ? request.level : current.level
+  const billing = current.billing && level !== 'customer'
+  const keep = { role: 'member' as const, billing, level }
+  if (current.scope === 'none') {
+    const scope = target.kind === 'site' ? 'site' : target.kind
+    const targets =
+      target.kind === 'site'
+        ? [target.workspaceId]
+        : target.kind === 'customer'
+          ? [target.customerId]
+          : []
+    return {
+      ...keep,
+      scope,
+      level: request.level,
+      billing: billing && request.level !== 'customer',
+      targets,
+    }
+  }
+  if (covers(view, request)) return { ...keep, scope: current.scope, targets: current.targets }
+  if (target.kind === 'all') return { ...keep, scope: 'all', targets: [] }
+  const union = (ids: string[]) => [...new Set([...current.targets, ...ids])]
+  if (target.kind === 'customer') {
+    if (current.scope === 'customer')
+      return { ...keep, scope: 'customer', targets: union([target.customerId]) }
+    const sites = view.sites.filter((s) => s.customerId === target.customerId).map((s) => s.workspaceId)
+    return { ...keep, scope: 'site', targets: union(sites) }
+  }
+  if (current.scope === 'site') return { ...keep, scope: 'site', targets: union([target.workspaceId]) }
+  // A member by client asks for one more website. Manage adds its client,
+  // an admin may narrow that to the single website.
+  const site = view.sites.find((s) => s.workspaceId === target.workspaceId)
+  return site?.customerId
+    ? { ...keep, scope: 'customer', targets: union([site.customerId]) }
+    : {
+        ...keep,
+        scope: 'site',
+        targets: [
+          ...view.sites
+            .filter((s) => s.customerId && current.targets.includes(s.customerId))
+            .map((s) => s.workspaceId),
+          target.workspaceId,
+        ],
+      }
+}
+
+// Manage may only extend a member's access through a request. The server
+// enforces the same rule.
+export function extendsOnly(current: Request['current'], next: Permission) {
+  return (
+    next.role === 'member' &&
+    next.scope === current.scope &&
+    next.billing === current.billing &&
+    rank[next.level] >= rank[current.level] &&
+    current.targets.every((id) => next.targets.includes(id))
+  )
 }
 
 export function samePermission(a: Permission, b: Permission) {

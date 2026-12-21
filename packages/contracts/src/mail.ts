@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { reasonEnum } from './errors.ts'
 
 // Header values never carry control characters, so CR/LF cannot start a new header.
 const control = /\p{Cc}/u
@@ -20,15 +21,17 @@ export const MailHost = z
   .max(253)
   .regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/)
 export const MailSecurity = z.enum(['tls', 'starttls'])
-export const MailFailure = z.enum([
-  'connection',
-  'timeout',
-  'tls',
-  'auth',
-  'rejected',
-  'unavailable',
-  'setup',
-])
+// SQL checks: app.mail_outbox and the automation delivery copy.
+export const mailFailureFamily = {
+  connection: 'transient',
+  timeout: 'transient',
+  tls: 'operator',
+  auth: 'operator',
+  rejected: 'user',
+  unavailable: 'transient',
+  setup: 'operator',
+} as const
+export const MailFailure = reasonEnum(mailFailureFamily)
 export type MailFailure = z.infer<typeof MailFailure>
 export const MailDelivery = z.enum(['pending', 'sent', 'failed'])
 

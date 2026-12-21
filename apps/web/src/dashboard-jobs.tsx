@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Check, Dialog, Icon, Table } from '@crawlfoundry/ui'
+import { Button, Check, Icon, Table } from '@crawlfoundry/ui'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { workspaceApi } from './api.ts'
 import { elapsed, usePage } from './context.ts'
 import type { State } from './dashboard-data.ts'
-import { serviceLabel, type Service, type SampleJob } from './dashboard-examples.ts'
+import type { Service } from './dashboard-services.ts'
 import type { Order } from '@crawlfoundry/contracts/orders'
 import { OrderCost } from './order-details.tsx'
 import { JobTag } from './dashboard-metrics.tsx'
@@ -259,52 +259,6 @@ export function JobRows({ rows }: { rows: Job[] }) {
           />
         </div>
       ))}
-    </>
-  )
-}
-
-export function SampleJobs({ jobs }: { jobs: SampleJob[] }) {
-  const { t } = usePage()
-  const [detail, show] = useState<SampleJob>()
-  return (
-    <>
-      <JobRows
-        rows={jobs.map((job) => ({
-          id: job.site.id + job.title + job.state,
-          title: t(job.title),
-          state: job.state,
-          service: job.service,
-          description: t(job.agent) + ' · ' + t(serviceLabel(job.service)),
-          domain: job.site.domain,
-          organization: job.site.organization,
-          step: job.step,
-          when: job.when,
-          open: () => show(job),
-        }))}
-      />
-      {detail && (
-        <Dialog title={t(detail.title)} closeLabel={t('close')} close={() => show(undefined)}>
-          <div className="stack">
-            <p>
-              {t('dbExamples')} · {detail.site.organization} · {detail.site.domain}
-            </p>
-            <div className="actions">
-              <JobTag state={detail.state} />
-              {detail.when}
-            </div>
-            <h2>
-              {t(detail.agent)} · {t(serviceLabel(detail.service))}
-            </h2>
-            {detail.step && (
-              <span className="db-time">
-                <progress value={detail.step[0]} max={detail.step[1]} aria-label={t('dbJobTime')} />
-                {detail.step.join('/')}
-              </span>
-            )}
-            {detail.title === 'dbWeekly' && detail.state === 'blocked' && <p>{t('dbBlockedCopy')}</p>}
-          </div>
-        </Dialog>
-      )}
     </>
   )
 }

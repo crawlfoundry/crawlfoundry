@@ -1,4 +1,4 @@
-import { Icon } from './index.tsx'
+import { Icon } from './primitives.tsx'
 
 // The path of an address without the host: "/rosen/schnitt?x=1". The root is "/".
 export function urlPath(url: string) {

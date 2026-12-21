@@ -197,7 +197,8 @@ await test('developer and rotated production credentials bind the same keyword r
     for (const secret of [config.login, config.password])
       assert.ok(!JSON.stringify(value).includes(secret))
 
-  // No network or database. Keep both initial checks pending past their timers.
+  // Hold market, keyword and area checks past their timers. The area poll
+  // uses the supplier database directly and must not register another queue.
   t.mock.timers.enable({ apis: ['setInterval'] })
   const queues: string[] = []
   const waiting = Promise.withResolvers<unknown>()
@@ -223,13 +224,13 @@ await test('developer and rotated production credentials bind the same keyword r
   }
   const stop = await runSupplierWorker(db, worker)
   assert.deepEqual(queues, ['market-data-v1', 'keyword-data-v1'])
-  t.mock.timers.tick(10000)
-  assert.equal(checks, 2)
+  t.mock.timers.tick(30000)
+  assert.equal(checks, 3)
   const stopped = stop()
   assert.equal(closed, false)
   waiting.resolve([])
   await stopped
   assert.equal(closed, true)
-  t.mock.timers.tick(10000)
-  assert.equal(checks, 2)
+  t.mock.timers.tick(30000)
+  assert.equal(checks, 3)
 })

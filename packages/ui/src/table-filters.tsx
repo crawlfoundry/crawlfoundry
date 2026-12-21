@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { Button, Dialog, Icon, type Tone } from './index.tsx'
+import { Dialog } from './dialog.tsx'
+import { Button, Icon, type Tone } from './primitives.tsx'
 
 export type TextOp = 'contains' | 'excludes' | 'starts' | 'exact'
 export type FilterField =

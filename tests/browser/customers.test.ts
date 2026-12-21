@@ -27,49 +27,9 @@ await test('organization websites, customer grouping and membership changes stay
   await page.goto(org)
   await root.getByText('garten.example', { exact: true }).waitFor()
   assert.equal(await root.getByText('atelier.example').count(), 0)
-  await action('Beispiele ansehen')
-  await root.getByText('Beispieldaten · Alpenrad').waitFor()
-  await root.getByText('alpenrad.de', { exact: true }).waitFor()
-  const summary = root.locator('.cu-tabs')
-  assert.deepEqual((await summary.locator('.cu-values strong').allTextContents()).slice(0, 6), [
-    '97.718',
-    '281.274',
-    '58.184',
-    '1.716.394',
-    '3,4 %',
-    '19,1',
-  ])
-  assert.deepEqual(await summary.locator('.db-delta').allTextContents(), [
-    '+0,8 %',
-    '+2,6 %',
-    '+5,3 %',
-    '+0,6',
-  ])
-  assert.doesNotMatch(await root.innerText(), /garten.example|Website hinzufügen/)
-  const group = root.getByRole('button', { name: /Alpenrad GmbH/ })
-  await group.press('Enter')
-  assert.equal(await group.getAttribute('aria-expanded'), 'false')
-  assert.equal(await root.getByText('alpenrad.de', { exact: true }).count(), 0)
-  await group.press('Space')
-  const sort = root.getByRole('columnheader', { name: 'Besucher' })
-  await sort.getByRole('button').press('Enter')
-  assert.equal(await sort.getAttribute('aria-sort'), 'descending')
-  const detail = root.getByRole('button', { name: 'Details für alpenrad.de', exact: true })
-  await detail.press('Space')
-  await root.locator('.cu-expanded').getByText('2:14', { exact: true }).waitFor()
-  await screens('customers-preview')
-  const siteHeader = root.getByRole('columnheader', { name: 'Website', exact: true })
-  const width = await siteHeader.evaluate((el) => el.clientWidth)
-  assert.ok(width >= 140, 'The mobile website column collapsed to ' + width + 'px')
-  await action('Meine')
-  assert.equal(await root.getByText('sommer-ebikes.de').count(), 0)
-  await root.getByRole('button', { name: /Search Console/ }).press('Enter')
-  await periodPicker(page).choose(7)
-  await action('Karten')
-  await root.locator('.cu-card').first().waitFor()
-  await action('Zurück zu meinen Websites')
-  await root.getByText('garten.example', { exact: true }).waitFor()
-  assert.equal(await root.getByText('alpenrad.de', { exact: true }).count(), 0)
+  // No example customers: the page shows only the organization's own websites.
+  assert.equal(await root.getByRole('button', { name: 'Beispiele ansehen' }).count(), 0)
+  assert.doesNotMatch(await root.innerText(), /Beispieldaten|alpenrad/i)
   await periodPicker(page).choose(7)
   await action('Karten')
   await root.locator('.cu-card').first().waitFor()

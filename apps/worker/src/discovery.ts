@@ -1,5 +1,6 @@
 import { discoveryRunner, type RunnerDeps } from '@crawlfoundry/core'
 import { discoveryQueue, keywordDiscovery, type Database } from '@crawlfoundry/database'
+import { logged, workJobs } from './job.ts'
 
 // Keyword discovery tasks in the worker. A queue message wakes the worker for
 // one task. The claim in the database decides what runs: at most two tasks
@@ -24,20 +25,19 @@ export async function discoveryWorker(
         // A finished task frees room: the next due task follows at once.
         if (found) start(null)
       })
-      .catch(() => console.error('Keyword discovery: worker step failed'))
+      .catch(logged('discovery.step_failed'))
       .finally(() => running.delete(work))
     running.add(work)
     return true
   }
-  await db.queue.work(
+  await workJobs(
+    db,
     discoveryQueue,
     { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-    (jobs) => {
-      for (const entry of jobs) {
-        const job = keywordDiscovery.Delivery.parse(entry.data)
-        if (entry.id !== job.id) throw new Error('Unexpected discovery delivery identity')
-        start(job.id)
-      }
+    (entry) => {
+      const job = keywordDiscovery.Delivery.parse(entry.data)
+      if (entry.id !== job.id) throw new Error('Unexpected discovery delivery identity')
+      start(job.id)
       return Promise.resolve()
     },
   )
@@ -50,7 +50,7 @@ export async function discoveryWorker(
       // Fill the free slots. A step without a due task ends at once.
       for (let free = slots - running.size; free > 0; free--) start(null)
     })()
-      .catch(() => console.error('Keyword discovery: periodic pass failed'))
+      .catch(logged('discovery.pass_failed'))
       .finally(() => {
         pass = undefined
       })

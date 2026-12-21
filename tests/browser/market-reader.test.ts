@@ -32,8 +32,9 @@ await test('an owner grants imported evidence to a named client and revokes it o
       },
     }),
   )
-  await click('Einstellungen')
-  await click('Zugriff')
+  await page.getByRole('link', { name: 'Einstellungen', exact: true }).first().click()
+  await page.getByRole('link', { name: 'Zugriff', exact: true }).click()
+  await page.getByText('Agenten und API', { exact: true }).first().waitFor()
   const optIn = page.getByRole('checkbox', { name: 'Auch importierte Rankings und Backlinks freigeben' })
   assert.equal(await optIn.isChecked(), false)
   await page.getByLabel('Client-Name').fill('market-reader')
@@ -63,12 +64,11 @@ await test('an owner grants imported evidence to a named client and revokes it o
     }
     const result = await client.callTool(request)
     assert.equal(MarketCatalogue.parse(result.structuredContent).items[0]?.id, id)
-    await click('Konto')
-    await click('English')
-    await click('Dark theme')
     await page.setViewportSize({ width: 1440, height: 940 })
-    await click('Settings')
-    await click('Access')
+    await click('Sprache wechseln · EN')
+    await click('Dark theme')
+    await page.reload()
+    await page.getByText('Agents and API', { exact: true }).first().waitFor()
     await visible('Audits, work packages, imported rankings and backlinks')
     await screens('market-reader-en')
     await page.setViewportSize({ width: 375, height: 900 })

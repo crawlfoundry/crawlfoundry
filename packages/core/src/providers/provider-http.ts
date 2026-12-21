@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { request as secure } from 'node:https'
-import { request as plain } from 'node:http'
+import { request as plain, type IncomingMessage } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import type { RequestOptions } from 'node:https'
 import { ProviderError } from '../fault.ts'
@@ -41,7 +41,8 @@ export async function result<T>(
 
 export class ProviderResponse extends ProviderError {
   readonly status: number
-  constructor(status: number) {
+  readonly diagnostic: ReturnType<typeof diagnostic>
+  constructor(status: number, reply?: string) {
     super(
       status === 401 || status === 403
         ? 'access'
@@ -52,10 +53,91 @@ export class ProviderResponse extends ProviderError {
             : 'invalid',
     )
     this.status = status
+    this.diagnostic = diagnostic(reply)
   }
 }
 
-const limit = 4 * 1024 * 1024
+// A remote error may echo a credential, customer input or an entire URL.
+// Only known machine codes and parameter names may reach a receipt.
+const codes = new Set([
+  'credit_balance_exhausted',
+  'organization_spend_limit_exceeded',
+  'project_spend_limit_exceeded',
+  'api_key_spend_limit_exceeded',
+  'organization_usage_limit_exceeded',
+  'slow_down',
+  'rate_limit_error',
+  'insufficient_quota',
+  'rate_limit_exceeded',
+  'billing_hard_limit_reached',
+  'model_not_found',
+  'invalid_api_key',
+  'invalid_request_error',
+  'context_length_exceeded',
+  'unsupported_parameter',
+  'unsupported_value',
+  'invalid_value',
+  'invalid_type',
+  'unknown_parameter',
+  'missing_required_parameter',
+  'permission_denied',
+  'invalid_model',
+])
+const parameters = new Set([
+  'model',
+  'input',
+  'include',
+  'instructions',
+  'store',
+  'service_tier',
+  'max_tool_calls',
+  'max_output_tokens',
+  'tools',
+  'tools[0].type',
+  'tool_choice',
+  'prompt_cache_options',
+])
+function diagnostic(raw?: string): { errorCode?: string; invalidParameter?: string } {
+  if (!raw) return {}
+  try {
+    const { error } = JSON.parse(raw) as { error?: { code?: string; type?: string; param?: string } }
+    const code = error?.code ?? error?.type
+    return {
+      ...(code && codes.has(code) && { errorCode: code }),
+      ...(error?.param && parameters.has(error.param) && { invalidParameter: error.param }),
+    }
+  } catch {
+    return {}
+  }
+}
+
+function collect(response: IncomingMessage, limit: number, done: (value?: string) => void) {
+  const chunks: Buffer[] = []
+  let received = 0
+  response.on('data', (part: Buffer) => {
+    received += part.length
+    if (received > limit) {
+      done()
+      response.destroy()
+      return
+    }
+    chunks.push(part)
+  })
+  response.on('end', () => done(Buffer.concat(chunks).toString('utf8')))
+}
+
+function rejectStatus(response: IncomingMessage, status: number, fail: (error: Error) => void) {
+  if (
+    status >= 400 &&
+    status < 500 &&
+    response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json'
+  ) {
+    collect(response, 4096, (raw) => fail(new ProviderResponse(status, raw)))
+    return
+  }
+  fail(new ProviderResponse(status))
+  response.destroy()
+}
 
 // The operator-supplied service has a dedicated transport. Credentials for
 // another server can only travel to a public HTTPS address pinned for this call.
@@ -139,9 +221,7 @@ export function providerHttp(
         response.on('error', () => fail(new ProviderError('unavailable')))
         const status = response.statusCode ?? 500
         if (status < 200 || status >= 300) {
-          fail(new ProviderResponse(status))
-          response.destroy()
-          return
+          return rejectStatus(response, status, fail)
         }
         if (
           html &&
@@ -152,18 +232,9 @@ export function providerHttp(
           response.destroy()
           return
         }
-        const chunks: Buffer[] = []
-        let received = 0
-        response.on('data', (part: Buffer) => {
-          received += part.length
-          if (received > limit) {
-            fail(new ProviderError('invalid'))
-            response.destroy()
-            return
-          }
-          chunks.push(part)
-        })
-        response.on('end', () => ok(Buffer.concat(chunks).toString('utf8')))
+        collect(response, 4 * 1024 * 1024, (raw) =>
+          raw === undefined ? fail(new ProviderError('invalid')) : ok(raw),
+        )
       })
       req.on('error', () => fail(new ProviderError('unavailable')))
       req.end(body)

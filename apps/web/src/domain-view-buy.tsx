@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query'
 import { Button, Check, Dialog, Icon, Notice, Table } from '@crawlfoundry/ui'
-import { isLinkModule, type OverviewModule } from '@crawlfoundry/contracts/domain-profile'
+import type { OverviewModule } from '@crawlfoundry/contracts/domain-profile'
 import { RequestError } from './api.ts'
-import { usePage } from './context.ts'
+import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { euro } from './order-money.tsx'
+import { decimal, euro, usd } from './order-money.tsx'
 import type { Label } from './messages.ts'
-import { blockNames, blocks, moduleDate } from './domain-view-data.ts'
+import { blockNames, blocks, lineKey as keyOf, moduleDate } from './domain-view-data.ts'
 import type { Line, Shared } from './domain-view-model.ts'
+import { buyReviewed, checkedOffer, domainRequest, reviewOffers } from './domain-view-purchase.ts'
 import { useProfileApi } from './domain-profile-api.ts'
+import { LoadProblem } from './evidence.tsx'
 
 export const moduleLabel = {
   ranked: 'dvModRanked',
@@ -27,18 +30,119 @@ export const moduleLabel = {
   linkChanges: 'dvModLinkChanges',
 } as const satisfies Record<OverviewModule, Label>
 
-const keyOf = (line: Line) => line.module + (line.rival ? ':' + line.rival : '')
+// Reopening the dialog must not consume another quote slot. Only unused,
+// unexpired offers for the same access, selection and preview can be reused.
+function useOffers(shared: Shared, chosen: Line[]) {
+  const { client, generation, site, feed } = usePage()
+  const cache = useQueryClient()
+  const scope = ['dv-quote', generation, site.workspaceId, site.accessRevision]
+  const options = chosen.map((line) => {
+    const request = domainRequest(shared, line)
+    return queryOptions({
+      queryKey: [...scope, request, shared.rowsOf(line), shared.price(line)],
+      queryFn: async () => checkedOffer(request, await client.quoteMarket(request)),
+      retry: false,
+      gcTime: 300000,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      staleTime: ({ state }) => {
+        const quote = state.data?.quote
+        return quote?.maximumCents ? Math.max(0, quote.expiresAt - state.dataUpdatedAt) : 0
+      },
+    })
+  })
+  const queries = useQueries({ queries: options })
+  const offers = queries.flatMap((q) => (q.data ? [q.data] : []))
+  const byLine = new Map(chosen.map((line, i) => [keyOf(line), queries[i]?.data?.quote]))
+  const updated = chosen.some((line) => {
+    const quote = byLine.get(keyOf(line))
+    return (
+      quote &&
+      quote.maximumCents > 0 &&
+      (quote.maximumCents !== shared.price(line) || quote.rows !== shared.rowsOf(line))
+    )
+  })
+  const review = reviewOffers(offers)
+  const { expiresAt } = review
+  const ready = chosen.length > 0 && queries.every((q) => q.isSuccess && !q.isFetching)
+  const failure = queries.find((q) => q.isError)
+  const limited =
+    failure?.error instanceof RequestError &&
+    ['quotes_open', 'limit_reached'].includes(failure.error.code)
+  const [expiredAt, expire] = useState<number>()
+  useEffect(() => {
+    if (!expiresAt) return
+    const timer = window.setTimeout(() => expire(expiresAt), Math.max(0, expiresAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [expiresAt])
+  const expired = !!expiresAt && expiredAt === expiresAt
+  const signature = [site.workspaceId, site.accessRevision, review.signature].join(':')
+  const current = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    current.current = signature
+    return () => {
+      current.current = undefined
+    }
+  }, [signature])
+  const active = () => current.current === signature && feed.getSnapshot().generation === generation
+  const send = () =>
+    buyReviewed(review, active, (consent, request) => {
+      // Even a lost response may follow a commit. Never reuse this ID next time.
+      cache
+        .invalidateQueries({ queryKey: [...scope, request], refetchType: 'none' })
+        .catch(() => undefined)
+      return client.buyMarket(consent)
+    })
+  const refresh = () => {
+    for (const q of queries) if (!failure || q.isError) q.refetch().catch(() => undefined)
+  }
+  return { review, byLine, updated, ready, failure, limited, expired, active, send, refresh }
+}
 
-// One confirmation for every module of the domain overview: each line with its
-// stand, rows and binding maximum, current modules free. Each checked module is
-// quoted and bought on its own, so a failure never charges the rest.
+function QuoteTerms({ review }: { review: ReturnType<typeof reviewOffers> }) {
+  const { t, locale, site } = usePage()
+  const { maximumCents, expiresAt, availableCents, simulated } = review
+  if (!maximumCents || availableCents === null || !expiresAt) return null
+  const rate = review.offers.find(({ quote }) => quote.pricing)?.quote.pricing?.eurPerUsd
+  return (
+    <div className="sub">
+      {rate && (
+        <p>
+          {t('dvBuyDirect')} {t('mlReserve')} · {euro(maximumCents, locale)} · 1 USD ={' '}
+          {decimal(rate, locale)} EUR
+        </p>
+      )}
+      <p>{t(simulated ? 'koSimulation' : rate ? 'mlNativeConsent' : 'mlDirectBilling')}</p>
+      <p>
+        <bdi>{site.organization}</bdi> · {t('mlBalance')} · {euro(availableCents, locale)} ·{' '}
+        {t('koValid')} {displayDate(expiresAt, locale)}
+      </p>
+    </div>
+  )
+}
+
+type Blocked = Exclude<Awaited<ReturnType<typeof buyReviewed>>, 'done'>
+
+function offerIssue(
+  { review, expired, limited }: ReturnType<typeof useOffers>,
+  blocked?: Blocked,
+): Label | undefined {
+  if (blocked === 'unclear') return 'dvBuyUnclear'
+  if (blocked === 'stopped') return 'dvBuyStopped'
+  if (limited) return 'caTooManyOffers'
+  if (expired) return 'koExpired'
+  if (review.invalid || blocked === 'changed') return 'koStale'
+  if (review.short || blocked === 'budget') return 'mlOverBudget'
+  return undefined
+}
+
 export function BuyDialog({ shared }: { shared: Shared }) {
-  const { t, locale, client } = usePage()
+  const { t, locale } = usePage()
   const profile = useProfileApi()
   const { run, pending, problem, clear } = useCommand('domain-view-market')
   const initial = shared.order ?? []
   const [checked, setChecked] = useState(() => new Set(initial.map(keyOf)))
-  const [blocked, setBlocked] = useState<'budget' | 'offers'>()
+  const [blocked, setBlocked] = useState<Blocked>()
   const gaps = initial.filter((l) => l.module === 'gap')
   const lines: Line[] = [
     ...blockNames.flatMap((block) => blocks[block].map((module) => ({ module }))),
@@ -46,87 +150,42 @@ export function BuyDialog({ shared }: { shared: Shared }) {
   ].filter(
     (l) => shared.price(l) !== undefined || !!(l.module !== 'gap' && moduleDate(shared.docs, l.module)),
   )
-  const due = (l: Line) => isDue(shared, l)
-  const chosen = lines.filter((l) => checked.has(keyOf(l)) && due(l) && shared.price(l) !== undefined)
-  const sum = chosen.reduce((s, l) => s + (shared.price(l) ?? 0), 0)
+  const chosen = lines.filter(
+    (l) => checked.has(keyOf(l)) && shared.isDue(l) && shared.price(l) !== undefined,
+  )
+  const offers = useOffers(shared, chosen)
+  const { review, byLine, updated, ready, failure, limited, active, send, refresh } = offers
+  const { maximumCents, externalUsd, expiresAt } = review
+  const issue = offerIssue(offers, blocked)
+  const stopped = blocked === 'unclear' || blocked === 'stopped'
+  const price = externalUsd === null ? euro(maximumCents, locale) : usd(externalUsd, locale)
   if (!shared.order) return null
 
-  function buy(list: Line[]) {
+  function buy() {
+    if (!ready || pending || !active() || issue) return
     clear()
     setBlocked(undefined)
     run(
       async () => {
+        if (!active() || !expiresAt || expiresAt <= Date.now()) return 'changed' as const
         // The overview counts as opened by its own fetch from the first order on.
         await profile.opened({ domain: shared.domain, surface: 'domainOverview' })
-        const ordered: Line[] = []
-        let checkedBudget = false
-        for (const [i, line] of list.entries()) {
-          const selection = {
-            kind: isLinkModule(line.module) ? ('marketLinks' as const) : ('domainSnapshot' as const),
-            domain: shared.domain,
-            market: shared.market,
-            from: shared.today,
-            to: shared.today,
-            page: 1,
-          }
-          let quote
-          try {
-            quote = await client.quoteMarket({
-              selection,
-              refresh: true,
-              ...(line.module !== 'ranked' && {
-                report: { type: line.module, ...(line.rival && { rival: line.rival }) },
-              }),
-            })
-          } catch (error) {
-            if (error instanceof RequestError && error.code === 'limit_reached')
-              return { ordered, blocked: 'offers' as const }
-            throw error
-          }
-          if (quote.domain !== shared.domain || quote.kind !== selection.kind)
-            throw new RequestError('forbidden')
-          if (quote.documentId || quote.pending || !quote.maximumCents) {
-            if (quote.pending) ordered.push(line)
-            continue
-          }
-          // Everything still to buy must fit before the first module is bought.
-          const rest = checkedBudget ? 0 : list.slice(i).reduce((s, l) => s + (shared.price(l) ?? 0), 0)
-          checkedBudget = true
-          if (quote.availableCents < Math.max(rest, quote.maximumCents))
-            return { ordered, blocked: 'budget' as const }
-          const confirm = {
-            id: quote.id,
-            priceVersion: quote.priceVersion,
-            maximumCents: quote.maximumCents,
-            confirmed: true as const,
-            ...(quote.pricing && { externalUsd: quote.pricing.externalUsd }),
-          }
-          // A lost reply is sent again with the same ID. The server books one
-          // order per ID, so a repeat never charges twice.
-          for (let attempt = 0; ; attempt++) {
-            try {
-              await client.buyMarket(confirm)
-              break
-            } catch (error) {
-              if (error instanceof RequestError && error.code === 'limit_reached')
-                return { ordered, blocked: 'budget' as const }
-              const lost =
-                error instanceof RequestError &&
-                (error.code === 'network' || error.code === 'unavailable')
-              if (!lost || attempt >= 2) throw error
-              await new Promise((done) => setTimeout(done, 1500 * (attempt + 1)))
-            }
-          }
-          ordered.push(line)
-        }
-        return { ordered, blocked: undefined }
+        return send()
       },
       (result) => {
-        setBlocked(result.blocked)
-        if (!result.blocked) shared.ordered()
-        else shared.refresh()
+        if (result === 'done') shared.ordered()
+        else {
+          setBlocked(result)
+          shared.refresh()
+        }
       },
     )
+  }
+
+  function recheck() {
+    clear()
+    setBlocked(undefined)
+    refresh()
   }
 
   const rows = lines.map((line) => {
@@ -135,8 +194,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
         ? shared.docs.gaps.get(line.rival ?? '')?.date
         : moduleDate(shared.docs, line.module)
     const cents = shared.price(line)
-    const open = due(line)
-    return { line, date, cents, open }
+    const open = shared.isDue(line)
+    return { line, date, cents, open, quote: byLine.get(keyOf(line)) }
   })
   // Only what can be bought is a row. Current parts are one line, named in its tooltip.
   const buyable = rows.filter((r) => r.open && r.cents !== undefined)
@@ -164,25 +223,38 @@ export function BuyDialog({ shared }: { shared: Shared }) {
             </tr>
           </thead>
           <tbody>
-            {buyable.map(({ line, cents }) => (
+            {buyable.map(({ line, cents, quote }) => (
               <tr key={keyOf(line)}>
                 <th scope="row">
                   <Check
                     label={name(line)}
                     checked={checked.has(keyOf(line))}
-                    disabled={pending}
-                    change={(on) =>
+                    disabled={pending || stopped}
+                    change={(on) => {
+                      clear()
                       setChecked((set) => {
                         const next = new Set(set)
                         if (on) next.add(keyOf(line))
                         else next.delete(keyOf(line))
                         return next
                       })
-                    }
+                    }}
                   />
+                  {quote?.pricing && (
+                    <small className="sub">
+                      {usd(quote.pricing.baseUsd, locale)} + {quote.rows} ×{' '}
+                      {usd(quote.pricing.rowUsd, locale)}
+                    </small>
+                  )}
                 </th>
-                <td className="number">{rowsOf(shared, line)}</td>
-                <td className="number">{euro(cents ?? 0, locale)}</td>
+                <td className="number">
+                  {(quote?.rows ?? shared.rowsOf(line))?.toLocaleString(locale) ?? '–'}
+                </td>
+                <td className="number">
+                  {quote?.pricing
+                    ? usd(quote.pricing.externalUsd, locale)
+                    : euro(quote?.maximumCents ?? cents ?? 0, locale)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -198,14 +270,11 @@ export function BuyDialog({ shared }: { shared: Shared }) {
               : t('dvBuyReusedSince', { count: reused.length, date: formatDay(reusedDays[0]!, locale) })}
           </p>
         )}
+        {ready && !review.invalid && <QuoteTerms review={review} />}
         {problem}
-        {blocked && (
-          <Notice
-            tone="amber"
-            icon="clock"
-            title={t(blocked === 'offers' ? 'caTooManyOffers' : 'mlOverBudget')}
-          />
-        )}
+        {ready && updated && !issue && <Notice tone="amber" title={t('dvBuyUpdated')} />}
+        {failure && !limited && <LoadProblem error={failure.error} retry={recheck} />}
+        {issue && <Notice tone="amber" icon={stopped ? 'warning' : 'clock'} title={t(issue)} />}
         <div className="dv-buy-foot">
           <span className="sub">
             {[shared.market.market, shared.market.language].join(' · ')} ·{' '}
@@ -213,31 +282,37 @@ export function BuyDialog({ shared }: { shared: Shared }) {
           </span>
           <span className="dv-grow" />
           <span className="dv-buy-sum" title={t('dvBuyTerms')}>
-            {t('dvBuyMax')} <strong>{euro(sum, locale)}</strong>
+            {t('dvBuyMax')} <strong>{ready && !review.invalid ? price : '–'}</strong>
             <Icon name="info" />
           </span>
           <span className="dv-buy-actions">
             <Button disabled={pending} onClick={shared.closeOrder}>
-              {t('cancel')}
+              {t(stopped ? 'close' : 'cancel')}
             </Button>
-            <Button
-              variant="primary"
-              icon={pending ? 'loading' : 'wallet'}
-              disabled={pending || !chosen.length}
-              onClick={() => buy(chosen)}
-            >
-              {t('dvBuyConfirm', { price: euro(sum, locale) })}
-            </Button>
+            {stopped ? null : issue ? (
+              <Button variant="primary" icon="refresh" disabled={pending} onClick={recheck}>
+                {t('koReview')}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                icon={pending || !ready ? 'loading' : 'wallet'}
+                aria-label={ready && externalUsd ? t('dvBuyConfirm', { price }) : undefined}
+                disabled={pending || !ready}
+                onClick={buy}
+              >
+                {!ready
+                  ? t('koReview')
+                  : externalUsd
+                    ? t('dvBuyDirectConfirm')
+                    : maximumCents
+                      ? t('dvBuyConfirm', { price })
+                      : t('dvOpenView')}
+              </Button>
+            )}
           </span>
         </div>
       </div>
     </Dialog>
   )
-}
-
-function isDue(shared: Shared, line: Line) {
-  return shared.isDue(line)
-}
-function rowsOf(shared: Shared, line: Line) {
-  return shared.rowsOf(line)?.toLocaleString() ?? '–'
 }

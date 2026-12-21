@@ -19,9 +19,10 @@ await test('settings save individual sections, drive the audit dialog and revoke
     page.on('request', (req) => requests.push(req.url()))
     const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
     const click = (name: string) => button(name).click()
+    const navigate = (name: string) => page.getByRole('link', { name, exact: true }).click()
     await page.goto(t.origin)
     await click('Demo öffnen')
-    await click('Einstellungen')
+    await navigate('Einstellungen')
     const name = page.getByLabel('Name der Website')
     await name.waitFor()
     await verifyLayout(page, 'Settings general')
@@ -46,8 +47,9 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await name.waitFor()
     assert.equal(await name.inputValue(), 'Garten Nord')
     assert.equal(await page.getByRole('combobox', { name: 'Markt', exact: true }).inputValue(), 'AT')
-    await click('Crawler')
-    await page.getByRole('combobox', { name: 'Seiten je Prüfung' }).selectOption('12')
+    await navigate('Crawler')
+    const pageLimit = 50
+    await page.getByRole('combobox', { name: 'Seiten je Prüfung' }).selectOption(String(pageLimit))
     // A recent settings response is shared between routes. Verify the saved
     // value and the subsequent dialog, independent of an extra navigation GET.
     const update = page.waitForResponse(
@@ -56,15 +58,15 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await click('Speichern')
     const response = await update
     assert.equal(response.status(), 200)
-    assert.equal(Settings.parse(await response.json()).pageLimit, 12)
+    assert.equal(Settings.parse(await response.json()).pageLimit, pageLimit)
     await page.getByText('Einstellungen gespeichert').waitFor()
-    await click('Site Audit')
+    await navigate('Site Audit')
     await click('Beispiel prüfen')
     const dialog = page.getByRole('dialog')
-    await dialog.getByText('12', { exact: true }).waitFor()
+    await dialog.getByText(String(pageLimit), { exact: true }).waitFor()
     await dialog.getByRole('button', { name: 'Abbrechen' }).click()
-    await click('Einstellungen')
-    await click('Zugriff')
+    await navigate('Einstellungen')
+    await navigate('Zugriff')
     await page.getByRole('combobox', { name: 'Schnittstelle' }).selectOption('api')
     await page.getByLabel('Client-Name').fill('external-reader')
     await click('Leseschlüssel erstellen')
@@ -77,11 +79,10 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await dialog.getByText(/Dein einmalig sichtbarer Schlüssel/).waitFor()
     assert.ok(issued.token === (await dialog.locator('input').inputValue()))
     const endpoint = t.origin + '/api/v1/workspaces/' + t.fixture.a + '/context'
-    const read = () =>
-      context.request.get(endpoint, {
-        headers: readHeaders({ token: issued.token, identity: { client: issued.client } }),
-      })
+    const read = (grant = { token: issued.token, identity: { client: issued.client } }) =>
+      context.request.get(endpoint, { headers: readHeaders(grant) })
     assert.equal((await read()).status(), 200)
+    assert.equal((await read(t.fixture.apiKey)).status(), 200)
     await page.keyboard.press('Escape')
     const revoke = 'Widerrufen · external-reader'
     await button(revoke).waitFor()
@@ -109,7 +110,8 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await dialog.getByRole('button', { name: 'Widerrufen' }).click()
     await page.getByText('Zugriff widerrufen', { exact: true }).waitFor()
     assert.equal((await read()).status(), 401)
-    await click('Konto')
+    assert.equal((await read(t.fixture.apiKey)).status(), 200)
+    await navigate('Konto')
     await click('English')
     await click('Dark theme')
     await verifyLayout(page, 'Account EN mobile')

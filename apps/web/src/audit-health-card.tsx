@@ -242,15 +242,19 @@ export function HealthCard({
     [sortedHistory, locale],
   )
 
-  const clampedActive =
-    activeIndex !== null && activeIndex >= 0 && activeIndex < sortedHistory.length ? activeIndex : null
-  const activeRun = clampedActive !== null ? (sortedHistory[clampedActive] ?? null) : null
-  const activeCoord = clampedActive !== null ? (coords[clampedActive] ?? null) : null
+  const { clampedActive, activeRun, activeCoord, tipSide } = activePoint()
+  function activePoint() {
+    const clampedActive =
+      activeIndex !== null && activeIndex >= 0 && activeIndex < sortedHistory.length ? activeIndex : null
+    const activeRun = clampedActive !== null ? (sortedHistory[clampedActive] ?? null) : null
+    const activeCoord = clampedActive !== null ? (coords[clampedActive] ?? null) : null
 
-  // The tooltip sits in the chart corner opposite the active run, set by a class.
-  // No measured pixel offsets and no inline styles.
-  const tipSide =
-    clampedActive !== null && clampedActive >= sortedHistory.length / 2 ? 'at-start' : 'at-end'
+    // The tooltip sits in the chart corner opposite the active run, set by a class.
+    // No measured pixel offsets and no inline styles.
+    const tipSide =
+      clampedActive !== null && clampedActive >= sortedHistory.length / 2 ? 'at-start' : 'at-end'
+    return { clampedActive, activeRun, activeCoord, tipSide }
+  }
 
   const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
     const svg = svgRef.current

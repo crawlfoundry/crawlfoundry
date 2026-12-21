@@ -1,0 +1,12 @@
+# Optional overlay for the isolated agent profile in a dedicated Linux lab.
+services:
+  agent:
+    environment:
+      CF_AGENT_SANDBOX: firecracker
+    volumes:
+      - type: bind
+        source: /run/cf-sandboxd/control
+        target: /run/cf-sandboxd
+        read_only: true
+        bind:
+          create_host_path: false

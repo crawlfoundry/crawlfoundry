@@ -1,22 +1,17 @@
-import { useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Button, Icon, Segments, type Column } from '@crawlfoundry/ui'
-import type { Intent } from '@crawlfoundry/contracts/keywords'
+import { useState } from 'react'
+import { Button, Segments, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
-import { serpLabel } from './rankings-serp-types.ts'
 import { formatDay } from './analytics-labels.ts'
 import {
   authorityTone,
   bandLabels,
   bands,
-  brandSplit,
-  chances,
   depthOf,
-  difficultyTone,
   historySeries,
   intentSplit,
   kpis,
+  trendPlaceholder,
   withTrends,
   linkHistoryRows,
   linkSummary,
@@ -25,26 +20,18 @@ import {
   pageEntry,
   pageList,
   pageRows,
-  positionTone,
-  pushing,
   referrerRows,
   strength,
-  trafficAtRisk,
   withinDays,
-  zoneOf,
-  zoneTotals,
   type BandMeasure,
   type Kpi,
   type PageRow,
   type PageReportRow,
-  type Ranked,
-  type Zone,
 } from './domain-view-data.ts'
 import {
   BarList,
   Columns,
   Ring,
-  Scatter,
   Spark,
   Stack,
   TimeChart,
@@ -53,7 +40,6 @@ import {
 } from './domain-view-charts.tsx'
 import {
   AllLink,
-  Bar,
   Card,
   Delta,
   Fit,
@@ -64,38 +50,15 @@ import {
   Renew,
   Row,
   Table,
-  pickColumn,
-  useChosen,
   useFit,
-  useKeywordActions,
   useMonthNote,
   useOpenList,
-  usePickColumn,
-  type ListId,
-  type ServerList,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
-import { RivalsCard } from './domain-view-market.tsx'
+import { RivalsCard } from './domain-view-rivals.tsx'
+import { bandColors, intentStyle, keywordColumns, KeywordTable } from './domain-view-keywords.tsx'
+import { toneColor, PageFindings } from './domain-view-opportunities.tsx'
 
-export const bandColors = [
-  'var(--viz-rank-1)',
-  'var(--viz-rank-2)',
-  'var(--viz-rank-3)',
-  'var(--viz-rank-4)',
-  'var(--viz-rank-5)',
-]
-export const intentStyle = {
-  informational: { label: 'dvIntentInformational', color: 'var(--viz-info)' },
-  navigational: { label: 'dvIntentNavigational', color: 'var(--viz-domain-7)' },
-  commercial: { label: 'dvIntentCommercial', color: 'var(--viz-warn)' },
-  transactional: { label: 'dvIntentTransactional', color: 'var(--viz-domain-2)' },
-} as const satisfies Record<Intent, { label: Label; color: string }>
-export const zoneStyle = {
-  top: { label: 'dvZoneTop', color: 'var(--viz-good)' },
-  strike: { label: 'dvZoneStrike', color: 'var(--viz-info)' },
-  page2: { label: 'dvZonePage2', color: 'var(--viz-warn)' },
-  far: { label: 'dvZoneFar', color: 'var(--viz-neutral)' },
-} as const satisfies Record<Zone, { label: Label; color: string }>
 const kpiStyle = {
   traffic: { label: 'dvTraffic', color: 'var(--viz-info)', info: 'dvTrafficInfo' },
   keywords: { label: 'dvKeywords', color: 'var(--viz-domain-7)', info: 'dvKeywordsInfo' },
@@ -110,9 +73,10 @@ const kpiStyle = {
 const coarseNote = (k: Kpi) => (k.grain === 'month' ? 'dvMonthlyNote' : 'dvCoarseNote')
 export function OverviewTab({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
-  const list = withTrends(kpis(shared.docs, shared.span), shared.trends)
+  const list = withTrends(kpis(shared.docs, shared.span, shared.from), shared.trends)
   const [metric, setMetric] = useState<Kpi['key']>('traffic')
   const chosen = list.find((k) => k.key === metric) ?? list[0]!
+  const placeholder = trendPlaceholder(chosen, shared.modules)
   const { fmt } = shared
   const monthText = useDayText()
   const dayText =
@@ -164,7 +128,11 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                 )
               })}
             </div>
-            {chosen.series.length > 1 ? (
+            {placeholder ? (
+              <p className="dv-quiet dv-chart-room">
+                {t(chosen.block === 'links' ? 'dvModLinkHistory' : 'dvModHistory')} · {t(placeholder)}
+              </p>
+            ) : (
               <TimeChart
                 label={t(kpiStyle[chosen.key].label)}
                 days={chosen.series.map((p) => p.day)}
@@ -182,8 +150,6 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                 note={chosen.coarse ? t(coarseNote(chosen)) : undefined}
                 height={190}
               />
-            ) : (
-              <p className="dv-quiet dv-chart-room">{t('dvNoSeries')}</p>
             )}
           </Card>
         ) : (
@@ -432,223 +398,6 @@ function Intents({ shared }: { shared: Shared }) {
         }))}
       />
     </Card>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Keyword tables.
-export function keywordColumns(
-  shared: Shared,
-  t: ReturnType<typeof usePage>['t'],
-  options: { serp?: boolean; gain?: boolean; full?: boolean } = {},
-): Column<Ranked & { gain?: number; gap?: number | null }>[] {
-  const { fmt } = shared
-  const money = (r: Ranked) =>
-    r.cpcMinor == null || !r.currency
-      ? '–'
-      : new Intl.NumberFormat(shared.locale, { style: 'currency', currency: r.currency }).format(
-          r.cpcMinor / 100,
-        )
-  return [
-    {
-      id: 'phrase',
-      title: t('dvKeyword'),
-      mobile: true,
-      sort: (r) => r.phrase,
-      display: (r) => (
-        <span className="dv-kw" title={r.phrase}>
-          <bdi>{r.phrase}</bdi>
-          {r.branded && (
-            <span className="dv-mark" title={t('dvBrandInfo')}>
-              ®
-            </span>
-          )}
-        </span>
-      ),
-    },
-    {
-      id: 'position',
-      title: t('dvPos'),
-      numeric: true,
-      mobile: true,
-      sort: (r) => r.position,
-      display: (r) => (
-        <span className="dv-pos">
-          <Num text={String(r.position)} tone={positionTone(r.position)} />
-          {r.change && r.change.state !== 'same' && (
-            <Delta
-              value={r.change.state === 'new' ? 1 : r.change.state === 'up' ? 1 : -1}
-              text={
-                r.change.state === 'new' ? t('dvNew') : r.change.by ? String(Math.abs(r.change.by)) : ''
-              }
-            />
-          )}
-        </span>
-      ),
-    },
-    {
-      id: 'volume',
-      title: t('dvVolume'),
-      numeric: true,
-      sort: (r) => r.volume ?? -1,
-      display: (r) => fmt.big(r.volume),
-    },
-    ...(options.gain
-      ? [
-          {
-            id: 'gain',
-            title: t('dvGain'),
-            numeric: true,
-            sort: (r: Ranked & { gain?: number }) => r.gain ?? 0,
-            display: (r: Ranked & { gain?: number }) => (
-              <Num text={'+' + fmt.big(r.gain ?? 0)} tone="good" />
-            ),
-          },
-        ]
-      : [
-          {
-            id: 'traffic',
-            title: t('dvTraffic'),
-            numeric: true,
-            sort: (r: Ranked) => r.traffic ?? -1,
-            display: (r: Ranked) => fmt.big(r.traffic),
-          },
-        ]),
-    {
-      id: 'kd',
-      title: t('dvKd'),
-      numeric: true,
-      sort: (r) => r.difficulty ?? -1,
-      display: (r) => (
-        <Num
-          text={r.difficulty == null ? '–' : String(r.difficulty)}
-          tone={difficultyTone(r.difficulty)}
-          title={t('dvKdInfo')}
-        />
-      ),
-    },
-    ...(options.gain
-      ? [
-          {
-            id: 'gap',
-            title: t('dvLinkGap'),
-            numeric: true,
-            sort: (r: Ranked & { gap?: number | null }) => r.gap ?? -999,
-            display: (r: Ranked & { gap?: number | null }) =>
-              r.gap == null ? (
-                '–'
-              ) : (
-                <Num
-                  text={(r.gap > 0 ? '−' : '+') + Math.abs(r.gap)}
-                  tone={r.gap > 15 ? 'bad' : r.gap > 0 ? 'warn' : 'good'}
-                  title={t('dvLinkGapInfo')}
-                />
-              ),
-          },
-        ]
-      : []),
-    ...(options.full
-      ? [
-          {
-            id: 'intent',
-            title: t('dvIntent'),
-            sort: (r: Ranked) => r.intent ?? '',
-            display: (r: Ranked) =>
-              r.intent ? (
-                <span className="dv-intent">
-                  <Swatch color={intentStyle[r.intent].color} />
-                  {t(intentStyle[r.intent].label)}
-                </span>
-              ) : (
-                '–'
-              ),
-          },
-          {
-            id: 'cpc',
-            title: t('dvCpc'),
-            numeric: true,
-            sort: (r: Ranked) => r.cpcMinor ?? -1,
-            display: money,
-          },
-          {
-            id: 'trend',
-            title: t('dvVolumeTrend'),
-            display: (r: Ranked) => (
-              <span className="dv-cell-spark" title={t('dvVolumeTrendInfo')}>
-                <Spark values={r.trend} color="var(--viz-info)" />
-              </span>
-            ),
-          },
-        ]
-      : []),
-    ...(options.serp
-      ? [
-          {
-            id: 'serp',
-            title: t('dvSerp'),
-            sort: (r: Ranked) => r.serpTypes.length,
-            display: (r: Ranked) => (
-              <span className="dv-serp" title={r.serpTypes.map((s) => serpLabel(s, t)).join(', ')}>
-                {r.serpTypes.length ? r.serpTypes.length : '–'}
-              </span>
-            ),
-          },
-        ]
-      : []),
-    {
-      id: 'url',
-      title: t('dvPage'),
-      sort: (r) => r.url,
-      display: (r) => (
-        <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
-          {pathLabel(r.url)}
-        </a>
-      ),
-    },
-  ]
-}
-export const pathLabel = (url: string) => {
-  try {
-    const u = new URL(url)
-    return u.pathname === '/' ? u.hostname.replace(/^www\./, '') : u.pathname
-  } catch {
-    return url
-  }
-}
-
-export function KeywordTable<T extends Ranked>({
-  shared,
-  rows,
-  caption,
-  columns,
-}: {
-  shared: Shared
-  rows: T[]
-  caption: string
-  columns: Column<T>[]
-}) {
-  const { t } = usePage()
-  const chosen = useChosen()
-  const { actions, modal } = useKeywordActions(chosen, shared.market)
-  const pick = usePickColumn<T>(
-    chosen,
-    rows.map((r) => r.phrase),
-    (r) => r.phrase,
-    (r) => r.phrase,
-  )
-  const allowed = !!shared.groups.length
-  return (
-    <>
-      <Table
-        caption={caption}
-        rows={rows}
-        columns={allowed ? [pick, ...columns] : columns}
-        identify={(r) => r.phrase}
-      />
-      <Bar chosen={chosen} actions={actions} />
-      {modal}
-      <span className="sr">{t('dvChooseHint')}</span>
-    </>
   )
 }
 
@@ -920,500 +669,5 @@ function Authority({ shared }: { shared: Shared }) {
         />
       )}
     </Card>
-  )
-}
-const toneColor = {
-  good: 'var(--viz-good)',
-  warn: 'var(--viz-warn)',
-  bad: 'var(--viz-bad)',
-  neutral: 'var(--viz-neutral)',
-}
-
-// ---------------------------------------------------------------------------
-// Opportunities
-export function OpportunitiesTab({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  if (!shared.ranked.length)
-    return (
-      <>
-        <Row>
-          <Missing shared={shared} block="rankings" title={t('dvPotential')} span={8} />
-          <Missing shared={shared} block="rankings" title={t('dvZones')} span={4} />
-        </Row>
-        <Row>
-          <Missing shared={shared} block="rankings" title={t('dvChances')} span={8} />
-          <Missing shared={shared} block="rankings" title={t('dvRisk')} span={4} />
-        </Row>
-        <Row>
-          <Reach shared={shared} />
-          <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
-          <Missing shared={shared} block="rankings" title={t('dvBrand')} span={4} />
-        </Row>
-      </>
-    )
-  return (
-    <>
-      <Row>
-        <Potential shared={shared} />
-        <Zones shared={shared} />
-      </Row>
-      <Row>
-        <Chances shared={shared} />
-        <Risk shared={shared} />
-      </Row>
-      <Row>
-        <Reach shared={shared} />
-        <AuthorityGap shared={shared} />
-        <Brand shared={shared} />
-      </Row>
-    </>
-  )
-}
-
-function Chances({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const fit = useFit(12)
-  const openList = useOpenList()
-  const all = chances(shared.ranked)
-  const columns = keywordColumns(shared, t, { gain: true }).filter((c) => c.id !== 'url')
-  return (
-    <Card
-      title={t('dvChances')}
-      info={t('dvChancesInfo')}
-      span={8}
-      tools={<Renew shared={shared} block="rankings" />}
-      foot={all.length > 0 && <AllLink count={all.length} open={() => openList('chances')} />}
-    >
-      <Fit fit={fit}>
-        <KeywordTable
-          shared={shared}
-          rows={all.slice(0, fit.rows)}
-          caption={t('dvChances')}
-          columns={columns}
-        />
-      </Fit>
-      <KeywordList
-        shared={shared}
-        list="chances"
-        title={t('dvChances')}
-        rows={all}
-        columns={keywordColumns(shared, t, { gain: true, full: true })}
-        fallback="-gain"
-        dialog
-      />
-    </Card>
-  )
-}
-
-function Potential({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const rows = shared.ranked.filter((r) => r.position <= 50 && (r.volume ?? 0) > 0)
-  const maxTraffic = Math.max(1, ...rows.map((r) => r.traffic ?? 0))
-  return (
-    <Card
-      title={t('dvPotential')}
-      info={t('dvPotentialInfo')}
-      span={8}
-      tools={
-        <Legend
-          items={(['top', 'strike', 'page2', 'far'] as const).map((z) => ({
-            label: t(zoneStyle[z].label),
-            color: zoneStyle[z].color,
-          }))}
-        />
-      }
-    >
-      <Scatter
-        label={t('dvPotential')}
-        xLabel={t('dvPosition')}
-        yLabel={t('dvVolume')}
-        xRange={[1, 50]}
-        logY
-        height={280}
-        zones={[
-          { from: 1, to: 3.5, color: 'var(--viz-good)', label: t('dvZoneTop') },
-          { from: 3.5, to: 10.5, color: 'var(--viz-info)', label: t('dvZoneStrike') },
-          { from: 10.5, to: 20.5, color: 'var(--viz-warn)', label: t('dvZonePage2') },
-        ]}
-        format={(v) => shared.fmt.big(v)}
-        formatX={(v) => String(Math.round(v))}
-        dots={rows.map((r) => {
-          const zone = zoneOf(r.position)
-          return {
-            key: r.phrase,
-            x: r.position,
-            y: r.volume ?? 1,
-            r: 3 + 9 * Math.sqrt((r.traffic ?? 0) / maxTraffic),
-            color: zoneStyle[zone].color,
-            title: r.phrase,
-            tip: [
-              { label: t('dvPosition'), text: String(r.position) },
-              { label: t('dvVolume'), text: shared.fmt.big(r.volume) },
-              { label: t('dvTraffic'), text: shared.fmt.big(r.traffic) },
-              { label: t('dvKd'), text: r.difficulty == null ? '–' : String(r.difficulty) },
-            ],
-          }
-        })}
-      />
-    </Card>
-  )
-}
-
-function Zones({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const zones = zoneTotals(shared.ranked)
-  const gain = zones.reduce((s, z) => s + z.gain, 0)
-  return (
-    <Card title={t('dvZones')} info={t('dvZonesInfo')} span={4}>
-      <div className="dv-lead">
-        <Num big text={'+' + shared.fmt.big(gain)} tone="good" />
-        <span className="sub">{t('dvGainLead')}</span>
-      </div>
-      <BarList
-        rows={zones.map((z) => ({
-          key: z.zone,
-          label: (
-            <>
-              <Swatch color={zoneStyle[z.zone].color} />
-              {t(zoneStyle[z.zone].label)}
-            </>
-          ),
-          value: z.keywords,
-          text: t('dvKeywordsShort', { count: shared.fmt.int(z.keywords) }),
-          sub: z.gain
-            ? t('dvGainVisits', { count: shared.fmt.big(z.gain) })
-            : t('dvVisitsShort', { count: shared.fmt.big(z.traffic) }),
-          color: zoneStyle[z.zone].color,
-          title: t('dvZoneRow', {
-            keywords: shared.fmt.int(z.keywords),
-            traffic: shared.fmt.big(z.traffic),
-          }),
-        }))}
-      />
-    </Card>
-  )
-}
-
-// Where elements of the result page take clicks: the visits of the top 10
-// keywords below such elements and the share they probably take, by element.
-function Risk({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const risk = trafficAtRisk(shared.ranked)
-  const known = shared.ranked.some((r) => r.serpTypes.length)
-  if (!known) return <Missing shared={shared} block="rankings" title={t('dvRisk')} span={4} />
-  const share = (risk.share ?? 0) * 100
-  const { fmt } = shared
-  return (
-    <Card title={t('dvRisk')} info={t('dvRiskInfo')} span={4}>
-      <div className="dv-lead">
-        <Num
-          big
-          text={'≈ ' + fmt.pct(share)}
-          tone={share >= 20 ? 'bad' : share >= 8 ? 'warn' : 'good'}
-          title={t('dvRiskShareInfo')}
-        />
-        <span className="sub">
-          {t('dvRiskLead', { lost: fmt.big(risk.lost), total: fmt.big(risk.total) })}
-        </span>
-      </div>
-      <p className="sub dv-risk-exposed">
-        {t('dvRiskExposed', {
-          visits: fmt.big(risk.exposed),
-          keywords: fmt.int(risk.keywords),
-        })}
-      </p>
-      <BarList
-        slots={6}
-        rows={risk.byType.slice(0, 6).map((x) => ({
-          key: x.type,
-          label: serpLabel(x.type, t),
-          value: x.lost,
-          text: '−' + fmt.big(x.lost),
-          sub: t('dvRiskRowSub', { visits: fmt.big(x.traffic), keywords: fmt.int(x.keywords) }),
-          color: 'var(--viz-warn)',
-          title: t('dvRiskRow', {
-            element: serpLabel(x.type, t),
-            lost: fmt.big(x.lost),
-            visits: fmt.big(x.traffic),
-            keywords: fmt.int(x.keywords),
-            weight: fmt.int(x.weight * 100),
-          }),
-        }))}
-      />
-      <h3 className="dv-sub-title">{t('dvRiskKeywords')}</h3>
-      <BarList
-        slots={5}
-        rows={risk.rows.slice(0, 5).map((r) => ({
-          key: r.phrase,
-          label: <bdi>{r.phrase}</bdi>,
-          value: r.lost,
-          text: '−' + fmt.big(r.lost),
-          sub: t('dvVisitsShort', { count: fmt.big(r.traffic) }),
-          color: 'var(--viz-bad)',
-          title:
-            r.phrase +
-            ' · ' +
-            t('dvPosition') +
-            ' ' +
-            r.position +
-            ' · ' +
-            r.serpTypes
-              .filter((x) => pushing.includes(x))
-              .map((x) => serpLabel(x, t))
-              .join(', '),
-        }))}
-      />
-    </Card>
-  )
-}
-
-function Reach({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const dayText = useDayText()
-  const note = useMonthNote(shared)
-  const points = historySeries(shared.docs, monthsBack(shared.span)).filter((p) => p.strike !== null)
-  if (points.length < 2) return <Missing shared={shared} block="figures" title={t('dvReach')} span={4} />
-  return (
-    <Card
-      title={t('dvReach')}
-      info={t('dvReachInfo')}
-      span={4}
-      tools={
-        <Legend
-          items={[
-            { label: '4–10', color: 'var(--viz-info)' },
-            { label: '11–20', color: 'var(--viz-warn)' },
-          ]}
-        />
-      }
-    >
-      <TimeChart
-        label={t('dvReach')}
-        days={points.map((p) => p.day)}
-        plots={[
-          {
-            key: 's',
-            label: t('dvZoneStrike'),
-            color: 'var(--viz-info)',
-            values: points.map((p) => p.strike),
-          },
-          {
-            key: 'p',
-            label: t('dvZonePage2'),
-            color: 'var(--viz-warn)',
-            values: points.map((p) => p.page2),
-          },
-        ]}
-        format={(v) => shared.fmt.big(v)}
-        dayText={dayText}
-        note={note}
-        height={170}
-      />
-    </Card>
-  )
-}
-
-function AuthorityGap({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const rows = chances(shared.ranked).filter((r) => r.gap !== null)
-  if (!rows.length)
-    return <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
-  const avg = Math.round(rows.reduce((s, r) => s + r.gap!, 0) / rows.length)
-  const top = [...rows].sort((a, b) => b.gap! - a.gap!).slice(0, 6)
-  return (
-    <Card title={t('dvAuthorityGap')} info={t('dvAuthorityGapInfo')} span={4}>
-      <div className="dv-lead">
-        <Num
-          big
-          text={(avg > 0 ? '−' : '+') + Math.abs(avg)}
-          tone={avg > 15 ? 'bad' : avg > 0 ? 'warn' : 'good'}
-        />
-        <span className="sub">{t('dvAuthorityGapLead')}</span>
-      </div>
-      <BarList
-        rows={top.map((r) => ({
-          key: r.phrase,
-          label: <bdi>{r.phrase}</bdi>,
-          value: Math.max(0, r.gap!),
-          text: t('dvPoints', { value: (r.gap! > 0 ? '−' : '+') + Math.abs(r.gap!) }),
-          tone: r.gap! > 15 ? 'bad' : r.gap! > 0 ? 'warn' : 'good',
-          color: r.gap! > 15 ? 'var(--viz-bad)' : 'var(--viz-warn)',
-          title: r.phrase + ' · ' + t('dvPosition') + ' ' + r.position,
-        }))}
-      />
-    </Card>
-  )
-}
-
-function Brand({ shared }: { shared: Shared }) {
-  const { t } = usePage()
-  const split = brandSplit(shared.ranked)
-  const share = (split.share ?? 0) * 100
-  return (
-    <Card title={t('dvBrand')} info={t('dvBrandInfo')} span={4}>
-      <div className="dv-lead">
-        <Num big text={shared.fmt.pct(share)} tone={share >= 60 ? 'warn' : 'neutral'} />
-        <span className="sub">{t('dvBrandLead')}</span>
-      </div>
-      <Stack
-        label={t('dvBrand')}
-        parts={[
-          {
-            key: 'b',
-            value: split.brand.traffic,
-            color: 'var(--viz-domain-2)',
-            title: t('dvBrandKeywords'),
-          },
-          {
-            key: 'o',
-            value: split.other.traffic,
-            color: 'var(--viz-info)',
-            title: t('dvOtherKeywords'),
-          },
-        ]}
-      />
-      <BarList
-        rows={[
-          {
-            key: 'b',
-            label: (
-              <>
-                <Swatch color={'var(--viz-domain-2)'} />
-                {t('dvBrandKeywords')}
-              </>
-            ),
-            value: split.brand.traffic,
-            text: shared.fmt.big(split.brand.traffic),
-            sub: t('dvKeywordsShort', { count: shared.fmt.int(split.brand.keywords) }),
-            color: 'var(--viz-domain-2)',
-          },
-          {
-            key: 'o',
-            label: (
-              <>
-                <Swatch color={'var(--viz-info)'} />
-                {t('dvOtherKeywords')}
-              </>
-            ),
-            value: split.other.traffic,
-            text: shared.fmt.big(split.other.traffic),
-            sub: t('dvKeywordsShort', { count: shared.fmt.int(split.other.keywords) }),
-            color: 'var(--viz-info)',
-          },
-        ]}
-      />
-    </Card>
-  )
-}
-
-// Findings of the latest site audit for one page, read when the row shows.
-function PageFindings({
-  path,
-  audit,
-}: {
-  path: string
-  audit: NonNullable<ReturnType<typeof usePage>['site']['latest']>
-}) {
-  const { t, site, client, openSite } = usePage()
-  const address = path.split('?')[0]!
-  const q = useQuery({
-    queryKey: ['dv-audit-page', site.workspaceId, audit.auditId, address],
-    retry: false,
-    staleTime: 300000,
-    queryFn: async ({ signal }) => {
-      const answer = await client.insights(
-        audit.auditId,
-        { part: 'inventory', page: '1', term: address },
-        signal,
-      )
-      if (answer.part !== 'inventory') return null
-      const clean = (x: string) => x.replace(/\/$/, '') || '/'
-      return answer.rows.find((r) => clean(r.path) === clean(address)) ?? null
-    },
-  })
-  const hit = q.data
-  if (q.isPending) return <span className="sub">…</span>
-  if (!hit)
-    return (
-      <span className="sub" title={t('dvNotAudited')}>
-        –
-      </span>
-    )
-  const n = hit.issues.length
-  return (
-    <Button
-      variant="link"
-      title={t('dvOpenAudit')}
-      onClick={() =>
-        openSite(site, '/audit', { ansicht: 'urls', report: audit.auditId, url: hit.urlId })
-      }
-    >
-      <Num text={String(n)} tone={n === 0 ? 'good' : n > 3 ? 'bad' : 'warn'} />
-      <Icon name="audit" />
-    </Button>
-  )
-}
-
-// A full keyword list with selection: in a tab or as a dialog.
-export function KeywordList<T extends Ranked>({
-  shared,
-  list,
-  title,
-  rows,
-  server,
-  columns,
-  fallback,
-  dialog = false,
-  tools,
-}: {
-  shared: Shared
-  list: ListId
-  title: string
-  rows: T[]
-  server?: ServerList<T> | undefined
-  columns: Column<T>[]
-  fallback: string
-  dialog?: boolean
-  tools?: ReactNode
-}) {
-  const { t } = usePage()
-  const chosen = useChosen()
-  const { actions, modal } = useKeywordActions(chosen, shared.market)
-  const sorts = Object.fromEntries(columns.flatMap((c) => (c.sort ? [[c.id, c.sort]] : [])))
-  const allowed = !!shared.groups.length
-  return (
-    <FullList
-      shared={shared}
-      list={list}
-      title={title}
-      rows={rows}
-      server={server}
-      columns={(page) =>
-        allowed
-          ? [
-              pickColumn<T>(
-                t,
-                chosen,
-                page.map((r) => r.phrase),
-                (r) => r.phrase,
-                (r) => r.phrase,
-              ),
-              ...columns,
-            ]
-          : columns
-      }
-      sorts={sorts}
-      text={(r) => r.phrase + ' ' + r.url}
-      fallback={fallback}
-      identify={(r) => r.phrase}
-      dialog={dialog}
-      tools={tools}
-      after={
-        <>
-          <Bar chosen={chosen} actions={actions} />
-          {modal}
-        </>
-      }
-    />
   )
 }

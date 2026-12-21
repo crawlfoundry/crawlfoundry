@@ -1,10 +1,15 @@
 import {
   Note,
   documentPage,
+  noteStates,
+  type KnowledgePage,
+  type KnowledgeSelection,
+  type KnowledgeSource,
   type DocumentInfo,
   type Index,
   type Stored,
 } from '@crawlfoundry/contracts/documents'
+import { RequestError } from './api-response.ts'
 import type { Locale, Translate } from './messages.ts'
 import type { Entry } from './knowledge-data.ts'
 
@@ -12,7 +17,7 @@ export const categories = Note.shape.category.unwrap().options
 export const chambers = Note.shape.chamber.unwrap().options
 export const filterTypes = [...categories, 'unknown'] as const
 export const filterScopes = [...chambers, 'unknown'] as const
-export const checks = ['ready', 'open', 'upcoming', 'expired', 'missing'] as const
+export const checks = noteStates
 const labels = {
   brand: 'knCompany',
   audience: 'knAudience',
@@ -94,46 +99,25 @@ export function matches(row: DocumentInfo, filters: Filters, meta: string, day: 
   )
 }
 
-export type SourceGroup = {
-  key: string
-  origin: string | null
-  scope: ReturnType<typeof chamber>
-  profile: boolean
-  entries: DocumentInfo[]
-  updatedAt: number
-}
-export function sources(rows: DocumentInfo[]) {
-  const groups = new Map<string, SourceGroup>()
-  for (const row of rows) {
-    const scope = chamber(row)
-    const origin = row.note?.origin ?? null
-    const key = JSON.stringify([row.kind, scope, origin])
-    const group: SourceGroup = groups.get(key) ?? {
-      key,
-      scope,
-      origin,
-      profile: row.kind === 'profile',
-      entries: [],
-      updatedAt: 0,
-    }
-    group.entries.push(row)
-    group.updatedAt = Math.max(group.updatedAt, row.updatedAt)
-    groups.set(key, group)
-  }
-  return [...groups.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+export function sourceKey(group: Pick<KnowledgeSource, 'kind' | 'chamber' | 'origin'>) {
+  return JSON.stringify([group.kind, group.chamber, group.origin])
 }
 
-// Only source grouping, a briefing or a metadata filter needs all pages. Never load note bodies here.
+// Only the expanded source and the page review need more than one page.
 export async function collectNotes(
   workspaceId: string,
   fetchPage: (page: number) => Promise<Index>,
   page: number,
   full: boolean,
+  expectedRevision?: number,
 ) {
   const rows = new Map<string, DocumentInfo>()
   let total: number | undefined
+  let revision = expectedRevision
   for (let n = full ? 1 : page; n <= 5000; n++) {
     const data = await fetchPage(n)
+    if (revision !== undefined && data.revision !== revision) throw new RequestError('conflict')
+    revision = data.revision
     if (data.workspaceId !== workspaceId || (total !== undefined && total !== data.total))
       throw new Error('inconsistent_index')
     total = data.total
@@ -142,10 +126,55 @@ export async function collectNotes(
         throw new Error('invalid_index')
       rows.set(row.id, row)
     }
-    if (!full || rows.size === total) return { items: [...rows.values()], total }
+    if (!full || rows.size === total) return { ...data, items: [...rows.values()], total }
     if (data.items.length !== documentPage || rows.size > total) break
   }
   throw new Error('incomplete_index')
+}
+
+// Keep complete results private until every page has passed the same checks.
+export async function selectedEntries(
+  workspaceId: DocumentInfo['workspaceId'],
+  selection: DocumentInfo[],
+  fetchPage: (query: KnowledgeSelection, signal: AbortSignal) => Promise<KnowledgePage>,
+  signal: AbortSignal,
+  expectedRevision?: number,
+) {
+  const entries: Entry[] = []
+  let revision = expectedRevision
+  const day = today()
+  if (!selection.length || new Set(selection.map((row) => row.id)).size !== selection.length)
+    throw new RequestError('conflict')
+  for (let i = 0; i < selection.length; i += documentPage) {
+    signal.throwIfAborted()
+    const batch = selection.slice(i, i + documentPage)
+    const references = batch.map<KnowledgeSelection['entries'][number]>((row) => {
+      const { id, kind, version } = row
+      if (
+        row.workspaceId !== workspaceId ||
+        (kind !== 'note' && kind !== 'profile') ||
+        !available(row, day)
+      )
+        throw new RequestError('conflict')
+      return { id, kind, version, chamber: chamber(row) }
+    })
+    const page = await fetchPage({ workspaceId, revision, entries: references }, signal)
+    signal.throwIfAborted()
+    if (
+      page.workspaceId !== workspaceId ||
+      page.entries.length !== batch.length ||
+      (revision !== undefined && revision !== page.revision) ||
+      day !== today()
+    )
+      throw new RequestError('conflict')
+    revision = page.revision
+    for (const [index, item] of batch.entries()) {
+      const doc = page.entries[index]
+      if (!doc || !currentEntry(item, doc, day)) throw new RequestError('conflict')
+      entries.push(doc)
+    }
+  }
+  return entries
 }
 
 export function currentEntry(item: DocumentInfo, doc: Stored, day: string): doc is Entry {

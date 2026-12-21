@@ -39,7 +39,7 @@ await test('shared measurements preserve provenance under owner writes and resto
   await suite.test('stored data cannot be reassigned to another domain', async () => {
     await assert.rejects(
       t.admin.query("UPDATE app.workspace SET domain='wrong.example' WHERE id=$1", [a]),
-      { code: '23514' },
+      { code: 'CF403' },
     )
   })
   await suite.test('market files stay immutable and scoped even on a direct SQL write', async () => {

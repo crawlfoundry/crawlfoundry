@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto'
+import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import { z } from 'zod'
+import { atomicFile } from './files.ts'
 
 export const TrackingIdentity = z.strictObject({ version: z.literal('3.5.1'), id: z.uuid() })
 export type TrackingIdentity = z.infer<typeof TrackingIdentity>
@@ -17,6 +20,37 @@ export function trackingKeys(id: string, origin: string, epoch: string) {
     tracking: { ...identity, origin, password: trackingSecret() },
     umami: { ...identity, database: trackingSecret(), appSecret: trackingSecret() },
   }
+}
+
+// Called under the installation lock after clusterSql has revoked the old login.
+// The inactive profile stays offline until both new files and accounts are ready.
+export function publishTrackingKeys(
+  { home, origin, epoch }: { home: string; origin: string; epoch: string },
+  profile: Tracking,
+) {
+  if (profile.state === 'enabled') throw new Error('Stop tracking before replacing credentials')
+  const keys = trackingKeys(profile.id, origin, epoch)
+  const identity = z.object({ id: z.literal(profile.id), epoch: z.literal(epoch) })
+  const files = (['umami', 'tracking'] as const).map((name) => {
+    const path = join(home, 'secrets', name)
+    const old = lstatSync(path, { throwIfNoEntry: false })
+    if (old) {
+      try {
+        if (!old.isFile() || old.nlink !== 1 || old.size > 16384) throw new Error()
+        identity.parse(JSON.parse(readFileSync(path, 'utf8')))
+      } catch {
+        throw new Error('Review the inactive tracking credentials')
+      }
+    }
+    return { path, name, old }
+  })
+  // Windows refuses to rename over a read-only file. Retire only revoked
+  // credentials of this profile. A retry tolerates either file being absent.
+  for (const { path, name, old } of files) {
+    if (old && process.platform === 'win32') unlinkSync(path)
+    atomicFile(path, JSON.stringify(keys[name]) + '\n', 0o444)
+  }
+  return keys
 }
 
 // Only controller-generated UUIDs and hex secrets reach SQL, always through psql stdin.

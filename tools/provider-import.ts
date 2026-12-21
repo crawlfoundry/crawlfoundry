@@ -10,7 +10,11 @@ import {
   standardModels,
   type ProviderImportOutcome,
 } from '@crawlfoundry/core/provider-settings'
-import { ExchangeRate, type AiProviderKind } from '@crawlfoundry/contracts/provider-settings'
+import {
+  ExchangeRate,
+  type AiProviderKind,
+  type ServiceMode,
+} from '@crawlfoundry/contracts/provider-settings'
 
 // Stores provider accounts from KEY=VALUE lines through the same validation
 // and sealing as Settings → Instance → Providers. Values come from stdin or,
@@ -152,7 +156,7 @@ export function report(outcomes: readonly ProviderImportOutcome[], daily: number
   })
 }
 
-export type Target = { migrate: string; epoch: string; signing: string }
+export type Target = { migrate: string; epoch: string; signing: string; serviceMode?: ServiceMode }
 export async function runImport(text: string, args: string[], target: () => Promise<Target>) {
   const chosen = plan(readValues(text), args)
   const where = await target().catch(() => {
@@ -162,12 +166,18 @@ export async function runImport(text: string, args: string[], target: () => Prom
         : 'Start the local installation first (corepack pnpm dev:local).',
     )
   })
+  if (
+    (where.serviceMode ?? 'selfhost') !== 'selfhost' &&
+    chosen.entries.some((entry) => entry.kind === 'dataforseo')
+  )
+    throw new ImportError('This installation does not accept a direct market account.')
   const outcomes = await importProviderSettings(
     where.migrate,
     where.epoch,
     connectionKey(where.signing, where.epoch),
     chosen.entries,
     chosen.replace,
+    where.serviceMode,
   ).catch(() => {
     throw new ImportError(
       'The database refused the import. Run corepack pnpm dev:update if the schema is older.',
@@ -189,8 +199,8 @@ async function developerTarget(): Promise<Target> {
 }
 async function productionTarget(): Promise<Target> {
   const { configuration, secretFile } = await import('@crawlfoundry/database/runtime')
-  const { url, epoch } = await configuration('migrate')
-  return { migrate: url, epoch, signing: await secretFile('signing') }
+  const { url, epoch, serviceMode } = await configuration('migrate')
+  return { migrate: url, epoch, serviceMode, signing: await secretFile('signing') }
 }
 
 async function main() {

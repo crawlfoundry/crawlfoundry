@@ -13,7 +13,12 @@ function HttpBadge({ code }: { code: number | null | undefined }) {
   // Absent: not chosen for this run. null: chosen without a usable response.
   if (code === undefined) return null
   if (code === null) return <Badge>{t('faAssetUnmeasured')}</Badge>
-  return <Badge tone={code >= 400 ? 'red' : code >= 300 ? 'amber' : 'teal'}>{code}</Badge>
+  return (
+    <Badge tone={code >= 400 ? 'red' : code >= 300 ? 'amber' : 'teal'}>
+      HTTP {code}
+      {[301, 302, 303, 307, 308].includes(code) && ' · ' + t('faAssetRedirect')}
+    </Badge>
+  )
 }
 
 function OpenAsset({ address }: { address: string | null }) {
@@ -79,6 +84,7 @@ export function PageAssets({
   )
   const others = assets.filter((item) => item.kind !== 'image')
   const alternates = facts.relations?.alternates ?? []
+  const checked = assets.some((item) => item.httpStatus !== undefined)
   const errors = assets.filter(
     (item) => typeof item.httpStatus === 'number' && item.httpStatus >= 400,
   ).length
@@ -93,28 +99,40 @@ export function PageAssets({
     preview && origin ? auditImagePath({ ...preview, index: assets.indexOf(item) }) : null
   const number = (value: number | undefined) =>
     value === undefined ? '–' : value.toLocaleString(locale)
-  const figures: [string, string, Tone][] = [
-    [t('auImages'), number(tech?.images), 'neutral'],
-    [t('auAltMissing'), number(facts.missingAlt), facts.missingAlt ? 'red' : 'teal'],
-    [t('auEmptyAlt'), number(tech?.emptyAlt), tech?.emptyAlt ? 'amber' : 'teal'],
-    [t('auUnsized'), number(tech?.unsizedImages), tech?.unsizedImages ? 'amber' : 'teal'],
-    [t('auScripts'), number(tech?.scripts), 'neutral'],
-    [t('auStylesheets'), number(tech?.stylesheets), 'neutral'],
-    ...(assets.some((item) => item.httpStatus !== undefined)
-      ? [[t('faAssetError'), number(errors), errors ? 'red' : 'teal'] as [string, string, Tone]]
-      : []),
-    ['hreflang', number(tech?.alternates), hreflangIssues ? 'amber' : 'neutral'],
-  ]
+  function assetFigures(): [string, string, Tone][] {
+    return [
+      [t('auImages'), number(tech?.images), 'neutral'],
+      [t('auAltMissing'), number(facts.missingAlt), facts.missingAlt ? 'red' : 'teal'],
+      [t('auEmptyAlt'), number(tech?.emptyAlt), tech?.emptyAlt ? 'amber' : 'teal'],
+      [t('auUnsized'), number(tech?.unsizedImages), tech?.unsizedImages ? 'amber' : 'teal'],
+      [t('auScripts'), number(tech?.scripts), 'neutral'],
+      [t('auStylesheets'), number(tech?.stylesheets), 'neutral'],
+      ...(checked
+        ? [[t('faAssetError'), number(errors), errors ? 'red' : 'teal'] as [string, string, Tone]]
+        : []),
+      ['hreflang', number(tech?.alternates), hreflangIssues ? 'amber' : 'neutral'],
+    ]
+  }
   const total = {
     images: tech?.images,
     resources: tech ? tech.scripts + tech.stylesheets : undefined,
     hreflang: tech?.alternates,
   }
   const shown = { images: images.length, resources: others.length, hreflang: alternates.length }
+  function statusSummary() {
+    if (!checked || view === 'hreflang') return null
+    const measured = assets.filter((item) => typeof item.httpStatus === 'number').length
+    return (
+      <div className="audit-foot sub">
+        <p>{t('auProofStatusCount', { measured, total: assets.length, errors })}</p>
+        <p>{t(measured ? 'auProofSourceMeasured' : 'auProofStatusNone')}</p>
+      </div>
+    )
+  }
   return (
     <div className="stack ax-assets">
       <div className="ax-figures">
-        {figures.map(([label, value, tone]) => (
+        {assetFigures().map(([label, value, tone]) => (
           <div key={label} className={'ax-figure ' + tone}>
             <strong>{value}</strong>
             <span>{label}</span>
@@ -161,8 +179,8 @@ export function PageAssets({
                       </span>
                       {item.lazy && <span className="audit-tag">{t('auLazy')}</span>}
                     </div>
+                    <HttpBadge code={item.httpStatus} />
                   </div>
-                  <HttpBadge code={item.httpStatus} />
                   <OpenAsset address={address(item.path)} />
                 </li>
               ))}
@@ -180,8 +198,8 @@ export function PageAssets({
                   </span>
                   <div className="ax-asset-main">
                     <bdi className="ax-asset-path">{item.path}</bdi>
+                    <HttpBadge code={item.httpStatus} />
                   </div>
-                  <HttpBadge code={item.httpStatus} />
                   <OpenAsset address={address(item.path)} />
                 </li>
               ))}
@@ -189,6 +207,7 @@ export function PageAssets({
           ) : (
             <p className="audit-foot sub">{t(total[view] ? 'axAssetNotKept' : 'noHits')}</p>
           ))}
+        {statusSummary()}
         {view === 'hreflang' && (
           <>
             <dl className="ax-asset-facts">

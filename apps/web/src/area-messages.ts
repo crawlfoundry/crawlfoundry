@@ -1,18 +1,24 @@
 export const areaMessages = {
-  arTitle: ['Local Tracking', 'Local tracking'],
+  arSearch: ['Keywords durchsuchen', 'Search keywords'],
+  arSeries: ['Messreihen', 'Series'],
+  arNoTerms: ['Keine passenden Keywords im Zeitraum.', 'No matching keywords in this period.'],
+  arBefore: ['Vorher', 'Previous'],
+  arOrganic: ['Organische Treffer', 'Organic results'],
+  arOlder: ['Ältere Messung', 'Older measurement'],
+  arNewer: ['Neuere Messung', 'Newer measurement'],
+  arTerms: ['Keywords', 'Keywords'],
+  arPlan: ['Messung planen', 'Plan measurement'],
+  arImportShort: ['Import', 'Import'],
+  arShowResults: ['Treffer anzeigen', 'Show results'],
+  arEntered: ['Neu', 'New'],
+  arExited: ['Raus', 'Out'],
+  arGap: ['Lücke', 'Gap'],
+  arTitle: ['Lokale Rankings', 'Local rankings'],
   arIntro: [
     'Vergleiche lokale Suchergebnisse an den Messpunkten eines Gebiets.',
     'Compare local search results at the measured locations in an area.',
   ],
   arEmpty: ['Keine Gebietsmessung in diesem Zeitraum', 'No area measurements in this period'],
-  arStart: [
-    'Wähle einen längeren Zeitraum oder importiere die Ergebnisse einer Gebietsmessung. Ein Local Pack in einer einzelnen Suche sagt nichts über das übrige Gebiet aus.',
-    'Choose a longer period or import results from an area measurement. A local pack in one search gives no evidence about the rest of the area.',
-  ],
-  arReadOnly: [
-    'Wähle einen längeren Zeitraum oder bitte dein Team um einen Import.',
-    'Choose a longer period or ask your team to import measurements.',
-  ],
   arImport: ['Gebietsmessung importieren', 'Import area measurement'],
   arFile: ['JSON-Datei', 'JSON file'],
   arFormat: [

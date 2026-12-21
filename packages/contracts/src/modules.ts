@@ -12,6 +12,7 @@ export const Feature = z.enum([
   'knowledge',
   'reports',
   'content',
+  'agents',
 ])
 export type Feature = z.infer<typeof Feature>
 export const Modules = z.strictObject({

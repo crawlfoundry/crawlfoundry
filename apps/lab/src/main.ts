@@ -65,8 +65,9 @@ async function start() {
   if (process.connected) process.once('disconnect', () => stop(0))
 }
 
+// The sandboxed service answers its operator in one fixed sentence without a cause.
 function fail() {
-  console.error('Cannot start the lab measurement service.')
+  process.stderr.write('Cannot start the lab measurement service.\n')
   process.exit(1)
 }
 

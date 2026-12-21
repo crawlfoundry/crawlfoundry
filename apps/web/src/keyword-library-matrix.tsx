@@ -8,7 +8,6 @@ import type {
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import type { Entry } from './keyword-library-data.ts'
 import type { Translate } from './messages.ts'
 
 export function toBulkFilter(q: BulkFilter): BulkFilter {
@@ -47,83 +46,6 @@ export function useKeywordMatrix(query: KeywordMatrixQuery, enabled = true) {
   )
 }
 
-export function buildExampleMatrix(
-  rows: Entry[],
-  axis: MatrixAxis,
-  workspaceId: KeywordMatrix['workspaceId'],
-): KeywordMatrix {
-  const columns =
-    axis === 'intent'
-      ? ['informational', 'navigational', 'commercial', 'transactional', 'unknown']
-      : ['top3', 'pos4_10', 'pos11_20', 'pos21_plus', 'unranked']
-  const buckets = new Map<string, Map<string, { count: number; volume: number }>>()
-  const totals = new Map<string, { count: number; volume: number }>()
-  let totalCount = 0
-  let totalVol = 0
-
-  for (const row of rows) {
-    const topic = row.saved ? (row.saved.topic ?? '') : (row.lists[0] ?? '')
-    const vol = row.metrics?.volume ?? 0
-    const col =
-      axis === 'intent'
-        ? (row.metrics?.intent ?? 'unknown')
-        : row.position === null
-          ? 'unranked'
-          : row.position <= 3
-            ? 'top3'
-            : row.position <= 10
-              ? 'pos4_10'
-              : row.position <= 20
-                ? 'pos11_20'
-                : 'pos21_plus'
-    totalCount++
-    totalVol += vol
-    const t = totals.get(topic) ?? { count: 0, volume: 0 }
-    t.count++
-    t.volume += vol
-    totals.set(topic, t)
-
-    let byCol = buckets.get(topic)
-    if (!byCol) {
-      byCol = new Map()
-      buckets.set(topic, byCol)
-    }
-    const cell = byCol.get(col) ?? { count: 0, volume: 0 }
-    cell.count++
-    cell.volume += vol
-    byCol.set(col, cell)
-  }
-
-  const matrixRows = [...totals.entries()]
-    .sort(([a], [b]) => {
-      if (!a && b) return 1
-      if (a && !b) return -1
-      return a.localeCompare(b)
-    })
-    .slice(0, 200)
-    .map(([key, t]) => {
-      const byCol = buckets.get(key)
-      return {
-        topic: key || null,
-        total: t.count,
-        volume: t.volume,
-        cells: columns.map((column) => {
-          const hit = byCol?.get(column)
-          return { column, count: hit?.count ?? 0, volume: hit?.volume ?? 0 }
-        }),
-      }
-    })
-
-  return {
-    workspaceId,
-    axis,
-    columns,
-    total: totalCount,
-    volume: totalVol,
-    rows: matrixRows,
-  }
-}
-
 function columnLabel(column: string, axis: MatrixAxis, t: Translate) {
   if (axis === 'intent') {
     switch (column) {
@@ -157,21 +79,17 @@ export function MatrixView({
   axis,
   changeAxis,
   filter,
-  example,
-  exampleRows,
   onDrillDown,
   empty,
 }: {
   axis: MatrixAxis
   changeAxis: (axis: MatrixAxis) => void
   filter: BulkFilter
-  example: boolean
-  exampleRows: Entry[]
   onDrillDown: (topic: string | null, axis: MatrixAxis, column?: string) => void
   empty: React.ReactNode
 }) {
-  const { t, locale, site } = usePage()
-  const query = useKeywordMatrix({ filter: toBulkFilter(filter), axis }, !example)
+  const { t, locale } = usePage()
+  const query = useKeywordMatrix({ filter: toBulkFilter(filter), axis })
 
   function renderMatrix(matrix: KeywordMatrix) {
     if (matrix.rows.length === 0) return <>{empty}</>
@@ -257,6 +175,5 @@ export function MatrixView({
     )
   }
 
-  if (example) return renderMatrix(buildExampleMatrix(exampleRows, axis, site.workspaceId))
   return <ResultPanel query={query}>{renderMatrix}</ResultPanel>
 }

@@ -220,7 +220,7 @@ await test('the competitor pool is shared, discovered and bounded', async (suite
         `UPDATE data.competitor SET state='confirmed',confirmed_at=1 WHERE workspace_id=$1 AND host='rival4.example'`,
         [a],
       ),
-      { code: '23514' },
+      { code: 'CF409' },
     )
     // A saved analysis over the limit becomes a suggestion.
     await t.admin.query(

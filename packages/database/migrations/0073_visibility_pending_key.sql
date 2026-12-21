@@ -1,0 +1,1 @@
+ALTER TABLE "data"."visibility_run" ADD COLUMN "query_hash" text;

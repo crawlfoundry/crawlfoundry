@@ -12,6 +12,7 @@ import { counters, distribution, round } from './stats.ts'
 import type { Setup } from './measure-live.ts'
 import { View, http, now } from './measure-live-client.ts'
 import { publicationLog } from './measure-live-stats.ts'
+import { completedSamples } from './measure-sample.ts'
 
 const t = workerData as Setup
 const { origin, a, b, accounts, seconds, budget } = t
@@ -156,18 +157,7 @@ const histogram = Array.from({ length: seconds }, (_, i) => {
     commitNotifications: overlap.filter((item) => within(item.notified)).length,
   }
 })
-const facts = z
-  .array(z.object({ id: z.uuid(), site: z.uuid(), audit: z.uuid(), revision: z.int() }))
-  .parse(
-    (
-      await db.query(`SELECT j.id,j.workspace_id AS site,a.id AS audit,a.revision AS revision
- FROM jobs.operation j JOIN data.audit a ON j.result_id=a.id AND j.workspace_id=a.workspace_id AND a.operation_id=j.id
- JOIN jobs.intent t ON t.operation_id=j.id AND t.resolved_at IS NOT NULL AND t.receipt IS NOT NULL AND t.attempts=1
- JOIN billing.journal x ON x.operation_id=j.id AND x.entry='capture' AND x.amount=0
- WHERE j.status='completed' AND j.generation=1 AND a.warning_count=1 AND a.finding_count=2
- ORDER BY a.revision DESC`)
-    ).rows,
-  )
+const facts = await completedSamples(db)
 assert.equal(facts.length, budget)
 for (const job of jobs)
   assert.ok(facts.some((row) => row.site === job.site && row.id === job.operationId))

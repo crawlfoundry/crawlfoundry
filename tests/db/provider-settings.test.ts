@@ -5,7 +5,13 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
-import { providerHub, providerKey, providerSettingsService } from '@crawlfoundry/core/provider-settings'
+import {
+  installationMeter,
+  installationVisibility,
+  providerHub,
+  providerKey,
+  providerSettingsService,
+} from '@crawlfoundry/core/provider-settings'
 import { providerSettings } from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
@@ -85,7 +91,8 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
   const { owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const key = randomBytes(32)
-  const service = providerSettingsService(t.app, key, providerHub(t.app, key))
+  const hub = providerHub(t.app, key)
+  const service = providerSettingsService(t.app, key, hub)
   const ai = (kind: string, monthlyLimitCents: number) => ({
     kind,
     version: 0,
@@ -94,21 +101,66 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
   })
   assert.ok((await service.save(owner, ai('openai', 10))).ok)
   assert.ok((await service.save(owner, ai('gemini', 10))).ok)
+  await hub.refresh()
+  const config = installationVisibility(hub.profile())
+  const openai = config.openai?.binding
+  const gemini = config.gemini?.binding
+  assert.ok(openai && gemini)
+  assert.equal(openai.priceVersion, openai.version)
+  assert.equal(openai.validUntil, null)
+  const meter = installationMeter(t.app)
+  const available = (amount: number) =>
+    t.app.entry((tx) => providerSettings.available('openai', amount, openai, tx))
+  assert.equal(await available(10), true)
+  assert.equal(await available(11), false)
   const worker = await t.worker()
   try {
     // The worker meters requests as well, because keyword discovery runs
     // there. Both processes share one allowance per provider.
     assert.equal(await providerSettings.reserve(worker, 'anthropic', randomUUID(), 1), 'not_configured')
     const first = randomUUID()
-    assert.equal(await providerSettings.reserve(t.app, 'openai', first, 6), 'ok')
+    assert.equal(await meter.reserve('openai', first, 6), 'conflict')
+    assert.equal(await meter.reserve('openai', first, 6, gemini), 'conflict')
+    assert.equal(
+      await meter.reserve('openai', first, 6, { ...openai, version: openai.version + 1 }),
+      'conflict',
+    )
+    assert.equal(
+      await meter.reserve('openai', first, 6, { ...openai, priceVersion: openai.priceVersion + 1 }),
+      'conflict',
+    )
+    assert.equal(
+      await meter.reserve('openai', first, 6, { ...openai, validUntil: Date.now() + 10000 }),
+      'conflict',
+    )
+    assert.equal(await meter.reserve('openai', first, 6, openai), 'ok')
+    assert.equal(await meter.current?.('openai', first, 6, openai), true)
+    assert.equal(await meter.current?.('openai', first, 7, openai), false)
+    assert.equal(await meter.current?.('openai', randomUUID(), 6, openai), false)
+    assert.equal(await meter.current?.('openai', first, 6, gemini), false)
+    assert.equal(await available(5), false)
     // A retried request is not reserved twice.
-    assert.equal(await providerSettings.reserve(t.app, 'openai', first, 6), 'ok')
-    assert.equal(await providerSettings.reserve(t.app, 'gemini', first, 1), 'conflict')
+    assert.equal(await meter.reserve('openai', first, 6, openai), 'ok')
+    assert.equal(await meter.reserve('openai', first, 5, openai), 'conflict')
+    assert.equal(await meter.reserve('gemini', first, 1, gemini), 'conflict')
     const second = randomUUID()
-    assert.equal(await providerSettings.reserve(t.app, 'openai', second, 5), 'limit')
+    assert.equal(await meter.reserve('openai', second, 5, openai), 'limit')
+    assert.equal(await providerSettings.settle(t.app, first, 7), false)
+    assert.equal(await available(5), false)
     assert.equal(await providerSettings.settle(t.app, first, 2), true)
+    assert.equal(await meter.current?.('openai', first, 6, openai), false)
+    assert.equal(await meter.reserve('openai', first, 6, openai), 'conflict')
     assert.equal(await providerSettings.settle(t.app, first, 1), false)
-    assert.equal(await providerSettings.reserve(t.app, 'openai', second, 5), 'ok')
+    assert.equal(await available(5), true)
+    assert.equal(await meter.reserve('openai', second, 5, openai), 'ok')
+    await assert.rejects(
+      t.admin.query('UPDATE app.provider_usage SET maximum_cents=7 WHERE id=$1', [second]),
+    )
+    assert.deepEqual(
+      (await t.admin.query('SELECT visibility_binding FROM app.provider_usage WHERE id=$1', [second]))
+        .rows,
+      [{ visibility_binding: openai }],
+    )
     assert.equal(await providerSettings.reserve(t.app, 'anthropic', randomUUID(), 1), 'not_configured')
     assert.equal(await providerSettings.reserve(t.app, 'openai', randomUUID(), -1), 'conflict')
     const view = await service.view(owner)
@@ -122,12 +174,91 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
 
     // Two requests race for the last allowance. Exactly one is admitted.
     const raced = await Promise.all([
-      providerSettings.reserve(t.app, 'gemini', randomUUID(), 6),
-      providerSettings.reserve(t.app, 'gemini', randomUUID(), 6),
+      meter.reserve('gemini', randomUUID(), 6, gemini),
+      providerSettings.reserve(worker, 'gemini', randomUUID(), 6, gemini),
     ])
     assert.deepEqual(raced.sort(), ['limit', 'ok'])
     assert.equal((await t.admin.query("SELECT FROM app.provider_usage WHERE kind='gemini'")).rowCount, 1)
+    assert.ok((await service.save(owner, { ...ai('openai', 20), version: 1 })).ok)
+    assert.equal(await available(1), false)
+    assert.equal(await meter.current?.('openai', second, 5, openai), false)
+    assert.equal(await meter.reserve('openai', randomUUID(), 1, openai), 'conflict')
+    assert.equal(await meter.reserve('openai', second, 5, openai), 'conflict')
+    assert.equal(await providerSettings.settle(t.app, second, 3), true)
+    const raw = new Client({ connectionString: t.urls.app })
+    await raw.connect()
+    try {
+      await assert.rejects(
+        raw.query("SELECT app.reserve_provider_usage('openai',gen_random_uuid(),1)"),
+        { code: '42501' },
+      )
+    } finally {
+      await raw.end()
+    }
   } finally {
     await worker.close()
   }
+})
+
+await test('AI search price binding rejects disabled, expired and replaced grants and shares a daily ceiling', async () => {
+  await using t = await setup()
+  const { owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const key = randomBytes(32)
+  const hub = providerHub(t.app, key)
+  const service = providerSettingsService(t.app, key, hub)
+  const save = async (version: number, aiSearch: boolean) => {
+    const result = await service.save(owner, {
+      kind: 'dataforseo',
+      version,
+      settings: {
+        login: 'test@studio.example',
+        eurPerUsd: '1',
+        keywords: true,
+        domainRows: null,
+        linkRows: null,
+        aiSearch,
+        dailyLimitCents: 10,
+        monthlyLimitCents: 1000,
+      },
+      secret: 'test-fixture-credential',
+    })
+    assert.ok(result.ok)
+    await hub.refresh()
+    const current = hub.profile().dataforseo
+    assert.ok(current)
+    return providerSettings.priceBinding(current)
+  }
+  const meter = installationMeter(t.app)
+  const capacity = (amount: number, grant: ReturnType<typeof providerSettings.priceBinding>) =>
+    t.app.entry((tx) => providerSettings.available('dataforseo', amount, grant, tx))
+  const disabled = await save(0, false)
+  assert.equal(installationVisibility(hub.profile()).dataforseo, undefined)
+  assert.equal(await capacity(1, disabled), false)
+  assert.equal(await meter.reserve('dataforseo', randomUUID(), 1, disabled), 'conflict')
+  const active = await save(1, true)
+  assert.deepEqual(installationVisibility(hub.profile()).dataforseo?.binding, active)
+  assert.ok(active.validUntil && active.validUntil > Date.now())
+  assert.equal(await capacity(10, active), true)
+  assert.equal(await capacity(11, active), false)
+  assert.equal(await meter.reserve('dataforseo', randomUUID(), 1, disabled), 'conflict')
+  const ref = randomUUID()
+  assert.equal(await meter.reserve('dataforseo', ref, 6, active), 'ok')
+  assert.equal(await meter.current?.('dataforseo', ref, 6, active), true)
+  assert.equal(await meter.reserve('dataforseo', randomUUID(), 5, active), 'limit')
+  assert.equal(await capacity(5, active), false)
+  await t.admin.query("UPDATE app.provider_setting SET valid_until=1 WHERE kind='dataforseo'")
+  const expired = { ...active, validUntil: 1 }
+  assert.equal(await capacity(1, expired), false)
+  assert.equal(await meter.current?.('dataforseo', ref, 6, active), false)
+  assert.equal(await meter.reserve('dataforseo', randomUUID(), 1, expired), 'conflict')
+  assert.equal(await meter.reserve('dataforseo', ref, 6, active), 'conflict')
+  assert.equal(await meter.settle(ref, 3), true)
+  assert.ok((await service.remove(owner, { kind: 'dataforseo', version: 2, confirmed: true })).ok)
+  const recreated = await save(0, true)
+  assert.notEqual(recreated.grantId, active.grantId)
+  const forged = { ...recreated, grantId: active.grantId }
+  assert.equal(await meter.reserve('dataforseo', randomUUID(), 1, forged), 'conflict')
+  assert.equal(await capacity(7, recreated), true)
+  assert.equal(await capacity(8, recreated), false)
 })

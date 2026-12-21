@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Identity } from './access.ts'
+import { Cents, Identity } from './access.ts'
 import { Credentials, Setup } from './session.ts'
 
 export const Appearance = z.strictObject({
@@ -10,13 +10,22 @@ export type Appearance = z.infer<typeof Appearance>
 export const StoredAppearance = z.strictObject({ version: z.uuid(), choice: Appearance.optional() })
 export type StoredAppearance = z.infer<typeof StoredAppearance>
 
-// Small paid orders up to limitCents start without a second question in the
+// Small paid orders below limitCents start without a second question in the
 // app. The server still requires the confirmation with the quoted maximum.
 export const PurchasePreference = z.strictObject({
   quiet: z.boolean(),
   limitCents: z.int().min(0).max(1000),
 })
 export type PurchasePreference = z.infer<typeof PurchasePreference>
+
+// Only the app's direct starts carry the total of the original selection.
+// Each part still needs its own confirmed quote and unchanged price.
+export const quietPurchaseHeader = 'X-Crawl-Quiet-Cents'
+export const QuietPurchaseCents = z
+  .string()
+  .regex(/^(?:0|[1-9]\d{0,15})$/)
+  .transform(Number)
+  .pipe(Cents)
 
 // Only the signed-in person is addressed. No user ID or session token is accepted or returned.
 export const AccountState = z.strictObject({
@@ -46,7 +55,11 @@ export const AccountChange = z.discriminatedUnion('action', [
     appearance: Appearance.nullable(),
     expected: z.uuid().nullable(),
   }),
-  z.strictObject({ action: z.literal('purchases'), purchases: PurchasePreference }),
+  z.strictObject({
+    action: z.literal('purchases'),
+    purchases: PurchasePreference,
+    expected: PurchasePreference.optional(),
+  }),
   z.strictObject({
     action: z.literal('password'),
     current: Credentials.shape.password,

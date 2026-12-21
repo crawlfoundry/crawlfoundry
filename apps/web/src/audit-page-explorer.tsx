@@ -354,6 +354,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       title: t('auCanonical'),
       display: (row) => (row.facts?.technical ? t(`auCanonical_${row.facts.technical.canonical}`) : '–'),
     },
+    // The accessible name starts with the visible count, then says what it counts.
     incoming: {
       id: 'incoming',
       title: t('axIn'),
@@ -363,7 +364,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       display: (row) => (
         <Button
           variant="link"
-          aria-label={t('incoming') + ' · ' + row.path}
+          aria-label={number(row.incoming) + ' ' + t('incoming') + ' · ' + row.path}
           onClick={() =>
             openSite(site, '/audit', {
               ansicht: 'links',
@@ -385,7 +386,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       display: (row) => (
         <Button
           variant="link"
-          aria-label={t('outgoing') + ' · ' + row.path}
+          aria-label={number(row.outgoing) + ' ' + t('outgoing') + ' · ' + row.path}
           onClick={() =>
             openSite(site, '/audit', {
               ansicht: 'links',

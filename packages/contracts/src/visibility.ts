@@ -63,24 +63,48 @@ const cents = z.int().nonnegative().max(1000000)
 const priceVersion = z.int().positive()
 const profile = z.string().regex(/^[0-9a-f]{64}$/)
 const intervalDays = z.union([z.literal(1), z.literal(7)])
+const promptRevision = { prompt: DocumentId, version: Revision }
+const providers = z.array(VisibilityProvider).min(1).max(8)
+const batch = {
+  prompts: z.array(z.strictObject(promptRevision)).min(1).max(promptLimit),
+  providers,
+}
+const schedule = {
+  previous: z.uuid().nullable(),
+  days: intervalDays,
+  runs: z.int().min(1).max(30),
+}
+const target = { ...promptRevision, provider: VisibilityProvider }
+export const VisibilityTarget = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('run'), ...target }),
+  z.strictObject({ action: z.literal('schedule'), ...target, ...schedule }),
+  z.strictObject({ action: z.literal('run-batch'), ...batch }),
+])
+export type VisibilityTarget = z.infer<typeof VisibilityTarget>
+export const VisibilityApproval = z.strictObject({
+  request: z.uuid(),
+  expiresAt: z.int().positive(),
+  externalMaximumCents: cents,
+  signature: profile,
+})
+export type VisibilityApproval = z.infer<typeof VisibilityApproval>
 const confirmation = {
-  prompt: DocumentId,
-  version: Revision,
+  ...promptRevision,
   provider: VisibilityProvider.optional(),
   profile,
   maximumCents: cents,
   priceVersion: priceVersion.nullable().optional(),
+  approval: VisibilityApproval.optional(),
   confirmed: z.literal(true),
 }
 export const VisibilityAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), prompt: DocumentId }),
+  z.strictObject({ action: z.literal('quote'), target: VisibilityTarget }),
   z.strictObject({ action: z.literal('run'), ...confirmation, request: z.uuid() }),
   z.strictObject({
     action: z.literal('schedule'),
     ...confirmation,
-    previous: z.uuid().nullable(),
-    days: intervalDays,
-    runs: z.int().min(1).max(30),
+    ...schedule,
   }),
   z.strictObject({
     action: z.literal('pause'),
@@ -97,34 +121,36 @@ export const VisibilityAction = z.discriminatedUnion('action', [
   }),
   z.strictObject({
     action: z.literal('run-batch'),
-    prompts: z
-      .array(z.strictObject({ prompt: DocumentId, version: Revision }))
-      .min(1)
-      .max(promptLimit),
-    providers: z.array(VisibilityProvider).min(1).max(8),
+    ...batch,
+    approval: VisibilityApproval.optional(),
     profiles: z.array(profile).min(1).max(8),
     maximumCents: cents,
     priceVersion: priceVersion.nullable().optional(),
     confirmed: z.literal(true),
     request: z.uuid(),
   }),
-  z.strictObject({ action: z.literal('explorer-status') }),
+  z.strictObject({
+    action: z.literal('explorer-status'),
+    page: z.int().min(1).max(5000).optional(),
+    search: shortText(200).optional(),
+  }),
   z.strictObject({
     action: z.literal('explorer-quote'),
     text: Prompt.shape.text,
     brand: Prompt.shape.brand,
     market: Prompt.shape.market,
     language: Prompt.shape.language,
-    providers: z.array(VisibilityProvider).min(1).max(8),
+    providers,
   }),
   z.strictObject({
     action: z.literal('explorer-run'),
+    approval: VisibilityApproval.optional(),
     request: z.uuid(),
     text: Prompt.shape.text,
     brand: Prompt.shape.brand,
     market: Prompt.shape.market,
     language: Prompt.shape.language,
-    providers: z.array(VisibilityProvider).min(1).max(8),
+    providers,
     profiles: z.array(profile).min(1).max(8),
     maximumCents: cents,
     priceVersion: priceVersion.nullable().optional(),
@@ -159,6 +185,7 @@ export const VisibilityOffer = z
     // operator's limit instead.
     payer: z.literal('operator').optional(),
     externalMaximumCents: cents.optional(),
+    validUntil: z.int().positive().optional(),
   })
   .refine((o) =>
     o.paid
@@ -214,25 +241,12 @@ export const VisibilityRunEntry = z.strictObject({
 })
 export type VisibilityRunEntry = z.infer<typeof VisibilityRunEntry>
 
-export const ExplorationQuoteLine = z.strictObject({
-  provider: VisibilityProvider,
-  label: shortText(80),
-  model: Answer.shape.model,
-  profile,
-  webSearch: z.boolean(),
-  paid: z.boolean(),
-  estimatedUsd: DecimalAmount.nullable(),
-  maximumUsd: DecimalAmount.nullable(),
-  maximumCents: cents,
-  unitFeeUsd: DecimalAmount.nullable(),
-})
+export const ExplorationQuoteLine = VisibilityOffer
 export type ExplorationQuoteLine = z.infer<typeof ExplorationQuoteLine>
 
-export const ExplorationQuote = z.strictObject({
-  text: Prompt.shape.text,
-  brand: Prompt.shape.brand,
-  market: Prompt.shape.market,
-  language: Prompt.shape.language,
+export const VisibilityQuote = z.strictObject({
+  approval: VisibilityApproval,
+  quantity: z.int().positive().max(promptLimit),
   lines: z.array(ExplorationQuoteLine).min(1).max(8),
   totalMaximumCents: cents,
   totalEstimatedUsd: DecimalAmount.nullable(),
@@ -243,6 +257,13 @@ export const ExplorationQuote = z.strictObject({
   dailyRemainingCents: cents.nullable(),
   affordable: z.boolean(),
 })
+export type VisibilityQuote = z.infer<typeof VisibilityQuote>
+export const ExplorationQuote = VisibilityQuote.extend({
+  text: Prompt.shape.text,
+  brand: Prompt.shape.brand,
+  market: Prompt.shape.market,
+  language: Prompt.shape.language,
+})
 export type ExplorationQuote = z.infer<typeof ExplorationQuote>
 
 export const ExplorationProviderResult = z.strictObject({
@@ -250,6 +271,7 @@ export const ExplorationProviderResult = z.strictObject({
   label: shortText(80),
   model: Answer.shape.model,
   state: z.enum(['completed', 'failed', 'unavailable', 'invalid', 'unresolved']),
+  refusal: z.enum(['limit', 'access', 'request', 'searchFailure']).optional(),
   response: Answer.shape.response.nullable(),
   citations: Answer.shape.citations,
   sources: Answer.shape.sources,
@@ -310,8 +332,10 @@ export const VisibilityState = z.strictObject({
   plan: VisibilityPlan.nullable(),
   plans: z.array(VisibilityPlan).max(8),
   runs: z.array(VisibilityRunEntry).max(20),
+  quote: VisibilityQuote.optional(),
   explorationQuote: ExplorationQuote.nullable().optional(),
   exploration: Exploration.nullable().optional(),
+  explorationTotal: z.int().nonnegative().optional(),
   explorations: z.array(Exploration).max(20).optional(),
 })
 export type VisibilityState = z.infer<typeof VisibilityState>

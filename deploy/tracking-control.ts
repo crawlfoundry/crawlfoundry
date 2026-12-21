@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { checkProviderFiles, compose, configure, rendererRuntime, type Installation } from './config.ts'
 import { checkTrackingContainer, execute, release, trackingImage } from './docker.ts'
-import { atomicFile } from './files.ts'
 import {
   type Tracking,
   type TrackingIdentity,
@@ -12,7 +11,7 @@ import {
   checkTrackingSql,
   clusterSql,
   migrationSql,
-  trackingKeys,
+  publishTrackingKeys,
   trackingSecret,
 } from './tracking.ts'
 
@@ -230,9 +229,7 @@ export function setTracking(i: Installation, remove: boolean, offline: boolean) 
   if (!i.tracking) save(i, profile)
   prepareTrackingDatabase(i, profile)
   migrate(i, image)
-  const keys = trackingKeys(profile.id, i.origin, i.epoch)
-  for (const name of ['umami', 'tracking'] as const)
-    atomicFile(credential(i, name), JSON.stringify(keys[name]) + '\n', 0o444)
+  const keys = publishTrackingKeys(i, profile)
   sql(i, 'cf_umami', accountsSql(profile.id, keys))
   const next = save(i, active)
   startTracking(next, () => disable(next, active, running))

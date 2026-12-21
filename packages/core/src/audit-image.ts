@@ -48,7 +48,12 @@ export function imagePreviewGuard(now = Date.now) {
     const entry = windows.get(workspaceId) ?? { until: time + 60_000, used: 0, active: 0 }
     if (entry.until <= time) Object.assign(entry, { until: time + 60_000, used: 0 })
     if (entry.used >= imagePreviewLimit.perMinute || entry.active >= imagePreviewLimit.parallel)
-      throw new Fault('limit_reached')
+      throw new Fault('rate_limited', {
+        retryAfter:
+          entry.used >= imagePreviewLimit.perMinute
+            ? Math.max(1, Math.ceil((entry.until - time) / 1000))
+            : 1,
+      })
     entry.used++
     entry.active++
     windows.set(workspaceId, entry)

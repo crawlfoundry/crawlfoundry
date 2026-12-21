@@ -10,7 +10,6 @@ import { SourceState } from '@crawlfoundry/contracts/sources'
 import { Comparison, Library } from '@crawlfoundry/contracts/keywords'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { reportParts, reportPeriod, reportSections } from '../../apps/web/src/reports-data.ts'
-import { examples, exampleReport } from '../../apps/web/src/reports-examples.ts'
 import { measuredPeriod, dayCoverage } from '../../apps/web/src/reports-period.ts'
 import {
   TrafficReport,
@@ -502,21 +501,6 @@ await test('only full traffic snapshots can carry web vitals, never individual p
   assert.doesNotMatch(JSON.stringify(excerpt), /private-|undefined|null|NaN|alpenrad/)
 })
 
-await test('Alpenrad examples have valid self-contained measurements in both languages', () => {
-  assert.equal(examples.length, 7)
-  const ids = new Set(examples.map((row) => row.id))
-  assert.equal(ids.size, examples.length)
-  for (const language of ['de', 'en'] as const) {
-    for (const entry of examples) {
-      const report = Report.parse(exampleReport(entry, language))
-      assert.equal(report.language, language)
-      assert.ok(report.sections.every((s) => s.source.includes('alpenrad.de')))
-      assert.ok(report.sections.every((s) => s.metrics?.length))
-      assert.doesNotMatch(JSON.stringify(report), /garden\.example|private-|undefined|NaN/)
-    }
-  }
-})
-
 await test('completed work freezes only comparable evidence and decisions in the selected UTC window', () => {
   const snapshot = {
     domain,
@@ -897,5 +881,4 @@ await test('standard report sections carry fixed part types while legacy and man
       'visibility',
     ],
   )
-  assert.ok(exampleReport(examples[0], 'de').sections.every((section) => section.part !== undefined))
 })

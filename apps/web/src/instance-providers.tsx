@@ -129,8 +129,8 @@ function payload(kind: ProviderKind, version: number, d: Draft) {
   return ProviderSettingsInput.safeParse({ kind, version, settings, ...secret })
 }
 
-export function InstanceProviders() {
-  const { t, locale, data } = useSessionPage()
+function useProviderSettings() {
+  const { data } = useSessionPage()
   const session = data.identity.session
   const headers = { 'X-Crawl-Session': session }
   const queryKey = ['operator-providers', session]
@@ -140,14 +140,43 @@ export function InstanceProviders() {
     queryFn: ({ signal }) => read(providers.$get({}, { init: { signal }, headers }), ProviderSettings),
     retry: false,
   })
+  return {
+    settings,
+    headers,
+    stored: (next: ProviderSettings) => queries.setQueryData(queryKey, next),
+    reload: () => settings.refetch().then(() => undefined),
+  }
+}
+
+// One provider set up in place, such as from a fetch that needs it.
+export function ProviderSetUp({ kind, close }: { kind: ProviderKind; close: () => void }) {
+  const { settings, headers, stored, reload } = useProviderSettings()
+  if (!settings.data || (kind === 'dataforseo' && settings.data.directMarket === false)) return null
+  return (
+    <ProviderDialog
+      kind={kind}
+      item={settings.data.items.find((item) => item.kind === kind)}
+      headers={headers}
+      close={close}
+      stored={stored}
+      reload={reload}
+    />
+  )
+}
+
+export function InstanceProviders() {
+  const { t, locale } = useSessionPage()
+  const { settings, headers, stored, reload } = useProviderSettings()
   const [open, setOpen] = useState<ProviderKind>()
   if (settings.isLoading) return <Loading label={t('loading')} />
   if (!settings.data) return null
   const current = settings.data
-  const rows: Row[] = kinds.map((kind) => ({
-    kind,
-    item: current.items.find((item) => item.kind === kind),
-  }))
+  const rows: Row[] = kinds
+    .filter((kind) => kind !== 'dataforseo' || current.directMarket !== false)
+    .map((kind) => ({
+      kind,
+      item: current.items.find((item) => item.kind === kind),
+    }))
   const limitOf = (item: ProviderSetting, key: string) =>
     typeof item.settings[key] === 'number' ? item.settings[key] : 0
   return (
@@ -234,15 +263,15 @@ export function InstanceProviders() {
           },
         ]}
       />
-      {open && (
+      {open && (open !== 'dataforseo' || current.directMarket !== false) && (
         <ProviderDialog
           key={open}
           kind={open}
           item={current.items.find((item) => item.kind === open)}
           headers={headers}
           close={() => setOpen(undefined)}
-          stored={(next) => queries.setQueryData(queryKey, next)}
-          reload={() => settings.refetch().then(() => undefined)}
+          stored={stored}
+          reload={reload}
         />
       )}
     </Panel>
@@ -252,7 +281,7 @@ export function InstanceProviders() {
 function ProviderDialog({
   kind,
   item,
-  headers,
+  headers: sessionHeaders,
   close,
   stored,
   reload,
@@ -265,6 +294,7 @@ function ProviderDialog({
   reload: () => Promise<void>
 }) {
   const { t } = useSessionPage()
+  const headers = { ...sessionHeaders, 'X-Crawl-Provider': kind }
   const [draft, setDraft] = useState<Draft>(() => initial(kind, item))
   const [dirty, setDirty] = useState(!item)
   const [busy, setBusy] = useState(false)

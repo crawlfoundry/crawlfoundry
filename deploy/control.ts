@@ -4,10 +4,21 @@ import { availableParallelism, totalmem } from 'node:os'
 import { z } from 'zod'
 import { backupHealth } from '@crawlfoundry/contracts/session'
 import { withoutService, serviceState } from './optional-services.ts'
+import { requireConnectIdle } from './connect.ts'
+import { stopAgent } from './agent.ts'
+import { repositoryStatus, requireRepositoryIdle } from './sandbox/prepare.ts'
 import { checkIsolation } from './preview.ts'
-import { checkProviderFiles, compose, configure, rendererRuntime, type Installation } from './config.ts'
+import {
+  checkProviderFiles,
+  compose,
+  configure,
+  connectSide,
+  serviceMode,
+  rendererRuntime,
+  type Installation,
+} from './config.ts'
 import { rendererFiles, checkRendererImage, removeRenderer } from './renderer.ts'
-import { execute, release } from './docker.ts'
+import { execute, localTag, release, runningImage } from './docker.ts'
 import { checkTracking, verifyTracking } from './tracking-control.ts'
 import {
   prepareAutocomplete,
@@ -42,6 +53,11 @@ export function firstDatabase(i: Installation) {
         "';",
     )
   }
+  // pg_restore replays object grants by role name. Restore no password or login.
+  if (i.agentKeyMode)
+    sql.push(
+      'CREATE ROLE cf_agent NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;',
+    )
   sql.push(
     'ALTER ROLE cf_auth SET search_path=auth,pg_catalog;',
     'ALTER DATABASE crawl OWNER TO cf_migrate;',
@@ -70,6 +86,23 @@ export function firstDatabase(i: Installation) {
     sql.join('\n') + '\n',
   )
 }
+
+// A killed Docker client can leave an operator between create and start.
+// The installation lock excludes other callers. Never remove by name, force a
+// running command to stop, or reuse a container from a different installation.
+function operatorSlot(i: Installation) {
+  const name = i.id + '-operator'
+  const label = 'io.crawlfoundry.operator-epoch'
+  const format = `{{.Id}} {{.State.Status}} {{.HostConfig.AutoRemove}} {{.HostConfig.NetworkMode}} {{index .Config.Labels "${label}"}}`
+  const current = execute(['container', 'inspect', '--format', format, name], { optional: true })
+  if (current) {
+    const id = current.split(' ')[0]!
+    if (!/^[0-9a-f]{64}$/.test(id) || current !== id + ' created true ' + i.id + '_state ' + i.epoch)
+      throw new Error('Operator slot is occupied. Check the installation before resuming.')
+    execute(['container', 'rm', id])
+  }
+  return ['--name', name, '--label', label + '=' + i.epoch]
+}
 export function control(i: Installation, cmd: Record<string, unknown>) {
   const mount =
     'type=bind,source=' + join(i.home, 'secrets', 'migrate') + ',target=/run/secrets/migrate,readonly'
@@ -77,6 +110,7 @@ export function control(i: Installation, cmd: Record<string, unknown>) {
     [
       'run',
       '--rm',
+      ...operatorSlot(i),
       '--pull',
       'never',
       '-i',
@@ -99,6 +133,8 @@ export function control(i: Installation, cmd: Record<string, unknown>) {
       'CF_DB_HOST=postgres',
       '-e',
       'CF_EPOCH=' + i.epoch,
+      '-e',
+      'CF_SERVICE_MODE=' + serviceMode(i),
       i.images.CF_APP_IMAGE,
       'src/operator.mjs',
     ],
@@ -124,6 +160,10 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
       if (service === 'umami') verifyTracking(i)
     } catch {
       if (mode !== 'existing') compose(i, ['stop', '--timeout', '45', service])
+      if (service === 'market' && i.providers?.connect)
+        throw new Error(
+          'Connect requires a healthy local market worker. Check the profile and retry start.',
+        )
       unavailable.push(service)
       runtime = { ...runtime, ...withoutService(runtime, service) }
     }
@@ -197,8 +237,29 @@ export function stopPreview(i: Installation) {
   }
 }
 export function down(i: Installation) {
+  stopAgent(i)
   compose(i, ['stop', '--timeout', '45'])
 }
+export function setMapProfile(i: Installation, mapProfile: NonNullable<Installation['mapProfile']>) {
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure maps')
+  checkProviderFiles(i)
+  const { home, ...previous } = i
+  const next = { ...i, mapProfile }
+  checkProviderFiles(next, true)
+  const running = !!compose(i, ['ps', '-q', '--status', 'running', 'app'])
+  const restart = ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'app']
+  try {
+    configure(home, { ...previous, mapProfile })
+    checkProviderFiles(next)
+    compose(next, ['config', '--quiet'])
+    if (running) compose(next, restart)
+  } catch (error) {
+    configure(home, previous)
+    if (running) compose(i, restart)
+    throw error
+  }
+}
+
 export function setRenderer(i: Installation, renderer?: string) {
   if (!renderer && !i.renderer) return
   if (i.version !== release.version) throw new Error('Use the matching installer to configure rendering')
@@ -230,8 +291,13 @@ export function setRenderer(i: Installation, renderer?: string) {
   if (running.includes('app')) startWithProfiles(runtime, 'existing')
   if (renderer && !runtime.renderer) throw new Error(rendererUnavailable)
 }
-export function setProviders(i: Installation, input: ProviderSettings | undefined) {
+export function setProviders(i: Installation, input: ProviderSettings | undefined, confirmed = false) {
   if (!input && !i.providers) return
+  const side = connectSide(i)
+  if (!side && input?.connect && !confirmed)
+    throw new Error('Review the permanent Connect side and repeat with --confirm')
+  if (side && (input?.external || (input?.connect && input.connect.side !== side)))
+    throw new Error('The Connect side is fixed for this installation')
   replaceProviders(i, () => (input ? prepareProviders(i, input) : undefined))
 }
 
@@ -241,27 +307,42 @@ export function setAutocomplete(i: Installation, enabled: boolean) {
 
 function replaceProviders(i: Installation, prepare: () => ProviderSet | undefined) {
   if (i.version !== release.version) throw new Error('Use the matching installer to configure providers')
-  checkProviderFiles(i)
+  checkProviderFiles(i, 'replace')
   const { home, providers: previous, ...base } = i
   const running = !!compose(i, ['ps', '-q', '--status', 'running', 'app'])
   const selected = prepare()
   if (selected === previous) return
-  const config = selected ? { ...base, providers: selected } : base
+  const side = connectSide(i)
+  const binding = !side && !!selected?.connect
+  const config = { ...base, providers: selected, disconnected: selected?.connect ? undefined : side }
   const next = { home, ...config }
   try {
     checkProviderFiles(next, true)
     // Avoid downtime when orders are open, then recheck with admission closed.
     const ensureSettled = () => {
-      if (!marketService(previous)) return
-      const { marketPending, keywordPending } = control(i, { action: 'status' })
-      if (marketPending || keywordPending)
+      const connect = previous?.connect || selected?.connect
+      if (!marketService(previous) && !connect) return
+      const status = control(i, { action: 'status' })
+      if (status.marketPending || status.keywordPending)
         throw new Error('Resolve open market and keyword orders before changing providers')
+      if (connect) requireConnectIdle(status, previous?.connect, selected?.connect)
     }
     ensureSettled()
+    if (
+      binding &&
+      i.agentKeyMode &&
+      compose(i, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent'])
+    )
+      throw new Error('Stop the agent before enabling Connect')
     const services = providerServices(previous)
     compose(i, ['stop', '--timeout', '45', 'app', ...services])
     try {
       ensureSettled()
+      if (
+        binding &&
+        control(i, { action: 'bind-connect', mode: serviceMode(next), confirmed: true }).ok !== true
+      )
+        throw new Error('Connect binding failed')
     } catch (error) {
       if (running) startWithProfiles(rendererRuntime(i))
       throw error
@@ -276,7 +357,10 @@ function replaceProviders(i: Installation, prepare: () => ProviderSet | undefine
   checkProviderFiles(next)
   compose(next, ['config', '--quiet'])
   if (running) {
-    if (startWithProfiles(rendererRuntime(next), 'restart').length)
+    const runtime = rendererRuntime(next)
+    if (binding)
+      compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'worker', 'mail'])
+    if (startWithProfiles(runtime, 'restart').length)
       throw new Error(
         'Settings saved. Optional services failed to start. Check status and run start to retry.',
       )
@@ -295,6 +379,40 @@ export function capacity(i: Installation) {
     browserMiB: 256,
   }
 }
+// A signed installation record alone does not establish what is running.
+export function automaticUpdateReady(i: Installation) {
+  try {
+    requireRepositoryIdle(i)
+  } catch {
+    return false
+  }
+  const images = i.images
+  const expected: Record<string, string | undefined> = {
+    app: images.CF_APP_IMAGE,
+    worker: images.CF_WORKER_IMAGE,
+    mail: images.CF_WORKER_IMAGE,
+    postgres: images.CF_POSTGRES_IMAGE,
+    browser: images.CF_BROWSER_IMAGE,
+    valkey: images.CF_VALKEY_IMAGE,
+  }
+  if (i.mode === 'caddy') expected.proxy = images.CF_CADDY_IMAGE
+  if (i.preview) {
+    expected['preview-site'] = images.CF_BROWSER_IMAGE
+    expected['preview-dns'] = images.CF_BROWSER_IMAGE
+  }
+  if (i.renderer) expected.renderer = i.renderer
+  if (i.tracking?.state === 'preparing') return false
+  if (i.tracking?.state === 'enabled') expected.umami = localTag('umami')
+  for (const name of providerServices(i.providers)) expected[name] = images.CF_WORKER_IMAGE
+  // The agent needs manual approval to restart. Do not silently stop it.
+  if (i.agentKeyMode && compose(i, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent']))
+    return false
+  return (
+    Object.entries(expected).every(
+      ([name, ref]) => !!ref && runningImage(compose(i, ['ps', '-q', '--status', 'running', name]), ref),
+    ) && diagnose(i).healthy
+  )
+}
 export function diagnose(i: Installation) {
   const names =
     i.mode === 'caddy'
@@ -304,7 +422,13 @@ export function diagnose(i: Installation) {
   if (i.tracking?.state === 'enabled') names.push('umami')
   if (i.renderer) names.push('renderer')
   names.push(...providerServices(i.providers))
-  const output = compose(i, ['ps', '-a', '--format', 'json'])
+  const output = compose(i, [
+    ...(i.agentKeyMode ? ['--profile', 'agent'] : []),
+    'ps',
+    '-a',
+    '--format',
+    'json',
+  ])
   const entries = z
     .array(z.object({ Service: z.string(), State: z.string(), Health: z.string().optional() }))
     .parse(
@@ -322,6 +446,11 @@ export function diagnose(i: Installation) {
     }),
   )
   const results: Record<string, unknown> = { ...capacity(i), services }
+  if (i.agentKeyMode)
+    results.agent = {
+      keyMode: i.agentKeyMode,
+      state: serviceState(entries.find((x) => x.Service === 'agent')),
+    }
   let rendererHealthy = true
   if (i.renderer) {
     rendererHealthy = services.renderer === 'healthy' && !!rendererRuntime(i).renderer
@@ -340,6 +469,11 @@ export function diagnose(i: Installation) {
     ([name, s]) =>
       ['suggestions', 'market', 'renderer'].includes(name) || s === 'healthy' || s === 'running',
   )
+  const repository = repositoryStatus(i)
+  if (repository) {
+    results.repository = repository
+    if (!repository.hostReady || !repository.servicesReady) healthy = false
+  }
   if (i.tracking) {
     const { state, version } = i.tracking
     results.tracking = { state, version }

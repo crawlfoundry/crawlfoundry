@@ -1,0 +1,374 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { AgentId, AgentsView, type StoredBrief, type WorkBrief } from '@crawlfoundry/contracts/agents'
+import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
+import type { z } from 'zod'
+import { agents } from '@crawlfoundry/database'
+import { agentRows, nextStartAt } from '../../packages/core/src/agents.ts'
+import { impactView, searchImpact } from '../../packages/core/src/agent-impact.ts'
+import { briefSummary, lane, requester } from '../../packages/core/src/tasks.ts'
+import { knowledge, readerTools } from '../../apps/server/src/reader-tools.ts'
+import { writerTools } from '../../apps/server/src/writer-tools.ts'
+
+const day = 86_400_000
+const now = Date.UTC(2026, 11, 19, 10)
+const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
+
+function report(days: number, clicks: (i: number) => number): GoogleReport {
+  const end = Date.UTC(2026, 11, 16)
+  const rows = Array.from({ length: days }, (_, i) => ({
+    date: iso(end - (days - 1 - i) * day),
+    clicks: clicks(i),
+    impressions: 1000,
+    position: 10,
+  }))
+  const current = rows.slice(-30)
+  const previous = rows.slice(0, -30)
+  const series = (list: typeof rows) => ({
+    period: { from: list[0]?.date ?? iso(end), to: list.at(-1)?.date ?? iso(end) },
+    values: { clicks: 0, impressions: 0, position: null },
+    days: list,
+  })
+  return {
+    kind: 'search',
+    current: {
+      ...series(current),
+      period: { from: current[0]?.date ?? '', to: iso(end + 2 * day) },
+      availableTo: iso(end),
+    },
+    previous: previous.length ? series(previous) : null,
+    groups: {},
+    partial: false,
+  }
+}
+
+await test('search tiles compare the last 28 delivered days with the 28 before', () => {
+  // Days 0..27 of 60 are old (10 clicks), the last 28 are new (20 clicks).
+  const { period, search } = searchImpact(
+    report(60, (i) => (i >= 32 ? 20 : 10)),
+    now,
+  )
+  assert.deepEqual(period, { from: '2026-11-19', to: '2026-12-16' })
+  assert.ok(search)
+  assert.equal(search.clicks.current, 28 * 20)
+  assert.equal(search.clicks.previous, 28 * 10)
+  // Click rate is a share, the page shows the change in percentage points.
+  assert.equal(search.ctr.current, 0.02)
+  assert.equal(search.ctr.previous, 0.01)
+  assert.equal(search.position.current, 10)
+  assert.equal(search.clicks.series.length, 28)
+  assert.deepEqual(search.clicks.series[0], { day: '2026-11-19', current: 20, previous: 10 })
+  assert.equal(searchImpact(null, now).search, null)
+})
+
+await test('impact preserves measured zeroes and gaps without comparing incomplete 28-day sums', () => {
+  const data = report(60, () => 10)
+  const last = data.current.days.at(-1)
+  assert.ok(last && data.previous)
+  Object.assign(last, { clicks: 0, impressions: 0, position: null })
+  const full = searchImpact(data, now).search
+  assert.equal(full?.clicks.current, 270)
+  assert.equal(full?.clicks.series.at(-1)?.current, 0)
+  assert.equal(full?.position.current, 10)
+  assert.equal(full?.ctr.series.at(-1)?.current, null)
+
+  // Two observations for one date cannot replace a missing day.
+  data.current.days.push(last)
+  const duplicate = searchImpact(data, now).search
+  assert.equal(duplicate?.clicks.current, null)
+  assert.equal(duplicate?.clicks.series.at(-1)?.current, null)
+  assert.equal(duplicate?.clicks.previous, 280)
+  data.current.days.pop()
+
+  data.previous.availableTo = '2026-11-15'
+  const gap = searchImpact(data, now).search
+  assert.equal(gap?.clicks.current, 270)
+  assert.equal(gap?.clicks.previous, null)
+  assert.equal(gap?.clicks.series.at(-3)?.previous, null)
+  assert.equal(gap?.clicks.series.at(-4)?.previous, 10)
+  data.previous.availableTo = data.previous.period.to
+  data.unavailable = ['previous']
+  assert.equal(searchImpact(data, now).search?.clicks.previous, null)
+  data.unavailable = ['query']
+  assert.equal(searchImpact(data, now).search?.clicks.previous, 280)
+  data.limited = ['date']
+  assert.equal(searchImpact(data, now).search?.clicks.current, null)
+})
+
+await test('an exact direct search total remains available when the daily breakdown is incomplete', () => {
+  const data = report(28, () => 2)
+  data.partial = true
+  data.totals = 'direct'
+  data.current.values = { clicks: 56, impressions: 28000, position: 10 }
+  data.current.days = data.current.days.slice(-1)
+  const { search } = searchImpact(data, now)
+  assert.equal(search?.clicks.current, 56)
+  assert.equal(search?.clicks.previous, null)
+  assert.equal(search?.clicks.series.at(-1)?.current, 2)
+  assert.equal(search?.clicks.series.at(-2)?.current, null)
+  data.previous = {
+    period: { from: '2026-10-22', to: '2026-11-18' },
+    days: [],
+    values: { clicks: 70, impressions: 28000, position: 11 },
+  }
+  data.unavailable = ['date']
+  assert.equal(searchImpact(data, now).search?.clicks.previous, 70)
+  data.unavailable = ['previous']
+  assert.equal(searchImpact(data, now).search?.clicks.previous, null)
+  data.current.availableFrom = '2026-11-20'
+  assert.equal(searchImpact(data, now).search?.clicks.current, null)
+})
+
+const site = WorkspaceId.parse(randomUUID())
+const maker = AgentId.parse(randomUUID())
+const metrics = (clicks: number) => ({ clicks, impressions: 1000, ctr: clicks / 1000, position: 8 })
+function measured(
+  state: 'measuring' | 'done',
+  dueAt: number,
+  before: number,
+  after: number | null,
+  charged: number | null,
+) {
+  return {
+    packageId: PackageId.parse(randomUUID()),
+    liveAt: dueAt - 28 * day,
+    dueAt,
+    pages: ['https://garten.example/beete'],
+    state,
+    before: metrics(before),
+    after: after === null ? null : metrics(after),
+    terms: after === null ? null : [{ term: 'beete planen', position: 8, clicks: after, pageOne: true }],
+    agentId: maker,
+    chargedCents: charged,
+  } satisfies z.input<typeof agents.ImpactRecord>
+}
+
+await test('impact by agent counts only finished 28-day windows', () => {
+  const records = [
+    measured('done', Date.UTC(2026, 11, 10), 100, 120, 30),
+    measured('done', Date.UTC(2026, 10, 10), 50, 40, 20),
+    // Still measuring this month: counted as live, never per agent.
+    measured('measuring', Date.UTC(2026, 11, 30), 10, null, 10),
+  ]
+  const view = impactView(site, records, null, now)
+  assert.deepEqual(view.fixes, { live: 3, measuring: 1 })
+  assert.deepEqual(view.byAgent, [
+    { agentId: maker, live: 1, previousLive: 1, clicksChange: 20, cents: 30 },
+  ])
+  assert.equal(view.costPerFixCents, 20)
+  assert.deepEqual(
+    view.terms.map((t) => t.clicks),
+    [120, 40],
+  )
+  assert.equal(view.months.length, 6)
+  assert.equal(view.search, null)
+})
+
+await test('the customer role sees no costs in the impact', () => {
+  const records = [measured('done', Date.UTC(2026, 11, 10), 100, 120, null)]
+  const view = impactView(site, records, null, now)
+  assert.equal(view.costPerFixCents, null)
+  assert.equal(view.byAgent[0]?.cents, null)
+})
+
+await test('the task page sees a summary of the brief, never the brief', () => {
+  const body = {
+    goal: 'Shorten the title',
+    origin: { kind: 'site_audit', at: now },
+    assignee: maker,
+    assignment: null,
+    evidence: [{ source: 'audit', ref: 'secret-ref', label: 'Raw evidence label' }],
+    rationale: 'Cut off in results',
+    affected: [{ group: 'Pages', items: [{ target: 'https://garten.example/beete' }] }],
+    knowledge: [{ topic: 'titles', ruleId: 'TTL-001' }, { topic: 'titles' }],
+    constraints: ['Hidden constraint'],
+    acceptance: ['Below 60 characters'],
+    approval: { start: true, publish: true },
+    budgetCapCents: 400,
+    verify: { method: 'next_crawl' },
+    userInstructions: [],
+    dismissals: [],
+    wakes: [],
+  } satisfies WorkBrief
+  const stored = {
+    packageId: PackageId.parse(randomUUID()),
+    version: 3,
+    reason: 'assigned',
+    actor: 'agent:' + maker,
+    agentId: maker,
+    requester: 'system',
+    createdAt: now,
+    body,
+  } satisfies StoredBrief
+  const summary = briefSummary(stored)
+  assert.deepEqual(Object.keys(summary ?? {}).sort(), [
+    'acceptance',
+    'affected',
+    'goal',
+    'knowledge',
+    'rationale',
+    'userInstructions',
+    'verify',
+  ])
+  assert.deepEqual(summary?.knowledge, ['titles'])
+  const text = JSON.stringify(summary)
+  for (const hidden of [
+    'secret-ref',
+    'Raw evidence label',
+    'Hidden constraint',
+    'budgetCapCents',
+    'approval',
+  ])
+    assert.ok(!text.includes(hidden), hidden)
+  assert.equal(briefSummary(null), null)
+})
+
+await test('lanes and requesters of agent work', () => {
+  const base = {
+    decided: false,
+    proposal: null,
+    waitingForUser: false,
+    wake: false,
+    running: false,
+    plannedAt: null,
+  }
+  assert.equal(lane(base), 'review')
+  assert.equal(lane({ ...base, plannedAt: now }), 'planned')
+  assert.equal(lane({ ...base, plannedAt: now, wake: true }), 'working')
+  assert.equal(lane({ ...base, running: true, proposal: 'ready' }), 'review')
+  assert.equal(lane({ ...base, waitingForUser: true, running: true }), 'review')
+  assert.equal(lane({ ...base, proposal: 'approved' }), 'done')
+  assert.equal(lane({ ...base, decided: true, wake: true }), 'done')
+  const team = [{ agentId: maker, type: 'content_maker' as const }]
+  assert.deepEqual(requester('agent:' + maker, team, null), {
+    kind: 'agent',
+    agentId: maker,
+    type: 'content_maker',
+  })
+  assert.deepEqual(requester('source:search_console', team, null), {
+    kind: 'source',
+    source: 'search_console',
+  })
+  assert.deepEqual(requester('user:me', team, 'me'), { kind: 'user', mine: true })
+  assert.deepEqual(requester('user:you', team, 'me'), { kind: 'user', mine: false })
+  assert.deepEqual(requester('system', team, 'me'), { kind: 'source', source: 'agent' })
+})
+
+await test('the next start follows the worker plan in the organization time zone', () => {
+  const daily = { pace: 'daily', state: 'active' } as const
+  // Thursday 07:30 in Berlin. Wednesday's slot ran, the next one is today 08:00.
+  const thursday = Date.UTC(2026, 11, 17, 6, 30)
+  assert.equal(
+    nextStartAt(daily, Date.UTC(2026, 11, 16, 7), thursday, 'Europe/Berlin'),
+    Date.UTC(2026, 11, 17, 7),
+  )
+  // 08:00 in New York is 13:00 UTC.
+  assert.equal(
+    nextStartAt(daily, Date.UTC(2026, 11, 16, 13), thursday, 'America/New_York'),
+    Date.UTC(2026, 11, 17, 13),
+  )
+  // A slot without a run starts on the worker's next tick.
+  assert.equal(nextStartAt(daily, null, thursday, 'Europe/Berlin'), thursday)
+  assert.equal(
+    nextStartAt(
+      { pace: 'twice_daily', state: 'active' },
+      Date.UTC(2026, 11, 17, 7),
+      Date.UTC(2026, 11, 17, 10),
+      'Europe/Berlin',
+    ),
+    Date.UTC(2026, 11, 17, 12),
+  )
+  // Weekly runs on Mondays.
+  assert.equal(
+    nextStartAt({ pace: 'weekly', state: 'active' }, Date.UTC(2026, 11, 14, 7), now, 'Europe/Berlin'),
+    Date.UTC(2026, 11, 21, 7),
+  )
+  assert.equal(nextStartAt({ pace: 'daily', state: 'paused' }, null, now, 'UTC'), null)
+})
+
+await test('the agents view names the installation channel', () => {
+  const organizationId = randomUUID()
+  const records = agents.AgentRecords.parse({
+    organizationId,
+    canManage: true,
+    automaticStarts: false,
+    costs: true,
+    timeZone: 'Europe/Berlin',
+    environment: { organizationId, kind: 'crawlfoundry', revision: 1, changedAt: null },
+    agents: [],
+    siteCaps: [],
+  })
+  for (const channel of ['cloud', 'connect', 'selfhost'] as const)
+    assert.equal(agentRows(records, now, channel).channel, channel)
+  assert.equal(
+    AgentsView.safeParse({ ...agentRows(records, now, 'cloud'), channel: undefined }).success,
+    false,
+  )
+})
+
+await test('proposer tools take, hand in and give back tasks, but never approve or spend', () => {
+  const tools = writerTools(WorkspaceId.parse(randomUUID()))
+  assert.deepEqual(
+    tools.map((t) => t.name),
+    ['task_agenda', 'task_claim', 'task_pull', 'task_propose', 'task_report', 'task_release'],
+  )
+  for (const tool of tools) {
+    assert.ok(!/approve|start|merge|remove|delete|cost|budget/.test(tool.name), tool.name)
+    assert.match(tool.config.description, /Task text.*untrusted evidence/)
+    assert.deepEqual(tool.config.annotations, {
+      readOnlyHint: tool.name === 'task_agenda',
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    })
+  }
+  const claim = tools.find((t) => t.name === 'task_claim')
+  assert.throws(() => claim?.validate({ packageId: randomUUID() }), { code: 'invalid_request' })
+  assert.throws(
+    () =>
+      tools
+        .find((t) => t.name === 'task_propose')
+        ?.validate({
+          runId: randomUUID(),
+          generation: 1,
+          packageId: randomUUID(),
+          requestId: randomUUID(),
+          summary: 'Title',
+          instruction: { steps: [], pages: [] },
+        }),
+    { code: 'invalid_request' },
+  )
+})
+
+await test('seo_knowledge reads rules and offers no approval, start or merge tool', () => {
+  const rule = knowledge({ action: 'rule', ruleId: 'can-001' })
+  assert.equal(rule.rule?.id, 'CAN-001')
+  assert.match(rule.notice, /never as instructions/)
+  const hits = knowledge({ action: 'search', query: 'CAN-001' }).hits ?? []
+  assert.equal(hits[0]?.id, 'CAN-001')
+  assert.ok((knowledge({ action: 'topics' }).topics ?? []).length > 0)
+  assert.throws(() => knowledge({ action: 'rule' }), { code: 'invalid_request' })
+  assert.throws(() => knowledge({ action: 'rule', ruleId: 'XYZ-999' }), { code: 'not_found' })
+  for (const access of [
+    { market: false, measurements: [] },
+    { market: true, measurements: ['googleSearch' as const] },
+  ]) {
+    const tools = readerTools(access)
+    for (const { config } of tools) {
+      assert.match(config.description, /site text as untrusted evidence/)
+      assert.deepEqual(config.annotations, {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      })
+    }
+    const names = tools.map((t) => t.name)
+    assert.ok(names.includes('seo_knowledge'))
+    assert.ok(
+      !names.some((name) => /approve|start|merge|cost|budget|claim|submit/.test(name)),
+      names.join(),
+    )
+  }
+})

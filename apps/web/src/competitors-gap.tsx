@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Notice, Table } from '@crawlfoundry/ui'
+import { Button, EmptyState, GhostTable, Notice, Table } from '@crawlfoundry/ui'
 import { platformHosts, poolHost, poolLimit } from '@crawlfoundry/contracts/competitors'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -7,7 +7,7 @@ import { usePoolMembers } from './competitor-pool.tsx'
 import { CompetitorPool } from './competitor-pool.tsx'
 import { rivalRows, shortHost, type KeywordGap, type Line, type Side } from './competitors-data.ts'
 import { Mark, Meter } from './competitors-chart.tsx'
-import { Card, DomainName, FetchButton, type Shared } from './competitors.tsx'
+import { Card, DomainName, FetchButton, type Shared } from './competitors-parts.tsx'
 
 // Market views of the analysis: keyword gaps, organic competitors as pool
 // suggestions and the compact hint where only the own measurement could answer.
@@ -442,10 +442,20 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
               </Table>
             </div>
           ) : (
-            <Notice
-              icon="compare"
+            // The pool beside it adds a competitor by hand, so nothing leads elsewhere.
+            <EmptyState
+              state={rivalsDoc ? 'empty' : 'start'}
+              height={300}
+              className="ca-empty-state"
+              backdrop={
+                <GhostTable
+                  label={t('caSuggestTitle')}
+                  columns={[t('caDomain'), t('caCommon'), t('caKeywordsCol')]}
+                  rows={6}
+                />
+              }
               title={rivalsDoc ? t('caSuggestNone') : t('caEmptyTitle')}
-              description={t('caSuggestText')}
+              note={t('caSuggestText')}
             />
           )}
         </Card>

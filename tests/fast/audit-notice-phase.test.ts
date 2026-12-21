@@ -12,7 +12,8 @@ import {
   type Fetched,
 } from '@crawlfoundry/contracts/fetch'
 import { CrawlLive, CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
-import { levelCounts, ruleComparable } from '@crawlfoundry/contracts/audit-stats'
+import { chartBounds, errorRules, levelCounts } from '@crawlfoundry/contracts/audit-stats'
+import { files } from '../../packages/database/src/history.ts'
 import { collect } from '../../packages/core/src/crawl.ts'
 import { externalStatus } from '../../apps/worker/src/external-links.ts'
 
@@ -134,40 +135,53 @@ await test('the live state carries the external phase', () => {
   assert.equal(CrawlLive.shape.external.safeParse(undefined).success, true)
 })
 
-await test('rule comparison mirrors the latest data.rule_matches', async () => {
-  const history = await readFile(
-    new URL('../../packages/database/src/history.ts', import.meta.url),
-    'utf8',
-  )
-  const files = [...history.matchAll(/'([a-z0-9_]+\.sql)'/g)].map((m) => m[1] ?? '')
-  let body = ''
-  for (const file of files) {
-    const text = await sql(file)
-    body = /FUNCTION data\.rule_matches[\s\S]*?\$\$;/.exec(text)?.[0] ?? body
+// Follow the registered replacements, including the run_stats body renamed to run_stats_base.
+const definitions = new Map<string, string>()
+for (const file of files) {
+  const text = await sql(file)
+  if (text.includes('ALTER FUNCTION data.run_stats(uuid,uuid) RENAME TO run_stats_base')) {
+    definitions.set('run_stats_base', definitions.get('run_stats') ?? '')
+    definitions.delete('run_stats')
   }
-  assert.ok(body)
-  const groups = [
-    ...body.matchAll(
-      /earlier IN \(([\d,]+)\) AND later IN \(([\d,]+)\) AND k(?: IN \(([^)]*)\)|='([a-z_]+)')/g,
-    ),
-  ].map((g) => ({
-    earlier: (g[1] ?? '').split(',').map(Number),
-    later: (g[2] ?? '').split(',').map(Number),
-    rules: g[3]?.match(/[a-z_]+/g) ?? [g[4] ?? ''],
-  }))
-  const versions = [...new Set(groups.flatMap((g) => [...g.earlier, ...g.later]))]
-  const matches = (earlier: number, later: number, rule: string) =>
-    earlier === later ||
-    groups.some((g) => g.earlier.includes(earlier) && g.later.includes(later) && g.rules.includes(rule))
-  for (const rule of Rule.options)
-    for (const earlier of versions)
-      for (const later of versions)
-        assert.equal(
-          ruleComparable(earlier, later, rule),
-          matches(earlier, later, rule),
-          `${rule} ${earlier}→${later}`,
-        )
-  assert.equal(ruleComparable(null, 10, 'title_missing'), false)
+  const create =
+    /CREATE (?:OR REPLACE )?FUNCTION data\.(error_rules|notice_rules|run_stats|run_stats_base)\([\s\S]*?\$\$;/g
+  for (const [body, name] of text.matchAll(create)) {
+    if (name) definitions.set(name, body)
+  }
+}
+
+await test('stored error and notice lists match the contract and feed the page counts', () => {
+  const list = (name: string) => {
+    const values = /SELECT ARRAY\[([^\]]+)\]/.exec(definitions.get(name) ?? '')?.[1]
+    assert.ok(values, name)
+    return values
+      .split(',')
+      .map((item) => item.replace(/'/g, '').trim())
+      .sort()
+  }
+  const errors = list('error_rules')
+  assert.deepEqual(errors, [...errorRules].sort())
+  assert.deepEqual(errors, Rule.options.filter((r) => ruleLevel(r) === 'error').sort())
+  assert.deepEqual(list('notice_rules'), Rule.options.filter((r) => ruleLevel(r) === 'info').sort())
+  const stats = definitions.get('run_stats') ?? ''
+  assert.match(stats, /e text\[\] := data\.error_rules\(\)/)
+  assert.match(stats, /n text\[\] := data\.notice_rules\(\)/)
+  assert.match(stats, /'errors',count\(\*\) FILTER\(WHERE p\.issues && e\)/)
+  assert.match(
+    stats,
+    /'levels',jsonb_build_object\(\s*'error',count\(\*\) FILTER\(WHERE p\.issues && e\)/,
+  )
+})
+
+await test('each stored chart uses the bounds for that measurement', () => {
+  assert.match(definitions.get('run_stats') ?? '', /data\.run_stats_base\(/)
+  const charts = definitions.get('run_stats_base') ?? ''
+  const buckets = /'(\w+)',data\.buckets\([\s\S]*?,ARRAY\[([\d,]+)\]/g
+  const bounds = [...charts.matchAll(buckets)].map(([, key, values]) => [
+    key,
+    values?.split(',').map(Number),
+  ])
+  assert.deepEqual(Object.fromEntries(bounds), chartBounds)
 })
 
 await test('notices count apart from warnings and errors', () => {

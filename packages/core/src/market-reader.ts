@@ -34,20 +34,26 @@ function windowFor(s: Scope, input: MarketListInput, id?: DocumentId) {
 export function marketCatalogue(db: Database, actor: Principal, raw: MarketListInput) {
   const input = MarketListInput.parse(raw)
   const { kind } = input
-  return readerQuery(db, actor, input, MarketCatalogue, async (tx, s) => {
-    const { context, offset, limit, next } = windowFor(s, input)
-    const rows = await marketReader.read(tx, s, kind, null, offset, limit)
-    if (offset && !rows.length) throw new Fault('invalid_request')
-    return {
-      ...context,
-      kind,
-      items: rows
-        .slice(0, limit)
-        .map(({ id, version, snapshot, observed }) => ({ id, version, snapshot, observed })),
-      nextCursor: rows.length > limit ? next : null,
-      nextAction: rows.length ? ('read_snapshot' as const) : ('import_snapshot' as const),
-    }
-  })
+  return readerQuery(
+    db,
+    actor,
+    { ...input, ids: (value) => value.items.map((row) => row.id) },
+    MarketCatalogue,
+    async (tx, s) => {
+      const { context, offset, limit, next } = windowFor(s, input)
+      const rows = await marketReader.read(tx, s, kind, null, offset, limit)
+      if (offset && !rows.length) throw new Fault('invalid_request')
+      return {
+        ...context,
+        kind,
+        items: rows
+          .slice(0, limit)
+          .map(({ id, version, snapshot, observed }) => ({ id, version, snapshot, observed })),
+        nextCursor: rows.length > limit ? next : null,
+        nextAction: rows.length ? ('read_snapshot' as const) : ('import_snapshot' as const),
+      }
+    },
+  )
 }
 
 function ranking(row: DomainKeyword, domain: string, depth: number, channel: 'organic' | 'paid') {
@@ -63,7 +69,7 @@ function ranking(row: DomainKeyword, domain: string, depth: number, channel: 'or
 export function marketEvidence(db: Database, actor: Principal, raw: MarketReadInput) {
   const input = MarketReadInput.parse(raw)
   const { kind, id } = input
-  return readerQuery(db, actor, input, MarketEvidence, async (tx, s) => {
+  return readerQuery(db, actor, { ...input, ids: () => [id] }, MarketEvidence, async (tx, s) => {
     const { context, offset, limit, next } = windowFor(s, input, id)
     const [row] = await marketReader.read(tx, s, kind, id, offset, limit)
     if (!row) return undefined

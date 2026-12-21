@@ -70,7 +70,7 @@ await test('direct cost cap, simulated supplier evidence and customer export nee
   assert.equal(first.maximumCents, 0)
   assert.equal((await order(first)).status, 202)
   assert.equal((await order(second)).status, 202)
-  await expectProblem(await order(third), 429)
+  await expectProblem(await order(third), 409, 'limit_reached')
   const funds = () => site.db.read(owner, (tx) => readFunds(tx, org))
   assert.equal((await funds()).limits[0]?.reserved, 3)
   assert.equal((await report()).lines.length, 0)

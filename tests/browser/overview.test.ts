@@ -8,7 +8,7 @@ import { googleFixture } from '../google.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
-await test('overview links the eight available tools, keeps examples separate and only reads the selected workspace', async () => {
+await test('overview links the eight available tools, shows its first steps without examples and only reads the selected workspace', async () => {
   const { providers, property, calls } = googleFixture()
   await using p = await product(providers)
   const { site, page, click, visible, screens } = p
@@ -30,15 +30,19 @@ await test('overview links the eight available tools, keeps examples separate an
   await noPreview()
   await tile('Besucher').getByText('Abruf nicht möglich').waitFor()
   await click('Erneut versuchen')
-  await visible('Beispieldaten · alpenrad.de')
-  assert.deepEqual(await metrics.allTextContents(), ['21.480', '14.920', '14,2', '78'])
+  // Nothing measured yet: every tile names its first step, never example figures.
+  await tile('Besucher').getByText('Noch keine Besucherquelle verbunden.').waitFor()
+  const figures = await metrics.allTextContents()
+  assert.equal(figures.length, 4)
+  assert.ok(
+    figures.every((value) => !/\d/.test(value)),
+    figures.join(),
+  )
   assert.equal(await board.getByRole('region').count(), 8)
-  assert.equal(await board.locator('.ov-total svg').count(), 4)
-  assert.equal(await board.locator('li').count(), 24)
+  assert.equal(await main.getByText(/Beispieldaten|Example data/).count(), 0)
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Example data · alpenrad.de')
-  assert.deepEqual(await metrics.allTextContents(), ['21,480', '14,920', '14.2', '78'])
+  await tile('Visitors').getByText('No analytics source connected yet.').waitFor()
   await screens('overview-english-dark')
   await click('Light theme')
   await click('Change language · DE')
@@ -183,8 +187,8 @@ await test('overview links the eight available tools, keeps examples separate an
   await screens('overview-connected')
   assert.equal(calls.length, before)
   await page.goto(site.origin + '/#/uebersicht?site=' + site.fixture.b)
-  await visible('Beispieldaten · alpenrad.de')
-  assert.doesNotMatch(await board.innerText(), /rosen pflegen|verein\.example|Assistant A/)
+  await tile('Besucher').getByText('Noch keine Besucherquelle verbunden.').waitFor()
+  assert.doesNotMatch(await board.innerText(), /rosen pflegen|verein\.example|Assistant A|alpenrad/)
 
   await ok(
     await owner.call('settings/modules', {

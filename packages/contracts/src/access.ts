@@ -48,22 +48,5 @@ export const Signal = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('revoked') }),
 ])
 export type Signal = z.infer<typeof Signal>
-export const ErrorCode = z.enum([
-  'invalid_request',
-  'unauthorized',
-  'forbidden',
-  'not_found',
-  'conflict',
-  'limit_reached',
-  // Too many unconfirmed price quotes are open. They expire on their own within minutes.
-  'quotes_open',
-  'detail_expired',
-  'recovery_required',
-  'unavailable',
-  'internal_error',
-  'too_large',
-  'unsupported_version',
-])
-export type ErrorCode = z.infer<typeof ErrorCode>
-export const Problem = z.strictObject({ error: ErrorCode, requestId: z.uuid() })
-export type Problem = z.infer<typeof Problem>
+// The error catalog lives in errors.ts. These names stay for existing imports.
+export { ErrorCode, Problem } from './errors.ts'

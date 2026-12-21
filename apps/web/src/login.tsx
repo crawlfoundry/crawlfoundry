@@ -61,7 +61,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
     const request =
       data.setup && setup.success
         ? api.setup(setup.data)
-        : data.sample
+        : data.demo
           ? api.demo(profile)
           : api.login(email, password)
     request.then(success).catch((e: unknown) => {
@@ -104,7 +104,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
                 submit()
               }}
             >
-              {data.sample && (
+              {data.demo && (
                 <Badge tone="blue" icon="monitor">
                   {t('demo')}
                 </Badge>
@@ -130,7 +130,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
                   />
                 </>
               )}
-              {data.sample ? (
+              {data.demo ? (
                 <>
                   <p>{t('demoIntro')}</p>
                   <div className="stack compact">
@@ -215,9 +215,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
                 icon={busy ? 'loading' : undefined}
                 variant="primary"
               >
-                {t(
-                  busy ? 'signingIn' : data.setup ? 'createOwner' : data.sample ? 'openDemo' : 'signIn',
-                )}
+                {t(busy ? 'signingIn' : data.setup ? 'createOwner' : data.demo ? 'openDemo' : 'signIn')}
               </Button>
             </form>
           )}

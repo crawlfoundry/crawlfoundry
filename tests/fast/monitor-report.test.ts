@@ -7,7 +7,7 @@ import {
   searchEntry,
   sortEntries,
 } from '../../apps/web/src/monitor-report-data.ts'
-import { exampleGoogle, exampleTraffic, exampleLabel } from '../../apps/web/src/analytics-examples.ts'
+import { googleFixture, trafficFixture } from '../analytics-fixture.ts'
 
 await test('monitoring distinguishes unavailable, zero, percent, percentage points and places gained', () => {
   assert.equal(change('clicks', 2, null), null)
@@ -58,11 +58,11 @@ await test('calendar gaps preserve dates and a differently sized or overlapping 
     series.map((day) => day.values?.ctr),
     [null, undefined, 0],
   )
-  assert.equal(comparison({ ...exampleGoogle, current: sparse, previous: null }), null)
-  assert.equal(comparison({ ...exampleGoogle, current: sparse, previous: sparse }), null)
+  assert.equal(comparison({ ...googleFixture, current: sparse, previous: null }), null)
+  assert.equal(comparison({ ...googleFixture, current: sparse, previous: sparse }), null)
   assert.equal(
     comparison({
-      ...exampleGoogle,
+      ...googleFixture,
       current: sparse,
       previous: { ...sparse, period: { from: '2024-02-23', to: '2024-02-25' } },
     })?.period.to,
@@ -70,7 +70,7 @@ await test('calendar gaps preserve dates and a differently sized or overlapping 
   )
   assert.equal(
     comparison({
-      ...exampleGoogle,
+      ...googleFixture,
       current: sparse,
       previous: { ...sparse, period: { from: '2024-02-26', to: '2024-02-27' } },
     }),
@@ -98,16 +98,13 @@ await test('search sort orders all rows before paging and keeps unknown movement
   assert.equal(rows[0]?.name, 'term 0')
 })
 
-await test('only known example labels are localized and example totals match their daily series', () => {
-  assert.equal(exampleLabel('Direkt', 'en'), 'Direct')
-  assert.equal(exampleLabel('/Direkt', 'en'), '/Direkt')
-  assert.equal(exampleLabel('Schweiz', 'de'), 'Schweiz')
+await test('the report fixtures add their daily series up to the totals', () => {
   assert.equal(
-    exampleGoogle.current.days.reduce((n, r) => n + r.clicks, 0),
-    exampleGoogle.current.values.clicks,
+    googleFixture.current.days.reduce((n, r) => n + r.clicks, 0),
+    googleFixture.current.values.clicks,
   )
   assert.equal(
-    exampleTraffic.current.days.reduce((n, r) => n + (r.views ?? 0), 0),
-    exampleTraffic.current.values.views,
+    trafficFixture.current.days.reduce((n, r) => n + (r.views ?? 0), 0),
+    trafficFixture.current.values.views,
   )
 })

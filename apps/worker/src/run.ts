@@ -1,3 +1,4 @@
+import { cloudBinding } from '@crawlfoundry/core/cloud-metrics'
 import { keywordWorker } from './keyword-orders.ts'
 import { automationWorker } from './automation.ts'
 import { marketWorker } from './market.ts'
@@ -14,6 +15,7 @@ import {
 import { localFetch } from './fetch-client.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
 import {
+  processAreaSchedule,
   processKeywordOrder,
   reconcileKeywordReceipt,
   resumeAccountOrders,
@@ -23,7 +25,8 @@ import {
   type KeywordSource,
 } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
-import { sharedReports } from '@crawlfoundry/core'
+import { sharedReports, type ConnectClient } from '@crawlfoundry/core'
+import { withLogContext } from '@crawlfoundry/core/log'
 import {
   auditPerformance,
   keywordQueue,
@@ -34,6 +37,8 @@ import {
   suggestions,
   daily,
 } from '@crawlfoundry/database'
+
+import { logged, workJobs } from './job.ts'
 
 export { keywordWorker }
 export { suggestionWorker } from './suggestions.ts'
@@ -60,9 +65,35 @@ function poll(
   }
 }
 
-export async function runSupplierWorker(db: Database, config: MarketSupplier) {
+// Poll independently so waiting for a SERP receipt never blocks other orders.
+function pollAreas(reconcile: () => Promise<void>) {
+  return poll(reconcile, 15000, logged('area.reconcile_failed'), 'now')
+}
+
+export async function runConnectWorker(db: Database, connect: ConnectClient) {
+  if (db.serviceMode !== 'connect-local' || connect.simulated)
+    throw new Error('Expected a local Connect installation')
+  return runMetricsWorker(db, { rates: connect.rates, connect })
+}
+export async function runCloudWorker(db: Database, source: KeywordSource) {
+  if (!cloudBinding(source.rates, db)) throw new Error('Expected a Cloud installation')
+  return runMetricsWorker(db, source)
+}
+async function runMetricsWorker(db: Database, source: KeywordSource) {
   const shutdown = new AbortController()
-  const onError = () => console.error('Supplier reconciliation failed. Retrying.')
+  const keywords = await keywordWorker(db, shutdown.signal, source, 'defer')
+  const stop = poll(keywords, 10000, logged('supplier.reconcile_failed'), 'now')
+  return async () => {
+    shutdown.abort()
+    await stop()
+    await db.close()
+  }
+}
+
+export async function runSupplierWorker(db: Database, config: MarketSupplier) {
+  if ((db.serviceMode ?? 'selfhost') !== 'selfhost') throw new Error('Direct supplier unavailable')
+  const shutdown = new AbortController()
+  const onError = logged('supplier.reconcile_failed')
   try {
     const source = keywordSource(config)
     // Both queues must be ready even when the first receipt checks take minutes.
@@ -75,9 +106,24 @@ export async function runSupplierWorker(db: Database, config: MarketSupplier) {
     const keywords = source && (await keywordWorker(db, shutdown.signal, source, 'defer'))
     const stopMarket = poll(market, 3000, onError, 'now')
     const stopKeywords = keywords && poll(keywords, 10000, onError, 'now')
+    const stopAreas =
+      source?.rates.direct &&
+      pollAreas(() =>
+        processAreaSchedule(
+          db,
+          (job) =>
+            Promise.resolve(
+              job.organizationId === config.organizationId && job.workspaceId === config.workspaceId
+                ? source
+                : undefined,
+            ),
+          shutdown.signal,
+          { organizationId: config.organizationId, workspaceId: config.workspaceId },
+        ),
+      )
     return async () => {
       shutdown.abort()
-      await Promise.all([stopMarket(), stopKeywords?.()])
+      await Promise.all([stopMarket(), stopKeywords?.(), stopAreas?.()])
       await db.close()
     }
   } catch (error) {
@@ -87,12 +133,26 @@ export async function runSupplierWorker(db: Database, config: MarketSupplier) {
   }
 }
 
+export function installationKeywordReview(db: Database, stop: AbortSignal) {
+  // Receipt claims require the exact workspace grant. Rotate grants while keeping
+  // the account's limit of one lookup per poll, including unsuccessful attempts.
+  let next = 0
+  return async (sources: readonly KeywordSource[]) => {
+    if (next >= sources.length) next = 0
+    const source = sources[next]
+    if (!source) return false
+    next++
+    return reconcileKeywordReceipt(db, source, stop)
+  }
+}
+
 // Serves the DataForSEO account from the installation settings. Each order
 // runs with the profile derived for its own workspace. A changed profile
 // applies at the next order without restarting this worker.
 export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
+  if ((db.serviceMode ?? 'selfhost') !== 'selfhost') throw new Error('Direct supplier unavailable')
   const shutdown = new AbortController()
-  const onError = () => console.error('Supplier reconciliation failed. Retrying.')
+  const onError = logged('supplier.reconcile_failed')
   const sources = new WeakMap<MarketSupplier, KeywordSource | null>()
   const sourceOf = (config: MarketSupplier | undefined) => {
     if (!config) return undefined
@@ -114,30 +174,41 @@ export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
       { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
       'defer',
     )
-    await db.queue.work(
+    await workJobs(
+      db,
       keywordQueue,
       { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-      async (jobs) => {
-        for (const entry of jobs) {
-          const job = KeywordDelivery.parse(entry.data)
-          if (entry.id !== job.id) throw new Error('Unexpected keyword delivery identity')
-          if (!shutdown.signal.aborted)
-            await processKeywordOrder(db, job, await resolve(job), shutdown.signal)
-        }
+      async (entry) => {
+        const job = KeywordDelivery.parse(entry.data)
+        if (entry.id !== job.id) throw new Error('Unexpected keyword delivery identity')
+        if (!shutdown.signal.aborted)
+          await processKeywordOrder(db, job, await resolve(job), shutdown.signal)
       },
     )
+    const review = installationKeywordReview(db, shutdown.signal)
     const keywords = async () => {
       await hub.refresh()
       const all = (await hub.scopes()).flatMap((scope) => sourceOf(hub.supplier(scope)) ?? [])
       await resumeAccountOrders(db, all, resolve, shutdown.signal)
-      const first = all[0]
-      if (first) await reconcileKeywordReceipt(db, first, shutdown.signal)
+      await review(all)
     }
     const stopMarket = poll(market, 3000, onError, 'now')
     const stopKeywords = poll(keywords, 10000, onError, 'now')
+    const stopAreas = pollAreas(() => {
+      let refreshed: Promise<boolean> | undefined
+      return processAreaSchedule(
+        db,
+        async (job) => {
+          refreshed ??= hub.refresh()
+          await refreshed
+          return resolve(job)
+        },
+        shutdown.signal,
+      )
+    })
     return async () => {
       shutdown.abort()
-      await Promise.all([stopMarket(), stopKeywords()])
+      await Promise.all([stopMarket(), stopKeywords(), stopAreas()])
       await db.close()
     }
   } catch (error) {
@@ -254,16 +325,17 @@ export async function runWorker(
   let pending: Promise<void> | undefined
   const slots = auditSlots(auditJobs(process.env.CF_AUDIT_JOBS))
   // Performance counts follow publication. The lab sample runs in the background.
-  const audit = (id: OperationId) => async () => {
-    await processAudit(db, source, id, Date.now, shutdown.signal)
-    await storePerformance(db, id, shutdown.signal, onError).catch(onError)
-  }
+  const audit = (id: OperationId) => () =>
+    withLogContext({ operationId: id }, async () => {
+      await processAudit(db, source, id, Date.now, shutdown.signal)
+      await storePerformance(db, id, shutdown.signal, onError).catch(onError)
+    })
   // Due, expired or lost runs start beside queue deliveries, each into a free slot.
   // A run with a journal continues where its lost process stopped.
   async function reconcile() {
     for (const id of await work.due(db, Date.now(), slots.ids())) {
       if (shutdown.signal.aborted) return
-      void slots.run(id, audit(id), false)?.catch(onError)
+      slots.run(id, audit(id), false)?.catch(onError)
     }
   }
   await reconcile()
@@ -309,7 +381,8 @@ export async function runWorker(
   }
   await cleanup()
   // One delivery per slot. Only wait between polls once the backlog is empty.
-  await db.queue.work(
+  await workJobs(
+    db,
     queueName,
     {
       batchSize: 1,
@@ -317,12 +390,10 @@ export async function runWorker(
       burstWhenBatchFull: true,
       localConcurrency: auditJobs(process.env.CF_AUDIT_JOBS),
     },
-    async (jobs) => {
-      for (const job of jobs) {
-        const message = JobMessage.parse(job.data)
-        if (job.id !== message.operationId) throw new Error('Inconsistent job identity')
-        await slots.run(message.operationId, audit(message.operationId), true)
-      }
+    async (job) => {
+      const message = JobMessage.parse(job.data)
+      if (job.id !== message.operationId) throw new Error('Inconsistent job identity')
+      await slots.run(message.operationId, audit(message.operationId), true)
     },
   )
   await pulse()

@@ -371,4 +371,14 @@ export const firstAuditMessages = {
     '{count, plural, one {# page} other {# pages}}',
   ],
   crRunLabel: ['Angezeigter Lauf', 'Displayed run'],
+  crCharged: ['{amount} berechnet', '{amount} charged'],
+  crHeld: ['höchstens {amount} reserviert', 'at most {amount} reserved'],
+  crLabSkipped: [
+    'Leistungsmessung ausgelassen · Guthaben reichte nicht',
+    'Performance measurement skipped · balance was not enough',
+  ],
+  crPriceChanged: [
+    'Der Crawl-Preis hat sich geändert. Prüfe den neuen Preis und starte dann erneut.',
+    'The crawl price has changed. Check the new price, then start again.',
+  ],
 } as const

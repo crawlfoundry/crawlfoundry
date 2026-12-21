@@ -126,7 +126,7 @@ await test('dashboard and organization share saved periods and load a missing on
   assert.deepEqual(loads, [half])
   assert.equal(calls.length, after)
   await ok(await owner.call('sources/disconnect', { feature: 'monitoring', id: result.state.source.id }))
-  await visible('Beispieldaten · Alpenrad')
+  await main.locator('.empty-state').getByRole('heading', { name: 'Noch keine Messdaten' }).waitFor()
   assert.doesNotMatch(await registry.innerText(), /1:15/)
   p.clean()
 })

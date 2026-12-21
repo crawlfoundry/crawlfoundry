@@ -21,148 +21,23 @@ import {
   largeHtmlBytes,
   deepClicks,
   largeDomElements,
-  ruleCategory,
-  ruleLevel,
   shortContentWords,
   slowResponseMs,
   titleRange,
 } from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import type { Label } from './messages.ts'
-import { usePage, type Search } from './context.ts'
+import { usePage } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
-import { advice } from './evidence.tsx'
 import { csvCell, downloadText } from './delimited.ts'
 import { auditTime } from './audit-runs.tsx'
 import { RepeatedNote, useRepeatedLinks } from './audit-repeated-links.tsx'
+import { type Level, type IssueRow, auditRule } from './audit-rule.ts'
 
-type Level = NonNullable<Search['auditSeverity']>
-export type IssueRow = {
-  key: string
-  title: Label
-  why: Label
-  fix: Label
-  severity: Level
-  count: number
-  kind: Label
-  priority?: Label
-  rank?: number
-  delta?: number
-  rule?: Rule
-  hidden?: boolean
-}
-const why = {
-  title_missing: 'auWhy_title_missing',
-  title_multiple: 'auWhy_title_multiple',
-  heading_missing: 'auWhy_heading_missing',
-  heading_multiple: 'auWhy_heading_multiple',
-  description_missing: 'auWhyMeta',
-  description_multiple: 'auWhy_description_multiple',
-  language_missing: 'auWhy_language_missing',
-  alt_missing: 'auWhyAlt',
-  noindex: 'auWhy_noindex',
-  canonical_multiple: 'auWhy_canonical_multiple',
-  http_error: 'auWhy_http_error',
-  jsonld_malformed: 'auWhy_jsonld_malformed',
-  canonical_target: 'auWhy_canonical_target',
-  hreflang_target: 'auWhy_hreflang_target',
-  hreflang_return: 'auWhy_hreflang_return',
-  title_duplicate: 'auWhy_title_duplicate',
-  description_duplicate: 'auWhy_description_duplicate',
-  heading_duplicate: 'auWhy_heading_duplicate',
-  content_duplicate: 'auWhy_content_duplicate',
-  redirect_chain: 'auWhy_redirect_chain',
-  meta_refresh: 'auWhy_meta_refresh',
-  content_thin: 'auWhy_content_thin',
-  title_long: 'auWhy_title_long',
-  title_short: 'auWhy_title_short',
-  description_long: 'auWhy_description_long',
-  description_short: 'auWhy_description_short',
-  title_heading_same: 'auWhy_title_heading_same',
-  text_encoding: 'auWhy_text_encoding',
-  robots_nofollow: 'auWhy_robots_nofollow',
-  canonical_missing: 'auWhy_canonical_missing',
-  hreflang_invalid: 'auWhy_hreflang_invalid',
-  hreflang_self: 'auWhy_hreflang_self',
-  sitemap_noindex: 'auWhy_sitemap_noindex',
-  sitemap_canonical: 'auWhy_sitemap_canonical',
-  html_large: 'auWhy_html_large',
-  link_broken: 'auWhy_link_broken',
-  link_redirect: 'auWhy_link_redirect',
-  link_noindex: 'auWhy_link_noindex',
-  link_canonical: 'auWhy_link_canonical',
-  link_nofollow: 'auWhy_link_nofollow',
-  anchor_empty: 'auWhy_anchor_empty',
-  anchor_generic: 'auWhy_anchor_generic',
-  anchor_conflict: 'auWhy_anchor_conflict',
-  link_body_missing: 'auWhy_link_body_missing',
-  links_orphan: 'auWhy_links_orphan',
-  links_weak: 'auWhy_links_weak',
-  image_unsized: 'auWhy_image_unsized',
-  mixed_content: 'auWhy_mixed_content',
-  form_insecure: 'auWhy_form_insecure',
-  link_script: 'auWhy_link_script',
-  structured_fields: 'auWhy_structured_fields',
-  structured_untyped: 'auWhy_structured_untyped',
-  hsts_missing: 'auWhy_hsts_missing',
-  security_headers: 'auWhy_security_headers',
-  response_slow: 'auWhy_response_slow',
-  response_very_slow: 'auWhy_response_very_slow',
-  viewport_missing: 'auWhy_viewport_missing',
-  sitemap_missing: 'auWhy_sitemap_missing',
-  links_dead_end: 'auWhy_links_dead_end',
-  content_short: 'auWhy_content_short',
-  content_script_only: 'auWhy_content_script_only',
-  external_link_broken: 'auWhy_external_link_broken',
-  external_link_redirect: 'auWhy_external_link_redirect',
-  external_link_insecure: 'auWhy_external_link_insecure',
-  external_anchor_empty: 'auWhy_external_anchor_empty',
-  link_environment: 'auWhy_link_environment',
-  link_redirect_broken: 'auWhy_link_redirect_broken',
-  link_self: 'auWhy_link_self',
-  links_navigation_only: 'auWhy_links_navigation_only',
-  depth_high: 'auWhy_depth_high',
-  sitemap_redirect: 'auWhy_sitemap_redirect',
-  sitemap_error: 'auWhy_sitemap_error',
-  sitemap_blocked: 'auWhy_sitemap_blocked',
-  sitemap_unreadable: 'auWhy_sitemap_unreadable',
-  hreflang_duplicate: 'auWhy_hreflang_duplicate',
-  hreflang_default: 'auWhy_hreflang_default',
-  hreflang_canonical: 'auWhy_hreflang_canonical',
-  dom_large: 'auWhy_dom_large',
-  rendered_content_delta: 'auWhy_rendered_content_delta',
-  rendered_metadata_delta: 'auWhy_rendered_metadata_delta',
-  rendered_links_delta: 'auWhy_rendered_links_delta',
-  render_script_error: 'auWhy_render_script_error',
-  render_resource_blocked: 'auWhy_render_resource_blocked',
-  http_redirect_missing: 'auWhy_http_redirect_missing',
-  http_redirect_temporary: 'auWhy_http_redirect_temporary',
-  link_http_internal: 'auWhy_link_http_internal',
-  device_content_delta: 'auWhy_device_content_delta',
-  device_metadata_delta: 'auWhy_device_metadata_delta',
-  device_structured_missing: 'auWhy_device_structured_missing',
-  device_links_missing: 'auWhy_device_links_missing',
-  mobile_alternate_invalid: 'auWhy_mobile_alternate_invalid',
-  viewport_fixed: 'auWhy_viewport_fixed',
-} as const satisfies Record<Rule, Label>
 const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
 const tones = { error: 'red', warning: 'amber', info: 'blue' } as const
 const order: Level[] = ['error', 'warning', 'info']
-export function auditRule(rule: Rule, count: number): IssueRow {
-  return {
-    key: rule,
-    title: rule,
-    why: why[rule],
-    fix: advice(rule),
-    // Notices are stored as warnings. The list groups them as review hints.
-    severity: ruleLevel(rule),
-    count,
-    rule,
-    kind: `auCat_${ruleCategory(rule)}`,
-  }
-}
 export function auditGroups(totals: Insight<'overview'>['totals']) {
   const groups = Rule.options
     .flatMap((rule) => {
@@ -224,10 +99,9 @@ export function IssueTable({
       ansicht: 'findings',
       report,
       rule: row.rule,
-      auditExample: row.rule ? undefined : row.key,
     })
   const exportRows = () =>
-    exportAuditCsv('audit-' + (report ?? 'alpenrad-example'), [
+    exportAuditCsv('audit-' + (report ?? 'latest'), [
       [
         t('auIssue'),
         t('auSeverity'),
@@ -310,7 +184,6 @@ export function IssueTable({
             ansicht: 'urls',
             report,
             rule: row.rule,
-            filter: row.rule ? undefined : row.key,
           })
         }
       >
@@ -375,7 +248,7 @@ export function PriorGroups({
   const previous = useInsights(prior, { part: 'overview' })
   const rules = previous.data?.totals.rules
   const compared = rows.map((row) =>
-    rules && row.rule ? { ...row, delta: row.count - (rules[row.rule] ?? 0) } : row,
+    rules ? { ...row, delta: row.count - (rules[row.rule] ?? 0) } : row,
   )
   // Rules of the previous run without a current finding.
   const gone = overview
@@ -429,11 +302,11 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
     (!kind || row.kind === kind) &&
     (!change || movement(row) === change) &&
     (!needle ||
-      [t(row.title), t(row.kind), t(row.fix), row.rule ?? row.key].some((text) =>
+      [t(row.title), t(row.kind), t(row.fix), row.rule].some((text) =>
         text.toLowerCase().includes(needle),
       ))
   const available = open.filter(matches)
-  const muted = available.filter((row) => row.rule && hidden.includes(row.rule))
+  const muted = available.filter((row) => hidden.includes(row.rule))
   const shown = available.flatMap((row) =>
     !muted.includes(row) ? [row] : reveal ? [{ ...row, hidden: true }] : [],
   )
@@ -446,14 +319,12 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
       ansicht: 'urls',
       report,
       rule: row.rule,
-      filter: row.rule ? undefined : row.key,
     })
   const detail = (row: IssueRow) =>
     openSite(site, '/audit', {
       ansicht: 'findings',
       report,
       rule: row.rule,
-      auditExample: row.rule ? undefined : row.key,
     })
   const brief = () =>
     [
@@ -464,7 +335,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
             '- ' + t(row.title),
             t(level[row.severity]),
             t(row.kind),
-            row.rule ?? row.key,
+            row.rule,
             t('auIssueUrls', { count: row.count }),
             ...(row.delta ? [row.delta.toLocaleString(locale, { signDisplay: 'always' })] : []),
           ].join(' · ') +
@@ -655,7 +526,6 @@ export function UrlIssues({ rows, report }: { rows: IssueRow[]; report?: AuditId
               ansicht: 'findings',
               report,
               rule: row.rule,
-              auditExample: row.rule ? undefined : row.key,
             })
           }
         >
@@ -853,9 +723,7 @@ export function IssueExplanation({
                 clicks: deepClicks,
                 elements: largeDomElements,
               })
-            : row.key === 'Meta'
-              ? t('auExampleMetaWhat')
-              : t(row.title) + ' · ' + t('auUrlAffected', { count: row.count })}
+            : t(row.title) + ' · ' + t('auUrlAffected', { count: row.count })}
         </p>
       </div>
       <div className="audit-explain-section audit-explain-core">

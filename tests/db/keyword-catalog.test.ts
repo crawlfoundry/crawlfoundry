@@ -3,6 +3,8 @@
 // of the selection and page-1 movements.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
 import {
   addReading,
   createKeywordTag,
@@ -20,6 +22,8 @@ import {
   updateKeywordTag,
 } from '@crawlfoundry/core'
 import { KeywordId, type Results } from '@crawlfoundry/contracts/keywords'
+import { keywordOrders } from '@crawlfoundry/database'
+import { moduleQuery } from '../../packages/core/src/modules.ts'
 import { setup } from '../setup.ts'
 
 const market = {
@@ -249,42 +253,64 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
   await assert.rejects(keywordScatter(t.app, other, a, { filter: {}, color: 'status' }), /not_found/)
 
   // Page-1 movements against the measurement before and host presence.
-  const target = ids[0]
-  assert.ok(target)
+  const [target, boundary, expired, later] = ids
+  assert.ok(target && boundary && expired && later)
+  const record = (id: KeywordId, observedAt: number, value: Results) =>
+    addReading(t.app, editor, a, {
+      id,
+      reading: { kind: 'serp', source: 'manual', costCents: 0, observedAt, value },
+    })
   assert.equal((await keywordSerpMoves(t.app, reader, a, { id: target })).measuredAt, null)
-  await addReading(t.app, editor, a, {
-    id: target,
-    reading: {
-      kind: 'serp',
-      source: 'manual',
-      costCents: 0,
-      observedAt: at(today - 3),
-      value: serp(5, 2),
-    },
-  })
-  await addReading(t.app, editor, a, {
-    id: target,
-    reading: {
-      kind: 'serp',
-      source: 'manual',
-      costCents: 0,
-      observedAt: at(today - 1),
-      value: serp(3, 4),
-    },
-  })
+  await record(target, at(today - 3), serp(5, 2))
+  await record(target, at(today - 1), serp(3, 4))
   const moves = await keywordSerpMoves(t.app, reader, a, { id: target })
   assert.ok(moves.measuredAt && moves.previousAt)
   assert.equal(moves.urls.find((u) => u.url === 'https://garten.example/hochbeet')?.previous, 5)
   assert.equal(moves.urls.find((u) => u.url === 'https://rival.example/hochbeet')?.previous, 2)
   assert.equal(moves.hosts.find((h) => h.host === 'rival.example')?.topTen, 1)
+  // The host window ends at the selected SERP, even if other keywords have newer readings.
+  await record(boundary, at(today - 30), serp(null, 8))
+  await record(boundary, today * day, serp(null, 1))
+  await record(expired, at(today - 31), serp(null, 2))
+  await record(later, at(today - 1) + 1, serp(null, 3))
+  const asOf = await keywordSerpMoves(t.app, reader, a, { id: target })
+  assert.deepEqual(
+    asOf.hosts.find((h) => h.host === 'rival.example'),
+    {
+      host: 'rival.example',
+      keywords: 2,
+      topTen: 2,
+      average: 6,
+    },
+  )
+  // An active provider profile wins a tie with a manual reading in both queries.
+  const db = keywordOrders.withProfile(t.app, 'a'.repeat(64), 'selfhost')
+  const profile = await moduleQuery('keywords', db, reader, a, z.string(), async (tx) => {
+    const result = await tx.execute(sql`SELECT data.rank_profile() AS profile`)
+    return z.string().parse(result.rows[0]?.profile)
+  })
+  await t.admin.query(
+    `WITH point AS (
+       INSERT INTO data.rank_point(workspace_id,keyword_id,day,profile,observed_at,source,device,market,language,location,depth,results)
+       VALUES ($1,$2,$3,$4,$5,'provider','desktop','DE','de','',10,1)
+       RETURNING workspace_id,keyword_id,day,profile
+     )
+     INSERT INTO data.rank_hit(workspace_id,keyword_id,day,profile,absolute,organic,host,url)
+     SELECT workspace_id,keyword_id,day,profile,10,10,'rival.example','https://rival.example/hochbeet' FROM point`,
+    [a, target, today - 1, profile, at(today - 1)],
+  )
+  const active = await keywordSerpMoves(db, reader, a, { id: target })
+  assert.equal(active.previousAt, null)
+  assert.equal(active.hosts.find((h) => h.host === 'rival.example')?.average, 9)
+  assert.equal((await keywordSerpMoves(t.app, reader, a, { id: target })).previousAt, at(today - 3))
   await assert.rejects(keywordSerpMoves(t.app, owner, b, { id: target }), /not_found/)
 })
 
 await test('keyword database reads research metrics and ranking positions it did not buy itself', async () => {
   await using t = await setup()
   const { a, editor, reader } = t.fixture
-  const phrases = ['Gärtner Köln', 'hochbeet holz', 'kompost']
-  const [research, ranked, both] = (
+  const phrases = ['Gärtner Köln', 'hochbeet holz', 'kompost', 'sand', 'erde']
+  const [research, ranked, both, ownVolume, oldVolume] = (
     await importKeywords(t.app, editor, a, {
       ...market,
       source: 'manual',
@@ -294,12 +320,14 @@ await test('keyword database reads research metrics and ranking positions it did
       entries: phrases.map((phrase) => ({ phrase, topic: null })),
     })
   ).ids
-  assert.ok(research && ranked && both)
+  assert.ok(research && ranked && both && ownVolume && oldVolume)
   // Research is matched on the folded phrase in the same market and language.
   await t.admin.query(
     `INSERT INTO data.discovery_metric(workspace_id,market,language,key,phrase,volume,difficulty,cpc_minor,cpc_currency,intent,trend,measured_at)
      VALUES ($1,'DE','de','gaertner koeln','gärtner köln',880,31,120,'EUR','commercial',$3,$2),
             ($1,'DE','de','kompost','kompost',2400,null,null,null,null,'[]',$2),
+            ($1,'DE','de','sand','sand',999,24,null,null,null,'[]',$2),
+            ($1,'DE','de','erde','erde',470,null,null,null,null,'[]',$4),
             ($1,'AT','de','hochbeet holz','hochbeet holz',99,null,null,null,null,'[]',$2)`,
     [
       a,
@@ -308,26 +336,32 @@ await test('keyword database reads research metrics and ranking positions it did
         { month: '2026-10-01', volume: 700 },
         { month: '2026-11-01', volume: 880 },
       ]),
+      at(today - 200),
     ],
   )
   // Own readings win field by field, research fills the gaps.
-  await addReading(t.app, editor, a, {
-    id: both,
-    reading: {
-      kind: 'metrics',
-      source: 'manual',
-      costCents: 0,
-      observedAt: at(today - 5),
-      value: {
-        volume: null,
-        difficulty: 12,
-        competition: null,
-        cpc: null,
-        intent: 'informational',
-        trend: [],
+  for (const [id, volume, observedAt] of [
+    [both, null, at(today - 5)],
+    [ownVolume, 0, at(today - 200)],
+    [oldVolume, null, at(today - 1)],
+  ] as const)
+    await addReading(t.app, editor, a, {
+      id,
+      reading: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt,
+        value: {
+          volume,
+          difficulty: 12,
+          competition: null,
+          cpc: null,
+          intent: 'informational',
+          trend: [],
+        },
       },
-    },
-  })
+    })
   await addReading(t.app, editor, a, {
     id: ranked,
     reading: {
@@ -350,6 +384,27 @@ await test('keyword database reads research metrics and ranking positions it did
   const mixed = metrics(both)
   assert.ok(mixed && 'volume' in mixed)
   assert.deepEqual([mixed.volume, mixed.difficulty, mixed.intent], [2400, 12, 'informational'])
+  // Filling a gap must not re-date the original reading, even if the fallback is newer.
+  assert.equal(row(both)?.metrics?.observedAt, at(today - 5))
+  assert.equal(row(both)?.metrics?.source, 'manual')
+  assert.equal(metrics(ownVolume)?.volume, 0)
+  assert.equal(row(ownVolume)?.metrics?.observedAt, at(today - 200))
+  assert.equal(row(oldVolume)?.metrics?.observedAt, at(today - 1))
+  const own = await keyword(t.app, reader, a, both)
+  assert.deepEqual(own.entry.metrics, row(both)?.metrics)
+  assert.equal(own.metricsHistory[0]?.observedAt, at(today - 5))
+  assert.equal(own.metricsHistory[0]?.value.volume, null)
+  // Smart lists use the age of the volume that actually won, including zero.
+  for (const [operator, expected] of [
+    ['stale', [ownVolume, oldVolume]],
+    ['fresh', [research, both]],
+    ['missing', [ranked]],
+  ] as const) {
+    const preview = await previewKeywordList(t.app, reader, a, {
+      rules: { match: 'all', conditions: [{ field: 'data', operator }] },
+    })
+    assert.deepEqual(new Set(preview.items.map((item) => item.id)), new Set(expected))
+  }
   // Research of another market does not count, the ranking position does.
   assert.equal(row(ranked)?.metrics ?? null, null)
   assert.equal(row(ranked)?.position?.organic, 4)

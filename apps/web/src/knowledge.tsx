@@ -183,10 +183,12 @@ function Entries({ edit }: Pick<Actions, 'edit'>) {
   const options = useSiteOptions()
   const profiles = useDocuments('profile')
   const id = search.entry?.toLowerCase()
+  // The list keeps its head while the options and the profile load.
+  const head = id === undefined && <PageHeader title={t('knTitle')} />
   return (
-    <ResultPanel query={options}>
+    <ResultPanel query={options} head={head}>
       {({ canManage }) => (
-        <ResultPanel query={profiles}>
+        <ResultPanel query={profiles} head={head}>
           {({ items, workspaceId }) =>
             workspaceId !== site.workspaceId ||
             items.some(

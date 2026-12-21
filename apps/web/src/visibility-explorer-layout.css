@@ -1,0 +1,308 @@
+.vx-layout {
+  display: grid;
+  grid-template-columns: clamp(218px, 22%, 272px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.vx-layout
+  :is(
+    .vx-main,
+    .vx-side,
+    .panel,
+    .panel-title,
+    h2,
+    .btn,
+    .btn span,
+    .field,
+    .actions,
+    .feature-row,
+    .feature-list
+  ) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vx-layout .vx-side {
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  justify-content: flex-start;
+  position: sticky;
+  top: 76px;
+  max-height: calc(100dvh - 94px);
+  display: flex;
+  flex-direction: column;
+}
+.vx-layout .vx-scroll,
+.vx-layout .vx-series,
+.vx-layout .vx-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.vx-layout .vx-saved {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.vx-layout .vx-side .btn.row {
+  white-space: normal;
+  text-align: start;
+  height: auto;
+}
+.vx-layout .vx-side bdi {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vx-layout .btn[aria-pressed='true']:not(.primary) {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.vx-layout .vx-main {
+  container-type: inline-size;
+}
+.vx-layout .vx-bars,
+.vx-layout .vx-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.vx-layout .vx-columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(230px, 31%)), 1fr));
+}
+.vx-layout .vx-columns .panel-title:before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--engine);
+}
+.vx-layout :is(.vx-columns > .panel, .vx-segment, .vx-legend > span) {
+  --engine: var(--teal);
+}
+.vx-layout :is(.vx-columns > .panel, .vx-segment, .vx-legend > span):nth-child(2) {
+  --engine: var(--viz-source-search-clicks);
+}
+.vx-layout :is(.vx-columns > .panel, .vx-segment, .vx-legend > span):nth-child(3) {
+  --engine: var(--viz-warn);
+}
+.vx-layout :is(.vx-columns > .panel, .vx-segment, .vx-legend > span):nth-child(4) {
+  --engine: var(--viz-source-visitors);
+}
+.vx-layout .vx-series {
+  max-height: 160px;
+}
+.vx-layout .vx-row {
+  display: grid;
+  grid-template-columns: 42% 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.vx-layout .vx-row bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vx-layout .vx-row > div {
+  display: flex;
+  gap: 3px;
+}
+.vx-layout .btn.vx-segment {
+  flex: 1;
+  cursor: pointer;
+  background: var(--line) content-box;
+  border: 0;
+  border-radius: 3px;
+  min-height: 24px;
+  padding: 6px 0;
+}
+.vx-layout .btn.vx-segment[data-hit='true'] {
+  background: var(--engine) content-box;
+}
+.vx-layout .vx-segment[aria-pressed='true'] {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+.vx-layout .vx-body {
+  max-height: 55dvh;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.vx-layout .vx-body p {
+  white-space: pre-wrap;
+}
+.vx-layout .actions,
+.vx-layout .feature-row {
+  flex-wrap: wrap;
+}
+.vx-layout .actions .btn {
+  white-space: normal;
+  height: auto;
+  max-width: 100%;
+}
+@container (max-width:620px) {
+  .vx-layout .vx-bars {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 850px) {
+  .vx-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vx-layout .vx-side {
+    position: static;
+    max-height: 32dvh;
+  }
+}
+
+.vx-layout .vx-scroll {
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+.vx-layout .vis-explorer .field.text {
+  margin-block: 8px;
+  flex: 1;
+}
+.vx-layout .vx-side .panel-title {
+  padding: 12px;
+}
+.vx-layout .vx-side .panel-title h2 {
+  font-size: 14px;
+}
+
+.vx-layout .vx-side .pages {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  padding: 8px;
+  gap: 4px;
+}
+.vx-layout .vx-side .pages .sub {
+  margin-right: auto;
+}
+
+.vx-layout .vx-search {
+  padding: 14px 15px;
+  display: grid;
+  gap: 12px;
+}
+.vx-layout .vx-side .btn.row[aria-pressed='true'] {
+  box-shadow: inset 3px 0 var(--teal);
+  font-weight: 600;
+}
+.vx-layout .vx-main {
+  gap: 14px;
+}
+.vx-layout .vx-question,
+.vx-layout .vx-legend,
+.vx-layout .vx-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vx-layout .vx-question {
+  padding-top: 8px;
+  overflow-wrap: anywhere;
+}
+.vx-layout .vx-question > div:first-child {
+  flex: 1 1 270px;
+  min-width: 0;
+}
+.vx-layout .vx-question h2 {
+  font-size: 18px;
+  line-height: 1.35;
+  margin: 0 0 4px;
+  letter-spacing: -0.02em;
+}
+.vx-layout .vx-question .pages {
+  padding: 0;
+  border: 0;
+  gap: 6px;
+}
+.vx-layout .vx-legend {
+  justify-content: flex-start;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.vx-layout .vx-legend span:before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 7px;
+  background: var(--engine);
+  margin-right: 5px;
+  border-radius: 2px;
+}
+.vx-layout .vx-columns > .panel {
+  border-top: 3px solid var(--engine);
+  overflow: hidden;
+}
+.vx-layout :is(.vx-columns, .vx-bars) .panel-title {
+  justify-content: flex-start;
+  border: 0;
+  gap: 8px;
+  padding: 16px 16px 4px;
+}
+.vx-layout .vx-series {
+  gap: 14px;
+  padding: 12px 16px 20px;
+}
+.vx-layout .vx-columns .feature-pad {
+  padding: 0;
+  gap: 0;
+}
+.vx-layout .vx-tabs {
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.vx-layout .vx-tabs .btn {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  min-height: 42px;
+  font-size: 12px;
+  color: var(--sub);
+  background: transparent;
+}
+.vx-layout .vx-tabs .btn[aria-pressed='true']:not(.primary) {
+  background: transparent;
+  box-shadow: inset 0 -2px var(--teal);
+  font-weight: 600;
+}
+.vx-layout .vx-body {
+  padding: 16px;
+}
+.vx-layout .vx-body p {
+  margin: 0;
+}
+.vx-layout .vx-columns .feature-row {
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+.vx-layout .vx-totals {
+  display: grid;
+  gap: 4px;
+  padding-inline: 8px;
+}
+.vx-layout .vx-body p {
+  color: var(--fg);
+}
+.vx-layout .vx-body a {
+  color: var(--teal);
+  font-size: 13px;
+}
+.vx-layout .vx-body mark {
+  background: var(--teal-bg);
+  color: var(--teal);
+}

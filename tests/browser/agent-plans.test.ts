@@ -26,7 +26,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
     domain,
     confirmed: true,
   })
-  const root = site.origin + '/#/action?site=' + workspaceId + '&action=agenten'
+  const root = site.origin + '/#/action?site=' + workspaceId
   await page.goto(root)
   await page.reload()
   await visible('Noch keine Arbeitspakete')
@@ -52,23 +52,24 @@ await test('one approved agent recheck links the supplied export, run, task and 
     urlId: issue.urlId,
     rule: issue.rule,
   })
-  await visible('Technik-Agent')
-  const card = page.locator('.ac-agents')
-  await card.getByText(domain + '/', { exact: true }).waitFor()
-  await card.getByText(/Gib der Seite im HTML-Kopf/).waitFor()
+  // The new package arrives on the board with the Site Audit as its requester.
+  // The site holds this one task.
+  const card = page.locator('.task-card:has(.url-path)')
+  await card.locator('.ac-by').getByText('Site Audit').waitFor()
   await screens('agent-plans-open')
-  await click('Zum Arbeitspaket')
+  await card.locator('.ac-open').click()
   // The number of a new package loads once before the address changes.
   await page.waitForURL(/\/actions\/packages\/\d+$/)
   assert.ok(!page.url().includes(packageId))
-  const member = page.getByRole('combobox', { name: 'Zuständig' })
-  await member.selectOption({ label: owner.name })
+  // Assigning is a small action under the person who implements the task.
   await click('Zuweisen')
+  await dialog.getByRole('combobox', { name: 'Zuständig' }).selectOption({ label: owner.name })
+  await dialog.getByRole('button', { name: 'Zuweisen', exact: true }).click()
   await visible('Freigabe steht aus')
   assert.equal(await page.getByRole('button', { name: 'Manuell umgesetzt' }).count(), 0)
   await click('Zur Umsetzung freigeben')
   await click('Manuell umgesetzt')
-  await visible('Nachprüfung steht aus')
+  await page.locator('.ac-status').getByText('Wartet auf den nächsten Crawl').waitFor()
   const requests: string[] = []
   page.on('request', (r) => {
     if (r.method() === 'POST' && r.url().endsWith('/imports')) requests.push(r.url())
@@ -78,7 +79,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   assert.equal(requests.length, 0)
   await click('Nachprüfung starten')
   await dialog.getByRole('combobox', { name: 'Quelle' }).selectOption('page')
-  const approved = dialog.getByRole('button', { name: 'Einmalig freigeben' })
+  const approved = dialog.getByRole('button', { name: 'Nachprüfung starten' })
   assert.ok(await approved.isDisabled())
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'index.html',
@@ -111,9 +112,15 @@ await test('one approved agent recheck links the supplied export, run, task and 
   const verified = await actionPackage(site.db, owner, { workspaceId, packageId })
   assert.equal(verified.state, 'fixed')
   assert.ok(verified.assignment?.approvedAt)
-  await page.goto(root)
-  await card.getByRole('button', { name: /^Letzter Lauf/ }).click()
-  await visible(attempt.operationId)
+  await page.goto(root + '&action=laeufe')
+  // The newest run is the approved recheck.
+  const run = page.waitForResponse((r) => r.url().includes(attempt.operationId) && r.ok())
+  await page
+    .locator('.ac-runs tbody tr')
+    .filter({ hasText: 'Behoben' })
+    .getByRole('button', { name: 'Lauf öffnen' })
+    .click()
+  await run
   await click('Zum letzten Paketvergleich')
   await visible('Handwerk im Winter')
   const requestsToSources: string[] = []
@@ -127,21 +134,30 @@ await test('one approved agent recheck links the supplied export, run, task and 
       requestsToSources.push(path)
   })
   await click('Nachprüfung im Bericht öffnen')
+  // The recheck finished today. The task report covers the task's own days, so
+  // it appears at once. The letter design shows the first two figures only.
   const document = page.getByRole('main').getByRole('article')
+  await document.getByText('Im HTML-Export nachgeprüft', { exact: true }).waitFor()
+  await page.getByRole('combobox', { name: 'Design' }).selectOption('ledger')
   await document.getByText('Im HTML-Export behoben', { exact: true }).waitFor()
   assert.doesNotMatch(await document.innerText(), /Handwerk im Winter|Robin Keller|Seitentitel fehlt/)
   assert.ok(!(await document.innerText()).includes(packageId))
   await screens('agent-plans-report')
   assert.deepEqual(requestsToSources, [])
+  // The changed design is an unsaved edit, so leaving asks once.
   await click('Zum Arbeitspaket')
+  await dialog.getByRole('button', { name: 'Verwerfen', exact: true }).click()
   await visible('Handwerk im Winter')
+  const back = page.waitForResponse((r) => r.url().includes(attempt.operationId) && r.ok())
   await click('Prüflauf')
-  await visible(attempt.operationId)
+  await back
   await page.getByRole('main').getByRole('button', { name: 'Action Center', exact: true }).click()
-  await visible('Technik-Agent')
+  await page.locator('.ac-runs').waitFor()
+  await page.goto(root)
+  await card.getByText('Behoben', { exact: true }).waitFor()
   await click('Sprache wechseln · EN')
   await click('Dark theme')
-  await visible('Technical agent')
+  await card.getByText('Fixed', { exact: true }).waitFor()
   await screens('agent-plans-dark')
   assert.equal(requests.length, 1)
   const browser = page.context().browser()
@@ -167,8 +183,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   const viewer = await context.newPage()
   viewer.setDefaultTimeout(9000)
   await viewer.goto(root)
-  await viewer.getByText('Du hast Lesezugriff.', { exact: true }).waitFor()
-  await viewer.getByRole('button', { name: 'Zum Arbeitspaket' }).click()
+  await viewer.locator('.task-card .ac-open').first().click()
   await viewer.getByText('Handwerk im Winter', { exact: true }).waitFor()
   assert.equal(
     await viewer

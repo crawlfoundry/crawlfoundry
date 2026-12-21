@@ -1,13 +1,21 @@
+import { mountedCard } from '@crawlfoundry/core/cloud-metrics'
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { z } from 'zod'
-import { openDatabase } from '@crawlfoundry/database'
-import { configuration, secretFile } from '@crawlfoundry/database/runtime'
-import { policy, connectionKey } from '@crawlfoundry/core'
+import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
+import { assertMarketMode, configuration, secretFile } from '@crawlfoundry/database/runtime'
+import { policy, connectionKey, mountedConnect } from '@crawlfoundry/core'
+import { logError } from '@crawlfoundry/core/log'
 import { sessions } from './auth.ts'
 import { createApp } from './app.ts'
+import { githubRuntime } from './github-runtime.ts'
+import { readRepositoryFiles } from '@crawlfoundry/core/repository-read'
+import { listenRepository, repositoryEndpoint } from '@crawlfoundry/core/repository-socket'
 import { productionProviders } from './production-providers.ts'
+import { MapProfile } from '@crawlfoundry/contracts/documents'
+// Pool and queue failures of the database package reach the same log.
+setDatabaseLog((event, error) => logError(event, error))
 
 async function start() {
   const origin = z.url().parse(process.env.CF_ORIGIN)
@@ -19,27 +27,59 @@ async function start() {
   )
     throw new Error('Unsupported address')
   const credentials = await configuration('app')
-  const providers = await productionProviders(origin, credentials.epoch)
+  assertMarketMode(credentials.serviceMode, process.env, 'app')
   const db = await openDatabase({ ...credentials, role: 'app', policy })
+  const provider = process.env.CF_MAP_PROVIDER || 'openfreemap'
+  const profile = MapProfile.safeParse(
+    provider === 'google'
+      ? {
+          provider,
+          browserKey: process.env.CF_MAP_BROWSER_KEY,
+          maximumUsd: process.env.CF_MAP_MAX_USD,
+        }
+      : { provider },
+  )
+  if (!profile.success) throw new Error('Invalid map configuration')
+  const cloudCard =
+    process.env.CF_MARKET_MODE === 'cloud' ? await mountedCard(origin, credentials.epoch) : undefined
+  const providers = await productionProviders(origin, credentials.epoch)
+  const connect = await mountedConnect(process.env, origin, credentials.epoch)
   const signing = await secretFile('signing')
   const auth = await sessions((await configuration('auth')).url, origin, signing, credentials.epoch)
+  const rootKey = connectionKey(signing, credentials.epoch)
+  const github = await githubRuntime({ origin, epoch: credentials.epoch, connectionKey: rootKey })
+  const mount = z.enum(['1']).optional().parse(process.env.CF_REPOSITORY_SOCKET)
+  if (mount && !github) throw new Error('Missing repository configuration')
   const service = await createApp({
     origin,
+    mapProfile: profile.data,
     db,
     auth,
     providers,
-    connectionKey: connectionKey(signing, credentials.epoch),
+    ...(connect && { connect }),
+    ...(cloudCard && { cloudCard }),
+    ...(process.env.CF_CONNECT_DISABLED === '1' && { connectDisabled: true }),
+    connectionKey: rootKey,
+    ...(github && {
+      github: { integration: github.integration, grants: github.grants, checks: !!mount },
+    }),
     ...(process.env.CF_SUPPORT_ADDRESS ? { supportAddress: process.env.CF_SUPPORT_ADDRESS } : {}),
     webRoot: resolve('web'),
     assetRoot: resolve('published'),
   })
+  const stopProxy =
+    mount && github
+      ? await listenRepository(await repositoryEndpoint(false), (permit, signal) =>
+          readRepositoryFiles(db, github.reader, permit, signal),
+        )
+      : undefined
   const server = serve({ fetch: service.app.fetch, port: 3000, hostname: '0.0.0.0' })
   await once(server, 'listening')
   async function stop() {
     const closing = once(server, 'close')
     server.close()
     if ('closeAllConnections' in server) server.closeAllConnections()
-    await closing
+    await Promise.all([closing, stopProxy?.()])
     await service.close()
     await Promise.all([db.close(), auth.close()])
   }
@@ -47,17 +87,16 @@ async function start() {
   const handle = () => {
     if (closing) return
     closing = true
-    stop().catch(() => {
-      console.error('Application shutdown failed')
+    stop().catch((error: unknown) => {
+      logError('server.shutdown_failed', error)
       process.exitCode = 1
     })
   }
   process.once('SIGINT', handle)
   process.once('SIGTERM', handle)
 }
-start().catch(() => {
-  console.error(
-    'Application startup failed. Check the origin, role, epoch, schema and provider configuration.',
-  )
+// Check the origin, role, epoch, schema and provider configuration.
+start().catch((error: unknown) => {
+  logError('server.start_failed', error)
   process.exit(1)
 })

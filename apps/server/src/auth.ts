@@ -165,7 +165,10 @@ export function readerGuard(
       prior && time - prior.start < window
         ? prior
         : { start: time, count: 0, touched: prior?.touched ?? -Infinity }
-    if (entry.count >= limit) throw new Fault('limit_reached')
+    if (entry.count >= limit)
+      throw new Fault('rate_limited', {
+        retryAfter: Math.max(1, Math.ceil((entry.start + window - time) / 1000)),
+      })
     if (time - entry.touched >= window) {
       try {
         await touch(db, actor)

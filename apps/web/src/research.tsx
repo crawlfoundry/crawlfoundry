@@ -15,6 +15,8 @@ function Tools() {
     data.directory?.tools?.includes(feature)
   const items: { id: NonNullable<Search['tool']>; label: string }[] = []
   if (enabled('visibility')) {
+    if (data.sites.some((site) => site.modules?.includes('visibility')))
+      items.push({ id: 'checker', label: t('aiCheck') })
     items.push({ id: 'check', label: t('bcTitle') }, { id: 'prompts', label: t('aiExplorer') })
   }
   if (enabled('backlinks')) items.push({ id: 'links', label: t('blTool') })
@@ -42,30 +44,31 @@ function Tools() {
       ) : selected === 'prompts' ? (
         <PromptExplorer global />
       ) : (
-        <ResearchSites />
+        <ResearchSites checker={selected === 'checker'} />
       )}
     </div>
   )
 }
 
-// Keyword research belongs to a website: the tool page lists where it can start.
-function ResearchSites() {
+function ResearchSites({ checker }: { checker: boolean }) {
   const { t, data, openSite, href } = useSessionPage()
-  const sites = data.sites.filter((site) => site.modules?.includes('keywords'))
+  const target = checker ? '/ki/checker' : '/keywords'
+  const sites = data.sites.filter((site) => site.modules?.includes(checker ? 'visibility' : 'keywords'))
   if (!sites.length) return <Notice title={t('notAvailable')} />
   return (
-    <Panel title={t('kdPickSite')} className="kd-sites">
+    <Panel title={t(checker ? 'bcPickSite' : 'kdPickSite')} className="kd-sites">
       <ul>
         {sites.map((site) => (
           <li key={site.workspaceId}>
             <Button
               variant="row"
-              href={href('/keywords', { site: site.workspaceId })}
-              onClick={() => openSite(site, '/keywords')}
+              href={href(target, { site: site.workspaceId })}
+              onClick={() => openSite(site, target)}
             >
               <SiteMark domain={site.domain} />
               <span>
                 <strong>{site.domain}</strong>
+                {checker && <span className="sub">{site.organization}</span>}
                 <span className="sub">{site.organization}</span>
               </span>
             </Button>

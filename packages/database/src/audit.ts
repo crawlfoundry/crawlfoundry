@@ -13,6 +13,7 @@ import type { Tx } from './connection.ts'
 import { site, type Scope } from './access.ts'
 import { Modules } from '@crawlfoundry/contracts/modules'
 import { StorageError } from './connection.ts'
+import { computeRates } from './admission.ts'
 
 // Project only counts and depth from manual selection rules. Never return the
 // operator's excluded paths or raw job inputs on a dashboard or in a report.
@@ -133,10 +134,39 @@ const jobColumns = {
   packageId: sql<PackageId | null>`${j.input}->>'packageId'`,
   workspaceId: j.workspaceId,
   status: j.status,
+  // The initiator in its session or a manager of the organization (paid_cancel.sql).
   canCancel: sql<boolean>`${j.status} in ('queued','running','acceptance_unknown')
-    and ${j.cancelRequestedAt} is null and ${j.actor}=app.config('actor')
-    and ${j.accessRevision}=app.config('stamp') and app.config('credential')::jsonb->>'kind'='session'`,
+    and ${j.cancelRequestedAt} is null and app.config('credential')::jsonb->>'kind'='session'
+    and ((${j.actor}=app.config('actor') and ${j.accessRevision}=app.config('stamp'))
+      or app.cancel_manager(${j.organizationId}))`,
   cancelRequested: sql<boolean>`${j.cancelRequestedAt} is not null`,
+  // A free run surely charged nothing. A priced crawl charged what it checked. A
+  // flat priced run's charge is in the orders list.
+  chargedCents: sql<
+    number | null
+  >`case when ${j.status} in ('completed','blocked','unresolved','failed','cancelled')
+    then coalesce(${j.computeCharged},case when ${j.price}=0 and ${j.computeVersion} is null then 0 end) end`,
+  retryCents: sql<number | null>`case when ${j.status} in ('blocked','unresolved','failed','cancelled')
+    then ${j.price}+coalesce(${j.computeMaximum},0) end`,
+  crawlCharge: sql<{
+    priceVersion: number
+    maximumCents: number
+    chargedCents: number | null
+    pages: number | null
+    renderedPages: number | null
+    lighthouse: {
+      maximumCents: number
+      chargedCents: number | null
+      urls: number | null
+      reserved: boolean
+      skipped?: boolean
+    } | null
+  } | null>`case when ${j.computeVersion} is not null then json_build_object('priceVersion',${j.computeVersion},
+    'maximumCents',${j.computeMaximum},'chargedCents',${j.computeCharged},'pages',${j.computePages},
+    'renderedPages',${j.computeRendered},'lighthouse',case when ${j.computeLab}>0
+      then coalesce(billing.lab_charge_of(${j.id}),json_build_object('maximumCents',${j.computeLab},
+        'chargedCents',null,'urls',null,'reserved',false,
+        'skipped',billing.lab_skipped(${j.id}))::jsonb) end) end`,
   createdAt: j.createdAt,
   // Counts of a running confirmed public crawl. Null for every other job.
   progress: sql<
@@ -199,6 +229,16 @@ const overviewQuery = sql`(WITH recent AS MATERIALIZED (
     (SELECT json_object_agg(state,n) FROM totals) AS counts
   FROM ${workspaces} WHERE ${workspaces.id}=${siteId}) AS overview`
 
+// Crawl prices of the overview, all null without an active price version.
+async function crawlPrices(tx: Tx) {
+  const rates = await computeRates(tx)
+  return {
+    crawlCentsPer1000Pages: rates?.pagesPer1000 ?? null,
+    renderedCentsPer1000Pages: rates?.renderedPer1000 ?? null,
+    lighthouseCentsPer100Urls: rates?.lighthousePer100 ?? null,
+    crawlPriceVersion: rates?.version ?? null,
+  }
+}
 export async function overview(tx: Tx, s: Scope) {
   // PostgreSQL may reuse the plan, never the bound identity or a result.
   const [record] = await tx
@@ -221,6 +261,8 @@ export async function overview(tx: Tx, s: Scope) {
     ...(row.offline ? { offline: true as const } : {}),
     ...(row.displayName ? { displayName: row.displayName } : {}),
     ...(row.pageLimit !== 25 ? { pageLimit: row.pageLimit } : {}),
+    // The active price of our own computing. Null: crawls are free here (compute_price.sql).
+    ...(await crawlPrices(tx)),
     latest: row.latest,
     operations: row.operations,
     ...(row.counts ? { counts: row.counts } : {}),

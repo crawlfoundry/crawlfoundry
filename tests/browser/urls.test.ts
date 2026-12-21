@@ -52,8 +52,9 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
   const root = t.origin + '/api/v1/workspaces/' + a + '/audits/' + auditId
   await page.goto(t.origin + '/#/audit?site=' + a)
   await page.getByRole('button', { name: 'Demo öffnen' }).click()
-  await page.locator('.audit-receipt summary').click()
-  await page.getByRole('button', { name: 'URLs · 10000' }).waitFor()
+  // The audit head names every stored page of the run in its pages tab.
+  const pagesTab = page.getByRole('main').getByRole('button', { name: 'Seiten', exact: true }).first()
+  await pagesTab.filter({ hasText: '10.000' }).waitFor()
   const calls: string[] = []
   page.on('request', (req) => {
     if (req.method() !== 'GET' || req.url().endsWith('/details'))
@@ -89,18 +90,20 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
   }
   assert.equal((await context.request.get(root + '/urls?page=501')).status(), 404)
   const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
-  await click('URLs · 10000')
+  await pagesTab.click()
   const rows = page.locator('tbody tr')
   await rows.nth(19).waitFor()
   assert.equal(await rows.count(), 20)
   await click('Weiter')
   await page.waitForURL(/page=2/)
-  await click('Eingehende Links')
+  await click('Eingehend')
   await page.waitForURL(/order=incoming/)
   await rows.first().waitFor()
-  if (!page.url().includes('direction=desc')) await click('Eingehende Links')
+  if (!page.url().includes('dir=desc')) await click('Eingehend')
+  await page.waitForURL(/dir=desc/)
   await page.getByRole('button', { name: 'Beleg ansehen · /articles/09997/' }).waitFor()
-  await page.getByLabel('Seitenauswahl').selectOption('errors')
+  // The figure for failed requests narrows the table to those pages.
+  await page.locator('.ax-figure').filter({ hasText: 'HTTP-Fehler' }).click()
   await page.getByRole('button', { name: 'Beleg ansehen · /articles/09000/' }).waitFor()
   assert.equal(await rows.count(), 9)
   const back = page.url()
@@ -116,7 +119,8 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
     .getByRole('button', { name: 'Befunde' })
     .click()
   await page.getByRole('button', { name: /Arbeitspaket anlegen/ }).waitFor()
-  await click('Zurück zur URL-Liste')
+  // The breadcrumb leads back to the list the URL was opened from.
+  await page.getByRole('navigation', { name: 'Pfad im Site Audit' }).getByRole('button').nth(1).click()
   await page.waitForURL(back)
   await rows.first().waitFor()
   await click('Befunde')
@@ -124,7 +128,10 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
   await page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ }).waitFor()
   await page.getByRole('button', { name: /Sprache.*EN/ }).click()
   await page.getByRole('heading', { level: 1, name: /title/i }).waitFor()
-  await page.getByRole('button', { name: 'Back to findings' }).click()
+  await page
+    .getByRole('navigation', { name: 'Site audit navigation' })
+    .getByRole('button', { name: /Back to findings/ })
+    .click()
   await page.getByLabel('Choose a rule').waitFor()
   await verifyLayout(page, 'Findings EN')
   assert.deepEqual(calls, [])

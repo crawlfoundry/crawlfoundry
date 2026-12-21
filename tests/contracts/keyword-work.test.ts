@@ -87,13 +87,18 @@ await test('one receipt for two devices, a missing term, scoped retrieval and a 
     assert.equal(record.entry.version, 1)
   }
   const current = targets.map((v, i) => ({ ...v, version: i === 1 ? 0 : 1 }))
-  const free = await offer(current.filter((_, i) => i !== 1))
+  const cached = current.filter((_, i) => i !== 1)
+  const free = await offer(cached)
   assert.equal(free.maximumCents, 0)
-  assert.ok(free.items.every((i) => i.measuredAt && i.unit === null))
+  assert.deepEqual(free.items.map((i) => i.id).sort(), cached.map((i) => i.id).sort())
+  assert.ok(free.items.every((i) => i.measuredAt && i.unit === null && !i.pending))
   await expectProblem(await order(free), 409)
   const remaining = await offer(current)
   assert.equal(remaining.maximumCents, 5)
-  assert.equal(remaining.items.filter((i) => i.unit).length, 1)
+  assert.deepEqual(
+    remaining.items.filter((i) => i.unit).map((i) => i.id),
+    [targets[1]?.id],
+  )
   assert.equal((await order(q, key)).status, 202)
   assert.equal(await processKeywordOrder(worker, job, source), null)
   assert.equal(calls.length, 1)

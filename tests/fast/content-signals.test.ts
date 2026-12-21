@@ -4,7 +4,12 @@ import { test } from 'node:test'
 import { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { Position } from '@crawlfoundry/contracts/keywords'
 import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
-import { assessText, sitePath, titleEvidence } from '../../apps/web/src/content-data.ts'
+import { assessText, searchWorkIndex, sitePath, titleEvidence } from '../../apps/web/src/content-data.ts'
+import {
+  matchesFocus,
+  overlappingQueries,
+  searchRows,
+} from '../../apps/web/src/search-performance-data.ts'
 import {
   contentKind,
   linkTargets,
@@ -186,8 +191,11 @@ await test('clipped, nonadjacent or failed windows show observed rows without in
   const invalid = [
     { ...data, current: { ...data.current, availableFrom: '2026-03-03' } },
     { ...data, previous: { ...data.previous, availableFrom: '2026-02-02' } },
+    { ...data, current: { ...data.current, availableTo: '2026-03-25' } },
+    { ...data, previous: { ...data.previous, availableTo: '2026-02-25' } },
     { ...data, previous: { ...data.previous, period: { from: '2026-01-31', to: '2026-02-27' } } },
     { ...data, unavailable: ['previous' as const] },
+    { ...data, limited: ['previous' as const] },
   ]
   for (const snapshot of [data, ...invalid]) {
     const reading = searchReadings(snapshot, domain, snapshot === data, origin)(pagePath)
@@ -200,13 +208,82 @@ await test('clipped, nonadjacent or failed windows show observed rows without in
     assert.equal(recommendation(page(), reading).action, 'ctLeave')
   }
   const direct = searchReadings(
-    { ...data, totals: 'direct', unavailable: ['date'] },
+    {
+      ...data,
+      totals: 'direct',
+      unavailable: ['date'],
+      current: { ...data.current, availableTo: '2026-03-25' },
+      previous: { ...data.previous, availableTo: '2026-02-25' },
+    },
     domain,
     false,
     origin,
   )(pagePath)
   assert.equal(direct.declining, true)
   assert.equal(direct.losingPosition, true)
+})
+
+await test('incomplete page or pair evidence cannot justify a merge review', () => {
+  const data = report()
+  for (const flag of ['limited', 'unavailable'] as const) {
+    const read = (section: 'page' | 'queryPage') =>
+      searchReadings({ ...data, [flag]: [section] }, domain, false, origin)(pagePath)
+    const partialPage = read('page')
+    assert.equal(partialPage.row, data.groups.page?.[0])
+    assert.equal(partialPage.declining, false)
+    assert.equal(partialPage.losingPosition, false)
+    assert.equal(recommendation(page(), partialPage).action, 'ctLeave')
+    const partialPair = read('queryPage')
+    assert.equal(partialPair.declining, true)
+    assert.equal(partialPair.matches[0]?.query, data.queryPages?.[0])
+    assert.deepEqual(partialPair.matches[0]?.others, ['/winter/'])
+    assert.ok(!partialPair.overlap)
+    assert.equal(recommendation(page(), partialPair).action, 'ctRefresh')
+  }
+})
+
+await test('search work requires the original row, a unique URL and a measured loss', () => {
+  const data = report()
+  const page = data.groups.page?.[0]
+  const pair = data.queryPages?.[1]
+  const foreign = data.queryPages?.[2]
+  assert.ok(page && pair && pair.previous && foreign)
+  const index = (snapshot: GoogleReport, row = pair) =>
+    searchWorkIndex(snapshot, 'queryPage', row, domain, origin)
+  assert.equal(index(data), undefined)
+  data.totals = 'direct'
+  assert.equal(index(data), 1)
+  assert.equal(index(data, { ...pair }), undefined)
+  assert.equal(index(data, foreign), undefined)
+  assert.equal(index({ ...data, queryPages: [pair, { ...pair }] }), undefined)
+  assert.equal(index({ ...data, limited: ['queryPage'] }), undefined)
+  assert.equal(index({ ...data, unavailable: ['previous'] }), undefined)
+  assert.equal(index({ ...data, limited: ['page'] }), 1)
+  assert.equal(searchWorkIndex(data, 'page', page, domain, origin), 0)
+  assert.equal(searchWorkIndex(data, 'page', page, domain, 'http://' + domain), undefined)
+  const duplicate = { ...data, groups: { page: [page, { ...page }] } }
+  assert.equal(searchWorkIndex(duplicate, 'page', page, domain, origin), undefined)
+  pair.previous.clicks = pair.clicks
+  assert.equal(index(data), 1)
+  pair.previous.position = null
+  assert.equal(index(data), undefined)
+})
+
+await test('report filters agree with content on ambiguous pairs and incomplete comparisons', () => {
+  const data = report()
+  const first = data.queryPages?.[0]
+  const second = data.queryPages?.[1]
+  assert.ok(first && second)
+  const duplicated = { ...data, queryPages: [first, second, { ...second }] }
+  const overlap = overlappingQueries(duplicated)
+  assert.equal(overlap.size, 0)
+  assert.deepEqual(searchReadings(duplicated, domain, false, origin)(pagePath).matches[0]?.others, [])
+  const clipped = { ...data, current: { ...data.current, availableTo: '2026-03-25' } }
+  const [row] = searchRows(clipped, 'page')
+  assert.ok(row)
+  assert.equal(row.clicks, values.clicks)
+  assert.equal(row.prior, null)
+  assert.equal(matchesFocus(row, 'decline', overlap), false)
 })
 
 await test('reading checks count only measured paragraphs and ignore old or short text', () => {

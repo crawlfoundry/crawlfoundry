@@ -149,10 +149,13 @@ const result = scope.extend({
     .max(1000)
     .nullable(),
 })
+// An empty relevant_pages response can carry an explicit null total.
+// Enforce zero returned rows below and keep the supplier total unknown.
+const pageResult = result.extend({ total_count: count.nullable() })
 const history = z.object({
   year: z.int().min(2020).max(9999),
   month: z.int().min(1).max(12),
-  metrics: summary,
+  metrics: summary.nullable(),
 })
 const page = z.object({ page_address: z.string(), metrics: summary })
 const competitor = z.object({
@@ -189,9 +192,9 @@ export function readDomainReport(
 ): { report: DomainReport; total?: number; partial: boolean } {
   const { domain, market, page: number, from, to, kind } = MarketSelection.parse(selection)
   const { body } = domainReportParams(type, domain, limit, day, rival, domains)
-  const data = result.parse(value)
+  const data = (type === 'pages' ? pageResult : result).parse(value)
   const items = data.items ?? []
-  const total = data.total_count
+  const total = data.total_count ?? 0
   if (
     kind === 'marketLinks' ||
     number !== 1 ||
@@ -241,29 +244,35 @@ export function readDomainReport(
       ...(rival && { rival }),
       ...(domains && { domains: [...domains] }),
     })
-    return { report, total: count, partial }
+    return { report, ...(data.total_count !== null && { total: count }), partial }
   }
 
   if (type === 'totals') return output(items.map((item) => summary.parse(item.metrics)))
   if (type === 'history') {
     const { date_from, date_to } = historyWindow(day, limit)
-    partial ||= items.length < limit
-    const rows = items.map((item) => {
+    const seen = new Set<string>()
+    const rows = items.flatMap((item) => {
       const row = history.parse(item)
       const month = String(row.year) + '-' + String(row.month).padStart(2, '0') + '-01'
-      if (month < date_from || month > date_to) throw new Error('Invalid historical month')
-      return { month, ...row.metrics }
+      if (month < date_from || month > date_to || seen.has(month))
+        throw new Error('Invalid historical month')
+      seen.add(month)
+      // A month without observations is a gap, never evidence of zero traffic.
+      if (!row.metrics?.organic && !row.metrics?.paid) return []
+      return [{ month, ...row.metrics }]
     })
+    partial ||= rows.length < limit
     return output(rows.sort((a, b) => a.month.localeCompare(b.month)))
   }
-  if (type === 'pages')
-    return output(
-      items.flatMap((item) => {
-        const row = page.parse(item)
-        const address = url(row.page_address, domain)
-        return address ? [{ url: address, ...row.metrics }] : []
-      }),
-    )
+  if (type === 'pages') {
+    const rows = items.flatMap((item) => {
+      const row = page.parse(item)
+      const address = url(row.page_address, domain)
+      return address ? [{ url: address, ...row.metrics }] : []
+    })
+    if (items.length && !rows.length) throw new Error('No publishable ranking pages')
+    return output(rows)
+  }
   if (type === 'rivals') {
     // The supplier ranks the target among its own competitors. Own hosts are no
     // rivals and are not counted as available rows.

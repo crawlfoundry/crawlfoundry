@@ -1,13 +1,16 @@
 // Shared schedules after automation_end.sql: optional end date, ranking runs larger than one
 // order, local keywords, "Run now" next to the planner, missed dates and checked time zones.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
-import { automationService, importKeywords } from '@crawlfoundry/core'
+import { automationService, Fault, importKeywords } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { sql } from 'drizzle-orm'
-import { bind, listScopes, type Principal } from '@crawlfoundry/database'
+import { bind, keywordWork, listScopes, type Principal } from '@crawlfoundry/database'
+import { OrderId } from '@crawlfoundry/contracts/keyword-orders'
 import { computeNextRunAt } from '@crawlfoundry/core/automation-schedule'
 import { setup } from '../setup.ts'
 import { exampleRates } from '../keyword-orders.ts'
@@ -32,7 +35,6 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
   const stranger = await stamped(other, c)
   const rates = exampleRates({ validUntil: Date.now() + 30 * day })
   const svc = automationService(t.app, () => rates)
-  await t.admin.query('UPDATE billing.wallet SET balance=500000 WHERE organization_id=$1', [org])
   const today = isoDay(Date.now())
   const runs = async (id: string) =>
     (
@@ -58,8 +60,9 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
     source: 'manual',
     list: null,
   } as const
-  for (const part of [phrases.slice(0, 200), phrases.slice(200)])
-    await importKeywords(t.app, manager, a, {
+  const ids: string[] = []
+  for (const part of [phrases.slice(0, 200), phrases.slice(200)]) {
+    const imported = await importKeywords(t.app, manager, a, {
       ...market,
       device: 'desktop',
       location: null,
@@ -67,6 +70,8 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
       maximumCents: 0,
       entries: part.map((phrase) => ({ phrase, topic: null })),
     })
+    ids.push(...imported.ids)
+  }
   await importKeywords(t.app, manager, a, {
     ...market,
     device: 'desktop',
@@ -93,6 +98,178 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
     capPerMonthCents: Cents.parse(100000),
   }
 
+  await suite.test(
+    'direct tracking applies the run and month caps without charging the wallet',
+    async () => {
+      // Only the local admission and settlement paths run. No delivery worker or supplier.
+      const card = exampleRates({
+        channel: 'selfhost',
+        simulated: false,
+        direct: {
+          workspaceId: a,
+          organizationId: org,
+          customerId: t.fixture.customerA,
+          grantId: randomUUID(),
+        },
+        serp10: '0.0015',
+        eurPerUsd: '0.9',
+      })
+      const direct = automationService(t.app, () => card)
+      const request = {
+        ...tracking,
+        scope: { kind: 'tracking', filter: 'selected', keywordIds: ids.slice(0, 101), depth: 10 },
+        capPerRunCents: Cents.parse(0),
+        capPerMonthCents: Cents.parse(0),
+      } satisfies CreateScheduleInput
+      await t.admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [org])
+      const preview = await direct.costPreview(manager, a, request)
+      assert.partialDeepStrictEqual(preview, {
+        mode: 'cents',
+        itemCount: 101,
+        pricePerRunCents: 15,
+        exceedsRunCap: true,
+        exceedsBalance: false,
+      })
+      const plan = await direct.createSchedule(manager, a, request)
+      const orders = async () =>
+        (
+          await t.admin.query<{ id: string; exposure: number; price: number }>(
+            'SELECT id,exposure,price FROM jobs.keyword_order WHERE automation_schedule_id=$1 ORDER BY exposure',
+            [plan.id],
+          )
+        ).rows
+      assert.equal(plan.estimatedRunCents, 15)
+      // Old schedules stored an estimate of zero. Neither a stale estimate nor a zero cap authorizes a purchase.
+      await t.admin.query('UPDATE jobs.automation_schedule SET estimated_run_cents=0 WHERE id=$1', [
+        plan.id,
+      ])
+      await due(plan.id, Date.now() - 1000)
+      await runAutomationPlannerTick(worker, () => card)
+      assert.equal((await runs(plan.id)).at(-1)?.reason, 'run_cap_exceeded')
+      assert.equal((await direct.getSchedule(manager, a, plan.id)).estimatedRunCents, 15)
+      assert.equal((await direct.runNow(manager, a, plan.id)).reason, 'run_cap_exceeded')
+      assert.deepEqual(await orders(), [])
+      const cap = Cents.parse(15)
+      await direct.updateSchedule(manager, a, plan.id, { capPerRunCents: cap, capPerMonthCents: cap })
+      // The second order fails the separate direct-account allowance. The first must roll back.
+      const limited = automationService(t.app, () => ({ ...card, riskLimitCents: 14 }))
+      assert.equal((await limited.runNow(manager, a, plan.id)).status, 'blocked_budget')
+      assert.deepEqual(await orders(), [])
+      const start = () => direct.runNow(manager, a, plan.id)
+      const attempts = await Promise.allSettled([start(), start()])
+      const accepted = attempts.find((r) => r.status === 'fulfilled')
+      assert.equal(accepted?.value.status, 'started')
+      assert.equal(accepted?.value.costCents, 15)
+      const failure: unknown = attempts.find((r) => r.status === 'rejected')?.reason
+      assert.ok(failure instanceof Fault)
+      assert.equal(failure.code, 'conflict')
+      const dailyRemaining = async () =>
+        (
+          await t.admin.query<{ cents: number }>(
+            `SELECT billing.direct_remaining($1,$2,$3,15,min(accepted_at))::integer AS cents
+             FROM jobs.keyword_order WHERE automation_schedule_id=$4`,
+            [a, org, t.fixture.customerA, plan.id],
+          )
+        ).rows[0]?.cents
+      assert.equal(await dailyRemaining(), 0)
+      const rows = await orders()
+      assert.deepEqual(
+        rows.map((r) => [r.exposure, r.price]),
+        [
+          [1, 0],
+          [14, 0],
+        ],
+      )
+      const claim = (id: string) =>
+        keywordWork.claim(
+          worker,
+          {
+            v: 1,
+            id: OrderId.parse(id),
+            workspaceId: a,
+            organizationId: org,
+          },
+          card,
+        )
+      const [small, large] = rows
+      assert.ok(small && large)
+      assert.equal((await claim(small.id))?.allowed, true)
+      // A queued order also checks the current cap at dispatch.
+      await direct.updateSchedule(manager, a, plan.id, { capPerRunCents: Cents.parse(14) })
+      assert.equal((await claim(large.id))?.allowed, false)
+      await direct.updateSchedule(manager, a, plan.id, { capPerRunCents: cap })
+      await t.admin.query(
+        `UPDATE jobs.keyword_order SET state=CASE WHEN exposure=1 THEN 'completed' ELSE 'unresolved' END,
+        sent_at=accepted_at,tags='[]',settled_at=$2,charged=0,lease_until=NULL,
+        receipt=jsonb_build_object('costCents',least(exposure,3)) WHERE automation_schedule_id=$1`,
+        [plan.id, Date.now()],
+      )
+      await reconcileAutomationCompletions(worker)
+      const spent = async () => (await direct.getSchedule(manager, a, plan.id)).monthSpentCents
+      assert.equal(await spent(), 15)
+      assert.equal(await dailyRemaining(), 0)
+      assert.equal((await direct.runNow(manager, a, plan.id)).reason, 'month_cap_exceeded')
+      // Even a larger budget must not authorize the same unproven purchase.
+      await direct.updateSchedule(manager, a, plan.id, { capPerMonthCents: Cents.parse(30) })
+      assert.equal((await direct.runNow(manager, a, plan.id)).reason, 'conflict')
+      const nextSlot = Date.now() + 1
+      await due(plan.id, nextSlot)
+      await runAutomationPlannerTick(
+        worker,
+        () => card,
+        () => nextSlot,
+      )
+      assert.equal(
+        (await runs(plan.id)).find((run) => Number(run.slot_at) === nextSlot)?.reason,
+        'conflict',
+      )
+      assert.equal((await orders()).length, 2)
+      await direct.updateSchedule(manager, a, plan.id, { capPerMonthCents: cap })
+      await t.admin.query("UPDATE jobs.keyword_order SET state='failed' WHERE id=$1", [large.id])
+      assert.equal(await spent(), 4)
+      assert.equal(await dailyRemaining(), 11)
+      const entry = (await direct.listWorkspaceSchedules(manager, a)).items.find(
+        (row) => row.id === plan.id,
+      )
+      assert.equal(entry?.monthSpentCents, 4)
+      const editing = await direct.costPreview(manager, a, { ...request, excludeScheduleId: plan.id })
+      assert.partialDeepStrictEqual(editing, {
+        mode: 'cents',
+        monthSpentCents: 4,
+        exceedsMonthCap: true,
+      })
+      // Replay the upgrade on a legacy run with a zero wallet price, including the idempotent retry.
+      const migration = await readFile(
+        new URL('../../packages/database/migrations/automation_exposure.sql', import.meta.url),
+        'utf8',
+      )
+      const backfill = migration.slice(
+        migration.indexOf('WITH costs AS'),
+        migration.indexOf('-- A review'),
+      )
+      await t.admin.query(
+        "UPDATE jobs.automation_run SET cost_cents=0 WHERE schedule_id=$1 AND status='failed'",
+        [plan.id],
+      )
+      assert.equal((await t.admin.query(backfill)).rowCount, 1)
+      assert.equal((await t.admin.query(backfill)).rowCount, 0)
+      assert.equal(await spent(), 4)
+      await direct.updateSchedule(manager, a, plan.id, { capPerMonthCents: Cents.parse(18) })
+      assert.equal((await direct.runNow(manager, a, plan.id)).reason, 'month_cap_exceeded')
+      assert.equal((await orders()).length, 2)
+      assert.deepEqual(
+        (
+          await t.admin.query('SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1', [
+            org,
+          ])
+        ).rows,
+        [{ balance: 0, reserved: 0 }],
+      )
+      await direct.pauseSchedule(manager, a, plan.id)
+    },
+  )
+
+  await t.admin.query('UPDATE billing.wallet SET balance=500000 WHERE organization_id=$1', [org])
   await suite.test('a run covers every keyword in orders of at most 100 under one ceiling', async () => {
     const preview = await svc.costPreview(manager, a, {
       toolKind: 'tracking',

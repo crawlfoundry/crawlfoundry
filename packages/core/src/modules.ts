@@ -34,6 +34,7 @@ export async function moduleQuery<S extends z.ZodType>(
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const workspace = WorkspaceId.parse(id)
+  if (db.prepareRead) db = { ...db, read: await db.prepareRead() }
   let stamp = ''
   let revision = -1
   const value = await workspaceQuery(db, actor, workspace, schema, async (tx, s) => {

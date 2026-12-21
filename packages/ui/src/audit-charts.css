@@ -1,0 +1,269 @@
+/* Charts of the statistics tab: donut, columns and stacked bars. */
+.as-grid.three.fill > :last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
+}
+.as-grid.three.fill > :last-child:nth-child(3n + 2) {
+  grid-column: span 2;
+}
+.as-score strong {
+  font-size: 26px;
+  font-weight: 620;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.as-donut-figure {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+  margin-top: 2px;
+}
+/* The ring grows with its card so a short legend leaves no empty half. */
+.as-donut {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  width: clamp(96px, 27cqi, 136px);
+}
+.as-donut svg {
+  aspect-ratio: 1;
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.as-donut circle {
+  fill: none;
+  stroke-width: 5.2;
+}
+.as-donut .as-donut-track {
+  stroke: var(--hover);
+}
+.as-donut-part {
+  stroke: var(--tone, var(--sub));
+  transition: stroke-width 0.12s ease;
+}
+.as-donut-part.teal {
+  --tone: var(--viz-good);
+}
+.as-donut-part.blue {
+  --tone: var(--viz-info);
+}
+.as-donut-part.amber {
+  --tone: var(--viz-warn);
+}
+.as-donut-part.red {
+  --tone: var(--viz-bad);
+}
+.as-donut-part.purple {
+  --tone: var(--viz-source-audit);
+}
+.as-donut-part.open {
+  cursor: pointer;
+}
+.as-donut-part:hover {
+  stroke-width: 6.6;
+}
+.as-donut-centre {
+  position: absolute;
+  inset: 0 0 auto;
+  aspect-ratio: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  text-align: center;
+  pointer-events: none;
+}
+.as-donut-centre strong {
+  max-width: 66%;
+  white-space: nowrap;
+  font-size: clamp(15px, 4.6cqi, 20px);
+  font-weight: 620;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.as-donut-caption {
+  color: var(--sub);
+  font-size: 11.5px;
+  line-height: 1.3;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.as-donut-figure .as-breakdown {
+  margin-top: 0;
+}
+/* Legend rows: label and count, the share bar and share below. */
+.as-donut-figure .as-breakdown.bars li {
+  grid-template-columns: 8px minmax(0, 1fr) minmax(2.6em, auto);
+  column-gap: 8px;
+  row-gap: 4px;
+  min-height: 0;
+  padding-block: 4px;
+}
+.as-donut-figure .as-breakdown.bars li > .as-meter {
+  grid-row: 2;
+  grid-column: 2;
+}
+.as-donut-figure .as-breakdown.bars li > .as-count {
+  grid-row: 1;
+  grid-column: 3;
+}
+.as-donut-figure .as-share {
+  grid-row: 2;
+  grid-column: 3;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1;
+  text-align: end;
+}
+.as-lines .as-breakdown.bars li {
+  grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
+  row-gap: 3px;
+  min-height: 0;
+  padding-block: 3px;
+}
+.as-lines .as-breakdown.bars li > .as-meter {
+  grid-row: 2;
+  grid-column: 2 / -1;
+}
+@container (max-width:330px) {
+  .as-donut-figure {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .as-donut-figure .as-breakdown {
+    width: 100%;
+  }
+}
+.as-columns {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 168px;
+  margin-top: 4px;
+}
+.as-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+.as-column > .btn,
+.as-column-static,
+.as-column-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font-weight: 450;
+}
+.as-column > .btn {
+  border-radius: 6px;
+}
+.as-column > .btn:hover .as-column-bar rect:not(.track) {
+  opacity: 0.8;
+}
+.as-column strong {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.as-column > .btn strong {
+  color: var(--primary);
+}
+.as-column-bar {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.as-column-bar rect {
+  fill: var(--tone, var(--viz-source-audit));
+}
+.as-column-bar rect.track {
+  fill: var(--hover);
+}
+.as-column small {
+  color: var(--sub);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.as-column.teal {
+  --tone: var(--viz-good);
+}
+.as-column.blue {
+  --tone: var(--viz-info);
+}
+.as-column.amber {
+  --tone: var(--viz-warn);
+}
+.as-column.red {
+  --tone: var(--viz-bad);
+}
+.as-stacked {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.as-stacked li {
+  display: grid;
+  grid-template-columns: minmax(8em, 1fr) minmax(0, 1.6fr) minmax(2.6em, auto);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 28px;
+}
+.as-stacked-bar {
+  display: block;
+  width: 100%;
+  height: 12px;
+}
+.as-stacked-bar .track {
+  fill: var(--hover);
+}
+.as-stacked-part {
+  fill: var(--tone, var(--sub));
+  stroke: var(--surface);
+  stroke-width: 0.6;
+  vector-effect: non-scaling-stroke;
+}
+.as-stacked-part.teal {
+  --tone: var(--viz-good);
+}
+.as-stacked-part.blue {
+  --tone: var(--viz-info);
+}
+.as-stacked-part.amber {
+  --tone: var(--viz-warn);
+}
+.as-stacked-part.red {
+  --tone: var(--viz-bad);
+}
+.as-stacked-part.purple {
+  --tone: var(--viz-source-audit);
+}
+.as-stacked-part.open {
+  cursor: pointer;
+}
+.as-stacked-part.open:hover,
+.as-stacked-part.open:focus-visible {
+  opacity: 0.75;
+  outline: none;
+}
+.as-legend.small {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--sub);
+  gap: 4px 14px;
+}

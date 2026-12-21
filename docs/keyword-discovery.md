@@ -37,28 +37,25 @@ Related keywords and the AI fanout also expand selected candidates (`keys`) inst
 
 Metrics measured in the last 30 days are never bought again. A keyword without data is stored as measured too. A competitor analysis that the domain overview bought in the last 30 days is reused for free. The competitor domain is validated as a public domain name and only sent to DataForSEO, never fetched.
 
-The AI fanout asks the standard models a neutral question per seed (compact) or three (extended), with its built-in web search. Two kinds of queries come back and never mix:
+New Labs purchases require keyword access on the installation. Competitor and gap requests also require a domain overview allowance covering the requested rows. Before each dispatch the service verifies the original account, grant, tariff, exchange rate and reservation for the current UTC day. Revocation or a profile change preserves verified partial results. Further purchases require a new quote.
 
-- **Observed** (cell `ok`, candidate source `fanout`): searches the model ran. OpenAI, Gemini and Anthropic report them directly. Over OpenRouter the Responses API with the server tool `openrouter:web_search` reports them for OpenAI, Anthropic, xAI and DeepSeek models.
-- **Stated** (cell `stated`, candidate source `fanout_stated`): Gemini over OpenRouter searches but reports only a count. So it is asked in a single request without search which searches it would run, with structured output. Models of other makers are tried with search first and fall back to stated queries when no search text comes back. The fanout matrix lists observed and stated rows separately, also for the same phrase.
+AI fanout asks one neutral question per seed in compact mode or three in extended mode. The matrix keeps phrases from different origins separate, even when the words match. `GET /fanout-models` returns the origin in `queryOrigin`.
 
-`GET /fanout-models` names the origin of each model in `queryOrigin`: `observed`, `stated`, `observed_or_stated` or `none` (Perplexity). An OpenRouter maximum covers the search request and one stated request. Answers are data: they never change what the runner does, and no key is part of a prompt. Each request reserves its maximum on the installation limit of the provider before it is sent and settles the reported cost afterwards.
+- **Observed** (`observed`, cell `ok`, source `fanout`) requires query text from a completed search action. A count without query text produces `not_exposed`. A response without a search produces `no_search`. Neither result triggers another purchase.
+- **Stated** (`stated`, source `fanout_stated`) means the model suggested queries. Gemini returns structured suggestions without running a web search.
 
 ### OpenRouter models for the fanout
 
-The fanout always asks exactly one standard model per maker over OpenRouter: `openai/gpt-6-luna` (ChatGPT) and `google/gemini-3.8-flash` (Gemini). They follow the consumer defaults of the AI visibility registry (`VISIBILITY_MODEL_DEFAULTS`) and are fixed in `fanoutStandard`. There is no model choice. Without an OpenRouter key no fanout is offered. Other allowed models in the provider settings serve AI visibility, not discovery.
+With an OpenRouter key, users can select the two standard models in `fanoutStandard`. Additional provider settings do not expand this list. Each model receives at most one paid request per question. Credentials never enter the prompt.
 
-Checked against the OpenRouter model list and live requests on 2026-12-17. Prices in USD per million input and output tokens, plus the search fee per request.
+| Model and published rates                                                                 | Input / output USD per million tokens | Maximum USD per question |
+| ----------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------ |
+| [GPT-6 Luna](https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints)             | 0.10 / 0.50                           | 1.9146                   |
+| [Gemini 3.8 Flash](https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints) | 0.75 / 3.75                           | 0.831972192              |
 
-| Model                        | Queries  | Price         | Cost of one question (measured) |
-| ---------------------------- | -------- | ------------- | ------------------------------- |
-| `openai/gpt-6-luna`          | observed | 0.10 / 0.50   | not measured, cheapest OpenAI   |
-| `anthropic/claude-haiku-5.5` | observed | 0.10 / 0.50   | 0.013 USD                       |
-| `google/gemini-3.8-flash`    | stated   | 0.825 / 4.125 | 0.0003 USD                      |
-| `openai/gpt-5.2` (allowed)   | observed | 1.75 / 14     | 0.033 to 0.039 USD              |
-| `x-ai/grok-4.7` (optional)   | observed | 2 / 6         | 0.053 USD                       |
+The [tariff calculation](../packages/core/src/providers/fanout-openrouter.ts) reserves the full context for each model round, including potential cache writes. Luna accounts for long-context surcharges, up to three [Exa searches](https://openrouter.ai/docs/guides/features/server-tools/web-search) in `auto` mode at USD 0.007 each and a [final model round](https://openrouter.ai/docs/guides/features/server-tools). Gemini gets one round with up to 400 output tokens. [Price filters](https://openrouter.ai/docs/guides/routing/provider-selection) bound token prices and disallow a separate flat request fee. Quotes use the stored exchange rate to convert the maximum to euro cents. A changed account or rate requires a fresh quote even if the rounded price stays the same.
 
-The other models were measured for comparison only.
+Use a dedicated OpenRouter workspace without [BYOK](https://openrouter.ai/docs/guides/overview/auth/byok) or [enforced plugins](https://openrouter.ai/docs/guides/features/plugins). Both can introduce charges outside this calculation. The [key test](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) cannot verify these settings. Never supply a management key here. [Routing metadata](https://openrouter.ai/docs/api/api-reference/responses/create-a-response) can detect BYOK only after dispatch. Missing or conflicting billing evidence keeps the charge open for reconciliation. Compare it with the invoice before placing a new order. Recovery never repeats a dispatched request.
 
 Prices go through the shared price path with the one markup of the sales channel: none for self-hosted installations, 40 % for Connect, 50 % for the cloud. Self-hosted installations pay the supplier price converted with the stored rate. Cloud and Connect quotes answer `unavailable` until discovery has a wallet.
 
@@ -66,7 +63,11 @@ Prices go through the shared price path with the one markup of the sales channel
 
 Confirmed orders and the autocomplete collection run in the worker, never in the app process. The confirmation queues the order and its wake-up in one transaction. The worker takes due orders in a fair order across organizations: at most two at a time per organization, two autocomplete collections and four orders per paid provider for the installation. An order runs at most 30 minutes and five attempts.
 
-Every paid request writes a durable intent right before it leaves, after checking again that the keywords module is on and that the person who confirmed may still write in the workspace. The intent also renews the lease. When a worker loses its lease or stops, the next worker takes the order over and never sends a request with an intent again. A request with a receipt keeps its cost. A request without a receipt makes the order `unresolved`: nothing is sent again, its maximum stays held against the limits for 24 hours and stays in the provider ledger of the installation. After the 24 hours the hold ends. `maintain status` lists unresolved orders older than one hour as `discoveryAlerts` for the operator. DataForSEO live endpoints and AI providers offer no receipt lookup by request, so these orders are not reconciled automatically.
+Immediately before dispatch, the worker verifies that the keywords module is enabled and the person who confirmed the purchase still has write access. It records the request durably and renews the lease. A replacement worker never repeats a recorded request.
+
+For DataForSEO Labs, the worker checks the [response fields](https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live/), including the task ID, path, submitted parameters, market, result counts and costs. For an incomplete or inconsistent response, the worker can query the free [task list](https://docs.dataforseo.com/v3/dataforseo_labs/id_list/) once for a unique matching receipt. This can confirm the bill. Lost results remain unmeasured. An order with verified costs and no delivery ends as `failed`. Partial delivery ends as `partial`.
+
+Without a unique receipt the order remains `unresolved`. The order stops further purchases and AI expansions. Previously delivered queries remain available. The open request’s maximum stays on the installation’s provider ledger and counts against the order budget for 24 hours. The budget hold then expires. `maintain status` lists unresolved orders older than one hour under `discoveryAlerts`.
 
 The amount of an order is the sum of the confirmed provider costs in EUR, rounded up to whole cents once per order and never above the confirmed maximum.
 

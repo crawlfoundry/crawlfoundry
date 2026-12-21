@@ -1,16 +1,9 @@
 import { Fragment, type ReactNode } from 'react'
-import { Button, DataTable, Icon, Loading, State, type Column } from '@crawlfoundry/ui'
+import { Button, DataTable, EmptyState, GhostTable, Icon, Loading, type Column } from '@crawlfoundry/ui'
 import type { SerpKeywords, SerpOverview, SerpType } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import {
-  exportQuery,
-  listPageSize,
-  sizeAddress,
-  tableQuery,
-  type Fit,
-  type Rankings,
-} from './rankings-data.ts'
+import { exportQuery, listPageSize, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
 import { useSerp, useSerpKeywords } from './rankings-depth.ts'
 import { Bar } from './rankings-heatmap.tsx'
 import { serpIcon, serpLabel, serpShort } from './rankings-serp-types.ts'
@@ -63,32 +56,34 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
   return (
     <>
       {overview.isError ? (
-        <LoadProblem
-          error={overview.error}
-          retry={() => {
-            overview.refetch().catch(() => undefined)
-          }}
-        />
+        <LoadProblem query={overview} />
       ) : bare ? (
-        <section className="panel rk-serp-later">
-          <State
-            icon="layers"
-            title={t('rkSerpLater')}
-            description={t('rkSerpLaterText')}
-            action={
-              measure.allowed && (
-                <Button
-                  icon={measure.busy || measure.progress ? 'loading' : 'refresh'}
-                  disabled={measure.busy || !!measure.progress}
-                  onClick={() => measure.start.query(everything)}
-                >
-                  {t('rkSerpMeasure')}
-                  {price !== undefined && <b className="rk-num">{priceText(price, locale, t)}</b>}
-                </Button>
-              )
-            }
-          />
-        </section>
+        // The whole tab has no result page yet: the same empty state as every area.
+        <EmptyState
+          state={measure.allowed ? 'start' : 'empty'}
+          height={440}
+          backdrop={
+            <GhostTable
+              label={t('rkTabSerp')}
+              columns={[t('esColPosition'), t('esColTitle'), t('esColUrl')]}
+              rows={10}
+            />
+          }
+          title={t('rkSerpLater')}
+          note={t('rkSerpLaterText')}
+          action={
+            measure.allowed && (
+              <Button
+                icon={measure.busy || measure.progress ? 'loading' : 'refresh'}
+                disabled={measure.busy || !!measure.progress}
+                onClick={() => measure.start.query(everything, measure.approve(price))}
+              >
+                {t('rkSerpMeasure')}
+                {price !== undefined && <b className="rk-num">{priceText(price, locale, t)}</b>}
+              </Button>
+            )
+          }
+        />
       ) : (
         <div className="rk-cards">
           <section className="panel rk-card rk-landscape">
@@ -396,7 +391,7 @@ function SerpTable({
   error: unknown
   retry: () => unknown
 }) {
-  const { t, locale, search, go, path } = usePage()
+  const { t, locale } = usePage()
   // The feature kinds the own site appears in, and who holds the others.
   const ownTypes = (item: Item) =>
     owned.filter(([feature]) => item.owners.some((o) => o.feature === feature && o.owner === 'own'))
@@ -519,18 +514,7 @@ function SerpTable({
       </div>
       {data.total > 0 && (
         <div className="rk-table-foot">
-          <RankPager
-            page={data.page}
-            pageSize={data.pageSize}
-            total={data.total}
-            change={(next) =>
-              go(path, {
-                ...search,
-                page: next.page > 1 ? next.page : undefined,
-                rkSize: sizeAddress(next),
-              })
-            }
-          />
+          <RankPager page={data.page} pageSize={data.pageSize} total={data.total} />
         </div>
       )}
     </>

@@ -5,7 +5,7 @@ import type { Window } from './analytics.ts'
 import type { AuditSummary } from './audit.ts'
 import { DocumentId, DocumentTitle, Report, ReportBrand } from './documents.ts'
 import { belongsTo } from './market-snapshots.ts'
-import { VitalMetric, type Vitals } from './monitoring.ts'
+import { VitalMetric, vitalReading, type Vitals } from './monitoring.ts'
 
 export const ReleaseState = z.strictObject({
   id: DocumentId,
@@ -589,13 +589,6 @@ function vitalValue(metric: VitalMetric, value: number, language: ReportLanguage
     return '< ' + (0.0001).toLocaleString(language, { maximumFractionDigits: 4 })
   return value.toLocaleString(language, { maximumFractionDigits: 4 })
 }
-// The legacy count was the largest sample across metrics. Never transfer it to one metric.
-function vitalReading(vitals: Vitals, metric: VitalMetric) {
-  const detail = vitals.details?.[metric]
-  const count = detail?.count ?? null
-  const p75 = (detail ? count : vitals.count) === 0 ? null : (vitals[metric] ?? null)
-  return { p75, count }
-}
 
 // Vitals describe one complete snapshot period, never a slice of it.
 export function vitalsPart(
@@ -672,6 +665,39 @@ export type ReportWorkSite = {
 }
 const day = (time: number) => new Date(time).toISOString().slice(0, 10)
 
+function workEvidence(site: ReportWorkSite, task: ReportWorkItem) {
+  let source: 'http' | 'export' | 'rendered' | 'search'
+  let valid: boolean
+  if (task.kind === 'search') {
+    if (task.before.state !== 'retained' || !site.modules?.includes('googleSearch')) return undefined
+    const base = task.before.snapshot
+    if (!belongsTo(new URL(base.url).hostname, site.domain)) return undefined
+    source = 'search'
+    const next = task.after?.state === 'retained' && task.after.snapshot
+    valid =
+      !!next &&
+      next.url === base.url &&
+      next.query === base.query &&
+      next.criterion === base.criterion &&
+      next.span === base.span
+  } else {
+    // An accepted archive is for the receiving team only. A task copied
+    // from it must not feed a customer report, even after a local recheck.
+    if (task.before.state !== 'retained' || site.receivedAudits?.includes(task.before.auditId))
+      return undefined
+    const base = task.before.snapshot
+    if (!base || base.domain !== site.domain || base.source === 'sample') return undefined
+    source = base.source
+    valid =
+      task.after?.state === 'retained' &&
+      task.after.snapshot?.domain === site.domain &&
+      task.after.snapshot.source === source &&
+      task.after.auditId !== task.before.auditId &&
+      (task.after.outcome === 'fixed' || task.after.outcome === 'still_present')
+  }
+  return { source, valid }
+}
+
 // Keep links to individual tasks in the editor only. Documents freeze aggregate values.
 export function reportWork<T extends ReportWorkItem>(
   site: ReportWorkSite,
@@ -699,35 +725,9 @@ export function reportWork<T extends ReportWorkItem>(
       continue
     const date = day(decidedAt)
     const applied = includes(date) ? date : undefined
-    let source: 'http' | 'export' | 'rendered' | 'search'
-    let valid: boolean
-    if (task.kind === 'search') {
-      if (task.before.state !== 'retained' || !site.modules?.includes('googleSearch')) continue
-      const base = task.before.snapshot
-      if (!belongsTo(new URL(base.url).hostname, site.domain)) continue
-      source = 'search'
-      const next = task.after?.state === 'retained' && task.after.snapshot
-      valid =
-        !!next &&
-        next.url === base.url &&
-        next.query === base.query &&
-        next.criterion === base.criterion &&
-        next.span === base.span
-    } else {
-      // An accepted archive is for the receiving team only. A task copied
-      // from it must not feed a customer report, even after a local recheck.
-      if (task.before.state !== 'retained' || site.receivedAudits?.includes(task.before.auditId))
-        continue
-      const base = task.before.snapshot
-      if (!base || base.domain !== site.domain || base.source === 'sample') continue
-      source = base.source
-      valid =
-        task.after?.state === 'retained' &&
-        task.after.snapshot?.domain === site.domain &&
-        task.after.snapshot.source === source &&
-        task.after.auditId !== task.before.auditId &&
-        (task.after.outcome === 'fixed' || task.after.outcome === 'still_present')
-    }
+    const proof = workEvidence(site, task)
+    if (!proof) continue
+    const { source, valid } = proof
     const checked =
       valid &&
       after?.state === 'retained' &&

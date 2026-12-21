@@ -44,6 +44,8 @@ function site(size: number, extra: (path: string) => string = () => '') {
       path,
       status: 200,
       redirects: 0,
+      // Replaying the same page must retain its timing regardless of test runner load.
+      elapsed: n + 1,
       html:
         '<html lang="de"><title>Seite ' +
         n +

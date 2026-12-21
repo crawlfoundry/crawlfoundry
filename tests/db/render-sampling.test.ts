@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
 import {
   getAuditInsights,
   getAuditSummary,
   getOperation,
-  policy,
   siteCrawlStatus,
   startSiteCrawl,
 } from '@crawlfoundry/core'
@@ -16,6 +14,7 @@ import type { RenderInput, Renderer } from '@crawlfoundry/contracts/render'
 import { listScopes, work } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
+import { withAuditStartSession } from './audit-start-session.ts'
 
 // Synthetic pages and a fake renderer only. No adapter opens a connection.
 const garden = 'garten.auditfixture'
@@ -166,33 +165,14 @@ await test('a site crawl stores raw against rendered differences and one render 
 await test('the database refuses a rendering choice outside a confirmed site crawl', async () => {
   await using t = await setup()
   const { a, b, owner } = t.fixture
-  const app = new Client({ connectionString: t.urls.app })
-  await app.connect()
-  try {
-    await app.query('BEGIN')
-    await app.query(
-      `SELECT set_config('cf.epoch',$1,true),set_config('cf.policy',$2,true),set_config('cf.credential',$3,true)`,
-      [t.epoch, policy, JSON.stringify(owner)],
-    )
-    const [site] = (
-      await app.query<{ site: string; org: string; actor: string; stamp: string }>(
-        'SELECT site,org,actor,stamp FROM app.sites($1)',
-        [a],
-      )
-    ).rows
-    assert.ok(site)
-    await app.query(
-      `SELECT set_config('cf.site',$1,true),set_config('cf.org',$2,true),set_config('cf.actor',$3,true),
-         set_config('cf.action','start',true),set_config('cf.stamp',$4,true)`,
-      [site.site, site.org, site.actor, site.stamp],
-    )
+  await withAuditStartSession(t, async (app, stamp) => {
     const insert = (input: unknown) =>
       app.query(
         `INSERT INTO jobs.operation(id,organization_id,workspace_id,customer_id,actor,input,created_at,status,
            result_id,price,price_version,access_revision)
          SELECT gen_random_uuid(),w.organization_id,w.id,w.customer_id,$2,$4::jsonb,0,'queued',
            gen_random_uuid(),0,1,$3 FROM app.workspace w WHERE w.id=$1`,
-        [a, owner.subject, site.stamp, JSON.stringify(input)],
+        [a, owner.subject, stamp, JSON.stringify(input)],
       )
     await app.query('SAVEPOINT plain')
     assert.equal((await insert({ mode: 'sample', pageLimit: 5 })).rowCount, 1)
@@ -207,10 +187,7 @@ await test('the database refuses a rendering choice outside a confirmed site cra
       await assert.rejects(insert(input), /insufficient_privilege|permission|violat/)
       await app.query('ROLLBACK TO SAVEPOINT forged')
     }
-    await app.query('ROLLBACK')
-  } finally {
-    await app.end()
-  }
+  })
   // Without a renderer the choice 'all' is refused before any job exists.
   delete process.env.CF_RENDER_ENABLED
   await assert.rejects(startSiteCrawl(t.app, owner, b, randomUUID(), { pageLimit: 5, rendering: 'all' }))

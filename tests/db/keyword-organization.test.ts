@@ -122,9 +122,7 @@ await test('list, saved view, and keyword planning constraints + RLS enforce ten
   const appClient = new Client({ connectionString: t.urls.app })
   await appClient.connect()
   try {
-    const leaked = await appClient.query(`SELECT id FROM data.keyword_list WHERE workspace_id=$1`, [
-      a,
-    ])
+    const leaked = await appClient.query(`SELECT id FROM data.keyword_list WHERE workspace_id=$1`, [a])
     assert.equal(leaked.rows.length, 0)
   } finally {
     await appClient.end()

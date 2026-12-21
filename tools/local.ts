@@ -7,12 +7,12 @@ import { Client } from 'pg'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { readFile, stat } from 'node:fs/promises'
 import { GoogleConfig, AutocompleteConfig, LocalVisibility } from '@crawlfoundry/core/providers'
-import { fork } from 'node:child_process'
+import { startWorker } from './local-worker.ts'
+export { startWorker } from './local-worker.ts'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
-import { setTimeout as delay } from 'node:timers/promises'
 import { serve } from '@hono/node-server'
 import { testDatabase } from './test-database.ts'
 import { openDatabase } from '@crawlfoundry/database'
@@ -24,53 +24,6 @@ import { migrate, type Connections } from '@crawlfoundry/database/migrate'
 import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
 import { sessions, hashPassword } from '@crawlfoundry/server/auth'
 import { developerPostgres, disposablePostgres, freePort, root, secret } from './postgres.ts'
-
-export async function startWorker(
-  url: string,
-  epoch: string,
-  autocomplete?: AutocompleteConfig,
-  suggestionSet?: string,
-  simulatedRates?: RateCard,
-  fetchSocket?: string,
-) {
-  const child = fork(new URL('./sample-worker.ts', import.meta.url), [], {
-    execArgv: [],
-    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-    // The worker reaches the local site crawl service through this socket only.
-    ...(fetchSocket && { env: { ...process.env, CF_FETCH_SOCKET: fetchSocket } }),
-  })
-  const exited = once(child, 'exit')
-  let stopping = false
-  child.once('exit', (code, signal) => {
-    // Jobs stay queued until the next start. The reason must reach the log.
-    if (!stopping)
-      console.error('Sample worker exited (' + (signal ?? code) + '). Jobs wait for a restart.')
-  })
-  try {
-    const ready = once(child, 'message', { signal: AbortSignal.timeout(20000) })
-    child.send({ url, epoch, autocomplete, suggestionSet, simulatedRates, site: !!fetchSocket })
-    if ((await Promise.race([ready, exited]))[0] !== 'ready')
-      throw new Error('Sample worker did not start')
-  } catch (error) {
-    child.kill()
-    throw error
-  }
-  return async () => {
-    stopping = true
-    if (child.connected) child.disconnect()
-    const controller = new AbortController()
-    try {
-      await Promise.race([
-        exited,
-        delay(8000, undefined, { signal: controller.signal }).then(() => child.kill()),
-      ])
-      const code: unknown = (await exited)[0]
-      if (code !== 0) throw new Error('Unexpected worker exit')
-    } finally {
-      controller.abort()
-    }
-  }
-}
 
 const LocalCrawl = z.strictObject({ contact: z.email().max(254).optional() })
 // Serves site crawls on a private socket of this process. The gateway keeps SSRF
@@ -106,6 +59,7 @@ type LocalOptions = {
   port?: number
   worker?: boolean
   web?: boolean
+  mapProfile?: ServerOptions['mapProfile']
   events?: ServerOptions['events']
   mail?: SmtpOptions
   // The operator's address for problem reports.
@@ -317,6 +271,39 @@ export async function developer(home: string, port: number) {
   )
 }
 
+// Resolve the supplier, prices and suggestion cache once for the API and workers.
+function localSources(
+  options: StartOptions,
+  demo: boolean,
+  config: AutocompleteConfig | undefined,
+  signing: string,
+  epoch: string,
+) {
+  const rates = demo ? options.simulatedRates : undefined
+  const marketSupplier = demo ? options.marketDemo?.config : options.providers?.marketSupplier
+  const suggestions = config && {
+    suggestionsEnabled: true,
+    suggestionSet: localSuggestionSet(signing, epoch, config),
+    ...('direct' in config ? { suggestionDirect: config.direct } : {}),
+  }
+  const serverOptions: Pick<ServerOptions, 'providers' | 'discovery'> = {}
+  if (options.providers || config || options.marketLibrary || marketSupplier || rates) {
+    serverOptions.providers = {
+      ...options.providers,
+      ...(options.marketLibrary && { marketLibrary: options.marketLibrary }),
+      ...(marketSupplier && { marketSupplier }),
+      ...suggestions,
+      ...(rates && { keywordRates: rates }),
+    }
+  }
+  if (options.discovery || config)
+    serverOptions.discovery = {
+      ...options.discovery,
+      autocomplete: options.discovery?.autocomplete ?? config,
+    }
+  return { marketSupplier, rates, suggestionSet: suggestions?.suggestionSet, serverOptions }
+}
+
 async function start<T>(
   options: StartOptions,
   demo: boolean,
@@ -340,19 +327,17 @@ async function start<T>(
     const key = connectionKey(signing, epoch)
     // Settings saved by the installation operator take precedence over the
     // developer files. Autocomplete changes apply after a restart.
-    const { providerHub } = await import('@crawlfoundry/core/provider-settings')
+    const { providerHub, agentKey } = await import('@crawlfoundry/core/provider-settings')
     const installed = providerHub(db, key)
     await installed.refresh().catch(() => console.error('Provider settings could not be loaded'))
     const config = installed.profile().autocomplete ?? options.autocomplete
-    const rates = demo ? options.simulatedRates : undefined
-    const marketSupplier = demo ? options.marketDemo?.config : options.providers?.marketSupplier
-    const profile = config
-      ? {
-          suggestionsEnabled: true,
-          suggestionSet: localSuggestionSet(signing, epoch, config),
-          ...('direct' in config ? { suggestionDirect: config.direct } : {}),
-        }
-      : undefined
+    const { marketSupplier, rates, suggestionSet, serverOptions } = localSources(
+      options,
+      demo,
+      config,
+      signing,
+      epoch,
+    )
     // The worker and the image previews share one local site crawl service.
     const fetchSocket =
       options.worker !== false && options.siteCrawl
@@ -360,6 +345,7 @@ async function start<T>(
         : undefined
     const { localFetch } = await import('@crawlfoundry/worker/fetch-client')
     const service = await createApp({
+      mapProfile: options.mapProfile ?? { provider: demo ? 'off' : 'openfreemap' },
       ...(fetchSocket && { imagePreview: localFetch(fetchSocket) }),
       ...(demo && options.simulatePayments && { simulatePayments: true }),
       ...(demo && options.marketDemo && !options.marketDemo.manual && { simulateMarketSeries: true }),
@@ -375,25 +361,8 @@ async function start<T>(
       connectionKey: key,
       ...(options.supportAddress ? { supportAddress: options.supportAddress } : {}),
       ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
-      ...(options.providers || config || options.marketLibrary || marketSupplier || rates
-        ? {
-            providers: {
-              ...options.providers,
-              ...(options.marketLibrary && { marketLibrary: options.marketLibrary }),
-              ...(marketSupplier && { marketSupplier }),
-              ...profile,
-              ...(rates && { keywordRates: rates }),
-            },
-          }
-        : {}),
+      ...serverOptions,
       ...(options.events ? { events: options.events } : {}),
-      // Discovery uses the same suggestion source as the live suggestions,
-      // the gateway included.
-      ...(options.discovery || config
-        ? {
-            discovery: { ...options.discovery, autocomplete: options.discovery?.autocomplete ?? config },
-          }
-        : {}),
       // CF_WEB_DIST lets a check serve a separately built bundle (tests/browser/bundle.ts).
       ...(options.web ? { webRoot: process.env.CF_WEB_DIST || join(root, 'apps/web/dist') } : {}),
     })
@@ -404,9 +373,10 @@ async function start<T>(
           urls.worker,
           epoch,
           config,
-          profile?.suggestionSet,
+          suggestionSet,
           rates,
           fetchSocket || undefined,
+          prefix === 'cfdev',
         ),
       )
       const { mailKey } = await import('@crawlfoundry/core/mail')
@@ -474,6 +444,12 @@ async function start<T>(
         { refresh: () => discoveryHub.refresh() },
       ),
     )
+    // The Crawl Foundry agent calls paid models. It starts only with
+    // CF_AGENT_WORKER=1, so a local run never spends money by itself.
+    if (process.env.CF_AGENT_WORKER === '1') {
+      const { installationAgent } = await import('@crawlfoundry/worker/agent')
+      resources.defer(await installationAgent(discoveryDb, agentKey(key)))
+    }
     const server = serve({ fetch: service.app.fetch, port, hostname: '127.0.0.1' })
     await once(server, 'listening')
     resources.defer(async () => {
