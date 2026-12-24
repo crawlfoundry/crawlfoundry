@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { Pool } from 'pg'
 import { schemaLevel } from './history.ts'
 import { z } from 'zod'
-import { StorageError, verifyRole } from './connection.ts'
+import { guardClients, StorageError, verifyRole } from './connection.ts'
 import { reportDatabase } from './log.ts'
 
 export async function authConnection(url: string, epoch: string, policy: string) {
@@ -19,6 +19,7 @@ export async function authConnection(url: string, epoch: string, policy: string)
     statement_timeout: 20000,
   })
   db.on('error', (error) => reportDatabase('identity.unavailable', error))
+  guardClients(db)
   async function assertReady() {
     if (
       (
@@ -47,6 +48,7 @@ export async function authConnection(url: string, epoch: string, policy: string)
     idle_in_transaction_session_timeout: 30000,
   })
   gate.on('error', (error) => reportDatabase('login_guard.unavailable', error))
+  guardClients(gate)
   async function duringLogin<T>(run: () => Promise<T>) {
     const c = await gate.connect()
     try {

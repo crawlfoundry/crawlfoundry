@@ -86,6 +86,14 @@ export async function verifyRole(pool: Pool, role: 'app' | 'agent' | 'worker' | 
   if (!info?.safe || info.role !== 'cf_' + role || Number(info.level) !== schemaLevel)
     throw new Error('Unsupported runtime role or schema')
 }
+// The pool only listens to idle connections. Without a listener of its own, a connection in
+// use that ends between two queries would end the process. Its next query fails and is
+// reported there.
+export function guardClients(pool: Pool) {
+  pool.on('connect', (client) => {
+    client.on('error', () => undefined)
+  })
+}
 export async function openDatabase(options: ConnectionOptions): Promise<Database> {
   const { epoch, policy, url, role } = options
   const serviceMode = ServiceMode.parse(options.serviceMode ?? 'selfhost')
@@ -100,6 +108,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     idle_in_transaction_session_timeout: 30000,
   })
   pool.on('error', report)
+  guardClients(pool)
   const db = drizzle(pool)
   let queue: PgBoss
   try {
