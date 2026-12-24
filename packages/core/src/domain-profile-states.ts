@@ -2,7 +2,7 @@ import {
   type FigureTrend,
   type ModuleReason,
   type ModuleState,
-  type OverviewModule,
+  type ProfileModule,
   type TrendFigure,
   type TrendGranularity,
   isFresh,
@@ -15,9 +15,9 @@ import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 export type SavedCopy = {
   day: string
   fetchedAt: number
-  partial: boolean
-  rows: number
-  total: number | null
+  partial?: boolean
+  rows?: number
+  total?: number | null
 }
 export type OrderState = {
   state: string
@@ -44,7 +44,7 @@ const lease = 90000
 // an order closed without a recorded reason all end as failed. Nothing waits
 // forever.
 export function moduleState(
-  module: OverviewModule,
+  module: ProfileModule,
   own: boolean,
   copy: SavedCopy | undefined,
   order: OrderState | undefined,

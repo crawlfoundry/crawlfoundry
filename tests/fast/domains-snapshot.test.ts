@@ -125,6 +125,18 @@ await test('imports keep paid results, checked absences, unmeasured channels and
   assert.equal(snapshotComparison(snapshot, null, domains, 'paid', 'generic').rows.length, 0)
 })
 
+await test('a shortened address stays a position without a page', () => {
+  const organic = [{ ...own, url: 'https://garten.example/', cut: true as const }]
+  const [row] = snapshotComparison(
+    { ...snapshot, rows: [{ phrase: 'konto', organic }] },
+    null,
+    domains,
+    'organic',
+  ).rows
+  assert.deepEqual([row?.latest.ranks[0], row?.latest.urls[0]], [12, null])
+  assert.equal(row?.latest.hits[0]?.cut, true)
+})
+
 await test('partial or unrelated imports cannot establish a trend or a lost position', () => {
   const partial = { ...snapshot, partial: true, total: 35 }
   const candidates: DomainSnapshot[] = [

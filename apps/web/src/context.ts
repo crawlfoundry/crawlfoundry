@@ -19,6 +19,7 @@ import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
 import { Assistant, CitationOwner, CitationSort } from '@crawlfoundry/contracts/visibility-citations'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
+import { TargetLinkReportType, TargetReportType } from '@crawlfoundry/contracts/target-report'
 import {
   RankFlag,
   RankingSort,
@@ -50,7 +51,9 @@ export const searchSchema = z.object({
   linkDoc: z.uuid().optional().catch('invalid'),
   // One saved additional module of the domain overview. Both values open it together.
   reportDoc: z.uuid().optional().catch('invalid'),
-  modul: DocumentReportType.optional().catch(undefined),
+  modul: DocumentReportType.exclude([...TargetReportType.options, ...TargetLinkReportType.options])
+    .optional()
+    .catch(undefined),
   linkScope: z.enum(['domain', 'host', 'directory', 'page']).optional().catch(undefined),
   linkSort: z
     .enum([
@@ -71,6 +74,9 @@ export const searchSchema = z.object({
     .catch(undefined),
   // Backlinks: one list of the situation, its sort column, text search, page size
   // and an earlier day to read the situation as of (ADR 0010).
+  // One folder or page of the checked domain, shared by domain overview and backlinks.
+  tgScope: z.enum(['host', 'folder', 'page']).optional().catch(undefined),
+  tgPath: z.string().max(600).optional().catch(undefined),
   blDomain: z.string().max(253).optional().catch(undefined),
   blTable: z.enum(['domains', 'links', 'anchors', 'pages']).optional().catch(undefined),
   blSort: z.string().max(20).optional().catch(undefined),

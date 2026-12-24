@@ -79,10 +79,17 @@ export async function linkStates(tx: Tx, s: Scope, limit: number) {
     .map((state) => ({ ...state, modules: [...state.modules] }))
 }
 
-// Deletes one saved state with every page. Each needs the right to manage the website.
-export async function removeLinkState(tx: Tx, s: Scope, domain: string, date: string) {
+// Deletes one saved state with every page. Each needs the right to manage the website. With
+// a key only the lists of that part of the domain go, else those of the whole day.
+export async function removeLinkState(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  date: string,
+  key: string | null = null,
+) {
   const answer = await tx.execute(
-    sql`SELECT data.erase_link_state(${s.site},ARRAY[${nameList(domain)}]::text[],${date}) AS removed`,
+    sql`SELECT data.erase_link_state(${s.site},ARRAY[${nameList(domain)}]::text[],${date},${key}::text) AS removed`,
   )
   return z.int().parse(answer.rows[0]?.removed)
 }

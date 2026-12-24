@@ -5,6 +5,8 @@ import { Market } from './keywords.ts'
 import { CandidateKey, DiscoveryRunId, runLimits } from './keyword-discovery.ts'
 import { WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
+import { MarketTarget } from './market-target.ts'
+import { TargetLinkReportType, TargetReportType } from './target-report.ts'
 import { marketFailureFamily } from './backlinks.ts'
 import { reasonEnum } from './errors.ts'
 import { PoolState } from './competitors.ts'
@@ -31,6 +33,12 @@ export const MarketExport = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('domainKeywords'),
     documents: z.array(z.uuid()).min(1).max(400),
+  }),
+  // The saved documents behind the lists of one folder, page or host name.
+  z.strictObject({
+    kind: z.literal('targetList'),
+    group: z.enum(['keywords', 'backlinks']),
+    documents: z.array(z.uuid()).min(1).max(20),
   }),
   z.strictObject({
     kind: z.enum(['keywords', 'visibility']),
@@ -78,6 +86,10 @@ export const ProfileModule = z.enum([
   'linkChanges',
   'linkGap',
   'links',
+  'targetKeywords',
+  'targetPages',
+  'targetReferrers',
+  'targetLinks',
 ])
 export type ProfileModule = z.infer<typeof ProfileModule>
 export const linkModules = [
@@ -90,6 +102,8 @@ export const linkModules = [
   'linkChanges',
   'linkGap',
   'links',
+  'targetReferrers',
+  'targetLinks',
 ] as const satisfies readonly ProfileModule[]
 export function isLinkModule(module: ProfileModule) {
   return (linkModules as readonly string[]).includes(module)
@@ -315,6 +329,8 @@ export const ProfileObservation = z.strictObject({
   module: ProfileModule,
   market: MarketKey,
   rival: WebsiteDomain.nullable(),
+  // The part of the domain the list was fetched for, absent for the whole domain.
+  target: MarketTarget.optional(),
   day: Day,
   fetchedAt: z.int().positive(),
   source: z.enum(['purchase', 'library']),
@@ -346,7 +362,14 @@ export const ModulesQuery = z.strictObject({
 export type ModulesQuery = z.infer<typeof ModulesQuery>
 export const ProfileDocument = z.strictObject({
   id: z.uuid(),
-  kind: z.enum(['domainSnapshot', 'domainReport', 'linkReport', 'marketLinks']),
+  kind: z.enum([
+    'domainSnapshot',
+    'domainReport',
+    'linkReport',
+    'marketLinks',
+    'targetReport',
+    'targetLinkReport',
+  ]),
   body: z.record(z.string(), z.unknown()),
 })
 export const DomainModules = z.strictObject({
@@ -470,6 +493,34 @@ export const ModuleStatus = z.strictObject({
   canCancel: z.boolean().optional(),
 })
 export type ModuleStatus = z.infer<typeof ModuleStatus>
+
+// The lists fetched for one folder, page or host name, apart from those of the domain.
+export const TargetQuery = z.strictObject({
+  domain: MarketDomain,
+  group: ProfileGroup,
+  market: Market,
+  target: MarketTarget,
+})
+export type TargetQuery = z.infer<typeof TargetQuery>
+export const TargetStatus = ModuleStatus.pick({
+  state: true,
+  day: true,
+  own: true,
+  fresh: true,
+  since: true,
+  reason: true,
+  orderId: true,
+  chargedCents: true,
+  canCancel: true,
+}).extend({
+  module: z.union([TargetReportType, TargetLinkReportType]),
+  // This list can be bought right now and the saved list of the domain does not already
+  // hold every row of it.
+  offered: z.boolean(),
+  // A list is saved and would be free again, but may not be shown right now.
+  withheld: z.boolean(),
+})
+export type TargetStatus = z.infer<typeof TargetStatus>
 // Surfaces that read the domain profile. A surface shows its full view only after
 // its own fetch. Parts other surfaces brought in stay a hint in its entry state.
 export const Surface = z.enum(['domainOverview', 'backlinks', 'competitors', 'keywordResearch'])
@@ -499,6 +550,19 @@ export const SurfaceOpened = z.strictObject({
   opened: SurfacesOpened,
 })
 export type SurfaceOpened = z.infer<typeof SurfaceOpened>
+
+export const DomainTarget = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  target: MarketTarget,
+  // The person may buy. The price comes with the offer.
+  canBuy: z.boolean(),
+  blocked: Blocked.nullable(),
+  // The newest saved list per module, bodies are parsed with the document contracts.
+  documents: z.array(ProfileDocument).max(2),
+  modules: z.array(TargetStatus).max(2),
+})
+export type DomainTarget = z.infer<typeof DomainTarget>
 
 export const DomainStatus = z.strictObject({
   workspaceId: WorkspaceId,

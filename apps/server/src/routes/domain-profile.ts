@@ -6,12 +6,14 @@ import {
   ComparisonQuery,
   DomainComparison,
   DomainStatus,
+  DomainTarget,
   DomainTrends,
   MarketExport,
   MarketExportDecision,
   OpenSurface,
   StatusQuery,
   SurfaceOpened,
+  TargetQuery,
   TrendQuery,
   DomainEntities,
   DomainModules,
@@ -210,6 +212,21 @@ export function domainProfileRoutes({ actor, db }: Services, supplier?: Supplier
             c,
             DomainModules,
             await service.modules(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/target',
+        validator('json', (raw) => input(TargetQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DomainTarget,
+            await service.target(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

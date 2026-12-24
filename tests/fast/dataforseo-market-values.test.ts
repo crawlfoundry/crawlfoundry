@@ -163,6 +163,48 @@ await test('ranked keywords keep result page types, rank changes and link streng
   assert.equal(plain?.serpLinks, undefined)
 })
 
+await test('a path that is not stored costs only the address, never the row or the list', () => {
+  const at = (url: string, keywordText: string, host = 'www.shop.example') => ({
+    ...item,
+    keyword_data: { ...keyword, keyword: keywordText },
+    ranked_serp_element: { ...ranking, serp_item: { ...hit, url, domain: host } },
+  })
+  const read = (...items: unknown[]) => {
+    const total = items.length
+    const list = { ...result, items, items_count: total, total_count: total }
+    const out = readMarketValues(selection, list, day, 10)
+    assert.ok(out.kind === 'domainSnapshot')
+    return out
+  }
+  const base = 'https://www.shop.example'
+  for (const path of ['/login', '/api/x', '/..', '/login?token=geheim', '/' + 'wort-'.repeat(500)])
+    for (const place of [0, 1, 2]) {
+      const list = [at(base + '/a', 'eins'), at(base + '/b', 'zwei')]
+      list.splice(place, 0, at(base + path, 'konto'))
+      const out = read(...list)
+      assert.deepEqual([out.rows.length, out.partial, out.total], [3, false, 3], path.slice(0, 20))
+      const [found] = out.rows[place]?.organic ?? []
+      assert.deepEqual([found?.position, found?.url, found?.cut], [3, base + '/', true])
+      assert.equal(out.rows[place]?.traffic, 12.75)
+      assert.doesNotMatch(JSON.stringify(out), /login|api|geheim|wort-/)
+    }
+  // The start page itself stays a page.
+  assert.equal(read(at(base + '/', 'start')).rows[0]?.organic?.[0]?.cut, undefined)
+  for (const wrong of [
+    'http://localhost/a',
+    'https://name:wort@www.shop.example/a',
+    'https://other.example/a',
+  ]) {
+    const out = read(at(wrong, 'falsch'), at(base + '/a', 'eins'))
+    assert.deepEqual([out.rows.map((row) => row.phrase), out.partial], [['eins'], true], wrong)
+    assert.throws(() => read(at(wrong, 'falsch')), /No publishable/)
+  }
+  // A foreign website is another order.
+  assert.throws(() =>
+    read(at('https://fremd.example/a', 'fremd', 'fremd.example'), at(base + '/a', 'eins')),
+  )
+})
+
 await test('rankings require matching desktop, national and organic scope at each level', () => {
   for (const change of [{ location: 'Hamburg' }, { device: 'mobile' as const }])
     assert.throws(() =>

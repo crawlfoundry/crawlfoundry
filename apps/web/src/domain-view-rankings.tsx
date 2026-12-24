@@ -25,7 +25,18 @@ import {
 } from './domain-view-data.ts'
 import { OpenList } from './keyword-window.tsx'
 import { BarList, Columns, Diverge, Swatch, TimeChart } from './domain-view-charts.tsx'
-import { AllLink, Card, Missing, Num, Renew, Row, Table, useListQuery } from './domain-view-parts.tsx'
+import { Whole } from './target-field.tsx'
+import {
+  AllLink,
+  Card,
+  Missing,
+  Num,
+  Renew,
+  Row,
+  SavedNote,
+  Table,
+  useListQuery,
+} from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
 import { useWindow } from './domain-view-open.ts'
 import { Distribution, TopPages } from './domain-view-overview.tsx'
@@ -54,8 +65,10 @@ export function RankingsTab({ shared }: { shared: Shared }) {
       <Row>
         <Moves shared={shared} span={quarter} />
         <Serp shared={shared} span={quarter} />
-        <Paid shared={shared} span={quarter} />
-        {shared.own && <Tracking shared={shared} span={3} />}
+        <Whole on={!!shared.target}>
+          <Paid shared={shared} span={quarter} />
+          {shared.own && <Tracking shared={shared} span={3} />}
+        </Whole>
       </Row>
       <Row>
         <AllKeywords shared={shared} />
@@ -147,7 +160,7 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
       : [{ key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' }]),
   ]
   return (
-    <Card title={t('dvMoves')} info={t('dvMovesInfo')} span={span}>
+    <Card title={t('dvMoves')} info={t(shared.target ? 'tgMovesInfo' : 'dvMovesInfo')} span={span}>
       <Columns
         label={t('dvMoves')}
         height={200}
@@ -319,9 +332,9 @@ function AllKeywords({ shared }: { shared: Shared }) {
           title={t('dvAllKeywords')}
           rows={filtered}
           // The whole list comes paged and sorted from the profile, the
-          // subsets of the current fetch are cut here.
+          // subsets of the current fetch, a folder or a page are cut here.
           server={
-            show === 'all'
+            show === 'all' && !shared.target
               ? {
                   kind: 'keyword',
                   read: keywordEntity,
@@ -339,6 +352,15 @@ function AllKeywords({ shared }: { shared: Shared }) {
           }
           columns={keywordColumns(shared, t, { serp: true, full: true })}
           fallback="-traffic"
+          tools={
+            shared.target && (
+              <SavedNote
+                shared={shared}
+                count={shared.ranked.length}
+                saved={shared.docs.target?.rankings}
+              />
+            )
+          }
         />
       </Card>
     </div>
@@ -520,17 +542,20 @@ function Tracking({ shared, span }: { shared: Shared; span: 3 | 4 }) {
       </Card>
     )
   const top10 = data.topTen
+  const more = (
+    <Button variant="link" onClick={open}>
+      {t('dvTrackingOpen')}
+      <Icon name="next" />
+    </Button>
+  )
   return (
     <Card
       title={t('dvTracking')}
       info={t('dvTrackingInfo')}
       span={span}
-      tools={
-        <Button variant="link" onClick={open}>
-          {t('dvTrackingOpen')}
-          <Icon name="next" />
-        </Button>
-      }
+      // The longer title of a folder or page leaves no room beside it.
+      tools={!shared.target && more}
+      foot={shared.target && more}
     >
       <dl className="dv-facts row">
         <div>

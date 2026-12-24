@@ -8,7 +8,17 @@ Each fetch stays a dated observation with module, market, day, source, rows, tot
 
 - **Newest figures** carry the day of the measurement and the website that fetched it.
 - **Time series** hold one value per day and figure, monthly histories one per month.
-- **Merged lists** show each keyword, page, competitor, anchor, domain and link once with its first and last sighting. An entry is lost only when a complete list no longer contains it or the supplier names a loss date. In a partial list it is outside the latest sample.
+- **Merged lists** show each keyword, page, competitor, anchor, domain and link once with its first and last sighting. An entry is lost only when a later complete list chosen the same way no longer contains it or the supplier names a loss date. Otherwise it is outside the latest sample. A missing backlink is never lost on its own. The order in which lists arrive makes no difference.
+
+An address whose path may not be published keeps its row with the host alone and the mark `cut`. It never counts as the start page.
+
+## Parts of a domain
+
+A list fetched for one folder, one page or the bare host name is an observation with a `target_key`. It has its own document kinds, `targetReport` and `targetLinkReport`, and follows the rights of keyword research or backlinks. It adds no figures and no merged entries and never proves a loss. Each part keeps its own newest list. Deleting the link data of a day removes the link lists of its parts too.
+
+The answer for a part names every saved list it may show, whether a new one is on offer and which lists are saved but closed. A closed list is named by module and day only, never by its rows. While the sale of a list is locked its price and button stay away, saved ones remain readable.
+
+An unclear order of a part blocks a second purchase for the 30 days in which its receipt can still be found. Every other unclear order blocks it for good.
 
 ## Freshness and reuse
 

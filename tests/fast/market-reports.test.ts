@@ -445,49 +445,79 @@ await test('non-canonical numeric fields cannot stand in for explicit Labs nulls
   }
 })
 
-await test('unpublishable pages and ads reveal no details and never turn a delivery into zero hits', async () => {
-  for (const type of ['pages', 'paid'] as const) {
-    const row = (url: string, label: string) => {
-      if (type === 'pages') return { ...scope, page_address: url, metrics: { organic: { count: 4 } } }
-      return {
-        se_type: 'google',
-        keyword_data: { ...scope, keyword: label },
-        ranked_serp_element: {
-          se_type: 'google',
-          is_lost: false,
-          serp_item: { se_type: 'google', domain, type: 'paid', url, rank_group: 1, etv: 42 },
-        },
-      }
-    }
+await test('unpublishable pages reveal no details and never turn a delivery into zero hits', async () => {
+  for (const type of ['pages'] as const) {
+    const row = (url: string) => ({
+      ...scope,
+      page_address: url,
+      metrics: { organic: { count: 4 } },
+    })
     const read = (...items: unknown[]) =>
       labs(
         type,
         { ...scope, target: domain, items, items_count: items.length, total_count: items.length },
         items.length === 2 ? '0.01224' : '0.01212',
       )
-    const hidden = row('https://shop.example/account/secret', 'withheld')
-    const clean = row('https://shop.example/shoes?key=secret', 'shoes')
+    const hidden = row('https://shop.example/account/secret')
+    const clean = row('https://shop.example/shoes?key=secret')
     const mixed = await read(hidden, clean)
     assert.ok(mixed.state === 'complete')
     const { item } = marketEntry(grant, mixed.body, 'purchase')
     assert.deepEqual([item.count, item.body.total, item.body.partial], [1, 2, true])
     assert.doesNotMatch(JSON.stringify(item.body), /secret|withheld|account/)
-    if (item.body.kind === 'domainSnapshot') {
-      assert.deepEqual(item.body.rows, [
-        { phrase: 'shoes', paid: [{ position: 1, url: 'https://shop.example/shoes' }] },
-      ])
-    }
     // Every row is withheld on purpose, so nothing of the answer may be stored.
     const refused = await read(hidden)
     unreadable(refused, '0.01212')
     assert.ok(!('kept' in refused))
     assert.doesNotMatch(JSON.stringify(refused), /secret|withheld|account/)
     // A kept answer never holds an address the report itself would withhold.
-    const foreign = await read(hidden, row('https://other.example/path?key=secret', 'other'))
+    const foreign = await read(hidden, row('https://other.example/path?key=secret'))
     unreadable(foreign, '0.01224')
     assert.ok('kept' in foreign && foreign.kept)
     assert.doesNotMatch(JSON.stringify(foreign), /secret|account/)
   }
+})
+
+await test('an ad on a path we do not store keeps its keyword and position', async () => {
+  const ad = (url: string, keyword: string) => ({
+    se_type: 'google',
+    keyword_data: { ...scope, keyword },
+    ranked_serp_element: {
+      se_type: 'google',
+      is_lost: false,
+      serp_item: { se_type: 'google', domain, type: 'paid', url, rank_group: 1, etv: 42 },
+    },
+  })
+  const read = (...items: unknown[]) =>
+    labs(
+      'paid',
+      { ...scope, target: domain, items, items_count: items.length, total_count: items.length },
+      items.length === 2 ? '0.01224' : '0.01212',
+    )
+  const login = ad('https://shop.example/account/secret', 'konto')
+  const shoes = ad('https://shop.example/shoes', 'shoes')
+  const both = await read(login, shoes)
+  assert.ok(both.state === 'complete' && both.body.kind === 'domainSnapshot')
+  assert.deepEqual(
+    [both.body.partial, both.body.rows],
+    [
+      false,
+      [
+        { phrase: 'konto', paid: [{ position: 1, url: 'https://shop.example/', cut: true }] },
+        { phrase: 'shoes', paid: [{ position: 1, url: 'https://shop.example/shoes' }] },
+      ],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(both), /secret|account/)
+  // An address that contradicts its host proves no ad of this website.
+  const wrong = ad('https://other.example/path', 'other')
+  const mixed = await read(wrong, shoes)
+  assert.ok(mixed.state === 'complete' && mixed.body.kind === 'domainSnapshot')
+  assert.deepEqual([mixed.body.partial, mixed.body.rows.length], [true, 1])
+  // Nothing is left to deliver, so nothing of the answer may be stored.
+  const refused = await read(wrong)
+  unreadable(refused, '0.01212')
+  assert.ok(!('kept' in refused))
 })
 
 await test('one invalid backlink leaves 99 publishable links at the original 100-row expense', async (t) => {

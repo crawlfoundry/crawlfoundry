@@ -3,6 +3,7 @@ import type { Column } from '@crawlfoundry/ui'
 import type { Intent } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
+import { CutAddress } from './cut-address.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import { difficultyTone, positionTone, type Ranked, type Zone } from './domain-view-data.ts'
 import { Spark, Swatch } from './domain-view-charts.tsx'
@@ -206,12 +207,15 @@ export function keywordColumns(
     {
       id: 'url',
       title: t('dvPage'),
-      sort: (r) => r.url,
-      display: (r) => (
-        <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
-          {pathLabel(r.url)}
-        </a>
-      ),
+      sort: (r) => r.url ?? r.host,
+      display: (r) =>
+        r.url ? (
+          <a className="dv-url" href={r.url} target="_blank" rel="noreferrer noopener" title={r.url}>
+            {pathLabel(r.url)}
+          </a>
+        ) : (
+          <CutAddress host={r.host} />
+        ),
     },
   ]
 }
@@ -323,7 +327,7 @@ export function KeywordList<T extends Ranked>({
           : columns
       }
       sorts={sorts}
-      text={(r) => r.phrase + ' ' + r.url}
+      text={(r) => r.phrase + ' ' + (r.url ?? r.host)}
       fallback={fallback}
       identify={(r) => r.phrase}
       tools={tools}

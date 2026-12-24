@@ -5,6 +5,8 @@ import { Description, Market, PublicPage } from './keywords.ts'
 import { periodSteps } from './monitoring.ts'
 import { WebsiteDomain } from './settings.ts'
 import { MarketDomain, secondLevel } from './market-domain.ts'
+import { MarketTarget } from './market-target.ts'
+import { TargetLinkReportType } from './target-report.ts'
 import { LinkAttribute, LinkPosition, LinkType } from './documents.ts'
 import { MarketPreviewId } from './market-orders.ts'
 import { LinkReportType } from './market-reports.ts'
@@ -275,8 +277,14 @@ export const backlinkSorts = {
   anchors: ['anchor', 'links', 'domains', 'first'],
   pages: ['url', 'links', 'domains', 'status'],
 } as const
+// Lists of one folder or page come from the saved links alone. They name no spam value
+// and prove no new or lost domain.
+export const tableFilters = (table: BacklinkTableName, target?: MarketTarget): readonly string[] =>
+  target && table === 'domains' ? ['all', 'strong'] : backlinkFilters[table]
 export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   table: BacklinkTableName,
+  // Only the rows of one part of the domain. Free, from the saved lists.
+  target: MarketTarget.optional(),
   filter: z.string().max(20).default('all'),
   sort: z.string().max(20).optional(),
   descending: z.boolean().default(true),
@@ -288,7 +296,9 @@ export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   part: z.int().min(1).max(1000).optional(),
 }).refine(
   (q) =>
-    (backlinkFilters[q.table] as readonly string[]).includes(q.filter) &&
+    tableFilters(q.table, q.target).includes(q.filter) &&
+    // Domains and anchor texts of a target are counted from links. A part would count too few.
+    !(q.part && q.target && (q.table === 'domains' || q.table === 'anchors')) &&
     (q.sort === undefined || (backlinkSorts[q.table] as readonly string[]).includes(q.sort)),
 )
 export type BacklinkTableQuery = z.input<typeof BacklinkTableQuery>
@@ -296,7 +306,8 @@ export type BacklinkTableQuery = z.input<typeof BacklinkTableQuery>
 const DomainRow = z.strictObject({
   domain: WebsiteDomain,
   authority: score.nullable(),
-  links: count,
+  // Null when the list names only the strongest link of each domain.
+  links: count.nullable(),
   nofollow: count.nullable(),
   first: Day.nullable(),
   state: LinkState,
@@ -308,6 +319,9 @@ const DomainRow = z.strictObject({
 const LinkRow = z.strictObject({
   from: PublicPage,
   to: PublicPage,
+  // The path is not stored, the address names only the host.
+  fromCut: z.literal(true).optional(),
+  toCut: z.literal(true).optional(),
   anchor: z.string().max(300).nullable(),
   follow: z.boolean().nullable(),
   attributes: z.array(LinkAttribute),
@@ -362,6 +376,12 @@ const tablePage = {
   counts: z.record(z.string(), count),
   // The supplier's full count when the saved rows are an excerpt.
   reported: count.nullable(),
+  // With a target: the rows of the saved list before the target was applied, and
+  // whether that list is an excerpt.
+  loaded: count.optional(),
+  partial: z.boolean().optional(),
+  // The saved list fetched for this target, when the rows come from it. It names no lost link.
+  fetched: z.strictObject({ id: z.uuid(), type: TargetLinkReportType }).optional(),
   excerpt: Excerpt.optional(),
 }
 export const BacklinkTable = z.discriminatedUnion('table', [
@@ -450,7 +470,12 @@ export const BacklinkChecks = z.strictObject({
   checks: z.array(BacklinkCheck).max(100),
 })
 export type BacklinkChecks = z.infer<typeof BacklinkChecks>
-export const BacklinkCheckRemoval = z.strictObject({ domain: WebsiteDomain, date: Day })
+export const BacklinkCheckRemoval = z.strictObject({
+  domain: WebsiteDomain,
+  date: Day,
+  // Only the lists of this part of the domain, else everything of the day.
+  target: MarketTarget.optional(),
+})
 export type BacklinkCheckRemoval = z.infer<typeof BacklinkCheckRemoval>
 export const BacklinkCheckRemoved = z.strictObject({
   workspaceId: WorkspaceId,

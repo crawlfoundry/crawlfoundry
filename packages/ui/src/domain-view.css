@@ -74,6 +74,11 @@
 .dv-card-tools .segment button {
   font-size: 0.8rem;
 }
+@media (max-width: 560px) {
+  .dv-card-head:has(.segment) {
+    flex-wrap: wrap;
+  }
+}
 .dv-card-body {
   display: flex;
   flex: 1;

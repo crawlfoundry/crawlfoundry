@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { reservedSlugs } from '@crawlfoundry/contracts/slugs'
 import { addresses } from '@crawlfoundry/core'
+import { searchTarget, targetSearch } from '../../apps/web/src/target-search.ts'
 import { routes, searchSchema, type Route, type Search } from '../../apps/web/src/context.ts'
 import {
   fromPath,
@@ -157,6 +158,12 @@ const samples: [Route, Search][] = [
   ['/gebiet', { site, arSurface: 'maps', areaDoc: doc }],
   ['/backlinks', { site }],
   ['/backlinks', { site, linkDoc: doc }],
+  [
+    '/backlinks',
+    { site, blDomain: 'example.com', tgScope: 'folder', tgPath: '/blog', blTable: 'links' },
+  ],
+  ['/domain', { site, term: 'example.com', tgScope: 'folder', tgPath: '/blog' }],
+  ['/domain', { site, term: 'example.com', tgScope: 'host' }],
   ['/wissen', { site }],
   ['/wissen', { site, entry: doc }],
   ['/wissen', { site, entry: 'new' }],
@@ -212,6 +219,31 @@ await test('each path reads back to the same view', () => {
       if (key !== 'org' || !('site' in expected))
         assert.equal((back.state.search as Record<string, unknown>)[key], value, href + ' ' + key)
   }
+})
+
+await test('a folder or page of a domain opens only with a valid pair', () => {
+  const target = (search: object) => searchTarget(searchSchema.parse({ site, ...search }))
+  assert.deepEqual(target({ tgScope: 'folder', tgPath: '/blog/' }), { scope: 'folder', path: '/blog' })
+  assert.deepEqual(target({ tgScope: 'page', tgPath: '/' }), { scope: 'page', path: '/' })
+  assert.deepEqual(target({ tgScope: 'host' }), { scope: 'host', path: '' })
+  for (const search of [
+    {},
+    { tgPath: '/blog' },
+    { tgScope: 'folder' },
+    { tgScope: 'other', tgPath: '/blog' },
+    { tgScope: 'folder', tgPath: '/login' },
+    { url: 'https://example.com/blog', linkScope: 'folder' },
+  ])
+    assert.equal(target(search), undefined, JSON.stringify(search))
+  const { href } = toPath(
+    '/backlinks',
+    searchSchema.parse({ site, blDomain: 'example.com', tgScope: 'folder', tgPath: '/blog' }),
+    book(),
+  )
+  const query = new URL(href, 'http://app.test').searchParams
+  assert.deepEqual([query.get('scope'), query.get('under')], ['folder', '/blog'])
+  // The whole domain leaves no trace in the address.
+  assert.deepEqual(targetSearch(undefined), { tgScope: undefined, tgPath: undefined })
 })
 
 await test('an address without a view has no screen either', () => {

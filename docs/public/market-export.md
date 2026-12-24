@@ -4,7 +4,7 @@ Keywords, rankings and backlinks can be exported as a client PDF, a one-page sum
 
 ## Create an export
 
-Choose the selection, the current page or all results. Pages without a table export all rows. In the domain overview you find **Export** in the keyword window, for example for one page or the keyword gap.
+Choose the selection, the current page or all results. Pages without a table export all rows. In the domain overview you find **Export** in the keyword window, for example for one page or the keyword gap. With a folder or page selected, the export holds only its rows and names the part and the excerpt.
 
 - PDF. The print window of the browser opens, choose saving as PDF there. The document carries the branding of your reports or the name of the organization. With more than 500 rows it lists the first 100 unless you choose more. Figures and charts always use all chosen rows.
 - Excel and clipboard use the language of the app. Text that a spreadsheet could read as a formula stays text.

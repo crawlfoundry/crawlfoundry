@@ -44,6 +44,9 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - AI citations shows which pages and websites AI answers name as sources, how often, and for which questions. Take over a frequently named website as a competitor from the same place, and export answers and citations as a file. [AI visibility](docs/public/visibility.md).
 - Share of voice compares how often answers name you and your competitors. Answers from apps, from Google Search and from AI models are counted separately and never added up, in the app and in shared reports.
 - Agents can read mentions over time and AI citations through two MCP tools.
+- Look at one folder, page or host name of a domain in the domain overview and in backlinks. The saved lists are filtered for free, the page says how much of them it covers, and exports hold the same part. [Domain overview](docs/public/domain-overview.md).
+- Keyword lists no longer fail when a single result points to a page that is not stored, such as a login page. The keyword keeps its position and values, its address is shown as shortened. Such lists are now delivered and charged as usual, never more than the amount you confirmed.
+- A backlink that is only missing from the latest list no longer counts as lost, and keywords are compared only between lists chosen the same way.
 
 ### Visitors, Google Search and reports
 
@@ -136,6 +139,9 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - „KI-Zitate“ zeigt, welche Seiten und Websites KI-Antworten als Quelle nennen, wie oft und bei welchen Fragen. Eine oft genannte Website übernimmst du dort direkt als Wettbewerber, und Antworten und Zitate lassen sich als Datei exportieren. [KI-Sichtbarkeit](docs/public/de/visibility.md).
 - Der Share of Voice vergleicht, wie oft Antworten dich und deine Wettbewerber nennen. Antworten aus Apps, aus der Google-Suche und von KI-Modellen zählen getrennt und werden nie addiert, in der App und in geteilten Berichten.
 - Agenten lesen Nennungen im Zeitverlauf und KI-Zitate über zwei MCP-Werkzeuge.
+- Sieh dir einen Ordner, eine Seite oder einen Hostnamen einer Domain in der Domain-Übersicht und bei den Backlinks an. Die gespeicherten Listen werden kostenlos gefiltert, die Seite nennt den Umfang, und Exporte enthalten denselben Teil. [Domain-Übersicht](docs/public/de/domain-overview.md).
+- Keywordlisten scheitern nicht mehr, wenn ein einzelner Treffer auf eine Seite zeigt, die nicht gespeichert wird, etwa eine Anmeldeseite. Das Keyword behält Platz und Werte, die Adresse steht als gekürzt da. Solche Listen werden jetzt geliefert und normal berechnet, nie über dem bestätigten Betrag.
+- Ein Backlink, der nur in der neuesten Liste fehlt, gilt nicht mehr als verloren, und Keywords werden nur zwischen gleich ausgewählten Listen verglichen.
 
 ### Besucher, Google-Suche und Berichte
 

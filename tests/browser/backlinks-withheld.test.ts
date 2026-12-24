@@ -91,5 +91,17 @@ await test('a stored list without a release is explained and only bought on purp
   // A list that was never bought keeps its own text.
   await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + foreign + '&blTable=links')
   await page.getByText('Diese Liste ist noch nicht abgerufen').waitFor()
+  // The referring domains of a folder come from the links, so the closed list does not matter.
+  await page.goto(
+    site.origin +
+      '/#/backlinks?site=' +
+      ws +
+      '&blDomain=' +
+      foreign +
+      '&blTable=domains&tgScope=folder&tgPath=/magazin',
+  )
+  await page
+    .getByText('Für Ordner und Seiten braucht diese Liste gespeicherte Links der Domain.')
+    .waitFor()
   p.clean()
 })

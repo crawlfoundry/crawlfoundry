@@ -18,13 +18,35 @@ import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
 import { domainCheckService } from '../../packages/core/src/domain-checks.ts'
 import { checkAccount, type CheckAccount } from '../../packages/core/src/providers/check-account.ts'
 import { MarketSupplier } from '../../packages/core/src/providers/market-supplier.ts'
-import { setup } from '../setup.ts'
+import { setup, type TestSystem } from '../setup.ts'
 import { assertCloud, becomeCloud, openCloud } from './cloud-fixture.ts'
 import { market, marketReceipt } from './market-channel-fixture.ts'
 
 const domain = 'fremd.example'
 const day = (back = 0) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10)
 type Wanted = { module: CheckModule; rows: number }[]
+// Moves the website the way a person does. It only moves to a customer with a name.
+async function moved(t: TestSystem, customerId: string) {
+  const { org, a, customerA, customerB, owner } = t.fixture
+  for (const [id, name] of [
+    [customerA, 'Gartenbau Nord'],
+    [customerB, 'Gartenbau Süd'],
+  ])
+    await t.admin.query('UPDATE app.customer SET name=$2 WHERE id=$1', [id, name])
+  const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+  assert.ok(info && owner.kind === 'session')
+  const changed = await t.app.write({ ...owner, expectedAccess: info.accessRevision }, (tx) =>
+    organizations.change(
+      tx,
+      info,
+      { action: 'assign', workspaceId: a, customerId },
+      null,
+      () => ({}),
+      randomUUID(),
+    ),
+  )
+  assert.deepEqual(changed, { organizationId: org, workspaceId: a })
+}
 
 async function system(mode: 'selfhost' | 'cloud' = 'selfhost') {
   const t = await setup({ price: 1 })
@@ -394,7 +416,7 @@ await test('a list that was extended on another day is still one list', async ()
 await test('a changed customer closes the lists like every other purchase', async () => {
   const s = await system('cloud')
   await using t = s.t
-  const { owner, org, foreignOrg, a, customerA, customerB } = t.fixture
+  const { owner, foreignOrg, a, customerA, customerB } = t.fixture
   const { number } = await s.bought([
     { module: 'linkTotals', rows: 1 },
     { module: 'referrers', rows: 1000 },
@@ -413,27 +435,7 @@ await test('a changed customer closes the lists like every other purchase', asyn
   ]
   assert.deepEqual(await both(), [day(), day()])
 
-  // A website only moves to a customer with a name, here there and back.
-  for (const [id, name] of [
-    [customerA, 'Gartenbau Nord'],
-    [customerB, 'Gartenbau Süd'],
-  ])
-    await t.admin.query('UPDATE app.customer SET name=$2 WHERE id=$1', [id, name])
-  const assign = async (customerId: string) => {
-    const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
-    assert.ok(info && owner.kind === 'session')
-    const changed = await t.app.write({ ...owner, expectedAccess: info.accessRevision }, (tx) =>
-      organizations.change(
-        tx,
-        info,
-        { action: 'assign', workspaceId: a, customerId },
-        null,
-        () => ({}),
-        randomUUID(),
-      ),
-    )
-    assert.deepEqual(changed, { organizationId: org, workspaceId: a })
-  }
+  const assign = (customerId: string) => moved(t, customerId)
   await assign(customerB)
   assert.deepEqual(await both(), [null, null])
   assert.equal(await s.exported(), false)
@@ -745,6 +747,132 @@ await test('retention keeps or removes a list with all its pages', async () => {
   assert.equal(await maintain(), 96)
   assert.equal(await halves(), 0)
   assert.equal(await maintain(), 0)
+})
+
+await test('a page that arrives later puts its whole list back in front of another one', async (suite) => {
+  const row = (name: string, links: boolean, lost: string | null = null) =>
+    links
+      ? {
+          from: 'https://' + name + '/',
+          to: 'https://' + domain + '/',
+          follow: null,
+          anchor: null,
+          first: null,
+          lost,
+        }
+      : { domain: name, links: 1 }
+  const cases = [
+    ['a complete list', 'referrers', 4],
+    ['an excerpt', 'referrers', 90],
+    ['links', 'links', 90],
+  ] as const
+  for (const [name, module, total] of cases)
+    await suite.test(name, async () => {
+      const s = await system()
+      await using t = s.t
+      const { owner, a, customerB } = t.fixture
+      const links = module === 'links'
+      const path = links ? '{links}' : '{report,rows}'
+      const { number } = await s.bought([
+        { module: 'linkTotals', rows: 1 },
+        { module, rows: 1000 },
+      ])
+      // One small page of the check, six days old.
+      const page = (rows: object[], ago: number) =>
+        t.admin.query(
+          `UPDATE data.domain_check_page SET observed_day=$2,rows=$3,total=$4,
+             body=jsonb_set(jsonb_set(jsonb_set(body,$5::text[],$6::jsonb),'{date}',to_jsonb($2::text)),
+               '{total}',to_jsonb($4::integer))
+           WHERE module=$1 AND page=$7`,
+          [module, day(ago), rows.length, total, path, JSON.stringify(rows), ago ? 1 : 2],
+        )
+      await t.admin.query('DELETE FROM data.domain_check_page WHERE module=$1 AND page>1', [module])
+      await page([row('eins.example', links), row('zwei.example', links, links ? day(20) : null)], 6)
+      // A complete list of three days ago has none of its rows.
+      await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
+      await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER library_guard')
+      const id = randomUUID()
+      await t.admin.query(
+        `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+         SELECT $1,$2,body->>'kind','Links',jsonb_set(body-'delivery',$4::text[],$5::jsonb)
+           ||jsonb_build_object('date',$6::text,'total',1,'partial',$9::boolean),$7,$8,$8
+         FROM data.domain_check_page WHERE module=$3 AND page=1`,
+        [
+          a,
+          id,
+          module,
+          path,
+          JSON.stringify([row('fremd-nur-hier.example', links)]),
+          day(3),
+          digest(id),
+          Date.now() - 3 * 86400000,
+          links,
+        ],
+      )
+      await t.admin.query('ALTER TABLE data.document ENABLE TRIGGER market_report_guard')
+      await t.admin.query('ALTER TABLE data.document ENABLE TRIGGER library_guard')
+      const stored = async () =>
+        (
+          await t.admin.query<{ name: string; state: string; lost: string | null }>(
+            `SELECT coalesce(e.value->>'domain',e.value->>'from') AS name,e.state,e.lost_day AS lost
+             FROM data.domain_entity e JOIN data.domain_profile p ON p.id=e.profile_id
+             JOIN app.workspace w ON w.organization_id=p.organization_id AND w.customer_id=p.customer_id
+             WHERE w.id=$1 AND p.domain=$2 AND e.kind=$3 ORDER BY 1`,
+            [a, domain, links ? 'link' : 'referrer'],
+          )
+        ).rows.map((entry) => [
+          entry.name.replace(/^https:\/\/|\/$/g, '').replace('.example', ''),
+          entry.state,
+          entry.lost,
+        ])
+      // Working everything out again gives the same as the arrivals did.
+      const settled = async () => {
+        const before = await stored()
+        await t.admin.query('SELECT data.domain_rebuild(id) FROM data.domain_profile')
+        assert.deepEqual(await stored(), before)
+        return before
+      }
+      const outside = links ? 'outside_latest_sample' : 'lost'
+      const day3 = links ? null : day(3)
+      const supplier = links ? ['zwei', 'lost', day(20)] : null
+      assert.equal((await s.checks.adopt(owner, a, number)).copied, 2)
+      assert.deepEqual(await settled(), [
+        ['eins', outside, day3],
+        ['fremd-nur-hier', 'current', null],
+        supplier ?? ['zwei', outside, day3],
+      ])
+
+      // The check goes on today, so its list is the newest one now.
+      await t.admin.query(
+        `INSERT INTO data.domain_check_page(check_id,module,page,observed_day,rows,total,body,origin)
+         SELECT check_id,module,2,observed_day,rows,total,body,origin
+         FROM data.domain_check_page WHERE module=$1 AND page=1`,
+        [module],
+      )
+      await t.admin.query(
+        `INSERT INTO jobs.check_call(order_id,module,step,maximum_usd,sent_at,state,actual_usd,closed_at)
+         SELECT order_id,module,2,maximum_usd,sent_at,state,actual_usd,closed_at
+         FROM jobs.check_call WHERE module=$1 AND step=1`,
+        [module],
+      )
+      await page([row('drei.example', links), row('vier.example', links)], 0)
+      assert.equal((await s.checks.adopt(owner, a, number)).copied, 1)
+      const newest = [
+        ['drei', 'current', null],
+        ['eins', 'current', null],
+        // Only the complete list proves that this one is gone.
+        total === 4
+          ? ['fremd-nur-hier', 'lost', day()]
+          : ['fremd-nur-hier', 'outside_latest_sample', null],
+        ['vier', 'current', null],
+        supplier ?? ['zwei', 'current', null],
+      ]
+      assert.deepEqual(await settled(), newest)
+
+      // With another customer the same documents arrive once more, by their day.
+      await moved(t, customerB)
+      assert.deepEqual(await settled(), newest)
+    })
 })
 
 await test('deleting a state takes every page of it and no other state', async () => {

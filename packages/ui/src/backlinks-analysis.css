@@ -309,6 +309,17 @@
   font-size: 0.84rem;
   white-space: nowrap;
 }
+.bl2-at bdi {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .bl2-stand {
+    white-space: normal;
+  }
+}
 .bl2-table .pager {
   padding: 10px var(--pad);
   border-top: 1px solid var(--line);

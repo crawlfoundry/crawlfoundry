@@ -14,9 +14,10 @@ import { resolveSearchPeriod, storedSearchPeriodRequest } from './backlinks-sear
 import { backlinkApi } from './backlinks-api.ts'
 import { defaultStep, periodStep } from './period.ts'
 import { foundDomain } from './domain-input.ts'
+import { searchTarget } from './target-search.ts'
 import type { Locale } from './messages.ts'
 
-// The domain, period and day the backlink page reads, all from the address.
+// The domain, its chosen part, period and day the backlink page reads, all from the address.
 export function useBacklinkTarget() {
   const { site, search } = usePage()
   const home = marketDomain(site.domain)
@@ -25,7 +26,7 @@ export function useBacklinkTarget() {
     : undefined
   const domain = foreign?.success ? foreign.data : home
   const span = Number(periodStep(search.zeit) ?? defaultStep) as BacklinkQuery['span']
-  return { domain, own: domain === home, span, at: search.blAt }
+  return { domain, own: domain === home, span, at: search.blAt, part: searchTarget(search) }
 }
 // Backlinks count per website, so www is left out.
 export function backlinkDomain(value: string) {
@@ -67,10 +68,11 @@ export function useBacklinkMerged(query: Required<BacklinkMergedQuery>) {
   return useSiteQuery(['backlinks-merged', query], (signal) => api.merged(query, signal))
 }
 
-// Address of the page, one of its lists or an earlier day, keeping domain and period.
+// Address of the page, one of its lists or an earlier day, keeping domain, its part and
+// period. Another domain drops the part.
 export function backlinkSearch(search: Search, patch: Partial<Search>): Search {
-  const { blDomain, zeit, blAt } = search
-  return { blDomain, zeit, blAt, ...patch }
+  const { blDomain, zeit, blAt, tgScope, tgPath } = search
+  return { blDomain, zeit, blAt, ...(!('blDomain' in patch) && { tgScope, tgPath }), ...patch }
 }
 export function tableSearch(search: Search, table: BacklinkTableName, patch: Partial<Search> = {}) {
   return backlinkSearch(search, { blTable: table, ...patch })

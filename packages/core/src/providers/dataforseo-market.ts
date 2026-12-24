@@ -8,21 +8,27 @@ import {
   AnyLinkReportDelivery,
   DomainReportDelivery,
   LinkReportDelivery,
+  TargetLinkReportDelivery,
+  TargetReportDelivery,
   isDomainReport,
   isLinkReport,
   reportSource,
   type MarketReportDelivery,
+  type MarketReportType,
 } from '@crawlfoundry/contracts/market-reports'
-import { domainReportParams, readDomainReport } from './dataforseo-domain-report.ts'
+import { hasTarget, isTargetLinkReport } from '@crawlfoundry/contracts/target-report'
+import type { MarketTarget } from '@crawlfoundry/contracts/market-target'
+import { domainReportParams, readDomainReport, readTargetPages } from './dataforseo-domain-report.ts'
 import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
 import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
+import { sorts } from './dataforseo-target.ts'
 import { usdCostCents } from '../pricing.ts'
 import { channelCents } from '../wallet-purchase.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
 import { Unbought } from '../fault.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
-import { readMarketValues } from './dataforseo-market-values.ts'
+import { readMarketValues, readTargetKeywords, readTargetLinks } from './dataforseo-market-values.ts'
 import { WithheldRows, withoutPrivateUrls } from './keyword-data-values.ts'
 import { units } from '../amount.ts'
 import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
@@ -86,7 +92,9 @@ function compare(metadata: Fields, body: Fields, defaults: Fields, optional: Fie
 function moduleRequest(plan: MarketPlan, tag: string, day: string) {
   const { kind, domain, market } = plan.selection
   const report = plan.report
-  if (!report || report.type === 'paid') return undefined
+  // Lists of a folder or page mostly send the request of the same list of a whole domain.
+  if (!report || report.type === 'paid' || (hasTarget(report.type) && report.type !== 'targetPages'))
+    return undefined
   const { path, metadata } = products[report.type]
   if (report.type === 'linkGap') {
     const { body, defaults, optional } = linkGapParams(domain, report.rival, plan.rows)
@@ -104,10 +112,11 @@ function moduleRequest(plan: MarketPlan, tag: string, day: string) {
     const sent = { ...body, tag }
     return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
   }
-  if (kind !== 'domainSnapshot' || !isDomainReport(report.type)) throw new Error('Invalid module')
-  const params = domainReportParams(report.type, domain, plan.rows, day, report.rival, report.domains)
+  const type = report.type === 'targetPages' ? 'pages' : report.type
+  if (kind !== 'domainSnapshot' || !isDomainReport(type)) throw new Error('Invalid module')
+  const params = domainReportParams(type, domain, plan.rows, day, report.rival, report.domains)
   const scope = { location_code: locationCodes[market.market], language_code: market.language }
-  const sent = { ...params.body, ...scope, tag }
+  const sent = { ...params.body, ...scope, ...(plan.filters && { filters: plan.filters }), tag }
   return { path, body: sent, matches: compare(metadata, sent, params.defaults, params.optional) }
 }
 
@@ -124,7 +133,7 @@ const listed = z.object({
   search_after_token: z.string().min(1).max(4096).nullish().catch(null),
 })
 function listState(plan: MarketPlan, raw: unknown): ListState | undefined {
-  if (plan.selection.kind !== 'marketLinks') return undefined
+  if (plan.selection.kind !== 'marketLinks' || hasTarget(plan.report?.type ?? '')) return undefined
   const value = listed.safeParse(raw).data
   if (!value) return undefined
   return {
@@ -139,7 +148,7 @@ function request(plan: MarketPlan, tag: string, day: string) {
   if (module) return module
   const { kind, domain, market } = plan.selection
   const paid = plan.report?.type === 'paid'
-  const { path, metadata } = products[paid ? 'paid' : kind]
+  const { path, metadata } = products[plan.report?.type ?? kind]
   const common = { target: domain, tag, limit: plan.rows }
   const defaults =
     kind === 'marketLinks'
@@ -162,6 +171,10 @@ function request(plan: MarketPlan, tag: string, day: string) {
           ...common,
           ...defaults,
           ...(plan.lost && { backlinks_status_type: 'lost' }),
+          // Frozen in the plan. A later version must still find the receipt.
+          ...(plan.mode && { mode: plan.mode }),
+          ...(plan.filters && { filters: plan.filters }),
+          ...(plan.order && { order_by: sorts[plan.order] }),
           ...continued(plan),
         }
       : {
@@ -170,8 +183,9 @@ function request(plan: MarketPlan, tag: string, day: string) {
           location_code: locationCodes[market.market],
           language_code: market.language,
           item_types: [paid ? 'paid' : 'organic'],
-          filters: ['ranked_serp_element.serp_item.rank_group', '<=', 100],
-          order_by: ['ranked_serp_element.serp_item.rank_group,asc'],
+          filters: plan.filters ?? ['ranked_serp_element.serp_item.rank_group', '<=', 100],
+          // An order without the field was sent by position and is still found that way.
+          order_by: sorts[plan.order ?? 'position'],
         }
   // Both Live data and id_list metadata must describe the approved query.
   // Omitted defaults may be restored, never silently override a conflicting echo.
@@ -191,19 +205,50 @@ const noData = z.looseObject({
 })
 function scopedResult(plan: MarketPlan, item: z.infer<typeof task>, result: unknown) {
   const kind = plan.report?.type ?? plan.selection.kind
-  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot') return result
+  const target = hasTarget(kind)
+  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot' && !target) return result
   const empty = noData.safeParse(result)
   if (!empty.success) return result
   if (!plan.pricing || units(item.cost) > units(plan.pricing.baseUsd))
     throw new Error('Empty market result with row charges')
+  // A filter without a match can leave the total empty as well.
+  if (target) empty.data.total_count ??= 0
   if (
     empty.data.total_count === null ||
     empty.data.location_code !== null ||
     empty.data.language_code !== null
   )
-    return result
+    return target ? empty.data : result
   const { location_code, language_code } = item.data
   return { ...empty.data, location_code, language_code }
+}
+
+// Lists of one folder, page or host name. The filter of the supplier may bring too many
+// rows, so each address is checked again. A row outside leaves an excerpt. The total is
+// not stated, nobody confirmed yet that it follows the filter.
+function readTarget(
+  { selection, rows: limit, mode }: MarketPlan,
+  type: MarketReportType,
+  target: MarketTarget,
+  result: unknown,
+  day: string,
+  onLinks: (rows: BacklinkRows) => void,
+): MarketReportDelivery {
+  const { domain, market } = selection
+  const info = { domain, market, date: day, source: reportSource[type] }
+  if (isTargetLinkReport(type)) {
+    const rows = readTargetLinks(selection, result, day, limit, target, mode, onLinks)
+    const report = { type, target, rows }
+    return TargetLinkReportDelivery.parse({ kind: 'targetLinkReport', ...info, partial: true, report })
+  }
+  if (type === 'targetPages') {
+    const { rows, partial } = readTargetPages(selection, result, day, limit, target)
+    const report = { type, target, rows }
+    return TargetReportDelivery.parse({ kind: 'targetReport', ...info, partial, report })
+  }
+  const { rows, partial } = readTargetKeywords(selection, result, day, limit, target)
+  const report = { type, target, rows }
+  return TargetReportDelivery.parse({ kind: 'targetReport', ...info, partial, report })
 }
 
 function read(
@@ -216,11 +261,15 @@ function read(
   if (!report) {
     // A token continues the query itself, so its answer starts at zero again.
     const offset = plan.position?.token ? 0 : plan.position?.offset
-    return readMarketValues(selection, result, day, rows, 'organic', onLinks, {
+    const body = readMarketValues(selection, result, day, rows, 'organic', onLinks, {
       ...(offset !== undefined && { offset }),
       ...(plan.lost && { lost: true }),
     })
+    return body.kind === 'domainSnapshot' && plan.order === 'traffic'
+      ? { ...body, order: plan.order }
+      : body
   }
+  if (report.target) return readTarget(plan, report.type, report.target, result, day, onLinks)
   if (report.type === 'paid') return readMarketValues(selection, result, day, rows, 'paid')
   const { domain, market } = selection
   const info = { domain, market, date: day, source: reportSource[report.type] }
@@ -312,14 +361,17 @@ function readAnswer(
 ): Outcome {
   const kept = () => ({ day, answer: { ...item, result: withoutPrivateUrls(item.result) } })
   const page: Pick<Evidence, 'backlinkRows'> = {}
+  // The receipt counts links only for lists of a whole domain (backlink_rows.sql).
+  let counted: BacklinkRows | undefined
   const kind = plan.report?.type ?? plan.selection.kind
   const [raw] = item.result as [unknown]
   try {
     const scoped = scopedResult(plan, item, raw)
     const result = read(plan, scoped, day, (rows) => {
-      page.backlinkRows = rows
+      counted = rows
+      if (!plan.report) page.backlinkRows = rows
     })
-    if (page.backlinkRows?.received === 0 && units(item.cost) > units(plan.pricing?.baseUsd ?? '0'))
+    if (counted?.received === 0 && units(item.cost) > units(plan.pricing?.baseUsd ?? '0'))
       throw new Error('Empty market result with row charges')
     if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
       // Valid rows are known even if the whole document exceeds the publication limit.
@@ -327,12 +379,12 @@ function readAnswer(
       return {
         state: 'failed',
         reason: 'oversized',
-        ...(page.backlinkRows?.received === page.backlinkRows?.valid && { kept: kept() }),
+        ...(counted?.received === counted?.valid && { kept: kept() }),
         ...proof,
         ...page,
       }
-    if (page.backlinkRows) {
-      const count = page.backlinkRows.received - page.backlinkRows.valid
+    if (counted) {
+      const count = counted.received - counted.valid
       if (count > 0) logEvent('warn', 'market.omitted_links', { operationId: id, count })
     }
     const list = listState(plan, raw)

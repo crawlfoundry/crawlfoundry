@@ -16,7 +16,7 @@ import {
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { terms, unavailable, validateMarketPlan } from './market-plan.ts'
+import { freshTerms, unavailable, validateMarketPlan } from './market-plan.ts'
 import {
   supplierFor,
   supplierScope,
@@ -92,7 +92,7 @@ export function marketSeriesService(db: Database, source?: SupplierSource) {
       const c = await available(tx, s)
       if (!c || unavailable(request.selection, c)) throw new Fault('unavailable')
       if (await runsUnderWww(tx, s, request.selection)) throw new Fault('conflict')
-      const plan = terms(
+      const plan = freshTerms(
         {
           selection: request.selection,
           refresh: true,

@@ -7,6 +7,8 @@ import type {
   Source,
   Tone,
 } from './export-data.ts'
+import type { MarketTarget } from '@crawlfoundry/contracts/market-target'
+import { targetPathText } from '@crawlfoundry/contracts/market-target'
 import type { Locale, Translate } from './messages.ts'
 
 // Small readings that several exported areas share.
@@ -19,6 +21,16 @@ export const sumOf = <R>(rows: R[], read: (row: R) => number | null) =>
   rows.reduce((sum, row) => sum + (read(row) ?? 0), 0)
 export const isoTime = (instant: number | null | undefined) =>
   instant == null ? null : new Date(instant).toISOString()
+
+// The end of a file name for one folder or page, such as "-blog-seo".
+export const targetFile = (target: MarketTarget | undefined) =>
+  target
+    ? '-' +
+      (targetPathText(target.path)
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 60) || (target.scope === 'host' ? 'host' : 'home'))
+    : ''
 
 // The path of the own website. Another host keeps its name.
 export function pagePath(url: string | null, domain: string) {

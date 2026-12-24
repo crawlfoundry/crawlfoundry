@@ -105,6 +105,8 @@ export const queryNames = words({
   ausloeser: 'trigger',
   zuordnung: 'assigned',
   modul: 'module',
+  tgScope: 'scope',
+  tgPath: 'under',
   direction: 'dir',
   auditLens: 'lens',
   auditCriterion: 'criterion',

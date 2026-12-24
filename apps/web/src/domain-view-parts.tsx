@@ -25,11 +25,14 @@ import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { pagerText } from './overview-pager.ts'
-import { coarse, type Block, type CardStatus, type Tone } from './domain-view-data.ts'
+import { coarse, type Block, type CardStatus, type Saved, type Tone } from './domain-view-data.ts'
 import { useProfileApi } from './domain-profile-api.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import type { Shared } from './domain-view-model.ts'
+import { useCardTitle, useWhole } from './target-field.tsx'
+import { AimState } from './target-fetch.tsx'
+import { emptyTarget } from './domain-view-target.ts'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
 
 // Building parts of the domain overview: cards, numbers with their rating and
@@ -64,7 +67,7 @@ export function Card({
   return (
     <section className={'panel dv-card c' + span + ' ' + className}>
       <header className="dv-card-head">
-        <h2>{title}</h2>
+        <h2>{useCardTitle(title)}</h2>
         {info && <Info text={info} />}
         {tools && <div className="dv-card-tools">{tools}</div>}
       </header>
@@ -214,6 +217,45 @@ export function StateCard({
     </Card>
   )
 }
+// How much of the saved list belongs to the folder or page: "23 of 500 loaded, 12,400 in total".
+export function savedText(
+  count: number,
+  saved: Saved | undefined,
+  t: ReturnType<typeof usePage>['t'],
+  int: (value: number) => string,
+) {
+  if (!saved) return ''
+  const values = { count: int(count), loaded: int(saved.loaded) }
+  // Every row of a list fetched for the target belongs to it.
+  if (saved.date && count === saved.loaded)
+    return !saved.partial
+      ? t('tgAll', values)
+      : saved.total === undefined
+        ? t('tgSome', values)
+        : t('tgSomeOf', { ...values, total: int(saved.total) })
+  if (!saved.partial) return t('tgOf', values)
+  return saved.total === undefined
+    ? t('tgOfSaved', values)
+    : t('tgOfLoaded', { ...values, total: int(saved.total) })
+}
+export function SavedNote({
+  shared,
+  count,
+  saved,
+}: {
+  shared: Shared
+  count: number
+  saved: Saved | undefined
+}) {
+  const { t, locale } = usePage()
+  if (!saved) return null
+  return (
+    <span className="sub">
+      {savedText(count, saved, t, shared.fmt.int)}
+      {saved.date && ' · ' + t('dvStand', { date: formatDay(saved.date, locale) })}
+    </span>
+  )
+}
 // The card of a block without data: as tall as its neighbours, in its state.
 export function Missing({
   shared,
@@ -228,6 +270,21 @@ export function Missing({
 }) {
   const { t } = usePage()
   const status = shared.status(block)
+  const whole = useWhole()
+  const none = whole ? undefined : emptyTarget(shared.docs, block, shared.ranked)
+  const aim = whole ? undefined : shared.aim(block)
+  if (none || aim)
+    return (
+      <Card title={title} span={span} className="dv-missing">
+        <Ghost heights={[38, 62, 48, 80, 56, 70, 44]} />
+        <div className="dv-missing-foot">
+          <span className="dv-state-text">
+            {none ? t(none.label, { count: shared.fmt.int(none.count) }) : t('dvNoData')}
+          </span>
+          {aim && <AimState aim={aim} buy={shared.buyTarget} />}
+        </div>
+      </Card>
+    )
   return (
     <StateCard
       shared={shared}
@@ -257,6 +314,9 @@ export function Renew({ shared, block }: { shared: Shared; block: Block }) {
   const text = useStateText()
   const status = shared.status(block)
   const price = shared.priceOf(status.due)
+  const whole = useWhole()
+  const aim = whole ? undefined : shared.aim(block)
+  if (aim) return <AimState aim={aim} buy={shared.buyTarget} />
   if (status.state === 'running')
     return (
       <span className="dv-state-text dv-renew" title={t('dvRunningInfo')}>

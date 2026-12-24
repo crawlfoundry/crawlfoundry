@@ -4,6 +4,7 @@ import type { Comparison, Market } from '@crawlfoundry/contracts/keywords'
 import { Badge, Button, DataTable, Icon, type Column } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { CutAddress } from './cut-address.tsx'
+import { HitAddress } from './hit-address.tsx'
 import { currency, estimateClicks, readingLabel } from './keyword-library-data.ts'
 import { Movement, Score, scoreName } from './keyword-library-view.tsx'
 import { comparable, rankedPages } from './domains-data.ts'
@@ -149,22 +150,15 @@ export function ImportedEvidence({
           )
         })}
       </dl>
-      {hit && (
-        <a href={hit.url} target="_blank" rel="noopener noreferrer">
-          <bdi>{hit.url}</bdi>
-        </a>
-      )}
+      {hit && <HitAddress hit={hit} />}
       {row.previousDate && (
         <div className="sub">
           {t('dmEarlier')} · {formatDay(row.previousDate, locale)} ·{' '}
           {previousHit ? t('ovRank', { number: previousHit.position }) : t('doMiss')}
-          {previousHit && previousHit.url !== hit?.url && (
+          {previousHit && !hit?.cut && (previousHit.cut ? !hit : previousHit.url !== hit?.url) && (
             <>
               {' '}
-              ·{' '}
-              <a href={previousHit.url} target="_blank" rel="noopener noreferrer">
-                <bdi>{previousHit.url}</bdi>
-              </a>
+              · <HitAddress hit={previousHit} />
             </>
           )}
         </div>
@@ -194,9 +188,7 @@ export function ImportedEvidence({
             {results.map((result) => (
               <li key={result.position}>
                 <strong>#{result.position}</strong>
-                <a href={result.url} target="_blank" rel="noopener noreferrer">
-                  <bdi>{result.url}</bdi>
-                </a>
+                <HitAddress hit={result} />
                 {result.authority && <span className="sub">{scaleText(result.authority, locale)}</span>}
               </li>
             ))}
@@ -352,6 +344,9 @@ export function RankingTable({
               <span className="sub" title={row.url}>
                 <bdi>{row.url}</bdi>
               </span>
+            )}
+            {row.kind === 'import' && row.hit?.cut && (
+              <CutAddress host={new URL(row.hit.url).hostname} />
             )}
             {compact && (row.traffic ?? row.clicks) !== null && (
               <span className="sub">

@@ -86,6 +86,11 @@ export const products = {
   linkChanges: backlinks('timeseries_new_lost_summary'),
   // Referring domains of a rival that do not link to the domain.
   linkGap: backlinks('domain_intersection'),
+  // The same lists for one folder, page or host name of the domain.
+  targetKeywords: labs('ranked_keywords'),
+  targetPages: labs('relevant_pages'),
+  targetReferrers: backlinks('backlinks'),
+  targetLinks: backlinks('backlinks'),
   relatedKeywords: labs('related_keywords'),
   keywordSuggestions: labs('keyword_suggestions'),
   keywordIdeas: labs('keyword_ideas'),

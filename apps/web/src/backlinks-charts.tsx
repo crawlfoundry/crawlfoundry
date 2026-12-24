@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Placed, Share, TimeChart } from '@crawlfoundry/ui'
 import type { BacklinkPoint, BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { useCardTitle } from './target-field.tsx'
 import { usePage } from './context.ts'
 import {
   authorityTone,
@@ -149,7 +150,7 @@ export function Card({
   return (
     <section className={'panel bl2-card ' + className}>
       <header className="panel-title">
-        <h2>{title}</h2>
+        <h2>{useCardTitle(title)}</h2>
         {note && <span className="sub bl2-note">{note}</span>}
       </header>
       <div className="bl2-body">{children}</div>

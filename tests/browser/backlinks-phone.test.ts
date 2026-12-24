@@ -84,6 +84,16 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
     await verifyLayout(page, 'backlinks phone ' + table)
   }
 
+  // The lists of one folder read the same way.
+  for (const [table, name, main] of lists) {
+    await page.goto(start + '&blTable=' + table + '&tgScope=folder&tgPath=/magazin')
+    const row = page.locator('.bl2-table tbody tr:has(.col-' + name + ')').first()
+    await row.waitFor()
+    await read('folder ' + table + ' name', row.locator('.col-' + name), table === 'links')
+    await read('folder ' + table + ' number', row.locator('.col-' + main))
+    await verifyLayout(page, 'backlinks phone folder ' + table)
+  }
+
   // The entry: the merged domains with every value and the earlier checks with their button.
   await page.goto(start)
   await visible('Frühere Prüfungen')

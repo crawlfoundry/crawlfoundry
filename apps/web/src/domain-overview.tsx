@@ -17,9 +17,12 @@ import {
 import { LoadProblem } from './evidence.tsx'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { targetKey, targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
-import { DomainField } from './domain-field.tsx'
+import { TargetChip, TargetField, Whole } from './target-field.tsx'
+import { TargetFetch } from './target-fetch.tsx'
+import { readAgain, searchTarget, targetSearch, type TargetEntry } from './target-search.ts'
 import { candidate } from './domains-data.ts'
 import { DomainWindow } from './domain-view-window.tsx'
 import { MarketPicker } from './market-picker.tsx'
@@ -59,17 +62,22 @@ const spans: Record<string, number> = { '7': 7, '30': 30, '90': 90, '180': 180, 
 
 function DomainDialog({
   domain,
+  part,
   market,
   apply,
   close,
 }: {
   domain: string
+  part: MarketTarget | undefined
   market: Market
-  apply: (domain: string, market: Market) => void
+  apply: (domain: string, part: MarketTarget | undefined, market: Market) => void
   close: () => void
 }) {
   const { t, site, locale } = usePage()
-  const [text, setText] = useState(domain)
+  const [entry, setEntry] = useState<TargetEntry>({
+    text: targetText(domain, part),
+    scope: part?.scope,
+  })
   const [selection, select] = useState(market)
   const countries = new Intl.DisplayNames(locale, { type: 'region' })
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
@@ -81,7 +89,7 @@ function DomainDialog({
       label: [countries.of(m), languages.of(language)].join(' · '),
     })),
   )
-  const target = candidate(text, []).domain
+  const read = readAgain(entry, domain, part)
   const home = marketDomain(site.domain)
   return (
     <Dialog title={t('dvOtherDomain')} close={close} closeLabel={t('close')}>
@@ -89,10 +97,10 @@ function DomainDialog({
         className="dv-domain-form"
         onSubmit={(event) => {
           event.preventDefault()
-          if (target) apply(target, selection)
+          if (read && !read.refused) apply(read.domain, read.target, selection)
         }}
       >
-        <DomainField t={t} label={t('doDomain')} value={text} change={setText} />
+        <TargetField value={entry} change={setEntry} />
         <Select
           label={t('krMarket')}
           value={selection.market + '-' + selection.language}
@@ -119,15 +127,17 @@ function DomainDialog({
         />
         <div className="dv-buy-foot">
           {domain !== home && (
-            <Button variant="link" onClick={() => apply(home, selection)}>
+            <Button variant="link" onClick={() => apply(home, undefined, selection)}>
               {t('doOwn', { domain: site.domain })}
             </Button>
           )}
           <span className="dv-grow" />
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" disabled={!target}>
-            {t('dmAnalyze')}
-          </Button>
+          <span className="dv-buy-actions">
+            <Button onClick={close}>{t('cancel')}</Button>
+            <Button type="submit" variant="primary" disabled={!read || read.refused}>
+              {t('dmAnalyze')}
+            </Button>
+          </span>
         </div>
       </form>
     </Dialog>
@@ -202,14 +212,16 @@ function Profile({ target, market }: { target: string; market: Market }) {
   const { site, search, go, path, t, locale } = usePage()
   const head = useHead()
   const span = spans[search.zeit ?? '90'] ?? 90
-  const shared = useShared(target, market, span)
+  const part = searchTarget(search)
+  const shared = useShared(target, market, span, part)
   const [asking, ask] = useState(false)
   const { tab } = head
-  function apply(value: string, next: Market) {
+  function apply(value: string, within: MarketTarget | undefined, next: Market) {
     ask(false)
     go(path, {
       site: site.workspaceId,
       term: marketDomain(value) === marketDomain(site.domain) ? undefined : value,
+      ...targetSearch(within),
       ...regionParams(next),
       kwLocation: next.location ?? undefined,
       zeit: search.zeit,
@@ -238,33 +250,45 @@ function Profile({ target, market }: { target: string; market: Market }) {
             >
               <bdi>{target}</bdi>
             </Button>
+            <TargetChip
+              domain={target}
+              target={part}
+              clear={() => go(path, { ...search, ...targetSearch(undefined), page: undefined })}
+            />
             <MarketSeriesPanel domain={target} market={market} compact />
             {/* The empty state carries its own fetch button. The age of the
                 data lives in the tooltip of this one button. */}
-            {!empty && (shared.busy || (shared.canBuy && shared.due.length > 0)) && (
-              <Button
-                variant="primary"
-                icon={shared.busy ? 'loading' : 'refresh'}
-                disabled={shared.busy}
-                title={
-                  shared.busy
-                    ? t('dvRunningInfo')
-                    : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
-                }
-                aria-label={
-                  shared.busy ? t('dvRunning') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
-                }
-                onClick={shared.buyAll}
-              >
-                {/* The price alone keeps every tab and the title in the row. */}
-                {shared.busy ? t('dvRunning') : euro(shared.dueCents, locale)}
-              </Button>
-            )}
-            {!empty && !shared.busy && !(shared.canBuy && shared.due.length > 0) && stand && (
-              <span className="dv-stand" title={t('dvStandCurrent')}>
-                {t('dvStand', { date: stand })}
-              </span>
-            )}
+            {!empty && shared.aimed.used && <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />}
+            {!empty &&
+              !shared.aimed.used &&
+              (shared.busy || (shared.canBuy && shared.due.length > 0)) && (
+                <Button
+                  variant="primary"
+                  icon={shared.busy ? 'loading' : 'refresh'}
+                  disabled={shared.busy}
+                  title={
+                    shared.busy
+                      ? t('dvRunningInfo')
+                      : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
+                  }
+                  aria-label={
+                    shared.busy ? t('dvRunning') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
+                  }
+                  onClick={shared.buyAll}
+                >
+                  {/* The price alone keeps every tab and the title in the row. */}
+                  {shared.busy ? t('dvRunning') : euro(shared.dueCents, locale)}
+                </Button>
+              )}
+            {!empty &&
+              !shared.aimed.used &&
+              !shared.busy &&
+              !(shared.canBuy && shared.due.length > 0) &&
+              stand && (
+                <span className="dv-stand" title={t('dvStandCurrent')}>
+                  {t('dvStand', { date: stand })}
+                </span>
+              )}
           </>
         }
       />
@@ -275,17 +299,29 @@ function Profile({ target, market }: { target: string; market: Market }) {
       ) : empty ? (
         <Empty shared={shared} tab={tab} choose={() => ask(true)} />
       ) : (
-        <DomainWindow shared={shared} key={tab}>
+        <DomainWindow shared={shared} key={tab + (part ? targetKey(part) : '')}>
           <div className="dv-body">
             {tab === 'overview' && <OverviewTab shared={shared} />}
             {tab === 'opportunities' && <OpportunitiesTab shared={shared} />}
             {tab === 'rankings' && <RankingsTab shared={shared} />}
             {tab === 'market' && <MarketTab shared={shared} />}
-            {tab === 'history' && <HistoryTab shared={shared} />}
+            {tab === 'history' && (
+              <Whole on={!!part}>
+                <HistoryTab shared={shared} />
+              </Whole>
+            )}
           </div>
         </DomainWindow>
       )}
-      {asking && <DomainDialog domain={target} market={market} apply={apply} close={() => ask(false)} />}
+      {asking && (
+        <DomainDialog
+          domain={target}
+          part={part}
+          market={market}
+          apply={apply}
+          close={() => ask(false)}
+        />
+      )}
       {shared.order && (
         <BuyDialog key={shared.order.map((l) => l.module + (l.rival ?? '')).join()} shared={shared} />
       )}
@@ -444,8 +480,9 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
       return (
         <>
           {partial && <SelectionFix reason={reason} choose={choose} />}
+          {!failed && <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />}
           <Button
-            variant={partial ? 'plain' : 'primary'}
+            variant={partial || (!failed && shared.aimed.due.length > 0) ? 'plain' : 'primary'}
             icon={failed ? 'refresh' : 'download'}
             onClick={() => {
               setSettled(undefined)

@@ -511,6 +511,9 @@ export const files = [
   'visibility_measurements.sql',
   'visibility_reading.sql',
   'daily_periods.sql',
+  'domain_list_quality.sql',
+  'market_targets.sql',
+  'target_withheld.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -24,6 +24,8 @@
     "./repository-source": "./src/repository-source.ts",
     "./order-money": "./src/order-money.ts",
     "./market-domain": "./src/market-domain.ts",
+    "./target-report": "./src/target-report.ts",
+    "./market-target": "./src/market-target.ts",
     "./market-orders": "./src/market-orders.ts",
     "./market-snapshots": "./src/market-snapshots.ts",
     "./market-library": "./src/market-library.ts",

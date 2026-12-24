@@ -46,7 +46,7 @@ const info = {
 const snapshot = sql<unknown>`jsonb_strip_nulls(jsonb_build_object(
   'domain',${d.body}->'domain','date',${d.body}->'date','source',${d.body}->'source',
   'sourceVersion',${d.body}->'sourceVersion','origin',${d.body}->'origin',
-  'globalLinks',${d.body}->'globalLinks','delivery',${d.body}->'delivery','partial',${d.body}->'partial','total',${d.body}->'total','depth',${d.body}->'depth'
+  'globalLinks',${d.body}->'globalLinks','delivery',${d.body}->'delivery','partial',${d.body}->'partial','total',${d.body}->'total','depth',${d.body}->'depth','order',${d.body}->'order'
 )) || jsonb_build_object('market',${d.body}->'market')`
 const snapshotFields = z.object(SnapshotInfo.shape)
 // A purchased module is one observation. Its rows stay out of the catalogue.
@@ -171,8 +171,9 @@ const areaView = (kind: Kind) =>
         scope: (body: SQL) => sql`data.area_scope(${body})`,
       }
 
+const reportKinds: readonly Kind[] = ['domainReport', 'linkReport', 'targetReport', 'targetLinkReport']
 export async function list(tx: Tx, s: Scope, q: Browse) {
-  const report = q.kind === 'domainReport' || q.kind === 'linkReport'
+  const report = reportKinds.includes(q.kind)
   const marketData = q.kind === 'domainSnapshot' || q.kind === 'marketLinks' || report
   const view = areaView(q.kind)
   const area = q.kind === view.kind
@@ -187,7 +188,7 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
       : undefined,
     // The link index is global. Any market selects a link module.
     q.market
-      ? sql`(${d.body}->'market'=${JSON.stringify(q.market)}::jsonb OR (${d.kind}='marketLinks' AND ${d.body}->'globalLinks'='true'::jsonb) OR ${d.kind}='linkReport')`
+      ? sql`(${d.body}->'market'=${JSON.stringify(q.market)}::jsonb OR (${d.kind}='marketLinks' AND ${d.body}->'globalLinks'='true'::jsonb) OR ${d.kind} IN ('linkReport','targetLinkReport'))`
       : undefined,
     q.reportType ? sql`${d.body}#>>'{report,type}'=${q.reportType}` : undefined,
     q.from ? (area ? sql`${at}>=${Date.parse(q.from)}` : sql`${date}>=${q.from}`) : undefined,
@@ -202,7 +203,8 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
       AND ${d.body}->>'origin'=${q.comparable.origin}
       AND ${d.body}->>'source'=${q.comparable.source}
       AND ${d.body}->>'sourceVersion' IS NOT DISTINCT FROM ${q.comparable.sourceVersion ?? null}
-      AND ${d.body}->>'depth' IS NOT DISTINCT FROM ${q.comparable.depth?.toString() ?? null}`
+      AND ${d.body}->>'depth' IS NOT DISTINCT FROM ${q.comparable.depth?.toString() ?? null}
+      AND ${d.body}->>'order' IS NOT DISTINCT FROM ${q.comparable.order ?? null}`
       : undefined,
     q.reportStatus && q.reportStatus !== 'all'
       ? sql`coalesce(${d.body}->>'draft','false')=${q.reportStatus === 'draft' ? 'true' : 'false'}`
@@ -318,7 +320,12 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
   const stored = Stored.parse(row ?? shared)
   if (stored.body.kind === 'domainSnapshot' || stored.body.kind === 'marketLinks')
     stored.snapshot = snapshotFields.parse(stored.body)
-  if (stored.body.kind === 'domainReport' || stored.body.kind === 'linkReport') {
+  if (
+    stored.body.kind === 'domainReport' ||
+    stored.body.kind === 'linkReport' ||
+    stored.body.kind === 'targetReport' ||
+    stored.body.kind === 'targetLinkReport'
+  ) {
     const { domain, date, market, source, delivery, partial, total, report } = stored.body
     const info = { domain, date, market, source, delivery, partial, total, origin: 'snapshot' }
     Object.assign(stored, reportFields.parse({ ...info, report: { type: report.type } }))
@@ -338,7 +345,7 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
 // Market documents are shared by every website of the customer through the
 // domain profile. A reused purchase of another website opens here as part of
 // this website's profile. It stays read-only, changes need its own website.
-const marketKinds: readonly Kind[] = ['domainSnapshot', 'domainReport', 'linkReport', 'marketLinks']
+const marketKinds: readonly Kind[] = ['domainSnapshot', 'marketLinks', ...reportKinds]
 async function profileDocument(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
   if (!marketKinds.includes(kind)) return undefined
   try {

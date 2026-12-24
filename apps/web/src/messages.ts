@@ -68,6 +68,7 @@ import { auditDeviceMessages } from './audit-device-messages.ts'
 import { marketSeriesMessages } from './market-series-messages.ts'
 import { firstAuditMessages } from './first-audit-messages.ts'
 import { domainInputMessages } from './domain-input-messages.ts'
+import { targetMessages } from './target-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
 import { siteTransferMessages } from './site-transfer-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
@@ -97,6 +98,7 @@ export const messages = {
   ...auditProofMessages,
   ...firstAuditMessages,
   ...domainInputMessages,
+  ...targetMessages,
   ...siteSettingsMessages,
   ...siteTransferMessages,
   ...teamMessages,

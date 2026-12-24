@@ -49,12 +49,15 @@ import {
   Num,
   Renew,
   Row,
+  SavedNote,
+  savedText,
   Table,
   useFit,
   useMonthNote,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
 import { useWindow } from './domain-view-open.ts'
+import { Whole } from './target-field.tsx'
 import { OpenList, Outside } from './keyword-window.tsx'
 import { RivalsCard } from './domain-view-rivals.tsx'
 import { bandColors, intentStyle, keywordColumns, KeywordTable } from './domain-view-keywords.tsx'
@@ -86,91 +89,140 @@ export function OverviewTab({ shared }: { shared: Shared }) {
     key === 'value' ? fmt.money(v) : fmt.big(v)
   const hasFigures = shared.states.figures.state !== 'missing' || shared.ranked.length > 0
   const hasLinks = shared.states.links.state !== 'missing'
+  const whole = !!shared.target
   return (
     <>
-      <Row>
-        {hasFigures || hasLinks ? (
-          <Card
-            title={t('dvPerformance')}
-            span={12}
-            className="dv-hero"
-            tools={<Renew shared={shared} block="figures" />}
-          >
-            <div className="dv-kpis" role="group" aria-label={t('dvPerformance')}>
-              {list.map((k) => {
-                const style = kpiStyle[k.key]
-                const tone = k.key === 'authority' ? authorityTone(k.value) : 'neutral'
-                return (
-                  <Button
-                    key={k.key}
-                    variant="ghost"
-                    className={'dv-kpi' + (k.key === chosen.key ? ' on' : '')}
-                    aria-pressed={k.key === chosen.key}
-                    title={t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')}
-                    onClick={() => setMetric(k.key)}
-                  >
-                    <span className="dv-kpi-label">
-                      <Swatch color={style.color} />
-                      {t(style.label)}
-                    </span>
-                    <span className="dv-kpi-value">
-                      <Num big tone={tone} text={format(k.key, k.value)} />
-                      <Delta
-                        value={k.delta}
-                        text={
-                          k.key === 'value'
-                            ? fmt.money(Math.abs(k.delta ?? 0))
-                            : fmt.signed(k.delta ?? 0).replace(/^[+−]/, '')
-                        }
-                      />
-                    </span>
-                    <Spark values={k.series.map((p) => p.value)} color={style.color} />
-                  </Button>
-                )
-              })}
-            </div>
-            {placeholder ? (
-              <p className="dv-quiet dv-chart-room">
-                {t(chosen.block === 'links' ? 'dvModLinkHistory' : 'dvModHistory')} · {t(placeholder)}
-              </p>
-            ) : (
-              <TimeChart
-                label={t(kpiStyle[chosen.key].label)}
-                days={chosen.series.map((p) => p.day)}
-                plots={[
-                  {
-                    key: chosen.key,
-                    label: t(kpiStyle[chosen.key].label),
-                    color: kpiStyle[chosen.key].color,
-                    values: chosen.series.map((p) => p.value),
-                    area: true,
-                  },
-                ]}
-                format={(v) => format(chosen.key, v)}
-                dayText={dayText}
-                note={chosen.coarse ? t(coarseNote(chosen)) : undefined}
-                height={190}
-              />
-            )}
-          </Card>
-        ) : (
-          <Missing shared={shared} block="figures" title={t('dvPerformance')} span={12} />
-        )}
-      </Row>
+      {shared.target && (
+        <Row>
+          <TargetFigures shared={shared} />
+        </Row>
+      )}
+      <Whole on={whole}>
+        <Row>
+          {hasFigures || hasLinks ? (
+            <Card
+              title={t('dvPerformance')}
+              span={12}
+              className="dv-hero"
+              tools={<Renew shared={shared} block="figures" />}
+            >
+              <div className="dv-kpis" role="group" aria-label={t('dvPerformance')}>
+                {list.map((k) => {
+                  const style = kpiStyle[k.key]
+                  const tone = k.key === 'authority' ? authorityTone(k.value) : 'neutral'
+                  return (
+                    <Button
+                      key={k.key}
+                      variant="ghost"
+                      className={'dv-kpi' + (k.key === chosen.key ? ' on' : '')}
+                      aria-pressed={k.key === chosen.key}
+                      title={t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')}
+                      onClick={() => setMetric(k.key)}
+                    >
+                      <span className="dv-kpi-label">
+                        <Swatch color={style.color} />
+                        {t(style.label)}
+                      </span>
+                      <span className="dv-kpi-value">
+                        <Num big tone={tone} text={format(k.key, k.value)} />
+                        <Delta
+                          value={k.delta}
+                          text={
+                            k.key === 'value'
+                              ? fmt.money(Math.abs(k.delta ?? 0))
+                              : fmt.signed(k.delta ?? 0).replace(/^[+−]/, '')
+                          }
+                        />
+                      </span>
+                      <Spark values={k.series.map((p) => p.value)} color={style.color} />
+                    </Button>
+                  )
+                })}
+              </div>
+              {placeholder ? (
+                <p className="dv-quiet dv-chart-room">
+                  {t(chosen.block === 'links' ? 'dvModLinkHistory' : 'dvModHistory')} · {t(placeholder)}
+                </p>
+              ) : (
+                <TimeChart
+                  label={t(kpiStyle[chosen.key].label)}
+                  days={chosen.series.map((p) => p.day)}
+                  plots={[
+                    {
+                      key: chosen.key,
+                      label: t(kpiStyle[chosen.key].label),
+                      color: kpiStyle[chosen.key].color,
+                      values: chosen.series.map((p) => p.value),
+                      area: true,
+                    },
+                  ]}
+                  format={(v) => format(chosen.key, v)}
+                  dayText={dayText}
+                  note={chosen.coarse ? t(coarseNote(chosen)) : undefined}
+                  height={190}
+                />
+              )}
+            </Card>
+          ) : (
+            <Missing shared={shared} block="figures" title={t('dvPerformance')} span={12} />
+          )}
+        </Row>
+      </Whole>
       <Row>
         <Distribution shared={shared} span={4} />
-        {shared.own ? <Measured shared={shared} /> : <BandsOverTime shared={shared} span={4} />}
+        <Whole on={whole}>
+          {shared.own ? <Measured shared={shared} /> : <BandsOverTime shared={shared} span={4} />}
+        </Whole>
         <Intents shared={shared} />
       </Row>
       <Row>
         <TopKeywords shared={shared} />
-        <RivalsCard shared={shared} span={5} />
+        <Whole on={whole}>
+          <RivalsCard shared={shared} span={5} />
+        </Whole>
       </Row>
       <Row>
         <TopPages shared={shared} span={7} />
-        <Authority shared={shared} />
+        <Whole on={whole}>
+          <Authority shared={shared} />
+        </Whole>
       </Row>
     </>
+  )
+}
+
+// Key figures of one folder or page, counted from the saved keywords. An excerpt only
+// proves a lower bound.
+function TargetFigures({ shared }: { shared: Shared }) {
+  const { t } = usePage()
+  const { ranked, fmt } = shared
+  const saved = shared.docs.target?.rankings
+  if (!ranked.length)
+    return <Missing shared={shared} block="rankings" title={t('tgFigures')} span={12} />
+  const value = (count: number) =>
+    saved?.partial ? t('tgAtLeast', { value: fmt.int(count) }) : fmt.int(count)
+  const within = (position: number) => ranked.filter((r) => r.position <= position).length
+  const figures = [
+    [t('dvKeywords'), ranked.length],
+    [t('dvShowTop3'), within(3)],
+    [t('dvShowTop10'), within(10)],
+    [t('dvTraffic'), Math.round(ranked.reduce((sum, r) => sum + (r.traffic ?? 0), 0))],
+  ] as const
+  return (
+    <Card
+      title={t('tgFigures')}
+      span={12}
+      foot={<span className="sub">{savedText(ranked.length, saved, t, fmt.int)}</span>}
+    >
+      <dl className="dv-facts row">
+        {figures.map(([label, count]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value(count)}</dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
   )
 }
 
@@ -571,7 +623,7 @@ export function TopPages({
           // Pages of the pages report come paged from the profile. Without it the
           // ranked keywords grouped by page are cut here.
           server={
-            pageRows(shared.docs).length
+            pageRows(shared.docs).length && !shared.target
               ? {
                   kind: 'page',
                   read: (e) => pageEntry(shared.docs)(entityRow<PageReportRow>(e)),
@@ -583,6 +635,11 @@ export function TopPages({
           columns={columns}
           sorts={pageSorts}
           text={(p) => p.path}
+          tools={
+            shared.docs.target?.pages && (
+              <SavedNote shared={shared} count={all.length} saved={shared.docs.target.pages} />
+            )
+          }
           fallback="-traffic"
           identify={(p) => p.url}
         />

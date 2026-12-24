@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { targetKey, type MarketTarget } from '@crawlfoundry/contracts/market-target'
+import type { TargetLinkReportType, TargetReportType } from '@crawlfoundry/contracts/target-report'
 import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import type {
   DomainStatus,
@@ -15,6 +17,8 @@ import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useProfileApi } from './domain-profile-api.ts'
+import { useTargetLists, type TargetLists } from './target-lists.ts'
+import { targetDocs, targetRanked } from './domain-view-target.ts'
 import {
   formats,
   linkRow,
@@ -31,7 +35,6 @@ import {
   linkSummary,
   moduleCard,
   presentParts,
-  rankedRows,
   readDocs,
   rivalRows,
   showOverview,
@@ -47,8 +50,29 @@ import {
 // the orders of this view. One place, so the tabs only draw.
 
 export type Line = { module: OverviewModule; rival?: string | undefined }
+// A list of one folder, page or host name. It has a price only in its own offer. A first
+// fetch takes over a list that is already saved, only an explicit renewal buys it again.
+export type TargetLine = {
+  module: TargetReportType | TargetLinkReportType
+  target: MarketTarget
+  renew?: boolean | undefined
+  // Listed in the dialog, but only bought when a person ticks it.
+  unticked?: boolean | undefined
+  rival?: undefined
+}
+export type OrderLine = Line | TargetLine
 
-export function useShared(domain: string, market: Market, span: number) {
+// Whether an answer is still on its way, and the first one that failed.
+type Answer = Pick<UseQueryResult, 'isPending' | 'fetchStatus' | 'isError' | 'error'>
+function progress(modules: Answer[], statuses: Answer[], aimed: TargetLists) {
+  const all = [...modules, ...statuses]
+  return {
+    loading: all.some((q) => q.isPending && q.fetchStatus !== 'idle') || aimed.loading,
+    failed: all.find((q) => q.isError)?.error ?? aimed.error ?? undefined,
+  }
+}
+
+export function useShared(domain: string, market: Market, span: number, target?: MarketTarget) {
   const { site, locale, generation } = usePage()
   const api = useProfileApi()
   const pool = usePoolApi()
@@ -67,13 +91,23 @@ export function useShared(domain: string, market: Market, span: number) {
       },
     })),
   })
+  const aimed = useTargetLists({
+    domain,
+    market,
+    target,
+    group: 'keywords',
+    enabled: !!site.modules?.includes('keywords'),
+  })
   const documents = modules.flatMap((q) => q.data ?? [])
   const docs: Docs = useMemo(
-    () => (documents.length ? readDocs(documents, domain, market) : emptyDocs()),
+    () => {
+      const whole = documents.length ? readDocs(documents, domain, market) : emptyDocs()
+      return target ? targetDocs(whole, domain, target, aimed.documents) : whole
+    },
     // The documents change only with a new answer.
-    [modules.map((q) => q.dataUpdatedAt).join(), domain],
+    [modules.map((q) => q.dataUpdatedAt).join(), domain, target && targetKey(target), aimed.updated],
   )
-  const ranked = useMemo(() => rankedRows(docs.ranked), [docs])
+  const ranked = useMemo(() => targetRanked(docs), [docs])
 
   // The compared domains: confirmed pool, else the strongest organic competitors
   // the pool does not hide. The profile decides, also for foreign domains.
@@ -198,7 +232,7 @@ export function useShared(domain: string, market: Market, span: number) {
     }),
   ]
 
-  const [order, setOrder] = useState<Line[]>()
+  const [order, setOrder] = useState<OrderLine[]>()
   const refetch = () => {
     for (const q of modules) q.refetch().catch(() => undefined)
     for (const q of trendQueries) q.refetch().catch(() => undefined)
@@ -206,8 +240,9 @@ export function useShared(domain: string, market: Market, span: number) {
   }
   const refetchStatus = () => {
     for (const q of statuses) q.refetch().catch(() => undefined)
+    if (target) aimed.refresh()
   }
-  const price = (line: Line) => byKey.get(lineKey(line))?.price?.maximumCents
+  const price = (line: OrderLine) => byKey.get(lineKey(line))?.price?.maximumCents
   const priceOf = (list: readonly OverviewModule[], rival?: string) => {
     if (!list.length) return undefined
     let sum = 0
@@ -232,6 +267,8 @@ export function useShared(domain: string, market: Market, span: number) {
     moduleCard(moduleList.filter((m) => m.module === 'gap' && m.rival === rival))
   return {
     domain,
+    // One folder or page of the domain. Cards of the whole domain say so in their title.
+    target,
     locale,
     own,
     market,
@@ -243,19 +280,20 @@ export function useShared(domain: string, market: Market, span: number) {
     rivals,
     compared,
     states,
-    fetched: showOverview(moduleList, docs, opened),
+    fetched: showOverview(moduleList, docs, opened) || aimed.documents.length > 0,
     parts,
     // The oldest saved part: what a refresh renews first.
     stand: parts.map((p) => p.date).sort()[0],
     // What the first fetch would cost without the parts already saved.
     fullCents: dueCents + savedCents,
     status: (block: Block) => states[block],
+    // The lists of the chosen part, and the one behind the cards of a block.
+    aimed,
+    aim: (block: Block) =>
+      aimed.aim(block === 'rankings' ? 'targetKeywords' : block === 'pages' ? 'targetPages' : undefined),
     gapStatus,
     trends,
-    loading:
-      modules.some((q) => q.isPending && q.fetchStatus !== 'idle') ||
-      statuses.some((q) => q.isPending && q.fetchStatus !== 'idle'),
-    failed: modules.find((q) => q.isError)?.error ?? statuses.find((q) => q.isError)?.error,
+    ...progress(modules, statuses, aimed),
     groups,
     canBuy: statusList.some((s) => s.canBuy),
     // Why the person cannot fetch: no data provider or no right to buy.
@@ -269,13 +307,14 @@ export function useShared(domain: string, market: Market, span: number) {
     buyAll: () => setOrder(allLines),
     priceOf,
     price,
-    rowsOf: (line: Line) => byKey.get(lineKey(line))?.price?.rows,
-    isDue: (line: Line) =>
+    rowsOf: (line: OrderLine) => byKey.get(lineKey(line))?.price?.rows,
+    isDue: (line: OrderLine) =>
       allLines.some((l) => lineKey(l) === lineKey(line)) || !byKey.has(lineKey(line)),
     gapRivals,
     buy: (list: readonly OverviewModule[], rival?: string) =>
       setOrder(list.map((module) => ({ module, ...(rival && { rival }) }))),
     buyGaps: (list: string[]) => setOrder(list.map((rival) => ({ module: 'gap' as const, rival }))),
+    buyTarget: (list: TargetLine[]) => setOrder(list),
     order,
     closeOrder: () => setOrder(undefined),
     ordered: () => {

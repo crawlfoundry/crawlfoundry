@@ -14,7 +14,16 @@ import {
   reportFits,
   reportRowLimit,
   reportSource,
+  TargetLinkReportDelivery,
+  TargetReportDelivery,
 } from '@crawlfoundry/contracts/market-reports'
+import { targetKey } from '@crawlfoundry/contracts/market-target'
+import {
+  hasTarget,
+  isTargetLinkReport,
+  type TargetLinkReport,
+  type TargetReport,
+} from '@crawlfoundry/contracts/target-report'
 import { digest } from '../digest.ts'
 import { accountScope, directSettings, validNative } from './dataforseo-config.ts'
 import { MarketGateway } from './market-gateway.ts'
@@ -131,15 +140,22 @@ function parseReceipt(raw: string) {
 }
 
 function rowsOf(body: Body) {
-  if (body.kind === 'domainReport' || body.kind === 'linkReport') return body.report.rows.length
+  if ('report' in body) return body.report.rows.length
   return body.kind === 'domainSnapshot' ? body.rows.length : body.links.length
 }
 function deliveryKind(kind: MarketSelection['kind'], report?: MarketReport) {
   if (!report || report.type === 'paid') return kind
+  if (hasTarget(report.type)) return kind === 'marketLinks' ? 'targetLinkReport' : 'targetReport'
   return kind === 'marketLinks' ? 'linkReport' : 'domainReport'
 }
-// The delivered module, rival and paid label must match the approved order.
+// The delivered module, rival, target and paid label must match the approved order.
 function sameModule(body: Body, report?: MarketReport) {
+  if (body.kind === 'targetReport' || body.kind === 'targetLinkReport')
+    return (
+      body.report.type === report?.type &&
+      !!report.target &&
+      targetKey(body.report.target) === targetKey(report.target)
+    )
   if (body.kind === 'domainReport' || body.kind === 'linkReport') {
     const rival = 'rival' in body.report ? body.report.rival : undefined
     return body.report.type === report?.type && rival === report.rival
@@ -245,10 +261,16 @@ function sampleReport(
   report: MarketReport,
   date: string,
   phrases: string[],
-): DomainReport | AnyLinkReport {
+): DomainReport | AnyLinkReport | TargetReport | TargetLinkReport {
   const { domain, rows } = request
   const url = (i: number) => 'https://' + domain + '/guide/' + (i + 1)
   const list = phrases.slice(0, rows)
+  // Addresses inside the ordered folder, or the page itself.
+  const inside = (i: number) =>
+    'https://' +
+    domain +
+    (report.target?.path ?? '') +
+    (report.target?.scope === 'page' ? '' : '/guide-' + (i + 1))
   switch (report.type) {
     case 'totals':
       return {
@@ -359,9 +381,45 @@ function sampleReport(
         })),
       }
     }
+    case 'targetKeywords':
+      return {
+        type: report.type,
+        target: orderedTarget(report),
+        rows: list.map((phrase, i) => ({
+          phrase,
+          organic: [{ position: i + 1, url: inside(i) }],
+          traffic: 90 - i * 20,
+        })),
+      }
+    case 'targetPages':
+      return {
+        type: report.type,
+        target: orderedTarget(report),
+        rows: list.map((_, i) => ({ url: inside(i), organic: { keywords: 3 - i } })),
+      }
+    case 'targetReferrers':
+    case 'targetLinks':
+      return {
+        type: report.type,
+        target: orderedTarget(report),
+        rows: list.map((anchor, i) => ({
+          // Only the list of all links names a domain twice.
+          from: 'https://journal' + (report.type === 'targetLinks' ? 1 : i + 1) + '.example/garden-' + i,
+          to: inside(i),
+          anchor,
+          follow: i !== 1,
+          first: date,
+          lost: null,
+        })),
+      }
     case 'paid':
       throw new Error('Paid keywords are a snapshot')
   }
+}
+
+function orderedTarget({ target }: MarketReport) {
+  if (!target) throw new Error('Missing target')
+  return target
 }
 
 function sample(request: z.infer<typeof order>): Body {
@@ -389,6 +447,20 @@ function sample(request: z.infer<typeof order>): Body {
         ['pages', 'gap', 'anchors', 'referrers', 'linkPages'].includes(report.type) &&
         rows < topics.length,
     }
+    if (isTargetLinkReport(report.type))
+      return TargetLinkReportDelivery.parse({
+        ...shared,
+        kind: 'targetLinkReport',
+        partial: true,
+        report: content,
+      })
+    if (hasTarget(report.type))
+      return TargetReportDelivery.parse({
+        ...shared,
+        kind: 'targetReport',
+        partial: rows < topics.length,
+        report: content,
+      })
     return isAnyLinkReport(report.type)
       ? AnyLinkReportDelivery.parse({ ...shared, kind: 'linkReport', report: content })
       : DomainReportDelivery.parse({ ...shared, kind: 'domainReport', report: content })

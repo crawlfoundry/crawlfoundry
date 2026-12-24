@@ -352,6 +352,7 @@ const domainKeyword = (
   phrase,
   position,
   url: 'https://www.garten.example/haus/',
+  host: 'www.garten.example',
   volume: 100,
   traffic: 10,
   difficulty: 20,
@@ -407,6 +408,26 @@ await test('the keywords of a domain name their part and check the documents the
   assert.equal(first?.[head?.indexOf('cpc') ?? -1], 1.25)
 })
 
+await test('a shortened address is exported as such, never as the start page', () => {
+  for (const kind of ['ranked', 'paid'] as const) {
+    const rows = [domainKeyword('konto', 5, { url: null }), domainKeyword('haus', 6)]
+    const documents = () => [{ id: 'liste', date: '2026-12-20' }]
+    const area = domainKeywordArea({
+      t,
+      locale: 'de',
+      kind,
+      domain,
+      own: true,
+      market,
+      saved: rows,
+      documents,
+    })
+    const [head, first] = csvTable(area.columns, rows)
+    assert.equal(first?.[head?.indexOf('url') ?? -1], 'www.garten.example (Adresse gekürzt)')
+    assert.doesNotMatch(JSON.stringify(area.content(rows, 100)), /Startseite/)
+  }
+})
+
 await test('missing keywords are listed by competitor and check only its document', () => {
   const area = domainKeywordArea({
     t,
@@ -433,4 +454,64 @@ await test('missing keywords are listed by competitor and check only its documen
   assert.equal(titles(content)[0], '3 Keywords fehlen der Website')
   assert.equal(content.list.rows[0]?.cells.phrase, 'rasen')
   assert.deepEqual(area.checks(rows.slice(1)), [{ kind: 'domainKeywords', documents: ['beet.example'] }])
+})
+
+await test('an export of a folder names it and checks the links it was counted from', () => {
+  const target = { scope: 'folder', path: '/blog/k%C3%BCche' } as const
+  const part = { target, loaded: '1 von 100 geladenen, 48.200 insgesamt' }
+  const domains = backlinkAreas.domains({ ...context, reported: 48200, part })
+  const scope = domains.content([site('alt')], 100).scope
+  assert.equal(scope, 'Verweisende Domains, ' + domain + '/blog/küche, ' + part.loaded)
+  assert.equal(domains.file, 'backlinks-domains-blog-küche')
+  // Such a domain is neither new nor lost, so the export says nothing about it.
+  const seen = domains.content([site('alt', { first: '2026-12-17' })], 100)
+  assert.ok(!seen.figures.some((figure) => figure.value.includes('/')))
+  assert.ok(!seen.explain.some((entry) => /Verloren/.test(entry.title)))
+  assert.ok(!seen.list.columns.some((column) => column.key === 'state'))
+  assert.ok(!domains.columns.some((column) => column.key === 'state'))
+  assert.ok(backlinkAreas.domains(context).columns.some((column) => column.key === 'state'))
+  const table = (area: { checks: (rows: never[]) => object[] }) =>
+    area.checks([]).map((check) => (check as { table: string }).table)
+  assert.deepEqual(table(domains), ['links'])
+  assert.deepEqual(table(backlinkAreas.anchors({ ...context, part })), ['links'])
+  assert.deepEqual(table(backlinkAreas.pages({ ...context, part })), ['pages'])
+  assert.deepEqual(table(backlinkAreas.domains(context)), ['domains'])
+})
+
+await test('an export of a list fetched for the folder names that list and withheld paths', () => {
+  const target = { scope: 'folder', path: '/blog' } as const
+  const id = '50000000-0000-4000-8000-000000000001'
+  const part = { target, loaded: '1 von 90 abgerufen' }
+  const fetched = { id, type: 'targetLinks' } as const
+  const own = { ...context, part, fetched }
+  const wanted = [{ kind: 'targetList', group: 'backlinks', documents: [id] }]
+  for (const area of [backlinkAreas.domains(own), backlinkAreas.links(own), backlinkAreas.anchors(own)])
+    assert.deepEqual(area.checks([]), wanted)
+
+  const row = link({
+    from: 'https://quelle.example/',
+    fromCut: true,
+    to: 'https://' + domain + '/',
+    toCut: true,
+  })
+  // Such a list can name new links, but never a lost one.
+  const content = backlinkAreas.links(own).content([row, link({ state: 'new' })], 100)
+  assert.deepEqual([content.figures[1]?.label, content.figures[1]?.value], ['Neu', '1'])
+  assert.ok(!content.explain.some((entry) => /[Vv]erloren/.test(entry.title + entry.text)))
+  const [head, cells] = csvTable(backlinkAreas.links(own).columns, [row])
+  const cell = (key: string) => String(cells?.[head?.indexOf(key) ?? -1])
+  for (const key of ['from', 'to']) assert.match(cell(key), /^https:\/\/[a-z.]+\/ \(.+\)$/)
+
+  const keywords = domainKeywordArea({
+    t,
+    locale: 'de',
+    domain,
+    own: true,
+    market,
+    saved: [],
+    kind: 'ranked',
+    documents: () => [{ id, date: context.date }],
+    target: { value: target, saved: part.loaded, fetched: true },
+  })
+  assert.deepEqual(keywords.checks([]), [{ kind: 'targetList', group: 'keywords', documents: [id] }])
 })

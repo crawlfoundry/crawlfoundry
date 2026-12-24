@@ -6,7 +6,13 @@ import {
   Stored,
   type DomainKeyword,
 } from '@crawlfoundry/contracts/documents'
-import { keywordGroups, landingPages, rankProfile } from '../../apps/web/src/domain-overview-data.ts'
+import {
+  changedPage,
+  keywordGroups,
+  landingPages,
+  pageTransitions,
+  rankProfile,
+} from '../../apps/web/src/domain-overview-data.ts'
 import {
   authorityGap,
   bestHit,
@@ -166,6 +172,28 @@ await test('entry and loss need checked absence, not missing terms, channels or 
     { ...term, phrase: 'Anderes Keyword' },
   ])
     assert.deepEqual(changes(row), [null, null])
+})
+
+await test('a shortened address counts as found, but is neither the start page nor a change of page', () => {
+  const cut = { ...target, url: 'https://www.shop.example/', cut: true as const }
+  const list = (organic: DomainKeyword['organic'], earlier: DomainKeyword['organic']) =>
+    snapshotRows(
+      { ...current, rows: [{ phrase: 'konto', organic }] },
+      { ...prior, rows: [{ phrase: 'konto', organic: earlier }] },
+      'organic',
+    )
+  const counts = (rows: SnapshotReading[]) => pageTransitions(rows).map((group) => group.rows.length)
+  assert.deepEqual(counts(list([cut], [])), [0, 1, 0])
+  assert.deepEqual(counts(list([], [cut])), [0, 0, 1])
+  for (const [now, before] of [
+    [cut, target],
+    [target, cut],
+  ]) {
+    const rows = list([now!], [before!])
+    assert.deepEqual(counts(rows), [0, 0, 0])
+    assert.ok(!rows.some(changedPage))
+  }
+  assert.deepEqual(landingPages(list([cut], [cut])), [])
 })
 
 await test('SERP and authority evidence retain unknown ownership and use only equivalent page scales', () => {

@@ -3,6 +3,7 @@ import { Badge, Button, DataTable, Field, Notice, Panel, Segments, Select } from
 import { type DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import { normalize, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
+import { HitAddress } from './hit-address.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { marketSourceLabel } from './backlinks-market.tsx'
 import { Pages } from './documents.tsx'
@@ -88,9 +89,7 @@ function ImportedKeywords({
         </strong>
         {hit && (
           <>
-            <a href={hit.url} target="_blank" rel="noopener noreferrer">
-              <bdi>{hit.url}</bdi>
-            </a>
+            <HitAddress hit={hit} />
             {hit.absolute !== undefined && (
               <span className="sub">
                 {t('kwAbs')} {hit.absolute}

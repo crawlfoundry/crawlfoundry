@@ -30,8 +30,8 @@ import { requireMarketService } from './market-service.ts'
 import { moduleCommand } from './modules.ts'
 import {
   canVary,
+  freshTerms,
   receiptKeys,
-  terms,
   unavailable,
   validateMarketPlan,
   type StoredMonths,
@@ -144,7 +144,7 @@ export function previewMarket(
   const limit = request.report ? reportRowLimit(request.report.type, rate.rows, day) : rate.rows
   const rows = request.rows === undefined || !canVary(config) ? undefined : Math.min(request.rows, limit)
   try {
-    const plan = terms({ ...request, rows }, config, day, stored)
+    const plan = freshTerms({ ...request, rows }, config, day, stored)
     return {
       rows: plan.rows,
       maximumCents: plan.maximumCents,
@@ -182,7 +182,7 @@ async function earlierOffer(tx: Tx, s: Scope, request: QuoteMarket, config: Mark
   const { selection } = request
   const domain = marketNames(selection.domain)[1]
   if (!domain) return undefined
-  const plan = terms({ ...request, selection: { ...selection, domain } }, config)
+  const plan = freshTerms({ ...request, selection: { ...selection, domain } }, config)
   const offer = await orders.reuse(tx, s, plan)
   return offer && { ...offer, domain: selection.domain }
 }
@@ -200,7 +200,7 @@ export function quoteMarket(
     if (!config || unavailable(request.selection, config)) throw new Fault('unavailable')
     await requireMarketService(db, tx)
     const stored = await storedMonths(tx, s, request, supplier)
-    const plan = terms(request, config, undefined, stored)
+    const plan = freshTerms(request, config, undefined, stored)
     const saved = await earlierOffer(tx, s, request, config)
     if (saved) return saved
     const offer = await orders.offer(tx, s, plan)

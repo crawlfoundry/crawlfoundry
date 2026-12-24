@@ -11,6 +11,7 @@ import {
 } from './export-domain-keywords.ts'
 import type { Docs } from './domain-view-data.ts'
 import type { Shared } from './domain-view-model.ts'
+import { savedText } from './domain-view-parts.tsx'
 
 // What a keyword list of the domain overview hands to its export.
 export type KeywordShare = {
@@ -29,11 +30,11 @@ export type KeywordShare = {
 }
 
 // The saved documents behind the rows. The server checks each of them.
-function documentsOf(docs: Docs, kind: DomainKeywordKind, rows: DomainKeywordRow[]) {
+export function documentsOf(docs: Docs, kind: DomainKeywordKind, rows: DomainKeywordRow[]) {
   const used =
     kind === 'gap'
       ? [...new Set(rows.map((row) => row.rival ?? ''))].map((rival) => docs.gaps.get(rival))
-      : [docs[kind]]
+      : [(kind === 'ranked' && docs.target?.keywords) || docs[kind]]
   return used.map((doc): KeywordDocument => {
     const id = doc && docs.ids.get(doc)
     if (!id) throw new RequestError('conflict')
@@ -55,6 +56,13 @@ export function ExportDomainKeywords({
 }: KeywordShare & { shared: Shared; term: string; close: () => void }) {
   const { t, locale } = usePage()
   const { docs, domain, own, market } = shared
+  // Gaps and ads always cover the whole domain.
+  const held = kind === 'ranked' ? docs.target : undefined
+  const target = held && {
+    value: held.value,
+    saved: savedText(shared.ranked.length, held.rankings, t, shared.fmt.int),
+    fetched: !!held.keywords,
+  }
   const area = useMemo(
     () =>
       domainKeywordArea({
@@ -68,8 +76,9 @@ export function ExportDomainKeywords({
         saved: rows,
         known,
         documents: (list) => documentsOf(docs, kind, list),
+        target,
       }),
-    [t, locale, kind, domain, own, market, part, rows, known, docs],
+    [t, locale, kind, domain, own, market, part, rows, known, docs, target?.saved],
   )
   const needle = term.trim().toLowerCase()
   const hits = needle ? rows.filter((row) => text(row).toLowerCase().includes(needle)) : rows

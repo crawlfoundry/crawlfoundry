@@ -6,6 +6,7 @@ import { WalletTerms } from './order-money.ts'
 import { DocumentId, DomainSnapshot, MarketLinks, SnapshotInfo, documentPage } from './documents.ts'
 import { MarketDomain } from './market-domain.ts'
 import { MarketReport, RequestedReport, reportFits } from './market-reports.ts'
+import { hasTarget, isTargetLinkReport } from './target-report.ts'
 
 const kind = z.enum(['domainSnapshot', 'marketLinks'])
 const token = z.string().regex(/^[0-9a-f]{64}$/)
@@ -52,6 +53,28 @@ export const ListPosition = z.strictObject({
 })
 export type ListPosition = z.infer<typeof ListPosition>
 
+// The rows a list asks for and how it is sorted, frozen with the order: the request and its
+// receipt read them here, never from the code of a later version. A value keeps its
+// meaning forever, another sort gets another value.
+const condition = z.tuple([
+  z.string().max(120),
+  z.enum(['=', '<=', 'like', 'in']),
+  z.union([z.string().max(1200), z.number(), z.array(z.string().max(1200)).min(1).max(2)]),
+])
+const joint = z.enum(['and', 'or'])
+const joined = <T extends z.ZodType>(part: T) =>
+  z
+    .array(z.union([part, joint]))
+    .min(1)
+    .max(15)
+    .refine(
+      (list) => list.length % 2 === 1 && list.every((v, i) => (typeof v === 'string') === (i % 2 === 1)),
+    )
+export const MarketFilters = joined(z.union([condition, joined(condition)]))
+export type MarketFilters = z.infer<typeof MarketFilters>
+export const MarketSort = z.enum(['traffic', 'strength'])
+export const LinkMode = z.enum(['as_is', 'one_per_domain'])
+
 // The server and worker independently validate the same order terms before dispatch.
 // Without a report the plan describes the standard snapshot of the selected kind.
 export const MarketPlan = z
@@ -68,6 +91,9 @@ export const MarketPlan = z
     position: ListPosition.optional(),
     // Links the supplier no longer finds, a list of its own beside the live ones.
     lost: z.literal(true).optional(),
+    order: MarketSort.optional(),
+    filters: MarketFilters.optional(),
+    mode: LinkMode.optional(),
     rows: z.int().min(1).max(2000),
     maximumCents: z.int().positive().max(1000000),
     priceVersion: z.int().positive(),
@@ -79,6 +105,18 @@ export const MarketPlan = z
   })
   .refine((plan) => reportFits(plan.selection.kind, plan.report))
   .refine((plan) => !plan.wallet || (!!plan.pricing && !plan.simulated))
+  .refine(
+    ({ order, selection, report }) =>
+      !order ||
+      (order === 'strength'
+        ? isTargetLinkReport(report?.type ?? '')
+        : selection.kind === 'domainSnapshot' && (!report || report.type === 'targetKeywords')),
+  )
+  // A real order for a part of a domain never leaves without its filter.
+  .refine(({ filters, report, simulated }) =>
+    hasTarget(report?.type ?? '') ? !!filters || simulated : !filters,
+  )
+  .refine(({ mode, report }) => !mode || isTargetLinkReport(report?.type ?? ''))
 export type MarketPlan = z.infer<typeof MarketPlan>
 
 // Counts on an internal supplier receipt, independent of the public link document.

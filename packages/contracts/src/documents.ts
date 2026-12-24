@@ -4,7 +4,8 @@ import type { Feature } from './modules.ts'
 import { WebsiteDomain, Preferences } from './settings.ts'
 import { SearchExport, VisitorExport, Day, Window } from './analytics.ts'
 import { Market, PublicPage } from './keywords.ts'
-import { Authority, DomainSnapshot, SnapshotInfo } from './market-snapshots.ts'
+import { DomainSnapshot, SnapshotInfo } from './market-snapshots.ts'
+import { Link, MarketLink, PublicAddress, shortText } from './market-link.ts'
 import { AreaInfo, AreaMeasurement } from './area-measurement.ts'
 import { MapsInfo, MapsMeasurement } from './maps-measurement.ts'
 import {
@@ -13,8 +14,12 @@ import {
   AnyLinkReportDocument,
   isDomainReport,
   isAnyLinkReport,
+  TargetLinkReportDocument,
+  TargetReportDocument,
 } from './market-reports.ts'
+import { isTargetLinkReport, isTargetReport } from './target-report.ts'
 export * from './market-snapshots.ts'
+export * from './market-link.ts'
 export * from './area-measurement.ts'
 export * from './local-business.ts'
 export * from './maps-measurement.ts'
@@ -22,13 +27,6 @@ export * from './search-operators.ts'
 
 export const DocumentId = z.uuid().toLowerCase().brand<'Document'>()
 export type DocumentId = z.infer<typeof DocumentId>
-export const shortText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(max)
-    .regex(/^[^\p{Cc}\p{Cs}]+$/u)
 export const plainText = (max: number) =>
   z
     .string()
@@ -38,18 +36,6 @@ export const plainText = (max: number) =>
     .regex(/^(?:[^\p{Cc}\p{Cs}]|[\n\r\t])+$/u)
 export const DocumentTitle = shortText(200)
 const tag = shortText(60)
-const address = PublicPage.transform((value) => new URL(value).href)
-export const Link = z
-  .strictObject({
-    from: address,
-    to: address,
-    anchor: shortText(300).nullable(),
-    follow: z.boolean().nullable(),
-    first: Day.nullable(),
-    lost: Day.nullable(),
-  })
-  .refine((row) => !row.first || !row.lost || row.first <= row.lost)
-export type Link = z.infer<typeof Link>
 export const LinkList = z.strictObject({
   kind: z.literal('links'),
   domain: WebsiteDomain,
@@ -58,36 +44,7 @@ export const LinkList = z.strictObject({
   links: z.array(Link).min(1).max(2000),
 })
 export type LinkList = z.infer<typeof LinkList>
-// Link attributes besides follow, the kind of link and its place in the source document.
-export const LinkAttribute = z.enum(['nofollow', 'ugc', 'sponsored'])
-export const LinkType = z.enum(['text', 'image', 'redirect', 'other'])
-export const LinkPosition = z.enum(['content', 'sidebar', 'footer', 'navigation', 'header', 'other'])
-export const MarketLink = Link.safeExtend({
-  // Platform and authority refer to the referring page. Status is the target's HTTP response.
-  platform: shortText(64).optional(),
-  authority: Authority.optional(),
-  status: z.int().min(100).max(599).optional(),
-  // Optional facts of one supplier row. Each stays absent when it was not delivered.
-  attributes: z.array(LinkAttribute).max(3).optional(),
-  type: LinkType.optional(),
-  position: LinkPosition.optional(),
-  // Title and text around the link on the referring page.
-  title: shortText(300).optional(),
-  before: shortText(200).optional(),
-  after: shortText(200).optional(),
-  // Authority of the referring domain (0 to 1000), its country and the page's outgoing links.
-  domainRank: z.int().min(0).max(1000).optional(),
-  country: z
-    .string()
-    .regex(/^[A-Z]{2}$/)
-    .optional(),
-  outbound: z.int().nonnegative().optional(),
-  // Last day the link was seen and the supplier's spam score of the link (0 to 100).
-  seen: Day.optional(),
-  spam: z.int().min(0).max(100).optional(),
-})
-export type MarketLink = z.infer<typeof MarketLink>
-export const MarketLinks = SnapshotInfo.omit({ depth: true })
+export const MarketLinks = SnapshotInfo.omit({ depth: true, order: true })
   .extend({
     kind: z.literal('marketLinks'),
     links: z.array(MarketLink).max(2000),
@@ -163,7 +120,7 @@ export const Note = z
 export type Note = z.infer<typeof Note>
 export const Review = z.strictObject({
   kind: z.literal('review'),
-  url: address,
+  url: PublicAddress,
   title: shortText(500),
   text: plainText(150000),
   purpose: plainText(1000),
@@ -321,6 +278,8 @@ export const DocumentBody = z.discriminatedUnion('kind', [
   MarketLinks,
   DomainReportDocument,
   AnyLinkReportDocument,
+  TargetReportDocument,
+  TargetLinkReportDocument,
   Competitor,
   Prompt,
   Answer,
@@ -340,6 +299,8 @@ export const ownerOf = {
   marketLinks: 'backlinks',
   domainReport: 'keywords',
   linkReport: 'backlinks',
+  targetReport: 'keywords',
+  targetLinkReport: 'backlinks',
   competitor: 'competition',
   prompt: 'visibility',
   answer: 'visibility',
@@ -440,6 +401,7 @@ export const Browse = z
       source: true,
       sourceVersion: true,
       depth: true,
+      order: true,
     }).optional(),
     domain: WebsiteDomain.optional(),
     market: Market.optional(),
@@ -461,10 +423,16 @@ export const Browse = z
     ({ kind, reportType }) =>
       !reportType ||
       (kind === 'domainReport' && isDomainReport(reportType)) ||
-      (kind === 'linkReport' && isAnyLinkReport(reportType)),
+      (kind === 'linkReport' && isAnyLinkReport(reportType)) ||
+      (kind === 'targetReport' && isTargetReport(reportType)) ||
+      (kind === 'targetLinkReport' && isTargetLinkReport(reportType)),
   )
   .refine(({ kind, domain, market, from, to, comparable }) =>
-    isLocal(kind) || kind === 'domainReport' || kind === 'linkReport'
+    isLocal(kind) ||
+    kind === 'domainReport' ||
+    kind === 'linkReport' ||
+    kind === 'targetReport' ||
+    kind === 'targetLinkReport'
       ? !comparable && (!from || !to || from <= to)
       : kind === 'domainSnapshot' || kind === 'marketLinks'
         ? (!from || !to || from <= to) &&

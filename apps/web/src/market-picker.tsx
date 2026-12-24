@@ -95,6 +95,7 @@ function useSelected(target: MarketTarget, selected: string | undefined, from: s
         sourceVersion,
         delivery,
         depth: body.kind === 'domainSnapshot' ? body.depth : undefined,
+        order: body.kind === 'domainSnapshot' ? body.order : undefined,
       }
       const index = await client.browse({ ...target, from, to: before, page: 1, comparable }, signal)
       if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')

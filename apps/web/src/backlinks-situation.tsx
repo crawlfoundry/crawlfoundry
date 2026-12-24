@@ -7,7 +7,9 @@ import type {
   BacklinkView,
 } from '@crawlfoundry/contracts/backlinks'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
-import { DomainField } from './domain-field.tsx'
+import { targetText } from '@crawlfoundry/contracts/market-target'
+import { TargetChip, TargetField, Whole } from './target-field.tsx'
+import { readEntry, targetSearch, type TargetEntry } from './target-search.ts'
 import { Button, Dialog, Icon, Loading, PageHeader, Select } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -17,7 +19,6 @@ import { CourseCard, LinkMap, RivalsCard, ScoreCard } from './backlinks-charts.t
 import { ExportSituation } from './backlinks-export.tsx'
 import { BacklinkList, DomainDetail, LinkDetail } from './backlinks-tables.tsx'
 import {
-  backlinkDomain,
   backlinkSearch,
   longDay,
   number,
@@ -54,6 +55,9 @@ import {
   More,
   Ghost,
 } from './backlinks-cards.tsx'
+import { checkedTable } from './export-backlinks.ts'
+import { useTargetLinks } from './backlinks-target.tsx'
+import { TargetFetch } from './target-fetch.tsx'
 
 const tableTitles = {
   domains: 'b2Table_domains',
@@ -61,6 +65,8 @@ const tableTitles = {
   anchors: 'b2Table_anchors',
   pages: 'b2Table_pages',
 } as const
+
+const backlinkTables = ['links', 'domains', 'anchors', 'pages'] as const satisfies BacklinkTableName[]
 
 const tableModules = {
   domains: 'referrers',
@@ -164,7 +170,7 @@ function DomainChoice({
           value: domain,
           label: domain === home ? t('b2OwnSite', { domain }) : domain,
         })),
-        { value: '+', label: t('b2OtherDomainMenu') },
+        { value: '+', label: t('tgOther') },
       ]}
       change={(value) => {
         if (value === '+') return other()
@@ -183,30 +189,33 @@ function DomainChoice({
 
 function OtherDomain({ close }: { close: () => void }) {
   const { t, search, go } = usePage()
-  const [value, setValue] = useState('')
-  const domain = backlinkDomain(value)
+  const [entry, setEntry] = useState<TargetEntry>({ text: '' })
+  const read = readEntry(entry)
   return (
-    <Dialog title={t('b2OtherDomain')} close={close} closeLabel={t('close')} dismissible>
+    <Dialog title={t('tgCheck')} close={close} closeLabel={t('close')} dismissible>
       <form
         className="bl2-other"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!domain) return
+          if (!read || read.refused) return
           go(
             '/backlinks',
             backlinkSearch(search, {
-              blDomain: domain,
+              blDomain: read.domain,
+              ...targetSearch(read.target),
               blAt: undefined,
+              // The overview counts the whole domain, a part shows in its lists.
+              blTable: read.target && (search.blTable ?? 'links'),
             }),
           )
           close()
         }}
       >
-        <DomainField t={t} label={t('b2DomainInput')} value={value} change={setValue} />
+        <TargetField value={entry} change={setEntry} />
         <p className="sub">{t('b2OtherHint')}</p>
         <div className="bl2-detail-actions">
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" disabled={!domain}>
+          <Button type="submit" variant="primary" disabled={!read || read.refused}>
             {t('b2Check')}
           </Button>
         </div>
@@ -261,17 +270,30 @@ export function BacklinkSituation() {
     [refetch],
   )
   const fetch = useFetch(target, prices.data, refresh, undefined, view.data)
+  const links = useTargetLinks(target, prices.data?.market)
   const data = view.data
   const [dialog, setDialog] = useState<'other' | 'history' | 'export'>()
   const [domain, setDomain] = useState<string>()
   const [link, setLink] = useState<BacklinkLinkRow>()
-  const table = search.blTable
+  // Parts other areas brought in stay a hint until this page fetched on its own.
+  const empty = data && (Object.keys(data.modules).length === 0 || data.opened === null)
+  // Without data of the whole domain the saved lists of the part are the page.
+  const partOnly = empty && links.documents.length > 0
+  const table = search.blTable ?? (partOnly ? 'links' : undefined)
   const open = (name: BacklinkTableName, patch: Partial<Search> = {}) =>
     go('/backlinks', tableSearch(search, name, patch))
   const home = () => go('/backlinks', backlinkSearch(search, {}))
   const rivals = data?.rivals.filter((r) => !r.own).map((r) => r.domain) ?? []
-  // Parts other areas brought in stay a hint until this page fetched on its own.
-  const empty = data && (Object.keys(data.modules).length === 0 || data.opened === null)
+  const views = target.part && {
+    label: t('tgViews', { target: targetText(target.domain, target.part) }),
+    items: [
+      ...(partOnly ? [] : [{ id: 'overview' as const, label: t('tgOverview') }]),
+      ...backlinkTables.map((id) => ({ id, label: t(tableTitles[id]) })),
+    ],
+    selected: table ?? ('overview' as const),
+    change: (id: BacklinkTableName | 'overview') => (id === 'overview' ? home() : open(id)),
+    more: t('more'),
+  }
   const header = (output: ReactNode = null) => (
     <PageHeader
       lead={
@@ -279,7 +301,7 @@ export function BacklinkSituation() {
           variant="ghost"
           icon="left"
           className="bl2-back"
-          onClick={table ? home : () => go('/backlinks', {})}
+          onClick={table && !partOnly ? home : () => go('/backlinks', {})}
         >
           {t('blTitle')}
         </Button>
@@ -294,9 +316,20 @@ export function BacklinkSituation() {
           </span>
         )
       }
+      tabs={views}
       context={
         <>
           {table && <DomainChoice target={target} rivals={rivals} other={() => setDialog('other')} />}
+          <TargetChip
+            domain={target.domain}
+            target={target.part}
+            clear={() =>
+              go(
+                '/backlinks',
+                backlinkSearch(search, { ...targetSearch(undefined), blTable: search.blTable }),
+              )
+            }
+          />
           {target.at && (
             <Button
               icon="close"
@@ -312,7 +345,7 @@ export function BacklinkSituation() {
       actions={
         <>
           {output}
-          <FetchButton fetch={fetch} />
+          {links.used ? <TargetFetch lists={links} buy={links.buy} /> : <FetchButton fetch={fetch} />}
         </>
       }
     />
@@ -320,6 +353,7 @@ export function BacklinkSituation() {
   const overlays = (
     <>
       <ReviewDialog fetch={fetch} />
+      {links.dialog}
       {dialog === 'other' && <OtherDomain close={() => setDialog(undefined)} />}
       {dialog === 'export' && <ExportSituation target={target} close={() => setDialog(undefined)} />}
       {dialog === 'history' && data && <HistoryDialog view={data} close={() => setDialog(undefined)} />}
@@ -358,7 +392,8 @@ export function BacklinkSituation() {
           header={header}
           target={target}
           table={table}
-          withheld={!!prices.data?.withheld.includes(tableModules[table])}
+          withheld={!!prices.data?.withheld.includes(tableModules[checkedTable(table, target.part)])}
+          links={links}
           openDomain={setDomain}
           openLink={setLink}
         />
@@ -372,7 +407,8 @@ export function BacklinkSituation() {
         <LoadProblem query={view} />
       </div>
     )
-  if (!data)
+  // The start page would flash up before the saved lists of the part are known.
+  if (!data || (empty && target.part && (prices.isPending || links.loading)))
     return (
       <div className="stack bl2">
         {header()}
@@ -412,7 +448,8 @@ export function BacklinkSituation() {
   return (
     <div className="stack bl2">
       {header(
-        data.modules.referrers && (
+        (data.modules.referrers ||
+          (target.part && (data.modules.links || links.documents.length > 0))) && (
           <Button icon="download" onClick={() => setDialog('export')}>
             {t('klExport')}
           </Button>
@@ -440,7 +477,9 @@ export function SituationSections({
   prices: BacklinkPrices | undefined
   side?: ReactNode
 }) {
-  const { t, locale, search, go } = usePage()
+  const { t, locale, search: chosen, go } = usePage()
+  // The cards count the whole domain, so whatever they open shows the whole domain too.
+  const search = { ...chosen, ...targetSearch(undefined) }
   const pages = useSearchPages(target.span, target.own && !!data.pages.length)
   const [domain, setDomain] = useState<string>()
   const open = (name: BacklinkTableName, patch: Partial<Search> = {}) =>
@@ -536,7 +575,7 @@ export function SituationSections({
   const hasDomains = !!data.modules.referrers
   const hasLinks = !!data.modules.links
   return (
-    <>
+    <Whole on={!!target.part}>
       <Row wide>
         {[
           // Both cards keep their place while the parts of a fetch arrive.
@@ -631,7 +670,7 @@ export function SituationSections({
       </Row>
       {domain && (
         <DomainDetail
-          target={target}
+          target={{ ...target, part: undefined }}
           domain={domain}
           close={() => setDomain(undefined)}
           links={(d) => {
@@ -644,6 +683,6 @@ export function SituationSections({
           }}
         />
       )}
-    </>
+    </Whole>
   )
 }

@@ -4,10 +4,12 @@ import type {
   BacklinkDomainRow,
   BacklinkLinkRow,
   BacklinkPageRow,
+  BacklinkTable,
   BacklinkTableName,
   MergedRow,
 } from '@crawlfoundry/contracts/backlinks'
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
+import { targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import type {
   Cell,
   Chart,
@@ -30,6 +32,7 @@ import {
   share,
   source,
   sumOf,
+  targetFile,
   within,
 } from './export-values.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -51,6 +54,58 @@ type Context = {
   span: number
   // The supplier knows more rows than the saved list holds.
   reported?: number | null
+  // One folder or page of the domain, and how much of the saved list it holds.
+  part?: { target: MarketTarget; loaded: string }
+  // The list fetched for that part, when the rows come from it.
+  fetched?: BacklinkTable['fetched']
+}
+// With a target, domains and anchor texts are counted from the saved links. Whoever
+// may export them has to be allowed to export those links.
+export const checkedTable = (table: BacklinkTableName, target: MarketTarget | undefined) =>
+  target && (table === 'domains' || table === 'anchors') ? 'links' : table
+// The saved lists behind the rows, checked before a file or a copy leaves.
+export const fileCheck = (
+  { table, domain, date, fetched }: Pick<BacklinkTable, 'table' | 'domain' | 'date' | 'fetched'>,
+  target: MarketTarget | undefined,
+): MarketExport[] =>
+  fetched
+    ? [{ kind: 'targetList', group: 'backlinks', documents: [fetched.id] }]
+    : [{ kind: 'backlinks', table: checkedTable(table, target), domain, date }]
+// "7 of 100 loaded, 48,200 in total" for a list of one folder or page.
+export function loadedText(
+  {
+    table,
+    counts,
+    loaded = 0,
+    partial,
+    reported,
+    excerpt,
+    fetched,
+  }: Pick<BacklinkTable, 'table' | 'counts' | 'loaded' | 'partial' | 'reported' | 'excerpt' | 'fetched'>,
+  t: Translate,
+  locale: Locale,
+) {
+  const n = (value: number) => value.toLocaleString(locale)
+  const own = table === 'links' || table === 'pages'
+  const values = {
+    // Lost links are not part of the saved list.
+    count: n((counts.all ?? 0) - (counts.lost ?? 0)),
+    loaded: n(loaded),
+  }
+  const total = reported ?? excerpt?.rows
+  if (fetched) {
+    // Domains and anchor texts are counted from the links of the list.
+    const amount = { ...values, count: n(loaded) }
+    const text = !partial
+      ? t('tgAll', amount)
+      : total === undefined
+        ? t('tgSome', amount)
+        : t('tgSomeOf', { ...amount, total: n(total) })
+    return fetched.type === 'targetReferrers' ? text + ', ' + t('tgOnePerDomain') : text
+  }
+  if (total === undefined)
+    return own ? t(partial ? 'tgOfSaved' : 'tgOf', values) : t('tgFromLinks', values)
+  return t(own ? 'tgOfLoaded' : 'tgFromLinksOf', { ...values, total: n(total) })
 }
 export const metricNames = { visitors: 'b3Visitors', visits: 'b3Visits', views: 'b3Views' } as const
 export type MergedSources = {
@@ -69,7 +124,7 @@ const authorityBands: Parameters<typeof bandItems>[0] = [
   ['0–9', 0, 9, 5],
 ]
 
-function tools({ t, locale, domain, date, reported }: Context) {
+function tools({ t, locale, domain, date, reported, part }: Context) {
   const n = (value: number) => value.toLocaleString(locale)
   const day = (value: string | null) => dayRange([value], locale)
   const states = {
@@ -85,7 +140,12 @@ function tools({ t, locale, domain, date, reported }: Context) {
       const path = pagePath(url, domain) ?? url
       return path === '/' ? t('exbHome') : path
     },
-    scope: (name: string) => (reported ? name + ', ' + t('exbExcerpt', { count: n(reported) }) : name),
+    scope: (name: string) =>
+      part
+        ? [name, targetText(domain, part.target), part.loaded].join(', ')
+        : reported
+          ? name + ', ' + t('exbExcerpt', { count: n(reported) })
+          : name,
     states,
     stateOrder: (['new', 'lost', 'conflict', 'active'] as const).map((key): [string, string] => [
       key,
@@ -138,8 +198,11 @@ const bar = (key: string, label: string, width: number, unit?: string): PageColu
   kind: 'bar',
 })
 const listCheck =
-  (table: 'merged' | BacklinkTableName, { domain, date }: Context) =>
-  (): MarketExport[] => [{ kind: 'backlinks', table, domain, date }]
+  (table: 'merged' | BacklinkTableName, { domain, date, part, fetched }: Context) =>
+  (): MarketExport[] =>
+    table === 'merged'
+      ? [{ kind: 'backlinks', table, domain, date }]
+      : fileCheck({ table, domain, date, fetched }, part?.target)
 
 // Referring domains: the saved list of a website, or the own website's list
 // merged from link database, Search Console and visitors.
@@ -156,6 +219,8 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
   const { t, locale, domain, span } = context
   const { n, day, states, stateOrder, bars, list, scope } = tools(context)
   const count = (value: number) => ({ count: value })
+  // Counted from the links of a folder or page, a domain is neither new nor lost.
+  const stated = !context.part
   const page = (row: DomainRow): PageRow => ({
     id: row.domain,
     cells: { ...row, state: states[row.state], first: day(row.first) },
@@ -224,13 +289,19 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
         {
           label: t('b2Domains'),
           value: n(live.length),
-          note: t('exbLinksNote', count(linked)),
+          note: live.some((row) => row.links !== null)
+            ? t('exbLinksNote', count(linked))
+            : t('tgOnePerDomain'),
         },
-        {
-          label: t('exbMoved'),
-          value: n(fresh.length) + ' / ' + n(lost.length),
-          note: t('exbDays', count(span)),
-        },
+        ...(stated
+          ? [
+              {
+                label: t('exbMoved'),
+                value: n(fresh.length) + ' / ' + n(lost.length),
+                note: t('exbDays', count(span)),
+              },
+            ]
+          : []),
         ...(rated.length
           ? [
               {
@@ -286,12 +357,14 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
         state: (row) => row.state,
         states: stateOrder,
         note: (some) => t('exbDomainsNote', count(some.length)),
-        columns: columns([190, 76, 76, 60, 88, 108]),
+        columns: columns(stated ? [190, 76, 76, 60, 88, 108] : [238, 0, 150, 76, 100, 118]),
         groupColumns: columns([238, 0, 150, 76, 100, 118]),
       }),
       explain: [
         { title: t('b2Authority'), text: t('exbAuthorityText') },
-        { title: t('b2New') + ', ' + t('b2Lost'), text: t('exbStateText', count(span)) },
+        ...(stated
+          ? [{ title: t('b2New') + ', ' + t('b2Lost'), text: t('exbStateText', count(span)) }]
+          : []),
         { title: t('b2Links'), text: t('exbLinksText', { domain }) },
       ],
       sources,
@@ -307,7 +380,7 @@ function domainsArea(context: Context): ExportArea<BacklinkDomainRow> {
   const content = domainContent(context, t('b2SpamScore'), false, sources)
   return {
     title: t('b2Table_domains'),
-    file: 'backlinks-domains',
+    file: 'backlinks-domains' + targetFile(context.part?.target),
     domain: context.domain,
     checks: listCheck('domains', context),
     sources: () => sources,
@@ -318,14 +391,18 @@ function domainsArea(context: Context): ExportArea<BacklinkDomainRow> {
       column('nofollow', t('exbNofollow'), 'number', 16, (row) => row.nofollow),
       column('first', t('b2FirstSeen'), 'date', 16, (row) => row.first),
       column('spam', t('b2SpamScore'), 'number', 13, (row) => row.spam),
-      column(
-        'state',
-        t('b2State'),
-        'text',
-        12,
-        (row) => row.state,
-        (row) => states[row.state],
-      ),
+      ...(context.part
+        ? []
+        : [
+            column(
+              'state',
+              t('b2State'),
+              'text',
+              12,
+              (row) => row.state,
+              (row) => states[row.state],
+            ),
+          ]),
       column('broken', t('exbBroken'), 'number', 15, (row) => row.broken),
       column('sources', t('b3Sources'), 'text', 34, ...origins(t)),
     ],
@@ -397,15 +474,18 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
   const { n, day, states, stateOrder, bars, market, list, scope, ownPage } = tools(context)
   const count = (value: number) => ({ count: value })
   const column = columnsFor<BacklinkLinkRow>()
+  // A list fetched for a folder or page cannot name a lost link.
+  const stated = !context.fetched
   const attribute = (row: BacklinkLinkRow) =>
     row.attributes[0] ?? (row.follow === false ? 'nofollow' : row.follow ? 'follow' : null)
   const sources = market(t('exbLinkValues'))
+  const goal = (row: BacklinkLinkRow) => (row.toCut ? t('rkUrlCut') : ownPage(row.to))
   const page = (row: BacklinkLinkRow): PageRow => ({
     id: row.from + ' ' + row.to,
     cells: {
-      from: pagePath(row.from, ''),
+      from: pagePath(row.from, '') + (row.fromCut ? ' (' + t('rkUrlCut') + ')' : ''),
       anchor: row.anchor,
-      to: ownPage(row.to),
+      to: goal(row),
       authority: row.authority,
       first: day(row.first),
     },
@@ -419,15 +499,20 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
   ]
   return {
     title: t('b2Table_links'),
-    file: 'backlinks-links',
+    file: 'backlinks-links' + targetFile(context.part?.target),
     domain,
     checks: listCheck('links', context),
     sources: () => sources,
     columns: [
-      column('from', t('b2FromPage'), 'text', 44, (row) => row.from),
+      column('from', t('b2FromPage'), 'text', 44, (row) =>
+        // A path we do not store leaves the host, never the start page.
+        row.fromCut ? row.from + ' (' + t('rkUrlCut') + ')' : row.from,
+      ),
       column('title', t('exbPageTitle'), 'text', 34, (row) => row.title),
       column('anchor', t('b2Anchor'), 'text', 28, (row) => row.anchor),
-      column('to', t('b2ToPage'), 'text', 38, (row) => row.to),
+      column('to', t('b2ToPage'), 'text', 38, (row) =>
+        row.toCut ? row.to + ' (' + t('rkUrlCut') + ')' : row.to,
+      ),
       column('authority', t('b2Authority'), 'number', 12, (row) => row.authority),
       column('domain_authority', t('b2DomainAuthority'), 'number', 22, (row) => row.domainAuthority),
       column('attribute', t('b2Attribute'), 'text', 12, attribute),
@@ -479,7 +564,7 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
       if (dead[0])
         statements.push({
           title: t('exbDeadTitle', count(dead.length)),
-          text: t('exbDeadText', { page: cut(ownPage(dead[0].to)) }),
+          text: t('exbDeadText', { page: cut(goal(dead[0])) }),
         })
       if (fresh[0])
         statements.push({
@@ -507,8 +592,8 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
         figures: [
           { label: t('b2Links'), value: n(live.length), note: t('exbFrom', count(hosts.size)) },
           {
-            label: t('exbMoved'),
-            value: n(fresh.length) + ' / ' + n(lost.length),
+            label: t(stated ? 'exbMoved' : 'b2New'),
+            value: n(fresh.length) + (stated ? ' / ' + n(lost.length) : ''),
             note: t('exbDays', count(span)),
           },
           ...(judged.length
@@ -534,11 +619,7 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
                 },
               ]
             : []),
-          ...bars(
-            t('exbTopPages'),
-            t('exbLinkUnit'),
-            counted((row) => ownPage(row.to)),
-          ),
+          ...bars(t('exbTopPages'), t('exbLinkUnit'), counted(goal)),
           ...bars(
             t('exbTopAnchors'),
             t('exbLinkUnit'),
@@ -565,7 +646,9 @@ function linksArea(context: Context): ExportArea<BacklinkLinkRow> {
         explain: [
           { title: t('b2Authority'), text: t('exbAuthorityText') },
           { title: t('exbFollow'), text: t('exbFollowText') },
-          { title: t('b2New') + ', ' + t('b2Lost'), text: t('exbStateText', count(span)) },
+          stated
+            ? { title: t('b2New') + ', ' + t('b2Lost'), text: t('exbStateText', count(span)) }
+            : { title: t('b2New'), text: t('tgNewText', count(span)) },
         ],
         sources,
       }
@@ -600,7 +683,7 @@ function anchorsArea(context: Context): ExportArea<BacklinkAnchorRow> {
   })
   return {
     title: t('b2Table_anchors'),
-    file: 'backlinks-anchors',
+    file: 'backlinks-anchors' + targetFile(context.part?.target),
     domain: context.domain,
     checks: listCheck('anchors', context),
     sources: () => sources,
@@ -724,7 +807,7 @@ function pagesArea(context: Context): ExportArea<BacklinkPageRow> {
   })
   return {
     title: t('b2Table_pages'),
-    file: 'backlinks-pages',
+    file: 'backlinks-pages' + targetFile(context.part?.target),
     domain,
     checks: listCheck('pages', context),
     sources: () => sources,

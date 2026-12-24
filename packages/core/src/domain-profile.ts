@@ -1,12 +1,14 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { fetchable, MarketTarget, targetKey } from '@crawlfoundry/contracts/market-target'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import {
   ComparisonQuery,
   DomainComparison,
   DomainEntities,
   DomainStatus,
+  DomainTarget,
   DomainTrends,
   MarketExport,
   MarketExportDecision,
@@ -14,6 +16,7 @@ import {
   SurfaceOpened,
   StatusQuery,
   Surface,
+  TargetQuery,
   TrendQuery,
   entitySorts,
   surfaceGroup,
@@ -34,6 +37,7 @@ import {
   ProfileQuery,
   TimelineQuery,
   groupOf,
+  isFresh,
   isLinkModule,
   marketKey,
 } from '@crawlfoundry/contracts/domain-profile'
@@ -54,6 +58,7 @@ import {
   type MetricDays,
 } from './domain-profile-states.ts'
 import { blockedState, previewMarket, storedMonths, supplierReady } from './market-orders.ts'
+import { openTargets } from './market-plan.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
@@ -69,6 +74,17 @@ const exportFeature = {
   area: 'keywords',
   domainKeywords: 'keywords',
 } as const
+const targetModules = {
+  keywords: { kind: 'targetReport', modules: ['targetKeywords', 'targetPages'] },
+  backlinks: { kind: 'targetLinkReport', modules: ['targetReferrers', 'targetLinks'] },
+} as const
+// The list of the whole domain that already holds every row of its parts once it is complete.
+const wholeOf = {
+  targetKeywords: 'ranked',
+  targetPages: 'pages',
+  targetReferrers: 'links',
+  targetLinks: 'links',
+} as const
 
 // The enriching domain profile of the customer (docs/domain-profile.md). Every
 // website of the customer reads the same profile. Search figures need keyword
@@ -78,7 +94,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
     exportDecision(actor: Principal, id: WorkspaceId, input: MarketExport) {
       const query = MarketExport.parse(input)
       return moduleQuery(
-        exportFeature[query.kind],
+        query.kind === 'targetList' ? query.group : exportFeature[query.kind],
         db,
         actor,
         WorkspaceId.parse(id),
@@ -210,6 +226,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                   module,
                   market: row.market_key,
                   rival: row.rival,
+                  ...(row.target_key !== null && { target: targetOfKey(row.target_key) }),
                   day: row.observed_day,
                   fetchedAt: row.fetched_at,
                   source: row.source as 'purchase' | 'library',
@@ -330,6 +347,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           if (
             !module ||
             o.erased ||
+            o.target_key !== null ||
             groupOf(module) !== query.group ||
             o.market_key !== marketOf(module)
           )
@@ -365,15 +383,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
               rows: copy.rows,
               total: copy.total,
             },
-            order && {
-              state: order.state,
-              failure: order.failure,
-              createdAt: order.created_at,
-              acceptedAt: order.accepted_at,
-              expiresAt: order.expires_at,
-              sentAt: order.sent_at,
-              settledAt: order.settled_at,
-            },
+            order && orderState(order),
             day,
             now,
           )
@@ -447,6 +457,98 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           running: modules.some((m) => m.state === 'running'),
           comparison,
           modules,
+        }
+      })
+    },
+    // The lists of one folder, page or host name with the state of their newest order.
+    target(actor: Principal, id: WorkspaceId, input: TargetQuery) {
+      const query = TargetQuery.parse(input)
+      const { kind, modules } = targetModules[query.group]
+      return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), DomainTarget, async (tx, s) => {
+        const { canBuy } = await settings.preferences(tx, s)
+        const day = today()
+        const now = Date.now()
+        const own = poolHost(query.domain) === poolHost(s.domain)
+        const market = query.group === 'backlinks' ? 'global' : marketKey(query.market)
+        const key = targetKey(query.target)
+        const saved = (
+          await domainProfile.targetDocuments(tx, s, { domain: query.domain, kind, key, to: day })
+        ).filter((row) => row.market_key === market)
+        const orders = (await domainProfile.orders(tx, s, query.domain, key)).filter(
+          (row) => row.market_key === market,
+        )
+        const closed = await domainProfile.targetWithheld(tx, s, { domain: query.domain, key })
+        const complete = new Set(
+          (await domainProfile.observations(tx, s, query.domain, 2000)).flatMap((o) => {
+            const module = ProfileModule.safeParse(o.module).data
+            return module &&
+              o.document_id !== null &&
+              !o.erased &&
+              !o.compacted &&
+              !o.partial &&
+              (o.total === null || o.total <= o.rows) &&
+              o.market_key === market &&
+              isFresh(module, own, o.observed_day, day)
+              ? [o.module]
+              : []
+          }),
+        )
+        const blocked = await blockedState(
+          tx,
+          s,
+          canBuy,
+          supplierReady(s, query.group === 'backlinks' ? 'marketLinks' : 'domainSnapshot', supplier),
+        )
+        return {
+          workspaceId: s.site,
+          domain: query.domain,
+          target: query.target,
+          canBuy: canBuy && blocked === null,
+          blocked,
+          documents: saved.map(({ id, kind, body }) => ({
+            id,
+            kind,
+            body: body as Record<string, unknown>,
+          })),
+          modules: modules
+            // One page has no list of pages.
+            .filter((module) => module !== 'targetPages' || query.target.scope !== 'page')
+            .map((module) => {
+              const copy = saved.find((row) => row.module === module)
+              const order = orders.find((row) => row.module === module)
+              const mine = order?.own ? order : undefined
+              const decided = moduleState(
+                module,
+                own,
+                copy && { day: copy.day, fetchedAt: copy.fetched_at },
+                order && orderState(order),
+                day,
+                now,
+              )
+              const ended = decided.state === 'failed' || decided.state === 'cancelled'
+              return {
+                module,
+                state: decided.state,
+                day: copy?.day ?? null,
+                own: copy ? copy.own : null,
+                fresh: decided.fresh,
+                since: decided.since,
+                reason: decided.reason,
+                orderId: mine?.id ?? null,
+                chargedCents: ended ? (mine?.charged ?? null) : null,
+                canCancel: canBuy && decided.state === 'running' && mine?.cancellable === true,
+                offered:
+                  canBuy &&
+                  blocked === null &&
+                  openTargets.has(module) &&
+                  fetchable(query.target) &&
+                  !complete.has(wholeOf[module]) &&
+                  // An open or unclear order cannot be bought again.
+                  !(order && blocks(order, now)),
+                withheld:
+                  !copy && closed.some((row) => row.module === module && row.market_key === market),
+              }
+            }),
         }
       })
     },
@@ -574,6 +676,25 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
       )
     },
   }
+}
+
+// As jobs.market_blocks: an unclear order of a part blocks while its receipt can be found.
+const blocks = (order: domainProfile.Order, now: number) =>
+  order.state === 'queued' ||
+  order.state === 'checking' ||
+  (order.state === 'unresolved' && (order.sent_at ?? order.accepted_at) > now - 30 * 86400000)
+const orderState = (order: domainProfile.Order) => ({
+  state: order.state,
+  failure: order.failure,
+  createdAt: order.created_at,
+  acceptedAt: order.accepted_at,
+  expiresAt: order.expires_at,
+  sentAt: order.sent_at,
+  settledAt: order.settled_at,
+})
+function targetOfKey(key: string) {
+  const split = key.indexOf(':')
+  return MarketTarget.parse({ scope: key.slice(0, split), path: key.slice(split + 1) })
 }
 
 // Use the same stored months as the binding offer. Each profile group has

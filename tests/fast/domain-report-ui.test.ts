@@ -147,7 +147,7 @@ await test('a saved module opens only for the exact workspace, target, market, p
 
 await test('a module receipt opens its own document, module, target, market and period', () => {
   const id = randomUUID()
-  assert.deepEqual(reportLink({ type: 'rivals' }, id, { domain, market }, '30'), {
+  assert.deepEqual(reportLink({ type: 'rivals' }, id, { domain, market }, '30').search, {
     term: domain,
     kwMarket: 'DE',
     kwLanguage: 'de',
@@ -158,8 +158,8 @@ await test('a module receipt opens its own document, module, target, market and 
     reportDoc: id,
     modul: 'rivals',
   })
-  assert.equal(reportLink({ type: 'pages' }, id, { domain, market }, '30').ansicht, 'seiten')
-  const gap = reportLink({ type: 'gap', rival: 'rival.example' }, id, { domain, market }, '90')
+  assert.equal(reportLink({ type: 'pages' }, id, { domain, market }, '30').search.ansicht, 'seiten')
+  const gap = reportLink({ type: 'gap', rival: 'rival.example' }, id, { domain, market }, '90').search
   assert.equal(gap.modul, 'gap')
   assert.equal(gap.reportDoc, id)
   const links = reportLink(
@@ -167,12 +167,12 @@ await test('a module receipt opens its own document, module, target, market and 
     id,
     { domain, market: { ...market, location: 'Berlin' } },
     '480',
-  )
+  ).search
   assert.equal(links.ansicht, 'links')
   assert.equal(links.kwLocation, 'Berlin')
   assert.equal(links.modul, 'anchors')
   // Paid keywords are a domain snapshot and open in the paid keyword view.
-  const paid = reportLink({ type: 'paid' }, id, { domain, market }, '30')
+  const paid = reportLink({ type: 'paid' }, id, { domain, market }, '30').search
   assert.equal(paid.marketDoc, id)
   assert.equal(paid.reportDoc, undefined)
   assert.equal(paid.modul, undefined)
@@ -182,6 +182,19 @@ await test('a module receipt opens its own document, module, target, market and 
   assert.equal(reportOwner('gap'), 'keywords')
   assert.equal(reportOwner('paid'), 'keywords')
   assert.equal(reportOwner('linkHistory'), 'backlinks')
+})
+
+await test('a receipt of a folder opens the view that shows its list', () => {
+  const target = { scope: 'folder', path: '/blog' } as const
+  const opened = (type: 'targetKeywords' | 'targetPages' | 'targetReferrers' | 'targetLinks') => {
+    const { path, search } = reportLink({ type, target }, randomUUID(), { domain, market }, '30')
+    assert.deepEqual([search.tgScope, search.tgPath, search.zeit], ['folder', '/blog', '30'])
+    return [path, path === '/domain' ? search.term : search.blDomain, search.blTable]
+  }
+  assert.deepEqual(opened('targetKeywords'), ['/domain', domain, undefined])
+  assert.deepEqual(opened('targetPages'), ['/domain', domain, undefined])
+  assert.deepEqual(opened('targetReferrers'), ['/backlinks', domain, 'domains'])
+  assert.deepEqual(opened('targetLinks'), ['/backlinks', domain, 'links'])
 })
 
 await test('a recovered receipt confirms only the quoted module', () => {

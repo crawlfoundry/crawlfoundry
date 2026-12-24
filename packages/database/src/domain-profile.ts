@@ -125,6 +125,8 @@ const Observation = z.object({
   compacted: z.boolean(),
   // The newest day of everything one check brought along, else the day of the list.
   state_day: z.string(),
+  // The folder, page or host name a list was fetched for (targetKey). Null: the domain.
+  target_key: z.string().nullable(),
 })
 export type Observation = z.infer<typeof Observation>
 // Dated lists of one domain, each with all its pages, or of the own domain and every domain this
@@ -213,6 +215,43 @@ export async function months(
     : undefined
 }
 
+const TargetDocument = z.object({
+  id: z.uuid(),
+  kind: z.enum(['targetReport', 'targetLinkReport']),
+  body: z.unknown(),
+  module: z.string(),
+  market_key: z.string(),
+  day: z.string(),
+  fetched_at: number,
+  own: z.boolean(),
+})
+// The newest saved list per module and market for one part of a domain, from every website
+// of the customer (market_targets.sql).
+export async function targetDocuments(
+  tx: Tx,
+  s: Scope,
+  query: { domain: string; kind: 'targetReport' | 'targetLinkReport'; key: string; to: string },
+) {
+  const result = await tx.execute(
+    sql`SELECT DISTINCT ON (x.module,x.market_key) x.*
+      FROM data.target_documents(${s.site},${list(marketNames(query.domain))},${query.kind},${query.key},${query.to}) x
+      ORDER BY x.module,x.market_key,x.day DESC,x.own DESC,x.id`,
+  )
+  return z
+    .array(TargetDocument)
+    .parse(result.rows)
+    .map((row) => ({ ...row, body: named(row.body) }))
+}
+
+// Lists of one part of a domain that would be free again today, but may not be shown
+// (target_withheld.sql). Only their names.
+export async function targetWithheld(tx: Tx, s: Scope, query: { domain: string; key: string }) {
+  const result = await tx.execute(
+    sql`SELECT * FROM data.target_withheld(${s.site},${list(marketNames(query.domain))},${query.key})`,
+  )
+  return z.array(z.object({ module: z.string(), market_key: z.string() })).parse(result.rows)
+}
+
 const Stored = z.object({
   id: z.string(),
   kind: z.string(),
@@ -264,13 +303,16 @@ const Order = z.object({
   price: z.int().nonnegative().nullable(),
   // Not sent yet, and started by this person or stopped by a manager.
   cancellable: z.boolean(),
+  target_key: z.string().nullable(),
 })
 export type Order = z.infer<typeof Order>
 // The newest accepted order per module, market and rival of a domain from every
-// website of the customer in the last 30 days (domain_states.sql).
-export async function orders(tx: Tx, s: Scope, domain: string) {
+// website of the customer in the last 30 days (domain_states.sql). With a key the orders
+// of that part of the domain, else those of the whole domain.
+export async function orders(tx: Tx, s: Scope, domain: string, key: string | null = null) {
   const result = await tx.execute(sql`SELECT DISTINCT ON (x.module,x.market_key,x.rival) x.*
     FROM ${names(domain)} CROSS JOIN LATERAL data.domain_orders(${s.site},target.name) x
+    WHERE x.target_key IS NOT DISTINCT FROM ${key}::text
     ORDER BY x.module,x.market_key,x.rival,x.accepted_at DESC`)
   return z.array(Order).parse(result.rows)
 }

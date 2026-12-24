@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { decimal, units } from '../amount.ts'
 import { hasOperator } from '../providers/keyword-data-protocol.ts'
 import { keywordTag } from '../providers/dataforseo-protocol.ts'
+import { targetPathLimit } from '@crawlfoundry/contracts/market-target'
 import { locationCodes, products, type PurchasePath } from '../providers/dataforseo-products.ts'
 import {
   openRouterMaximumUsd,
@@ -29,10 +30,10 @@ export const isSold = (product: string, supplier: Supplier): product is Product 
 const tag = z.union([keywordTag, z.uuid()])
 const phrase = z.string().min(1).max(2100)
 const query = phrase.refine((text) => !hasOperator(text))
-const domain = z
-  .string()
-  .max(253)
-  .regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i)
+const domainName = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i
+const domain = z.string().max(253).regex(domainName)
+// A filter names the www host of the ordered domain as well, four characters longer.
+const named = z.string().max(257).regex(domainName)
 const codes: number[] = Object.values(locationCodes)
 const where = {
   location_code: z.int().refine((code) => codes.includes(code)),
@@ -53,6 +54,63 @@ const sorted = {
   filters: z.array(term).max(8).optional(),
   order_by: z.array(z.string().max(120)).max(3).optional(),
 }
+// Lists of one folder or page. Each path knows its own few forms, no free nesting. A
+// text holds a path, a host name and the marks of a pattern: '%://', 'www.' and '/?%'.
+const text = z.string().max(targetPathLimit + 253 + 11)
+// At most eight conditions, joined by seven words.
+const either = <T extends z.ZodType>(part: T, most = 8) =>
+  z
+    .array(z.union([part, z.literal('or')]))
+    .min(1)
+    .max(2 * most - 1)
+    .refine((all) => all.length % 2 === 1 && all.every((v, i) => (v === 'or') === (i % 2 === 1)))
+const hit = 'ranked_serp_element.serp_item.'
+const depth = z.tuple([z.literal(hit + 'rank_group'), z.literal('<='), z.literal(100)])
+const hosts = z.tuple([
+  z.literal(hit + 'domain'),
+  z.literal('in'),
+  z.tuple([named, named]).refine(([bare, www]) => www === 'www.' + bare),
+])
+const address = z.literal(hit + 'relative_url')
+const paths = either(
+  z.union([
+    z.tuple([address, z.enum(['=', 'like']), text]),
+    z.tuple([address, z.literal('in'), z.array(text).min(1).max(2)]),
+  ]),
+  6,
+)
+// The single condition of every list of a whole domain.
+const oneFilter = z.tuple([z.string().max(120), z.string().max(20), term])
+const and = z.literal('and')
+const keywordTarget = z.union([z.tuple([depth, and, hosts]), z.tuple([depth, and, hosts, and, paths])])
+const pageTarget = either(z.tuple([z.literal('page_address'), z.literal('like'), text]))
+const linkTarget = z.union([
+  either(z.tuple([z.literal('url_to'), z.literal('like'), text])),
+  either(z.tuple([z.literal('domain_to'), z.literal('='), named])),
+])
+// Every host a filter names is the ordered domain or lies below it.
+const below = (host: string | undefined, target: string) =>
+  !!host && (host === target || host.endsWith('.' + target))
+const inPattern = (pattern: string) => /^%:\/\/([a-z0-9.-]+)(?:[/?].*)?$/s.exec(pattern)?.[1]
+type Keywords = {
+  target: string
+  filters?: z.infer<typeof oneFilter> | z.infer<typeof keywordTarget> | undefined
+}
+function ownKeywords({ target, filters }: Keywords) {
+  const named = keywordTarget.safeParse(filters).data
+  return !named || named[2][2].every((host) => below(host, target))
+}
+type Lists = {
+  target: string
+  filters?: z.infer<typeof pageTarget> | z.infer<typeof linkTarget> | undefined
+}
+const ownAddresses = ({ target, filters }: Lists) =>
+  !filters ||
+  filters.every((part) =>
+    typeof part === 'string'
+      ? true
+      : below(part[0] === 'domain_to' ? part[2] : inPattern(part[2]), target),
+  )
 const labs = { tag, ...where, include_clickstream_data: no, ignore_synonyms: no }
 const list = { ...labs, ...sorted, limit: rows, offset: start }
 const links = {
@@ -220,13 +278,16 @@ const entries = new Map<string, Entry>([
   single(
     products.domainSnapshot.path,
     both,
-    z.strictObject({
-      ...list,
-      target: domain,
-      item_types: types,
-      historical_serp_mode: z.literal('live').optional(),
-      load_rank_absolute: no,
-    }),
+    z
+      .strictObject({
+        ...list,
+        filters: z.union([oneFilter, keywordTarget]).optional(),
+        target: domain,
+        item_types: types,
+        historical_serp_mode: z.literal('live').optional(),
+        load_rank_absolute: no,
+      })
+      .refine(ownKeywords),
     limited,
   ),
   single(
@@ -258,12 +319,15 @@ const entries = new Map<string, Entry>([
   single(
     products.pages.path,
     site,
-    z.strictObject({
-      ...list,
-      target: domain,
-      item_types: types,
-      historical_serp_mode: z.literal('live').optional(),
-    }),
+    z
+      .strictObject({
+        ...list,
+        filters: pageTarget.optional(),
+        target: domain,
+        item_types: types,
+        historical_serp_mode: z.literal('live').optional(),
+      })
+      .refine(ownAddresses),
     limited,
   ),
   single(
@@ -281,7 +345,14 @@ const entries = new Map<string, Entry>([
   single(
     products.marketLinks.path,
     backlinks,
-    z.strictObject({ ...linkList, target: domain, mode: z.literal('as_is').optional() }),
+    z
+      .strictObject({
+        ...linkList,
+        target: domain,
+        filters: linkTarget.optional(),
+        mode: z.enum(['as_is', 'one_per_domain']).optional(),
+      })
+      .refine(ownAddresses),
     limited,
   ),
   single(products.linkTotals.path, backlinks, z.strictObject({ ...live, target: domain }), () => 1),

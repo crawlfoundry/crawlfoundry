@@ -462,9 +462,9 @@ function Result({ order, site, openAudit }: Props) {
   if (!span && dashboardStart(now, 480) > Date.parse(d.to))
     return <p className="sub">{t('odOutsideRange')}</p>
   if (report) {
-    const query = reportLink(report, d.documentId, d, `${span ?? 480}` as const)
+    const place = reportLink(report, d.documentId, d, `${span ?? 480}` as const)
     return (
-      <Button icon="next" onClick={() => openSite(site, '/domain', query)}>
+      <Button icon="next" onClick={() => openSite(site, place.path, place.search)}>
         {t('odOpenModule', { name: t(reportNames[report.type]) })}
       </Button>
     )

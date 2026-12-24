@@ -37,7 +37,14 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 
 // Market data is found under both spellings of the domain. A website's own links, visitors
 // and local measurements keep its name.
-const marketKinds: readonly Kind[] = ['domainSnapshot', 'marketLinks', 'domainReport', 'linkReport']
+const marketKinds: readonly Kind[] = [
+  'domainSnapshot',
+  'marketLinks',
+  'domainReport',
+  'linkReport',
+  'targetReport',
+  'targetLinkReport',
+]
 
 export function browseDocuments(db: Database, actor: Principal, workspace: WorkspaceId, input: Browse) {
   const request = Browse.parse(input)
@@ -116,6 +123,8 @@ function validSource(domain: string, body: DocumentBody) {
     case 'domainReport':
     case 'linkReport':
     case 'mapsMeasurement':
+    case 'targetReport':
+    case 'targetLinkReport':
       return false
   }
 }
@@ -174,7 +183,13 @@ export async function store(
 ) {
   const { body } = draft
   const feature = ownerOf[body.kind]
-  if (body.kind === 'domainReport' || body.kind === 'linkReport' || body.kind === 'mapsMeasurement')
+  if (
+    body.kind === 'domainReport' ||
+    body.kind === 'linkReport' ||
+    body.kind === 'targetReport' ||
+    body.kind === 'targetLinkReport' ||
+    body.kind === 'mapsMeasurement'
+  )
     throw new Fault('forbidden')
   if (!validSource(s.domain, body)) throw new Fault('invalid_request')
   if (

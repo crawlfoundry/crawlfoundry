@@ -5,10 +5,12 @@ import {
   ComparisonQuery,
   DomainComparison,
   DomainStatus,
+  DomainTarget,
   DomainTrends,
   OpenSurface,
   StatusQuery,
   SurfaceOpened,
+  TargetQuery,
   TrendQuery,
   DomainEntities,
   DomainModules,
@@ -67,6 +69,9 @@ export function domainProfileApi(session: string, { workspaceId, accessRevision 
       ),
     status: (json: StatusQuery, signal?: AbortSignal) =>
       read(route.status.$post({ param, json: StatusQuery.parse(json) }, init(signal)), DomainStatus),
+    // The lists of one folder, page or host name with the state of their orders.
+    target: (json: TargetQuery, signal?: AbortSignal) =>
+      read(route.target.$post({ param, json: TargetQuery.parse(json) }, init(signal)), DomainTarget),
     comparison: (json: ComparisonQuery, signal?: AbortSignal) =>
       read(
         route.comparison.$post({ param, json: ComparisonQuery.parse(json) }, init(signal)),

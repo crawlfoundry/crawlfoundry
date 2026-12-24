@@ -129,6 +129,7 @@ export const table: readonly Row[] = [
       'POST site/backlinks/search-import',
       'POST site/domain-profile/export',
       'POST site/domain-profile/latest',
+      'POST site/domain-profile/target',
       'POST site/domain-profile/entities',
       'POST site/domain-profile/observations',
       'POST site/domain-profile/timeline',

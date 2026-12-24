@@ -9,6 +9,8 @@ import {
   DomainReportDocument,
   AnyLinkReportDocument,
   MarketReportDelivery,
+  TargetLinkReportDocument,
+  TargetReportDocument,
 } from '@crawlfoundry/contracts/market-reports'
 import { MarketGateway, gatewayReader } from './providers/market-gateway.ts'
 import type { Transport } from './providers/provider-http.ts'
@@ -34,7 +36,9 @@ const publication = z
   })
   .refine((value) => !!value.bodies || !!value.gateway)
 type RecordBody = DomainSnapshot | MarketLinks
-type Purchased = RecordBody | DomainReportDocument | AnyLinkReportDocument
+type ReportBody =
+  DomainReportDocument | AnyLinkReportDocument | TargetReportDocument | TargetLinkReportDocument
+type Purchased = RecordBody | ReportBody
 type Publication = z.infer<typeof publication>
 const metadata = z.object(SnapshotInfo.shape)
 export type Entry = {
@@ -73,10 +77,12 @@ function entitled(s: Site, g: Entry['grant']) {
 // A purchased module becomes its own document kind. It is never a library entry.
 function reportEntry(grant: Entry['grant'], raw: MarketReportDelivery) {
   const parsed = MarketReportDelivery.parse(raw)
-  const body =
-    parsed.kind === 'domainReport'
-      ? DomainReportDocument.parse({ ...parsed, delivery: 'purchase' })
-      : AnyLinkReportDocument.parse({ ...parsed, delivery: 'purchase' })
+  const body: ReportBody = {
+    domainReport: DomainReportDocument,
+    linkReport: AnyLinkReportDocument,
+    targetReport: TargetReportDocument,
+    targetLinkReport: TargetLinkReportDocument,
+  }[parsed.kind].parse({ ...parsed, delivery: 'purchase' })
   const serialized = JSON.stringify(body)
   const size = Buffer.byteLength(serialized)
   if (size > 2 * 1024 * 1024) throw new Error('Market report limit exceeded')
@@ -103,7 +109,7 @@ export function marketEntry(
   raw: RecordBody | MarketReportDelivery,
   delivery: 'library' | 'purchase' = 'library',
 ) {
-  if (raw.kind === 'domainReport' || raw.kind === 'linkReport') {
+  if ('report' in raw) {
     if (delivery !== 'purchase' || 'delivery' in raw) throw new Error('Unsupported market delivery')
     return reportEntry(grant, raw)
   }

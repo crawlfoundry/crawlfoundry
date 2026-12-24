@@ -22,6 +22,8 @@ export const SnapshotInfo = z.strictObject({
   partial: z.boolean(),
   total: z.int().nonnegative().optional(),
   depth: depth.optional(),
+  // How the supplier chose the rows of an excerpt. Absent means by position.
+  order: z.literal('traffic').optional(),
 })
 export type SnapshotInfo = z.infer<typeof SnapshotInfo>
 
@@ -45,7 +47,8 @@ export function sameSnapshotScope(a: SnapshotInfo, b: SnapshotInfo) {
     a.sourceVersion === b.sourceVersion &&
     a.delivery === b.delivery &&
     a.globalLinks === b.globalLinks &&
-    a.origin === b.origin
+    a.origin === b.origin &&
+    a.order === b.order
   )
 }
 
@@ -79,11 +82,15 @@ export const MarketHit = z
     position: depth,
     absolute: z.int().min(1).max(250).optional(),
     url: PublicPage.transform((value) => new URL(value).href).pipe(PublicPage),
+    // The path may not be published: url names only the host and is no page.
+    cut: z.literal(true).optional(),
     authority: Authority.optional(),
     change: RankChange.optional(),
     links: LinkStrength.optional(),
   })
   .refine(({ position, absolute }) => absolute === undefined || absolute >= position)
+  // Also asked for an address that was already refused, so it must not throw.
+  .refine(({ url, cut }) => !cut || URL.parse(url)?.pathname === '/')
 export type MarketHit = z.infer<typeof MarketHit>
 
 // Domain exports can contain sparse ranks for several hosts. Never turn these

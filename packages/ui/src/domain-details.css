@@ -263,6 +263,11 @@ a.dv-url:hover {
 .dv-switch .segment button {
   white-space: nowrap;
 }
+@media (max-width: 560px) {
+  .dv-domain-form .dv-buy-actions .btn {
+    flex-basis: 100%;
+  }
+}
 .dv-domain bdi {
   display: inline-block;
   max-width: 7rem;

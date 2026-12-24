@@ -10,6 +10,7 @@ import {
   bestHit,
   comparableHit,
   comparableSnapshot,
+  pageOf,
   type Channel,
 } from './domain-overview-snapshot-data.ts'
 import { overlaps, type IntentFilter } from './domains-data.ts'
@@ -105,7 +106,7 @@ export function snapshotComparison(
       source: 'file' as const,
       ranks: hits.map((hit) => hit?.position ?? null),
       observed: hits.map((hit) => comparableHit(hit, row[channel], source.depth)),
-      urls: hits.map((hit) => hit?.url ?? null),
+      urls: hits.map(pageOf),
     }
   }
   const rows = eligible.flatMap((entry) => {

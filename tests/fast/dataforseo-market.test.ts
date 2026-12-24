@@ -140,6 +140,7 @@ async function lookup(
   status: string,
   cost: number | null,
   change: Record<string, unknown> = {},
+  order: Plan = plan(kind),
 ) {
   const domain = kind === 'domainSnapshot'
   const metadata = domain ? ranked : links
@@ -164,7 +165,7 @@ async function lookup(
       }),
     )
   }
-  const outcome = await nativeMarket(config, tag, plan(kind), sentAt, true, allow, transport)
+  const outcome = await nativeMarket(config, tag, order, sentAt, true, allow, transport)
   assert.deepEqual(requests, ['POST https://api.dataforseo.com/v3/' + metadata.api + '/id_list'])
   return outcome
 }
@@ -187,6 +188,19 @@ await test('a terminal receipt proves only the actual expense, even for empty or
   assert.deepEqual(await lookup('marketLinks', '40102', null), { state: 'pending' })
   assert.deepEqual(await lookup('marketLinks', '40106', 0.026), { state: 'pending' })
   assert.deepEqual(await lookup('marketLinks', '40601', 0), { state: 'pending' })
+})
+await test('receipt lookup follows the sort of the order and never the one of today', async () => {
+  const byPosition = plan('domainSnapshot')
+  const byTraffic = { ...byPosition, order: 'traffic' as const }
+  const traffic = {
+    order_by: ['ranked_serp_element.serp_item.etv,desc', 'ranked_serp_element.serp_item.rank_group,asc'],
+  }
+  const state = async (order: Plan, change = {}) =>
+    (await lookup('domainSnapshot', '40102', 0.012, change, order)).state
+  assert.equal(await state(byPosition), 'failed')
+  assert.equal(await state(byTraffic, traffic), 'failed')
+  assert.equal(await state(byPosition, traffic), 'pending')
+  assert.equal(await state(byTraffic), 'pending')
 })
 await test('receipt lookup binds both products to the original search and coverage', async () => {
   for (const change of [

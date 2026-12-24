@@ -2,9 +2,11 @@ import { z } from 'zod'
 import { DomainReport } from '@crawlfoundry/contracts/domain-report'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import type { MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { RivalFilter } from '@crawlfoundry/contracts/market-reports'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
+import { place, reaches } from './dataforseo-market-values.ts'
 import { metrics, publicUrl, WithheldRows } from './keyword-data-values.ts'
 
 type Module = DomainReport['type']
@@ -140,10 +142,10 @@ const result = scope.extend({
   items: z
     .array(
       z.looseObject({
-        se_type: google,
-        device: desktop,
-        language_code: z.string().optional(),
-        location_code: z.int().optional(),
+        se_type: google.nullish(),
+        device: z.literal('desktop').nullish(),
+        language_code: z.string().nullish(),
+        location_code: z.int().nullish(),
       }),
     )
     .max(1000)
@@ -181,7 +183,8 @@ const gap = z.object({
   second_domain_serp_element: z.null().optional(),
 })
 
-export function readDomainReport(
+// The scope and the counts of an answer belong to the order.
+function opened(
   type: Module,
   selection: MarketSelection,
   value: unknown,
@@ -189,7 +192,7 @@ export function readDomainReport(
   limit: number,
   rival?: string,
   domains?: readonly string[],
-): { report: DomainReport; total?: number; partial: boolean } {
+) {
   const { domain, market, page: number, from, to, kind } = MarketSelection.parse(selection)
   const { body } = domainReportParams(type, domain, limit, day, rival, domains)
   const data = (type === 'pages' ? pageResult : result).parse(value)
@@ -213,12 +216,53 @@ export function readDomainReport(
     (!items.length && total !== 0) ||
     items.some(
       (item) =>
-        (item.location_code !== undefined && item.location_code !== data.location_code) ||
-        (item.language_code !== undefined && item.language_code !== data.language_code),
+        (item.location_code != null && item.location_code !== data.location_code) ||
+        (item.language_code != null && item.language_code !== data.language_code),
     )
   )
     throw new Error('Invalid domain report scope or counts')
+  return { domain, data, items, total }
+}
 
+// Pages of one folder or host name, each with its delivered address checked against it. A
+// path we may not publish costs only the address.
+export function readTargetPages(
+  selection: MarketSelection,
+  value: unknown,
+  day: string,
+  limit: number,
+  target: MarketTarget,
+) {
+  const { domain, items, total } = opened('pages', selection, value, day, limit)
+  let partial = items.length < total
+  let outside = 0
+  const rows = items.flatMap((item) => {
+    const row = page.parse(item)
+    const host = URL.parse(row.page_address)?.hostname
+    if (!host || !belongsTo(host, domain)) throw new Error('Invalid report page host')
+    const address = place(row.page_address, host)
+    if (!address || !reaches(row.page_address, domain, target)) {
+      partial = true
+      if (address) outside++
+      return []
+    }
+    partial ||= address.reduced && !address.cut
+    return [{ url: address.url, ...(address.cut && { cut: true as const }), ...row.metrics }]
+  })
+  if (items.length && !rows.length && !outside) throw new WithheldRows('No publishable ranking pages')
+  return { rows, partial }
+}
+
+export function readDomainReport(
+  type: Module,
+  selection: MarketSelection,
+  value: unknown,
+  day: string,
+  limit: number,
+  rival?: string,
+  domains?: readonly string[],
+): { report: DomainReport; total?: number; partial: boolean } {
+  const { domain, data, items, total } = opened(type, selection, value, day, limit, rival, domains)
   let partial = items.length < total
   // A foreign or malformed address rejects the delivery. A page on the expected
   // host whose address is not publishable, such as a token-like path, is withheld

@@ -23,6 +23,7 @@ import {
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { Settings } from '@crawlfoundry/contracts/settings'
+import { searchTarget } from './target-search.ts'
 import { usePage, useSessionPage } from './context.ts'
 import { MarketFields } from './keyword-dialogs.tsx'
 import { regionParams } from './keyword-region.ts'
@@ -777,7 +778,7 @@ function ImportedLinks() {
 }
 
 // The own website always opens the entry (E1) with its situation below. Another domain,
-// an earlier day or a full list opens the situation (B2) with a way back. Saved imports,
+// one folder or page, an earlier day or a full list opens the situation (B2) with a way back. Saved imports,
 // the website's own link list and pages without links keep their addresses.
 export function Backlinks() {
   const { search, site } = usePage()
@@ -792,7 +793,11 @@ export function Backlinks() {
   if (legacy) return <Inventories />
   const own =
     !search.blDomain || marketDomain(search.blDomain.trim().toLowerCase()) === marketDomain(site.domain)
-  return !own || search.blTable || search.blAt ? <BacklinkSituation /> : <BacklinkEntry />
+  return !own || search.blTable || search.blAt || searchTarget(search) ? (
+    <BacklinkSituation />
+  ) : (
+    <BacklinkEntry />
+  )
 }
 
 function Inventories() {

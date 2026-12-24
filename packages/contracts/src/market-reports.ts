@@ -6,6 +6,17 @@ import { AnyLinkReport, LinkReport, anyLinkReportScope, linkReportScope } from '
 import { belongsTo } from './market-snapshots.ts'
 import { WebsiteDomain } from './settings.ts'
 import { marketDomain } from './market-domain.ts'
+import { MarketTarget } from './market-target.ts'
+import {
+  hasTarget,
+  isTargetLinkReport,
+  targetLinkReportScope,
+  TargetLinkReport,
+  TargetLinkReportType,
+  targetReportScope,
+  TargetReport,
+  TargetReportType,
+} from './target-report.ts'
 
 // Each module is a separate purchase with its own consent, reuse and receipt.
 // Paid search keywords stay a domain snapshot with paid hits and their own source.
@@ -25,6 +36,8 @@ export const DocumentReportType = z.enum([
   ...DomainReportType.options,
   ...LinkReportType.options,
   LinkGapType.value,
+  ...TargetReportType.options,
+  ...TargetLinkReportType.options,
 ])
 export type DocumentReportType = z.infer<typeof DocumentReportType>
 export const MarketReportType = z.enum([
@@ -32,6 +45,8 @@ export const MarketReportType = z.enum([
   'paid',
   ...LinkReportType.options,
   LinkGapType.value,
+  ...TargetReportType.options,
+  ...TargetLinkReportType.options,
 ])
 export type MarketReportType = z.infer<typeof MarketReportType>
 
@@ -47,11 +62,14 @@ export const MarketReport = z
     type: MarketReportType,
     rival: WebsiteDomain.optional(),
     domains: RivalFilter.optional(),
+    target: MarketTarget.optional(),
   })
   .refine(
     (report) =>
       (report.type === 'gap' || report.type === 'linkGap') === (report.rival !== undefined) &&
-      (report.domains === undefined || report.type === 'rivals'),
+      (report.domains === undefined || report.type === 'rivals') &&
+      hasTarget(report.type) === (report.target !== undefined) &&
+      (report.type !== 'targetPages' || report.target?.scope !== 'page'),
   )
 export type MarketReport = z.infer<typeof MarketReport>
 // The report of a request. Compared domains count without www, like the target itself.
@@ -72,7 +90,9 @@ export function isAnyLinkReport(type: string): type is AnyLinkReport['type'] {
   return isLinkReport(type) || type === 'linkGap'
 }
 export function reportKind(type: MarketReportType) {
-  return isAnyLinkReport(type) ? ('marketLinks' as const) : ('domainSnapshot' as const)
+  return isAnyLinkReport(type) || isTargetLinkReport(type)
+    ? ('marketLinks' as const)
+    : ('domainSnapshot' as const)
 }
 export function reportFits(kind: 'domainSnapshot' | 'marketLinks', report?: MarketReport) {
   return !report || reportKind(report.type) === kind
@@ -94,6 +114,10 @@ export const reportSource = {
   linkDays: 'Daily links',
   linkChanges: 'New and lost links',
   linkGap: 'Link gap',
+  targetKeywords: 'Keywords of a part',
+  targetPages: 'Top pages of a part',
+  targetReferrers: 'Strongest link per domain',
+  targetLinks: 'Links to a part',
 } as const satisfies Record<MarketReportType, string>
 
 // Completed calendar months up to the month before `day`.
@@ -169,12 +193,30 @@ export const AnyLinkReportDocument = z
   .refine(anyLinkValid)
 export type AnyLinkReportDocument = z.infer<typeof AnyLinkReportDocument>
 
+// Lists of one folder, page or host name.
+const targetFields = { kind: z.literal('targetReport'), ...info, report: TargetReport }
+const targetLinkFields = { kind: z.literal('targetLinkReport'), ...info, report: TargetLinkReport }
+const targetValid = (row: Info & { report: TargetReport }) =>
+  counted(row, row.report.rows) && targetReportScope(row.report, row.domain, row.date)
+const targetLinkValid = (row: Info & { report: TargetLinkReport }) =>
+  counted(row, row.report.rows) && targetLinkReportScope(row.report, row.domain, row.date)
+export const TargetReportDelivery = z.strictObject(targetFields).refine(targetValid)
+export const TargetLinkReportDelivery = z.strictObject(targetLinkFields).refine(targetLinkValid)
+export const TargetReportDocument = z.strictObject({ ...targetFields, ...delivery }).refine(targetValid)
+export type TargetReportDocument = z.infer<typeof TargetReportDocument>
+export const TargetLinkReportDocument = z
+  .strictObject({ ...targetLinkFields, ...delivery })
+  .refine(targetLinkValid)
+export type TargetLinkReportDocument = z.infer<typeof TargetLinkReportDocument>
+
 // A supplier delivery before publication. Only a purchase can add the marker.
 export const DomainReportDelivery = z.strictObject(domainFields).refine(domainValid)
 export const LinkReportDelivery = z.strictObject(linkFields).refine(linkValid)
 export const MarketReportDelivery = z.discriminatedUnion('kind', [
   DomainReportDelivery,
   AnyLinkReportDelivery,
+  TargetReportDelivery,
+  TargetLinkReportDelivery,
 ])
 export type MarketReportDelivery = z.infer<typeof MarketReportDelivery>
 

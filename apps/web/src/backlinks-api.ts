@@ -3,6 +3,7 @@ import type { Site } from '@crawlfoundry/contracts/access'
 import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import type { BacklinkApi } from '@crawlfoundry/server/backlinks'
 import {
+  type BacklinkCheckRemoval,
   BacklinkCheckRemoved,
   BacklinkChecks,
   BacklinkMerged,
@@ -70,7 +71,7 @@ export function backlinkApi(
       if (value.workspaceId !== workspaceId) throw new RequestError('proxy')
       return value
     },
-    removeCheck: async (json: { domain: string; date: string }) =>
+    removeCheck: async (json: BacklinkCheckRemoval) =>
       own(await read(route.checks.remove.$post({ param, json }), BacklinkCheckRemoved), json.domain),
     merged: async (json: BacklinkMergedQuery, signal?: AbortSignal) => {
       const value = await read(

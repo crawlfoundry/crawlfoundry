@@ -214,12 +214,13 @@ export function MarketLibrary({ target, saved, stored }: Props) {
     close()
     saved(id, extra)
   }
-  // A module order is no library snapshot. It opens its own module in the domain overview.
+  // A module order is no library snapshot. It opens the view that shows it.
   const addition = order?.report && order.report.type !== 'paid' ? order.report : undefined
   function openOrder(id: string) {
     if (!addition) return finish(id)
     close()
-    openSite(site, '/domain', reportLink(addition, id, target, search.zeit))
+    const place = reportLink(addition, id, target, search.zeit)
+    openSite(site, place.path, place.search)
   }
   function receipt(result: MarketReceipt, request: MarketSelection) {
     if (result.workspaceId !== site.workspaceId || result.kind !== request.kind)

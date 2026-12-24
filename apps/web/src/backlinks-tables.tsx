@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  backlinkFilters,
   backlinkSorts,
+  tableFilters,
   type BacklinkAnchorRow,
   type BacklinkDomainRow,
   type BacklinkLinkRow,
@@ -25,7 +25,10 @@ import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useMarketExport } from './market-export.tsx'
 import { ExportBacklinks } from './backlinks-export.tsx'
-import type { AnyBacklink } from './export-backlinks.ts'
+import { fileCheck, type AnyBacklink } from './export-backlinks.ts'
+import { NoRows, standText, TargetTools, type TargetLinks } from './backlinks-target.tsx'
+import { CutAddress } from './cut-address.tsx'
+import { targetSearch } from './target-search.ts'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import {
@@ -147,6 +150,7 @@ export function BacklinkList({
   target,
   table,
   withheld,
+  links,
   header,
   openDomain,
   openLink,
@@ -155,6 +159,8 @@ export function BacklinkList({
   table: BacklinkTableName
   // The list is saved, but may not be shown right now.
   withheld: boolean
+  // The lists fetched for the chosen part of the domain.
+  links: TargetLinks
   // The page head around the export button of this list.
   header: (output?: ReactNode) => ReactNode
   openDomain: (domain: string) => void
@@ -162,9 +168,9 @@ export function BacklinkList({
 }) {
   const { t, locale, search, go } = usePage()
   const api = useBacklinks()
-  const filter = (backlinkFilters[table] as readonly string[]).includes(search.filter ?? '')
-    ? (search.filter as string)
-    : 'all'
+  const { part } = target
+  const filters = tableFilters(table, part)
+  const filter = filters.includes(search.filter ?? '') ? (search.filter as string) : 'all'
   const sort = (backlinkSorts[table] as readonly string[]).includes(search.blSort ?? '')
     ? (search.blSort as string)
     : defaultSort[table]
@@ -199,19 +205,24 @@ export function BacklinkList({
     domain: target.domain,
     span: target.span,
     ...(target.at && { at: target.at }),
+    ...(part && { target: part }),
     table,
     filter,
     sort,
     descending,
     text: search.blText ?? '',
   }
-  const query = useSiteQuery(['backlinks-table', request, page, size], (signal) =>
+  // A newly fetched or deleted list of the part changes the rows.
+  const saved = links.documents.map((d) => d.id).join()
+  const query = useSiteQuery(['backlinks-table', request, saved, page, size], (signal) =>
     api.table({ ...request, page, size }, signal),
   )
   const data = query.data
+  // A list fetched for a part names no lost link.
+  const shownFilters = data?.fetched ? filters.filter((id) => id !== 'lost') : filters
+  const shownFilter = shownFilters.includes(filter) ? filter : 'all'
   const [exporting, setExporting] = useState<'head' | 'picked'>()
   const copy = useMarketExport([data?.date, chosen])
-  const filters = backlinkFilters[table]
   const toolbar = (
     <div className="table-filters compact bl2-tools">
       <div className="table-filter-row" role="group" aria-label={t('b2Filters')}>
@@ -225,12 +236,12 @@ export function BacklinkList({
           />
         </span>
         <span className="table-quick" role="group" aria-label={t('b2Filters')}>
-          {filters.map((id) => (
+          {shownFilters.map((id) => (
             <Button
               key={id}
               variant="ghost"
               className="table-chip"
-              aria-pressed={id === filter}
+              aria-pressed={id === shownFilter}
               onClick={() => change({ filter: id === 'all' ? undefined : id })}
             >
               {id !== 'all' && ['new', 'lost', 'spam'].includes(id) && <Mark kind={id as 'new'} />}
@@ -240,11 +251,9 @@ export function BacklinkList({
           ))}
         </span>
         <span className="table-filter-end sub bl2-stand">
-          {data?.date && t('b2Stand', { date: longDay(data.date, locale) })}
-          {data?.reported != null &&
-            data.reported > (data.excerpt?.rows ?? data.total) &&
-            ' · ' + t('b2Excerpt', { count: number(data.reported, locale) })}
+          {data && standText(data, part, t, locale)}
         </span>
+        {data && <TargetTools data={data} target={target} links={links} />}
       </div>
     </div>
   )
@@ -264,8 +273,10 @@ export function BacklinkList({
         : ''
   const keyOf = (row: unknown) => {
     const r = row as Record<string, unknown>
+    // Several links can share an address whose path is not stored.
+    const twin = r.fromCut || r.toCut ? '>' + (rows as unknown[]).indexOf(row) : ''
     return table === 'links'
-      ? cellText(r.from) + '>' + cellText(r.to)
+      ? cellText(r.from) + '>' + cellText(r.to) + twin
       : cellText(table === 'domains' ? r.domain : table === 'pages' ? r.url : r.anchor)
   }
   const pageChosen = rows.length > 0 && rows.every((row) => chosen.includes(keyOf(row)))
@@ -329,7 +340,7 @@ export function BacklinkList({
         t('b2Links'),
         (row) => (
           <span className="bl2-authority">
-            <b className="bl2-num">{number(row.links, locale)}</b>
+            <b className="bl2-num">{row.links === null ? '–' : number(row.links, locale)}</b>
             {row.nofollow !== null && (
               <span className="sub">
                 {t('b2NofollowCount', { count: number(row.nofollow, locale) })}
@@ -340,22 +351,31 @@ export function BacklinkList({
         true,
       ),
       col<BacklinkDomainRow>('first', t('b2FirstSeen'), (row) => day(row.first)),
-      col<BacklinkDomainRow>('spam', t('b2SpamScore'), (row) =>
-        row.spam === null ? (
-          <span className="bl2-nil">–</span>
-        ) : (
-          <span className={'bl2-num ' + spamTone(row.spam)}>
-            {spamTone(row.spam) === 'bad' && <Mark kind="spam" />} {row.spam}
-          </span>
-        ),
-      ),
-      col<BacklinkDomainRow>('state', t('b2State'), (row) => <StateBadge state={row.state} />),
+      // The saved links behind a folder or page name neither a spam value nor a state.
+      ...(part
+        ? []
+        : [
+            col<BacklinkDomainRow>('spam', t('b2SpamScore'), (row) =>
+              row.spam === null ? (
+                <span className="bl2-nil">–</span>
+              ) : (
+                <span className={'bl2-num ' + spamTone(row.spam)}>
+                  {spamTone(row.spam) === 'bad' && <Mark kind="spam" />} {row.spam}
+                </span>
+              ),
+            ),
+            col<BacklinkDomainRow>('state', t('b2State'), (row) => <StateBadge state={row.state} />),
+          ]),
     ],
     links: [
       col<BacklinkLinkRow>('from', t('b2FromPage'), (row) => (
         <Button variant="link" className="bl2-cell-link bl2-two" onClick={() => openLink(row)}>
           <span>{row.title ?? short(row.from)}</span>
-          <span className="sub">{short(row.from)}</span>
+          {row.fromCut ? (
+            <CutAddress host={short(row.from)} />
+          ) : (
+            <span className="sub">{short(row.from)}</span>
+          )}
         </Button>
       )),
       col<BacklinkLinkRow>('anchor', t('b2Anchor'), (row) => (
@@ -365,9 +385,9 @@ export function BacklinkList({
           )}
         </span>
       )),
-      col<BacklinkLinkRow>('to', t('b2ToPage'), (row) => (
-        <code className="bl2-path">{pathOf(row.to)}</code>
-      )),
+      col<BacklinkLinkRow>('to', t('b2ToPage'), (row) =>
+        row.toCut ? <CutAddress /> : <code className="bl2-path">{pathOf(row.to)}</code>,
+      ),
       col<BacklinkLinkRow>('authority', t('b2Authority'), (row) => (
         <Authority
           value={row.authority}
@@ -456,12 +476,14 @@ export function BacklinkList({
   function copyAddresses() {
     if (!data) return
     const text = picked
+      // An address without its path would lead to another page.
+      .filter((row) => !('from' in row && row.fromCut))
       .map((row) =>
         'from' in row ? row.from : 'domain' in row ? row.domain : 'url' in row ? row.url : row.anchor,
       )
       .join('\n')
     copy.run({
-      checks: [{ kind: 'backlinks', table, domain: data.domain, date: data.date }],
+      checks: fileCheck(data, part),
       write: () => {
         navigator.clipboard.writeText(text).catch(() => undefined)
       },
@@ -483,7 +505,7 @@ export function BacklinkList({
           data={data}
           picked={picked}
           fromSelection={exporting === 'picked'}
-          filtered={filter !== 'all' || !!search.blText}
+          filtered={shownFilter !== 'all' || !!search.blText}
           close={() => setExporting(undefined)}
         />
       )}
@@ -503,9 +525,15 @@ export function BacklinkList({
               ]}
               identify={keyOf}
               empty={
-                <p className="sub bl2-empty-list">
-                  {t(data.date ? 'b2NoRows' : withheld ? 'b2Withheld' : 'b2NoModule')}
-                </p>
+                <NoRows
+                  data={data}
+                  part={part}
+                  withheld={withheld}
+                  columns={columns.map((c) => c.title)}
+                  whole={() => change({ ...targetSearch(undefined), filter: undefined })}
+                  aim={links.aimOf(table)}
+                  buy={links.buy}
+                />
               }
               serverSort={{
                 column: sort,
@@ -517,7 +545,7 @@ export function BacklinkList({
             {data.excerpt && (
               <p className="sub bl2-excerpt">
                 {t('b2ExcerptNote', {
-                  shown: number(data.counts.all ?? 0, locale),
+                  shown: number(data.loaded ?? data.counts.all ?? 0, locale),
                   stored: number(data.excerpt.rows, locale),
                 })}
               </p>
@@ -643,7 +671,7 @@ export function LinkDetail({
                 </span>
               )}
             </span>
-            <code className="bl2-path">{pathOf(row.to)}</code>
+            {row.toCut ? <CutAddress /> : <code className="bl2-path">{pathOf(row.to)}</code>}
           </div>
         </div>
         {(row.before || row.after) && (
@@ -729,11 +757,13 @@ export function LinkDetail({
           <Button onClick={() => narrow(URL.parse(row.from)?.hostname ?? row.from)}>
             {t('b2OnlySource')}
           </Button>
-          <Button onClick={() => narrow(pathOf(row.to))}>{t('b2OnlyTarget')}</Button>
-          <a className="btn primary" href={row.from} target="_blank" rel="noreferrer noopener">
-            <Icon name="external" />
-            {t('b2OpenSource')}
-          </a>
+          {!row.toCut && <Button onClick={() => narrow(pathOf(row.to))}>{t('b2OnlyTarget')}</Button>}
+          {!row.fromCut && (
+            <a className="btn primary" href={row.from} target="_blank" rel="noreferrer noopener">
+              <Icon name="external" />
+              {t('b2OpenSource')}
+            </a>
+          )}
         </div>
       </div>
     </Dialog>
@@ -759,11 +789,12 @@ export function DomainDetail({
     domain: target.domain,
     span: target.span,
     ...(target.at && { at: target.at }),
+    ...(target.part && { target: target.part }),
     text: domain,
     page: 1,
   }
   const query = useSiteQuery(
-    ['backlinks-domain', target.domain, target.span, target.at ?? null, domain],
+    ['backlinks-domain', target.domain, target.span, target.at ?? null, target.part ?? null, domain],
     async (signal) => {
       const [domains, linkRows] = await Promise.all([
         api.table({ ...base, table: 'domains', size: 10 }, signal),
@@ -801,7 +832,7 @@ export function DomainDetail({
                 </span>
               )}
             </span>
-            {row && <StateBadge state={row.state} />}
+            {row && !target.part && <StateBadge state={row.state} />}
           </div>
           {row ? (
             <div className="bl2-facts four">
@@ -835,7 +866,7 @@ export function DomainDetail({
                     : t('b2NofollowCount', { count: number(row.nofollow, locale) })
                 }
               >
-                <b>{number(row.links, locale)}</b>
+                <b>{row.links === null ? '–' : number(row.links, locale)}</b>
               </Fact>
               <Fact label={t('b2FirstSeen')}>{row.first ? longDay(row.first, locale) : '–'}</Fact>
               <Fact
@@ -866,10 +897,11 @@ export function DomainDetail({
           )}
           {list.length > 0 && (
             <ul className="bl2-domain-links">
-              {list.slice(0, 6).map((link) => (
-                <li key={link.from + link.to}>
+              {list.slice(0, 6).map((link, index) => (
+                // Links without a stored path can share both addresses.
+                <li key={link.from + link.to + index}>
                   <span className="bl2-clip">{link.anchor ?? t('b2NoText')}</span>
-                  <code className="bl2-path">{pathOf(link.to)}</code>
+                  {link.toCut ? <CutAddress /> : <code className="bl2-path">{pathOf(link.to)}</code>}
                   <span className="sub">
                     {link.attributes[0] ?? (link.follow === false ? 'nofollow' : 'follow')}
                   </span>

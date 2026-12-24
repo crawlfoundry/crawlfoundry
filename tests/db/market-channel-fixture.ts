@@ -42,7 +42,7 @@ export async function marketReceipt(t: TestSystem, w: string, doc: string, simul
      k.label,'complete',1,1,d.created_at,d.created_at+60000,d.created_at,d.created_at,d.created_at,1,d.id,
      jsonb_build_object('id',$3::uuid,'taskId',gen_random_uuid(),'externalUsd','0.01','chargedCents',1)
    FROM app.workspace s JOIN data.document d ON d.workspace_id=s.id AND d.id=$2
-   CROSS JOIN LATERAL (SELECT CASE WHEN d.kind IN ('marketLinks','linkReport') THEN 'marketLinks' ELSE 'domainSnapshot' END label) k
+   CROSS JOIN LATERAL (SELECT CASE WHEN d.kind IN ('marketLinks','linkReport','targetLinkReport') THEN 'marketLinks' ELSE 'domainSnapshot' END label) k
    WHERE s.id=$1`,
     [w, doc, id, t.epoch, account, simulated],
   )

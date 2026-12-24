@@ -57,6 +57,7 @@ const placement = z.discriminatedUnion('state', [
     position: MarketHit.shape.position,
     absolute: MarketHit.shape.absolute,
     url: PublicPage,
+    cut: MarketHit.shape.cut,
   }),
   z.strictObject({ state: z.literal('not_found') }),
   z.strictObject({ state: z.literal('unknown') }),

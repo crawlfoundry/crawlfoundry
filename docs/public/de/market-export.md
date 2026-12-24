@@ -4,7 +4,7 @@ Keywords, Rankings und Backlinks lassen sich als Kunden-PDF, als Zusammenfassung
 
 ## Einen Export erstellen
 
-Wähle die Auswahl, die aktuelle Seite oder alle Treffer. Seiten ohne Tabelle exportieren alle Zeilen. In der Domain-Übersicht steht **Exportieren** im Fenster der Keywords, zum Beispiel für eine einzelne Seite oder die Keyword-Lücke.
+Wähle die Auswahl, die aktuelle Seite oder alle Treffer. Seiten ohne Tabelle exportieren alle Zeilen. In der Domain-Übersicht steht **Exportieren** im Fenster der Keywords, zum Beispiel für eine einzelne Seite oder die Keyword-Lücke. Ist ein Ordner oder eine Seite gewählt, enthält der Export nur deren Zeilen und nennt Teil und Auszug.
 
 - PDF. Es öffnet sich das Druckfenster des Browsers, wähle dort das Speichern als PDF. Das Dokument trägt das Branding deiner Berichte oder den Namen der Organisation. Bei mehr als 500 Zeilen listet es die ersten 100, wenn du nicht mehr auswählst. Kennzahlen und Diagramme rechnen immer mit allen gewählten Zeilen.
 - Excel und Zwischenablage verwenden die Sprache der App. Text, den eine Tabellenkalkulation als Formel lesen könnte, bleibt Text.

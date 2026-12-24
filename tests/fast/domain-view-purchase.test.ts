@@ -168,3 +168,26 @@ await test('a terminal or uncertain receipt never retries or sends the next orde
     assert.equal(result, state === 'failed' || state === 'cancelled' ? 'stopped' : 'unclear')
   }
 })
+
+await test('a first fetch of a folder takes over what is saved, only a renewal buys again', () => {
+  const folder = { scope: 'folder', path: '/blog' } as const
+  for (const [module, kind] of [
+    ['targetKeywords', 'domainSnapshot'],
+    ['targetPages', 'domainSnapshot'],
+    ['targetReferrers', 'marketLinks'],
+    ['targetLinks', 'marketLinks'],
+  ] as const) {
+    const request = domainRequest(target, { module, target: folder })
+    assert.deepEqual(
+      [request.selection.kind, request.refresh, request.report],
+      [kind, false, { type: module, target: folder }],
+    )
+    assert.equal(domainRequest(target, { module, target: folder, renew: true }).refresh, true)
+    const { quote } = offer({ module, target: folder })
+    // An offer for another part of the domain is never shown or bought.
+    const other = { type: module, target: { scope: 'folder', path: '/shop' } } as const
+    assert.throws(() => checkedOffer(request, { ...quote, report: other }))
+    assert.throws(() => checkedOffer(request, { ...quote, report: { type: module } }))
+  }
+  assert.equal(domainRequest(target, { module: 'history' }).refresh, true)
+})

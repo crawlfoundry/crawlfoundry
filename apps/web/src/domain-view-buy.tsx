@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { queryOptions, useQueries, useQueryClient } from '@tanstack/react-query'
 import { Button, Check, Dialog, Icon, Notice, Table } from '@crawlfoundry/ui'
+import { targetText } from '@crawlfoundry/contracts/market-target'
 import type { OverviewModule } from '@crawlfoundry/contracts/domain-profile'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { decimal, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { decimal, euro, shortPrice, usdCeiling } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import type { Label } from './messages.ts'
 import { blockNames, blocks, lineKey as keyOf, moduleDate } from './domain-view-data.ts'
-import type { Line, Shared } from './domain-view-model.ts'
+import type { Line, OrderLine, Shared, TargetLine } from './domain-view-model.ts'
 import {
   buyReviewed,
   checkedOffer,
@@ -36,10 +37,33 @@ export const moduleLabel = {
   linkDays: 'dvModLinkDays',
   linkChanges: 'dvModLinkChanges',
 } as const satisfies Record<OverviewModule, Label>
+const targetLabel = {
+  targetKeywords: 'dvKeywords',
+  targetPages: 'dvModPages',
+  targetReferrers: 'dvRefDomains',
+  targetLinks: 'dvLinks',
+} as const satisfies Record<TargetLine['module'], Label>
+
+// What the dialog reads. The backlinks use it for the lists of a folder or page.
+export type BuyScope = Pick<
+  Shared,
+  | 'domain'
+  | 'market'
+  | 'today'
+  | 'docs'
+  | 'order'
+  | 'price'
+  | 'rowsOf'
+  | 'isDue'
+  | 'closeOrder'
+  | 'ordered'
+  | 'refresh'
+>
+type BuySurface = 'domainOverview' | 'backlinks'
 
 // Reopening the dialog must not consume another quote slot. Only unused,
 // unexpired offers for the same access, selection and preview can be reused.
-function useOffers(shared: Shared, chosen: Line[]) {
+function useOffers(shared: BuyScope, chosen: OrderLine[], surface: BuySurface) {
   const { client, generation, site, feed } = usePage()
   const cache = useQueryClient()
   const scope = ['dv-quote', generation, site.workspaceId, site.accessRevision]
@@ -65,6 +89,7 @@ function useOffers(shared: Shared, chosen: Line[]) {
     const quote = byLine.get(keyOf(line))
     return (
       quote &&
+      !('target' in line) &&
       quote.maximumCents > 0 &&
       (quote.maximumCents !== shared.price(line) || quote.rows !== shared.rowsOf(line))
     )
@@ -103,7 +128,7 @@ function useOffers(shared: Shared, chosen: Line[]) {
           .catch(() => undefined)
         return client.buyMarket(consent)
       },
-      newBundle('domain'),
+      newBundle(surface === 'backlinks' ? 'links' : 'domain'),
     )
   const refresh = () => {
     for (const q of queries) if (!failure || q.isError) q.refetch().catch(() => undefined)
@@ -149,24 +174,34 @@ function offerIssue(
   return undefined
 }
 
-export function BuyDialog({ shared }: { shared: Shared }) {
+export function BuyDialog({
+  shared,
+  surface = 'domainOverview',
+}: {
+  shared: BuyScope
+  surface?: BuySurface
+}) {
   const { t, locale, linked } = usePage()
   const profile = useProfileApi()
   const { run, pending, problem, clear } = useCommand('domain-view-market')
   const initial = shared.order ?? []
-  const [checked, setChecked] = useState(() => new Set(initial.map(keyOf)))
+  const [checked, setChecked] = useState(
+    () => new Set(initial.filter((l) => !('target' in l && l.unticked)).map(keyOf)),
+  )
   const [blocked, setBlocked] = useState<Blocked>()
-  const gaps = initial.filter((l) => l.module === 'gap')
-  const lines: Line[] = [
+  const aimed = initial.filter((l) => 'target' in l)
+  const gaps = initial.filter((l): l is Line => l.module === 'gap')
+  const whole: Line[] = [
     ...blockNames.flatMap((block) => blocks[block].map((module) => ({ module }))),
     ...gaps,
   ].filter(
     (l) => shared.price(l) !== undefined || !!(l.module !== 'gap' && moduleDate(shared.docs, l.module)),
   )
-  const chosen = lines.filter(
-    (l) => checked.has(keyOf(l)) && shared.isDue(l) && shared.price(l) !== undefined,
-  )
-  const offers = useOffers(shared, chosen)
+  // The parts of a folder or page stand alone. Their price comes with the offer.
+  const lines: OrderLine[] = aimed.length ? aimed : whole
+  const priced = (l: OrderLine) => 'target' in l || (shared.isDue(l) && shared.price(l) !== undefined)
+  const chosen = lines.filter((l) => checked.has(keyOf(l)) && priced(l))
+  const offers = useOffers(shared, chosen, surface)
   const { review, byLine, updated, ready, failure, limited, active, send, refresh } = offers
   const { maximumCents, externalUsd, expiresAt } = review
   const issue = offerIssue(offers, blocked)
@@ -182,8 +217,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
     run(
       async () => {
         if (!active() || !expiresAt || expiresAt <= Date.now()) return 'changed' as const
-        // The overview counts as opened by its own fetch from the first order on.
-        await profile.opened({ domain: shared.domain, surface: 'domainOverview' })
+        // The page counts as opened by its own fetch from the first order on.
+        await profile.opened({ domain: shared.domain, surface })
         return send()
       },
       (result) => {
@@ -204,27 +239,38 @@ export function BuyDialog({ shared }: { shared: Shared }) {
 
   const rows = lines.map((line) => {
     const date =
-      line.module === 'gap'
-        ? shared.docs.gaps.get(line.rival ?? '')?.date
-        : moduleDate(shared.docs, line.module)
-    const cents = shared.price(line)
-    const open = shared.isDue(line)
-    return { line, date, cents, open, quote: byLine.get(keyOf(line)) }
+      'target' in line
+        ? undefined
+        : line.module === 'gap'
+          ? shared.docs.gaps.get(line.rival ?? '')?.date
+          : moduleDate(shared.docs, line.module)
+    return { line, date, cents: shared.price(line), quote: byLine.get(keyOf(line)) }
   })
   // Only what can be bought is a row. Current parts are one line, named in its tooltip.
-  const buyable = rows.filter((r) => r.open && r.cents !== undefined)
-  const reused = rows.filter((r) => !r.open && r.date)
+  const buyable = rows.filter((r) => priced(r.line))
+  const reused = rows.filter((r) => !shared.isDue(r.line) && r.date)
   const reusedDays = [...new Set(reused.map((r) => r.date!))].sort()
-  const name = (line: Line) => t(moduleLabel[line.module]) + (line.rival ? ' · ' + line.rival : '')
+  const name = (line: OrderLine) =>
+    'target' in line
+      ? t(targetLabel[line.module])
+      : t(moduleLabel[line.module]) + (line.rival ? ' · ' + line.rival : '')
+  // What was already saved costs nothing. Without an offer the price is not known yet.
+  const amount = (quote: ReturnType<typeof byLine.get>, cents: number | undefined) => {
+    if (quote?.documentId) return t('ppFree')
+    if (quote?.pricing && !linked) return usdCeiling(quote.pricing.externalUsd, locale)
+    const known = quote?.maximumCents ?? cents
+    return known === undefined ? '–' : euro(known, locale)
+  }
+  const title = t('dvBuyTitle', { domain: targetText(shared.domain, aimed[0]?.target) })
   return (
     <Dialog
-      title={t('dvBuyTitle', { domain: shared.domain })}
+      title={title}
       close={() => !pending && shared.closeOrder()}
       closeLabel={t('close')}
       dismissible={!pending}
     >
       <div className="dv-buy">
-        <Table caption={t('dvBuyTitle', { domain: shared.domain })}>
+        <Table caption={title}>
           <thead>
             <tr>
               <th scope="col">{t('dvBuyModule')}</th>
@@ -254,21 +300,18 @@ export function BuyDialog({ shared }: { shared: Shared }) {
                       })
                     }}
                   />
-                  {quote?.pricing && (
+                  {quote?.pricing && !linked && !quote.documentId && (
                     <small className="sub">
-                      {unitPrice(quote.pricing.baseUsd, locale)} + {quote.rows} ×{' '}
-                      {unitPrice(quote.pricing.rowUsd, locale)}
+                      {t('ppBaseFee')} {shortPrice(quote.pricing.baseUsd, locale, 'USD')} +{' '}
+                      {quote.rows.toLocaleString(locale)} ×{' '}
+                      {shortPrice(quote.pricing.rowUsd, locale, 'USD')}
                     </small>
                   )}
                 </th>
                 <td className="number">
                   {(quote?.rows ?? shared.rowsOf(line))?.toLocaleString(locale) ?? '–'}
                 </td>
-                <td className="number">
-                  {quote?.pricing && !linked
-                    ? usdCeiling(quote.pricing.externalUsd, locale)
-                    : euro(quote?.maximumCents ?? cents ?? 0, locale)}
-                </td>
+                <td className="number">{amount(quote, cents)}</td>
               </tr>
             ))}
           </tbody>
@@ -322,7 +365,7 @@ export function BuyDialog({ shared }: { shared: Shared }) {
             ) : (
               <Button
                 variant="primary"
-                icon={pending || !ready ? 'loading' : 'wallet'}
+                icon={pending || (!ready && chosen.length > 0) ? 'loading' : 'wallet'}
                 aria-label={ready && externalUsd ? t('dvBuyConfirm', { price }) : undefined}
                 disabled={pending || !ready}
                 onClick={buy}

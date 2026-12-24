@@ -11,7 +11,13 @@ import type {
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { ExportDialog } from './export-dialog.tsx'
-import { backlinkAreas, mergedArea, type AnyBacklink, type BacklinkRows } from './export-backlinks.ts'
+import {
+  backlinkAreas,
+  loadedText,
+  mergedArea,
+  type AnyBacklink,
+  type BacklinkRows,
+} from './export-backlinks.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
@@ -135,9 +141,20 @@ export function ExportBacklinks<T extends BacklinkTableName>({
   const collectParts = useCollectParts()
   const { rows, domain, date, excerpt } = pageOf(query.table, data)
   const reported = (data.reported ?? 0) > (excerpt?.rows ?? data.total) ? data.reported : null
+  const { part } = target
   const area = useMemo(
-    () => backlinkAreas[query.table]({ t, locale, domain, date, span: target.span, reported }),
-    [t, locale, query.table, domain, date, target.span, reported],
+    () =>
+      backlinkAreas[query.table]({
+        t,
+        locale,
+        domain,
+        date,
+        span: target.span,
+        reported,
+        ...(part && { part: { target: part, loaded: loadedText(data, t, locale) } }),
+        ...(data.fetched && { fetched: data.fetched }),
+      }),
+    [t, locale, query.table, domain, date, target.span, reported, part, data],
   )
   return (
     <ExportDialog
@@ -152,13 +169,14 @@ export function ExportBacklinks<T extends BacklinkTableName>({
         }),
         all: {
           count: excerpt?.rows ?? data.total,
-          most: !!excerpt && filtered,
+          most: !!excerpt && (filtered || !!part),
           load: (signal, progress) =>
             excerpt
               ? collectParts<T>(
                   data,
                   query,
-                  async (part) => pageOf(query.table, await api.table({ ...query, part }, signal)),
+                  async (number) =>
+                    pageOf(query.table, await api.table({ ...query, part: number }, signal)),
                   signal,
                   progress,
                 )
@@ -184,14 +202,23 @@ export function ExportSituation({ target, close }: { target: BacklinkTarget; clo
     domain: target.domain,
     span: target.span,
     ...(target.at && { at: target.at }),
+    ...(target.part && { target: target.part }),
     sort: 'authority',
   } as const
   const first = useSiteQuery(['backlinks-export', query], (signal) => api.table(query, signal))
-  if (first.data)
+  // The rows of a folder or page are counted from saved links.
+  const missing = !!target.part && first.data?.date === null
+  if (first.data && !missing)
     return <ExportBacklinks target={target} query={query} data={first.data} close={close} />
   return (
     <Dialog title={t('exTitle', { area: t('b2Table_domains') })} closeLabel={t('close')} close={close}>
-      {first.isError ? <LoadProblem query={first} /> : <Loading label={t('loading')} />}
+      {missing ? (
+        <p className="sub">{t('tgNeedsLinks')}</p>
+      ) : first.isError ? (
+        <LoadProblem query={first} />
+      ) : (
+        <Loading label={t('loading')} />
+      )}
     </Dialog>
   )
 }

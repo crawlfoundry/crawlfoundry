@@ -7,10 +7,13 @@ import {
 } from '@crawlfoundry/contracts/market-library'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import { reportFits, reportRowLimit, type MarketReport } from '@crawlfoundry/contracts/market-reports'
+import { fetchable, targetKey } from '@crawlfoundry/contracts/market-target'
+import { hasTarget } from '@crawlfoundry/contracts/target-report'
 import { Fault } from './fault.ts'
 import { digest } from './digest.ts'
 import { marketPrice } from './providers/dataforseo-config.ts'
 import { markupPercent } from './wallet-purchase.ts'
+import { targetRequest } from './providers/dataforseo-target.ts'
 import { supplierScope, type MarketSupplier } from './providers/market-supplier.ts'
 
 type Part = Pick<MarketPlan, 'position' | 'lost'>
@@ -35,6 +38,7 @@ function purchaseKey(
             report.type,
             report.rival ?? null,
             ...(report.domains ? [report.domains] : []),
+            ...(report.target ? [targetKey(report.target)] : []),
             ...next,
           ]
         : [kind, domain, scope, ...(part.lost ? ['lost'] : []), ...next],
@@ -78,6 +82,7 @@ export function standardRows(kind: MarketSelection['kind'], report?: MarketRepor
   if (type === 'history' || type === 'linkHistory') return 12
   if (type === 'linkDays' || type === 'linkChanges') return 960
   if (type === 'rivals' && report.domains) return report.domains.length
+  if (type === 'targetKeywords') return 500
   return 100
 }
 
@@ -101,9 +106,17 @@ export function historyRows(rows: number, day: string, stored?: StoredMonths) {
 const continues = ({ kind }: MarketSelection, report?: MarketReport) =>
   kind === 'marketLinks' && (!report || ['referrers', 'anchors', 'linkPages'].includes(report.type))
 
-type Terms = Pick<QuoteMarket, 'selection' | 'refresh' | 'rows' | 'report'> & Part
+type Terms = Pick<QuoteMarket, 'selection' | 'refresh' | 'rows' | 'report'> &
+  Part &
+  Pick<MarketPlan, 'order' | 'filters' | 'mode'>
+type Passed = Pick<MarketPlan, 'order' | 'filters' | 'mode'>
+const passed = ({ order, filters, mode }: Passed) => ({
+  ...(order && { order }),
+  ...(filters && { filters }),
+  ...(mode && { mode }),
+})
 export function terms(
-  { selection, refresh, rows: requested, report, position, lost }: Terms,
+  { selection, refresh, rows: requested, report, position, lost, ...rest }: Terms,
   c: MarketSupplier,
   day = new Date().toISOString().slice(0, 10),
   stored?: StoredMonths,
@@ -145,10 +158,28 @@ export function terms(
     ...(channel && { wallet: { channel, markupPercent: markupPercent[channel] } }),
     ...(position && { position }),
     ...(lost && { lost }),
+    // Only passed on, so an order that waits keeps the request it was approved with.
+    ...passed(rest),
     priceVersion: c.priceVersion,
     dailyBudgetCents: c.dailyBudgetCents,
     validUntil: c.validUntil,
   })
+}
+// What a new order freezes beyond the wishes of the buyer.
+export function frozen({ selection, report }: Terms, c: MarketSupplier) {
+  if (!c.dataforseo || !report?.target || !hasTarget(report.type)) return {}
+  if (!fetchable(report.target)) throw new Fault('invalid_request')
+  return targetRequest(report.type, selection.domain, report.target)
+}
+// Lists of a part of a domain that are on sale. The supplier has not confirmed their filters
+// yet, so each kind joins with its first test fetch.
+export const openTargets: ReadonlySet<string> = new Set()
+// The terms of every new request: preview, offer and schedule. Orders that exist are
+// checked with their own plan (validateMarketPlan).
+export function freshTerms(request: Terms, c: MarketSupplier, day?: string, stored?: StoredMonths) {
+  const type = request.report?.type
+  if (type && hasTarget(type) && !openTargets.has(type)) throw new Fault('unavailable')
+  return terms({ ...request, ...frozen(request, c) }, c, day, stored)
 }
 export function validateMarketPlan(plan: MarketPlan, config: MarketSupplier) {
   try {

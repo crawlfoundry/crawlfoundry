@@ -79,6 +79,8 @@ await test('dated market evidence preserves partial coverage and sparse organic 
     { origin: 'history' as const },
     { market: { ...info.market, device: 'mobile' as const } },
     { market: { ...info.market, location: 'Berlin' } },
+    // An excerpt of the strongest keywords says nothing about one sorted by position.
+    { order: 'traffic' as const },
   ])
     assert.ok(!sameSnapshotScope(rankings, { ...rankings, ...change }))
   for (const change of [
@@ -105,6 +107,16 @@ await test('dated market evidence preserves partial coverage and sparse organic 
   ])
     assert.ok(!MarketLinks.safeParse({ ...links, links: [{ ...link, ...change }] }).success)
   assert.ok(!Browse.safeParse({ kind: 'links', domain: info.domain, page: 1 }).success)
+})
+
+await test('a shortened address names only its host', () => {
+  const read = (hit: object) =>
+    DomainSnapshot.safeParse({ ...rankings, rows: [{ ...keyword, organic: [{ ...own, ...hit }] }] })
+  const { origin } = new URL(own.url)
+  assert.ok(read({ url: origin + '/', cut: true }).success)
+  assert.ok(!read({ url: origin + '/a', cut: true }).success)
+  assert.ok(!read({ url: origin + '/', cut: false }).success)
+  for (const url of ['kein', 'https://[']) assert.ok(!read({ url, cut: true }).success, url)
 })
 
 await test('private market imports share one receipt per document, independent of the view', async (suite) => {

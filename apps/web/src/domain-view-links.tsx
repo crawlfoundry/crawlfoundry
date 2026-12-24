@@ -14,7 +14,16 @@ import {
   entityRow,
 } from './domain-view-data.ts'
 import { BarList, Columns, Stack, CellBar } from './domain-view-charts.tsx'
-import { AllLink, Card, FullList, Missing, Num, Table, useOpenList } from './domain-view-parts.tsx'
+import {
+  AllLink,
+  Card,
+  FullList,
+  Missing,
+  Num,
+  SavedNote,
+  Table,
+  useOpenList,
+} from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
 import { EditCompare } from './domain-view-rivals.tsx'
 
@@ -439,12 +448,25 @@ export function LinkedPages({ shared }: { shared: Shared }) {
         shared={shared}
         list="linkPages"
         title={t('dvLinkedPages')}
-        server={{
-          kind: 'linkPage',
-          read: (e) => entityRow<LinkPageRow>(e),
-          sorts: { page: 'key', domains: 'domains', links: 'links', first: 'first' },
-          state: 'current',
-        }}
+        rows={all}
+        // The profile pages the whole domain. A folder or page is cut here.
+        server={
+          shared.target
+            ? undefined
+            : {
+                kind: 'linkPage',
+                read: (e) => entityRow<LinkPageRow>(e),
+                sorts: { page: 'key', domains: 'domains', links: 'links', first: 'first' },
+                state: 'current',
+              }
+        }
+        sorts={Object.fromEntries(full.flatMap((c) => (c.sort ? [[c.id, c.sort]] : [])))}
+        text={(r) => r.url}
+        tools={
+          shared.target && (
+            <SavedNote shared={shared} count={all.length} saved={shared.docs.target?.links} />
+          )
+        }
         columns={full}
         fallback="-domains"
         identify={(r) => r.url}

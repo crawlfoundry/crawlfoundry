@@ -83,11 +83,15 @@ export function changedPage(row: DomainReading) {
   )
 }
 
+// A hit counts even when its path may not be shown.
+const placed = (row: DomainReading) => !!(row.kind === 'import' ? row.hit : row.url)
+const placedBefore = (row: DomainReading) =>
+  !!(row.kind === 'import' ? row.previousHit : row.previousUrl)
 export function pageTransitions(rows: DomainReading[]) {
   return [
     { id: 'rnChanges', rows: rows.filter(changedPage) },
-    { id: 'dmEntered', rows: rows.filter((row) => row.movement === 'new' && row.url) },
-    { id: 'dmDropped', rows: rows.filter((row) => row.movement === 'lost' && row.previousUrl) },
+    { id: 'dmEntered', rows: rows.filter((row) => row.movement === 'new' && placed(row)) },
+    { id: 'dmDropped', rows: rows.filter((row) => row.movement === 'lost' && placedBefore(row)) },
   ] as const
 }
 

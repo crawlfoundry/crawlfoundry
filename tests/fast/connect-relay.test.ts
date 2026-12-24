@@ -13,6 +13,7 @@ import { prepareKeywordData } from '../../packages/core/src/providers/keyword-da
 import { discoveryOrder, maximumUsd } from '../../packages/core/src/providers/dataforseo-discovery.ts'
 import { domainReportParams } from '../../packages/core/src/providers/dataforseo-domain-report.ts'
 import { linkReportParams } from '../../packages/core/src/providers/dataforseo-link-report.ts'
+import { targetRequest } from '../../packages/core/src/providers/dataforseo-target.ts'
 import { linkGapParams } from '../../packages/core/src/providers/dataforseo-link-gap.ts'
 import { askDataForSeoVisibility } from '../../packages/core/src/providers/visibility-dataforseo.ts'
 import { askOpenRouterVisibility } from '../../packages/core/src/providers/visibility-openrouter.ts'
@@ -273,6 +274,97 @@ await test('nothing unknown and nothing dearer gets through', () => {
   ])
     bad([{ ...task, ...change }], products.serp.path, 'organic')
   bad([task, task], products.serp.path, 'organic')
+})
+
+await test('lists of a folder, page or host pass in their fixed forms at the same maximum', () => {
+  const longest = ['a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(48), 'example.com'].join(
+    '.',
+  )
+  const targets = [
+    { scope: 'host', path: '' },
+    { scope: 'folder', path: '/blog' },
+    { scope: 'page', path: '/' },
+    { scope: 'page', path: '/' + '%C3%BC'.repeat(42) },
+  ] as const
+  const labs = { ...market, tag, limit: 100, offset: 0, include_clickstream_data: false }
+  const links = { tag, limit: 100, offset: 0, include_subdomains: true, rank_scale: 'one_thousand' }
+  const maximum = (product: string, path: string, body: unknown) =>
+    checkRequest(product, 'dataforseo', path, [body])?.maximumUsd
+  for (const domain of ['example.com', longest])
+    for (const target of targets) {
+      const { filters } = targetRequest('targetKeywords', domain, target)
+      assert.equal(
+        maximum('domainSnapshot', products.targetKeywords.path, { ...labs, target: domain, filters }),
+        '0.024',
+      )
+      if (target.scope !== 'page')
+        assert.equal(
+          maximum('domainSnapshot', products.targetPages.path, {
+            ...labs,
+            target: domain,
+            filters: targetRequest('targetPages', domain, target).filters,
+          }),
+          '0.024',
+        )
+      for (const type of ['targetLinks', 'targetReferrers'] as const) {
+        const { filters, mode } = targetRequest(type, domain, target)
+        const body = { ...links, target: domain, filters, mode, order_by: ['rank,desc'] }
+        assert.equal(maximum('marketLinks', products[type].path, body), '0.0276')
+      }
+    }
+  // Requests of earlier versions stay valid.
+  const flat = {
+    ...labs,
+    target: 'example.com',
+    filters: ['ranked_serp_element.serp_item.rank_group', '<=', 100],
+  }
+  for (const order_by of [
+    ['ranked_serp_element.serp_item.rank_group,asc'],
+    ['ranked_serp_element.serp_item.etv,desc', 'ranked_serp_element.serp_item.rank_group,asc'],
+  ])
+    assert.equal(maximum('domainSnapshot', products.domainSnapshot.path, { ...flat, order_by }), '0.024')
+  const plain = { ...links, target: 'example.com' }
+  for (const more of [{}, { mode: 'as_is' }, { mode: 'one_per_domain' }])
+    assert.equal(maximum('marketLinks', products.marketLinks.path, { ...plain, ...more }), '0.0276')
+
+  const hit = 'ranked_serp_element.serp_item.'
+  const depth = [hit + 'rank_group', '<=', 100]
+  const own = [hit + 'domain', 'in', ['example.com', 'www.example.com']]
+  const inside = [hit + 'relative_url', 'like', '/blog/%']
+  const keywords = (filters: unknown, more = {}) =>
+    maximum('domainSnapshot', products.targetKeywords.path, { ...flat, filters, ...more })
+  assert.ok(keywords([depth, 'and', own, 'and', [inside]]))
+  for (const filters of [
+    [depth, 'and', [hit + 'domain', 'in', ['other.example', 'www.other.example']]],
+    [depth, 'and', own, 'or', [inside]],
+    [depth, 'and', own, 'and', [[inside, 'or', inside]]],
+    [depth, 'and', own, 'and', [[hit + 'title', 'like', '%a%']]],
+    [depth, 'and', own, 'and', [[hit + 'relative_url', 'regex', 'a']]],
+    [depth, 'and', own, 'and', [[hit + 'relative_url', 'like', '/' + 'a'.repeat(519)]]],
+    [depth, 'and', own, 'and', Array.from({ length: 13 }, (_, i) => (i % 2 ? 'or' : inside))],
+    [inside, 'or', inside],
+  ])
+    assert.equal(keywords(filters), undefined, JSON.stringify(filters))
+  assert.equal(keywords([depth, 'and', own], { limit: 1001 }), undefined)
+  assert.equal(keywords([depth, 'and', own], { extra: true }), undefined)
+  const to = (host: string, field = 'url_to') => [field, 'like', '%://' + host + '/%']
+  const list = (filters: unknown, path: string = products.targetLinks.path) =>
+    maximum('marketLinks', path, { ...plain, filters })
+  assert.ok(list([to('example.com')]))
+  for (const filters of [
+    [to('other.example')],
+    [to('notexample.com')],
+    [['url_to', 'like', '%example.com%']],
+    [['url_to', 'like', '%://example.com%']],
+    [to('example.com', 'url_from')],
+    [to('example.com'), 'and', to('example.com')],
+    [to('example.com'), 'or', ['domain_to', '=', 'example.com']],
+    Array.from({ length: 17 }, (_, i) => (i % 2 ? 'or' : to('example.com'))),
+  ])
+    assert.equal(list(filters), undefined, JSON.stringify(filters))
+  for (const path of [products.referrers.path, products.anchors.path, products.linkPages.path])
+    assert.equal(list([to('example.com')], path), undefined, path)
+  assert.equal(maximum('marketLinks', 'backlinks/domain_pages_summary/live', plain), undefined)
 })
 
 await test('own tags at the supplier and unchanged numbers in the answer', () => {

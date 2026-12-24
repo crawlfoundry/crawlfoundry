@@ -523,6 +523,9 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/backlinks/merged': { body: {} },
     'POST site/domain-profile/export': { body: { kind: 'keywords' } },
     'POST site/domain-profile/latest': { body: { domain, group: 'keywords' } },
+    'POST site/domain-profile/target': {
+      body: { domain, group: 'keywords', market, target: { scope: 'folder', path: '/blog' } },
+    },
     'POST site/domain-profile/timeline': { body: { domain, group: 'keywords', metrics: ['traffic'] } },
     'POST site/domain-profile/entities': { body: { domain, kind: 'keyword' } },
     'POST site/domain-profile/observations': { body: { domain, group: 'keywords' } },

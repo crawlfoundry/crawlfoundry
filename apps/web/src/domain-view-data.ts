@@ -20,6 +20,7 @@ import {
   type SurfacesOpened,
 } from '@crawlfoundry/contracts/domain-profile'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
+import { inTarget, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 
 // Everything the domain overview shows, derived from the saved modules of the
 // domain profile (docs/domain-profile.md). Pure functions, no requests.
@@ -46,7 +47,29 @@ export type Docs = {
   linkChanges?: LinkDoc | undefined
   // The saved document behind each reading. An export names it.
   ids: Map<object, string>
+  // One folder or page of the domain. Keyword, page and linked page lists hold only
+  // its rows, everything else stays a value of the whole domain.
+  target?: DocsTarget
 }
+// How many rows a saved list held before the target was applied, whether it is an
+// excerpt and how many rows the supplier knows.
+// With a day it is the list fetched for the target itself.
+export type Saved = {
+  loaded: number
+  partial: boolean
+  total?: number | undefined
+  date?: string | undefined
+}
+export type DocsTarget = {
+  value: MarketTarget
+  rankings: Saved | undefined
+  pages: Saved | undefined
+  links: Saved | undefined
+  // The keywords fetched for the target itself. The list of the domain also feeds values
+  // of the whole domain, so it stays where it is.
+  keywords?: Keywords | undefined
+}
+export type Keywords = Pick<DomainSnapshot, 'domain' | 'date' | 'rows'>
 export const emptyDocs = (): Docs => ({ gaps: new Map(), ids: new Map() })
 
 // The newest document per module of one domain. A full list of organic
@@ -386,7 +409,9 @@ export const spamTone = (value: number | null | undefined): Tone =>
 export type Ranked = {
   phrase: string
   position: number
-  url: string
+  // Null when the path may not be shown. The host is always known.
+  url: string | null
+  host: string
   volume: number | null
   traffic: number | null
   difficulty: number | null
@@ -403,12 +428,17 @@ export type Ranked = {
   trend: number[]
 }
 type Hit = NonNullable<ReturnType<typeof bestHit>>
+// A cut address is no page, so it never counts as the start page.
+const addressOf = ({ url, cut }: { url: string; cut?: true | undefined }) => ({
+  url: cut ? null : url,
+  host: new URL(url).hostname,
+})
 function rankedOf(row: DomainKeyword, hit: Hit): Ranked {
   const change = hit.change
   return {
     phrase: row.phrase,
     position: hit.position,
-    url: hit.url,
+    ...addressOf(hit),
     volume: row.stats?.volume ?? null,
     traffic: row.traffic ?? null,
     difficulty: row.stats?.difficulty ?? null,
@@ -433,10 +463,18 @@ function rankedOf(row: DomainKeyword, hit: Hit): Ranked {
     trend: row.stats?.trend.map((p) => p.volume) ?? [],
   }
 }
-export function rankedRows(snapshot: DomainSnapshot | undefined): Ranked[] {
+// With a target: the best hit inside it, also when another page of the domain ranks higher.
+export function rankedRows(
+  snapshot: Pick<DomainSnapshot, 'domain' | 'rows'> | undefined,
+  target?: MarketTarget,
+): Ranked[] {
   if (!snapshot) return []
   return snapshot.rows.flatMap((row: DomainKeyword) => {
-    const hit = bestHit(row, snapshot.domain, 'organic')
+    const hit = target
+      ? row.organic?.find(
+          (hit) => (!hit.cut || target.scope === 'host') && inTarget(hit.url, snapshot.domain, target),
+        )
+      : bestHit(row, snapshot.domain, 'organic')
     return hit ? [rankedOf(row, hit)] : []
   })
 }
@@ -473,7 +511,7 @@ export function segmentBands(s: DomainSegment | undefined) {
 }
 export type BandMeasure = 'keywords' | 'volume' | 'traffic'
 export function bands(d: Docs, rows: Ranked[], measure: BandMeasure) {
-  if (measure === 'keywords') {
+  if (measure === 'keywords' && !d.target) {
     const fromTotals = segmentBands(totalsRow(d)?.organic)
     if (fromTotals) return fromTotals
   }
@@ -538,9 +576,11 @@ export function serpCounts(rows: Ranked[]) {
 }
 
 // Movement of the ranked keywords since the supplier's previous check, with
-// the lost ones of the key figures.
+// the lost ones of the key figures. Lost keywords have no page any more, so a folder
+// or page knows none.
 export function movements(d: Docs, rows: Ranked[]) {
-  const out = { new: 0, up: 0, same: 0, down: 0, lost: totalsRow(d)?.organic?.lost ?? null }
+  const figures = d.target ? undefined : totalsRow(d)?.organic
+  const out = { new: 0, up: 0, same: 0, down: 0, lost: figures?.lost ?? null }
   let seen = false
   for (const row of rows) {
     if (!row.change) continue
@@ -548,7 +588,7 @@ export function movements(d: Docs, rows: Ranked[]) {
     out[row.change.state]++
   }
   if (!seen) {
-    const o = totalsRow(d)?.organic
+    const o = figures
     if (!o) return undefined
     return { new: o.new ?? 0, up: o.up ?? 0, same: null, down: o.down ?? 0, lost: o.lost ?? null }
   }
@@ -689,12 +729,12 @@ export function brandSplit(rows: Ranked[]) {
 const otherKeyword = (
   row: { phrase: string; stats?: DomainKeyword['stats'] },
   position: number,
-  url: string,
+  hit: Parameters<typeof addressOf>[0],
   traffic: number | null,
 ): Ranked => ({
   phrase: row.phrase,
   position,
-  url,
+  ...addressOf(hit),
   traffic,
   volume: row.stats?.volume ?? null,
   difficulty: row.stats?.difficulty ?? null,
@@ -717,7 +757,7 @@ export function gapKeywords(d: Docs, rivals: readonly string[]) {
   const best = new Map<string, GapKeyword>()
   for (const r of gapRows(d)) {
     if (!rivals.includes(r.rival)) continue
-    const row = { ...otherKeyword(r, r.position, r.url, r.traffic ?? null), rival: r.rival }
+    const row = { ...otherKeyword(r, r.position, r, r.traffic ?? null), rival: r.rival }
     byRival.set(r.rival, [...(byRival.get(r.rival) ?? []), row])
     const held = best.get(row.phrase)
     if (!held || row.position < held.position) best.set(row.phrase, row)
@@ -732,7 +772,7 @@ export const paidKeywords = (d: Docs, domain: string): Ranked[] =>
   (d.paid?.rows ?? [])
     .flatMap((row) => {
       const hit = row.paid?.find((h) => h.url.includes(domain)) ?? row.paid?.[0]
-      return hit ? [otherKeyword(row, hit.position, hit.url, null)] : []
+      return hit ? [otherKeyword(row, hit.position, hit, null)] : []
     })
     .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
 
@@ -770,7 +810,7 @@ export function pageList(d: Docs, ranked: Ranked[]) {
   if (d.pages) return fromReport.map(pageEntry(d))
   // Without the pages module the ranked keywords group by their page.
   const by = new Map<string, Ranked[]>()
-  for (const row of ranked) by.set(row.url, [...(by.get(row.url) ?? []), row])
+  for (const row of ranked) if (row.url) by.set(row.url, [...(by.get(row.url) ?? []), row])
   return [...by.entries()]
     .map(([url, list]) => ({
       url,

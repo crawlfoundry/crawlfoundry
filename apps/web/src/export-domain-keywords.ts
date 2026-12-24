@@ -1,4 +1,5 @@
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import { targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { intentKey } from './keyword-library-data.ts'
 import type { Ranked } from './domain-view-data.ts'
 import type {
@@ -23,6 +24,7 @@ import {
   share,
   source,
   sumOf,
+  targetFile,
   within,
 } from './export-values.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -57,6 +59,7 @@ export function domainKeywordArea({
   saved,
   known,
   documents,
+  target,
 }: {
   t: Translate
   locale: Locale
@@ -72,6 +75,8 @@ export function domainKeywordArea({
   known?: number | undefined
   // The documents behind these rows, each checked by the server.
   documents: (rows: DomainKeywordRow[]) => KeywordDocument[]
+  // One folder or page of the domain, and how much of the saved list it holds.
+  target?: { value: MarketTarget; saved: string; fetched: boolean } | undefined
 }): ExportArea<DomainKeywordRow> {
   const n = (value: number) => value.toLocaleString(locale)
   const status = { new: t('rkNewPlural'), up: t('exrUp'), down: t('exrDown'), same: t('exrSame') }
@@ -90,6 +95,8 @@ export function domainKeywordArea({
     value,
     ...(shown && { shown }),
   })
+  // A path we do not store leaves the host, never the start page.
+  const address = (row: DomainKeywordRow) => row.url ?? row.host + ' (' + t('rkUrlCut') + ')'
   const ranked = kind === 'ranked'
   const inPart = new Set(saved)
   const columns = [
@@ -117,7 +124,7 @@ export function domainKeywordArea({
           ),
         ]
       : []),
-    column('url', t('exkcUrl'), 'text', 38, (row) => row.url),
+    column('url', t('exkcUrl'), 'text', 38, address),
     column('volume', t('exkcVolume'), 'number', 24, (row) => row.volume),
     ...(kind === 'paid'
       ? []
@@ -265,7 +272,7 @@ export function domainKeywordArea({
         ? bars(
             t('exoByPage'),
             t('exrTraffic'),
-            groupBy(rows, (row) => place(row)),
+            groupBy(rows, (row) => row.url && place(row)),
             visits,
           )
         : []),
@@ -291,6 +298,7 @@ export function domainKeywordArea({
   }
 
   const place = (row: DomainKeywordRow) => {
+    if (row.url === null) return address(row)
     const path = pagePath(row.url, domain)
     return path === '/' ? t('exbHome') : path
   }
@@ -346,10 +354,20 @@ export function domainKeywordArea({
 
   return {
     title,
-    file: kind === 'gap' ? 'keyword-gap' : kind === 'paid' ? 'paid-keywords' : 'rankings',
+    file:
+      (kind === 'gap' ? 'keyword-gap' : kind === 'paid' ? 'paid-keywords' : 'rankings') +
+      targetFile(target?.value),
     domain,
     columns,
-    checks: (rows) => [{ kind: 'domainKeywords', documents: documents(rows).map((item) => item.id) }],
+    // A list fetched for the target is a document of its own kind.
+    checks: (rows) => {
+      const ids = documents(rows).map((item) => item.id)
+      return [
+        target?.fetched
+          ? { kind: 'targetList', group: 'keywords', documents: ids }
+          : { kind: 'domainKeywords', documents: ids },
+      ]
+    },
     sources,
     content(rows, limit) {
       const sorted = [...rows].sort((a, b) =>
@@ -372,7 +390,12 @@ export function domainKeywordArea({
       return {
         title,
         // Ticked rows may come from other parts as well.
-        scope: [rows.every((row) => inPart.has(row)) && part, marketScope([market], locale, t)]
+        scope: [
+          target && targetText(domain, target.value),
+          target?.saved,
+          rows.every((row) => inPart.has(row)) && part,
+          marketScope([market], locale, t),
+        ]
           .filter(Boolean)
           .join(', '),
         figures: figures(sorted),

@@ -62,8 +62,14 @@ function ranking(row: DomainKeyword, domain: string, depth: number, channel: 'or
     return comparableHit(hit, row[channel], depth)
       ? { state: 'not_found' as const }
       : { state: 'unknown' as const }
-  const { position, absolute, url } = hit
-  return { state: 'found' as const, position, ...(absolute !== undefined && { absolute }), url }
+  const { position, absolute, url, cut } = hit
+  return {
+    state: 'found' as const,
+    position,
+    ...(absolute !== undefined && { absolute }),
+    url,
+    ...(cut && { cut }),
+  }
 }
 
 export function marketEvidence(db: Database, actor: Principal, raw: MarketReadInput) {

@@ -11,6 +11,7 @@ import { Scatter, Strip } from './domain-view-charts.tsx'
 import { AllLink, Card, Fit, Missing, Num, Row, StateCard, useFit } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
 import { useWindow } from './domain-view-open.ts'
+import { Whole } from './target-field.tsx'
 import { KeywordTable, keywordColumns } from './domain-view-keywords.tsx'
 import { RivalsCard, EditCompare } from './domain-view-rivals.tsx'
 import {
@@ -27,7 +28,7 @@ import {
 // ---------------------------------------------------------------------------
 export function MarketTab({ shared }: { shared: Shared }) {
   return (
-    <>
+    <Whole on={!!shared.target}>
       <Row>
         <Board shared={shared} />
       </Row>
@@ -46,13 +47,15 @@ export function MarketTab({ shared }: { shared: Shared }) {
       </Row>
       <Row>
         <Referrers shared={shared} />
-        <LinkedPages shared={shared} />
+        <Whole on={false}>
+          <LinkedPages shared={shared} />
+        </Whole>
       </Row>
       <Row>
         <LinksInField shared={shared} />
         <Health shared={shared} />
       </Row>
-    </>
+    </Whole>
   )
 }
 

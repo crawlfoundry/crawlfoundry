@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Button, Icon } from '@crawlfoundry/ui'
+import { Whole } from './target-field.tsx'
 import { usePage } from './context.ts'
 import { serpLabel } from './rankings-serp-types.ts'
 import {
@@ -52,7 +53,9 @@ export function OpportunitiesTab({ shared }: { shared: Shared }) {
           <Missing shared={shared} block="rankings" title={t('dvRisk')} span={4} />
         </Row>
         <Row>
-          <Reach shared={shared} />
+          <Whole on={!!shared.target}>
+            <Reach shared={shared} />
+          </Whole>
           <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
           <Missing shared={shared} block="rankings" title={t('dvBrand')} span={4} />
         </Row>
@@ -69,7 +72,9 @@ export function OpportunitiesTab({ shared }: { shared: Shared }) {
         <Risk shared={shared} />
       </Row>
       <Row>
-        <Reach shared={shared} />
+        <Whole on={!!shared.target}>
+          <Reach shared={shared} />
+        </Whole>
         <AuthorityGap shared={shared} />
         <Brand shared={shared} />
       </Row>

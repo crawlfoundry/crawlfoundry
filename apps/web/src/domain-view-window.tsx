@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Icon, Segments, Select, type Column } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import {
   bandLabels,
@@ -29,7 +30,7 @@ import {
 import type { Shared } from './domain-view-model.ts'
 import { WindowContext, useWindow, type Axis, type View } from './domain-view-open.ts'
 import { intentStyle, keywordColumns, useCompare, zoneStyle } from './domain-view-keywords.tsx'
-import { pickColumn, Num } from './domain-view-parts.tsx'
+import { pickColumn, Num, savedText } from './domain-view-parts.tsx'
 import { CellBar } from './domain-view-charts.tsx'
 import { ExportDomainKeywords, ShareButton, type KeywordShare } from './domain-view-export.tsx'
 import { usePoolChange, useRivalColumns } from './domain-view-rivals.tsx'
@@ -300,7 +301,7 @@ function partsOf(shared: Shared, axis: Axis, t: T): { all: Row[]; parts: Part[] 
 const known = (shared: Shared) =>
   Math.max(shared.ranked.length, totalsRow(shared.docs)?.organic?.keywords ?? 0)
 const onPage = (shared: Shared, url: string) =>
-  shared.ranked.filter((r) => pathOf(r.url) === pathOf(url))
+  shared.ranked.filter((r) => r.url !== null && pathOf(r.url) === pathOf(url))
 const pageName = (url: string, t: T) => (pathOf(url) === '/' ? t('dvHome') : pathOf(url))
 
 function titleOf(shared: Shared, view: View, t: T) {
@@ -338,21 +339,23 @@ function useColumns(shared: Shared, axis: Axis | 'page', deeper?: (view: View) =
   const { state } = useWindow()
   const gain = axis === 'chance' || axis === 'authority'
   const foreign = axis === 'gap'
-  const page = (r: Row) =>
-    deeper && !foreign ? (
+  const page = ({ url, host }: Row) =>
+    url === null ? (
+      <CutAddress host={host} />
+    ) : deeper && !foreign ? (
       <span className="kw-page">
         <OpenList
-          title={t('kwPageKeywords', { page: pageName(r.url, t) })}
-          open={() => deeper({ kind: 'page', url: r.url })}
+          title={t('kwPageKeywords', { page: pageName(url, t) })}
+          open={() => deeper({ kind: 'page', url })}
         >
-          {pageName(r.url, t)}
+          {pageName(url, t)}
         </OpenList>
-        <Outside url={r.url} />
+        <Outside url={url} />
       </span>
     ) : (
       <span className="kw-page">
-        <span className="kw-cut">{pageName(r.url, t)}</span>
-        <Outside url={r.url} />
+        <span className="kw-cut">{pageName(url, t)}</span>
+        <Outside url={url} />
       </span>
     )
   const drop = [
@@ -397,9 +400,9 @@ function useColumns(shared: Shared, axis: Axis | 'page', deeper?: (view: View) =
       title: t('kwRival'),
       sort: (r) => r.rival ?? '',
       display: (r) => (
-        <span className="kw-rival" title={r.url}>
+        <span className="kw-rival" title={r.url ?? r.host}>
           <bdi>{r.rival}</bdi>
-          <Outside url={r.url} />
+          {r.url && <Outside url={r.url} />}
         </span>
       ),
     })
@@ -411,6 +414,7 @@ function KeywordRows({
   caption,
   rows,
   loaded,
+  held,
   columns,
   fallback,
   lead,
@@ -425,6 +429,8 @@ function KeywordRows({
   rows: Row[]
   // Loaded rows and how many there are, when only a part is loaded.
   loaded?: readonly [number, number] | undefined
+  // With a folder or page: how much of the saved list it holds.
+  held?: string | undefined
   columns: Column<Row>[]
   fallback: string
   lead?: ReactNode
@@ -439,7 +445,7 @@ function KeywordRows({
   const compare = useCompare(shared)
   const chosen = useKeptChoice(id)
   const partial = loaded && loaded[0] < loaded[1]
-  const text = (r: Row) => r.phrase + ' ' + pathOf(r.url)
+  const text = (r: Row) => r.phrase + ' ' + (r.url === null ? r.host : pathOf(r.url))
   const output = () =>
     share({ id, kind, part, rows, every, known: loaded?.[1], picked: chosen.chosen, text })
   return (
@@ -470,9 +476,13 @@ function KeywordRows({
       side={
         rows.length > 0 && (
           <span className="ex-side">
-            {partial && (
+            {(held || partial) && (
               <span className="kw-loaded">
-                {t('kwLoaded', { count: shared.fmt.int(loaded[0]), total: shared.fmt.int(loaded[1]) })}
+                {held ??
+                  t('kwLoaded', {
+                    count: shared.fmt.int(loaded?.[0]),
+                    total: shared.fmt.int(loaded?.[1]),
+                  })}
               </span>
             )}
             <ShareButton share={output} />
@@ -534,11 +544,18 @@ function Keywords({
       caption={titleOf(shared, view, t)}
       rows={rows}
       loaded={
-        part?.total !== undefined
-          ? [rows.length, part.total]
-          : own
-            ? [shared.ranked.length, known(shared)]
-            : undefined
+        shared.target && own
+          ? undefined
+          : part?.total !== undefined
+            ? [rows.length, part.total]
+            : own
+              ? [shared.ranked.length, known(shared)]
+              : undefined
+      }
+      held={
+        shared.target && own
+          ? savedText(rows.length, shared.docs.target?.rankings, t, shared.fmt.int)
+          : undefined
       }
       columns={columns}
       fallback={axis in fallback ? fallback[axis as keyof typeof fallback] : '-traffic'}
@@ -607,7 +624,9 @@ function Pages({ shared, deeper }: { shared: Shared; deeper: (view: View) => voi
   const { fmt } = shared
   const paths = new Set(chosen.chosen)
   const phrases = [
-    ...new Set(shared.ranked.filter((r) => paths.has(pathOf(r.url))).map((r) => r.phrase)),
+    ...new Set(
+      shared.ranked.filter((r) => r.url !== null && paths.has(pathOf(r.url))).map((r) => r.phrase),
+    ),
   ]
   const columns: Column<PageRow>[] = [
     {

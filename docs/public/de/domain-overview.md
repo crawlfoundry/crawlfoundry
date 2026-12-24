@@ -14,6 +14,15 @@ Die Domain-Übersicht zeigt, wie eine Domain in der Google-Suche dasteht. Beim �
 
 Traffic ist eine Schätzung aus Position und Suchvolumen. Bei deiner eigenen Website stehen im Überblick auch gemessene Besucher und Suchklicks zum Vergleich. Die Autorität reicht von 0 bis 100: ab 60 stark, ab 30 mittel, darunter schwach.
 
+## Einen Ordner oder eine Seite ansehen
+
+Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Umfang: die ganze Domain, nur den Hostnamen, einen Ordner oder eine einzelne Seite. Domain-Übersicht und Backlinks zeigen dann nur die gespeicherten Zeilen dieses Teils. Das ist kostenlos und ruft nichts ab.
+
+- Ein Ordner enthält alles darunter. Parameter und Anker zählen nicht mit, Groß- und Kleinschreibung schon.
+- Die Seite nennt, wie viel der gespeicherten Liste sie abdeckt, zum Beispiel „23 von 500 geladenen, 12.400 insgesamt“. Kennzahlen aus einem Auszug sind Mindestwerte.
+- Karten, die es nur für die ganze Domain gibt, behalten ihre Werte und sagen das im Titel.
+- Verweisende Domains und Ankertexte eines Teils stammen aus den gespeicherten Links, deshalb fehlen dort die Spam-Werte.
+
 ## Daten abrufen
 
 **Alles abrufen** holt alle fehlenden oder veralteten Bereiche auf einmal, **Abrufen** einen einzelnen. Der Dialog zeigt vorher jeden Bereich mit Zeilen und Preis. Noch aktuelle Bereiche werden kostenlos wiederverwendet. Bestätige mit **Kostenpflichtig abrufen**.

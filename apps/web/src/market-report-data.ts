@@ -13,15 +13,25 @@ import {
   type MarketReport,
   type MarketReportType,
 } from '@crawlfoundry/contracts/market-reports'
+import { targetKey } from '@crawlfoundry/contracts/market-target'
+import {
+  hasTarget,
+  isTargetLinkReport,
+  isTargetReport,
+  type TargetLinkReportType,
+  type TargetReportType,
+} from '@crawlfoundry/contracts/target-report'
 import type { Search } from './context.ts'
 import { rankGroups } from './domain-overview-data.ts'
 import { overlaps } from './domains-data.ts'
 import { comparisonGroup } from './domains-rival-data.ts'
+import { targetSearch } from './target-search.ts'
 
 export { reportKind }
 export type ReportType = MarketReportType
 // Paid results arrive as an ordinary domain snapshot. All other modules have their own document.
-export type BodyType = DocumentReportType
+// Lists of a folder or page belong to the views that show the chosen part.
+export type BodyType = Exclude<DocumentReportType, TargetReportType | TargetLinkReportType>
 export type ReportRequest = MarketReport
 export type ReportBody = DomainReportDocument | AnyLinkReportDocument
 export type ReportScope = { domain: string; market: Market; from: string; to: string }
@@ -41,6 +51,10 @@ export const reportNames = {
   linkDays: 'mrLinkDays',
   linkChanges: 'mrLinkChanges',
   linkGap: 'mrLinkGap',
+  targetKeywords: 'tgKeywordList',
+  targetPages: 'tgPageList',
+  targetReferrers: 'tgReferrerList',
+  targetLinks: 'tgLinkList',
 } as const satisfies Record<ReportType, string>
 export const reportHints = {
   totals: 'mrTotalsHint',
@@ -57,27 +71,48 @@ export const reportHints = {
   linkDays: 'mrLinkDaysHint',
   linkChanges: 'mrLinkChangesHint',
   linkGap: 'mrLinkGapHint',
+  targetKeywords: 'tgListHint',
+  targetPages: 'tgListHint',
+  targetReferrers: 'tgReferrerListHint',
+  targetLinks: 'tgListHint',
 } as const satisfies Record<ReportType, string>
 
 export const documentKind = (type: ReportType) =>
   type === 'paid'
     ? ('domainSnapshot' as const)
-    : isAnyLinkReport(type)
-      ? ('linkReport' as const)
-      : ('domainReport' as const)
+    : isTargetReport(type)
+      ? ('targetReport' as const)
+      : isTargetLinkReport(type)
+        ? ('targetLinkReport' as const)
+        : isAnyLinkReport(type)
+          ? ('linkReport' as const)
+          : ('domainReport' as const)
 export const sameReport = (a: ReportRequest | undefined, b: ReportRequest | undefined) =>
-  a?.type === b?.type && a?.rival === b?.rival
+  a?.type === b?.type &&
+  a?.rival === b?.rival &&
+  (a?.target && targetKey(a.target)) === (b?.target && targetKey(b.target))
 // The feature that must be enabled before a saved module can open.
 export const reportOwner = (type: ReportType) => ownerOf[documentKind(type)]
 
 // A purchased module opens in the domain overview of its own target, market and period.
 // Paid keywords are a domain snapshot. Every other module opens its exact saved document.
+// Link lists of a folder or page open in the backlinks, the only view that shows them.
 export function reportLink(
   report: ReportRequest,
   id: string,
   { domain, market }: { domain: string; market: Market },
   zeit: Search['zeit'],
-): Search {
+): { path: '/domain' | '/backlinks'; search: Search } {
+  if (isTargetLinkReport(report.type))
+    return {
+      path: '/backlinks',
+      search: {
+        blDomain: domain,
+        zeit,
+        ...targetSearch(report.target),
+        blTable: report.type === 'targetReferrers' ? 'domains' : 'links',
+      },
+    }
   const target: Search = {
     term: domain,
     kwMarket: market.market,
@@ -87,12 +122,20 @@ export function reportLink(
     zeit,
   }
   if (report.type === 'paid')
-    return { ...target, marketDoc: id, ansicht: 'daten', status: 'paid', filter: 'hits' }
+    return {
+      path: '/domain',
+      search: { ...target, marketDoc: id, ansicht: 'daten', status: 'paid', filter: 'hits' },
+    }
+  if (hasTarget(report.type))
+    return { path: '/domain', search: { ...target, ...targetSearch(report.target) } }
   return {
-    ...target,
-    ansicht: isLinkReport(report.type) ? 'links' : report.type === 'pages' ? 'seiten' : undefined,
-    reportDoc: id,
-    modul: report.type,
+    path: '/domain',
+    search: {
+      ...target,
+      ansicht: isLinkReport(report.type) ? 'links' : report.type === 'pages' ? 'seiten' : undefined,
+      reportDoc: id,
+      modul: report.type,
+    },
   }
 }
 

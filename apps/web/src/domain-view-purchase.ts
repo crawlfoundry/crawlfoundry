@@ -1,5 +1,6 @@
 import { isLinkModule } from '@crawlfoundry/contracts/domain-profile'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
+import { hasTarget, isTargetLinkReport } from '@crawlfoundry/contracts/target-report'
 import type {
   ConfirmMarket,
   MarketOrder,
@@ -8,25 +9,33 @@ import type {
 } from '@crawlfoundry/contracts/market-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { RequestError } from './api-response.ts'
-import type { Line, Shared } from './domain-view-model.ts'
+import type { OrderLine, Shared } from './domain-view-model.ts'
 import { sameReport } from './market-report-data.ts'
 import type { QuietPurchase } from './purchase-preference.ts'
 
 export function domainRequest(
   { domain, market, today }: Pick<Shared, 'domain' | 'market' | 'today'>,
-  { module, rival }: Line,
+  line: OrderLine,
 ): QuoteMarket {
+  const { module, rival } = line
+  const links = hasTarget(module) ? isTargetLinkReport(module) : isLinkModule(module)
   return {
     selection: {
-      kind: isLinkModule(module) ? 'marketLinks' : 'domainSnapshot',
+      kind: links ? 'marketLinks' : 'domainSnapshot',
       domain,
       market,
       from: today,
       to: today,
       page: 1,
     },
-    refresh: true,
-    ...(module !== 'ranked' && { report: { type: module, ...(rival && { rival }) } }),
+    refresh: 'target' in line ? !!line.renew : true,
+    ...(module !== 'ranked' && {
+      report: {
+        type: module,
+        ...(rival && { rival }),
+        ...('target' in line && { target: line.target }),
+      },
+    }),
   }
 }
 

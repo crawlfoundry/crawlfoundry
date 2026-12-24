@@ -14,6 +14,15 @@ The domain overview shows how a domain does in Google search. Your own website o
 
 Traffic is an estimate from position and search volume. For your own website the overview also shows measured visitors and search clicks, so you can compare. Authority runs from 0 to 100: from 60 strong, from 30 medium, below that weak.
 
+## Look at one folder or page
+
+Enter an address such as `example.com/blog` instead of a domain and choose its scope: the whole domain, only the host name, a folder or a single page. The domain overview and the backlinks then show only the saved rows of that part. This is free and fetches nothing.
+
+- A folder includes everything below it. Parameters and anchors do not count. Upper and lower case do.
+- The page says how much of the saved list it covers, for example "23 of 500 loaded, 12,400 in total". Figures from an excerpt are lower bounds.
+- Cards that only exist for a whole domain keep their values and say so in the title.
+- Referring domains and anchor texts of a part come from the saved links, so spam values are missing there.
+
 ## Fetch data
 
 **Fetch everything** gets all missing or outdated sections at once, **Fetch** a single one. The dialog lists every section with rows and price first. Sections that are still up to date are reused at no cost. Confirm with **Buy and fetch**.

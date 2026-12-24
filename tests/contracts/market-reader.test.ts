@@ -34,6 +34,7 @@ const rankings = {
   rows: [
     { phrase: 'Seeds', organic: [other, own], paid: [], traffic: 589 },
     { phrase: 'Plants', organic: [other] },
+    { phrase: 'Account', organic: [{ position: 7, url: 'https://shop.example/', cut: true }] },
   ],
 }
 const link = {
@@ -173,12 +174,15 @@ await test('market readers share only chosen, bounded imports with both MCP prof
   assert.ok(page.nextCursor && list.nextCursor)
   const next = path + '?limit=1&cursor=' + page.nextCursor
   const more = MarketEvidence.parse(await ok(await get(next, api)))
+  const last = MarketEvidence.parse(
+    await ok(await get(path + '?limit=1&cursor=' + more.nextCursor, api)),
+  )
 
   await suite.test(
     'browser and reader identify the same import. Sparse results and unknowns stay distinct',
     async () => {
       assert.deepEqual(list.items, [
-        { id: ranks.id, version: ranks.version, snapshot: ranks.snapshot, observed: 2 },
+        { id: ranks.id, version: ranks.version, snapshot: ranks.snapshot, observed: 3 },
       ])
       assert.equal(
         MarketCatalogue.parse(await ok(await get(catalogue + '?cursor=' + list.nextCursor, api)))
@@ -197,7 +201,17 @@ await test('market readers share only chosen, bounded imports with both MCP prof
         kind: 'domainSnapshot',
         rows: [{ phrase: 'Plants', organic: { state: 'unknown' }, paid: { state: 'unknown' } }],
       })
-      assert.equal(more.nextCursor, null)
+      // An address whose path is not stored says so and is not the start page.
+      assert.partialDeepStrictEqual(last.evidence, {
+        kind: 'domainSnapshot',
+        rows: [
+          {
+            phrase: 'Account',
+            organic: { state: 'found', position: 7, url: 'https://shop.example/', cut: true },
+          },
+        ],
+      })
+      assert.equal(last.nextCursor, null)
       assert.deepEqual(evidence.entry.snapshot, backlinks.snapshot)
       assert.deepEqual(evidence.evidence, { kind: 'marketLinks', links: [link] })
       assert.deepEqual(await ok(await owner.call(path + '?limit=1')), page)

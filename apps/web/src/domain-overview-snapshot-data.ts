@@ -5,6 +5,7 @@ import {
   belongsTo,
   type Authority,
   type DomainSnapshot,
+  type MarketHit,
   type DocumentInfo,
   type Stored,
   type FeatureState,
@@ -13,6 +14,7 @@ import { normalize } from '@crawlfoundry/contracts/keywords'
 export { bestHit, comparableHit }
 
 export type Channel = 'organic' | 'paid'
+export const pageOf = (hit: MarketHit | null | undefined) => (hit && !hit.cut ? hit.url : null)
 
 export function comparableSnapshot(current: DomainSnapshot, prior: DomainSnapshot | null) {
   return prior &&
@@ -67,8 +69,9 @@ export function snapshotRows(
         previousDate: previousHit === undefined ? undefined : prior?.date,
         position: hit?.position ?? null,
         absolute: hit?.absolute ?? null,
-        url: hit?.url ?? null,
-        previousUrl: previousHit?.url ?? null,
+        // A cut address is no page: neither a landing page nor a change of page.
+        url: pageOf(hit),
+        previousUrl: pageOf(previousHit),
         movement,
         volume: entry.stats?.volume ?? null,
         // Traffic in this export belongs to the domain's organic result, never to ads.
