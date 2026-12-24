@@ -7,7 +7,6 @@ import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/ord
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
 import {
   Criterion,
-  Intent,
   KeywordStatus,
   ListName,
   Market,
@@ -346,11 +345,18 @@ export const searchSchema = z.object({
   kbList: ListName.optional().catch(undefined),
   kbStatus: KeywordStatus.optional().catch(undefined),
   kbTag: TagName.optional().catch(undefined),
+  // Several values: intents and priorities with commas, topics with "|" ("~": none).
   kbIntent: z
-    .union([Intent, z.literal('unknown')])
+    .string()
+    .regex(/^[a-z,]{1,80}$/)
     .optional()
     .catch(undefined),
-  kbTopic: z.string().max(120).optional().catch(undefined),
+  kbTopic: z.string().max(3400).optional().catch(undefined),
+  kbPriority: z
+    .string()
+    .regex(/^[a-z,]{1,40}$/)
+    .optional()
+    .catch(undefined),
   kbData: z.literal('missing').optional().catch(undefined),
   // Ranges as from-to, either side may be empty.
   kbVolume: z
@@ -359,6 +365,34 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kbDifficulty: z
+    .string()
+    .regex(/^\d{0,3}-\d{0,3}$/)
+    .optional()
+    .catch(undefined),
+  // "none": keywords without a position.
+  kbPosition: z
+    .string()
+    .regex(/^(?:none|\d{0,3}-\d{0,3})$/)
+    .optional()
+    .catch(undefined),
+  // In cents.
+  kbCpc: z
+    .string()
+    .regex(/^\d{0,9}-\d{0,9}$/)
+    .optional()
+    .catch(undefined),
+  kbPotential: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
+  // Change in percent, either side may be negative.
+  kbMomentum: z
+    .string()
+    .regex(/^(?:-?\d{1,7})?-(?:-?\d{1,7})?$/)
+    .optional()
+    .catch(undefined),
+  kbCompetition: z
     .string()
     .regex(/^\d{0,3}-\d{0,3}$/)
     .optional()

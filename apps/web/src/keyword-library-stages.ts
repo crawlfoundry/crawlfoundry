@@ -74,7 +74,11 @@ export function useStages() {
       label: (key: string) => byKey.get(key)?.label ?? (isDefault(key) ? t(stageLabel[key]) : key),
       tone: (key: string): LookColor =>
         byKey.get(key)?.tone ?? (isDefault(key) ? defaultTone[key] : 'slate'),
-      options: list.map((stage) => ({ value: stage.key, label: stage.label })),
+      options: list.map((stage) => ({
+        value: stage.key,
+        label: stage.label,
+        look: 'look-' + stage.tone,
+      })),
     }
   }, [query.data, t])
 }

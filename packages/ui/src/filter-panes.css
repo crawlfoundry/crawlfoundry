@@ -1,0 +1,303 @@
+/* Filter dialog with a list of conditions and one open pane. */
+dialog:has(.filter-panes) {
+  width: min(860px, calc(100vw - 28px));
+  scrollbar-width: thin;
+}
+.filter-panes {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+}
+.filter-list {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding-inline-end: 16px;
+  border-inline-end: 1px solid var(--line);
+}
+.filter-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--control);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.filter-list button:hover {
+  background: var(--hover);
+}
+.filter-list button[aria-selected='true'] {
+  background: var(--teal-bg);
+  font-weight: 560;
+}
+.filter-list button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.filter-list b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--teal);
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filter-pane {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+  min-height: 27.5rem;
+  padding-inline-start: 24px;
+}
+.filter-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+}
+.filter-pane-head h3 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+/* The heading of the pane names the group, the legend stays for screen readers. */
+.filter-pane legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.filter-spread.off {
+  opacity: 0.45;
+}
+.filter-bars {
+  display: flex;
+  height: 10rem;
+  border-bottom: 1px solid var(--line);
+}
+.filter-bars span {
+  display: flex;
+  flex: 1 1 0;
+  align-items: end;
+  padding-inline: 1px;
+  cursor: pointer;
+}
+.filter-bars span:hover {
+  background: var(--hover);
+}
+.filter-bars i {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+  background: var(--strong);
+  opacity: 0.45;
+  transition: height 0.2s;
+}
+.filter-bars .in i {
+  background: var(--teal);
+  opacity: 0.85;
+}
+.filter-bars.wait i {
+  opacity: 0.25;
+}
+.filter-slider {
+  position: relative;
+  height: 22px;
+  margin-top: -1px;
+}
+.filter-slider > i {
+  position: absolute;
+  top: 0;
+  height: 3px;
+  background: var(--teal);
+}
+/* Both inputs share one track, only their handles take the pointer. */
+.filter-slider input {
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline: -9px;
+  width: calc(100% + 18px);
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  appearance: none;
+  pointer-events: none;
+}
+.filter-slider input::-webkit-slider-runnable-track {
+  height: 18px;
+  border: 0;
+  background: none;
+}
+.filter-slider input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  border: 3px solid var(--teal);
+  border-radius: 50%;
+  background: var(--surface);
+  appearance: none;
+  cursor: grab;
+  pointer-events: auto;
+}
+.filter-slider input::-moz-range-track {
+  background: none;
+}
+.filter-slider input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--teal);
+  border-radius: 50%;
+  background: var(--surface);
+  cursor: grab;
+  pointer-events: auto;
+}
+.filter-slider input:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.filter-slider input:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.filter-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--sub);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.filter-pane .table-filter-field {
+  gap: 14px;
+}
+.table-filter-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.table-filter-presets .btn.table-preset {
+  min-height: 32px;
+  padding: 4px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: inherit;
+  font-weight: 480;
+  font-variant-numeric: tabular-nums;
+}
+.table-filter-presets .btn.table-preset[aria-pressed='true'] {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+}
+.filter-pane .range .field {
+  position: relative;
+}
+.filter-pane .range .field > .sub {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+.filter-pane .range input {
+  padding-inline-start: 2.75rem;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.filter-pane .range input::-webkit-inner-spin-button {
+  appearance: none;
+}
+/* Choices as full rows with their counts at the edge. */
+.filter-pane .table-filter-choices {
+  display: grid;
+  gap: 2px;
+  max-height: 21rem;
+  scrollbar-width: thin;
+}
+.filter-pane .table-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: var(--control);
+  cursor: pointer;
+}
+.filter-pane .table-choice:hover {
+  background: var(--hover);
+}
+.filter-pane .table-choice[class*='look-'] > span::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 9px;
+  border-radius: 50%;
+  background: var(--look-hue);
+}
+.filter-pane .table-choice-count {
+  margin-inline-start: auto;
+}
+.filter-panes > .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  margin: 18px calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: 14px var(--pad);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+/* On phones the conditions become a strip above the pane. */
+@media (max-width: 700px) {
+  .filter-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .filter-list {
+    display: flex;
+    margin-inline: calc(-1 * var(--pad));
+    padding: 0 var(--pad) 12px;
+    overflow-x: auto;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+  .filter-list button {
+    flex: none;
+    display: grid;
+    align-content: center;
+    gap: 0;
+    min-height: 48px;
+  }
+  .filter-list b:empty {
+    display: none;
+  }
+  .filter-pane {
+    min-height: 21rem;
+    padding: 8px 0 0;
+  }
+  .filter-panes > .actions {
+    flex-wrap: nowrap;
+  }
+  .filter-panes > .actions .btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+  }
+  .filter-bars {
+    height: 7.5rem;
+  }
+}

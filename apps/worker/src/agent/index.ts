@@ -94,7 +94,7 @@ export type AgentWorkerDeps = {
   catalog?: () => Promise<unknown>
 }
 
-// The Crawl Foundry agent in the worker (CF_TASK=agent, locally CF_AGENT_WORKER=1).
+// The Crawl Foundry agent in the worker (CF_TASK=agent, part of dev:local).
 //
 // A periodic pass admits runs: open wakes first, then agents whose slot is
 // due in the organization's time zone. Admission and the agent-v1 message

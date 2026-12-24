@@ -54,6 +54,8 @@ import {
   DeleteTagResult,
   KeywordScatter,
   KeywordScatterQuery,
+  KeywordSpread,
+  KeywordSpreadQuery,
   KeywordTags,
   KeywordStages,
   SaveStagesInput,
@@ -90,6 +92,7 @@ import {
   deleteKeywordTag,
   previewKeywordList,
   keywordScatter,
+  keywordSpread,
   keywordSerpMoves,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
@@ -464,6 +467,22 @@ export function keywordRoutes(
             c,
             KeywordScatter,
             await keywordScatter(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/spread',
+        validator('json', (raw) => input(KeywordSpreadQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordSpread,
+            await keywordSpread(
               db,
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),

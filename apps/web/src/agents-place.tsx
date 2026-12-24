@@ -1,8 +1,8 @@
 import type { AgentsView, Environment } from '@crawlfoundry/contracts/agents'
 import { Button, ChoiceCard, Notice } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import type { Readiness } from './action-api.ts'
-import { ComputerProblem, type useComputer } from './agent-computer.tsx'
+import { useAgents, useReadiness, type Readiness } from './action-api.ts'
+import { ComputerProblem, useComputer } from './agent-computer.tsx'
 import { environmentLabel } from './agents-labels.ts'
 import type { Label } from './messages.ts'
 
@@ -96,6 +96,15 @@ export function placeBlock(
         ? 'released'
         : 'model'
   return undefined
+}
+
+// Why this team cannot start, if the server says so.
+export function useBlock() {
+  const view = useAgents().data?.view
+  const readiness = useReadiness(!!view)
+  const own = useComputer(view?.environment.kind === 'own_computer')
+  const block = view && placeBlock(view, view.environment.kind, readiness.data?.readiness, own)
+  return { block, checking: readiness.isLoading }
 }
 
 export function PlaceProblem({ block }: { block: Block }) {

@@ -1,10 +1,17 @@
 import {
+  Intent,
   LibraryColumn,
+  Priority,
+  rangeFields,
   type BulkFilter,
   type Filter,
+  type RangeBounds,
+  type RangeField,
   type SavedViewState,
 } from '@crawlfoundry/contracts/keywords'
 import type { Search } from './context.ts'
+import { listOf } from './keyword-discovery-view.ts'
+import { manyAddress, readMany } from './rankings-data.ts'
 
 // The keyword database keeps its whole state in the address: layout, sorting,
 // page size, columns and filters. This module turns the query into a server
@@ -51,11 +58,36 @@ export function readColumns(value: string | undefined): LibraryColumn[] {
 export function writeColumns(columns: LibraryColumn[]) {
   return columns.join(',') === defaultColumns.join(',') ? undefined : columns.join(',')
 }
-export function readRange(value: string | undefined) {
-  if (!value) return { min: undefined, max: undefined }
-  const [from = '', to = ''] = value.split('-')
-  const read = (text: string) => (text ? Number(text) : undefined)
-  return { min: read(from), max: read(to) }
+export const intentValues = [...Intent.options, 'unknown'] as const
+export const priorityValues = [...Priority.options, 'none'] as const
+export const rangeKeys = {
+  volume: 'kbVolume',
+  difficulty: 'kbDifficulty',
+  position: 'kbPosition',
+  cpc: 'kbCpc',
+  potential: 'kbPotential',
+  momentum: 'kbMomentum',
+  competition: 'kbCompetition',
+} as const satisfies Record<RangeField, keyof Search>
+// What the server accepts, for addresses typed by hand.
+const limits: Record<RangeField, readonly [number, number]> = {
+  volume: [0, 10_000_000_000],
+  difficulty: [0, 100],
+  position: [1, 100],
+  cpc: [0, 100_000_000],
+  potential: [0, 10_000_000_000],
+  momentum: [-100, 1_000_000],
+  competition: [0, 100],
+}
+// "10-20", "10-" and "-20", with a sign of its own for changes: "-20--5".
+export function readRange(value: string | undefined): {
+  min: number | undefined
+  max: number | undefined
+} {
+  const [, from, to] = /^(-?\d+)?-(-?\d+)?$/.exec(value ?? '') ?? []
+  const min = from === undefined ? undefined : Number(from)
+  const max = to === undefined ? undefined : Number(to)
+  return min !== undefined && max !== undefined && min > max ? { min: max, max: min } : { min, max }
 }
 export function writeRange(min: number | null | undefined, max: number | null | undefined) {
   if (min == null && max == null) return undefined
@@ -64,9 +96,30 @@ export function writeRange(min: number | null | undefined, max: number | null | 
   )
 }
 
+function readBounds(search: Search): RangeBounds {
+  const bounds: RangeBounds = {}
+  for (const field of rangeFields) {
+    const { min, max } = readRange(search[rangeKeys[field]])
+    const [low, high] = limits[field]
+    const fit = (n: number) => Math.min(high, Math.max(low, n))
+    if (min !== undefined) bounds[`${field}Min`] = fit(min)
+    if (max !== undefined) bounds[`${field}Max`] = fit(max)
+  }
+  return bounds
+}
+const boundsOf = (source: RangeBounds): RangeBounds =>
+  Object.fromEntries(
+    rangeFields
+      .flatMap((field) => [`${field}Min` as const, `${field}Max` as const])
+      .flatMap((key) => (source[key] === undefined ? [] : [[key, source[key]]])),
+  )
+
 export function readState(search: Search, text: string, fit: number): LibraryState {
-  const volume = readRange(search.kbVolume)
-  const difficulty = readRange(search.kbDifficulty)
+  const intents = listOf(search.kbIntent, intentValues)
+  const priorities = listOf(search.kbPriority, priorityValues)
+  const topics = readMany(search.kbTopic)
+    .filter((topic) => topic === null || topic.length <= 64)
+    .slice(0, 50)
   const size = search.kbSize
   const filter: Filter = {
     order: search.kbSort ?? defaultOrder.order,
@@ -77,17 +130,12 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     ...(search.kbList && { list: search.kbList }),
     ...(search.kbStatus && { status: search.kbStatus }),
     ...(search.kbTag && { tag: search.kbTag }),
-    ...(search.kbIntent && { intent: search.kbIntent }),
-    ...(search.kbTopic === '~'
-      ? { topicState: 'unassigned' as const }
-      : search.kbTopic
-        ? { topic: search.kbTopic }
-        : {}),
+    ...(intents.length > 0 && { intents }),
+    ...(priorities.length > 0 && { priorities }),
+    ...(topics.length > 0 && { topics }),
     ...(search.kbData && { focus: 'missing' as const }),
-    ...(volume.min !== undefined && { volumeMin: volume.min }),
-    ...(volume.max !== undefined && { volumeMax: volume.max }),
-    ...(difficulty.min !== undefined && { difficultyMin: Math.min(100, difficulty.min) }),
-    ...(difficulty.max !== undefined && { difficultyMax: Math.min(100, difficulty.max) }),
+    ...(search.kbPosition === 'none' && { positionBand: 'unranked' as const }),
+    ...readBounds(search),
     ...(search.kwMarket && { market: search.kwMarket }),
     ...(search.kwLanguage && { language: search.kwLanguage }),
     ...(search.kwDevice && { device: search.kwDevice }),
@@ -112,8 +160,14 @@ export const filterKeys = [
   'kbIntent',
   'kbTopic',
   'kbData',
+  'kbPriority',
   'kbVolume',
   'kbDifficulty',
+  'kbPosition',
+  'kbCpc',
+  'kbPotential',
+  'kbMomentum',
+  'kbCompetition',
 ] as const satisfies readonly (keyof Search)[]
 export const libraryKeys = [
   ...filterKeys,
@@ -143,14 +197,12 @@ export function toView(state: LibraryState, text: string): SavedViewState {
     ...(f.list && { list: f.list }),
     ...(f.status && { status: f.status }),
     ...(f.tag && { tag: f.tag }),
-    ...(f.intent && { intent: f.intent }),
-    ...(f.topic && { topic: f.topic }),
-    ...(f.topicState && { topicState: f.topicState }),
+    ...(f.intents && { intents: f.intents }),
+    ...(f.priorities && { priorities: f.priorities }),
+    ...(f.topics && { topics: f.topics }),
     ...(f.focus && { focus: f.focus }),
-    ...(f.volumeMin !== undefined && { volumeMin: f.volumeMin }),
-    ...(f.volumeMax !== undefined && { volumeMax: f.volumeMax }),
-    ...(f.difficultyMin !== undefined && { difficultyMin: f.difficultyMin }),
-    ...(f.difficultyMax !== undefined && { difficultyMax: f.difficultyMax }),
+    ...(f.positionBand && { positionBand: f.positionBand }),
+    ...boundsOf(f),
     order: f.order,
     desc: f.desc,
     columns: 'standard',
@@ -166,7 +218,8 @@ const presetColumns = {
   potenzial: columnTemplates.klPotential,
   ranking: columnTemplates.klRanking,
 } as const
-// The address of a saved view. Older views only know a column preset.
+// The address of a saved view. Older views only know a column preset, one intent,
+// one topic and one priority.
 export function fromView(name: string, v: SavedViewState): Search {
   const columns = v.visible?.length ? v.visible : [...presetColumns[v.columns]]
   const mode: Mode =
@@ -177,8 +230,14 @@ export function fromView(name: string, v: SavedViewState): Search {
           ? 'topics'
           : 'matrix'
         : 'table'
+  const topics = v.topics ?? (v.topicState === 'unassigned' ? [null] : v.topic ? [v.topic] : [])
+  const ranges: Search = {}
+  for (const field of rangeFields)
+    ranges[rangeKeys[field]] = writeRange(v[`${field}Min`], v[`${field}Max`])
   return {
     ...cleared(libraryKeys),
+    ...ranges,
+    ...(v.positionBand === 'unranked' && { kbPosition: 'none' }),
     kbView: name,
     ...sortSearch(v.order, v.desc),
     kbMode: mode === 'table' ? undefined : mode,
@@ -187,10 +246,9 @@ export function fromView(name: string, v: SavedViewState): Search {
     kbList: v.list,
     kbStatus: v.status,
     kbTag: v.tag,
-    kbIntent: v.intent,
-    kbTopic: v.topicState === 'unassigned' ? '~' : v.topic,
+    kbIntent: (v.intents ?? (v.intent ? [v.intent] : [])).join(',') || undefined,
+    kbPriority: (v.priorities ?? (v.priority ? [v.priority] : [])).join(',') || undefined,
+    kbTopic: manyAddress(topics),
     kbData: v.focus === 'missing' ? 'missing' : undefined,
-    kbVolume: writeRange(v.volumeMin, v.volumeMax),
-    kbDifficulty: writeRange(v.difficultyMin, v.difficultyMax),
   }
 }

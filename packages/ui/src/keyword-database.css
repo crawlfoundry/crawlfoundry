@@ -102,10 +102,15 @@
 .kl-search .field {
   margin: 0;
 }
+/* The one line above the pages is the foot's own. */
 .kl-foot {
   padding: 8px 14px;
   border-top: 1px solid var(--line);
   margin-top: auto;
+}
+.kl-foot .pager {
+  padding: 0;
+  border-top: 0;
 }
 .kl-empty {
   padding: 48px 24px;
@@ -349,9 +354,14 @@
   min-width: 3px;
 }
 
-/* Table */
+/* Table. It takes the free height of its card, so the bar for wide tables sits
+   on the foot instead of right below the last row. */
 .kt {
   overflow-x: auto;
+  scrollbar-width: thin;
+}
+.kl-main > .kt {
+  flex: 1 0 auto;
 }
 .kt table {
   width: 100%;
@@ -582,17 +592,19 @@
   background: var(--inset);
   color: var(--sub);
 }
+/* The stage: dot, name and arrow without a box until the pointer or the keyboard
+   reaches it. The select lies over all of it and opens its list. */
 .kt-stage {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
+  gap: 7px;
+  height: 28px;
+  margin-inline-start: -9px;
+  padding: 0 9px;
+  border: 1px solid transparent;
   border-radius: var(--control);
-  background: var(--surface);
-  font-size: 0.82rem;
+  color: var(--fg);
   font-weight: 500;
 }
 .kt-stage i {
@@ -602,28 +614,27 @@
   background: var(--look-hue);
   flex: none;
 }
-.kt-stage .select select {
-  appearance: none;
-  color: var(--fg);
-  font: inherit;
-  /* The chevron sits inside this padding, on the select's own right edge. */
-  padding: 0 14px 0 0;
+.kt-stage svg {
+  width: 13px;
+  height: 13px;
+  margin-inline-start: 1px;
+  color: var(--sub);
+}
+.kt-stage select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-height: 0;
+  opacity: 0;
   cursor: pointer;
 }
-.kt-stage .select select:focus-visible {
-  outline: none;
+.kt-stage:has(select:is(:hover, :open)) {
+  border-color: var(--line);
+  background: var(--surface);
 }
 .kt-stage:has(select:focus-visible) {
   outline: 2px solid var(--teal);
   outline-offset: 1px;
-}
-.kt-stage svg {
-  position: absolute;
-  right: 2px;
-  width: 11px;
-  height: 11px;
-  pointer-events: none;
-  color: var(--sub);
 }
 .kt-mix {
   display: inline-flex;

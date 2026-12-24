@@ -6,6 +6,7 @@ import {
   type AgentsView as View,
   type ConfigureAgent,
 } from '@crawlfoundry/contracts/agents'
+import type { PackageId } from '@crawlfoundry/contracts/access'
 import type { AgentModelsView } from '@crawlfoundry/contracts/agent-model-catalog'
 import { AgentModelSelect, ModelsNeeded, resolveModel } from './agent-models.tsx'
 import {
@@ -16,6 +17,7 @@ import {
   GhostList,
   GhostTable,
   Icon,
+  Notice,
   Panel,
   Select,
   Share,
@@ -46,6 +48,7 @@ import {
   rightLevels,
   when,
 } from './agents-labels.ts'
+import { StartNow } from './task-dialogs.tsx'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
 import { topicTitle } from './knowledge-topics.ts'
 import { RepositoryCard } from './repository-connect.tsx'
@@ -91,7 +94,12 @@ function Budget({ agent }: { agent: AgentRow }) {
   )
 }
 
-type Open = { kind: 'model' | 'budget' | 'remove'; agent: AgentRow } | { kind: 'knowledge' }
+type Task = { packageId: PackageId; title: string }
+export type NextTask = (agent: AgentRow) => Task | undefined
+type Open =
+  | { kind: 'model' | 'budget' | 'remove'; agent: AgentRow }
+  | { kind: 'knowledge' }
+  | { kind: 'start'; task: Task }
 
 function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
   const { t, locale, site, openSite } = usePage()
@@ -251,6 +259,32 @@ function PaceCell({ agent, view }: { agent: AgentRow; view: View }) {
   )
 }
 
+// Starts the next open task this agent would take. The dialog names its cost first.
+function StartCell({
+  agent,
+  next,
+  show,
+}: {
+  agent: AgentRow
+  next: NextTask
+  show: (open: Open) => void
+}) {
+  const { t, site } = usePage()
+  const task = next(agent)
+  if (!site.canStart) return null
+  return (
+    <Button
+      icon="play"
+      aria-label={t('agStartOf', { agent: displayName(t, agent) })}
+      title={task ? task.title : t('acNothingToStart')}
+      disabled={!task || agent.state === 'paused'}
+      onClick={() => task && show({ kind: 'start', task })}
+    >
+      {t('agStart')}
+    </Button>
+  )
+}
+
 function ActionsCell({ agent, show }: { agent: AgentRow; show: (open: Open) => void }) {
   const { t } = usePage()
   const commands = useAgentCommands()
@@ -332,9 +366,13 @@ function named(columns: Column<AgentRow>[]): Column<AgentRow>[] {
   )
 }
 
-function Table({ view, show }: { view: View; show: (open: Open) => void }) {
-  const models = useAgentModels().data?.models
-  const { t, locale } = usePage()
+function Table({ view, next, show }: { view: View; next: NextTask; show: (open: Open) => void }) {
+  const list = useAgentModels().data
+  const models = list?.models
+  const { t, locale, data, go } = usePage()
+  // Without a tested list only the built-in models are on offer.
+  const outdated =
+    models === null && view.environment.kind === 'crawlfoundry' && !!data.directory?.operator
   const agents = view.agents.filter((agent) => agent.state !== 'removed')
   return (
     <Panel className="ac-agents-table" title={t('acAgents')} tools={<AddAgentButton view={view} />}>
@@ -424,7 +462,7 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
             title: t('agNextStart'),
             mobile: true,
             display: (agent) => (
-              <span className="cell-label">
+              <span className="cell-label ac-next-start">
                 <strong data-tone={agent.pausedBy === 'budget' ? 'warn' : undefined}>
                   {agent.state === 'paused'
                     ? t(agent.pausedBy === 'budget' ? 'agPausedBudget' : 'agPaused')
@@ -437,6 +475,7 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
                     {t('agLastRun', { time: when(t, locale, agent.lastRunAt) })}
                   </span>
                 )}
+                <StartCell agent={agent} next={next} show={show} />
               </span>
             ),
           },
@@ -464,12 +503,26 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
           />
         </div>
       )}
+      {outdated && (
+        <div className="as-needed">
+          <Notice
+            icon="bot"
+            title={t('atOlder')}
+            description={t('atOlderHint')}
+            action={
+              <Button icon="play" onClick={() => go('/betreiber', { s: 'providers' })}>
+                {t('atStart')}
+              </Button>
+            }
+          />
+        </div>
+      )}
       <p className="data-summary sub">{t('agFoot', { count: agents.length })}</p>
     </Panel>
   )
 }
 
-export function AgentsView() {
+export function AgentsView({ next }: { next: NextTask }) {
   const { t, site, openSite } = usePage()
   const query = useAgents()
   const [open, show] = useState<Open>()
@@ -523,12 +576,13 @@ export function AgentsView() {
     <div className="stack ac-agents">
       <Cards view={view} show={show} />
       <Rights agents={agents} />
-      <Table view={view} show={show} />
+      <Table view={view} next={next} show={show} />
       {open?.kind === 'model' && (
         <ModelDialog agent={open.agent} view={view} close={() => show(undefined)} />
       )}
       {open?.kind === 'budget' && <BudgetDialog agent={open.agent} close={() => show(undefined)} />}
       {open?.kind === 'remove' && <RemoveAgentDialog agent={open.agent} close={() => show(undefined)} />}
+      {open?.kind === 'start' && <StartNow {...open.task} close={() => show(undefined)} />}
       {open?.kind === 'knowledge' && <KnowledgeBasics close={() => show(undefined)} />}
     </div>
   )

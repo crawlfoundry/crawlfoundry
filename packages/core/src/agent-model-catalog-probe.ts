@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type {
-  AgentModelPrice,
-  CatalogModel,
-  ModelProbe,
-  ProbeFailure,
+import {
+  modelTestMonthCents,
+  type AgentModelPrice,
+  type CatalogModel,
+  type ModelProbe,
+  type ModelTestResult,
+  type ProbeFailure,
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import { decimal, scale, units } from './amount.ts'
 import { maximumRequestUsd, usedRequestUsd } from './agent-model-catalog.ts'
@@ -27,7 +29,7 @@ export const probeLimits = {
   // Checked in bytes before every request, so never less than the real count.
   inputTokens: 3_000,
   // For all tests of a month.
-  monthCents: 100,
+  monthCents: modelTestMonthCents,
 }
 const page = {
   path: '/werkstatt',
@@ -93,20 +95,21 @@ export type ProbeRun = {
   authorize: () => Promise<boolean>
   now: () => number
 }
-export type ProbeOutcome = { model: string; result: 'passed' | 'open' | 'limit' | ProbeFailure }
+export type ProbeOutcome = { model: string; name: string; result: ModelTestResult }
 // One test after the other and never a repeat. A request that may have been
 // billed keeps its full maximum reserved and stops the pass.
 export async function probeModels(untested: readonly CatalogModel[], run: ProbeRun) {
   const outcomes: ProbeOutcome[] = []
   for (const model of planProbes(untested, run).models) {
-    const note = (result: ProbeOutcome['result']) => outcomes.push({ model: model.model, result })
+    const note = (result: ProbeOutcome['result']) =>
+      outcomes.push({ model: model.model, name: model.name, result })
     const client = run.client(model)
     if (!client) {
       note('open')
       continue
     }
     const ref = randomUUID()
-    if (!(await run.reserve(ref, usdCostCents(probeMaximumUsd(model.price), run.eurPerUsd)))) {
+    if (!(await run.reserve(ref, probeCents(model, run.eurPerUsd)))) {
       note('limit')
       break
     }
@@ -122,6 +125,9 @@ export async function probeModels(untested: readonly CatalogModel[], run: ProbeR
   return outcomes
 }
 
+export const probeCents = (model: CatalogModel, eurPerUsd: string) =>
+  usdCostCents(probeMaximumUsd(model.price), eurPerUsd)
+
 export type ProbePlan = { models: CatalogModel[]; maximumCents: number; waiting: number }
 // Cheapest first until the budget is used. The rest waits for the next month.
 export function planProbes(
@@ -130,7 +136,7 @@ export function planProbes(
 ): ProbePlan {
   const left = probeLimits.monthCents - budget.monthSpentCents
   const priced = untested
-    .map((model) => ({ model, cents: usdCostCents(probeMaximumUsd(model.price), budget.eurPerUsd) }))
+    .map((model) => ({ model, cents: probeCents(model, budget.eurPerUsd) }))
     .sort((a, b) => a.cents - b.cents || a.model.model.localeCompare(b.model.model))
   const plan: ProbePlan = { models: [], maximumCents: 0, waiting: 0 }
   for (const { model, cents } of priced) {

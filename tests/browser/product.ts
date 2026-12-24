@@ -34,6 +34,7 @@ export async function product(
     | 'marketPurchases'
     | 'simulateKeywords'
     | 'supportAddress'
+    | 'models'
   > & {
     // A test that starts with page.goto() does not need the dashboard first.
     open?: false

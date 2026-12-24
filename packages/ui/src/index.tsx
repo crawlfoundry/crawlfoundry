@@ -354,7 +354,8 @@ export function Select<T extends string>({
 }: {
   label: string
   value: T
-  options: { value: T; label: string }[]
+  // look: a class with the colour of the value, shown as a dot in the list.
+  options: { value: T; label: string; look?: string }[]
   change: (value: T) => void
   disabled?: boolean
   face?: ReactNode
@@ -373,7 +374,7 @@ export function Select<T extends string>({
         }}
       >
         {options.map((item) => (
-          <option key={item.value} value={item.value}>
+          <option key={item.value} value={item.value} className={item.look}>
             {item.label}
           </option>
         ))}
@@ -857,6 +858,7 @@ export {
   type FilterField,
   type FilterValue,
   type FilterValues,
+  type PanePreview,
   type QuickFilter,
   type SavedFilterView,
   type TableFilterText,

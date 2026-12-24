@@ -7,7 +7,12 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { readFile, stat } from 'node:fs/promises'
-import { GoogleConfig, AutocompleteConfig, LocalVisibility } from '@crawlfoundry/core/providers'
+import {
+  GoogleConfig,
+  AutocompleteConfig,
+  LocalVisibility,
+  providerHttp,
+} from '@crawlfoundry/core/providers'
 import { startWorker } from './local-worker.ts'
 export { startWorker } from './local-worker.ts'
 import { once } from 'node:events'
@@ -70,6 +75,8 @@ type LocalOptions = {
   supportAddress?: string
   // Keyword discovery suggestion source and recorded transports for tests.
   discovery?: ServerOptions['discovery']
+  // The public model list. Only the developer installation asks the real one.
+  models?: ServerOptions['models']
 }
 type StartOptions = LocalOptions & {
   marketLibrary?: MarketLibrary
@@ -254,6 +261,7 @@ export async function developer(home: string, port: number) {
       port,
       web: true,
       github: join(home, '..', 'github'),
+      models: { send: providerHttp(undefined, 30_000) },
       providers,
       siteCrawl: {
         contact: contact === undefined ? undefined : LocalCrawl.shape.contact.parse(contact),
@@ -402,6 +410,7 @@ async function start<T>(
       ...(options.supportAddress ? { supportAddress: options.supportAddress } : {}),
       ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
       ...serverOptions,
+      ...(options.models && { models: options.models }),
       ...(options.events ? { events: options.events } : {}),
       // CF_WEB_DIST lets a check serve a separately built bundle (tests/browser/bundle.ts).
       ...(options.web ? { webRoot: process.env.CF_WEB_DIST || join(root, 'apps/web/dist') } : {}),
@@ -490,9 +499,10 @@ async function start<T>(
     const limitDb = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
     resources.defer(() => limitDb.close())
     resources.defer(limitWorker(limitDb))
-    // The Crawl Foundry agent calls paid models. It starts only with
-    // CF_AGENT_WORKER=1, so a local run never spends money by itself.
-    if (process.env.CF_AGENT_WORKER === '1') {
+    // The agents of the Action Center belong to the persistent installation. They
+    // call paid models only for a confirmed start or schedule. CF_AGENT_WORKER=0
+    // leaves them out, CF_AGENT_WORKER=1 adds them to the disposable demo.
+    if ((process.env.CF_AGENT_WORKER ?? (prefix === 'cfdev' ? '1' : '0')) === '1') {
       const { installationAgent } = await import('@crawlfoundry/worker/agent')
       resources.defer(await installationAgent(limitDb, agentKey(key)))
     }

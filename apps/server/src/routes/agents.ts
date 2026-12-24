@@ -20,9 +20,12 @@ import type { ProviderHub } from '@crawlfoundry/core/provider-settings'
 import {
   AgentModelsControl,
   AgentModelsView,
+  AgentModelTests,
+  StartModelTest,
   SetModelRules,
   SetModelSelection,
 } from '@crawlfoundry/contracts/agent-model-catalog'
+import type { modelTests } from '@crawlfoundry/core/agent-model-catalog-tests'
 import { Fault } from '@crawlfoundry/core'
 import {
   agentModelsControl,
@@ -75,7 +78,11 @@ export const KnowledgeTopic = z.strictObject({
 })
 const Part = z.coerce.number().int().min(1).max(KNOWLEDGE_MAX_PARTS)
 
-export function agentRoutes({ db, actor }: Services, hub: ProviderHub) {
+export function agentRoutes(
+  { db, actor }: Services,
+  hub: ProviderHub,
+  tests: Pick<ReturnType<typeof modelTests>, 'view' | 'request'>,
+) {
   async function session(req: Request, scoped = true) {
     if (new URL(req.url).search) throw new Fault('invalid_request')
     if (req.headers.has('authorization')) throw new Fault('forbidden')
@@ -187,6 +194,21 @@ export function agentRoutes({ db, actor }: Services, hub: ProviderHub) {
             AgentModelsControl,
             await setModelRules(db, await session(c.req.raw, false), hub, c.req.valid('json')),
             200,
+          ),
+      )
+      // New models of the public list and the test that lets agents use them.
+      .get('/operator/agent-models/tests', async (c) =>
+        respond(c, AgentModelTests, await tests.view(await session(c.req.raw, false)), 200),
+      )
+      .post(
+        '/operator/agent-models/tests',
+        validator('json', (raw) => input(StartModelTest, raw)),
+        async (c) =>
+          respond(
+            c,
+            AgentModelTests,
+            await tests.request(await session(c.req.raw, false), c.req.valid('json')),
+            202,
           ),
       )
       // Whether agents start on their own, when, and what stands in the way.

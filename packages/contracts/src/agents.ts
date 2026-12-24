@@ -486,6 +486,8 @@ export const AgentWork = z.strictObject({
   briefVersion: z.int().nonnegative(),
   steps: z.strictObject({ count: z.int().nonnegative(), handedBack: z.int().nonnegative() }),
   lane: Lane,
+  // A finished proposal waits for its approval. Otherwise the start is missing.
+  proposed: z.literal(true).optional(),
   plannedAt: at.optional(),
   deferredUntil: at.optional(),
 })

@@ -3,6 +3,7 @@ import { Button, DataTable, PageHeader, Panel, State } from '@crawlfoundry/ui'
 import type { ProviderKind, ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
 import { mailState, marketDown, providerState } from './admin-checks.ts'
 import { ConnectEntry, LinkState, SourceDialog, liveLink } from './admin-connect.tsx'
+import { AgentModelsPanel } from './admin-agent-models.tsx'
 import { MailDialog } from './admin-mail.tsx'
 import { MarketNotice } from './admin-market.tsx'
 import { Refresh, Row, StateText, Two } from './admin-parts.tsx'
@@ -219,6 +220,12 @@ export function AdminProviders({ admin }: { admin: Admin }) {
           </>
         )}
       </Panel>
+      {providers && (
+        <AgentModelsPanel
+          account={providers.items.find((item) => item.kind === 'openrouter')}
+          setUp={() => setOpen('openrouter')}
+        />
+      )}
       <Panel title={t('adConnections')}>
         {mail ? (
           <ul className="ad-rows">

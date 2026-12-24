@@ -18,7 +18,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 - Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
 - Organize saved keywords with lists, smart lists, tags and statuses, as a table, matrix or board. One import takes up to 10,000 keywords.
-- Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. [Measure rankings](docs/public/rankings.md).
+- Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
+- Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
 - Measure how a website ranks across a city and look at the result on a map. [Local rankings](docs/public/area-tracking.md).
 
 ### Domains, backlinks and AI visibility
@@ -39,6 +40,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Agents
 
+- Start an agent right from a card or from the agent list. You see the model and the maximum price first, and the card tells you when a result waits for you.
+- Agents use the current models of OpenRouter. The operator lets new models take a short test for a confirmed maximum, and those that pass replace older ones. [Models of the agents](docs/public/agent-key.md).
 - Set up a team of agents with a monthly cost limit. The text about your company fills itself from your last site audit, for at most 2 cents. In the Cloud you start it with a click, and your balance pays only for a usable text. The cost counts toward your spending and is part of the spending report. You can change it or add another page, a document or your own words. It counts as confirmed when you start the team.
 - The Action Center shows every task from the finding to the live change. You approve results before anything is published.
 - Connect GitHub to see changes before and after. One approval opens a pull request for you to merge or, if you allow it, also merges the change. Agents can also change JSON files below `content`. A task is completed only when the change was found on the website. An organization can work with several GitHub accounts. A customer shares a project through a link and needs no account here. The operator turns this on with one command. [Changes through GitHub](docs/public/repository-read.md).
@@ -93,7 +96,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 - Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
 - Ordne gespeicherte Keywords mit Listen, smarten Listen, Tags und Status, als Tabelle, Matrix oder Board. Ein Import fasst bis zu 10.000 Keywords.
-- Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. [Rankings messen](docs/public/de/rankings.md).
+- Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
+- Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).
 - Miss, wie eine Website in einer ganzen Stadt rankt, und sieh dir das Ergebnis auf einer Karte an. [Lokale Rankings](docs/public/de/area-tracking.md).
 
 ### Domains, Backlinks und KI-Sichtbarkeit
@@ -114,6 +118,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Agenten
 
+- Starte einen Agenten direkt auf der Karte oder in der Agentenliste. Du siehst vorher Modell und Höchstpreis, und die Karte sagt dir, wenn ein Ergebnis auf dich wartet.
+- Agenten nutzen die aktuellen Modelle von OpenRouter. Der Betreiber lässt neue Modelle für einen bestätigten Höchstbetrag kurz testen, und bestandene ersetzen ältere. [Modelle der Agenten](docs/public/de/agent-key.md).
 - Richte ein Team aus Agenten mit monatlichem Kostenrahmen ein. Der Text über deine Firma füllt sich aus deinem letzten Site Audit von allein, für höchstens 2 Cent. In der Cloud startest du ihn mit einem Klick, und dein Guthaben zahlt nur für einen brauchbaren Text. Die Kosten zählen zu deinen Ausgaben und stehen im Ausgabenbericht. Du kannst ihn ändern oder eine weitere Seite, eine Unterlage oder eigene Worte ergänzen. Mit dem Start des Teams gilt er als bestätigt.
 - Das Action Center zeigt jede Aufgabe vom Befund bis zur Änderung auf der Website. Du gibst Ergebnisse frei, bevor etwas veröffentlicht wird.
 - Verbinde GitHub, um Änderungen vorher und nachher zu sehen. Eine Freigabe öffnet einen Pull Request, den du selbst zusammenführst, oder führt die Änderung auch zusammen, wenn du das erlaubst. Agenten können auch JSON-Dateien unterhalb von `content` ändern. Erledigt ist eine Aufgabe erst, wenn die Änderung auf der Website gefunden wurde. Eine Organisation kann mit mehreren GitHub-Konten arbeiten. Ein Kunde gibt sein Projekt über einen Link frei und braucht hier kein Konto. Der Betreiber schaltet das mit einem Befehl ein. [Änderungen über GitHub](docs/public/de/repository-read.md).

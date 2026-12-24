@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { importKeywords, library, modifyKeywords } from '@crawlfoundry/core'
-import { Filter, ImportKeywords, KeywordChange, tagLimit } from '@crawlfoundry/contracts/keywords'
+import { addReading, importKeywords, keywordSpread, library, modifyKeywords } from '@crawlfoundry/core'
+import {
+  type BulkFilter,
+  Filter,
+  ImportKeywords,
+  KeywordChange,
+  KeywordId,
+  rangeSteps,
+  tagLimit,
+} from '@crawlfoundry/contracts/keywords'
 import { setup } from '../setup.ts'
 
 const market = {
@@ -230,4 +238,170 @@ await test('keyword database: status, tags, filters, pages, matrix, views and bu
     t.admin.query(`UPDATE data.keyword SET tags=ARRAY[' lead'] WHERE workspace_id=$1`, [a]),
     { code: '23514' },
   )
+})
+
+await test('keyword database: every figure of the table filters on the server', async () => {
+  await using t = await setup()
+  const { a, editor, reader, other } = t.fixture
+  const names = ['a', 'b', 'c', 'd'] as const
+  const { ids } = await importKeywords(t.app, editor, a, {
+    ...market,
+    source: 'manual',
+    list: null,
+    tracked: false,
+    maximumCents: 0,
+    entries: names.map((name, i) => ({
+      phrase: name,
+      topic: [null, 'Garten', 'Garten | Haus'][i] ?? null,
+    })),
+  })
+  const observedAt = Date.now() - 1000
+  const figures = [
+    { volume: 1000, difficulty: 10, competition: 20, cpc: 40, intent: 'commercial', before: 1250 },
+    { volume: 2000, difficulty: 45, competition: 60, cpc: 250, intent: 'informational', before: 1600 },
+    { volume: 3, difficulty: 80, competition: 90, cpc: 900, intent: null, before: 3 },
+  ] as const
+  // The fourth keyword stays without figures and without a ranking.
+  for (const [i, f] of figures.entries()) {
+    const id = KeywordId.parse(ids[i])
+    await addReading(t.app, editor, a, {
+      id,
+      reading: {
+        kind: 'metrics',
+        source: 'manual',
+        costCents: 0,
+        observedAt,
+        value: {
+          volume: f.volume,
+          difficulty: f.difficulty,
+          competition: f.competition,
+          cpc: { minor: f.cpc, currency: 'EUR' },
+          intent: f.intent,
+          trend: [
+            { month: '2026-10-01', volume: f.before },
+            { month: '2026-11-01', volume: f.volume },
+          ],
+        },
+      },
+    })
+    if (i < 2)
+      await addReading(t.app, editor, a, {
+        id,
+        reading: {
+          kind: 'serp',
+          source: 'manual',
+          costCents: 0,
+          observedAt,
+          value: {
+            depth: 20,
+            // Every place is listed, the own page stands on 4 and 12.
+            results: Array.from({ length: 20 }, (_, at) => ({
+              absolute: at + 1,
+              organic: at + 1,
+              url: `https://${at === 3 + i * 8 ? 'garten' : 'other-' + at}.example/` + i,
+              title: null,
+            })),
+          },
+        },
+      })
+  }
+  const found = async (filter: Partial<Filter>) =>
+    (await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, ...filter })).items
+      .map((row) => row.phrase)
+      .join('')
+  const all = await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false })
+  const row = all.items[0]
+  assert.ok(row)
+  await modifyKeywords(t.app, editor, a, {
+    targets: [{ id: row.id, version: row.version }],
+    change: { type: 'priority', priority: 'high' },
+  })
+
+  // Bounds are inclusive and a keyword without the value never matches.
+  assert.equal(await found({ positionMin: 4, positionMax: 11 }), 'a')
+  assert.equal(await found({ positionMax: 12 }), 'ab')
+  assert.equal(await found({ positionBand: 'unranked' }), 'cd')
+  assert.equal(await found({ cpcMin: 40, cpcMax: 250 }), 'ab')
+  assert.equal(await found({ cpcMin: 251 }), 'c')
+  assert.equal(await found({ competitionMin: 60 }), 'bc')
+  // 27.6 percent of the volume, rounded as the column shows it: 276, 552 and 1.
+  assert.equal(await found({ potentialMin: 276, potentialMax: 551 }), 'a')
+  assert.equal(await found({ potentialMin: 1, potentialMax: 1 }), 'c')
+  assert.equal(await found({ momentumMin: 1 }), 'b')
+  assert.equal(await found({ momentumMin: 0, momentumMax: 0 }), 'c')
+  assert.equal(await found({ momentumMin: -20, momentumMax: -1 }), 'a')
+
+  // Several values of one label widen, several labels narrow the selection.
+  assert.equal(await found({ intents: ['commercial', 'informational'] }), 'ab')
+  assert.equal(await found({ intents: ['unknown'] }), 'cd')
+  assert.equal(await found({ topics: ['Garten'] }), 'b')
+  assert.equal(await found({ topics: ['Garten | Haus', null] }), 'acd')
+  assert.equal(await found({ priorities: ['high'] }), 'a')
+  assert.equal(await found({ priorities: ['none'] }), 'bcd')
+  assert.equal(await found({ intents: ['commercial', 'informational'], topics: [null] }), 'a')
+
+  // The distribution counts each keyword once, those without the figure apart.
+  const bars = async (field: keyof typeof rangeSteps, filter: BulkFilter = {}) => {
+    const { counts, missing } = await keywordSpread(t.app, reader, a, { filter, field })
+    assert.equal(counts.length, rangeSteps[field].length)
+    return {
+      missing,
+      at: counts.flatMap((n, i) => (n ? [[rangeSteps[field][i], n]] : [])),
+    }
+  }
+  assert.deepEqual(await bars('position'), {
+    missing: 2,
+    at: [
+      [4, 1],
+      [11, 1],
+    ],
+  })
+  assert.deepEqual(await bars('volume'), {
+    missing: 1,
+    at: [
+      [0, 1],
+      [1000, 1],
+      [2000, 1],
+    ],
+  })
+  assert.deepEqual(await bars('cpc', { positionMax: 20 }), {
+    missing: 0,
+    at: [
+      [30, 1],
+      [250, 1],
+    ],
+  })
+  assert.deepEqual(await bars('momentum'), {
+    missing: 1,
+    at: [
+      [-20, 1],
+      [0, 1],
+      [21, 1],
+    ],
+  })
+  await assert.rejects(keywordSpread(t.app, other, a, { filter: {}, field: 'cpc' }), /not_found/)
+
+  const base = { page: 1, order: 'phrase', desc: false }
+  for (const refused of [
+    { positionMin: 0 },
+    { positionMin: 20, positionMax: 10 },
+    { cpcMin: 300, cpcMax: 200 },
+    { momentumMin: -101 },
+    { competitionMax: 101 },
+    { intents: [] },
+    { intents: ['commercial', 'commercial'] },
+    { topics: [null, null] },
+  ])
+    assert.equal(Filter.safeParse({ ...base, ...refused }).success, false, JSON.stringify(refused))
+
+  // A bulk change by filter touches the same keywords as the table shows, no others.
+  const bulk = await modifyKeywords(t.app, editor, a, {
+    kind: 'bulk',
+    input: {
+      selection: { kind: 'filter', filter: { cpcMin: 200, topics: ['Garten', 'Garten | Haus'] } },
+      change: { type: 'tag', tag: 'teuer' },
+    },
+  })
+  assert.equal(bulk.changed, 2)
+  assert.equal(await found({ tag: 'teuer' }), 'bc')
 })

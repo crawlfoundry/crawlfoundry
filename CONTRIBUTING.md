@@ -15,7 +15,7 @@ On Linux the browsers also need their system libraries.
 
 - Stop with Ctrl+C or `corepack pnpm dev:stop`.
 - After a schema change run `corepack pnpm dev:update` while stopped. It refuses outstanding jobs and copies the database inside the same cluster first. If it is interrupted, run it again.
-- `CF_AGENT_WORKER=1` also starts the agents of the Action Center. They call models through the account under **Admin area → Providers** and spend real money.
+- The agents of the Action Center run with it. They call models through the account under **Admin area → Providers** and spend real money, but only for a start or schedule somebody confirmed. `CF_AGENT_WORKER=0` leaves them out. The demo has them only with `CF_AGENT_WORKER=1`.
 
 Optional sources are private files in the same directory. Restart after a change.
 

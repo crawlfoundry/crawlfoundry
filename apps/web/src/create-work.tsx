@@ -14,6 +14,14 @@ export const sourceLabel = {
   market: 'acSourceMarket',
   spam: 'acSourceSpam',
 } as const satisfies Record<DataSource, Label>
+// What there is to do. The source stays the line below the title.
+export const dataTitle = {
+  ranking: 'acTitleRanking',
+  gap: 'acTitleGap',
+  link: 'acTitleLink',
+  market: 'acTitleRanking',
+  spam: 'acTitleSpam',
+} as const satisfies Record<DataSource, Label>
 export function dataDeadline(task: DataWorkPackage) {
   return Math.min(task.before.expiresAt, task.after?.expiresAt ?? Infinity)
 }

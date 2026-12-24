@@ -153,9 +153,39 @@ await test('a team is set up in three steps, survives a failure and starts withi
   await page.goto(site.origin + '/#/action?site=' + a + '&action=agenten')
   await main.locator('.ac-agents-table tbody tr').nth(4).waitFor()
   await screens('agents-tab')
+  await wideAgents(p)
   await narrowAgents(p)
   p.clean()
 })
+
+// The longest pace and the longest reason fit into their columns without a cut word.
+async function wideAgents({ page }: Awaited<ReturnType<typeof product>>) {
+  const table = page.getByRole('main').locator('.ac-agents-table')
+  const room = await table
+    .locator('td.col-pace select')
+    .first()
+    .evaluate((select: HTMLSelectElement) => {
+      const style = getComputedStyle(select)
+      const text = document.createElement('canvas').getContext('2d')!
+      text.font = style.font
+      const labels = [...select.options].map((option) => text.measureText(option.text).width)
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      return select.clientWidth - padding - Math.max(...labels)
+    })
+  assert.ok(room >= 0, `the longest pace lacks ${-room} px`)
+  const cut = await table
+    .locator('td.col-next')
+    .first()
+    .evaluate((cell) => {
+      const line = cell.querySelector('strong')!
+      const before = line.textContent
+      line.textContent = 'Pausiert · Budget aufgebraucht'
+      const result = [getComputedStyle(cell).overflowWrap, cell.scrollWidth - cell.clientWidth]
+      line.textContent = before
+      return result
+    })
+  assert.deepEqual(cut, ['normal', 0])
+}
 
 // On a phone the table names, pauses and removes an agent like on a wide screen.
 async function narrowAgents({ page, dialog }: Awaited<ReturnType<typeof product>>) {

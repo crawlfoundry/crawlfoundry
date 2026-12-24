@@ -84,9 +84,12 @@ export function RunsDialog({ r, measure, close }: { r: Rankings; measure: Measur
   const { t, locale, site, go } = usePage()
   const orders = measure.orders
   const [picked, pick] = useState<string>()
-  // The newest incomplete run opens first, it is why the dot shows.
+  // The running one opens first, else the newest incomplete one, it is why the dot shows.
   const shown =
-    orders.find((o) => o.id === picked) ?? orders.find((o) => toneOf(o) !== undefined) ?? orders[0]
+    orders.find((o) => o.id === picked) ??
+    orders.find(open) ??
+    orders.find((o) => toneOf(o) !== undefined) ??
+    orders[0]
   const n = (v: number) => v.toLocaleString(locale)
   const started = (o: KeywordOrder) =>
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(o.createdAt)
@@ -120,9 +123,11 @@ export function RunsDialog({ r, measure, close }: { r: Rankings; measure: Measur
         return (
           <span className="rk-run-result">
             <Badge tone={tone}>{t(label)}</Badge>
-            <span className="sub rk-num">
-              {n(o.delivered + o.cached)} / {n(o.requested)}
-            </span>
+            {(!open(o) || !!o.measured) && (
+              <span className="sub rk-num">
+                {n(open(o) ? (o.measured ?? 0) : o.delivered + o.cached)} / {n(o.requested)}
+              </span>
+            )}
           </span>
         )
       },
@@ -226,12 +231,17 @@ function RunKeywords({
   heading: string
   measure: Measure
 }) {
-  const { t, client } = usePage()
+  const { t, locale, client } = usePage()
   const list = useOrderKeywords(r, order.id)
   const items = (list.data?.items ?? []).toSorted((a, b) => rank[a.state] - rank[b.state])
   const failed = missing(order)
   const unmeasured = items.flatMap((i) => (i.state === 'delivered' ? [] : [i.id]))
   const reason = t(reasons[order.state] ?? 'rkRunReasonNoResult')
+  // An outage of the supplier delays a queued order by minutes or hours.
+  const next =
+    order.state === 'queued' && order.nextCheckAt && order.nextCheckAt > Date.now() + 60000
+      ? new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(order.nextCheckAt)
+      : undefined
   const columns: Column<Item>[] = [
     {
       id: 'phrase',
@@ -287,6 +297,11 @@ function RunKeywords({
           done={measure.refresh}
         />
       </header>
+      {open(order) && (
+        <p className="sub rk-run-note" role="status">
+          {next ? t('rkRunNext', { time: next }) : t('rkRunOpen')}
+        </p>
+      )}
       {list.isError ? (
         <LoadProblem query={list} />
       ) : !list.data ? (

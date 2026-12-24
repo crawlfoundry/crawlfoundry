@@ -6,6 +6,8 @@ Eine neue Installation läuft ohne Agentendienst. Die App liest den Modellschlü
 
 Der Eintrag für OpenRouter unter **Admin-Bereich** → **Anbieter** braucht einen Schlüssel, die erlaubten Modelle, ein Monatslimit und einen erfolgreichen Verbindungstest. Teste nach jeder Änderung erneut. Der Test belegt nicht, dass jedes Modell gerade erreichbar ist. Persönliche Abos gehören nicht hierher. Für eigene Modelle oder dein eigenes KI-Konto gibt es [den eigenen Computer oder Server](external-agent.md).
 
+Crawl Foundry liest täglich die öffentliche Modellliste von OpenRouter. Ein neues Modell steht deinen Agenten erst nach einem kurzen Test mit einer erfundenen Website zur Verfügung. Wähle dafür auf derselben Seite unter **Modelle der Agenten** den Knopf **Modelle testen**, prüfe Modelle und Höchstbetrag und bestätige. Der Test läuft einmal, OpenRouter rechnet ihn direkt ab, und alle Tests eines Monats kosten zusammen höchstens 1 EUR. Bestandene Modelle ersetzen ältere derselben Reihe. Bis zum ersten Test gelten die eingebauten Modelle.
+
 Sichere die Installation, pausiere Importe und Agenten und lass laufende Aufträge abschließen. Halte den API-Schlüssel bereit. Führe die Befehle auf dem Installationsrechner im passenden Quellverzeichnis aus.
 
 ```sh

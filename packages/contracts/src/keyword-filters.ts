@@ -255,6 +255,38 @@ export const ListRules = z.strictObject({
   conditions: z.array(ListCondition).min(1).max(20),
 })
 export type ListRules = z.infer<typeof ListRules>
+// Table columns with an optional lower and upper bound. The bounds are inclusive
+// and keywords without the value never match.
+export const rangeFields = [
+  'volume',
+  'difficulty',
+  'position',
+  'cpc',
+  'potential',
+  'momentum',
+  'competition',
+] as const
+export type RangeField = (typeof rangeFields)[number]
+const demandSteps = [
+  0, 10, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3000, 5000, 7000, 10000, 15000,
+  20000, 30000, 50000, 100000,
+]
+const percentSteps = Array.from({ length: 20 }, (_, i) => i * 5)
+// Lower edges of the bars in the distribution of a figure. The last bar is open.
+export const rangeSteps: Record<RangeField, readonly number[]> = {
+  volume: demandSteps,
+  difficulty: percentSteps,
+  position: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 21, 26, 31, 41, 51, 61, 71, 81, 91],
+  cpc: [0, 10, 20, 30, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000],
+  potential: demandSteps,
+  momentum: [-100, -50, -40, -30, -20, -15, -10, -5, 0, 1, 6, 11, 16, 21, 31, 41, 51, 100],
+  competition: percentSteps,
+}
+// Estimated clicks per month on position 1: this share of the volume, in percent.
+export const topClickRate = 27.6
+const distinct = (v: readonly unknown[]) => new Set(v).size === v.length
+const price = z.int().min(0).max(100000000)
+const change = z.int().min(-100).max(1000000)
 export const FilterFields = z.strictObject({
   // Only rank measurements are time-bound. The tracked list remains intact.
   since: time.optional(),
@@ -276,8 +308,22 @@ export const FilterFields = z.strictObject({
   listId: ListId.optional(),
   topic: Description.optional(),
   topicState: z.enum(['assigned', 'unassigned']).optional(),
+  // Null stands for keywords without a topic.
+  topics: z.array(Description.nullable()).min(1).max(50).refine(distinct).optional(),
   intent: z.union([Intent, z.literal('unknown')]).optional(),
+  intents: z
+    .array(z.union([Intent, z.literal('unknown')]))
+    .min(1)
+    .max(5)
+    .refine(distinct)
+    .optional(),
   priority: z.union([Priority, z.literal('none')]).optional(),
+  priorities: z
+    .array(z.union([Priority, z.literal('none')]))
+    .min(1)
+    .max(4)
+    .refine(distinct)
+    .optional(),
   positionBand: PositionBand.optional(),
   market: Market.shape.market.optional(),
   device: Device.optional(),
@@ -289,28 +335,38 @@ export const FilterFields = z.strictObject({
   volumeMax: count.optional(),
   difficultyMin: percent.optional(),
   difficultyMax: percent.optional(),
+  positionMin: rankDepth.optional(),
+  positionMax: rankDepth.optional(),
+  // Minor units (cents) of the currency of the price.
+  cpcMin: price.optional(),
+  cpcMax: price.optional(),
+  potentialMin: count.optional(),
+  potentialMax: count.optional(),
+  // Percent against the month before.
+  momentumMin: change.optional(),
+  momentumMax: change.optional(),
+  competitionMin: percent.optional(),
+  competitionMax: percent.optional(),
   order: Criterion,
   desc: z.boolean(),
   page: z.int().min(1).max(10000),
   // Absent keeps the compact page of other views (pageSize).
   size: PageSize.optional(),
 })
-const validFilter = (v: {
-  daily?: true | undefined
-  tracked?: boolean | undefined
-  rankDepth?: number | undefined
-  list?: string | undefined
-  listId?: ListId | undefined
-  topic?: string | undefined
-  topicState?: 'assigned' | 'unassigned' | undefined
-  volumeMin?: number | undefined
-  volumeMax?: number | undefined
-  difficultyMin?: number | undefined
-  difficultyMax?: number | undefined
-}) =>
+export type RangeBounds = { [K in `${RangeField}${'Min' | 'Max'}`]?: number | undefined }
+const validFilter = (
+  v: RangeBounds & {
+    daily?: true | undefined
+    tracked?: boolean | undefined
+    rankDepth?: number | undefined
+    list?: string | undefined
+    listId?: ListId | undefined
+    topic?: string | undefined
+    topicState?: 'assigned' | 'unassigned' | undefined
+  },
+) =>
   (!v.daily || v.tracked) &&
-  (v.volumeMin ?? 0) <= (v.volumeMax ?? Infinity) &&
-  (v.difficultyMin ?? 0) <= (v.difficultyMax ?? 100) &&
+  rangeFields.every((f) => (v[`${f}Min`] ?? -Infinity) <= (v[`${f}Max`] ?? Infinity)) &&
   (!v.rankDepth || v.daily) &&
   !(v.list && v.listId) &&
   !(v.topic && v.topicState === 'unassigned')
@@ -323,3 +379,14 @@ export const BulkFilter = FilterFields.omit({
   size: true,
 }).refine(validFilter)
 export type BulkFilter = z.infer<typeof BulkFilter>
+// How the keywords of a filter spread over one figure: one count per step.
+export const KeywordSpreadQuery = z.strictObject({ filter: BulkFilter, field: z.enum(rangeFields) })
+export type KeywordSpreadQuery = z.infer<typeof KeywordSpreadQuery>
+export const KeywordSpread = z.strictObject({
+  workspaceId: WorkspaceId,
+  field: z.enum(rangeFields),
+  counts: z.array(count).min(1).max(30),
+  // Keywords without this figure. No range ever matches them.
+  missing: count,
+})
+export type KeywordSpread = z.infer<typeof KeywordSpread>

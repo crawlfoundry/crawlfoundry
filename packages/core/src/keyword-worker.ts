@@ -5,6 +5,7 @@ import type { Transport } from './providers/provider-http.ts'
 import type { KeywordDataBatch, KeywordDataOutcome } from './providers/keyword-data.ts'
 import { decimal, units } from './amount.ts'
 import { Unbought } from './fault.ts'
+import { logEvent } from './log.ts'
 import { keywordAccount, recoverKeywords } from './providers/dataforseo-keywords.ts'
 import { unbilledFault } from './providers/dataforseo-protocol.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
@@ -111,6 +112,14 @@ const pollSlots = 5
 const pollRounds = 10
 const pollBudgetMs = 25000
 
+// The supplier aims to finish a ranking check within 45 minutes. When others of the
+// order arrived, a straggler gets an hour. An order without any result gets three,
+// because then the supplier's queue itself is late.
+function overdue(items: readonly KeywordDataOutcome[], age: number) {
+  const arrived = items.some((item) => ['complete', 'partial', 'empty'].includes(item.state))
+  return age >= (arrived ? 3600000 : 3 * 3600000)
+}
+
 async function poll(
   db: Database,
   job: KeywordDelivery,
@@ -128,6 +137,8 @@ async function poll(
   // available slots. A GET never adds a second copy of the purchase cost.
   if (!pending.length) return
   let changed = false
+  // Read in this check, but still without a usable result.
+  const open: number[] = []
   const perCheck = pollSlots * pollRounds
   const offset = ((claim.checks - 1) * perCheck) % pending.length
   const next = [...pending.slice(offset), ...pending.slice(0, offset)].slice(0, perCheck)
@@ -135,12 +146,26 @@ async function poll(
   const until = Date.now() + pollBudgetMs
   for (let at = 0; at < next.length && Date.now() < until && !signal.aborted; at += pollSlots)
     await Promise.all(next.slice(at, at + pollSlots).map(read))
+  // One missing result must not hold back all others of the order. Only an answer of
+  // the supplier ends a keyword, an own outage never does. Its ticket stays as proof.
+  if (open.length && overdue(reply.items, claim.now - (claim.sentAt ?? claim.now))) {
+    for (const i of open) {
+      const { id, ticket } = reply.items[i] ?? {}
+      if (id && ticket) reply.items[i] = { id, ticket, state: 'failed' }
+    }
+    logEvent('warn', 'keyword.overdue', { count: open.length })
+  }
   async function read({ i, ticket }: (typeof next)[number]) {
     const fetched = await request.poll(send, ticket, claim.domain)
     const result = fetched.items[0]
     // A provider can report a partial amount while pages are still queued.
     // Keep the accepted ticket as the ceiling until a final result arrives.
-    if (!result || result.state === 'pending' || fetched.costUsd === null) return
+    if (!result) return
+    if (result.state === 'pending' || fetched.costUsd === null) {
+      // Pending without a cost means that no answer came at all.
+      if (result.state !== 'pending' || fetched.costUsd !== null) open.push(i)
+      return
+    }
     // Zero is also the cost of a free GET and an equal amount echoes the POST.
     // A lower amount is the settled cost of the pages actually crawled
     // (DataForSEO refunds unused pages of a deep search): it becomes the

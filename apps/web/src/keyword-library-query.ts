@@ -1,4 +1,4 @@
-import type { Filter } from '@crawlfoundry/contracts/keywords'
+import type { BulkFilter, Filter, RangeField } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
@@ -15,5 +15,18 @@ export function useLibrary(filter: Filter, enabled = true) {
       return data
     },
     enabled,
+  )
+}
+// How the matches of a filter spread over one figure.
+export function useSpread(filter: BulkFilter, field: RangeField | undefined) {
+  const { client, site } = usePage()
+  return useSiteQuery(
+    ['keyword-spread', { part: 'spread-' + (field ?? ''), field, ...filter }],
+    async (signal) => {
+      const data = await client.keywordSpread({ filter, field: field ?? 'volume' }, signal)
+      if (data.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+      return data
+    },
+    field !== undefined,
   )
 }

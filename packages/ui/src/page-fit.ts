@@ -30,7 +30,7 @@ export function usePageFit({ enabled = true, min = 5, max = 100, stretched = fal
         const card = node.getBoundingClientRect()
         const inner = body.getBoundingClientRect().height
         const row = inner / shown
-        const chrome = (stretched ? natural(node) : card.height) - inner
+        const chrome = (stretched ? natural(node, wrap) : card.height) - inner
         const top = card.top + window.scrollY
         const page = document.documentElement
         // Space the page keeps below the card, such as its bottom padding.
@@ -62,8 +62,9 @@ export function usePageFit({ enabled = true, min = 5, max = 100, stretched = fal
   return { ref, rows: enabled ? rows : undefined }
 }
 
-// Height of a card's content without the free space of a stretched card.
-function natural(node: HTMLElement) {
+// Height of a card's content without the free space of a stretched card, which
+// may also sit inside the table's own box below its last row.
+function natural(node: HTMLElement, wrap: HTMLElement | null) {
   const style = getComputedStyle(node)
   const frame = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'] as const
   let height = frame.reduce((sum, key) => sum + (parseFloat(style[key]) || 0), 0)
@@ -71,7 +72,8 @@ function natural(node: HTMLElement) {
     if (!(child instanceof HTMLElement)) continue
     const own = getComputedStyle(child)
     if (own.position === 'absolute' || own.position === 'fixed') continue
-    height += child.offsetHeight
+    const table = child === wrap ? child.querySelector('table') : null
+    height += table ? table.offsetHeight + child.offsetHeight - child.clientHeight : child.offsetHeight
   }
   return height
 }

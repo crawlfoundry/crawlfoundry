@@ -189,6 +189,8 @@ import {
   DeleteTagResult,
   KeywordScatter,
   type KeywordScatterQuery,
+  KeywordSpread,
+  type KeywordSpreadQuery,
   KeywordTags,
   KeywordStages,
   type SaveStagesInput,
@@ -695,6 +697,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(terms['list-preview'].$post({ param, json }, { init: { signal } }), ListPreview),
     keywordScatter: (json: KeywordScatterQuery, signal: AbortSignal) =>
       read(terms.scatter.$post({ param, json }, { init: { signal } }), KeywordScatter),
+    keywordSpread: (json: KeywordSpreadQuery, signal: AbortSignal) =>
+      read(terms.spread.$post({ param, json }, { init: { signal } }), KeywordSpread),
     keywordSerpMoves: (id: KeywordId, signal: AbortSignal) =>
       read(terms['serp-moves'].$post({ param, json: { id } }, { init: { signal } }), SerpMoves),
     keyword: (id: KeywordId, signal: AbortSignal) =>

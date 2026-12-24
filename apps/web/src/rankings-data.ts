@@ -104,10 +104,13 @@ export const sizeAddress = (next: { pageSize: number; auto?: boolean }) =>
 export function readMany(value: string | undefined): (string | null)[] {
   return [...new Set((value ?? '').split('|'))]
     .filter((v) => v !== '')
-    .map((v) => (v === '~' ? null : v))
+    .map((v) => (v === '~' ? null : v.replace(/%(?:25|7C)/g, (code) => decodeURIComponent(code))))
 }
 export function manyAddress(values: (string | null)[]) {
-  return values.length ? values.map((v) => v ?? '~').join('|') : undefined
+  // A "|" inside a name would split it in two.
+  return values.length
+    ? values.map((v) => v?.replace(/[%|]/g, (sign) => encodeURIComponent(sign)) ?? '~').join('|')
+    : undefined
 }
 const clamp = (v: number | undefined, low: number, high: number) =>
   v === undefined || !Number.isFinite(v) ? undefined : Math.min(high, Math.max(low, Math.round(v)))

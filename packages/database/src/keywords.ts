@@ -26,6 +26,7 @@ export {
   bulkSelect,
   matrix,
   scatter,
+  spread,
   serpMoves,
 } from './keyword-library.ts'
 export * from './keyword-lists.ts'

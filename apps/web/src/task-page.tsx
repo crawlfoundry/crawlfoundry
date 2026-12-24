@@ -17,9 +17,9 @@ import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { canApply } from './work-assignment.tsx'
 import { useWorkPackage } from './agent-plans-package.ts'
 import { nextStep } from './agent-plans.ts'
-import { deadline, requesterOf } from './action-data.ts'
+import { deadline, requesterOf, startable, withAgentWork } from './action-data.ts'
 import { useExpired } from './evidence.tsx'
-import { useAgents, useTaskDetail } from './action-api.ts'
+import { useAgents, useTaskBoard, useTaskDetail } from './action-api.ts'
 import {
   agentName,
   chosenLabel,
@@ -273,7 +273,7 @@ function stage(task: ActionPackage, info: Info): { at: number; note?: Label } {
   if (task.state === 'still_present' || task.state === 'worse') return { at: 2, note: 'still_present' }
   if (task.decision === 'applied') return { at: 3 }
   if ('assignment' in task && task.assignment?.approvedAt) return { at: 2, note: 'acYourTurn' }
-  return { at: 1, note: 'acYourTurn' }
+  return { at: 1, note: 'acWaitingStart' }
 }
 
 function Status({
@@ -468,6 +468,8 @@ export function TaskPage() {
   const change = usePublications().data?.get(target.data ?? '')
   const [reviewing, review] = useState(false)
   const task = query.data
+  const board = useTaskBoard().data
+  const start = !!task && site.canStart && withAgentWork([task], board).every(startable)
   const info: Info = detail.isError ? null : detail.data?.detail
   const open =
     !!task && site.canStart && !['expired', 'declined', 'fixed', 'improved'].includes(task.state)
@@ -510,14 +512,30 @@ export function TaskPage() {
               {t(change.canApprove ? 'acReviewChange' : 'acViewChange')}
             </Button>
           ) : (
-            open &&
-            managesSite(data, site) &&
-            info?.lane === 'review' &&
-            (info.worker || info.proposal?.state === 'ready') && (
-              <Button variant="primary" icon="check" onClick={() => show('approve')}>
-                {t('acApproveNow')}
-              </Button>
-            )
+            <>
+              {start && (
+                // A search task has its main action below, next to who implements it.
+                <Button
+                  variant={task?.kind === 'search' ? 'plain' : 'primary'}
+                  icon="play"
+                  onClick={() => show('start')}
+                >
+                  {t('acStartAgent')}
+                </Button>
+              )}
+              {open &&
+                managesSite(data, site) &&
+                info?.lane === 'review' &&
+                (info.worker || info.proposal?.state === 'ready') && (
+                  <Button
+                    variant={start ? 'plain' : 'primary'}
+                    icon="check"
+                    onClick={() => show('approve')}
+                  >
+                    {t('acApproveNow')}
+                  </Button>
+                )}
+            </>
           )
         }
       />

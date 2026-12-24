@@ -2,19 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } fro
 import {
   Button,
   EmptyState,
-  Field,
   GhostTable,
   PageHeader,
   Pager,
   Segments,
   Select,
-  TableFilters,
   usePageFit,
-  type FilterValues,
   type HeaderTabs,
 } from '@crawlfoundry/ui'
 import {
-  Intent as IntentSchema,
   type Filter,
   type KeywordId,
   type KeywordList,
@@ -43,7 +39,8 @@ import { MatrixView } from './keyword-library-matrix.tsx'
 import { ColumnsDialog } from './keyword-library-columns.tsx'
 import { KeywordBoard } from './keyword-library-board.tsx'
 import { ListRail } from './keyword-library-rail.tsx'
-import { KeywordTable, intentKey } from './keyword-library-table.tsx'
+import { LibraryFilters } from './keyword-library-filters.tsx'
+import { KeywordTable } from './keyword-library-table.tsx'
 import {
   OpportunityMatrix,
   quadrantRange,
@@ -58,7 +55,6 @@ import {
   fromView,
   libraryKeys,
   pageSizes,
-  readRange,
   readState,
   selection as toSelection,
   sortSearch,
@@ -450,18 +446,6 @@ function Contents({ base }: { base: Library }) {
   function renderLayout() {
     // Lists, tags and stages without a single keyword have nothing to narrow.
     if (base.total === 0 && !lists.length && !tags.length && !filtered && !filter.list) return empty
-    const volume = readRange(search.kbVolume)
-    const difficulty = readRange(search.kbDifficulty)
-    const values: FilterValues = {
-      ...(search.kbIntent && { intent: { kind: 'choice', values: [search.kbIntent] } }),
-      ...(search.kbTopic && { topic: { kind: 'choice', values: [search.kbTopic] } }),
-      ...(search.kbVolume && {
-        volume: { kind: 'range', from: volume.min ?? null, to: volume.max ?? null },
-      }),
-      ...(search.kbDifficulty && {
-        difficulty: { kind: 'range', from: difficulty.min ?? null, to: difficulty.max ?? null },
-      }),
-    }
     return (
       <div className="kl-layout" ref={fill}>
         <ListRail
@@ -508,79 +492,12 @@ function Contents({ base }: { base: Library }) {
           ref={mode === 'table' ? fit.ref : undefined}
         >
           {base.total > 0 && (mode === 'table' || mode === 'matrix') ? (
-            <TableFilters
-              compact
-              lead={
-                <span className="kl-search">
-                  <Field
-                    type="search"
-                    label={t('klSearch')}
-                    placeholder={t('klSearchPlaceholder')}
-                    value={filterText}
-                    change={(text) => {
-                      setFilterText(text)
-                      if (filter.page > 1) navigate({ page: undefined })
-                    }}
-                  />
-                </span>
-              }
-              quick={[
-                { id: 'all', label: t('klQuickAll') },
-                {
-                  id: 'missing',
-                  label: t('klQuickMissing'),
-                  count: search.kbData ? undefined : withoutData,
-                },
-              ]}
-              quickValue={search.kbData ? 'missing' : 'all'}
-              quickChange={(id) =>
-                navigate({ kbData: id === 'missing' ? 'missing' : undefined, page: undefined })
-              }
-              fields={[
-                {
-                  id: 'intent',
-                  label: t('klIntent'),
-                  kind: 'choice',
-                  options: [
-                    ...IntentSchema.options.map((i) => ({
-                      value: i,
-                      label: t(intentKey[i]),
-                      ...(data?.intents && { count: data.intents[i] }),
-                    })),
-                    {
-                      value: 'unknown',
-                      label: t('klIntentUnknown'),
-                      ...(data?.intents && { count: data.intents.unknown }),
-                    },
-                  ],
-                },
-                { id: 'volume', label: t('klVolume'), kind: 'range', min: 0 },
-                { id: 'difficulty', label: t('kwDifficulty'), kind: 'range', min: 0, max: 100 },
-                {
-                  id: 'topic',
-                  label: t('klTopic'),
-                  kind: 'choice',
-                  options: [
-                    { value: '~', label: t('klNoTopic') },
-                    ...(base.topics ?? []).map((topic) => ({ value: topic, label: topic })),
-                  ],
-                },
-              ]}
-              values={values}
-              change={(next) => {
-                const intent = next.intent?.kind === 'choice' ? next.intent.values.at(-1) : undefined
-                const topic = next.topic?.kind === 'choice' ? next.topic.values.at(-1) : undefined
-                const range = (v: FilterValues[string] | undefined) =>
-                  v?.kind === 'range' ? writeRange(v.from, v.to) : undefined
-                navigate({
-                  kbIntent: intent === 'unknown' ? 'unknown' : IntentSchema.safeParse(intent).data,
-                  kbTopic: topic,
-                  kbVolume: range(next.volume),
-                  kbDifficulty: range(next.difficulty),
-                  page: undefined,
-                })
-              }}
+            <LibraryFilters
+              base={base}
+              data={data}
               total={filtered ? total : undefined}
+              missing={withoutData}
+              navigate={navigate}
               end={
                 <>
                   <Select
@@ -600,28 +517,6 @@ function Contents({ base }: { base: Library }) {
                   )}
                 </>
               }
-              text={{
-                label: t('klToolbar'),
-                quick: t('klQuick'),
-                filter: t('klFilterButton'),
-                apply: t('klApply'),
-                reset: t('kwReset'),
-                removeAll: t('klRemoveAll'),
-                remove: (tag) => t('klRemoveTag', { tag }),
-                matches: (count) => t('klMatches', { count }),
-                contains: t('klContains'),
-                excludes: t('klExcludes'),
-                from: t('klFrom'),
-                to: t('klTo'),
-                views: t('klViews'),
-                viewName: t('klViewName'),
-                saveView: t('klSaveView'),
-                deleteView: (name) => t('klDeleteView', { name }),
-                noViews: t('klNoViews'),
-                close: t('close'),
-                cancel: t('cancel'),
-                format: n,
-              }}
             />
           ) : null}
           {(mode === 'matrix' || mode === 'topics') && base.total > 0 && (

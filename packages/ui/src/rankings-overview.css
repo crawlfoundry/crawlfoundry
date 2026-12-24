@@ -675,6 +675,13 @@ dialog:has(.rk-runs) {
   min-width: 0;
   min-height: 0;
 }
+.rk-run-keywords:has(> .rk-run-note) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.rk-run-note {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
 .rk-run-keywords > header {
   display: flex;
   align-items: center;

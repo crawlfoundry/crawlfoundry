@@ -1,7 +1,7 @@
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import { pacificDay, type Window } from '@crawlfoundry/contracts/analytics'
 import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
-import type { AgentWork, Requester } from '@crawlfoundry/contracts/agents'
+import type { Agent, AgentWork, Requester } from '@crawlfoundry/contracts/agents'
 import type { RepositoryPublications } from '@crawlfoundry/contracts/repository'
 
 export const lanes = ['review', 'planned', 'working', 'live', 'done'] as const
@@ -45,6 +45,36 @@ function lane({ task, run }: Item): Lane {
   if (run && run.status !== 'completed') return 'review'
   if (!task || task.state === 'fixed') return 'done'
   return task.state === 'waiting' ? 'planned' : 'review'
+}
+
+// An agent can start as long as nobody decided the task, nothing runs and no
+// finished result waits. The server checks the same again.
+export function startable(task: ActionPackage | DataWorkPackage) {
+  const work = task.agentWork
+  return (
+    task.state === 'open' &&
+    !work?.proposed &&
+    (!work || work.lane === 'review' || work.lane === 'planned')
+  )
+}
+
+// The task an agent would take next, oldest first. A task without an agent goes
+// to the strategist of the website, else to the one of the organization.
+export function nextTask<T extends ActionPackage | DataWorkPackage>(
+  tasks: readonly T[],
+  team: readonly Pick<Agent, 'agentId' | 'type' | 'state' | 'workspaceId'>[],
+  site: string,
+  agentId: string,
+) {
+  const leads = team.filter((agent) => agent.type === 'strategist' && agent.state !== 'removed')
+  const lead =
+    leads.find((agent) => agent.workspaceId === site) ??
+    leads.find((agent) => agent.workspaceId === null)
+  return tasks
+    .filter(
+      (task) => startable(task) && (task.agentWork?.assignment?.agent ?? lead?.agentId) === agentId,
+    )
+    .sort((a, b) => a.createdAt - b.createdAt)[0]
 }
 
 export function dataLane(task: DataWorkPackage): Lane {

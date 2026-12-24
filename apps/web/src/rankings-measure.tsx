@@ -183,7 +183,7 @@ export function useMeasure(r: Rankings) {
   const running = tracking.filter((o) => busyStates.includes(o.state))
   const progress = running.length
     ? {
-        done: running.reduce((n, o) => n + o.delivered + o.cached, 0),
+        done: running.reduce((n, o) => n + (o.measured ?? o.cached), 0),
         total: running.reduce((n, o) => n + o.requested, 0),
       }
     : undefined
@@ -406,6 +406,7 @@ export function useMeasure(r: Rankings) {
     enabled,
     allowed: site.canStart && enabled && orders.data?.canOrder !== false,
     known: !!orders.data,
+    // Checked keywords of the measurements under way, their positions follow at the end.
     progress,
     missing: partial ? missing : 0,
     orders: tracking,

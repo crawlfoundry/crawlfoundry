@@ -689,13 +689,29 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
     await theme(page, false)
   }
 
-  // Measuring: line at the head and the counter in the button.
+  // Measuring: the button of the head opens the running measurement, which says when
+  // positions appear. It counts the checked keywords once the first one is done.
   ranks.fake.total = 1240
-  terms.fake.orders = [terms.order(randomUUID(), 50, 'running', 20)]
+  terms.fake.orders = [
+    terms.order(randomUUID(), 50, 'waiting'),
+    terms.order(randomUUID(), 50, 'partial', 40),
+  ]
   await page.goto(base)
-  await main.getByRole('progressbar', { name: /Messung läuft · 20 von 50/ }).waitFor()
-  await main.getByRole('button', { name: /Messung läuft · 20 von 50/ }).waitFor()
+  const measuring = main.getByRole('button', { name: 'Messung läuft · 50 Keywords' })
+  await measuring.waitFor()
   await shot(page, 'state-running-light', false)
+  await measuring.click()
+  await dialog.getByText(/^Google-Ergebnisse werden abgerufen/).waitFor()
+  // Exact texts, because "40 / 50" of the finished run contains "0 / 50".
+  await dialog.getByText('40 / 50', { exact: true }).waitFor()
+  assert.equal(await dialog.getByText('0 / 50', { exact: true }).count(), 0)
+  await shot(page, 'state-running-dialog-light', false)
+  await page.keyboard.press('Escape')
+  terms.fake.orders = [{ ...terms.order(randomUUID(), 50, 'waiting'), measured: 20 }]
+  await page.goto(base)
+  const counted = main.getByRole('button', { name: 'Messung läuft · 20 von 50 Keywords geprüft' })
+  await counted.getByText('20 / 50').waitFor()
+  await shot(page, 'state-running-count-light', false)
 
   // A run still waiting for the supplier can be stopped in its measurement, nothing is charged.
   const waiting = { ...terms.order(randomUUID(), 50, 'queued'), canCancel: true }

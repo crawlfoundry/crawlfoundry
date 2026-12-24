@@ -77,6 +77,24 @@ async function fitsWindow(page: Page, width: number, height: number) {
   assert.ok(Math.abs(box.rail - box.card) < 2, 'rail and card end together ' + JSON.stringify(box))
   assert.ok(box.figures <= box.rail + 1, 'rail figures inside the rail ' + JSON.stringify(box))
   if (rows > 5) assert.ok(height - box.card < 72, 'card reaches the window edge ' + JSON.stringify(box))
+  // One line closes the table, and a sideways scrollbar lies directly on the foot.
+  const foot = await page.evaluate(() => {
+    const bar = document.querySelector('.kl-foot')
+    const pager = bar?.querySelector('.pager')
+    if (!bar || !pager) return
+    return {
+      gap:
+        bar.getBoundingClientRect().top -
+        (document.querySelector('.kt')?.getBoundingClientRect().bottom ?? 0),
+      lines:
+        parseFloat(getComputedStyle(bar).borderTopWidth) +
+        parseFloat(getComputedStyle(pager).borderTopWidth),
+    }
+  })
+  assert.ok(
+    foot && Math.abs(foot.gap) < 1.5 && foot.lines === 1,
+    'foot of the table ' + JSON.stringify(foot),
+  )
   return rows
 }
 
@@ -280,6 +298,54 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await dialog.getByRole('button', { name: 'Ansicht speichern' }).click()
   await main.getByRole('columnheader', { name: /CPC/ }).waitFor()
   assert.match(page.url(), /saved=Mit/)
+
+  // The status opens the list of the product and changes the stage in place.
+  const stage = rows.nth(1).getByRole('combobox')
+  assert.equal(await stage.evaluate((node) => getComputedStyle(node).appearance), 'base-select')
+  await stage.selectOption({ label: 'Backlog' })
+  await rail.getByRole('button', { name: /Backlog\s*1/ }).waitFor()
+  await stage.selectOption({ label: 'In Arbeit' })
+  await rail.getByRole('button', { name: /In Arbeit\s*12/ }).waitFor()
+
+  // Every figure filters in its own pane, and the button counts the matches before they apply.
+  const filter = main.locator('.table-filter-end').getByRole('button', { name: /Filter/ })
+  const condition = (name: string) => dialog.getByRole('tab', { name: new RegExp('^' + name) })
+  await filter.click()
+  assert.equal(await condition('Position').getAttribute('aria-selected'), 'true')
+  await dialog.getByRole('button', { name: 'Top 3' }).click()
+  await dialog.getByRole('button', { name: '1 Keyword anzeigen' }).waitFor()
+  await condition('Volumen').click()
+  // The bars follow the other conditions: only the ranked keyword is left.
+  await dialog.locator('.filter-bars span[title="15.000–19.999: 1 Keyword"]').waitFor()
+  await shoot(page, '05-filter', [1480, 375], true)
+  await dialog.getByRole('button', { name: '1 Keyword anzeigen' }).click()
+  await main.locator('.table-tag').getByText('Position 1–3').waitFor()
+  // The label shows at once, the filtered rows follow with the next answer.
+  await rows.nth(1).waitFor({ state: 'detached' })
+  assert.equal(await rows.count(), 1)
+  await filter.click()
+  await dialog.getByRole('button', { name: 'Filter zurücksetzen' }).click()
+  await condition('CPC').click()
+  await dialog.getByRole('spinbutton', { name: 'von' }).fill('0.5')
+  await dialog.getByRole('spinbutton', { name: 'bis' }).fill('1.5')
+  await condition('Potenzial').click()
+  // The lower handle steps along the bars: 0, 10, 20 … up to 1,000.
+  const handle = dialog.getByRole('slider', { name: 'Potenzial von' })
+  await handle.focus()
+  for (let step = 0; step < 12; step++) await handle.press('ArrowRight')
+  assert.equal(await dialog.getByRole('spinbutton', { name: 'von' }).inputValue(), '1000')
+  const preset = dialog.getByRole('button', { name: 'ab 1.000', exact: true })
+  assert.equal(await preset.getAttribute('aria-pressed'), 'true')
+  // The preset itself removes and sets the same range.
+  await preset.click()
+  assert.equal(await dialog.getByRole('spinbutton', { name: 'von' }).inputValue(), '')
+  await preset.click()
+  assert.equal(await dialog.getByRole('spinbutton', { name: 'von' }).inputValue(), '1000')
+  // CPC 0.40, 0.69, 0.98, 1.27 … and 27.6 percent of 12,110, 8,120 and 5,430 searches.
+  await dialog.getByRole('button', { name: '3 Keywords anzeigen' }).click()
+  await main.locator('.table-tag').getByText('CPC 0,5–1,5 €').waitFor()
+  await main.getByRole('button', { name: 'Alle Filter entfernen' }).click()
+  await main.locator('.table-tag').first().waitFor({ state: 'detached' })
 
   // Smart list dialog with live preview.
   await rail.getByRole('button', { name: 'Smart-Liste erstellen' }).click()

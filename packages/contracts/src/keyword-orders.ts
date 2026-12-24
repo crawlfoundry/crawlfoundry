@@ -118,6 +118,8 @@ export const KeywordOrder = z.strictObject({
   requested: z.int().min(1).max(100),
   cached: z.int().min(0).max(100),
   delivered: z.int().min(0).max(100),
+  // While the order runs: keywords whose check has ended. Their results follow at its end.
+  measured: z.int().min(0).max(100).optional(),
   maximumCents: Cents,
   chargedCents: Cents.nullable(),
   externalUsd: decimal.nullish(),

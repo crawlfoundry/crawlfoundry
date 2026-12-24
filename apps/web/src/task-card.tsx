@@ -7,11 +7,11 @@ import { errorLabel, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useExpired } from './evidence.tsx'
-import { finding, requesterOf } from './action-data.ts'
+import { finding, requesterOf, startable } from './action-data.ts'
 import { liveState, MakerLine } from './action-live.tsx'
 import type { Publication } from './repository-api.ts'
 import { initials, requesterName, when } from './agents-labels.ts'
-import { dataDeadline, dataReading, sourceLabel } from './create-work.tsx'
+import { dataDeadline, dataReading, dataTitle } from './create-work.tsx'
 import { TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
 import type { Label, Translate } from './messages.ts'
 
@@ -24,6 +24,11 @@ export function taskTitle(t: Translate, task: Work) {
   const named = describe(t, task)
   return task.state === 'expired' ? { ...named, detail: null } : named
 }
+// Title and subject in one line, for a place without the card.
+export function taskLine(t: Translate, task: Work) {
+  const { title, detail } = taskTitle(t, task)
+  return detail ? title + ' · ' + detail : title
+}
 function describe(t: Translate, task: Work) {
   if (task.kind === 'data') {
     const value = task.before.state === 'retained' ? task.before.snapshot : null
@@ -35,7 +40,7 @@ function describe(t: Translate, task: Work) {
           : value
             ? value.keyword
             : null
-    return { title: t(sourceLabel[task.source]), detail: subject }
+    return { title: t(dataTitle[task.source]), detail: subject }
   }
   if (task.kind === 'search') {
     const value = task.before.state === 'retained' ? task.before.snapshot : null
@@ -67,7 +72,7 @@ export function cardState(
   if (work?.lane === 'working') return { label: t('acWorkingNow'), tone: 'info', icon: 'activity' }
   if (work?.lane === 'review') {
     const approved = 'assignment' in task && task.assignment?.approvedAt
-    return approved
+    return work.proposed || approved
       ? { label: t('acApproveResultShort'), tone: 'warn', icon: 'check' }
       : { label: t('acApproveStartShort'), tone: 'warn', icon: 'play' }
   }
@@ -78,7 +83,9 @@ export function cardState(
     case 'open':
       if ('assignment' in task && task.assignment && !task.assignment.approvedAt)
         return { label: t('acApproveStartShort'), tone: 'warn', icon: 'play' }
-      return { label: t('acYourTurn'), tone: 'warn', icon: 'edit' }
+      return 'assignment' in task && task.assignment
+        ? { label: t('acYourTurn'), tone: 'warn', icon: 'user' }
+        : { label: t('acWaitingStart'), tone: 'warn', icon: 'clock' }
     case 'waiting':
       return { label: t('acWaitingCrawl'), tone: 'quiet', icon: 'clock' }
     case 'fixed':
@@ -150,35 +157,80 @@ function Menu({ label, items }: { label: string; items: Item[] }) {
 function Card({
   label,
   detail,
+  reading,
   by,
   state,
   open,
   menu,
+  action,
 }: {
   label: string
   detail: string | null
+  reading?: string | null | undefined
   by: ReactNode
   state: ReactNode
   open?: (() => void) | undefined
   menu?: ReactNode
+  action?: ReactNode
 }) {
+  const text = (
+    <>
+      <strong>{label}</strong>
+      {detail && <bdi className="url-path">{detail}</bdi>}
+      {reading && <span className="sub">{reading}</span>}
+    </>
+  )
   return (
     <article className="panel ac-card task-card">
       {open ? (
         <Button variant="row" className="ac-open" onClick={open}>
-          <strong>{label}</strong>
-          {detail && <bdi className="url-path">{detail}</bdi>}
+          {text}
         </Button>
       ) : (
-        <span className="ac-open">
-          <strong>{label}</strong>
-          {detail && <bdi className="url-path">{detail}</bdi>}
-        </span>
+        <span className="ac-open">{text}</span>
       )}
       {menu}
       {by}
       {state}
+      {action}
     </article>
+  )
+}
+
+// The next step of a card, in plain sight: start the agent or review its result.
+function NextStep({
+  task,
+  title,
+  show,
+}: {
+  task: Work
+  title: string
+  show: (dialog: TaskDialog) => void
+}) {
+  const { t, data, site } = usePage()
+  if (!site.canStart) return null
+  if (startable(task))
+    return (
+      <Button
+        className="ac-next"
+        icon="play"
+        aria-label={t('acStartAgentOf', { task: title })}
+        onClick={() => show('start')}
+      >
+        {t('acStartAgent')}
+      </Button>
+    )
+  if (task.kind !== 'data' || !task.agentWork?.proposed || !managesSite(data, site)) return null
+  return (
+    <Button
+      className="ac-next"
+      variant="primary"
+      icon="check"
+      aria-label={t('acReviewResultOf', { task: title })}
+      onClick={() => show('approve')}
+    >
+      {t('acReviewResult')}
+    </Button>
   )
 }
 
@@ -218,9 +270,6 @@ export function TaskCard({
   }
   const items: Item[] = [
     ...(goes ? [{ label: 'acOpenTask', icon: 'list', act: page } as const] : []),
-    ...(active && !goes
-      ? [{ label: 'acStartNow', icon: 'play', act: () => show('start') } as const]
-      : []),
     ...(active
       ? [{ label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') } as const]
       : []),
@@ -235,13 +284,14 @@ export function TaskCard({
         state={<StateLine state={goes ? liveState(t, live.change) : cardState(t, locale, task, run)} />}
         open={goes ? live.review : page}
         menu={<Menu label={title} items={items} />}
+        action={!goes && <NextStep task={task} title={title} show={show} />}
       />
       <TaskDialogs open={dialog} task={task} title={title} close={() => show(undefined)} />
     </>
   )
 }
 
-// Stored data work has no page of its own. Its card carries the actions in its menu.
+// Stored data work has no page of its own. Its card carries every action.
 export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live) {
   const { t, locale, data, site, client } = usePage()
   const [dialog, show] = useState<TaskDialog>()
@@ -263,7 +313,11 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
     : goes
       ? [{ label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') }, ...removal]
       : shown.state === 'open'
-        ? [{ label: 'manual', icon: 'check', act: () => change('applied') }, ...removal]
+        ? [
+            { label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') },
+            { label: 'manual', icon: 'check', act: () => change('applied') },
+            ...removal,
+          ]
         : shown.state === 'improved'
           ? []
           : [{ label: 'recheck', icon: 'audit', act: () => change('measure') }]
@@ -271,7 +325,8 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
     <>
       <Card
         label={(goes && live.change?.summary) || title}
-        detail={[detail, reading].filter(Boolean).join(' · ') || null}
+        detail={detail}
+        reading={reading}
         by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
         open={goes ? live.review : undefined}
         state={
@@ -289,6 +344,7 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
           )
         }
         menu={<Menu label={title} items={items} />}
+        action={!goes && <NextStep task={shown} title={title} show={show} />}
       />
       <TaskDialogs open={dialog} task={task} title={title} close={() => show(undefined)} />
     </>

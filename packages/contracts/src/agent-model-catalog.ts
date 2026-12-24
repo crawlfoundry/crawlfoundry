@@ -224,5 +224,55 @@ export const AgentModelsControl = z.strictObject({
 })
 export type AgentModelsControl = z.infer<typeof AgentModelsControl>
 
+// New models wait for a short test with an invented website. The operator starts
+// it for a confirmed maximum and pays the supplier directly.
+export const modelTestMonthCents = 100
+const testCents = z.int().positive().max(modelTestMonthCents)
+export const ModelTestResult = z.enum(['passed', 'open', 'limit', ...ProbeFailure.options])
+export type ModelTestResult = z.infer<typeof ModelTestResult>
+export const AgentModelTest = z.strictObject({
+  id: z.uuid(),
+  // interrupted: the process ended. The whole maximum counts as spent.
+  state: z.enum(['requested', 'running', 'done', 'interrupted']),
+  requestedAt: at,
+  finishedAt: at.nullable(),
+  maximumCents: testCents,
+  chargedCents: z.int().nonnegative().max(modelTestMonthCents).nullable(),
+  outcomes: z.array(z.strictObject({ name: z.string().max(100), result: ModelTestResult })).max(100),
+})
+export type AgentModelTest = z.infer<typeof AgentModelTest>
+export const AgentModelTests = z.strictObject({
+  // key_missing: no OpenRouter account. unavailable: its public list did not answer.
+  state: z.enum(['ready', 'key_missing', 'unavailable']),
+  offered: z.int().nonnegative(),
+  // What the next test covers, cheapest first. The rest waits for the next month.
+  waiting: z
+    .array(
+      z.strictObject({
+        release: ModelName,
+        name: z.string().min(1).max(100),
+        maker: z.string().min(1).max(60),
+        storage: ModelStorage,
+        maximumCents: testCents,
+      }),
+    )
+    .max(100),
+  later: z.int().nonnegative(),
+  maximumCents: z.int().nonnegative().max(modelTestMonthCents),
+  monthUsedCents: z.int().nonnegative(),
+  last: AgentModelTest.nullable(),
+})
+export type AgentModelTests = z.infer<typeof AgentModelTests>
+export const StartModelTest = z.strictObject({
+  id: z.uuid(),
+  releases: z
+    .array(ModelName)
+    .min(1)
+    .max(100)
+    .refine((names) => new Set(names).size === names.length),
+  maximumCents: testCents,
+})
+export type StartModelTest = z.infer<typeof StartModelTest>
+
 export const ModelPriceProof = z.strictObject({ price: AgentModelPrice, hash })
 export type ModelPriceProof = z.infer<typeof ModelPriceProof>

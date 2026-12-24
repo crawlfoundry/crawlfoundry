@@ -31,7 +31,15 @@ export const rankingsMessages = {
     '{count, plural, one {# nachmessen} other {# nachmessen}}',
     '{count, plural, one {Remeasure #} other {Remeasure #}}',
   ],
-  rkRunning: ['Messung läuft · {done} von {total}', 'Measuring · {done} of {total}'],
+  rkRunning: [
+    'Messung läuft · {count, plural, one {ein Keyword} other {# Keywords}}',
+    'Measuring · {count, plural, one {one keyword} other {# keywords}}',
+  ],
+  rkRunningDone: [
+    'Messung läuft · {done} von {total} Keywords geprüft',
+    'Measuring · {done} of {total} keywords checked',
+  ],
+  rkRunningShort: ['Messung läuft', 'Measuring'],
   rkSetup: ['Marktdaten einrichten', 'Set up market data'],
   rkNoMarketText: [
     '{count, plural, one {Ein Keyword ist vorgemerkt.} other {# Keywords sind vorgemerkt.}} Positionen, Verlauf und Suchvolumen erscheinen nach der ersten Messung.',
@@ -341,6 +349,14 @@ export const rankingsMessages = {
   rkDepthPlain: ['Top {depth}', 'Top {depth}'],
   // Tabs and table views
   rkRunKeywords: ['Keywords der Messung vom {date}', 'Keywords of the measurement from {date}'],
+  rkRunOpen: [
+    'Google-Ergebnisse werden abgerufen, meist in wenigen Minuten. Alle Positionen erscheinen zusammen. Fehlen nach einer Stunde noch einzelne, endet die Messung ohne sie. Du kannst die Seite verlassen.',
+    'Google results are being fetched, usually within minutes. All positions appear together. If some are still missing after an hour, the measurement ends without them. You can leave this page.',
+  ],
+  rkRunNext: [
+    'Der Abruf hat noch nicht begonnen. Nächster Versuch um {time}.',
+    'Fetching has not started yet. Next try at {time}.',
+  ],
   rkRunItemMissing: ['fehlt', 'missing'],
   rkRunItemPending: ['läuft', 'running'],
   rkRunNoKeywords: ['Keine Keywords in dieser Messung', 'No keywords in this measurement'],

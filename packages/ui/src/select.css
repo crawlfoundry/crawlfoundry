@@ -1,0 +1,76 @@
+/* Every select opens a list in the look of the product. Browsers without the
+   customizable select keep their own list, value and keyboard stay native. */
+@supports (appearance: base-select) {
+  select,
+  .select select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  /* A long value ends inside its field. Otherwise it lies over what stands next
+     to it, which counts for the invisible select over a face too. */
+  select,
+  .select select {
+    align-items: center;
+    overflow: clip;
+    overflow-clip-margin: content-box;
+    white-space: nowrap;
+  }
+  .select select:open {
+    border-color: var(--teal);
+  }
+  select::picker(select) {
+    min-width: max(anchor-size(self-inline), 9rem);
+    max-width: min(24rem, calc(100vw - 16px));
+    max-height: min(22rem, calc(100vh - 32px));
+    margin-block: 4px;
+    padding: 5px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: 0 8px 28px #0003;
+    font-size: 0.93rem;
+    scrollbar-width: thin;
+  }
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: var(--fg);
+    font-weight: 480;
+    white-space: normal;
+    cursor: pointer;
+  }
+  select option:is(:hover, :focus-visible) {
+    outline: none;
+    background: var(--hover);
+  }
+  select option:checked {
+    font-weight: 600;
+  }
+  select option:disabled {
+    color: var(--sub);
+    cursor: default;
+  }
+  /* The tick stands at the end, so all names share one edge. */
+  select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--teal);
+  }
+  select option[class*='look-']::before {
+    content: '';
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--look-hue);
+  }
+}

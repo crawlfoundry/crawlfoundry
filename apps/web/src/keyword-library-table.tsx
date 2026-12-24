@@ -18,6 +18,7 @@ import {
   rankChange,
   originLabel,
 } from './keyword-library-data.ts'
+import { intentTone } from './keyword-library-filters.tsx'
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import type { Translate } from './messages.ts'
@@ -79,12 +80,6 @@ const numeric = new Set<LibraryColumn>([
   'potential',
   'position',
 ])
-const intentTone = {
-  informational: 'blue',
-  navigational: 'slate',
-  commercial: 'purple',
-  transactional: 'teal',
-} as const
 
 const dash = <span className="kt-nil">–</span>
 export function Delta({ value }: { value: number | null }) {
@@ -273,16 +268,21 @@ export function KeywordTable({
     status: (row) => {
       const stage = row.status ?? 'backlog'
       return editable ? (
-        <span className={'kt-stage look-' + stages.tone(stage)}>
-          <i />
-          <Select
-            label={t('klStageOf', { phrase: row.phrase })}
-            value={stage}
-            disabled={busy}
-            options={stages.options}
-            change={(next) => setStage(row, next)}
-          />
-        </span>
+        <Select
+          className={'kt-stage look-' + stages.tone(stage)}
+          face={
+            <>
+              <i />
+              {stages.label(stage)}
+              <Icon name="expand" />
+            </>
+          }
+          label={t('klStageOf', { phrase: row.phrase })}
+          value={stage}
+          disabled={busy}
+          options={stages.options}
+          change={(next) => setStage(row, next)}
+        />
       ) : (
         <span className={'kt-stage look-' + stages.tone(stage)}>
           <i />

@@ -1,0 +1,98 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { BulkFilter, Filter, SavedViewState } from '@crawlfoundry/contracts/keywords'
+import {
+  cleared,
+  filterKeys,
+  fromView,
+  readRange,
+  readState,
+  selection,
+  toView,
+  writeRange,
+} from '../../apps/web/src/keyword-library-state.ts'
+import { manyAddress, readMany } from '../../apps/web/src/rankings-data.ts'
+
+const address = {
+  kbIntent: 'commercial,unknown',
+  kbPriority: 'high,none',
+  kbTopic: manyAddress([null, 'Garten | Haus', '100 % Wolle']),
+  kbPosition: '4-10',
+  kbVolume: '100-',
+  kbDifficulty: '-49',
+  kbCpc: '50-250',
+  kbPotential: '100-',
+  kbMomentum: '-20--1',
+  kbCompetition: '0-33',
+}
+await test('ranges in the address keep open ends and signs', () => {
+  assert.deepEqual(readRange('10-20'), { min: 10, max: 20 })
+  assert.deepEqual(readRange('10-'), { min: 10, max: undefined })
+  assert.deepEqual(readRange('-20'), { min: undefined, max: 20 })
+  assert.deepEqual(readRange('-20--5'), { min: -20, max: -5 })
+  assert.deepEqual(readRange('--1'), { min: undefined, max: -1 })
+  assert.deepEqual(readRange('20-10'), { min: 10, max: 20 })
+  assert.deepEqual(readRange('none'), { min: undefined, max: undefined })
+  for (const [min, max] of [
+    [-20, -5],
+    [null, -1],
+    [0, 0],
+    [5, null],
+  ] as const)
+    assert.deepEqual(readRange(writeRange(min, max)), { min: min ?? undefined, max: max ?? undefined })
+  assert.equal(writeRange(null, undefined), undefined)
+})
+await test('names with a separator stay one name', () => {
+  const names = [null, 'Garten | Haus', '100 % Wolle', '50%7C']
+  assert.deepEqual(readMany(manyAddress(names)), names)
+  assert.equal(manyAddress([]), undefined)
+})
+await test('the address becomes a filter the server accepts', () => {
+  const { filter } = readState(address, '', 10)
+  assert.equal(Filter.safeParse(filter).success, true)
+  assert.equal(BulkFilter.safeParse(selection(filter)).success, true)
+  assert.deepEqual(selection(filter), {
+    intents: ['commercial', 'unknown'],
+    priorities: ['high', 'none'],
+    topics: [null, 'Garten | Haus', '100 % Wolle'],
+    positionMin: 4,
+    positionMax: 10,
+    volumeMin: 100,
+    difficultyMax: 49,
+    cpcMin: 50,
+    cpcMax: 250,
+    potentialMin: 100,
+    momentumMin: -20,
+    momentumMax: -1,
+    competitionMin: 0,
+    competitionMax: 33,
+  })
+  // Typed by hand: values outside the limits are pulled in instead of refused.
+  const odd = readState({ kbPosition: '0-900', kbCompetition: '-400', kbIntent: 'nonsense' }, '', 10)
+  assert.equal(Filter.safeParse(odd.filter).success, true)
+  assert.deepEqual(selection(odd.filter), { positionMin: 1, positionMax: 100, competitionMax: 100 })
+  assert.equal(readState({ kbPosition: 'none' }, '', 10).filter.positionBand, 'unranked')
+})
+await test('a saved view brings every filter back, older views too', () => {
+  for (const search of [address, { kbPosition: 'none' }]) {
+    const view = SavedViewState.parse(toView(readState(search, '', 10), ''))
+    const again = fromView('Chancen', view)
+    const kept = Object.fromEntries(filterKeys.map((key) => [key, again[key]]))
+    assert.deepEqual(kept, { ...cleared(filterKeys), ...search })
+  }
+  const old = SavedViewState.parse({
+    order: 'volume',
+    desc: true,
+    columns: 'standard',
+    mode: 'table',
+    intent: 'commercial',
+    topicState: 'unassigned',
+    priority: 'low',
+    volumeMin: 100,
+  })
+  const search = fromView('Alt', old)
+  assert.equal(search.kbIntent, 'commercial')
+  assert.equal(search.kbTopic, '~')
+  assert.equal(search.kbPriority, 'low')
+  assert.equal(search.kbVolume, '100-')
+})

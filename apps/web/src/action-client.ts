@@ -170,7 +170,7 @@ export function actionClient(
       required(
         read(send(task(packageId) + '/start', { method: 'POST', body: { quote: true } }), StartQuote),
       ),
-    start: (packageId: PackageId, maximumCents: number, key: string, offer?: StartQuote['direct']) =>
+    start: (packageId: PackageId, key: string, { maximumCents, direct, connect }: StartQuote) =>
       done(
         read(
           send(task(packageId) + '/start', {
@@ -178,7 +178,8 @@ export function actionClient(
             body: {
               maximumCents,
               key,
-              ...(offer && { direct: { proof: offer.proof, expiresAt: offer.expiresAt } }),
+              ...(direct && { direct: { proof: direct.proof, expiresAt: direct.expiresAt } }),
+              ...(connect && { connect: { proof: connect.proof, expiresAt: connect.expiresAt } }),
             },
             key,
           }),

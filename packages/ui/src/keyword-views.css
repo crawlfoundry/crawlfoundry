@@ -746,22 +746,6 @@ dialog:has(.ktg) {
   padding: 0;
   min-height: 0;
 }
-.kt-stage .select,
-.kt-stage .select select {
-  border: 0;
-  background: none;
-  min-height: 0;
-}
-.kt-stage .select {
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-}
-.kt-stage .select select {
-  height: auto;
-  box-shadow: none;
-  font-size: inherit;
-}
 .btn.kl-orders {
   position: relative;
 }

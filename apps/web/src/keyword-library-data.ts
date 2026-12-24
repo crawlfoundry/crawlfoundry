@@ -1,11 +1,12 @@
-import type {
-  Filter,
-  Intent,
-  KeywordRow,
-  Library,
-  Origin,
-  Position,
-  Statistics,
+import {
+  topClickRate,
+  type Filter,
+  type Intent,
+  type KeywordRow,
+  type Library,
+  type Origin,
+  type Position,
+  type Statistics,
 } from '@crawlfoundry/contracts/keywords'
 import type { Locale } from './messages.ts'
 
@@ -48,7 +49,7 @@ export type Entry = {
 export type Summary = Pick<Library, 'total' | 'summary' | 'withSerp' | 'topTen' | 'lists'>
 export const libraryDefaults: Filter = { page: 1, order: 'volume', desc: true }
 export const rankingDefaults: Filter = { page: 1, tracked: true, order: 'position', desc: false }
-export const clickRates = [27.6, 15.8, 11, 8.4, 6.3, 4.9, 3.9, 3.3, 2.7, 2.4] as const
+export const clickRates = [topClickRate, 15.8, 11, 8.4, 6.3, 4.9, 3.9, 3.3, 2.7, 2.4] as const
 export function expectedClicks(volume: number | null | undefined, target: number) {
   const rate = clickRates[target - 1]
   return volume == null || rate == null ? null : (volume * rate) / 100

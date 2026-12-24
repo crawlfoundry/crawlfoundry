@@ -176,6 +176,7 @@ export function taskBoard(db: Database, actor: Principal, site: WorkspaceId) {
             plannedAt,
             publication: changes.get(t.packageId) ?? null,
           }),
+          ...(t.proposal === 'ready' && { proposed: true as const }),
           ...(plannedAt === null ? {} : { plannedAt }),
           ...(t.deferredUntil === null ? {} : { deferredUntil: t.deferredUntil }),
         }

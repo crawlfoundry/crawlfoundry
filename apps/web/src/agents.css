@@ -89,28 +89,33 @@ dialog .ac-rows {
 .ac-cell-name {
   display: none;
 }
-/* Agents tab: the rights need the room, the small columns do not. */
-.ac-agents-table td.col-rights {
+.ac-next-start .btn {
+  justify-self: start;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+/* Agents tab: these texts wrap between words, never inside one. */
+.ac-agents-table td:is(.col-rights, .col-next) {
   overflow-wrap: normal;
 }
 @container action (width >= 800px) {
   .ac-agents-table th.col-agent {
-    width: 21%;
+    width: 18%;
   }
   .ac-agents-table th.col-model {
-    width: 14%;
+    width: 13%;
   }
   .ac-agents-table th.col-rights {
-    width: 22%;
+    width: 18%;
   }
   .ac-agents-table th.col-pace {
-    width: 13%;
+    width: 16%;
   }
   .ac-agents-table th.col-budget {
     width: 12%;
   }
   .ac-agents-table th.col-actions {
-    width: 9%;
+    width: 7%;
   }
 }
 

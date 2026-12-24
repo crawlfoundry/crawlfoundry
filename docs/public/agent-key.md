@@ -6,6 +6,8 @@ A new installation runs without the agent service. The app reads the model key w
 
 Under **Admin area** → **Providers** the OpenRouter entry needs a key, the permitted models, a monthly limit and a successful connection test. Test again after every change. The test does not prove that each model is available at the moment. Personal subscriptions do not belong here. For your own models or your own AI account use [your own computer or server](external-agent.md).
 
+Crawl Foundry reads the public model list of OpenRouter every day. A new model reaches your agents only after a short test with an invented website. Under **Models of the agents** on the same page choose **Test models**, check the models and the maximum amount and confirm. The test runs once, OpenRouter bills it directly, and all tests of a month cost at most 1 EUR. Models that pass replace older ones of the same series. Until the first test the built-in models apply.
+
 Back up the installation, pause imports and agents and let running jobs finish. Keep the API key at hand. Run the commands on the installation host from the matching source.
 
 ```sh

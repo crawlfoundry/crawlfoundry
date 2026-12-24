@@ -13,6 +13,12 @@ A schedule can also cover all tracked keywords, the starred ones or a tag, limit
 
 A schedule uses the rights and the budget of the person who created it. **Run now** starts an extra run and does not move the next date. If the installation was off, the schedule shows the gap and continues with the next date. Missed dates are not made up. Every schedule of a website is listed under **Planned**.
 
+## While a measurement runs
+
+A measurement usually takes a few minutes. The button **Measuring** counts the checked keywords and opens the details. All positions appear together at the end, and you can leave the page meanwhile.
+
+If some keywords are still missing after an hour, the measurement ends without them. If nothing has arrived at all, it ends after three hours. You can then measure the missing keywords again after confirming a new price. If the provider or your own connection cannot be reached, the measurement keeps trying for up to 24 hours.
+
 ## Alerts
 
 Switch on **Threshold reached** in the schedule and choose lost positions or lost visibility. Each run is compared with the previous run with the same settings, so the first run reports nothing. If a keyword drops out of the measured depth, the loss counts up to its end. Visibility is not compared for incomplete runs.

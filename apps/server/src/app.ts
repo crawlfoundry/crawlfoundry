@@ -47,6 +47,7 @@ import { githubGrantRoutes } from './github-grant.ts'
 import { githubConnectRoutes } from './github-connect-routes.ts'
 import type { GithubRuntime } from './github-runtime.ts'
 import { githubDriver } from './github-driver.ts'
+import { modelService, type ModelOptions } from './model-driver.ts'
 import { repositoryRoutes } from './routes/repository.ts'
 import { repositoryReadRoutes } from './routes/repository-read.ts'
 import { taskRoutes } from './routes/tasks.ts'
@@ -123,6 +124,9 @@ export type ServerOptions = {
   }
   providers?: ProviderOptions
   connectionKey?: Buffer
+  // The way to the public model list of OpenRouter. Without it nothing is asked
+  // and nothing is tested. `chat` replaces the paid calls, for tests only.
+  models?: ModelOptions
   // The operator's address for problem reports. Without it reporting is off.
   supportAddress?: string
   events?: { interval?: number; listen?: boolean }
@@ -466,7 +470,8 @@ export async function createApp(options: ServerOptions) {
   app.route('/', domainCheckRoutes(services, hub.checkAccount))
   app.route('/', domainProfileRoutes(services, hub.supplier))
   // Same channel as keyword discovery, for the installation account.
-  app.route('/', agentRoutes(services, hub))
+  const models = modelService(db, hub, options.models)
+  app.route('/', agentRoutes(services, hub, models.tests))
   // The text about the company fills itself: once per website and audit, for at most
   // automaticBriefCents and only with a tested account and an own allowance.
   const briefs = companyBriefs(db, { hub, send, automatic: true })
@@ -655,6 +660,7 @@ export async function createApp(options: ServerOptions) {
         updates.close(),
         protocol.close(),
         driver.close(),
+        models.close(),
         running,
         auditSlot,
         settling,

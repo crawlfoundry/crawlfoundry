@@ -1,25 +1,15 @@
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import { Button, EmptyState, GhostKanban } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { useComputer } from './agent-computer.tsx'
-import { useAgents, useReadiness } from './action-api.ts'
+import { useAgents } from './action-api.ts'
 import { useReadFailure } from './action-failure.tsx'
 import { useSetupDraft } from './agents-draft.ts'
-import { blockText, placeBlock } from './agents-place.tsx'
+import { blockText, useBlock } from './agents-place.tsx'
 import { SearchHint } from './agents-setup-parts.tsx'
 import { useSetupKey } from './agents-setup.tsx'
 import { useCompany } from './company-profile-api.ts'
 import { CompanyHint } from './company-profile.tsx'
 import { useLocked } from './empty-state-owner.tsx'
-
-// Why this team cannot start, if the server says so.
-function useBlock() {
-  const view = useAgents().data?.view
-  const readiness = useReadiness(!!view)
-  const own = useComputer(view?.environment.kind === 'own_computer')
-  const block = view && placeBlock(view, view.environment.kind, readiness.data?.readiness, own)
-  return { block, checking: readiness.isLoading }
-}
 
 // At most one hint above the plan. The company profile comes first, because the
 // team plans nothing before. Without a site audit there is nothing to read yet.

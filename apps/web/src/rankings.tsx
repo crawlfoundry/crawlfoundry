@@ -89,7 +89,6 @@ export function Rankings() {
   // Tabs and controls only once the summary says there are keywords: a head that
   // guessed them would fold its title away and then lose them again.
   const tools = summary.isError || (ready && !empty)
-  const progress = measure.progress
   const output = useRankingExport(r, {
     query,
     filtered,
@@ -136,18 +135,27 @@ export function Rankings() {
           {t('rkSetup')}
         </Button>
       )
-    if (progress)
+    if (measure.progress) {
+      const { done, total } = measure.progress
+      const label = done ? t('rkRunningDone', { done, total }) : t('rkRunning', { count: total })
       return (
         <Button
           icon="loading"
-          disabled
-          aria-label={t('rkRunning', { done: progress.done, total: progress.total })}
+          className="rk-price-button"
+          aria-haspopup="dialog"
+          aria-label={label}
+          title={label}
+          onClick={() => setRuns(true)}
         >
-          <span className="rk-num">
-            {progress.done.toLocaleString(locale)} / {progress.total.toLocaleString(locale)}
-          </span>
+          <span className="rk-head-label">{t('rkRunningShort')}</span>
+          {done > 0 && (
+            <b>
+              {done.toLocaleString(locale)} / {total.toLocaleString(locale)}
+            </b>
+          )}
         </Button>
       )
+    }
     if (measure.missing > 0)
       return (
         <Button
@@ -246,22 +254,6 @@ export function Rankings() {
                 </Button>
               )}
             </>
-          )
-        }
-        status={
-          progress && (
-            <div
-              className="rk-progress"
-              role="progressbar"
-              aria-label={t('rkRunning', { done: progress.done, total: progress.total })}
-              aria-valuemin={0}
-              aria-valuemax={progress.total}
-              aria-valuenow={progress.done}
-            >
-              <svg viewBox="0 0 100 2" preserveAspectRatio="none" aria-hidden="true">
-                <rect width={(100 * progress.done) / Math.max(1, progress.total)} height={2} />
-              </svg>
-            </div>
           )
         }
       />

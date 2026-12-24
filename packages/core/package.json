@@ -16,6 +16,7 @@
     "./agent-model-catalog-source": "./src/agent-model-catalog-source.ts",
     "./agent-model-catalog-probe": "./src/agent-model-catalog-probe.ts",
     "./agent-model-catalog-service": "./src/agent-model-catalog-service.ts",
+    "./agent-model-catalog-tests": "./src/agent-model-catalog-tests.ts",
     "./cloud-metrics": "./src/cloud-metrics.ts",
     "./wallet-purchase": "./src/wallet-purchase.ts",
     "./connect-relay": "./src/connect-relay/index.ts",

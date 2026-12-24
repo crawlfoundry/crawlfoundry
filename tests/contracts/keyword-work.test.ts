@@ -168,6 +168,60 @@ await test('the queue submits rankings once, then a different worker polls recei
   assert.equal((await offer(current, { kind: 'tracking', depth: 10, fresh: true })).maximumCents, 4)
 })
 
+await test('a result that never arrives ends after an hour and no longer holds back the others', async () => {
+  await using t = await orderFixture()
+  const { db, add, offer, order, rates, user } = t
+  const targets = await add(['Dahlien', 'Astern', 'Nelken'])
+  const supplier = rankings()
+  let stuck = ''
+  let mode: 'queued' | 'offline' = 'queued'
+  const source = {
+    rates,
+    simulate: async (request: Parameters<typeof supplier.simulate>[0]) => {
+      if (request.method === 'GET' && mode === 'offline') throw new Error('Simulated connection loss')
+      const raw = await supplier.simulate(request)
+      if (request.method !== 'GET') return raw
+      const answer = JSON.parse(raw) as {
+        tasks_error: number
+        tasks: { id: string; status_code: number; result_count: number; result: unknown }[]
+      }
+      const task = answer.tasks[0]
+      assert.ok(task)
+      stuck ||= task.id
+      if (task.id !== stuck) return raw
+      Object.assign(task, { status_code: 40602, result_count: 0, result: null })
+      answer.tasks_error = 1
+      return JSON.stringify(answer)
+    },
+  }
+  const q = await offer(targets, { kind: 'tracking', depth: 10, fresh: true })
+  assert.equal((await order(q)).status, 202)
+  const worker = await t.worker()
+  assert.equal(await processKeywordOrder(worker, message(q), source), 'waiting')
+  const check = async (age: number) => {
+    await db.query('UPDATE jobs.keyword_order SET next_check_at=1,sent_at=$2 WHERE id=$1', [
+      q.id,
+      Date.now() - age,
+    ])
+    return processKeywordOrder(worker, message(q), source)
+  }
+  const current = async () =>
+    KeywordOrders.parse(await ok(await user.call('keywords/orders'))).orders.find((o) => o.id === q.id)
+  assert.equal((await current())?.measured, 0)
+  assert.equal(await check(30 * 60000), 'waiting')
+  // Two of three are checked. Their positions wait for the end, the count does not.
+  assert.partialDeepStrictEqual(await current(), { state: 'waiting', measured: 2, delivered: 0 })
+  // Without an answer nothing proves that the result is missing.
+  mode = 'offline'
+  assert.equal(await check(61 * 60000), 'waiting')
+  mode = 'queued'
+  assert.equal(await check(61 * 60000), 'partial')
+  const done = await current()
+  assert.partialDeepStrictEqual(done, { state: 'partial', delivered: 2, chargedCents: 4 })
+  assert.equal(done?.measured, undefined)
+  assert.equal(supplier.calls.filter((method) => method === 'POST').length, 1)
+})
+
 await test('an interrupted dispatch is reconciled without a second POST, even with no worker for a day', async () => {
   await using t = await orderFixture()
   const { site, db, add, offer, order, rates, user } = t

@@ -13,6 +13,12 @@ Ein Zeitplan kann auch alle beobachteten Keywords, die mit Stern oder ein Schlag
 
 Ein Zeitplan nutzt die Rechte und das Budget der Person, die ihn angelegt hat. **Jetzt ausführen** startet einen zusätzlichen Lauf und verschiebt den nächsten Termin nicht. War die Installation aus, zeigt der Zeitplan die Lücke und macht mit dem nächsten Termin weiter. Verpasste Termine werden nicht nachgeholt. Alle Zeitpläne einer Website stehen unter **Geplant**.
 
+## Während eine Messung läuft
+
+Eine Messung dauert meist einige Minuten. Der Knopf **Messung läuft** zählt die geprüften Keywords und öffnet die Einzelheiten. Alle Positionen erscheinen am Ende gemeinsam, du kannst die Seite so lange verlassen.
+
+Fehlen nach einer Stunde noch einzelne Keywords, endet die Messung ohne sie. Ist gar nichts angekommen, endet sie nach drei Stunden. Die fehlenden Keywords kannst du danach mit neuer Preisbestätigung nachmessen. Ist der Anbieter oder die eigene Verbindung nicht erreichbar, versucht es die Messung bis zu 24 Stunden lang weiter.
+
 ## Alarme
 
 Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze oder verlorene Sichtbarkeit. Jeder Lauf wird mit dem vorigen Lauf mit denselben Einstellungen verglichen, der erste meldet deshalb nichts. Fällt ein Keyword aus der gemessenen Tiefe, zählt der Verlust bis zu deren Ende. Bei unvollständigen Läufen wird die Sichtbarkeit nicht verglichen.

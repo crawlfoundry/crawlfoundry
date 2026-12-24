@@ -10,29 +10,6 @@ import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import type { Translate } from './messages.ts'
 
-export function toBulkFilter(q: BulkFilter): BulkFilter {
-  const out: BulkFilter = {}
-  if (q.since !== undefined) out.since = q.since
-  if (q.daily !== undefined) out.daily = q.daily
-  if (q.rankDepth !== undefined) out.rankDepth = q.rankDepth
-  if (q.focus !== undefined) out.focus = q.focus
-  if (q.url !== undefined) out.url = q.url
-  if (q.text !== undefined) out.text = q.text
-  if (q.origin !== undefined) out.origin = q.origin
-  if (q.list !== undefined) out.list = q.list
-  if (q.listId !== undefined) out.listId = q.listId
-  if (q.topic !== undefined) out.topic = q.topic
-  if (q.topicState !== undefined) out.topicState = q.topicState
-  if (q.intent !== undefined) out.intent = q.intent
-  if (q.priority !== undefined) out.priority = q.priority
-  if (q.positionBand !== undefined) out.positionBand = q.positionBand
-  if (q.market !== undefined) out.market = q.market
-  if (q.device !== undefined) out.device = q.device
-  if (q.language !== undefined) out.language = q.language
-  if (q.tracked !== undefined) out.tracked = q.tracked
-  return out
-}
-
 export function useKeywordMatrix(query: KeywordMatrixQuery, enabled = true) {
   const { client, site } = usePage()
   return useSiteQuery(
@@ -89,7 +66,7 @@ export function MatrixView({
   empty: React.ReactNode
 }) {
   const { t, locale } = usePage()
-  const query = useKeywordMatrix({ filter: toBulkFilter(filter), axis })
+  const query = useKeywordMatrix({ filter, axis })
 
   function renderMatrix(matrix: KeywordMatrix) {
     if (matrix.rows.length === 0) return <>{empty}</>

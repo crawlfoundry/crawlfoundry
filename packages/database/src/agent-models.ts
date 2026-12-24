@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AgentModelCatalog,
+  AgentModelTest,
   ModelPriceProof,
   ModelProbe,
   ModelRules,
@@ -56,6 +57,44 @@ export function setRules(tx: Tx, rules: SetModelRules) {
     tx,
     Changed,
     sql`app.set_agent_model_rules(${list(rules.blocked)},${rules.maximumRunCents}::integer,${rules.allowStorage}::boolean,${rules.revision}::integer)`,
+  )
+}
+
+// Tests of new models (agent_model_tests.sql) ---------------------------------
+
+const Ordered = z.array(
+  z.strictObject({ release: ModelName, name: z.string(), cents: z.int().positive() }),
+)
+const Tests = z.strictObject({
+  monthUsedCents: z.int().nonnegative(),
+  last: AgentModelTest.nullable(),
+})
+export function tests(tx: Tx) {
+  return value(tx, Tests, sql`app.agent_model_tests()`)
+}
+export function requestTest(tx: Tx, id: string, maximumCents: number, models: z.infer<typeof Ordered>) {
+  return value(
+    tx,
+    Changed,
+    sql`app.request_agent_model_test(${id}::uuid,${maximumCents}::integer,${JSON.stringify(models)}::jsonb)`,
+  )
+}
+const Taken = z.strictObject({ id: z.uuid(), maximumCents: z.int().positive(), models: Ordered })
+// At most one process gets an order, and only once.
+export function takeTest(tx: Tx) {
+  return value(tx, Taken.nullable(), sql`jobs.take_agent_model_test()`)
+}
+export function finishTest(
+  tx: Tx,
+  id: string,
+  state: 'done' | 'interrupted',
+  chargedCents: number,
+  outcomes: AgentModelTest['outcomes'],
+) {
+  return value(
+    tx,
+    z.boolean(),
+    sql`jobs.finish_agent_model_test(${id}::uuid,${state},${chargedCents}::integer,${JSON.stringify(outcomes)}::jsonb)`,
   )
 }
 

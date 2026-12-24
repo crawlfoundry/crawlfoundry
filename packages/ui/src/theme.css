@@ -45,6 +45,7 @@
 @import './market.css';
 @import './ranking.css';
 @import './table-tools.css';
+@import './filter-panes.css';
 @import './selection-bar.css';
 @import './rankings.css';
 @import './rankings-comparison.css';
@@ -69,6 +70,7 @@
 @import './empty-state.css';
 @import './theme-base.css';
 @import './theme-controls.css';
+@import './select.css';
 @import './theme-layout.css';
 @import './workspace-tasks.css';
 @import './page-header.css';

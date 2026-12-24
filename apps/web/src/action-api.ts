@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AgentModelsView, type SetModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
@@ -100,13 +101,24 @@ export function useProposers() {
 export function useTaskBoard() {
   const { site } = usePage()
   const { send } = useActionClient()
-  return useSiteQuery(['task-board'], async (signal) => {
+  const query = useSiteQuery(['task-board'], async (signal) => {
     const board = await optional(
       read(send('/workspaces/' + site.workspaceId + '/tasks', { signal }), TaskBoard),
     )
     if (board && board.workspaceId !== site.workspaceId) throw new RequestError('proxy')
     return new Map((board?.tasks ?? []).map(({ packageId, ...work }) => [packageId as string, work]))
   })
+  // A started agent works in the background, so its card follows by itself.
+  const working = [...(query.data?.values() ?? [])].some((work) => work.lane === 'working')
+  const { refetch } = query
+  useEffect(() => {
+    if (!working) return
+    const timer = setInterval(() => {
+      refetch().catch(() => undefined)
+    }, 10_000)
+    return () => clearInterval(timer)
+  }, [working, refetch])
+  return query
 }
 export function useTaskDetail(packageId: PackageId | undefined) {
   const client = useActionClient()

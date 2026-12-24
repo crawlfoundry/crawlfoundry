@@ -12,12 +12,13 @@ import {
   deadline,
   lanes,
   liveRank,
+  nextTask,
   visibleWork,
   withAgentWork,
   workPlan,
   type Lane,
 } from './action-data.ts'
-import { useTaskBoard } from './action-api.ts'
+import { useAgents, useTaskBoard } from './action-api.ts'
 import { LiveDialog, LiveEmpty } from './action-live.tsx'
 import { Impact } from './action-impact.tsx'
 import { Runs, useOpenRun } from './action-runs.tsx'
@@ -26,7 +27,7 @@ import { AgentSetup } from './agents-setup.tsx'
 import { PlanHint, PlanStart } from './agents-start.tsx'
 import { useCompany } from './company-profile-api.ts'
 import { CreateDataWork, sourceLabel, useDataWork } from './create-work.tsx'
-import { cardState, DataTaskCard, RunCard, TaskCard, taskTitle } from './task-card.tsx'
+import { cardState, DataTaskCard, RunCard, TaskCard, taskLine, taskTitle } from './task-card.tsx'
 import { usePublications, type Publication } from './repository-api.ts'
 import { StartNow } from './task-dialogs.tsx'
 import { RepositoryReturn } from './repository-connect.tsx'
@@ -211,6 +212,7 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
   // A waiting company profile holds the main action of the plan.
   const asks = !!company?.proposal && company.canManage
   const [starting, start] = useState<PackageId>()
+  const agents = useAgents().data?.view?.agents ?? []
   if (active === 'einrichtung') return <AgentSetup />
   function focusLane(lane: Lane) {
     pick(lane)
@@ -301,7 +303,12 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
       ) : active === 'laeufe' ? (
         <Runs tasks={tasks} />
       ) : (
-        <AgentsView />
+        <AgentsView
+          next={(agent) => {
+            const task = nextTask([...tasks, ...data], agents, site.workspaceId, agent.agentId)
+            return task && { packageId: task.packageId, title: taskLine(t, task) }
+          }}
+        />
       )}
       {reviewed && (
         <LiveDialog task={reviewed} title={taskTitle(t, reviewed).title} close={() => show(undefined)} />

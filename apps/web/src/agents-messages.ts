@@ -155,6 +155,8 @@ export const agentsMessages = {
     'The agent starts no new runs. Its past steps and costs stay visible.',
   ],
   agPause: ['{agent} pausieren', 'Pause {agent}'],
+  agStart: ['Jetzt starten', 'Start now'],
+  agStartOf: ['Jetzt starten: {agent}', 'Start now: {agent}'],
   agPauseShort: ['Pausieren', 'Pause'],
   agResume: ['{agent} fortsetzen', 'Resume {agent}'],
   agResumeShort: ['Fortsetzen', 'Resume'],

@@ -6,6 +6,8 @@ import {
   KeywordId,
   KeywordScatter,
   KeywordScatterQuery,
+  KeywordSpread,
+  KeywordSpreadQuery,
   KeywordTags,
   ListPreview,
   ListPreviewQuery,
@@ -137,6 +139,15 @@ export function keywordScatter(
   return moduleQuery('keywords', db, actor, id, KeywordScatter, (tx, s) =>
     keywords.scatter(tx, s, query),
   )
+}
+export function keywordSpread(
+  db: Database,
+  actor: Principal,
+  id: WorkspaceId,
+  input: KeywordSpreadQuery,
+) {
+  const query = KeywordSpreadQuery.parse(input)
+  return moduleQuery('keywords', db, actor, id, KeywordSpread, (tx, s) => keywords.spread(tx, s, query))
 }
 export function keywordSerpMoves(
   db: Database,

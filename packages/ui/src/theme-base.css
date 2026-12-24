@@ -333,6 +333,7 @@
   box-sizing: border-box;
 }
 html {
+  scrollbar-color: var(--strong) transparent;
   scroll-padding-top: calc(var(--header) + 10px);
   scrollbar-gutter: stable;
 }

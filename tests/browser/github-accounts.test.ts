@@ -236,7 +236,8 @@ await test('the settings show every account, what it needs and which website use
     await dialog.getByRole('radio', { name: /Mein Kunde/ }).check()
     // The website is chosen in a field of the product, not in the plain one of the browser.
     const website = dialog.getByRole('combobox', { name: 'Für welche Website?', exact: true })
-    assert.equal(await website.evaluate((el) => getComputedStyle(el).appearance), 'none')
+    assert.equal(await website.evaluate((el) => getComputedStyle(el).appearance), 'base-select')
+    assert.equal(await website.evaluate((el) => el.closest('.select') !== null), true)
     await screens(page, 'add-customer')
     await button('Link erstellen').click()
     await button('Link kopieren').waitFor()

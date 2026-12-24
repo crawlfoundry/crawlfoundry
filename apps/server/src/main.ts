@@ -7,6 +7,7 @@ import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
 import { assertMarketMode, configuration, secretFile } from '@crawlfoundry/database/runtime'
 import { policy, connectionKey, finishPurchases, mountedConnect } from '@crawlfoundry/core'
 import { logError } from '@crawlfoundry/core/log'
+import { providerHttp } from '@crawlfoundry/core/providers'
 import { sessions } from './auth.ts'
 import { createApp } from './app.ts'
 import { githubRuntime } from './github-runtime.ts'
@@ -71,6 +72,7 @@ async function start() {
     ...(process.env.CF_CONNECT_DISABLED === '1' && { connectDisabled: true }),
     ...(process.env.CF_CONNECT_TICKET && { connectLink: { ticket: process.env.CF_CONNECT_TICKET } }),
     connectionKey: rootKey,
+    models: { send: providerHttp(undefined, 30_000) },
     ...(github && {
       github: { ...github, checks: !!mount, drive: true },
     }),

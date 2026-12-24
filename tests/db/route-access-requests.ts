@@ -361,6 +361,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'PATCH site/keywords/tags/:tagId': { body: { name: 'anderes-tag' } },
     'POST site/keywords/list-preview': { body: { rules } },
     'POST site/keywords/scatter': { body: { filter: {}, color: 'intent' } },
+    'POST site/keywords/spread': { body: { filter: {}, field: 'cpc' } },
     'POST site/keywords/serp-moves': { body: { id: x.keywordId } },
     'POST site/keywords/bulk': {
       body: {
@@ -511,6 +512,9 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'PUT team/agent-models': { body: { selection: { policy: 'auto' }, revision: 0 } },
     'PUT /api/v1/operator/agent-models': {
       body: { revision: 0, blocked: [], allowStorage: false, maximumRunCents: null },
+    },
+    'POST /api/v1/operator/agent-models/tests': {
+      body: { id: absent, releases: ['maker/model'], maximumCents: 1 },
     },
     'PUT team/agents/schedule': {
       body: { active: true, revision: x.agentScheduleRevision, stamp: x.agentStamp },

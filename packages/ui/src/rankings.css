@@ -55,14 +55,6 @@
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.rk-progress svg {
-  display: block;
-  width: 100%;
-  height: 2px;
-}
-.rk-progress rect {
-  fill: var(--teal);
-}
 
 /* Overview cards. */
 .rk-cards {

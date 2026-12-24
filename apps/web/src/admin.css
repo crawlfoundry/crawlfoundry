@@ -73,6 +73,36 @@
   padding: 8px var(--pad);
   font-size: 0.94rem;
 }
+/* Name on the left, amount or result on the right. */
+.ad-prices {
+  display: block;
+  margin: 0;
+}
+.ad-prices > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+}
+.ad-prices > div + div,
+.ad-prices + .ad-prices {
+  border-top: 1px solid var(--line);
+}
+.ad-prices dd {
+  margin: 0;
+  font-weight: 540;
+  text-align: end;
+}
+.ad-prices dd[data-tone='good'] {
+  color: var(--viz-good-text);
+}
+.ad-prices dd[data-tone='warn'] {
+  color: var(--viz-warn-text);
+}
+.ad-fold .ad-prices {
+  padding: 4px var(--pad) 10px;
+}
 .ad-rows > li + li,
 .ad-more,
 .ad-fold > details > summary + * {

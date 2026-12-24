@@ -24,6 +24,7 @@ export {
   deleteKeywordTag,
   previewKeywordList,
   keywordScatter,
+  keywordSpread,
   keywordSerpMoves,
   keywordStages,
   saveKeywordStages,

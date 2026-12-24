@@ -22,8 +22,13 @@ import {
   Description,
   TagName,
   Intent,
+  rangeFields,
+  type RangeField,
+  rangeSteps,
   staleAfter,
+  topClickRate,
   type KeywordScatterQuery,
+  type KeywordSpreadQuery,
   scatterColumns,
   scatterRows,
   pageSize,
@@ -252,6 +257,17 @@ const priorMonth = sql`(m.value->'trend'->-2->>'volume')::numeric`
 const momentum = sql`CASE WHEN ${priorMonth}>0
   AND (m.value->'trend'->-2->>'month')::date=((m.value->'trend'->-1->>'month')::date-interval '1 month')::date
   THEN round((${lastMonth}-${priorMonth})*100/${priorMonth}) END`
+const competition = sql`(m.value->>'competition')::int`
+// The same rounding as the shown potential, so a bound matches the visible number.
+const ranges: Record<RangeField, SQL> = {
+  volume,
+  difficulty,
+  position: latestOrganic,
+  cpc: cpcCol,
+  potential: sql`round(${volume}*${topClickRate}::numeric/100)`,
+  momentum,
+  competition,
+}
 const priorityScore = sql`CASE k.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 END`
 // Board order: the stage a keyword has reached.
 const statusScore = sql`coalesce((SELECT st.position FROM data.keyword_stage st WHERE st.workspace_id=k.workspace_id AND st.key=k.status),array_position(ARRAY['backlog','researched','in_progress','published','archived'],k.status) - 1,99)`
@@ -374,6 +390,14 @@ async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   if (q.topic) clauses.push(sql`k.topic=${q.topic}`)
   if (q.topicState === 'assigned') clauses.push(sql`k.topic IS NOT NULL`)
   if (q.topicState === 'unassigned') clauses.push(sql`k.topic IS NULL`)
+  if (q.topics) {
+    const names = q.topics.filter((topic) => topic !== null)
+    const named = sql`k.topic=ANY(${sql.param(names)}::text[])`
+    clauses.push(names.length < q.topics.length ? sql`(k.topic IS NULL OR ${named})` : named)
+  }
+  if (q.intents) clauses.push(sql`coalesce(${intentCol},'unknown')=ANY(${sql.param(q.intents)}::text[])`)
+  if (q.priorities)
+    clauses.push(sql`coalesce(k.priority,'none')=ANY(${sql.param(q.priorities)}::text[])`)
   if (q.intent === 'unknown') clauses.push(sql`${intentCol} IS NULL`)
   else if (q.intent) clauses.push(sql`${intentCol}=${q.intent}`)
   if (q.priority === 'none') clauses.push(sql`k.priority IS NULL`)
@@ -385,10 +409,12 @@ async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   if (q.tracked !== undefined) clauses.push(sql`k.tracked=${q.tracked}`)
   if (q.status) clauses.push(sql`k.status=${q.status}`)
   if (q.tag) clauses.push(sql`${q.tag}=ANY(k.tags)`)
-  if (q.volumeMin !== undefined) clauses.push(sql`${volume}>=${q.volumeMin}`)
-  if (q.volumeMax !== undefined) clauses.push(sql`${volume}<=${q.volumeMax}`)
-  if (q.difficultyMin !== undefined) clauses.push(sql`${difficulty}>=${q.difficultyMin}`)
-  if (q.difficultyMax !== undefined) clauses.push(sql`${difficulty}<=${q.difficultyMax}`)
+  for (const field of rangeFields) {
+    const min = q[`${field}Min`]
+    const max = q[`${field}Max`]
+    if (min !== undefined) clauses.push(sql`${ranges[field]}>=${min}`)
+    if (max !== undefined) clauses.push(sql`${ranges[field]}<=${max}`)
+  }
   return sql.join(clauses, sql` AND `)
 }
 export async function library(tx: Tx, s: Scope, q: Filter) {
@@ -411,7 +437,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     changed: sql`k.updated_at`,
     cpc: cpcCol,
     momentum,
-    competition: sql`(m.value->>'competition')::int`,
+    competition,
     intent: intentCol,
     status: statusScore,
     topic: sql`lower(k.topic)`,
@@ -772,6 +798,33 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
 
 // Keywords with volume and difficulty folded into a grid. Difficulty columns
 // cover the used range, volume rows a log scale between smallest and largest.
+export async function spread(tx: Tx, s: Scope, q: KeywordSpreadQuery) {
+  await roomy(tx)
+  const filter = await buildFilter(tx, s, q.filter)
+  const steps = rangeSteps[q.field]
+  const { rows } = await tx.execute(sql`WITH ${sql.join(
+    [
+      ...recentCtes(s, q.filter),
+      sql`b AS (SELECT (${ranges[q.field]})::numeric AS v
+        FROM data.keyword k ${recent(s, q.filter)} WHERE ${filter})`,
+    ],
+    sql`,`,
+  )}
+    SELECT CASE WHEN v IS NOT NULL THEN greatest(1,width_bucket(v,${sql.param([...steps])}::numeric[])) END AS step,
+      count(*)::int AS count FROM b GROUP BY 1`)
+  const found = new Map(
+    z
+      .array(z.object({ step: z.int().nullable(), count: z.int() }))
+      .parse(rows)
+      .map((row) => [row.step, row.count]),
+  )
+  return {
+    workspaceId: s.site,
+    field: q.field,
+    counts: steps.map((_, i) => found.get(i + 1) ?? 0),
+    missing: found.get(null) ?? 0,
+  }
+}
 export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
   await roomy(tx)
   const filter = await buildFilter(tx, s, q.filter)

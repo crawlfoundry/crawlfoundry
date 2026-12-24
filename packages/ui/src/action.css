@@ -197,6 +197,14 @@
 .ac-card .ac-state {
   align-self: end;
 }
+/* Above the button that covers the whole card. */
+.ac-card .btn.ac-next {
+  position: relative;
+  z-index: 1;
+  grid-column: 1 / -1;
+  width: 100%;
+  justify-content: center;
+}
 .btn.ac-more {
   position: relative;
   z-index: 1;
