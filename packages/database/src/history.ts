@@ -483,6 +483,12 @@ export const files = [
   'tools_without_sites.sql',
   'lock_order.sql',
   'lock_order_payers.sql',
+  'area_resend.sql',
+  'connect_unbought.sql',
+  'domain_adoptions.sql',
+  'domain_deliveries.sql',
+  'domain_adoption_receipts.sql',
+  'shared_market_document.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -145,7 +145,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         // The totals are always bought. They date the check and cost the least.
         if (module === 'linkTotals' || !found || !covers(found, rows)) continue
         reuse.push(module)
-        free.push({ id: module, ...found, rows: found.rows })
+        free.push({ id: module, rows: found.rows, day: found.day })
       }
     const scope = { modules: wanted }
     const parts = wanted.flatMap(({ module, rows }): Line[] => {
@@ -311,9 +311,10 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     // those of a competitor. Nothing is bought again.
     adopt(actor: Principal, site: WorkspaceId, number: number): Promise<CheckAdopted> {
       return moduleCommand('backlinks', db, actor, site, async (tx, s) => {
-        const copied = await domainChecks.adopt(tx, s.org, number, s.site)
-        if (copied === null) throw new Fault('not_found')
-        return CheckAdopted.parse({ workspaceId: s.site, copied })
+        const taken = await domainChecks.adopt(tx, s.org, number, s.site)
+        if (taken === null) throw new Fault('not_found')
+        if (!taken) throw new Fault('conflict')
+        return CheckAdopted.parse({ workspaceId: s.site, ...taken })
       })
     },
   }

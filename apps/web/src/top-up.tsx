@@ -363,7 +363,34 @@ function stateOf(item: PurchaseItem): State {
     return item.refundedNetCents >= item.netCents
       ? { label: 'payStateRefunded', tone: 'neutral' }
       : { label: 'payStatePart', tone: 'neutral', amount: item.refundedNetCents }
+  // Outside a sample installation a test purchase never adds anything to spend.
+  if (item.mode === 'test' && !item.refundableCents)
+    return { label: 'payUnusable', tone: 'neutral', amount: item.netCents }
   return { label: 'payStatePaid', tone: 'teal' }
+}
+
+const disputed = (item: PurchaseItem) => item.dispute === 'open'
+// An open dispute stops all spending, no matter how old the purchase is. Without
+// one on the shown page the others are read, but only while nothing is available.
+function useDisputed(page: OrganizationPage, view?: PaymentView) {
+  const { api, scope } = usePayments(page)
+  const shown = view?.items.find(disputed)
+  const search = !!view && !shown && view.total > view.items.length && view.availableCents === 0
+  const other = useQuery({
+    queryKey: ['payments', ...scope, 'disputed'],
+    queryFn: async ({ signal }) => {
+      for (let number = 1; ; number++) {
+        const { items, total } = await api.page(number, signal)
+        const found = items.find(disputed)
+        if (found || number * 25 >= total) return found ?? null
+      }
+    },
+    enabled: search,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 60000,
+  })
+  return shown ?? (search ? other.data : undefined)
 }
 
 export function Purchases(page: OrganizationPage) {
@@ -373,6 +400,7 @@ export function Purchases(page: OrganizationPage) {
   const [warning, setWarning] = useState<Label>()
   const { api, query } = usePayments(page, number)
   const view = query.data
+  const held = useDisputed(page, view)
   if (!view?.items.length) return null
   const euros = (cents: number) => euro(cents, locale)
   // The tab opens with the click, otherwise the browser would block it.
@@ -464,7 +492,6 @@ export function Purchases(page: OrganizationPage) {
       display: (item) => <span className="pay-more">{actions(item)}</span>,
     },
   ]
-  const held = view.items.find((item) => item.dispute === 'open')
   return (
     <Panel title={t('payPurchases')} className="pay-list pay-purchases">
       {held && (
@@ -545,7 +572,7 @@ function Refund({ item, close, ...page }: OrganizationPage & { item: PurchaseIte
         }}
       >
         <p className="sub">
-          {t('payRefundText', {
+          {t(item.provider === 'bank' ? 'payRefundBankText' : 'payRefundText', {
             date: displayDate(item.paidAt ?? item.createdAt, locale),
             amount: euro(item.refundableCents, locale),
           })}

@@ -283,5 +283,14 @@ export const CheckPageQuery = z.strictObject({
 })
 export type CheckPageQuery = z.infer<typeof CheckPageQuery>
 export const CheckChanged = z.strictObject({ number: CheckNumber, done: z.literal(true) })
-export const CheckAdopted = z.strictObject({ workspaceId: WorkspaceId, copied: count })
+// Why a website did not get a part: a person erased it there, its rows are no longer stored,
+// no purchase proves it, or it is a list of lost links, which stays with the check.
+export const CheckMissing = z.enum(['erased', 'expired', 'unproven', 'lost'])
+export const CheckAdopted = z.strictObject({
+  workspaceId: WorkspaceId,
+  // Stored pages that are new on the website, and those it already had.
+  copied: count,
+  present: count,
+  missing: z.array(z.strictObject({ module: CheckModule, reason: CheckMissing, rows: count })).max(28),
+})
 export type CheckAdopted = z.infer<typeof CheckAdopted>

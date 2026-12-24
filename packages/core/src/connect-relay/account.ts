@@ -4,14 +4,14 @@
 import { z } from 'zod'
 import { maxParts, type RefusalReason } from '@crawlfoundry/contracts/connect-link'
 import { digest } from '../digest.ts'
-import { ProviderError } from '../fault.ts'
+import { ProviderError, Unbought } from '../fault.ts'
 import { usdCostCents } from '../pricing.ts'
 import type { Refusal } from '../providers/dataforseo-client.ts'
 import { unbilledFault } from '../providers/dataforseo-protocol.ts'
 import { apiRoot, products, type ProductKey } from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
 import type { Product } from './catalogue.ts'
-import { linkClient, RelayUnavailable } from './client.ts'
+import { linkClient, RelayRefused, RelayUnavailable } from './client.ts'
 import { relayEndpoint, relayPost } from './endpoint.ts'
 import { identity } from './signature.ts'
 
@@ -26,6 +26,12 @@ export type Order = {
   // All parts of the order and the price of all of them together.
   parts?: number
   totalUsd?: string
+  // For a purchase that can be withdrawn after it was confirmed. Asked right before
+  // each sending. Without it the confirmed request goes out as long as it is missing.
+  allowed?: () => Promise<boolean>
+  // The caller can end this order for free. A request that Crawl Foundry can never
+  // carry out then closes it there instead of waiting for a receipt.
+  closes?: boolean
 }
 // Travels in the place of the API password and never leaves the process.
 export const LinkSecret = z.strictObject({
@@ -81,6 +87,8 @@ export function relayAccount(
     // number. Only a request it never received, or one that failed without
     // costs, goes out now.
     const buy = (o: Order): Transport => {
+      const { allowed } = o
+      if (allowed) return rebuy(o, allowed)
       return async (request) => {
         for (const n of numbers(o)) {
           const known = await relay.part({ action: 'fetch', operation: o.operation, part: n })
@@ -89,12 +97,63 @@ export function relayAccount(
               ? known.answer
               : known.state === 'failed' || known.state === 'lost'
                 ? null
-                : await relay.transport(o.operation, n)(request)
+                : await relay
+                    .transport(
+                      o.operation,
+                      n,
+                    )(request)
+                    .catch((error: unknown) => refused(o, n, error))
           const fresh = known.state === 'refused'
           if (raw !== null && (fresh || !unbilledFault(raw))) return raw
         }
         throw new ProviderError('unavailable')
       }
+    }
+    // A refusal alone proves nothing: an earlier try may have arrived. Free is only an
+    // order that Crawl Foundry closed without a charge and whose number stays unknown.
+    async function refused(o: Order, n: number, error: unknown): Promise<never> {
+      if (!o.closes || !(error instanceof RelayRefused) || error.reason !== 'invalid') throw error
+      const { operation } = o
+      if (!(await unknown(operation, n))) throw error
+      const closed = await relay.close(operation)
+      if (closed.state !== 'failed' || closed.chargedCents !== 0) throw error
+      throw (await unknown(operation, n)) ? new Unbought() : error
+    }
+    async function unknown(operation: string, part: number) {
+      const known = await relay.part({ action: 'fetch', operation, part })
+      return known.state === 'refused' && known.reason === 'unknown'
+    }
+    // Asking is always fine. Only a request that Crawl Foundry does not know, or one
+    // that failed without costs, goes out, and only if it is still allowed by then.
+    const rebuy =
+      (o: Order, allowed: () => Promise<boolean>): Transport =>
+      async (request) => {
+        const missing: number[] = []
+        let charged = false
+        let unclear = false
+        for (const n of numbers(o)) {
+          const known = await relay.part({ action: 'fetch', operation: o.operation, part: n })
+          if (known.state === 'pending') return relay.transport(o.operation, n)(request)
+          if (known.state === 'answered') {
+            if (!unbilledFault(known.answer)) return known.answer
+          } else if (known.state === 'failed') charged ||= !known.free
+          else if (known.state === 'refused' && known.reason === 'unknown') missing.push(n)
+          else unclear = true
+        }
+        if (unclear) throw new ProviderError('unavailable')
+        const [next] = missing
+        if (next !== undefined && !charged && (await allowed()))
+          return relay.transport(o.operation, next, undefined, allowed)(request)
+        throw (await unbought(o, missing)) ? new Unbought() : new ProviderError('unavailable')
+      }
+    // Closes the order at Crawl Foundry, which then refuses every further request of it.
+    // A number that is still unknown afterwards was never bought. Earlier parts of the
+    // same order were collected before and are charged as usual.
+    async function unbought({ operation }: Order, missing: number[]) {
+      const { state } = await relay.close(operation)
+      if (state !== 'completed' && state !== 'failed') return false
+      for (const part of missing) if (!(await unknown(operation, part))) return false
+      return true
     }
     const look = (o: Order): Transport => {
       return async (request) => {

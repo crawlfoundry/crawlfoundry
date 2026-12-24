@@ -500,6 +500,13 @@ function Messages({
   )
 }
 
+// What this access does for customers, now or once it is switched on.
+function effect(mode: PaymentMode, blocked: boolean, account?: PaymentAccount): Label {
+  if (mode === 'test') return 'payTestOperator'
+  if (blocked) return 'payNotReady'
+  return account?.enabled ? 'payLiveOn' : 'payLiveNote'
+}
+
 function Account({
   board: { api, run },
   data,
@@ -517,6 +524,7 @@ function Account({
   const [product, setProduct] = useState('')
   const [hookSecret, setHookSecret] = useState('')
   const [approval, setApproval] = useState('')
+  const [tried, setTried] = useState(false)
   const name = sourceNames[provider]
   const title = name + ' · ' + t(mode === 'live' ? 'payLive' : 'payTest')
   const version = account?.version ?? 0
@@ -560,7 +568,10 @@ function Account({
       label={t(blocked || account?.enabled ? 'paySave' : 'paySwitchOn')}
       ready={ready}
       close={close}
-      run={() => run(api.save(input))}
+      run={() => {
+        setTried(true)
+        return run(api.save(input))
+      }}
       failure={refused}
     >
       <Field
@@ -605,12 +616,9 @@ function Account({
           {...(account?.approval && { placeholder: account.approval })}
         />
       )}
-      <p className="sub">
-        {t(mode === 'test' ? 'payTestOperator' : blocked ? 'payNotReady' : 'payLiveNote', {
-          provider: name,
-        })}
-      </p>
-      {account && <Outcome account={account} />}
+      <p className="sub">{t(effect(mode, blocked, account), { provider: name })}</p>
+      {/* A refusal of this attempt already stands above the buttons. */}
+      {account && !tried && <Outcome account={account} />}
       {account && (
         <div className="actions">
           {account.enabled && <Button onClick={() => setStopping('disable')}>{t('payDisable')}</Button>}
@@ -719,16 +727,19 @@ function Decision({
       failure={refused}
     >
       <Two {...text} />
-      <Select
-        label={t('payDecision')}
-        value={choice}
-        change={setChoice}
-        // Polar returns its own sales. A bank transfer already is one.
-        options={(refund.seller === 'operator' && refund.provider !== 'bank'
-          ? (['approve', 'transfer', 'reject'] as const)
-          : (['approve', 'reject'] as const)
-        ).map((value) => ({ value, label: t(choices[value]) }))}
-      />
+      <div className="field">
+        <span>{t('payDecision')}</span>
+        <Select
+          label={t('payDecision')}
+          value={choice}
+          change={setChoice}
+          // Polar returns its own sales. A bank transfer already is one.
+          options={(refund.seller === 'operator' && refund.provider !== 'bank'
+            ? (['approve', 'transfer', 'reject'] as const)
+            : (['approve', 'reject'] as const)
+          ).map((value) => ({ value, label: t(choices[value]) }))}
+        />
+      </div>
       {look && (
         <>
           <p>{t('payLook')}</p>
@@ -818,21 +829,27 @@ function Transfer({ board: { api, transfer }, close }: { board: Board; close: ()
       failure={refused}
     >
       <Field label={t('adSearchOrgs')} value={search.text} change={search.setText} maxLength={120} />
-      <Select
-        label={t('adOrganization')}
-        value={team?.id ?? ''}
-        change={pick}
-        options={teams.map((item) => ({ value: item.id, label: item.name }))}
-      />
-      <Select
-        label={t('payPackage')}
-        value={String(netCents)}
-        change={(value) => {
-          const next = packages.find((cents) => String(cents) === value)
-          if (next) setNet(next)
-        }}
-        options={packages.map((cents) => ({ value: String(cents), label: euro(cents, locale) }))}
-      />
+      <div className="field">
+        <span>{t('adOrganization')}</span>
+        <Select
+          label={t('adOrganization')}
+          value={team?.id ?? ''}
+          change={pick}
+          options={teams.map((item) => ({ value: item.id, label: item.name }))}
+        />
+      </div>
+      <div className="field">
+        <span>{t('payPackage')}</span>
+        <Select
+          label={t('payPackage')}
+          value={String(netCents)}
+          change={(value) => {
+            const next = packages.find((cents) => String(cents) === value)
+            if (next) setNet(next)
+          }}
+          options={packages.map((cents) => ({ value: String(cents), label: euro(cents, locale) }))}
+        />
+      </div>
       <Field type="date" label={t('payBankDay')} value={day} change={setDay} />
       <Field
         type="text"

@@ -29,6 +29,6 @@ Unter dem **Markencheck** steht **Aus deinen KI-Antworten**. Wähle eine Website
 
 Zum Kaufen brauchst du Bearbeitungsrechte. Eine Website braucht die Organisation dafür nicht. Deine eigene laufende Prüfung kannst du abbrechen. Verwalter können eine Prüfung löschen. Der Beleg bleibt und nichts wird erstattet.
 
-Eine geprüfte Domain kannst du in eine Website der Organisation übernehmen. Die Linklisten kommen mit und werden nicht erneut gekauft.
+Eine geprüfte Domain kannst du in eine Website der Organisation übernehmen. Die Linklisten kommen kostenlos mit und bleiben dort lesbar, auch wenn du die Prüfung später löschst. Rufst du dort später neue Daten ab, kosten sie wieder, und du siehst vorher den Preis. Eine lange Liste zeigt die ersten 10.000 Zeilen. Der Export enthält alle. Verlorene Links bleiben in der Prüfung. Lässt sich ein Teil nicht übernehmen, siehst du, welcher und warum.
 
 Kauft deine Installation über Connect ein, sind Prüfungen noch nicht verfügbar.

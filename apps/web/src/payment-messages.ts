@@ -143,7 +143,7 @@ export const paymentMessages = {
     'Die Zahlung vom {date} wurde angefochten. Bis die Bank entschieden hat, kannst du nichts ausgeben.',
     'The payment of {date} was disputed. You cannot spend anything until the bank has decided.',
   ],
-  payOwed: ['{amount} sind offen', '{amount} are open'],
+  payOwed: ['{amount} sind offen', '{amount} is open'],
   payOwedText: [
     'Eine Zahlung wurde zurückgebucht, nachdem das Guthaben genutzt war. Die nächste Aufladung gleicht den Betrag zuerst aus.',
     'A payment was charged back after its balance had been used. The next top-up settles this amount first.',
@@ -152,7 +152,11 @@ export const paymentMessages = {
   payRefundTitle: ['Erstattung anfragen', 'Request a refund'],
   payRefundText: [
     'Von der Aufladung vom {date} sind noch {amount} unbenutzt. Mit der Anfrage ist der Betrag gesperrt, bis wir entschieden haben. Geben wir sie frei, geht er mit der Steuer auf dein Zahlungsmittel zurück.',
-    'Of the top-up from {date}, {amount} are still unused. Your request puts the amount on hold until we have decided. If we approve it, the amount goes back to your payment method with the tax.',
+    'Of the top-up from {date}, {amount} is still unused. Your request puts the amount on hold until we have decided. If we approve it, the amount goes back to your payment method with the tax.',
+  ],
+  payRefundBankText: [
+    'Von der Aufladung vom {date} sind noch {amount} unbenutzt. Mit der Anfrage ist der Betrag gesperrt, bis wir entschieden haben. Geben wir sie frei, überweisen wir ihn mit der Steuer auf dein Bankkonto zurück.',
+    'Of the top-up from {date}, {amount} is still unused. Your request puts the amount on hold until we have decided. If we approve it, we transfer the amount with the tax back to your bank account.',
   ],
   payRefundAmount: ['Guthaben in Euro', 'Balance in euros'],
   payRefundBack: ['Bei Freigabe zurück', 'Returned if approved'],
@@ -312,6 +316,7 @@ export const paymentMessages = {
     'Ab dem Einschalten können Kunden mit echtem Geld bezahlen.',
     'Once switched on, customers can pay with real money.',
   ],
+  payLiveOn: ['Kunden können mit echtem Geld bezahlen.', 'Customers can pay with real money.'],
   payApproval: ['Klärung mit dem Steuerberater', 'Confirmation from the tax adviser'],
   payApprovalText: ['Echte Verkäufe sind damit erlaubt.', 'This allows real sales.'],
   payApprovalMissing: [

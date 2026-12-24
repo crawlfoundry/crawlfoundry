@@ -6,6 +6,7 @@ import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { decimal, units } from '../amount.ts'
 import type { KeywordSource } from '../keyword-worker.ts'
 import type { Order } from '../connect-relay/account.ts'
+import { Unbought } from '../fault.ts'
 import type { Refusal } from './dataforseo-client.ts'
 import { keywordAccount } from './dataforseo-keywords.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
@@ -41,10 +42,15 @@ const ticket = z.strictObject({ tag: keywordTag, taskId, costUsd: DecimalAmount 
 export type AreaTarget = Omit<z.infer<typeof point>, 'language'> & { language: string }
 export type AreaTicket = z.infer<typeof ticket>
 type Authorized = () => Promise<boolean>
-type Acceptance = { state: 'submitted'; tickets: AreaTicket[]; costUsd: string } | { state: 'unknown' }
+type Acceptance =
+  | { state: 'submitted'; tickets: AreaTicket[]; costUsd: string }
+  // `unbought` is proven, `unknown` is not.
+  | { state: 'unknown' | 'unbought' }
 type Reading =
   { state: 'pending' } | { state: 'complete'; urls: string[] | null; costUsd: string | null }
 const unknown = { state: 'unknown' } as const
+const failed = (error: unknown): Acceptance =>
+  error instanceof Unbought ? { state: 'unbought' } : unknown
 
 // The third coordinate is the provider's point precision in millimetres.
 // The radius of the whole customer grid is never a search radius.
@@ -140,8 +146,8 @@ export async function submitArea(
   if (typeof send === 'string') return { state: 'refused', reason: send }
   try {
     return await post(source, rows, send)
-  } catch {
-    return permitted ? unknown : { state: 'refused', reason: 'busy' }
+  } catch (error) {
+    return permitted ? failed(error) : { state: 'refused', reason: 'busy' }
   }
 }
 async function post(
@@ -181,8 +187,7 @@ export async function recoverArea(
   const account = keywordAccount(source, order)
   const rows = batch.safeParse(targets).data
   if (!account || !rows) return unknown
-  if (account.repeats)
-    return post(source, rows, account.review('tracking', authorize)).catch(() => unknown)
+  if (account.repeats) return post(source, rows, account.review('tracking', authorize)).catch(failed)
   const receipts = await findReceipts(
     account.review('tracking', authorize),
     products.tracking.path,

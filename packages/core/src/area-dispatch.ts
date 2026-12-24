@@ -8,6 +8,7 @@ import {
 } from '@crawlfoundry/contracts/documents'
 import { areaDispatch, type Database } from '@crawlfoundry/database'
 import { digest } from './digest.ts'
+import { ProviderError } from './fault.ts'
 import { units as moneyUnits } from './amount.ts'
 import { areaPrice } from './area-price.ts'
 import { checkedSource, type KeywordSource } from './keyword-worker.ts'
@@ -88,6 +89,13 @@ async function processBatch(job: areaDispatch.AreaClaim, source: KeywordSource, 
     part: Math.floor(index / count) * perGroup + offset / 100 + 1,
     parts: Math.ceil(units / count) * perGroup,
     totalUsd: job.maximumUsd,
+    // A no only counts while this pass still holds the run. A stopping worker or a
+    // lost lease says nothing about the purchase.
+    allowed: async () => {
+      if (!signal.aborted && (await step('resend'))) return true
+      if (await check()) return false
+      throw new ProviderError('unavailable')
+    },
   }
   let tickets = job.tickets
   if (!tickets) {
@@ -102,10 +110,12 @@ async function processBatch(job: areaDispatch.AreaClaim, source: KeywordSource, 
           check,
           order,
         )
+    // The run ends with what earlier batches delivered. This one costs nothing.
+    if (response.state === 'unbought' && (await step('unbought'))) return
     if (response.state !== 'submitted') {
       // No transport failure authorizes a second POST. A timed-out receipt
       // remains a full commitment until its actual cost can be established.
-      const retry = response.state === 'unknown' || response.reason === 'busy'
+      const retry = response.state !== 'refused' || response.reason === 'busy'
       await step(retry && Date.now() - job.acceptedAt < day ? 'wait' : 'stop')
       return
     }

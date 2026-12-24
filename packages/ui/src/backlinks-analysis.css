@@ -313,6 +313,11 @@
   padding: 10px var(--pad);
   border-top: 1px solid var(--line);
 }
+.bl2-excerpt {
+  margin: 0;
+  padding: 10px var(--pad);
+  border-top: 1px solid var(--line);
+}
 .bl2-empty-list {
   padding: 28px var(--pad);
   text-align: center;

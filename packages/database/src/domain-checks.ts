@@ -2,6 +2,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   CheckAccepted,
+  CheckAdopted,
   CheckEntry,
   CheckList,
   CheckPage,
@@ -149,9 +150,11 @@ export async function remove(tx: Tx, team: string, number: number) {
     .parse(await value(tx, sql`SELECT data.remove_check(${team},${number}) AS value`))
 }
 
+// Null: not visible. False: the check still runs.
+const Adopted = CheckAdopted.omit({ workspaceId: true })
 export async function adopt(tx: Tx, team: string, number: number, site: string) {
   return z
-    .int()
+    .union([Adopted, z.literal(false)])
     .nullable()
     .parse(await value(tx, sql`SELECT data.adopt_check(${team},${number},${site}) AS value`))
 }

@@ -87,10 +87,21 @@ export const connectMessages = {
     'Dein Guthaben bleibt erhalten und es wird nichts berechnet. Du musst nichts tun, Käufe sind wieder möglich, sobald der Verkauf weiterläuft.',
     'Your balance stays untouched and nothing is charged. There is nothing to do, purchases work again as soon as sales resume.',
   ],
+  cnNotHere: ['Connect ist hier nicht verfügbar', 'Connect is not available here'],
+  cnNotHereText: [
+    'Diese Installation kann zurzeit kein Guthaben bei Crawl Foundry nutzen. Daten kaufst du mit deinem eigenen Anbieterkonto.',
+    'This installation cannot use a balance at Crawl Foundry at the moment. You buy data with your own provider account.',
+  ],
+  cnToProviders: ['Zu den Anbietern', 'Go to providers'],
+  cnFormer: ['Frühere Kopplung aktiv', 'Former pairing in use'],
+  cnFormerText: [
+    'Diese Installation kauft noch über die frühere Kopplung mit Crawl Foundry. Hier musst du nichts einrichten.',
+    'This installation still buys through the former pairing with Crawl Foundry. There is nothing to set up here.',
+  ],
   cnMonthFull: ['Monatslimit verbraucht', 'Monthly limit used up'],
   cnMonthFullText: [
-    'Neue Käufe starten im nächsten Monat wieder oder sobald das Limit erhöht ist, hier oder beim zahlenden Konto.',
-    'New purchases start again next month or once the limit is raised, here or at the paying account.',
+    'Neue Käufe starten im nächsten Monat wieder oder sobald das Limit erhöht ist. In dieser Installation geht das bis zum Limit des zahlenden Kontos, darüber nur bei Crawl Foundry.',
+    'New purchases start again next month or once the limit is raised. In this installation you can raise it up to the limit of the paying account, beyond that only at Crawl Foundry.',
   ],
   cnDayFull: ['Tageslimit verbraucht', 'Daily limit used up'],
   cnDayFullText: [
@@ -176,8 +187,8 @@ export const connectMessages = {
     'The paying account allows at most {limit}. It can only be raised at Crawl Foundry.',
   ],
   cnLimitHint: [
-    'Gilt für alle Organisationen zusammen. Erhöhen kannst du es nur bei Crawl Foundry, senken auch hier.',
-    'Applies to all organizations together. You can only raise it at Crawl Foundry, but lower it here as well.',
+    'Gilt für alle Organisationen zusammen. Hier geht es bis zum Limit des zahlenden Kontos, darüber nur bei Crawl Foundry.',
+    'Applies to all organizations together. Here it can go up to the limit of the paying account, beyond that only at Crawl Foundry.',
   ],
   cnLimitUsed: ['In diesem Monat bisher {amount}.', '{amount} so far this month.'],
   cnData: ['SEO-Daten', 'SEO data'],

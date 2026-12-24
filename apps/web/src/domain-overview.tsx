@@ -34,6 +34,7 @@ import { useShared, type Shared } from './domain-view-model.ts'
 import { blockNames, blocks, type PartSource } from './domain-view-data.ts'
 import type { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { freeLabel } from './failure-reasons.ts'
 import { failureView } from './failure-view.ts'
 import type { FailureFamily } from '@crawlfoundry/contracts/errors'
 import type { Label } from './messages.ts'
@@ -343,7 +344,7 @@ function SelectionFix({ reason, choose }: { reason: keyof typeof blockNote; choo
 // before the shape of its own content: what is present, what a fetch brings
 // and costs, and its progress or failure in place.
 function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () => void }) {
-  const { t, locale, client } = usePage()
+  const { t, locale, client, formerConnect } = usePage()
   const [settled, setSettled] = useState<Cancellation[]>()
   const [sent, setSent] = useState(false)
   const { run, pending, problem } = useCommand('domain-view-open')
@@ -473,10 +474,11 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
     return ofSelection(reason) ? <SelectionFix reason={reason} choose={choose} /> : provider?.action
   }
   function costNote() {
+    const free = failed && freeLabel(shared.status(failed).reason ?? 'unknown', formerConnect)
     return (
       stopped ??
       (failure?.nothingCharged
-        ? t('dvNoPlatformCharge')
+        ? free && t(free)
         : failure?.action.kind === 'none' && failure.action.note
           ? t(failure.action.note)
           : buy && !failed && shared.fullCents > shared.dueCents

@@ -463,6 +463,18 @@ await test('the lists of a check move to a website once', async () => {
     await assert.rejects(adopt(other, own))
     await assert.rejects(adopt(owner, foreign))
     await assert.rejects(adopt(other, foreign), { code: 'not_found' })
+    // Without a receipt nothing is taken over.
+    assert.equal(await adopt(owner, own), 0)
+    await t.admin.query(
+      `WITH paid AS (INSERT INTO jobs.check_order(organization_id,check_id,epoch,actor,kind,input,payer,channel,
+           scope_key,price_version,eur_per_usd,external_usd,external_cents,maximum_cents,simulated,state,
+           created_at,expires_at,accepted_at,settled_at,charged_cents)
+         VALUES($1,$2,$3,$4,'links','{}','operator','selfhost',repeat('a',64),1,1,1,100,0,true,'settled',1,2,1,2,0)
+         RETURNING id)
+       INSERT INTO jobs.check_call(order_id,module,step,maximum_usd,sent_at,state,actual_usd,closed_at)
+       SELECT id,'anchors',1,1,1,'stored',0.1,2 FROM paid`,
+      [org, check.id, t.epoch, owner.subject],
+    )
     // Lost links stay behind, and repeating changes nothing.
     assert.equal(await adopt(owner, own), 1)
     assert.equal(await adopt(owner, own), 0)

@@ -49,6 +49,58 @@ function useCollect() {
   }
 }
 
+// A list longer than the view comes part by part, a thousand saved rows each. The server
+// filters and sorts every part on its own, so the order is made here once all of them arrived.
+function useCollectParts() {
+  const { feed, generation, site } = usePage()
+  return async <T extends BacklinkTableName>(
+    first: Pick<BacklinkTable, 'date' | 'excerpt'>,
+    { sort, descending = true }: BacklinkTableQuery,
+    read: (part: number) => Promise<Page<T>>,
+    signal: AbortSignal,
+    progress: (done: number) => void,
+  ) => {
+    const { parts, rows: stored } = first.excerpt ?? { parts: 0, rows: 0 }
+    const found = new Map<string, BacklinkRows[T]>()
+    for (let part = 1; part <= parts; part++) {
+      const batch = await read(part)
+      signal.throwIfAborted()
+      if (feed.getSnapshot().generation !== generation || batch.workspaceId !== site.workspaceId)
+        throw new RequestError('forbidden')
+      if (
+        batch.date !== first.date ||
+        batch.excerpt?.parts !== parts ||
+        batch.excerpt.rows !== stored ||
+        batch.rows.length !== batch.total
+      )
+        throw new RequestError('conflict')
+      // The pages of a supplier can overlap. Every entry leaves once.
+      for (const row of batch.rows) if (!found.has(nameOf(row))) found.set(nameOf(row), row)
+      progress(Math.min(part * 1000, stored))
+    }
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+    const valueOf = (row: AnyBacklink) =>
+      (row as Record<string, unknown>)[sort ?? ('from' in row ? 'authority' : 'links')] ?? null
+    return [...found.values()].sort((a, b) => {
+      const [x, y] = [valueOf(a), valueOf(b)]
+      if (x === null || y === null) return Number(x === null) - Number(y === null)
+      const delta =
+        typeof x === 'number' && typeof y === 'number'
+          ? x - y
+          : collator.compare(x as string, y as string)
+      return descending ? -delta : delta
+    })
+  }
+}
+const nameOf = (row: AnyBacklink) =>
+  'from' in row
+    ? row.from + '\n' + row.to
+    : 'domain' in row
+      ? row.domain
+      : 'url' in row
+        ? row.url
+        : JSON.stringify(row.anchor)
+
 type Query<T> = BacklinkTableQuery & { table: T }
 // One page of the list the query names. The server answers with that list only.
 type Page<T extends BacklinkTableName> = Omit<BacklinkTable, 'table' | 'rows'> & {
@@ -80,8 +132,9 @@ export function ExportBacklinks<T extends BacklinkTableName>({
   const { t, locale } = usePage()
   const api = useBacklinks()
   const collect = useCollect()
-  const { rows, domain, date } = pageOf(query.table, data)
-  const reported = (data.reported ?? 0) > data.total ? data.reported : null
+  const collectParts = useCollectParts()
+  const { rows, domain, date, excerpt } = pageOf(query.table, data)
+  const reported = (data.reported ?? 0) > (excerpt?.rows ?? data.total) ? data.reported : null
   const area = useMemo(
     () => backlinkAreas[query.table]({ t, locale, domain, date, span: target.span, reported }),
     [t, locale, query.table, domain, date, target.span, reported],
@@ -98,15 +151,24 @@ export function ExportBacklinks<T extends BacklinkTableName>({
           page: { count: rows.length, load: () => rows },
         }),
         all: {
-          count: data.total,
+          count: excerpt?.rows ?? data.total,
+          most: !!excerpt && filtered,
           load: (signal, progress) =>
-            collect<BacklinkRows[T]>(
-              data,
-              async (page) =>
-                pageOf(query.table, await api.table({ ...query, page, size: pageSize }, signal)),
-              signal,
-              progress,
-            ),
+            excerpt
+              ? collectParts<T>(
+                  data,
+                  query,
+                  async (part) => pageOf(query.table, await api.table({ ...query, part }, signal)),
+                  signal,
+                  progress,
+                )
+              : collect<BacklinkRows[T]>(
+                  data,
+                  async (page) =>
+                    pageOf(query.table, await api.table({ ...query, page, size: pageSize }, signal)),
+                  signal,
+                  progress,
+                ),
         },
       }}
     />
@@ -154,7 +216,7 @@ export function ExportMerged({
     () =>
       mergedArea(
         // The merged list always compares the last 30 days.
-        { t, locale, domain, date, span: 30 },
+        { t, locale, domain, date, span: 30, reported: sources.links.excerpt?.rows ?? null },
         { search: sources.search.date, visits: sources.visits },
       ),
     [t, locale, domain, date, sources],

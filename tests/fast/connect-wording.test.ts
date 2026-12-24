@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { failureCause } from '@crawlfoundry/contracts/order-attention'
 import { balanceWording } from '../../apps/web/src/connect-messages.ts'
-import { failureLabel } from '../../apps/web/src/failure-reasons.ts'
+import { failureLabel, freeLabel } from '../../apps/web/src/failure-reasons.ts'
 import { messages, translator, type Label } from '../../apps/web/src/messages.ts'
 
 const names = (text: string) => [...text.matchAll(/\{(\w+)[,}]/g)].map((match) => match[1]!)
@@ -43,4 +43,17 @@ await test('a declined purchase never sends anybody to a Connect page that does 
   // The order list names the same person, not a supplier that was out of reach.
   assert.equal(failureCause.declined, 'operator')
   for (const former of [true, false]) assert.equal(failureLabel('busy', former, true), 'dvReasonBusy')
+})
+
+await test('only an own supplier account may get an invoice of its own', () => {
+  const separate = /separat/
+  const note = (reason: 'rejected' | 'declined', former: boolean, linked: boolean) => {
+    const label = freeLabel(reason, former)
+    return label && translator('de', linked)(label)
+  }
+  assert.match(note('rejected', false, false) ?? '', separate)
+  assert.doesNotMatch(note('rejected', false, true) ?? '', separate)
+  assert.doesNotMatch(note('rejected', true, false) ?? '', separate)
+  // Its reason already says that nothing was charged.
+  for (const former of [true, false]) assert.equal(note('declined', former, false), undefined)
 })

@@ -29,6 +29,6 @@ Below the **Brand check** you find **From your AI answers**. Choose a website an
 
 You need edit rights to buy a check. The organization does not need a website. You can stop your own check while it is running. Managers can delete one. The receipt remains and nothing is refunded.
 
-You can take a checked domain over into a website of the organization. The link lists move with it and are not bought again.
+You can take a checked domain over into a website of the organization. The link lists move with it for free and stay readable there, even if you delete the check later. Fetching new data there later costs again, and you see the price first. A long list shows its first 10,000 rows. The export contains all of them. Lost links stay with the check. If a part cannot be taken over, you see which one and why.
 
 If your installation buys through Connect, checks are not available yet.

@@ -493,6 +493,17 @@ dialog:has(.dv-list-dialog) {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Name, rows and price share the first line. The formula below them may reach
+   under the numbers, so that a phone does not break it. */
+.dv-buy tbody :is(th, td) {
+  line-height: 28px;
+  vertical-align: top;
+}
+.dv-buy th > .sub {
+  display: block;
+  line-height: 1.4;
+  white-space: nowrap;
+}
 .dv-buy-reused {
   display: flex;
   align-items: center;

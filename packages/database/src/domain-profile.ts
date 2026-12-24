@@ -20,8 +20,10 @@ const names = (domain: string) =>
   sql`unnest(${list(marketNames(domain))}) WITH ORDINALITY AS target(name,place)`
 
 export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
+  // The list is read under both names of its domain, so its export is too.
+  const asked = query.kind === 'backlinks' ? { ...query, names: marketNames(query.domain) } : query
   const result = await tx.execute(
-    sql`SELECT data.market_export(${s.site},${JSON.stringify(query)}::jsonb) AS allowed`,
+    sql`SELECT data.market_export(${s.site},${JSON.stringify(asked)}::jsonb) AS allowed`,
   )
   return { allowed: result.rows[0]?.allowed === true }
 }
@@ -121,9 +123,11 @@ const Observation = z.object({
   kind: z.string(),
   erased: z.boolean(),
   compacted: z.boolean(),
+  // The newest day of everything one check brought along, else the day of the list.
+  state_day: z.string(),
 })
 export type Observation = z.infer<typeof Observation>
-// Dated fetches of one domain, or of the own domain and every domain this
+// Dated lists of one domain, each with all its pages, or of the own domain and every domain this
 // website fetched, from every website of the customer. Newest first.
 export async function observations(tx: Tx, s: Scope, domain: string | null, size = 500) {
   const result = await tx.execute(
@@ -150,8 +154,19 @@ const Document = z.object({
   kind: z.string(),
   body: z.unknown(),
   updated_at: number,
+  // The list the document is a page of, and that whole list: its newest day, its saved
+  // pages and rows, the size the supplier stated and whether nothing is missing.
+  list: z.string(),
+  page: number,
+  day: z.string(),
+  parts: number,
+  stored: number,
+  total: number.nullable(),
+  whole: z.boolean(),
 })
-// The newest saved documents per domain, module and rival up to a day, newest first.
+export type Document = z.infer<typeof Document>
+// The newest saved lists per domain, module and rival up to a day, newest first. The newest
+// one comes with up to `depth` pages, or with the one page `part`.
 // Each body names its domain the way it was asked for.
 export async function documents(
   tx: Tx,
@@ -160,6 +175,7 @@ export async function documents(
   kinds: readonly string[],
   to: string,
   per: number,
+  { depth = 1, part }: { depth?: number; part?: number | undefined } = {},
 ) {
   if (!domains.length) return []
   // One call takes 20 names. Both names of a domain stay in the same call and in order.
@@ -167,7 +183,8 @@ export async function documents(
   for (let i = 0; i < domains.length; i += 10) {
     const targets = [...new Set(domains.slice(i, i + 10).flatMap(marketNames))]
     const result = await tx.execute(
-      sql`SELECT * FROM data.domain_documents(${s.site},${list(targets)},${list(kinds)},${to},${per}::integer)`,
+      sql`SELECT * FROM data.domain_documents(${s.site},${list(targets)},${list(kinds)},${to},${per}::integer,
+        ${depth}::integer,${part ?? null}::integer)`,
     )
     found.push(...z.array(Document).parse(result.rows))
   }

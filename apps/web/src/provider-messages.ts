@@ -52,10 +52,8 @@ export const providerMessages = {
   ],
   prvNotConfigured: ['Dieser Anbieter ist nicht eingerichtet.', 'This provider is not set up.'],
   prvInvalid: ['Bitte prüfe die Angaben.', 'Please check the details.'],
-  prvKeepSecret: [
-    'Leer lassen, um den gespeicherten Schlüssel zu behalten',
-    'Leave empty to keep the stored key',
-  ],
+  // A placeholder: it has to fit into a field on a phone.
+  prvKeepSecret: ['Leer lassen zum Beibehalten', 'Leave empty to keep it'],
   prvDataforseo: ['DataForSEO', 'DataForSEO'],
   prvAutocomplete: ['Autovervollständigung', 'Autocomplete'],
   prvOpenai: ['OpenAI', 'OpenAI'],

@@ -161,6 +161,16 @@ export async function finish(
   })
 }
 
+// Ends an order for domain data or keywords that Crawl Foundry closed without a
+// purchase. Frees its money once.
+export async function unbought(db: Database, id: string, generation: number) {
+  return db.process(
+    async (tx) =>
+      (await tx.execute(sql`SELECT jobs.close_unbought(${id},${generation}) AS ok`)).rows[0]?.ok ===
+      true,
+  )
+}
+
 // The supplier failed and stated a cost of zero. The order tries again later or,
 // after the third time, ends unbought.
 export async function retry(db: Database, id: string, generation: number) {

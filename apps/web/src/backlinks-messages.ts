@@ -697,6 +697,15 @@ export const backlinksMessages = {
   b2EmptyRivals: ['Linkwachstum der bestätigten Wettbewerber', 'Link growth of confirmed competitors'],
   b2EmptyTitle: ['Noch keine Backlinks für {domain} gespeichert', 'No backlinks saved for {domain} yet'],
   b2Excerpt: ['Auszug aus {count}', 'Excerpt of {count}'],
+  b2ExcerptNote: [
+    'Suche, Filter und Sortierung gelten für die ersten {shown} von {stored} gespeicherten Zeilen. Der Export enthält alle.',
+    'Search, filters and sorting cover the first {shown} of {stored} saved rows. The export contains all of them.',
+  ],
+  b2ExcerptMerged: [
+    'Suche, Filter und Sortierung gelten für {shown} von {stored} gespeicherten Domains der Linkdatenbank.',
+    'Search, filters and sorting cover {shown} of {stored} saved domains of the link database.',
+  ],
+  b2ExcerptAll: ['Alle {stored} exportieren', 'Export all {stored}'],
   b2Features: ['Linkmerkmale', 'Link features'],
   b2Fetch: ['Abrufen', 'Fetch'],
   b2FetchPrice: ['Abrufen · {price}', 'Fetch · {price}'],

@@ -12,6 +12,7 @@ import {
   PriceReply,
   SignedReply,
   type LinkCall,
+  type RefusalReason,
 } from '@crawlfoundry/contracts/connect-link'
 import { digest } from '../digest.ts'
 import { ProviderError } from '../fault.ts'
@@ -26,6 +27,13 @@ export type Post = (
 ) => Promise<{ status: number; body: unknown }>
 type Pinned = { publicKey: string }[]
 export class RelayUnavailable extends Error {}
+export class RelayRefused extends ProviderError {
+  readonly reason: RefusalReason
+  constructor(reason: RefusalReason) {
+    super('access')
+    this.reason = reason
+  }
+}
 
 function opened(pinned: Pinned, nonce: string, { status, body }: { status: number; body: unknown }) {
   // Without a valid signature nothing in a reply counts, not even a refusal.
@@ -122,13 +130,19 @@ export function linkClient(
     }
   }
   // A lost connection says nothing about the purchase. The same call finds out.
-  async function patient<T>(schema: z.ZodType<T>, action: LinkCall): Promise<T> {
+  // `again` is asked before each repetition, because the first try may never have arrived.
+  async function patient<T>(
+    schema: z.ZodType<T>,
+    action: LinkCall,
+    again?: () => Promise<boolean>,
+  ): Promise<T> {
     for (let attempt = 0; ; attempt++)
       try {
         return await call(schema, action)
       } catch (error) {
         if (!(error instanceof RelayUnavailable) || attempt >= 5) throw error
         await wait(500 * 2 ** attempt)
+        if (again && !(await again())) throw error
       }
   }
   const state = z.object({ state: z.string() })
@@ -142,11 +156,13 @@ export function linkClient(
     open: (order: Omit<Extract<LinkCall, { action: 'open' }>, 'action'>) =>
       patient(OpenReply, { action: 'open', ...order }),
     close: (operation: string) => patient(CloseReply, { action: 'close', operation }),
-    part: (action: Extract<LinkCall, { action: 'send' | 'fetch' | 'read' }>) =>
-      patient(PartReply, action),
+    part: (
+      action: Extract<LinkCall, { action: 'send' | 'fetch' | 'read' }>,
+      again?: () => Promise<boolean>,
+    ) => patient(PartReply, action, again),
     // One paid request per part. `part` is stored by the caller before it sends.
     // Reading a finished search needs the part that submitted it.
-    transport(operation: string, part: number, polls = 60): Transport {
+    transport(operation: string, part: number, polls = 60, again?: () => Promise<boolean>): Transport {
       return async ({ url, body, method }) => {
         const paid = method === 'POST' && body !== undefined
         const path =
@@ -160,13 +176,16 @@ export function linkClient(
           paid
             ? { action: 'send', operation, part, path, body: JSON.parse(body) }
             : { action: 'read', operation, part, task: url.slice(resultRoot.length) },
+          again,
         )
         for (let i = 0; paid && reply.state === 'pending' && i < polls; i++) {
           await wait(Math.min(1000 * (i + 1), 15_000))
           reply = await this.part({ action: 'fetch', operation, part })
         }
         if (reply.state === 'answered') return reply.answer
-        throw new ProviderError(reply.state === 'refused' ? 'access' : 'unavailable')
+        throw reply.state === 'refused'
+          ? new RelayRefused(reply.reason)
+          : new ProviderError('unavailable')
       }
     },
   }

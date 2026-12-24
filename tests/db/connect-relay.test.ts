@@ -603,6 +603,54 @@ await test('Connect: two installations, one relay', async (suite) => {
     },
   )
 
+  // Without the check of known numbers before the catalogue, the first installation
+  // gets `invalid` for a request that is already paid for.
+  await suite.test('a known number returns its result after the catalogue has changed', async () => {
+    paid = []
+    const { operation } = await buy(a.client, 'keywordMetrics', '0.0125')
+    const send = (client: Client, keyword: string, part = 1) =>
+      client.part({
+        action: 'send',
+        operation,
+        part,
+        path: products.metrics.path,
+        body: [{ location_code: 2276, language_code: 'de', keywords: [keyword], tag: 'd'.repeat(64) }],
+      })
+    let release!: () => void
+    hold = new Promise((done) => {
+      release = done
+    })
+    const sent = await send(a.client, 'tulip')
+    // The product of the stored order no longer allows this request.
+    await admin.query("UPDATE billing.connect_sale SET product='organic' WHERE operation_id=$1", [
+      operation,
+    ])
+    const repeated = await send(a.client, 'tulip')
+    // The supplier answers before the first check, so that a failure here holds up nobody.
+    release()
+    hold = undefined
+    const collect = () => a.client.part({ action: 'fetch', operation, part: 1 })
+    let first = await collect()
+    for (let i = 0; i < 100 && first.state === 'pending'; i++) {
+      await new Promise((done) => setTimeout(done, 20))
+      first = await collect()
+    }
+    assert.deepEqual(sent, { state: 'pending' })
+    assert.deepEqual(repeated, { state: 'pending' }, 'still at the supplier')
+    assert.equal(first.state, 'answered')
+    assert.deepEqual(await send(a.client, 'tulip'), first)
+    assert.deepEqual(await send(a.client, 'rose'), { state: 'refused', reason: 'changed' })
+    assert.deepEqual(await send(a.client, 'rose', 2), { state: 'refused', reason: 'invalid' })
+    // For everybody else the number looks like one that never existed.
+    const foreign = await send(b.client, 'tulip')
+    assert.deepEqual(foreign, { state: 'refused', reason: 'unknown' })
+    assert.deepEqual(await send(b.client, 'rose'), foreign)
+    assert.deepEqual(await b.client.part({ action: 'fetch', operation, part: 1 }), foreign)
+    assert.deepEqual(await b.client.close(operation), foreign)
+    assert.equal(paid.length, 1)
+    assert.equal((await a.client.close(operation)).state, 'completed')
+  })
+
   await suite.test('limits, balance and price have their own reason', async () => {
     assert.deepEqual((await buy(a.client, 'keywordMetrics', '45')).reply, {
       state: 'refused',

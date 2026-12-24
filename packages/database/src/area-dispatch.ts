@@ -28,7 +28,7 @@ const Claim = z.object({
   pollStart: z.int().min(0).max(99),
   polled: z.array(z.object({ point: Point, confirmedUsd: DecimalAmount.nullish() }).nullable()).max(100),
 })
-type Action = 'check' | 'intent' | 'accept' | 'wait' | 'advance' | 'stop'
+type Action = 'check' | 'intent' | 'resend' | 'accept' | 'wait' | 'advance' | 'unbought' | 'stop'
 
 export function due(db: Database, scope?: Omit<Target, 'id'>) {
   return db.process(async (tx) => {

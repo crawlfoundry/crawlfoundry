@@ -13,7 +13,15 @@ import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import type { Fetch } from './backlinks-purchase.tsx'
-import { authorityTone, longDay, number, percent, type useBacklinkMerged } from './backlinks-state.ts'
+import { ExportSituation } from './backlinks-export.tsx'
+import {
+  authorityTone,
+  longDay,
+  number,
+  percent,
+  useBacklinkTarget,
+  type useBacklinkMerged,
+} from './backlinks-state.ts'
 
 const dayMs = 86400000
 
@@ -291,6 +299,8 @@ export function MergedList({
   const data = merged.data
   const { filter, sort, descending, size } = mergedQuery(search)
   const [text, setText] = useState(search.blText ?? '')
+  const target = useBacklinkTarget()
+  const [exporting, setExporting] = useState(false)
   useEffect(() => setText(search.blText ?? ''), [search.blText])
   const change = (patch: Partial<Search>) =>
     go(
@@ -314,6 +324,7 @@ export function MergedList({
   if (merged.isError) return <LoadProblem error={merged.error} retry={refetch} />
   if (!data) return <Loading label={t('loading')} />
   const visits = data.sources.visits.connected
+  const { domains, excerpt } = data.sources.links
   const metric = t(metricNames[data.sources.visits.metric ?? 'visits'])
   const col = (
     id: string,
@@ -417,6 +428,20 @@ export function MergedList({
             }),
         }}
       />
+      {excerpt && (
+        <p className="sub bl2-excerpt">
+          {t('b2ExcerptMerged', {
+            shown: number(domains, locale),
+            stored: number(excerpt.rows, locale),
+          })}{' '}
+          <Button variant="link" onClick={() => setExporting(true)}>
+            {t('b2ExcerptAll', { stored: number(excerpt.rows, locale) })}
+          </Button>
+        </p>
+      )}
+      {exporting && (
+        <ExportSituation target={{ ...target, domain: data.domain }} close={() => setExporting(false)} />
+      )}
       <Pager
         page={data.page}
         pageSize={size}

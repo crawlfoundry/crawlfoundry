@@ -4,6 +4,7 @@ import { aiEngines } from '@crawlfoundry/contracts/ai-tools'
 import {
   partCents,
   roundUp,
+  type CheckAdopted,
   type CheckEntry,
   type CheckRequest,
   type CheckTerms,
@@ -349,6 +350,56 @@ export function useAdoption(entry: CheckEntry, team: Organization) {
   ]
   return { own, rivals, ways: name && entry.kind !== 'prompt' ? ways : [] }
 }
+// What stayed behind. Lost links always do, the dialog says so before.
+const missingText = {
+  erased: 'ckAdoptErased',
+  expired: 'ckAdoptExpired',
+  unproven: 'ckAdoptUnproven',
+} as const
+type Missing = { module: string; reason: keyof typeof missingText; rows: number }[]
+const missingOf = (taken: CheckAdopted | undefined): Missing =>
+  (taken?.missing ?? []).flatMap(({ module, reason, rows }) =>
+    reason === 'lost' ? [] : [{ module, reason, rows }],
+  )
+
+// Missing null: the website exists, but taking over the lists failed as a whole.
+function MissingDialog({ missing, go }: { missing: Missing | null; go: () => void }) {
+  const { t, locale } = useSessionPage()
+  const partName = usePartName()
+  return (
+    <Dialog title={t('ckAdoptMissing')} close={go} closeLabel={t('close')}>
+      <div className="dc-dialog">
+        <p className="sub">{t(missing ? 'ckAdoptMissingText' : 'ckAdoptFailed')}</p>
+        {missing && (
+          <Table caption={t('ckAdoptMissing')}>
+            <thead>
+              <tr>
+                <th>{t('ckPart')}</th>
+                <th>{t('ckAdoptReason')}</th>
+                <th className="num">{t('ckAdoptRows')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {missing.map(({ module, reason, rows }) => (
+                <tr key={module + reason}>
+                  <td>{partName(module)}</td>
+                  <td>{t(missingText[reason])}</td>
+                  <td className="num">{rows.toLocaleString(locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+        <div className="dc-actions">
+          <Button variant="primary" onClick={go}>
+            {t('ckAdoptGo')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
 export function AdoptDialog({
   entry,
   domain,
@@ -368,6 +419,7 @@ export function AdoptDialog({
   const [way, setWay] = useState<Way | undefined>(ways[0])
   const [chosen, choose] = useState<string>(rivals[0]?.workspaceId ?? '')
   const [adding, add] = useState(false)
+  const [left, setLeft] = useState<{ missing: Missing | null; go: () => void }>()
   const links = entry.kind === 'links'
   const site = rivals.find((s) => s.workspaceId === chosen)
   const texts = {
@@ -375,38 +427,60 @@ export function AdoptDialog({
     own: ['ckAdoptOwn', 'ckAdoptOwnHint', 'ckAdoptSaveOwn', 'globe'],
     new: ['ckAdoptNew', 'ckAdoptNewHint', 'ckAdoptSaveNew', 'plus'],
   } as const
+  // The website opens at once, or after the person has read what is missing.
+  const finish = (taken: CheckAdopted | undefined, go: () => void) => {
+    const missing = missingOf(taken)
+    if (missing.length) setLeft({ missing, go })
+    else go()
+  }
+  const notice = left && <MissingDialog {...left} />
   if (adding)
     return (
-      <SiteDialog
-        page={page}
-        organizationId={team.organizationId}
-        fixed
-        domain={domain}
-        {...(links && {
-          // The new website has its own access mark, which only a fresh list knows.
-          added: async (workspaceId) => {
-            const fresh = await api.dashboard(new AbortController().signal)
-            const made = fresh.sites.find((s) => s.workspaceId === workspaceId)
-            if (made?.modules?.includes('backlinks')) await adoptCheck(session, made, entry.number)
-          },
-        })}
-        close={close}
-      />
+      <>
+        <SiteDialog
+          page={page}
+          organizationId={team.organizationId}
+          fixed
+          domain={domain}
+          {...(links && {
+            // The new website has its own access mark, which only a fresh list knows.
+            added: async (workspaceId) => {
+              const take = async () => {
+                const fresh = await api.dashboard(new AbortController().signal)
+                const made = fresh.sites.find((s) => s.workspaceId === workspaceId)
+                return made?.modules?.includes('backlinks')
+                  ? missingOf(await adoptCheck(session, made, entry.number))
+                  : []
+              }
+              const missing = await take().catch(() => null)
+              if (!missing || missing.length)
+                await new Promise<void>((go) => {
+                  setLeft({ missing, go })
+                })
+            },
+          })}
+          close={close}
+        />
+        {notice}
+      </>
     )
+  if (notice) return notice
   const save = () => {
     if (way === 'new') return add(true)
     if (way === 'own' && own)
       return command.run(
         () => adoptCheck(session, own, entry.number),
-        () => openSite(own, '/backlinks'),
+        (taken) => finish(taken, () => openSite(own, '/backlinks')),
       )
     if (site)
       command.run(
         async () => {
           await competitorPoolApi(session, site).change({ domain, state: 'confirmed' })
-          if (links && site.modules?.includes('backlinks')) await adoptCheck(session, site, entry.number)
+          return links && site.modules?.includes('backlinks')
+            ? adoptCheck(session, site, entry.number)
+            : undefined
         },
-        () => openSite(site, '/domains'),
+        (taken) => finish(taken, () => openSite(site, '/domains')),
       )
   }
   return (
@@ -443,7 +517,12 @@ export function AdoptDialog({
             />
           </div>
         )}
-        {links && <p className="sub">{t('ckAdoptFree')}</p>}
+        {links && (way === 'new' || (way === 'own' ? own : site)?.modules?.includes('backlinks')) && (
+          <p className="sub">
+            {t('ckAdoptFree')}
+            {entry.modules?.lostLinks && ' ' + t('ckAdoptLost')}
+          </p>
+        )}
         {command.problem}
         <div className="dc-actions">
           <Button onClick={close}>{t('cancel')}</Button>

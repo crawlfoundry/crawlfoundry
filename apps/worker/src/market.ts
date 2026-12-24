@@ -77,6 +77,14 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
           logError('operator.notice_failed', error, { code: reason }),
         )
     }
+    // Certainly not bought. After a fault of the supplier another try costs nothing
+    // twice. An order that Crawl Foundry refused and closed ends without a charge.
+    const release = async (state: 'unbilled' | 'unbought') => {
+      if (generation === null) return
+      if (state === 'unbilled') await marketOrders.retry(db, id, generation)
+      else if (await marketOrders.unbought(db, id, generation)) await reportFailure('declined')
+      else await marketOrders.finish(db, id, generation, 'pending')
+    }
     const resolved = fixed ?? (await (input as MarketAccount).resolve(plan.grantId))
     if (!resolved) {
       // The workspace grant no longer exists. Like a changed tariff, it
@@ -117,9 +125,8 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
       await marketOrders.finish(db, id, generation, 'pending')
       return
     }
-    // Certainly not bought, so another try costs nothing twice.
-    if (result.state === 'unbilled') {
-      if (generation !== null) await marketOrders.retry(db, id, generation)
+    if (result.state === 'unbilled' || result.state === 'unbought') {
+      await release(result.state)
       return
     }
     if (result.state === 'pending') {

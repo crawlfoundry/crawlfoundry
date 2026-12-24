@@ -59,8 +59,8 @@ await test('in the Cloud a click pays from the balance, and only for a usable te
   assert.deepEqual(both, [ready, ready])
   assert.deepEqual(during, { balance: 1000, reserved: 4 })
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
-  // The same click after a lost answer is not another call.
-  assert.deepEqual((await briefs.write(owner, a, first)).paid, ready.paid)
+  // The same click after a lost answer shows the stored text and is not another call.
+  assert.deepEqual(await briefs.write(owner, a, first), ready)
   assert.equal(sent.length, 1)
   assert.deepEqual(await usage(cash), [{ maximum: 3, cost: 2 }])
 

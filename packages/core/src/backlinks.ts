@@ -85,6 +85,10 @@ export const seriesDays = 960
 
 // ---------------------------------------------------------------- tables
 
+// Pages of a thousand rows a view reads of one list. More stays saved and leaves with an
+// export, page by page.
+const readPages = 10
+
 type TableRead = Read & { query: z.output<typeof BacklinkTableQuery>; workspaceId: WorkspaceId }
 const search = (text: string, ...values: (string | null | undefined)[]) =>
   !text || values.some((value) => value?.toLowerCase().includes(text.toLowerCase()))
@@ -119,14 +123,16 @@ function paged<T>(
         })
         .map(({ row }) => row)
     : matching
-  const pages = Math.max(1, Math.ceil(sorted.length / query.size))
-  const page = Math.min(query.page, pages)
+  // A part of an export comes at once.
+  const size = query.part ? 1000 : query.size
+  const pages = Math.max(1, Math.ceil(sorted.length / size))
+  const page = query.part ? 1 : Math.min(query.page, pages)
   return {
     page,
-    size: query.size,
+    size,
     total: sorted.length,
     counts,
-    rows: sorted.slice((page - 1) * query.size, page * query.size),
+    rows: sorted.slice((page - 1) * size, page * size),
   }
 }
 
@@ -157,11 +163,21 @@ function linkRow(link: MarketLink, state: LinkState) {
 export function readTable(read: TableRead): BacklinkTable {
   const { data, at, window, query } = read
   const isNew = (first: string | null | undefined) => !!first && first >= window.current.from
-  const head = (saved: { date: string; partial: boolean; total?: number | undefined } | undefined) => ({
+  const head = (
+    saved:
+      | {
+          date: string
+          partial: boolean
+          total?: number | undefined
+          excerpt?: { parts: number; rows: number }
+        }
+      | undefined,
+  ) => ({
     workspaceId: read.workspaceId,
     domain: read.domain,
     date: saved?.date ?? null,
     reported: saved?.partial && saved.total !== undefined ? saved.total : null,
+    ...(saved?.excerpt && { excerpt: saved.excerpt }),
   })
   if (query.table === 'domains') {
     const current = newest(data.reports.referrers, at)
@@ -329,9 +345,18 @@ async function marketOf(tx: Tx, s: Scope): Promise<Market> {
 // The website itself as a target of link data.
 const ownTarget = (s: Scope) => marketDomain(s.domain)
 
-async function load(tx: Tx, s: Scope, query: BacklinkQuery, extra: readonly string[] = []) {
+async function load(
+  tx: Tx,
+  s: Scope,
+  query: BacklinkQuery,
+  extra: readonly string[] = [],
+  part?: number,
+) {
   const at = query.at && query.at < today() ? query.at : today()
-  const rows = await backlinks.linkDocuments(tx, s, [query.domain, ...extra], at, 4)
+  const rows = [
+    ...(await backlinks.linkDocuments(tx, s, [query.domain], at, 4, { depth: readPages, part })),
+    ...(await backlinks.linkDocuments(tx, s, extra, at, 4)),
+  ]
   const read: Read = {
     domain: query.domain,
     own: query.domain === ownTarget(s),
@@ -381,9 +406,10 @@ const SavedImport = z.object({
   pages: z.array(z.object({ url: z.string(), links: z.number(), domains: z.number().nullable() })),
 })
 
-// The own website's three sources, each keyed by registrable domain.
-async function ownSources(tx: Tx, s: Scope) {
-  const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 })
+// The own website's three sources, each keyed by registrable domain. A part of an export has
+// its own rows of the links, so the same part is read here.
+async function ownSources(tx: Tx, s: Scope, part?: number) {
+  const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 }, [], part)
   const current = newest(read.data.reports.referrers, read.at)
   const previous = current && before(read.data.reports.referrers, current.date)
   const entries: LinkEntry[] = []
@@ -422,6 +448,7 @@ async function ownSources(tx: Tx, s: Scope) {
   return {
     searchConnected,
     linkDate: current?.date ?? null,
+    excerpt: current?.excerpt,
     links: linkSource(entries),
     imports: saved,
     search: searchSource(saved),
@@ -588,7 +615,11 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             workspaceId: s.site,
             domain: s.domain,
             sources: {
-              links: { date: own.linkDate, domains: own.links.size },
+              links: {
+                date: own.linkDate,
+                domains: own.links.size,
+                ...(own.excerpt && { excerpt: own.excerpt }),
+              },
               search: {
                 connected: own.searchConnected,
                 date: newestImport?.day ?? null,
@@ -659,11 +690,11 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
     table(actor: Principal, id: WorkspaceId, input: BacklinkTableQuery) {
       const query = BacklinkTableQuery.parse(input)
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkTable, async (tx, s) => {
-        const { read } = await load(tx, s, query)
+        const { read } = await load(tx, s, query, [], query.part)
         const table = readTable({ ...read, query, workspaceId: s.site })
         if (table.table !== 'domains' || query.domain !== ownTarget(s)) return table
         // Source marks of the own website: which other sources know the domain too.
-        const own = await ownSources(tx, s)
+        const own = await ownSources(tx, s, query.part)
         return {
           ...table,
           rows: table.rows.map((row) => {

@@ -218,7 +218,8 @@ export const PartReply = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('answered'), answer: z.string(), costUsd: z.string() }),
   z.strictObject({ state: z.literal('pending') }),
   // Nothing was delivered, so this part costs nothing.
-  z.strictObject({ state: z.enum(['failed', 'lost']) }),
+  // `free`: the supplier charged nothing either, so the same request may be sent again.
+  z.strictObject({ state: z.enum(['failed', 'lost']), free: z.literal(true).optional() }),
   refused,
 ])
 export type PartReply = z.infer<typeof PartReply>

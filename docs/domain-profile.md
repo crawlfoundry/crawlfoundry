@@ -36,4 +36,4 @@ Backlinks and the competitor analysis read the profile. The keyword database fil
 
 ## Retention
 
-Figures and observations stay 36 months. Raw documents keep the ten newest per module, everything younger than six months and every document that still evidences work. Removing a raw document keeps its observation, figures and list entries.
+Figures and observations stay 36 months. Raw documents keep the ten newest lists per module, everything younger than six months and every list that still evidences work. A list of several documents stays or goes as a whole. Removing a raw document keeps its observation, figures and list entries.

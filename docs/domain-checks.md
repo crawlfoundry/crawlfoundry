@@ -32,6 +32,28 @@ The tools under "Werkzeuge" check any domain, brand or question without creating
 - Editing is needed to buy, managing to delete for good. An own running check may be stopped by its buyer.
 - Adopting copies the link lists into a website of the same organization. Nothing is bought again.
 
+## Taking a check over
+
+- Every copied page gets a receipt in `jobs.check_adoption`, written in the same transaction before the document. It names the order that paid for the page and holds no amount. The guard of the document refuses a page without it.
+- `billing.market_permitted` reads that receipt as a second proof: same organization, same customer, this website, a settled order with a stored answer, and an agreement for the account that bought it. The rules before it are the same as for every other purchase.
+- A page the check took from a website is proven by the purchase of that website. Its agreement also has to allow the use on another website. The order is found by the identical content, because the check never names the website.
+- `jobs.reusable_market` accepts the receipt like an order. The list is then free on the website for as long as a bought one would be.
+- The amount stays with the check. The website shows none, otherwise it would count twice.
+- The answer names what stayed behind: `erased` by a person on the website, `expired` rows, `unproven` without a receipt, and `lost` links, which belong to the check. The dialog shows it before the website opens.
+- All pages with the same check and module are one list, even when they come from different days. `data.domain_lists` decides which pages belong together, which list is the newest and whether one is whole. Reading, the merged lists of the profile, retention, deleting a state and the export release all count such lists.
+- The website reads the first 10 pages of a list, 10,000 rows. Beyond that its search, filters and order say that they cover an excerpt, and a loss is never concluded. An export asks for the saved pages one by one and contains all of them. It is released only when every document behind its rows is.
+- Deleting a state deletes everything one check brought along, on its newest day.
+- Lists taken over before receipts existed get theirs once with the update (`domain_adoption_receipts.sql`). The fingerprint of the copy names its check, page and website. A receipt is written only when exactly one order can have paid for the page. A deleted check, two possible orders, or a website that changed its customer or organization since leave the copy as it was. Taking the check over again proves such a copy without buying or copying it a second time, as long as the check exists.
+- Only `cf_migrate` reads the table. The application and the worker use the functions.
+
+| Event                                           | Receipt                                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| The check is deleted                            | Stays. The order it names stays too.                                                                                |
+| The document is erased on the website           | Leaves with it, and the page does not come back.                                                                    |
+| The website gets another customer               | Stays with the old customer and opens nothing, like an order. Taking the check over again opens it for the new one. |
+| The website should move to another organization | Refused while it holds documents. The receipt names the organization, so it would open nothing there.               |
+| The website or organization is deleted          | Leaves with the documents. The order stays as the receipt of the purchase.                                          |
+
 ## Where it lives
 
 | Part                           | File                                                                                                        |
@@ -41,6 +63,7 @@ The tools under "Werkzeuge" check any domain, brand or question without creating
 | Service and worker             | `packages/core/src/domain-checks.ts`, `domain-check-runner.ts`                                              |
 | Supplier account and simulator | `packages/core/src/providers/check-account.ts`, `check-simulator.ts`                                        |
 | Storage and purchase           | `packages/database/migrations/domain_checks.sql`, `domain_checks_purchase.sql`, `domain_checks_records.sql` |
+| Taking over                    | `packages/database/migrations/domain_adoptions.sql`, `domain_deliveries.sql`                                |
 | Pages                          | `apps/web/src/domain-check.tsx`, `checks-*.ts(x)`                                                           |
 
 Buying through Connect is not offered yet, the tools then say that the purchase is unavailable.

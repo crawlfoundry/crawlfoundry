@@ -210,7 +210,7 @@ export function BacklinkList({
         <span className="table-filter-end sub bl2-stand">
           {data?.date && t('b2Stand', { date: longDay(data.date, locale) })}
           {data?.reported != null &&
-            data.reported > data.total &&
+            data.reported > (data.excerpt?.rows ?? data.total) &&
             ' · ' + t('b2Excerpt', { count: number(data.reported, locale) })}
         </span>
       </div>
@@ -440,7 +440,7 @@ export function BacklinkList({
   return (
     <>
       {header(
-        !!data?.total && (
+        !!(data?.total || data?.excerpt) && (
           <Button icon="download" onClick={() => setExporting('head')}>
             {t('klExport')}
           </Button>
@@ -477,6 +477,14 @@ export function BacklinkList({
                   change({ blSort: column, direction: desc ? undefined : 'asc' }),
               }}
             />
+            {data.excerpt && (
+              <p className="sub bl2-excerpt">
+                {t('b2ExcerptNote', {
+                  shown: number(data.counts.all ?? 0, locale),
+                  stored: number(data.excerpt.rows, locale),
+                })}
+              </p>
+            )}
             <Pager
               page={data.page}
               pageSize={size}

@@ -69,6 +69,7 @@ The file holds `organization`, `workspace`, the original `epoch`, `order` from t
 
 2. Add `templates/connect-relay.yaml` from the package to the Compose files you maintain. The proxy ends TLS for `connect.crawlfoundry.com` and forwards to `127.0.0.1:8360`. The service needs outgoing HTTPS to the supplier. `GET /health` answers 200 when database and settings are ready.
 3. Record the written agreement with the supplier, set the most the relay may spend per month and open the sale. Nothing is sold while one of the three is missing. The limit also covers installations paired before permanent connections existed. Until it is set they buy nothing new, and orders under way are still settled.
+4. Bring the relay and every connected installation at least to the release with the migrations `area_resend.sql` and `connect_unbought.sql` before the first relay key is pinned. An older installation cannot read every reply of this relay. It may also send a request again after its purchase was withdrawn.
 
 ```sh
 node cf.mjs record-agreement --home "$INSTANCE" --receipt "$CONTRACT" --confirm < agreement.json

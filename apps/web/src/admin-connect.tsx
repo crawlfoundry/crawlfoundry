@@ -250,11 +250,33 @@ export function AdminConnect({ connect }: { connect: Connect }) {
       ) : view.available ? (
         <ConnectStart connect={connect} />
       ) : (
-        <Panel>
-          <State icon="wallet" title={t('notAvailable')} />
-        </Panel>
+        <Unavailable />
       )}
     </>
+  )
+}
+
+// Nothing to connect to, or the former pairing still pays.
+function Unavailable() {
+  const { t, go, href, formerConnect } = useSessionPage()
+  const to = { s: 'providers' } as const
+  return (
+    <Panel>
+      {formerConnect ? (
+        <State icon="wallet" title={t('cnFormer')} description={t('cnFormerText')} />
+      ) : (
+        <State
+          icon="wallet"
+          title={t('cnNotHere')}
+          description={t('cnNotHereText')}
+          action={
+            <Button variant="primary" href={href('/betreiber', to)} onClick={() => go('/betreiber', to)}>
+              {t('cnToProviders')}
+            </Button>
+          }
+        />
+      )}
+    </Panel>
   )
 }
 

@@ -48,10 +48,13 @@ type Saved<T extends LinkReportType> = {
   partial: boolean
   total: number | undefined
   report: Report<T>
+  excerpt?: Excerpt
 }
+// The view holds only the first pages of a longer saved list.
+type Excerpt = { parts: number; rows: number }
 type Observations = {
   reports: { [T in LinkReportType]: Saved<T>[] }
-  links: (MarketLinks & { date: string })[]
+  links: (MarketLinks & { date: string; excerpt?: Excerpt })[]
 }
 
 export function sort(
@@ -68,18 +71,76 @@ export function sort(
     linkChanges: [],
   }
   const links: Observations['links'] = []
-  for (const row of rows) {
+  for (const pages of group(
+    rows,
+    (row) => row.workspace_id + row.list + row.kind + typeOf(row.body),
+  ).values()) {
+    const [row] = pages
+    if (!row) continue
     if (row.kind === 'marketLinks') {
-      const parsed = MarketLinks.safeParse(row.body)
-      if (parsed.success && parsed.data.domain === domain) links.push(parsed.data)
+      const read = pages.flatMap((page) => {
+        const parsed = MarketLinks.safeParse(page.body)
+        return parsed.success && parsed.data.domain === domain ? [parsed.data] : []
+      })
+      if (read[0])
+        links.push({
+          ...read[0],
+          ...sizeOf(row, read),
+          links: once(
+            read.flatMap((page) => page.links),
+            (link) => link.from + '\n' + link.to,
+          ),
+        })
       continue
     }
-    const parsed = LinkReportDocument.safeParse(row.body)
-    if (!parsed.success || parsed.data.domain !== domain) continue
-    const { date, partial, total, report } = parsed.data
-    ;(reports[report.type] as Saved<LinkReportType>[]).push({ date, partial, total, report })
+    const read = pages.flatMap((page) => {
+      const parsed = LinkReportDocument.safeParse(page.body)
+      return parsed.success && parsed.data.domain === domain ? [parsed.data] : []
+    })
+    if (!read[0]) continue
+    const report = joined(read.map((page) => page.report))
+    ;(reports[report.type] as Saved<LinkReportType>[]).push({ ...sizeOf(row, read), report })
   }
   return { reports, links }
+}
+
+type LinkRow = Awaited<ReturnType<typeof backlinks.linkDocuments>>[number]
+const typeOf = (body: unknown) =>
+  (body as { report?: { type?: string } } | null)?.report?.type ?? 'links'
+// A list of one page says itself how complete it is. A longer one is whole only when every
+// saved page was read and nothing is missing.
+function sizeOf(row: LinkRow, read: { partial: boolean; total?: number | undefined }[]) {
+  const total = row.total ?? undefined
+  const all = read.length === row.parts
+  return {
+    date: row.day,
+    total: row.parts === 1 ? read[0]?.total : total,
+    partial: row.parts === 1 && row.page === 1 ? !!read[0]?.partial : !all || !row.whole,
+    ...(!all && { excerpt: { parts: row.parts, rows: row.stored } }),
+  }
+}
+// The pages of a supplier can overlap. Every entry counts once.
+function once<T>(rows: T[], key: (row: T) => string | null) {
+  const seen = new Set<string | null>()
+  return rows.filter((row) => !seen.has(key(row)) && seen.add(key(row)))
+}
+function joined(pages: LinkReport[]): LinkReport {
+  const [first] = pages
+  if (!first) throw new Error('A list has a page')
+  if (pages.length === 1) return first
+  if (first.type === 'referrers') {
+    const rows = pages.flatMap((page) => (page.type === 'referrers' ? page.rows : []))
+    return { ...first, rows: once(rows, (row) => row.domain) }
+  }
+  if (first.type === 'anchors') {
+    const rows = pages.flatMap((page) => (page.type === 'anchors' ? page.rows : []))
+    return { ...first, rows: once(rows, (row) => row.anchor) }
+  }
+  if (first.type === 'linkPages') {
+    const rows = pages.flatMap((page) => (page.type === 'linkPages' ? page.rows : []))
+    return { ...first, rows: once(rows, (row) => row.url) }
+  }
+  return first
 }
 
 export function group<T>(list: readonly T[], key: (item: T) => string) {

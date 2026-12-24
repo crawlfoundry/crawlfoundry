@@ -99,6 +99,7 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
   let view = none
   const actions: ConnectAction[] = []
   const decisions: PairDecision[] = []
+  let faster = false
   await withComponent(component, async (page, mount) => {
     page.setDefaultTimeout(20_000)
     await page.route('**/*', async (route) => {
@@ -126,7 +127,9 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
         if (posted) {
           const decision = call.postDataJSON() as PairDecision
           decisions.push(decision)
-          return route.fulfill({ json: { state: decision.approve ? 'approved' : 'denied' } })
+          return route.fulfill({
+            json: { state: faster ? 'decided' : decision.approve ? 'approved' : 'denied' },
+          })
         }
         return route.fulfill({
           json: {
@@ -202,6 +205,20 @@ await test('connect, set a limit, disconnect, confirm and see the state on a pho
     assert.deepEqual(decisions, [
       { approve: true, label: 'seo.studio-nord.example', monthlyLimit: 10000, dailyLimit: null },
     ])
+
+    // Somebody else was faster: there is a way back, but nothing left to decide.
+    faster = true
+    await show('request')
+    await button('Verbinden').click()
+    await page.getByText('Darüber hat schon jemand entschieden.').waitFor()
+    await page.getByRole('link', { name: 'Zurück zur Installation' }).waitFor()
+    for (const name of ['Verbinden', 'Abbrechen', 'Ändern']) assert.equal(await button(name).count(), 0)
+
+    // Without the service the page names the reason and the other way to buy data.
+    view = { ...none, available: false }
+    await show('installation')
+    await page.getByText('Connect ist hier nicht verfügbar').waitFor()
+    await page.getByRole('link', { name: 'Zu den Anbietern' }).waitFor()
 
     await show('payer')
     await button('Bearbeiten: seo.studio-nord.example').waitFor()

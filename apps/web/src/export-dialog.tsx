@@ -23,6 +23,8 @@ import type { Translate } from './messages.ts'
 type ScopeKey = 'picked' | 'page' | 'all'
 export type ExportScope<R> = {
   count: number
+  // The search also covers rows the page has not read, so the count is only the most.
+  most?: boolean
   // Reports the rows read so far, so a long list shows its progress.
   load: (signal: AbortSignal, progress: (done: number) => void) => R[] | Promise<R[]>
 }
@@ -322,7 +324,7 @@ function ScopeChoice<R>({
   return (
     <div className="segment ex-scope" role="group" aria-label={t('exScope')}>
       {options.map(([key, label]) => {
-        const count = scopes[key]?.count ?? 0
+        const { count = 0, most = false } = scopes[key] ?? {}
         // A list without pages has no such place at all.
         if (key === 'page' && !scopes.page) return null
         return (
@@ -336,7 +338,7 @@ function ScopeChoice<R>({
             onClick={() => change(key)}
           >
             {t(label)}
-            <b>{count ? n(count) : '–'}</b>
+            <b>{!count ? '–' : most ? t('exMost', { count: n(count) }) : n(count)}</b>
           </Button>
         )
       })}

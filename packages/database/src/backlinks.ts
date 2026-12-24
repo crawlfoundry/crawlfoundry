@@ -3,28 +3,23 @@ import { z } from 'zod'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
-import { documents, observations } from './domain-profile.ts'
+import { documents, observations, type Document } from './domain-profile.ts'
 
-const Row = z.object({
-  id: z.string(),
-  kind: z.enum(['linkReport', 'marketLinks']),
-  body: z.unknown(),
-  updated_at: z.coerce.number(),
-})
-export type LinkDocument = z.infer<typeof Row>
+export type LinkDocument = Omit<Document, 'kind'> & { kind: 'linkReport' | 'marketLinks' }
 
 // The latest saved link observations of the given domains up to a day: per domain,
 // module and rival at most `per` of them, newest first, from every website of the
-// customer through the domain profile. Each is one dated purchase.
+// customer through the domain profile. A long list spreads over several documents.
 export async function linkDocuments(
   tx: Tx,
   s: Scope,
   domains: readonly string[],
   to: string,
   per: number,
+  pages?: { depth?: number; part?: number | undefined },
 ) {
-  const rows = await documents(tx, s, domains, ['linkReport', 'marketLinks'], to, per)
-  return z.array(Row).parse(rows)
+  const rows = await documents(tx, s, domains, ['linkReport', 'marketLinks'], to, per, pages)
+  return rows as LinkDocument[]
 }
 
 const nameList = (domain: string) =>
@@ -40,9 +35,9 @@ export async function linkDays(tx: Tx, s: Scope, domain: string) {
   const days = new Map<string, Set<string>>()
   for (const o of await observations(tx, s, domain, 2000)) {
     if (o.erased || !linkModule(o.module)) continue
-    const set = days.get(o.observed_day) ?? new Set<string>()
+    const set = days.get(o.state_day) ?? new Set<string>()
     set.add(o.module)
-    days.set(o.observed_day, set)
+    days.set(o.state_day, set)
   }
   return [...days]
     .sort(([a], [b]) => b.localeCompare(a))
@@ -52,30 +47,28 @@ export async function linkDays(tx: Tx, s: Scope, domain: string) {
 
 // Every saved fetch of the customer's profiles: one state per domain and day with
 // its modules, documents and charged cents (null without the right to see amounts),
-// newest first. A repeated fetch of the same day is the same state.
+// newest first. A repeated fetch of the same day is the same state. Everything one check
+// brought along is one state too, on its newest day.
 export async function linkStates(tx: Tx, s: Scope, limit: number) {
   type State = {
     domain: string
     date: string
     modules: Set<string>
-    ids: string[]
     at: number
     cents: number | null
   }
   const states = new Map<string, State>()
   for (const o of await observations(tx, s, null, 2000)) {
     if (o.erased || !linkModule(o.module)) continue
-    const key = o.domain + '\n' + o.observed_day
+    const key = o.domain + '\n' + o.state_day
     const state = states.get(key) ?? {
       domain: o.domain,
-      date: o.observed_day,
+      date: o.state_day,
       modules: new Set<string>(),
-      ids: [],
       at: 0,
       cents: o.charged_cents === null ? null : 0,
     }
     state.modules.add(o.module)
-    if (o.document_id && o.own) state.ids.push(o.document_id)
     state.at = Math.max(state.at, o.fetched_at)
     if (state.cents !== null && o.charged_cents !== null) state.cents += o.charged_cents
     states.set(key, state)
@@ -86,23 +79,12 @@ export async function linkStates(tx: Tx, s: Scope, limit: number) {
     .map((state) => ({ ...state, modules: [...state.modules] }))
 }
 
-// Deletes the saved documents of one fetch. Each needs the right to manage the website.
+// Deletes one saved state with every page. Each needs the right to manage the website.
 export async function removeLinkState(tx: Tx, s: Scope, domain: string, date: string) {
-  const docs = z.array(z.object({ id: z.string(), kind: z.string(), version: z.coerce.number() })).parse(
-    (
-      await tx.execute(sql`SELECT id::text AS id,kind,version FROM data.document
-          WHERE workspace_id=${s.site} AND kind IN ('linkReport','marketLinks')
-            AND body->>'domain' IN (${nameList(domain)}) AND body->>'date'=${date} ORDER BY id`)
-    ).rows,
+  const answer = await tx.execute(
+    sql`SELECT data.erase_link_state(${s.site},ARRAY[${nameList(domain)}]::text[],${date}) AS removed`,
   )
-  let removed = 0
-  for (const doc of docs) {
-    const answer = await tx.execute(
-      sql`SELECT data.erase_document(${s.site},${doc.id}::uuid,${doc.kind},${doc.version}) AS result`,
-    )
-    if (/^[a-f0-9]{64}$/u.test(String(answer.rows[0]?.result))) removed++
-  }
-  return removed
+  return z.int().parse(answer.rows[0]?.removed)
 }
 
 const SearchImportRow = z.object({ day: z.string(), body: z.unknown(), created_at: z.coerce.number() })

@@ -17,6 +17,7 @@ export const exportMessages = {
   exPickedNone: ['Markiere dafür Zeilen in der Tabelle.', 'Select rows in the table first.'],
   exPage: ['Diese Seite', 'This page'],
   exAll: ['Alle Treffer', 'All results'],
+  exMost: ['bis {count}', 'up to {count}'],
   exFormat: ['Format', 'Format'],
   exCopy: ['Kopieren', 'Copy'],
   exExcelNote: [

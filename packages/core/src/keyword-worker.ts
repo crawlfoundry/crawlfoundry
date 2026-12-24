@@ -4,6 +4,7 @@ import { keywordWork as work, marketOrders, type Database } from '@crawlfoundry/
 import type { Transport } from './providers/provider-http.ts'
 import type { KeywordDataBatch, KeywordDataOutcome } from './providers/keyword-data.ts'
 import { decimal, units } from './amount.ts'
+import { Unbought } from './fault.ts'
 import { keywordAccount, recoverKeywords } from './providers/dataforseo-keywords.ts'
 import { unbilledFault } from './providers/dataforseo-protocol.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
@@ -259,7 +260,20 @@ async function runOrder(
   const account = keywordAccount(provider, {
     operation: job.id,
     product: q.kind === 'metrics' ? 'keywordMetrics' : 'organic',
+    closes: true,
   })
+  // The batch reports every failed request as an open one. This keeps the difference.
+  let unbought = false
+  const watched =
+    (send: Transport): Transport =>
+    (input) =>
+      send(input).catch((error: unknown) => {
+        unbought = error instanceof Unbought
+        throw error
+      })
+  // Crawl Foundry refused the request and closed the order. Here it ends for free too.
+  const release = async () =>
+    unbought && (await marketOrders.unbought(db, job.id, generation)) ? ('blocked' as const) : null
   // An order on the operator's own account waits for its turn as long as that
   // account is approved. The price it was approved with cannot change meanwhile.
   const patient = !!plan.rates.direct
@@ -274,7 +288,7 @@ async function runOrder(
     if (provider.connect || plan.rates.connectTest) return save(null)
     const read = provider.simulate ?? account?.review(q.kind, authorize)
     if (!read) return save(null)
-    const send: Transport = (input) => bounded(signal, () => read(input))
+    const send = watched((input) => bounded(signal, () => read(input)))
     let reply = resume(claim)
     if (
       reply?.costUsd == null &&
@@ -282,6 +296,8 @@ async function runOrder(
       (await work.canPoll(db, job, generation))
     ) {
       reply = await lookup(claim, provider, send, signal, reply, account?.repeats)
+      const released = await release()
+      if (released) return released
     }
     if (reply && !signal.aborted && now < sentAt + 86400000)
       await poll(db, job, claim, send, reply, signal)
@@ -347,11 +363,15 @@ async function runOrder(
     if (account && !purchaseWindow(sentAt)) return save(null, sentAt)
     limit = AbortSignal.timeout(40000)
     let unbilled = false
-    const response = await request.submit(async (input) => {
-      const raw = await bounded(limit, () => submit(input))
-      unbilled = unbilledFault(raw)
-      return raw
-    })
+    const response = await request.submit(
+      watched(async (input) => {
+        const raw = await bounded(limit, () => submit(input))
+        unbilled = unbilledFault(raw)
+        return raw
+      }),
+    )
+    const released = await release()
+    if (released) return released
     // The supplier failed and stated a cost of zero, so another try is not a second purchase.
     if (unbilled && patient && (await work.retry(db, job, generation))) return null
     return save(response, sentAt)

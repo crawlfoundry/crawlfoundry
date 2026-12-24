@@ -126,6 +126,8 @@ function Decide({
   const [edit, setEdit] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<Label>()
+  // Somebody was faster or the time is up. Nothing is left to decide here.
+  const [over, setOver] = useState<Label>()
   const team = teams.find((o) => o.organizationId === org)
   const monthlyLimit = parseCents(text)
   const host = hostOf(request.origin)
@@ -141,6 +143,7 @@ function Decide({
       )
       .then(({ state }) => {
         if (state === 'approved' || state === 'denied') done(state)
+        else if (state === 'same' || state === 'decided' || state === 'expired') setOver(refusals[state])
         else setFailed(refusals[state])
       })
       .catch((error: unknown) => setFailed(errorLabel(error)))
@@ -177,18 +180,26 @@ function Decide({
           <span>{t('cnAskPrivate')}</span>
         </li>
       </ul>
-      {!team ? (
+      {over ? (
+        <>
+          <p role="alert">{t(over)}</p>
+          <Back request={request} data={data} label={t('cnAskBack')} />
+        </>
+      ) : !team ? (
         <p role="alert">{t('cnAskNoOwner')}</p>
       ) : (
         <>
           {edit ? (
             <>
-              <Select
-                label={t('cnPaidFrom')}
-                value={org}
-                change={setOrg}
-                options={teams.map((o) => ({ value: o.organizationId, label: o.name }))}
-              />
+              <div className="field">
+                <span>{t('cnPaidFrom')}</span>
+                <Select
+                  label={t('cnPaidFrom')}
+                  value={org}
+                  change={setOrg}
+                  options={teams.map((o) => ({ value: o.organizationId, label: o.name }))}
+                />
+              </div>
               <Field
                 type="text"
                 label={t('cnLimitField')}

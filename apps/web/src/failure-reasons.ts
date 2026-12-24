@@ -30,6 +30,13 @@ export function failureLabel(reason: ModuleReason, formerConnect: boolean, opera
   if (reason !== 'declined' || !formerConnect) return reasonLabel[reason]
   return operator ? 'dvReasonDeclinedOperator' : 'dvReasonDeclinedFormer'
 }
+// What stands below a failure that did not cost anything. A supplier can only send
+// an invoice of its own to an account of its own, not for a purchase from the balance.
+export function freeLabel(reason: ModuleReason, formerConnect: boolean): Label | undefined {
+  // The reason already says that nothing was charged.
+  if (reason === 'declined') return undefined
+  return formerConnect ? 'cnBilled' : 'dvNoPlatformCharge'
+}
 export function useFailureLabel() {
   const { data, formerConnect } = usePage()
   return (reason: ModuleReason) => failureLabel(reason, formerConnect, !!data.directory?.operator)

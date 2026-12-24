@@ -283,6 +283,9 @@ export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   text: z.string().trim().max(200).default(''),
   page: z.int().min(1).max(10000).default(1),
   size: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(25),
+  // One saved page of a list that is longer than the view, for an export of all rows.
+  // It comes at once, so page and size do not apply.
+  part: z.int().min(1).max(1000).optional(),
 }).refine(
   (q) =>
     (backlinkFilters[q.table] as readonly string[]).includes(q.filter) &&
@@ -344,24 +347,28 @@ export type BacklinkLinkRow = z.infer<typeof LinkRow>
 export type BacklinkAnchorRow = z.infer<typeof AnchorRow>
 export type BacklinkPageRow = z.infer<typeof PageRow>
 
+// More rows are saved than the view reads. Its search, order and counts cover only those it
+// read. An export asks for the parts one by one.
+const Excerpt = z.strictObject({ parts: z.int().min(2).max(1000), rows: count })
 const tablePage = {
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   // Day of the saved observation the rows come from.
   date: Day.nullable(),
   page: z.int().min(1),
-  size: z.int().min(1).max(100),
+  size: z.int().min(1).max(1000),
   total: count,
   // Rows per filter before the text search.
   counts: z.record(z.string(), count),
   // The supplier's full count when the saved rows are an excerpt.
   reported: count.nullable(),
+  excerpt: Excerpt.optional(),
 }
 export const BacklinkTable = z.discriminatedUnion('table', [
-  z.strictObject({ table: z.literal('domains'), ...tablePage, rows: z.array(DomainRow).max(100) }),
-  z.strictObject({ table: z.literal('links'), ...tablePage, rows: z.array(LinkRow).max(100) }),
-  z.strictObject({ table: z.literal('anchors'), ...tablePage, rows: z.array(AnchorRow).max(100) }),
-  z.strictObject({ table: z.literal('pages'), ...tablePage, rows: z.array(PageRow).max(100) }),
+  z.strictObject({ table: z.literal('domains'), ...tablePage, rows: z.array(DomainRow).max(1000) }),
+  z.strictObject({ table: z.literal('links'), ...tablePage, rows: z.array(LinkRow).max(1000) }),
+  z.strictObject({ table: z.literal('anchors'), ...tablePage, rows: z.array(AnchorRow).max(1000) }),
+  z.strictObject({ table: z.literal('pages'), ...tablePage, rows: z.array(PageRow).max(1000) }),
 ])
 export type BacklinkTable = z.infer<typeof BacklinkTable>
 
@@ -500,7 +507,7 @@ export const BacklinkMerged = z.strictObject({
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   sources: z.strictObject({
-    links: z.strictObject({ date: Day.nullable(), domains: count }),
+    links: z.strictObject({ date: Day.nullable(), domains: count, excerpt: Excerpt.optional() }),
     search: z.strictObject({
       // Search Console is connected for search data. Its link report has no API, only a file export.
       connected: z.boolean(),

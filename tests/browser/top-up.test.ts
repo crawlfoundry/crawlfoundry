@@ -354,6 +354,69 @@ await test('a refund the provider refuses comes back to the operator, who return
   p.clean()
 })
 
+await test('the list of top-ups names a purchase without usable balance, an older dispute and a refund by bank transfer', async (t) => {
+  const sample = samplePolar()
+  await using p = await product(undefined, undefined, undefined, { payments: sample.payments })
+  const { page, site, dialog } = p
+  await sample.enable(site)
+  await (await buyer(site, sample.sim.pay)).buy(5000)
+  // A test database spends test purchases and keeps selling during a dispute. A real
+  // installation does neither, so its answers are played on top of the real ones.
+  let answer: (view: PaymentView, number: number) => object = (view) => view
+  await page.route('**/payments/page/*', async (route) => {
+    const response = await route.fetch()
+    const number = Number(new URL(route.request().url()).pathname.split('/').at(-1))
+    const view = PaymentView.parse(await response.json())
+    await route.fulfill({ response, json: PaymentView.parse(answer(view, number)) })
+  })
+  const open = () => page.goto(site.origin + '/o/studio-nord/funds')
+  const list = page.getByRole('table', { name: 'Aufladungen' })
+
+  await t.test('a test purchase that adds nothing is not shown as credited', async () => {
+    answer = (view) => ({
+      ...view,
+      availableCents: 0,
+      items: view.items.map((item) => ({ ...item, refundableCents: 0 })),
+    })
+    await open()
+    await list.getByText(/^50,00\s*€, nicht nutzbar$/).waitFor()
+    assert.equal(await list.getByText('Gutgeschrieben', { exact: true }).count(), 0)
+  })
+
+  await t.test('a dispute on another page is still named as the reason of the lock', async () => {
+    let first: PaymentView['items'][number] | undefined
+    answer = (view, number) => {
+      first ??= view.items[0]
+      const items =
+        number === 1
+          ? Array.from({ length: 25 }, () => ({ ...first, id: randomUUID(), refundableCents: 0 }))
+          : [{ ...first, refundableCents: 0, dispute: 'open' }]
+      return { ...view, availableCents: 0, items, total: 26 }
+    }
+    const held = page.getByText('Dein Guthaben ist gesperrt', { exact: true })
+    await open()
+    await page.getByText('1 bis 25 von 26', { exact: true }).waitFor()
+    await held.waitFor()
+    assert.equal(await list.getByText('Zahlung angefochten', { exact: true }).count(), 0)
+    await page.locator('.pay-purchases').getByRole('button', { name: 'Nächste Seite' }).click()
+    await list.getByText('Zahlung angefochten', { exact: true }).waitFor()
+    assert.equal(await held.count(), 1)
+  })
+
+  await t.test('money from a bank transfer goes back to the bank account', async () => {
+    answer = (view) => ({
+      ...view,
+      items: view.items.map((item) => ({ ...item, provider: 'bank', mode: 'live', seller: 'operator' })),
+    })
+    await open()
+    await list.getByRole('button', { name: 'Erstattung' }).filter({ visible: true }).click()
+    await dialog.getByText(/überweisen wir ihn mit der Steuer auf dein Bankkonto zurück/).waitFor()
+    assert.equal(await dialog.getByText(/Zahlungsmittel/).count(), 0)
+  })
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  p.clean()
+})
+
 await test('a member with billing rights tops up, a reader sees nothing, older top-ups are on the next page', async () => {
   const sample = samplePolar()
   await using p = await product(undefined, undefined, undefined, { payments: sample.payments })

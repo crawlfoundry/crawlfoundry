@@ -19,6 +19,7 @@ import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
 import { usdCostCents } from '../pricing.ts'
 import { channelCents } from '../wallet-purchase.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
+import { Unbought } from '../fault.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import { readMarketValues } from './dataforseo-market-values.ts'
@@ -64,6 +65,8 @@ type Outcome =
   | { state: 'failed'; reason: MarketFailure }
   // Sent, but the supplier failed and stated a cost of zero.
   | { state: 'unbilled' }
+  // Refused through Connect, and proven that nobody can carry it out anymore.
+  | { state: 'unbought' }
   | ({ state: 'failed'; reason: MarketFailure; kept?: KeptAnswer } & Evidence)
   | ({
       state: 'complete'
@@ -385,7 +388,11 @@ export async function nativeMarket(
     if (lookup !== (sentAt !== null)) return pending
     const day = new Date(sentAt ?? Date.now()).toISOString().slice(0, 10)
     const { path, body, matches } = request(plan, id, day)
-    const client = dataAccount(config, send).for({ operation: id, product: plan.selection.kind })
+    const client = dataAccount(config, send).for({
+      operation: id,
+      product: plan.selection.kind,
+      closes: true,
+    })
     const kind = plan.report?.type ?? plan.selection.kind
     if (sentAt !== null && !client.repeats) {
       const transport = client.review(kind, authorize)
@@ -434,7 +441,7 @@ export async function nativeMarket(
     )
       return { state: 'failed', reason: 'rejected', ...proof }
     return readAnswer(id, plan, item, day, proof)
-  } catch {
-    return pending
+  } catch (error) {
+    return error instanceof Unbought ? { state: 'unbought' } : pending
   }
 }

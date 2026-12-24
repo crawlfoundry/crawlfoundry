@@ -137,7 +137,8 @@ export function purchases({
     const part = await store.partRead(caller, operation, n)
     if (part.state === 'unknown') return no('unknown')
     if (part.state === 'sent') return { state: 'pending' }
-    if (part.state !== 'answered') return { state: part.state }
+    if (part.state !== 'answered')
+      return { state: part.state, ...(part.costUsd !== null && !units(part.costUsd) && { free: true }) }
     if (part.answer === null) return no('closed')
     return { state: 'answered', answer: ownTags(part.answer, { ...part, n }), costUsd: part.costUsd! }
   }
@@ -155,21 +156,16 @@ export function purchases({
     const { operation, part: n, path, body } = call
     const sale = await store.sale(caller, operation)
     if (!sale) return no('unknown')
-    const line = checkRequest(sale.product, sale.offer.supplier, path, body)
-    if (!line) return no('invalid')
-    const entry = {
-      operation,
-      n,
-      hash: hash([path, body]),
-      path,
-      tags: line.tags,
-      maximumUsd: line.maximumUsd,
-    }
-    // A repetition only compares and collects. It needs no place in the queue.
+    const request = { operation, n, hash: hash([path, body]), path }
+    // A repetition only compares and collects. It needs no place in the queue, and
+    // it still finds its result after the catalogue has changed.
     if (sale.parts.some((p) => p.n === n)) {
-      await store.partOpen(caller, entry)
+      await store.partOpen(caller, { ...request, tags: [], maximumUsd: '0' })
       return fetch(caller, { operation, part: n })
     }
+    const line = checkRequest(sale.product, sale.offer.supplier, path, body)
+    if (!line) return no('invalid')
+    const entry = { ...request, tags: line.tags, maximumUsd: line.maximumUsd }
     if (sale.state !== 'sent') return no('closed')
     if (state !== 'active') return no('link')
     const leave = await enter(caller.link, patience)

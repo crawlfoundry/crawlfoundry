@@ -28,3 +28,10 @@ export class ProviderError extends Error {
     this.issue = issue
   }
 }
+
+// Proven: nobody carried this purchase out, and nobody can anymore.
+export class Unbought extends ProviderError {
+  constructor() {
+    super('unavailable')
+  }
+}

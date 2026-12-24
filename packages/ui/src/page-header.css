@@ -406,6 +406,7 @@
   outline-offset: 1px;
 }
 .choice-card input {
+  flex: none;
   margin: 3px 0 0;
   accent-color: var(--primary);
 }

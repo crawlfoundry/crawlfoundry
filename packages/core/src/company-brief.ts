@@ -510,8 +510,11 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
       if (status === 'balance') throw new Fault('limit_reached')
       if (status === 'busy') throw new Fault('rate_limited', { retryAfter: 3600 })
       if (status !== 'ok' && status !== 'known') throw new Fault('unavailable')
-      return { ...terms, status, paid: await company.briefPaid(tx, s) }
+      // A second click can arrive after the first one stored its text.
+      const saved = status === 'known' ? await suggestion(tx, s, begin.state) : undefined
+      return { ...terms, status, saved, paid: await company.briefPaid(tx, s) }
     })
+    if (claim.saved) return { status: 'ready', text: shown(claim.saved.lines), paid: claim.paid }
     // Paid before, with a result nobody could use or an unknown receipt.
     if (claim.status === 'known') return { status: 'little', paid: claim.paid }
 
