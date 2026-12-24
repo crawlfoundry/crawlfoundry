@@ -5,3 +5,10 @@ ac40e41e8baaa8401679cd2eecd2f6b8c4678324:tests/contracts/visibility-providers.te
 ac40e41e8baaa8401679cd2eecd2f6b8c4678324:tests/fast/visibility-providers.test.ts:generic-api-key:215
 b178a3ae4ee2975aadc658e99b18a45d37bc89cc:tests/contracts/provider-probes.test.ts:generic-api-key:85
 b178a3ae4ee2975aadc658e99b18a45d37bc89cc:tests/contracts/provider-probes.test.ts:generic-api-key:9
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/db/connect-answers.test.ts:generic-api-key:49
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/db/connect-link-invoice.test.ts:generic-api-key:32
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/db/connect-link-invoice.test.ts:generic-api-key:50
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/fast/connect-answers.test.ts:generic-api-key:143
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/fast/connect-relay.test.ts:generic-api-key:48
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/fast/connect-relay.test.ts:generic-api-key:206
+5081596fd4e17cbb05cd725b90725a3c2fc12a11:tests/fast/repository-content.test.ts:generic-api-key:64
