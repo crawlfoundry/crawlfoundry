@@ -6835,7 +6835,7 @@
       "checkConstraints": {
         "visibility_run_bound": {
           "name": "visibility_run_bound",
-          "value": "(\"data\".\"visibility_run\".\"request\" is null)<>(\"data\".\"visibility_run\".\"plan\" is null) and \"data\".\"visibility_run\".\"provider\" in ('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','local')\n          and length(\"data\".\"visibility_run\".\"model\") between 1 and 100 and \"data\".\"visibility_run\".\"authority\" ~ '^[0-9a-f]{64}$' and \"data\".\"visibility_run\".\"profile\" ~ '^[0-9a-f]{64}$'\n          and \"data\".\"visibility_run\".\"maximum_cents\" between 0 and 1000000 and (\"data\".\"visibility_run\".\"charged_cents\" is null or \"data\".\"visibility_run\".\"charged_cents\" between 0 and \"data\".\"visibility_run\".\"maximum_cents\")\n          and (\"data\".\"visibility_run\".\"price_version\" is null or \"data\".\"visibility_run\".\"price_version\">0)\n          and (\"data\".\"visibility_run\".\"failure\" is null or (\"data\".\"visibility_run\".\"finished_at\" is not null and \"data\".\"visibility_run\".\"failure\" in ('unavailable','invalid','interrupted','revoked','unresolved')))"
+          "value": "(\"data\".\"visibility_run\".\"request\" is null)<>(\"data\".\"visibility_run\".\"plan\" is null) and \"data\".\"visibility_run\".\"provider\" in ('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','chatgpt_app','gemini_app','local')\n          and (\"data\".\"visibility_run\".\"provider\" not in ('chatgpt_app','gemini_app') or \"data\".\"visibility_run\".\"plan\" is not null)\n          and length(\"data\".\"visibility_run\".\"model\") between 1 and 100 and \"data\".\"visibility_run\".\"authority\" ~ '^[0-9a-f]{64}$' and \"data\".\"visibility_run\".\"profile\" ~ '^[0-9a-f]{64}$'\n          and \"data\".\"visibility_run\".\"maximum_cents\" between 0 and 1000000 and (\"data\".\"visibility_run\".\"charged_cents\" is null or \"data\".\"visibility_run\".\"charged_cents\" between 0 and \"data\".\"visibility_run\".\"maximum_cents\")\n          and (\"data\".\"visibility_run\".\"price_version\" is null or \"data\".\"visibility_run\".\"price_version\">0)\n          and (\"data\".\"visibility_run\".\"failure\" is null or (\"data\".\"visibility_run\".\"finished_at\" is not null and \"data\".\"visibility_run\".\"failure\" in ('unavailable','invalid','interrupted','revoked','unresolved','empty')))"
         }
       },
       "isRLSEnabled": true
@@ -7778,7 +7778,7 @@
         },
         "ledger_event_source": {
           "name": "ledger_event_source",
-          "value": "(\"billing\".\"ledger_event\".\"source\" is null)=(\"billing\".\"ledger_event\".\"source_id\" is null) and \"billing\".\"ledger_event\".\"source\" in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area') and (\"billing\".\"ledger_event\".\"kind\" in ('reserve','capture','return'))=(\"billing\".\"ledger_event\".\"source\" is not null)"
+          "value": "(\"billing\".\"ledger_event\".\"source\" is null)=(\"billing\".\"ledger_event\".\"source_id\" is null) and \"billing\".\"ledger_event\".\"source\" in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area','local_volume') and (\"billing\".\"ledger_event\".\"kind\" in ('reserve','capture','return'))=(\"billing\".\"ledger_event\".\"source\" is not null)"
         },
         "ledger_event_grant": {
           "name": "ledger_event_grant",
@@ -10773,7 +10773,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"jobs\".\"market_order\".\"state\" in ('queued','checking','unresolved')",
+          "where": "\"jobs\".\"market_order\".\"state\" in ('queued','checking') or (\"jobs\".\"market_order\".\"state\"='unresolved' and not coalesce(\"jobs\".\"market_order\".\"plan\"->'report' ? 'target',false))",
           "concurrently": false,
           "method": "btree",
           "with": {}
